@@ -19,9 +19,19 @@ Retained from upstream (with visible attribution):
 - External git dependencies under `rust-man-org` (`rustman-engine` and `iced-code-editor-rustman`)
 
 ## Upstream sync
+Branches: `master` plus one permanent sync branch, `sync/upstream`. No other
+long-lived branches.
 `.github/workflows/upstream-sync.yml` runs weekly (Mon 03:00 UTC) and on manual dispatch:
-fetches `upstream/master`, merges into branch `sync/upstream`, and opens a PR to `master`.
-Because workspace crates and files are fully renamed, upstream merges will require resolving conflicts and re-applying `nyawit` naming.
+merges `master` and `upstream/master` into `sync/upstream`, then merges
+`sync/upstream` into `master` automatically when the merge is clean, and resets
+`sync/upstream` to `master`. If the merge conflicts, it pushes upstream to
+`sync/upstream` and opens a PR to `master` for manual resolution instead.
+Note: pushes made with the workflow token do not trigger CI on `master`.
+
+## Conflict procedure
+1. Merge upstream into `sync/upstream` locally: `git fetch upstream && git merge upstream/master`
+2. Because workspace crates and files are fully renamed, resolve any conflicts and re-apply the `nyawit` / Nyawit API naming, strings, and links.
+3. Run `cargo check` + tests, then merge the PR.
 
 ## First fork release
 `v0.4.1-nyawit.1` — first Nyawit API release from the fork, based on upstream v0.4.1. Tagging `v*` triggers `.github/workflows/release.yml`.
