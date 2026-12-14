@@ -1,6 +1,6 @@
 # Rebrand: Rustman -> Nyawit API
 
-Fork: https://github.com/nyawit-dev/rustman (GitHub fork of rust-man-org/rustman, MIT).
+Fork: https://github.com/nyawit-dev/nyawit-api-rust (GitHub fork of rust-man-org/rustman, MIT).
 Upstream remote: https://github.com/rust-man-org/rustman.git — kept linked so updates keep flowing.
 
 ## Changed files (complete rebrand surface, kept minimal on purpose)

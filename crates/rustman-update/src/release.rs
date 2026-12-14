@@ -9,7 +9,7 @@ use crate::error::UpdateError;
 use crate::{Asset, UpdateInfo};
 
 const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/nyawit-dev/rustman/releases/latest";
+    "https://api.github.com/repos/nyawit-dev/nyawit-api-rust/releases/latest";
 
 /// The archive type the updater installs. The macOS release also uploads a
 /// DMG whose name holds the same platform token, so the name alone can't

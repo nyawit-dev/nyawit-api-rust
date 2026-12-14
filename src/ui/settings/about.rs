@@ -11,8 +11,8 @@ use crate::ui::theme::{
 };
 
 const LOGO: &[u8] = include_bytes!("../../../public/rustman-logo.svg");
-const REPOSITORY: &str = "https://github.com/nyawit-dev/rustman";
-const ISSUES: &str = "https://github.com/nyawit-dev/rustman/issues";
+const REPOSITORY: &str = "https://github.com/nyawit-dev/nyawit-api-rust";
+const ISSUES: &str = "https://github.com/nyawit-dev/nyawit-api-rust/issues";
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let link = |label: &'static str, url: String| {
