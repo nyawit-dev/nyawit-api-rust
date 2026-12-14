@@ -13,6 +13,7 @@ mod collections;
 mod data_dir;
 mod environments;
 mod error;
+pub mod file_workspace;
 mod groups;
 mod history;
 mod requests;

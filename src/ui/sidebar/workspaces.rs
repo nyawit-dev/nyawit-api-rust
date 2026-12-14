@@ -110,7 +110,11 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     });
     rows = rows
         .push(container(separator).padding([SPACE_XS, 0.0]))
-        .push(new_workspace_row(t));
+        .push(new_workspace_row(t))
+        .push(git_row(t, "Git: init workspace repo", WorkspaceMsg::GitInit))
+        .push(git_row(t, "Git: commit workspace", WorkspaceMsg::GitCommit))
+        .push(git_row(t, "Git: pull workspace", WorkspaceMsg::GitPull))
+        .push(git_row(t, "Git: push workspace", WorkspaceMsg::GitPush));
     container(rows.width(Length::Fill))
         .padding(SPACE_XS + HAIRLINE)
         .width(MENU_WIDTH)
@@ -186,6 +190,22 @@ fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
     .align_y(Alignment::Center);
     button(container(content).center_y(Length::Fill))
         .on_press(Message::Workspace(WorkspaceMsg::CreateOpened))
+        .width(Length::Fill)
+        .height(CONTROL_LG)
+        .padding(Padding::from([0.0, SPACE_MD]))
+        .style(move |_, status| row_style(t, status))
+        .into()
+}
+
+fn git_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'static, Message> {
+    let content = row![
+        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
+        text(label.to_owned()).size(TEXT_SM + 1.0).color(t.text),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    button(container(content).center_y(Length::Fill))
+        .on_press(Message::Workspace(msg))
         .width(Length::Fill)
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))

@@ -133,6 +133,12 @@ pub enum WorkspaceMsg {
     DeleteAsked(String),
     DeleteConfirmed,
     DialogClosed,
+    /// Git in the active workspace folder: init, commit its YAML files,
+    /// pull (then reload from files), push.
+    GitInit,
+    GitCommit,
+    GitPull,
+    GitPush,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -75,7 +75,67 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             state.workspace_dialog = None;
             Task::none()
         }
+        WorkspaceMsg::GitInit => git(state, GitAction::Init),
+        WorkspaceMsg::GitCommit => git(state, GitAction::Commit),
+        WorkspaceMsg::GitPull => git(state, GitAction::Pull),
+        WorkspaceMsg::GitPush => git(state, GitAction::Push),
     }
+}
+
+enum GitAction {
+    Init,
+    Commit,
+    Pull,
+    Push,
+}
+
+/// Git for the active workspace folder, whose YAML files are committable
+/// as-is: secrets and local state are gitignored/stripped, so staging
+/// everything is safe. Pull reloads the workspace from its files.
+fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
+    state.chrome.open_menu = None;
+    if !may_manage(state) {
+        return Task::none();
+    }
+    crate::app::boot::persist_file_workspace(state);
+    let dir = state.workspace_dir.clone();
+    let result = match action {
+        GitAction::Init => crate::services::vcs::init(&dir)
+            .map(|()| "Git initialized in the workspace folder.".to_owned()),
+        GitAction::Commit => {
+            let identity = crate::services::vcs::GitIdentity {
+                name: if state.git_user_name.trim().is_empty() {
+                    "Nyawit API".to_owned()
+                } else {
+                    state.git_user_name.clone()
+                },
+                email: if state.git_user_email.trim().is_empty() {
+                    "nyawit@localhost".to_owned()
+                } else {
+                    state.git_user_email.clone()
+                },
+            };
+            crate::services::vcs::commit(&dir, &identity, "Update workspace")
+                .map(|id| format!("Workspace committed ({}).", &id[..id.len().min(8)]))
+        }
+        GitAction::Pull => crate::services::vcs::pull(&dir),
+        GitAction::Push => crate::services::vcs::push(&dir)
+            .map(|()| "Workspace pushed.".to_owned()),
+    };
+    match result {
+        Ok(message) => {
+            state.status_message = Some(message);
+            if matches!(action, GitAction::Pull) {
+                // Files may have changed under us: reload this workspace.
+                let loaded = crate::app::boot::load_workspace(&dir, true);
+                if loaded.storage_error.is_none() && loaded.store.is_some() {
+                    apply(state, loaded, dir);
+                }
+            }
+        }
+        Err(e) => state.status_message = Some(format!("Workspace Git: {e}")),
+    }
+    Task::none()
 }
 
 fn typed(state: &mut AppState, name: String) {
@@ -379,11 +439,38 @@ mod tests {
         send(&mut state, WorkspaceMsg::Switch(work_id));
         assert_eq!(state.collections.len(), 1, "Work's collection is back");
 
+        // The workspace folder is file-based and committable: manifest,
+        // nested YAML and a gitignore for the local index/database.
+        assert!(state.workspace_dir.join("workspace.nyawit.yaml").exists());
+        assert!(state.workspace_dir.join(".gitignore").exists());
+        assert!(state.workspace_dir.join("collections").is_dir());
+
         // The active workspace is persisted for the next launch.
         drop(state);
         let state = crate::app::boot::load(dir.path().to_path_buf());
         assert_eq!(state.workspaces.active().name, "Work");
         assert_eq!(state.collections.len(), 1);
+    }
+
+    #[test]
+    fn workspace_git_init_and_commit() {
+        let dir = TempDir::new("workspaces-git");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        create(&mut state, "Team");
+        let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::NewCollection));
+        send(&mut state, WorkspaceMsg::GitInit);
+        assert!(state.workspace_dir.join(".git").is_dir());
+        send(&mut state, WorkspaceMsg::GitCommit);
+        let status = state.status_message.clone().unwrap_or_default();
+        assert!(status.contains("committed"), "{status}");
+        let repo = crate::services::vcs::status(&state.workspace_dir).unwrap();
+        assert!(
+            repo.changes
+                .iter()
+                .all(|change| !change.path.ends_with("nyawit.db")),
+            "local database never enters git: {:?}",
+            repo.changes.iter().map(|c| &c.path).collect::<Vec<_>>()
+        );
     }
 
     #[test]

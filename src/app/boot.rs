@@ -112,7 +112,28 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
         None
     });
     let writable = may_write && db.is_some() && storage_error.is_none();
-    let Workspace { collections, groups, requests: saved_requests, mut environments } = workspace.unwrap_or_default();
+    let Workspace {
+        mut collections,
+        mut groups,
+        requests: mut saved_requests,
+        mut environments,
+    } = workspace.unwrap_or_default();
+    // The workspace folder's YAML files are the source of truth (see
+    // nyawit_store::file_workspace): when they exist they win over the
+    // database cache, with secrets and the active environment merged back
+    // from the database; when they don't, the database data is materialized
+    // into files once, so the folder becomes committable to git.
+    if writable
+        && let Err(e) = sync_file_workspace(
+            dir,
+            &mut collections,
+            &mut groups,
+            &mut saved_requests,
+            &mut environments,
+        )
+    {
+        log::error!("couldn't sync the workspace files in {}: {e}", dir.display());
+    }
     let mut requests: HashMap<String, Vec<SavedRequest>> =
         collections.iter().map(|c| (c.id.clone(), Vec::new())).collect();
     for request in saved_requests {
@@ -193,6 +214,87 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
         history,
         tabs,
         session,
+    }
+}
+
+/// Reconciles the database snapshot with the workspace folder's YAML files.
+/// Existing files win (external edits and `git pull` included); credentials
+/// and the active environment, which never enter the files, merge back from
+/// the database by id. No files yet: the snapshot is written out as files.
+fn sync_file_workspace(
+    dir: &std::path::Path,
+    collections: &mut Vec<crate::domain::collection::Collection>,
+    groups: &mut Vec<crate::domain::group::Group>,
+    requests: &mut Vec<SavedRequest>,
+    environments: &mut Vec<crate::domain::environment::AppEnvironment>,
+) -> Result<(), nyawit_store::file_workspace::FileWorkspaceError> {
+    use nyawit_store::file_workspace::FileWorkspace;
+    let existed = FileWorkspace::is_workspace(dir);
+    let mut files = FileWorkspace::open(dir, "Workspace")?;
+    if !existed {
+        files.sync_from(collections, groups, requests, environments)?;
+        return Ok(());
+    }
+    let mut data = files.load_all()?;
+    for request in &mut data.requests {
+        if let Some(saved) = requests.iter().find(|r| r.id == request.id) {
+            for (file_value, saved_value) in [
+                (&mut request.bearer_token, &saved.bearer_token),
+                (&mut request.basic_pass, &saved.basic_pass),
+                (&mut request.api_key_value, &saved.api_key_value),
+                (&mut request.jwt_secret, &saved.jwt_secret),
+                (&mut request.cookie_string, &saved.cookie_string),
+            ] {
+                if file_value.is_empty() {
+                    file_value.clone_from(saved_value);
+                }
+            }
+        }
+    }
+    for environment in &mut data.environments {
+        if let Some(saved) = environments.iter().find(|e| e.id == environment.id) {
+            environment.is_active = saved.is_active;
+            for (key, value) in &mut environment.variables {
+                if value.is_empty()
+                    && let Some(saved_value) = saved.variables.get(key)
+                {
+                    value.clone_from(saved_value);
+                }
+            }
+        }
+    }
+    *collections = data.collections;
+    *groups = data.groups;
+    *requests = data.requests;
+    *environments = data.environments;
+    Ok(())
+}
+
+/// Writes the current collections/environments back to the workspace
+/// folder's YAML files, incrementally (only changed files). Called on
+/// autosave, workspace switch and exit.
+pub(crate) fn persist_file_workspace(state: &AppState) {
+    if state.store.as_ref().is_none_or(|store| !store.writable()) {
+        return;
+    }
+    let requests: Vec<SavedRequest> = state.requests.values().flatten().cloned().collect();
+    let result = nyawit_store::file_workspace::FileWorkspace::open(
+        &state.workspace_dir,
+        state.workspaces.active().name.as_str(),
+    )
+    .and_then(|mut files| {
+        files.sync_from(
+            &state.collections,
+            &state.groups,
+            &requests,
+            &state.environments,
+        )
+    });
+    if let Err(e) = result {
+        log::error!(
+            "couldn't write the workspace files in {}: {e}",
+            state.workspace_dir.display()
+        );
     }
 }
 

@@ -268,7 +268,7 @@ impl WorkspaceRegistry {
             return Err(WorkspaceError::NotFound);
         }
         let before = (self.active_id.clone(), self.workspaces.clone());
-        self.active_id = id.to_owned();
+        id.clone_into(&mut self.active_id);
         self.touch(id);
         if let Err(e) = self.save() {
             (self.active_id, self.workspaces) = before;
@@ -410,7 +410,10 @@ mod tests {
     use nyawit_core::domain::collection::Collection;
     use nyawit_testkit::TempDir;
 
-    use crate::{create_collection, get_collections, load_session, open_app_data, save_session};
+    use crate::{
+        create_collection, get_collections, get_environments, load_session, open_app_data,
+        save_environment, save_session,
+    };
 
     fn collection(id: &str) -> Collection {
         Collection {
@@ -510,8 +513,17 @@ mod tests {
         let mut registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
         let work = registry.create("Work").unwrap();
 
+        let environment = |id: &str| nyawit_core::domain::environment::AppEnvironment {
+            id: id.into(),
+            name: id.into(),
+            variables: [("base_url".to_owned(), format!("https://{id}.example"))]
+                .into_iter()
+                .collect(),
+            is_active: true,
+        };
         let default_data = open_app_data(&registry.active_dir()).unwrap();
         create_collection(&default_data.conn, &collection("home")).unwrap();
+        save_environment(&default_data.conn, &environment("home-env")).unwrap();
         save_session(&default_data.conn, &"home session").unwrap();
         drop(default_data);
 
@@ -522,17 +534,29 @@ mod tests {
             get_collections(&work_data.conn).unwrap().is_empty(),
             "no leak from Default"
         );
+        assert!(
+            get_environments(&work_data.conn).unwrap().is_empty(),
+            "environments don't leak either"
+        );
         create_collection(&work_data.conn, &collection("job")).unwrap();
+        save_environment(&work_data.conn, &environment("work-env")).unwrap();
         save_session(&work_data.conn, &"work session").unwrap();
         drop(work_data);
 
         let default_data = open_app_data(dir.path()).unwrap();
         assert_eq!(get_collections(&default_data.conn).unwrap()[0].id, "home");
+        let envs = get_environments(&default_data.conn).unwrap();
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].id, "home-env");
+        assert_eq!(envs[0].variables["base_url"], "https://home-env.example");
         let session: Option<String> = load_session(&default_data.conn).unwrap();
         assert_eq!(session.as_deref(), Some("home session"));
         drop(default_data);
         let work_data = open_app_data(&work_dir).unwrap();
         assert_eq!(get_collections(&work_data.conn).unwrap()[0].id, "job");
+        let envs = get_environments(&work_data.conn).unwrap();
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].id, "work-env");
         let session: Option<String> = load_session(&work_data.conn).unwrap();
         assert_eq!(session.as_deref(), Some("work session"));
     }

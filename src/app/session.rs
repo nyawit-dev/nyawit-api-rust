@@ -20,6 +20,9 @@ pub(crate) const AUTOSAVE_PAUSE: Duration = Duration::from_millis(1500);
 /// says why.
 pub(crate) fn persist_session(state: &mut AppState) {
     state.session_dirty = false;
+    // The workspace folder's YAML files are the source of truth; autosave
+    // keeps them in step, writing only the files that changed.
+    super::boot::persist_file_workspace(state);
     let Some(store) = state.store.as_ref().filter(|store| store.writable()) else {
         return;
     };
