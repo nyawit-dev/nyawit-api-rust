@@ -1,3 +1,9 @@
+# Nyawit API
+
+Fork of [Rustman](https://github.com/rust-man-org/rustman) by Nyawit Dev, rebranded and kept in sync with upstream. Original project documentation follows.
+
+---
+
 # Rustman
 
 A free and open source API client built in Rust with iced. Native, no webview.
