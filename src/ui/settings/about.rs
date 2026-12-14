@@ -11,8 +11,8 @@ use crate::ui::theme::{
 };
 
 const LOGO: &[u8] = include_bytes!("../../../public/rustman-logo.svg");
-const REPOSITORY: &str = "https://github.com/rust-man-org/rustman";
-const ISSUES: &str = "https://github.com/rust-man-org/rustman/issues";
+const REPOSITORY: &str = "https://github.com/nyawit-dev/rustman";
+const ISSUES: &str = "https://github.com/nyawit-dev/rustman/issues";
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let link = |label: &'static str, url: String| {
@@ -22,7 +22,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         row![
             svg(svg::Handle::from_memory(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
             column![
-                text(format!("Rustman {}", env!("CARGO_PKG_VERSION"))).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+                text(format!("Nyawit API {}", env!("CARGO_PKG_VERSION"))).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
                 text("A native API client. Everything stays on this machine: no account, no telemetry.")
                     .size(TEXT_SM)
                     .color(t.on_raised.text_muted),
@@ -76,7 +76,7 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
             super::setting_row(
                 t,
                 "Check on launch",
-                "Off means no network at all when Rustman starts.",
+                "Off means no network at all when Nyawit API starts.",
                 super::switch(t, state.auto_check_updates, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled)),
             ),
         ],

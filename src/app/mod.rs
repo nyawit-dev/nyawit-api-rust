@@ -386,7 +386,7 @@ pub fn run() -> iced::Result {
         ..iced::window::Settings::default()
     };
     iced::application(boot::init, update::update, view)
-        .title("Rustman")
+        .title("Nyawit API")
         .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
         .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
         .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())

@@ -2,7 +2,7 @@
 name = "rustman"
 version = "0.4.1"
 edition = "2024"
-description = "Rustman — pure-Rust native API testing tool built with iced"
+description = "Nyawit API — pure-Rust native API testing tool built with iced (fork of Rustman)"
 authors = ["animeshchaudhri"]
 
 [[bin]]
