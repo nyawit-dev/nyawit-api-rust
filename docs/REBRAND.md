@@ -12,6 +12,7 @@ Upstream remote: https://github.com/rust-man-org/rustman.git — kept linked so 
 - `readme.md` — Nyawit API header with upstream attribution prepended
 - `docs/REBRAND.md` — this file
 - `.github/workflows/upstream-sync.yml` — scheduled upstream sync
+- `.github/workflows/release.yml` — release name/body only (artifact/binary names unchanged)
 
 Unchanged on purpose: crate names, binary name, data directory, LICENSE (MIT, upstream copyright retained), logo asset. Renaming those would create merge conflicts on every upstream sync for no user benefit.
 
@@ -24,3 +25,6 @@ Clean merges still go through PR review so rebrand files are checked before land
 1. Merge upstream into `sync/upstream` locally: `git fetch upstream && git merge upstream/master`
 2. Conflicts should only touch the files listed above; re-apply the Nyawit API strings/links.
 3. `cargo check` + tests, then merge the PR.
+
+## First fork release
+`v0.4.1-nyawit.1` — first Nyawit API release from the fork, based on upstream v0.4.1 plus the rebrand above. Tagging `v*` triggers `.github/workflows/release.yml`.

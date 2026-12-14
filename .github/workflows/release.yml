@@ -70,9 +70,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: "Rustman ${{ steps.ver.outputs.tag }}"
+          name: "Nyawit API ${{ steps.ver.outputs.tag }}"
           body: |
-            **Rustman ${{ steps.ver.outputs.tag }}**
+            **Nyawit API ${{ steps.ver.outputs.tag }}** (fork of Rustman, MIT)
 
             Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
 
