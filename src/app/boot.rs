@@ -263,6 +263,12 @@ fn sync_file_workspace(
             }
         }
     }
+    if !data.environments.iter().any(|e| e.is_active)
+        && let Some(first) = data.environments.first_mut()
+    {
+        // A fresh clone/template has no local active environment yet.
+        first.is_active = true;
+    }
     *collections = data.collections;
     *groups = data.groups;
     *requests = data.requests;
@@ -275,6 +281,12 @@ fn sync_file_workspace(
 /// autosave, workspace switch and exit.
 pub(crate) fn persist_file_workspace(state: &AppState) {
     if state.store.as_ref().is_none_or(|store| !store.writable()) {
+        return;
+    }
+    // Never overwrite conflicted files from the database snapshot: the
+    // user resolves them first (workspace menu → Resolve merge conflicts).
+    if crate::services::vcs::has_conflicts(&state.workspace_dir) {
+        log::warn!("workspace files have merge conflicts; not writing over them");
         return;
     }
     let requests: Vec<SavedRequest> = state.requests.values().flatten().cloned().collect();
@@ -349,6 +361,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         workspaces,
         workspace_dir,
         workspace_dialog: None,
+        collab_dialog: None,
         store,
         _data_lock: data_lock,
         data_dir,

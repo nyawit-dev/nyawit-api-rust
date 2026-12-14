@@ -265,3 +265,118 @@ fn uncommitted(repo: &Repository) -> Result<Vec<String>, GitError> {
         .filter_map(|entry| entry.path().ok().map(str::to_owned))
         .collect())
 }
+
+/// One commit that touched one file, as listed in a request's history.
+#[derive(Debug, Clone)]
+pub struct FileCommit {
+    pub id: String,
+    pub message: String,
+    /// Seconds since the Unix epoch.
+    pub timestamp: i64,
+    pub author: String,
+}
+
+/// Up to `limit` commits that changed `path` (relative to `data_dir`),
+/// newest first: a commit counts when the file's blob differs from its
+/// first parent's. Empty without a repository or commits.
+pub fn file_log(data_dir: &Path, path: &str, limit: usize) -> Vec<FileCommit> {
+    file_log_inner(data_dir, path, limit).unwrap_or_else(|e| {
+        log::warn!("could not read the history of {path}: {e}");
+        Vec::new()
+    })
+}
+
+fn blob_id(commit: &Commit<'_>, path: &Path) -> Option<git2::Oid> {
+    commit
+        .tree()
+        .ok()?
+        .get_path(path)
+        .ok()
+        .map(|entry| entry.id())
+}
+
+fn file_log_inner(data_dir: &Path, path: &str, limit: usize) -> Result<Vec<FileCommit>, GitError> {
+    let repo = open(data_dir)?;
+    if repo
+        .head()
+        .is_err_and(|e| e.code() == ErrorCode::UnbornBranch)
+    {
+        return Ok(Vec::new());
+    }
+    let relative = Path::new(path);
+    let mut revwalk = repo.revwalk()?;
+    revwalk.push_head()?;
+    revwalk.set_sorting(Sort::TIME)?;
+    let mut out = Vec::new();
+    for oid in revwalk {
+        if out.len() >= limit {
+            break;
+        }
+        let commit = repo.find_commit(oid?)?;
+        let mine = blob_id(&commit, relative);
+        let parent = commit.parent(0).ok().and_then(|p| blob_id(&p, relative));
+        if mine == parent {
+            continue;
+        }
+        out.push(FileCommit {
+            id: commit.id().to_string(),
+            message: commit.message().unwrap_or_default().to_owned(),
+            timestamp: commit.time().seconds(),
+            author: commit.author().name().ok().unwrap_or_default().to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+/// The text of `path` as commit `commit_id` held it; `None` when the file
+/// did not exist in that commit.
+pub fn file_at_commit(
+    data_dir: &Path,
+    commit_id: &str,
+    path: &str,
+) -> Result<Option<String>, GitError> {
+    let repo = open(data_dir)?;
+    let oid = git2::Oid::from_str(commit_id)?;
+    let commit = repo.find_commit(oid)?;
+    let Some(entry) = commit.tree()?.get_path(Path::new(path)).ok() else {
+        return Ok(None);
+    };
+    let blob = repo.find_blob(entry.id())?;
+    Ok(Some(String::from_utf8_lossy(blob.content()).into_owned()))
+}
+
+/// Writes `path` back to the version commit `commit_id` held (removing it
+/// when that commit had no such file), without committing: the change
+/// shows up as an ordinary edit the user reviews and commits. Returns
+/// whether the file exists afterwards.
+pub fn restore_file(data_dir: &Path, commit_id: &str, path: &str) -> Result<bool, GitError> {
+    if Path::new(path).components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::RootDir
+        )
+    }) {
+        return Err(GitError::Command(format!(
+            "{path} points outside the workspace"
+        )));
+    }
+    let content = file_at_commit(data_dir, commit_id, path)?;
+    let full = data_dir.join(path);
+    match content {
+        Some(text) => {
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let tmp = full.with_extension(format!("tmp-{}", std::process::id()));
+            std::fs::write(&tmp, text)?;
+            std::fs::rename(&tmp, &full)?;
+            Ok(true)
+        }
+        None => {
+            if full.exists() {
+                std::fs::remove_file(&full)?;
+            }
+            Ok(false)
+        }
+    }
+}

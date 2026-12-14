@@ -275,6 +275,19 @@ impl FileWorkspace {
         Ok(Some(file.request))
     }
 
+    /// The workspace-relative path of one request's file, from the index.
+    pub fn request_path(&self, id: &str) -> Result<Option<PathBuf>> {
+        let path: Option<String> = self
+            .index
+            .query_row(
+                "SELECT path FROM files WHERE kind = 'request' AND id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .ok();
+        Ok(path.map(PathBuf::from))
+    }
+
     /// Loads the whole workspace from its files.
     pub fn load_all(&self) -> Result<FileWorkspaceData> {
         let mut data = FileWorkspaceData::default();

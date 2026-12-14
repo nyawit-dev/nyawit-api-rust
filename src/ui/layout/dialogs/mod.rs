@@ -19,10 +19,12 @@ use crate::ui::theme::{
     SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
+mod collab;
 mod locations;
 mod source;
 mod workspaces;
 
+pub(super) use collab::collab_dialog;
 pub(super) use locations::{folder_dialog, save_dialog};
 pub(super) use source::refresh_dialog;
 pub(super) use workspaces::workspace_dialog;

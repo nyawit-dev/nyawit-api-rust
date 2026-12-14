@@ -111,10 +111,19 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     rows = rows
         .push(container(separator).padding([SPACE_XS, 0.0]))
         .push(new_workspace_row(t))
-        .push(git_row(t, "Git: init workspace repo", WorkspaceMsg::GitInit))
+        .push(git_row(
+            t,
+            "Git: init workspace repo",
+            WorkspaceMsg::GitInit,
+        ))
         .push(git_row(t, "Git: commit workspace", WorkspaceMsg::GitCommit))
         .push(git_row(t, "Git: pull workspace", WorkspaceMsg::GitPull))
-        .push(git_row(t, "Git: push workspace", WorkspaceMsg::GitPush));
+        .push(git_row(t, "Git: push workspace", WorkspaceMsg::GitPush))
+        .push(git_row(
+            t,
+            "Git: resolve merge conflicts…",
+            WorkspaceMsg::ConflictsOpened,
+        ));
     container(rows.width(Length::Fill))
         .padding(SPACE_XS + HAIRLINE)
         .width(MENU_WIDTH)

@@ -1,0 +1,263 @@
+//! The collaboration dialogs: merge-conflict resolution (ours vs theirs,
+//! side by side) and one request's Git history (commits, preview, restore).
+
+use iced::widget::{Space, button, column, container, row, text};
+use iced::{Alignment, Background, Border, Element, Length};
+
+use crate::app::AppState;
+use crate::message::{ConflictChoice, Message, WorkspaceMsg};
+use crate::state::workspaces::CollabDialog;
+use crate::ui::components::button::{Size, Variant, button_on};
+use crate::ui::components::{Surface, scroll};
+use crate::ui::theme::{
+    HAIRLINE, MONO, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
+    Tokens, UI_FONT_MEDIUM,
+};
+
+use super::{Dialog, cancel, confirm, label, note, paragraph, title};
+
+const WIDE_COLLAB: f32 = 780.0;
+const PANE_HEIGHT: f32 = 240.0;
+const LIST_HEIGHT: f32 = 132.0;
+
+pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
+    let Some(dialog) = &state.collab_dialog else {
+        return Space::new().into();
+    };
+    let close = Message::Workspace(WorkspaceMsg::CollabClosed);
+    match dialog {
+        CollabDialog::Conflicts {
+            files,
+            selected,
+            error,
+        } => {
+            let mut list = column![];
+            for (index, file) in files.iter().enumerate() {
+                let marker = if index == *selected { "● " } else { "○ " };
+                let hunks = if file.hunks > 0 {
+                    format!(
+                        " ({} hunk{})",
+                        file.hunks,
+                        if file.hunks == 1 { "" } else { "s" }
+                    )
+                } else {
+                    " (deleted on one side)".to_owned()
+                };
+                list = list.push(choice_row(
+                    t,
+                    format!("{marker}{}{hunks}", file.path),
+                    index == *selected,
+                    Message::Workspace(WorkspaceMsg::ConflictSelected(index)),
+                ));
+            }
+            let current = files.get(*selected);
+            let panes = match current {
+                Some(file) => row![
+                    pane(t, "Ours (this workspace)", file.ours.as_deref()),
+                    pane(t, "Theirs (incoming)", file.theirs.as_deref()),
+                ]
+                .spacing(SPACE_MD),
+                None => row![],
+            };
+            let mut body = column![
+                paragraph(
+                    t,
+                    format!(
+                        "{} file(s) conflict. Pick a side per file; the resolved file is \
+                         written and staged, then commit to finish the merge.",
+                        files.len()
+                    ),
+                ),
+                Space::new().height(SPACE_MD),
+                scroll::hidden(t, list).height(LIST_HEIGHT.min(36.0 * files.len() as f32)),
+                Space::new().height(SPACE_MD),
+                panes,
+            ];
+            if let Some(error) = error {
+                body = body.push(note(error.clone(), t.on_raised.status.error));
+            }
+            let resolve = |choice| Message::Workspace(WorkspaceMsg::ConflictResolve(choice));
+            Dialog {
+                width: WIDE_COLLAB,
+                title: title(t, "Resolve merge conflicts"),
+                subtitle: None,
+                body: body.into(),
+                footer: vec![
+                    cancel(t, "Close", close.clone()),
+                    button_on(
+                        t,
+                        Surface::Raised,
+                        "Keep both",
+                        Variant::Secondary,
+                        Size::Large,
+                    )
+                    .on_press(resolve(ConflictChoice::Both))
+                    .into(),
+                    button_on(
+                        t,
+                        Surface::Raised,
+                        "Use theirs",
+                        Variant::Secondary,
+                        Size::Large,
+                    )
+                    .on_press(resolve(ConflictChoice::Theirs))
+                    .into(),
+                    confirm(t, "Use ours", resolve(ConflictChoice::Ours)),
+                ],
+                dismiss: close,
+            }
+            .view(t)
+        }
+        CollabDialog::RequestHistory {
+            request_name,
+            path,
+            commits,
+            selected,
+            preview,
+            error,
+        } => {
+            let mut body = column![paragraph(t, path.clone()), Space::new().height(SPACE_MD)];
+            if commits.is_empty() {
+                body = body.push(paragraph(
+                    t,
+                    "No commits touch this request yet. Initialize Git in the workspace \
+                     (workspace menu) and commit the workspace to start its history.",
+                ));
+            } else {
+                let mut list = column![];
+                for (index, commit) in commits.iter().enumerate() {
+                    let marker = if Some(index) == *selected {
+                        "● "
+                    } else {
+                        "○ "
+                    };
+                    let summary = commit.message.trim().lines().next().unwrap_or_default();
+                    list = list.push(choice_row(
+                        t,
+                        format!(
+                            "{marker}{}  {summary}  — {}",
+                            &commit.id[..commit.id.len().min(8)],
+                            commit.author
+                        ),
+                        Some(index) == *selected,
+                        Message::Workspace(WorkspaceMsg::HistoryCommitSelected(index)),
+                    ));
+                }
+                body = body
+                    .push(scroll::hidden(t, list).height(LIST_HEIGHT))
+                    .push(Space::new().height(SPACE_MD))
+                    .push(label(t, "Version in the selected commit"))
+                    .push(pane(t, "Preview", preview.as_deref()));
+            }
+            if let Some(error) = error {
+                body = body.push(note(error.clone(), t.on_raised.status.error));
+            }
+            Dialog {
+                width: WIDE_COLLAB,
+                title: title(t, format!("History of '{request_name}'")),
+                subtitle: None,
+                body: body.into(),
+                footer: vec![
+                    cancel(t, "Close", close.clone()),
+                    confirm(
+                        t,
+                        "Restore this version",
+                        selected.map(|_| Message::Workspace(WorkspaceMsg::HistoryRestore)),
+                    ),
+                ],
+                dismiss: close,
+            }
+            .view(t)
+        }
+    }
+}
+
+/// A selectable list row in a collab dialog.
+fn choice_row<'a>(
+    t: &'static Tokens,
+    text_value: String,
+    selected: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    button(
+        text(text_value)
+            .size(TEXT_SM)
+            .font(if selected {
+                UI_FONT_MEDIUM
+            } else {
+                crate::ui::theme::UI_FONT
+            })
+            .color(t.text),
+    )
+    .on_press(on_press)
+    .width(Length::Fill)
+    .padding([SPACE_XS + 2.0, SPACE_MD])
+    .style(move |_, status| {
+        use iced::widget::button::Status;
+        iced::widget::button::Style {
+            background: (selected || matches!(status, Status::Hovered | Status::Pressed))
+                .then_some(Background::Color(t.on_raised.hover)),
+            text_color: t.text,
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    })
+    .into()
+}
+
+/// One side of a conflict (or a history preview): a labelled, scrollable
+/// mono pane. `None` means that side deleted the file.
+fn pane<'a>(
+    t: &'static Tokens,
+    heading: &'static str,
+    content: Option<&'a str>,
+) -> Element<'a, Message> {
+    let body: Element<'a, Message> = match content {
+        Some(text_value) => scroll::both(
+            t,
+            container(
+                text(text_value.to_owned())
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(t.text_muted),
+            )
+            .padding(SPACE_MD),
+        )
+        .height(PANE_HEIGHT)
+        .into(),
+        None => container(
+            text("(deleted on this side)")
+                .size(TEXT_MD)
+                .color(t.on_raised.status.error),
+        )
+        .padding(SPACE_MD)
+        .height(PANE_HEIGHT)
+        .into(),
+    };
+    let framed = container(body)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: t.on_raised.border,
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        });
+    column![
+        text(heading)
+            .size(TEXT_SM)
+            .font(UI_FONT_MEDIUM)
+            .color(t.on_raised.text_muted),
+        Space::new().height(SPACE_XS),
+        framed,
+    ]
+    .width(Length::Fill)
+    .align_x(Alignment::Start)
+    .into()
+}

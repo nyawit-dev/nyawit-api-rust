@@ -92,3 +92,17 @@ Teammates clone it, open it as a workspace, and pull/push as usual. Because
 each request is its own file, conflicts are rare and readable. Secrets
 never travel with the repo, so a fresh clone has blank credential fields
 until each person fills their own.
+
+When a merge does conflict, the workspace menu's **Git: resolve merge
+conflicts…** lists every conflicted file (git index stages and leftover
+`<<<<<<<` markers alike), shows ours and theirs side by side, and writes
+and stages the side you pick; autosave never overwrites a conflicted file,
+and commit/push refuse until conflicts are resolved. A saved request's
+**Git history…** menu entry lists the commits that touched its file,
+previews each version, and can restore one (as an ordinary uncommitted
+edit to review and commit).
+
+A new workspace can also start from a built-in template (Blank, REST CRUD,
+Auth flow, GraphQL) in the create dialog; a template is just ordinary
+collections, folders, requests and environments written as these files,
+with `{{variable}}` references instead of secrets.

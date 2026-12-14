@@ -21,6 +21,7 @@ mod rows;
 mod schema;
 mod session;
 mod sqlite;
+pub mod templates;
 mod thread;
 mod workspaces;
 

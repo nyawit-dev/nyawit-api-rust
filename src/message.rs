@@ -126,6 +126,8 @@ pub enum WorkspaceMsg {
     Switch(String),
     CreateOpened,
     CreateNameChanged(String),
+    /// Pick a built-in template in the create dialog, by template id.
+    CreateTemplateSelected(String),
     /// Create the workspace and switch to it.
     CreateConfirmed,
     RenameOpened(String),
@@ -141,6 +143,24 @@ pub enum WorkspaceMsg {
     GitCommit,
     GitPull,
     GitPush,
+    /// Open the merge-conflict resolver for the active workspace folder.
+    ConflictsOpened,
+    ConflictSelected(usize),
+    ConflictResolve(ConflictChoice),
+    /// Open the Git history of the saved request with this id.
+    RequestHistoryOpened(String),
+    HistoryCommitSelected(usize),
+    /// Restore the selected history version over the request file.
+    HistoryRestore,
+    CollabClosed,
+}
+
+/// Which side of a merge conflict wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictChoice {
+    Ours,
+    Theirs,
+    Both,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

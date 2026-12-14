@@ -7,8 +7,8 @@
 use iced::Task;
 
 use crate::app::AppState;
-use crate::message::{Message, WorkspaceMsg};
-use crate::state::workspaces::{WorkspaceDialog, workspace_name_input_id};
+use crate::message::{ConflictChoice, Message, WorkspaceMsg};
+use crate::state::workspaces::{CollabDialog, WorkspaceDialog, workspace_name_input_id};
 
 pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
     match msg {
@@ -20,12 +20,21 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             state.chrome.open_menu = None;
             state.workspace_dialog = Some(WorkspaceDialog::Create {
                 name: String::new(),
+                template: "blank".to_owned(),
                 error: None,
             });
             iced::widget::operation::focus(workspace_name_input_id())
         }
         WorkspaceMsg::CreateNameChanged(name) => {
             typed(state, name);
+            Task::none()
+        }
+        WorkspaceMsg::CreateTemplateSelected(template) => {
+            if let Some(WorkspaceDialog::Create { template: slot, .. }) =
+                &mut state.workspace_dialog
+            {
+                *slot = template;
+            }
             Task::none()
         }
         WorkspaceMsg::CreateConfirmed => confirm_create(state),
@@ -79,6 +88,39 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
         WorkspaceMsg::GitCommit => git(state, GitAction::Commit),
         WorkspaceMsg::GitPull => git(state, GitAction::Pull),
         WorkspaceMsg::GitPush => git(state, GitAction::Push),
+        WorkspaceMsg::ConflictsOpened => {
+            open_conflicts(state);
+            Task::none()
+        }
+        WorkspaceMsg::ConflictSelected(index) => {
+            if let Some(CollabDialog::Conflicts { files, selected, .. }) =
+                &mut state.collab_dialog
+                && index < files.len()
+            {
+                *selected = index;
+            }
+            Task::none()
+        }
+        WorkspaceMsg::ConflictResolve(choice) => {
+            resolve_conflict(state, choice);
+            Task::none()
+        }
+        WorkspaceMsg::RequestHistoryOpened(id) => {
+            open_request_history(state, &id);
+            Task::none()
+        }
+        WorkspaceMsg::HistoryCommitSelected(index) => {
+            select_history_commit(state, index);
+            Task::none()
+        }
+        WorkspaceMsg::HistoryRestore => {
+            restore_history(state);
+            Task::none()
+        }
+        WorkspaceMsg::CollabClosed => {
+            state.collab_dialog = None;
+            Task::none()
+        }
     }
 }
 
@@ -99,6 +141,14 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
     }
     crate::app::boot::persist_file_workspace(state);
     let dir = state.workspace_dir.clone();
+    if matches!(action, GitAction::Commit | GitAction::Push)
+        && crate::services::vcs::has_conflicts(&dir)
+    {
+        state.status_message =
+            Some("Resolve the merge conflicts before committing or pushing.".to_owned());
+        open_conflicts(state);
+        return Task::none();
+    }
     let result = match action {
         GitAction::Init => crate::services::vcs::init(&dir)
             .map(|()| "Git initialized in the workspace folder.".to_owned()),
@@ -133,7 +183,12 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
                 }
             }
         }
-        Err(e) => state.status_message = Some(format!("Workspace Git: {e}")),
+        Err(e) => {
+            state.status_message = Some(format!("Workspace Git: {e}"));
+            if crate::services::vcs::has_conflicts(&dir) {
+                open_conflicts(state);
+            }
+        }
     }
     Task::none()
 }
@@ -160,14 +215,27 @@ fn may_manage(state: &mut AppState) -> bool {
 }
 
 fn confirm_create(state: &mut AppState) -> Task<Message> {
-    let Some(WorkspaceDialog::Create { name, .. }) = &state.workspace_dialog else {
+    let Some(WorkspaceDialog::Create { name, template, .. }) = &state.workspace_dialog else {
         return Task::none();
     };
-    let name = name.clone();
+    let (name, template) = (name.clone(), template.clone());
     match state.workspaces.create(&name) {
         Ok(info) => {
+            if template != "blank" {
+                let dir = state.workspaces.dir_of(&info);
+                if let Err(e) = nyawit_store::templates::apply(&dir, &info.name, &template) {
+                    if let Some(WorkspaceDialog::Create { error, .. }) =
+                        &mut state.workspace_dialog
+                    {
+                        *error = Some(format!(
+                            "Workspace created, but the template couldn't be written: {e}"
+                        ));
+                    }
+                    return Task::none();
+                }
+            }
             state.workspace_dialog = None;
-            // A new workspace opens at once, empty, ready to work in.
+            // A new workspace opens at once, ready to work in.
             switch(state, &info.id)
         }
         Err(e) => {
@@ -321,6 +389,7 @@ fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorkspace, dir: s
     state.export_dialog_collection = None;
     state.save_dialog = None;
     state.workspace_dialog = None;
+    state.collab_dialog = None;
     state.curl_modal_open = false;
     state.import_dialog_open = false;
     state.importing = false;
@@ -541,6 +610,113 @@ mod tests {
     }
 
     #[test]
+    fn creating_from_a_template_seeds_collections_and_environments() {
+        let dir = TempDir::new("workspaces-template");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, WorkspaceMsg::CreateOpened);
+        send(
+            &mut state,
+            WorkspaceMsg::CreateTemplateSelected("rest-crud".into()),
+        );
+        send(&mut state, WorkspaceMsg::CreateNameChanged("Shop".into()));
+        send(&mut state, WorkspaceMsg::CreateConfirmed);
+        assert_eq!(state.workspaces.active().name, "Shop");
+        assert_eq!(state.collections.len(), 1);
+        assert_eq!(state.collections[0].name, "Items API");
+        let requests: usize = state.requests.values().map(Vec::len).sum();
+        assert_eq!(requests, 5);
+        assert_eq!(state.environments.len(), 2);
+        assert!(
+            state.environments.iter().any(|e| e.is_active),
+            "an environment starts active"
+        );
+    }
+
+    #[test]
+    fn conflicts_open_resolve_and_reload() {
+        let dir = TempDir::new("workspaces-conflict");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        create(&mut state, "Team");
+        let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::NewCollection));
+        crate::app::boot::persist_file_workspace(&state);
+        // A teammate's merge left markers in the collection file.
+        let collections_dir = state.workspace_dir.join("collections");
+        let file = std::fs::read_dir(&collections_dir)
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path()
+            .join("collection.nyawit.yaml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let conflicted = text.replace(
+            "name:",
+            "<<<<<<< HEAD\nname: Ours #\n=======\nname: Theirs #\n>>>>>>> feature\nname:",
+        );
+        std::fs::write(&file, conflicted).unwrap();
+
+        send(&mut state, WorkspaceMsg::ConflictsOpened);
+        assert!(
+            matches!(&state.collab_dialog, Some(CollabDialog::Conflicts { files, .. }) if files.len() == 1),
+            "{:?}",
+            state.status_message
+        );
+        send(
+            &mut state,
+            WorkspaceMsg::ConflictResolve(ConflictChoice::Theirs),
+        );
+        assert!(state.collab_dialog.is_none());
+        let resolved = std::fs::read_to_string(&file).unwrap();
+        assert!(!resolved.contains("<<<<<<<"), "{resolved}");
+        assert!(resolved.contains("Theirs"), "{resolved}");
+    }
+
+    #[test]
+    fn request_history_lists_commits_and_restores() {
+        let dir = TempDir::new("workspaces-history");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, WorkspaceMsg::CreateOpened);
+        send(
+            &mut state,
+            WorkspaceMsg::CreateTemplateSelected("rest-crud".into()),
+        );
+        send(&mut state, WorkspaceMsg::CreateNameChanged("Shop".into()));
+        send(&mut state, WorkspaceMsg::CreateConfirmed);
+        send(&mut state, WorkspaceMsg::GitInit);
+        send(&mut state, WorkspaceMsg::GitCommit);
+        let request_id = state
+            .requests
+            .values()
+            .flatten()
+            .next()
+            .unwrap()
+            .id
+            .clone();
+        send(
+            &mut state,
+            WorkspaceMsg::RequestHistoryOpened(request_id.clone()),
+        );
+        let commits = match &state.collab_dialog {
+            Some(CollabDialog::RequestHistory { commits, preview, .. }) => {
+                assert!(preview.is_some(), "newest version previews");
+                commits.len()
+            }
+            other => panic!("history dialog expected, got {other:?}"),
+        };
+        assert_eq!(commits, 1);
+        send(&mut state, WorkspaceMsg::HistoryRestore);
+        assert!(state.collab_dialog.is_none());
+        assert!(
+            state
+                .requests
+                .values()
+                .flatten()
+                .any(|r| r.id == request_id),
+            "request still there after restore"
+        );
+    }
+
+    #[test]
     fn a_read_only_window_cant_manage_workspaces() {
         let dir = TempDir::new("workspaces-read-only");
         let mut first = crate::app::boot::load(dir.path().to_path_buf());
@@ -557,5 +733,188 @@ mod tests {
         assert!(status.contains("read-only"), "{status}");
         send(&mut second, WorkspaceMsg::CreateOpened);
         assert!(second.workspace_dialog.is_none());
+    }
+}
+
+/// Opens the conflict resolver, or says there is nothing to resolve.
+fn open_conflicts(state: &mut AppState) {
+    state.chrome.open_menu = None;
+    crate::app::boot::persist_file_workspace(state);
+    match crate::services::vcs::conflicts(&state.workspace_dir) {
+        Ok(files) if files.is_empty() => {
+            state.status_message =
+                Some("No merge conflicts in the workspace files.".to_owned());
+        }
+        Ok(files) => {
+            state.collab_dialog = Some(CollabDialog::Conflicts {
+                files,
+                selected: 0,
+                error: None,
+            });
+        }
+        Err(e) => state.status_message = Some(format!("Merge conflicts: {e}")),
+    }
+}
+
+fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
+    if !may_manage(state) {
+        return;
+    }
+    let Some(CollabDialog::Conflicts {
+        files, selected, ..
+    }) = &state.collab_dialog
+    else {
+        return;
+    };
+    let Some(path) = files.get(*selected).map(|f| f.path.clone()) else {
+        return;
+    };
+    let resolution = match choice {
+        ConflictChoice::Ours => crate::services::vcs::Resolution::Ours,
+        ConflictChoice::Theirs => crate::services::vcs::Resolution::Theirs,
+        ConflictChoice::Both => crate::services::vcs::Resolution::Both,
+    };
+    match crate::services::vcs::resolve_conflict(&state.workspace_dir, &path, &resolution) {
+        Ok(remaining) if remaining.is_empty() => {
+            state.collab_dialog = None;
+            reload_workspace(state);
+            state.status_message = Some(format!(
+                "Resolved {path}. All conflicts are resolved — commit to finish the merge."
+            ));
+        }
+        Ok(remaining) => {
+            let left = remaining.len();
+            state.collab_dialog = Some(CollabDialog::Conflicts {
+                files: remaining,
+                selected: 0,
+                error: None,
+            });
+            state.status_message =
+                Some(format!("Resolved {path}; {left} conflict(s) left."));
+        }
+        Err(e) => {
+            if let Some(CollabDialog::Conflicts { error, .. }) = &mut state.collab_dialog {
+                *error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+/// Opens one saved request's Git history: the commits that touched its
+/// YAML file in the workspace repository.
+fn open_request_history(state: &mut AppState, request_id: &str) {
+    state.chrome.open_menu = None;
+    state.sidebar.context_menu = None;
+    crate::app::boot::persist_file_workspace(state);
+    let request_name = state
+        .requests
+        .values()
+        .flatten()
+        .find(|r| r.id == request_id)
+        .map_or_else(|| "Request".to_owned(), |r| r.name.clone());
+    let path = nyawit_store::file_workspace::FileWorkspace::open(
+        &state.workspace_dir,
+        state.workspaces.active().name.as_str(),
+    )
+    .and_then(|files| files.request_path(request_id));
+    let path = match path {
+        Ok(Some(path)) => path.to_string_lossy().replace('\\', "/"),
+        Ok(None) => {
+            state.status_message = Some(
+                "This request has no workspace file yet; save it first.".to_owned(),
+            );
+            return;
+        }
+        Err(e) => {
+            state.status_message = Some(format!("Request history: {e}"));
+            return;
+        }
+    };
+    let commits = crate::services::vcs::file_log(&state.workspace_dir, &path, 50);
+    let (selected, preview) = match commits.first() {
+        Some(commit) => (
+            Some(0),
+            crate::services::vcs::file_at_commit(&state.workspace_dir, &commit.id, &path)
+                .ok()
+                .flatten(),
+        ),
+        None => (None, None),
+    };
+    state.collab_dialog = Some(CollabDialog::RequestHistory {
+        request_name,
+        path,
+        commits,
+        selected,
+        preview,
+        error: None,
+    });
+}
+
+fn select_history_commit(state: &mut AppState, index: usize) {
+    let Some(CollabDialog::RequestHistory {
+        path,
+        commits,
+        selected,
+        preview,
+        ..
+    }) = &mut state.collab_dialog
+    else {
+        return;
+    };
+    let Some(commit) = commits.get(index) else {
+        return;
+    };
+    *selected = Some(index);
+    *preview = crate::services::vcs::file_at_commit(&state.workspace_dir, &commit.id, path)
+        .ok()
+        .flatten();
+}
+
+fn restore_history(state: &mut AppState) {
+    if !may_manage(state) {
+        return;
+    }
+    let Some(CollabDialog::RequestHistory {
+        request_name,
+        path,
+        commits,
+        selected,
+        ..
+    }) = &state.collab_dialog
+    else {
+        return;
+    };
+    let Some(commit) = selected.and_then(|i| commits.get(i)) else {
+        return;
+    };
+    let (request_name, path, commit_id) = (
+        request_name.clone(),
+        path.clone(),
+        commit.id.clone(),
+    );
+    match crate::services::vcs::restore_file(&state.workspace_dir, &commit_id, &path) {
+        Ok(_) => {
+            state.collab_dialog = None;
+            reload_workspace(state);
+            state.status_message = Some(format!(
+                "'{request_name}' restored from {}. Review and commit to keep it.",
+                &commit_id[..commit_id.len().min(8)]
+            ));
+        }
+        Err(e) => {
+            if let Some(CollabDialog::RequestHistory { error, .. }) = &mut state.collab_dialog {
+                *error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+/// Reloads the active workspace from its files after they changed under
+/// the app (conflict resolution, history restore, pull).
+fn reload_workspace(state: &mut AppState) {
+    let dir = state.workspace_dir.clone();
+    let loaded = crate::app::boot::load_workspace(&dir, true);
+    if loaded.storage_error.is_none() && loaded.store.is_some() {
+        apply(state, loaded, dir);
     }
 }

@@ -9,7 +9,7 @@ quality is only ever claimed from the owner's screenshots.
 Bruno `.bru`/`.yaml`/`.yml` fidelity, Postman import/export + environments,
 clear import/export menu entries. Insomnia deferred to Phase 5.
 
-## Phase 1 — Data & collaboration
+## Phase 1 — Data & collaboration (implemented; visual check pending owner)
 - Merge-conflict UI for workspace files (detect, show both sides, resolve)
 - Per-request Git history (log/blame/restore for one request file)
 - Workspace templates (new workspace from template)

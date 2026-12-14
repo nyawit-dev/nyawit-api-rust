@@ -1,6 +1,8 @@
 use iced::Element;
 
-use crate::message::{FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, SidebarMsg};
+use crate::message::{
+    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, SidebarMsg, WorkspaceMsg,
+};
 use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
@@ -68,6 +70,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 id: id.clone(),
                 collection_id: collection_id.clone(),
             }));
+            entries.push(
+                Item::new(
+                    "Git history…",
+                    Message::Workspace(WorkspaceMsg::RequestHistoryOpened(id.clone())),
+                )
+                .icon(icons::history())
+                .into(),
+            );
             entries.push(Entry::Separator);
             entries.push(delete(SidebarMsg::DeleteRequest {
                 id,

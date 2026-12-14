@@ -108,6 +108,7 @@ pub struct AppState {
     pub storage_error: Option<String>,
     /// The modified tab waiting on the discard confirmation, by id.
     pub close_confirm_tab: Option<String>,
+    pub collab_dialog: Option<crate::state::workspaces::CollabDialog>,
     pub git_restore_confirm: Option<String>,
     pub spinner_frame: u32,
     pub palette_open: bool,
@@ -232,6 +233,7 @@ impl AppState {
             || self.curl_modal_open
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
+            || self.collab_dialog.is_some()
             || self.settings_page.is_some()
     }
 

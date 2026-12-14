@@ -10,6 +10,8 @@ pub fn workspace_name_input_id() -> iced::widget::Id {
 pub enum WorkspaceDialog {
     Create {
         name: String,
+        /// Built-in template id (`nyawit_store::templates`), "blank" for none.
+        template: String,
         error: Option<String>,
     },
     Rename {
@@ -32,4 +34,25 @@ impl WorkspaceDialog {
             Self::Delete { .. } => None,
         }
     }
+}
+
+/// The collaboration dialogs: resolving merge conflicts in workspace
+/// files, and one request's Git history.
+#[derive(Debug, Clone)]
+pub enum CollabDialog {
+    Conflicts {
+        files: Vec<crate::services::vcs::ConflictedFile>,
+        selected: usize,
+        error: Option<String>,
+    },
+    RequestHistory {
+        request_name: String,
+        /// Workspace-relative path of the request file.
+        path: String,
+        commits: Vec<crate::services::vcs::FileCommit>,
+        selected: Option<usize>,
+        /// The selected commit's version of the file, for preview.
+        preview: Option<String>,
+        error: Option<String>,
+    },
 }

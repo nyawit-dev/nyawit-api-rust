@@ -7,6 +7,7 @@
 //! [`GitError::Missing`] or [`GitError::NotARepository`] otherwise; only
 //! [`init`] creates one.
 
+mod conflicts;
 mod error;
 mod files;
 mod history;
@@ -18,14 +19,18 @@ use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, Repository};
 
+pub use conflicts::{
+    ConflictedFile, Resolution, conflicts, has_conflicts, parse_markers, resolve_conflict,
+};
 pub use error::GitError;
 pub use files::{
     FileProblem, LoadedCollections, Skipped, UnreadableFile, is_trackable, load_collections_from,
     read_commit_collections, read_commit_global_script, read_global_script, write_working_tree,
 };
 pub use history::{
-    BranchInfo, Checkout, CommitInfo, FileChange, RepoStatus, branches, checkout_branch, commit,
-    create_branch, current_branch, full_log, status, working_diff,
+    BranchInfo, Checkout, CommitInfo, FileChange, FileCommit, RepoStatus, branches,
+    checkout_branch, commit, create_branch, current_branch, file_at_commit, file_log, full_log,
+    restore_file, status, working_diff,
 };
 pub use identity::{default_identity, resolve_identity};
 pub use remote::{clone_repo, fetch, pull, push, remote_url, set_remote};

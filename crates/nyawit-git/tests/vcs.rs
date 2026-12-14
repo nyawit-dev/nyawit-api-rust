@@ -835,3 +835,119 @@ fn working_diff_is_capped() {
     assert!(diff.len() <= 2 * 1024 * 1024 + 64, "{} bytes", diff.len());
     assert!(diff.ends_with("… diff truncated at 2 MB\n"));
 }
+
+// ── Conflicts and per-file history ────────────────────────────────────────────
+
+#[test]
+fn marker_conflicts_are_detected_and_resolved() {
+    let dir = repo("vcs-conflict-markers");
+    let file = dir.path().join("collections/api/get.nyawit.yaml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "name: Get\n<<<<<<< HEAD\nurl: https://ours.example\n=======\nurl: https://theirs.example\n>>>>>>> feature\nmethod: GET\n",
+    )
+    .unwrap();
+    let found = conflicts(dir.path()).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, "collections/api/get.nyawit.yaml");
+    assert_eq!(found[0].hunks, 1);
+    assert!(found[0].ours.as_deref().unwrap().contains("ours.example"));
+    assert!(
+        found[0]
+            .theirs
+            .as_deref()
+            .unwrap()
+            .contains("theirs.example")
+    );
+    assert!(has_conflicts(dir.path()));
+
+    let remaining = resolve_conflict(dir.path(), &found[0].path, &Resolution::Theirs).unwrap();
+    assert!(remaining.is_empty());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("theirs.example") && !text.contains("<<<<<<<"),
+        "{text}"
+    );
+    // The resolution is staged, ready to commit.
+    let st = status(dir.path()).unwrap();
+    assert!(st.changes.iter().any(|c| c.path == found[0].path));
+}
+
+#[test]
+fn index_conflicts_from_a_real_merge_resolve_and_stage() {
+    let dir = repo("vcs-conflict-merge");
+    let file = dir.path().join("req.nyawit.yaml");
+    std::fs::write(&file, "name: Base\nurl: https://base.example\n").unwrap();
+    commit(dir.path(), &me(), "base").unwrap();
+    create_branch(dir.path(), "feature").unwrap();
+    std::fs::write(&file, "name: Ours\nurl: https://ours.example\n").unwrap();
+    commit(dir.path(), &me(), "ours").unwrap();
+    checkout_branch(dir.path(), "feature", Checkout::Safe).unwrap();
+    std::fs::write(&file, "name: Theirs\nurl: https://theirs.example\n").unwrap();
+    commit(dir.path(), &me(), "theirs").unwrap();
+    // Merge feature into the first branch with system git: it conflicts.
+    let main = branches(dir.path())
+        .unwrap()
+        .into_iter()
+        .find(|b| b.name != "feature")
+        .unwrap()
+        .name;
+    checkout_branch(dir.path(), &main, Checkout::Safe).unwrap();
+    let merge = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args([
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "merge",
+            "feature",
+        ])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "the merge must conflict");
+
+    let found = conflicts(dir.path()).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].ours.as_deref().unwrap().contains("Ours"));
+    assert!(found[0].theirs.as_deref().unwrap().contains("Theirs"));
+    assert!(found[0].base.as_deref().unwrap().contains("Base"));
+
+    let remaining = resolve_conflict(dir.path(), &found[0].path, &Resolution::Ours).unwrap();
+    assert!(remaining.is_empty());
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Ours"));
+    // The merge can now be committed.
+    commit(dir.path(), &me(), "merge feature").unwrap();
+}
+
+#[test]
+fn file_history_lists_only_commits_that_touched_the_file() {
+    let dir = repo("vcs-file-history");
+    let file = dir.path().join("collections/api/get.nyawit.yaml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "name: V1\n").unwrap();
+    std::fs::write(dir.path().join("other.txt"), "x").unwrap();
+    let first = commit(dir.path(), &me(), "add request").unwrap();
+    std::fs::write(dir.path().join("other.txt"), "y").unwrap();
+    commit(dir.path(), &me(), "unrelated").unwrap();
+    std::fs::write(&file, "name: V2\n").unwrap();
+    let third = commit(dir.path(), &me(), "rename request").unwrap();
+
+    let log = file_log(dir.path(), "collections/api/get.nyawit.yaml", 50);
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0].id, third);
+    assert_eq!(log[1].id, first);
+    assert_eq!(log[0].author, "Nyawit Test");
+    assert_eq!(
+        file_at_commit(dir.path(), &first, "collections/api/get.nyawit.yaml")
+            .unwrap()
+            .as_deref(),
+        Some("name: V1\n")
+    );
+    assert!(restore_file(dir.path(), &first, "collections/api/get.nyawit.yaml").unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "name: V1\n");
+    // Restore is an uncommitted edit, not a new commit.
+    assert_eq!(full_log(dir.path(), 10).len(), 3);
+}
