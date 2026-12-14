@@ -1,0 +1,331 @@
+{
+	"auth": {
+		"bearer": [
+			{
+				"key": "token",
+				"type": "string",
+				"value": "{{api_token}}"
+			}
+		],
+		"type": "bearer"
+	},
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"exec": [
+					"pm.collectionVariables.set(\"run_id\", pm.variables.replaceIn(\"{{$guid}}\"));"
+				],
+				"type": "text/javascript"
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"exec": [
+					"pm.test(\"status is not 500\", function () {",
+					"    pm.expect(pm.response.code).to.not.equal(500);",
+					"});"
+				],
+				"type": "text/javascript"
+			}
+		}
+	],
+	"info": {
+		"_postman_id": "2b1c0d9e-8f7a-4b6c-5d4e-3f2a1b0c9d8e",
+		"description": {
+			"content": "Every feature the importer should carry.",
+			"format": "text/markdown"
+		},
+		"name": "Roundtrip API",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"description": "Plain health check.",
+			"name": "Ping",
+			"request": {
+				"header": [
+					{
+						"description": "We only speak JSON",
+						"key": "Accept",
+						"value": "application/json"
+					},
+					{
+						"disabled": true,
+						"key": "X-Trace",
+						"value": "off"
+					}
+				],
+				"method": "GET",
+				"url": {
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"ping"
+					],
+					"query": [
+						{
+							"key": "verbose",
+							"value": "1"
+						},
+						{
+							"disabled": true,
+							"key": "draft",
+							"value": "1"
+						}
+					],
+					"raw": "{{base_url}}/ping?verbose=1&draft=1"
+				}
+			},
+			"response": [
+				{
+					"body": "{\"ok\": true}",
+					"code": 200,
+					"name": "OK",
+					"status": "OK"
+				}
+			]
+		},
+		{
+			"auth": {
+				"apikey": [
+					{
+						"key": "key",
+						"type": "string",
+						"value": "X-Admin-Key"
+					},
+					{
+						"key": "value",
+						"type": "string",
+						"value": "{{admin_key}}"
+					},
+					{
+						"key": "in",
+						"type": "string",
+						"value": "header"
+					}
+				],
+				"type": "apikey"
+			},
+			"description": "Needs the admin key.",
+			"event": [
+				{
+					"listen": "prerequest",
+					"script": {
+						"exec": [
+							"pm.request.headers.add({ key: \"X-Run\", value: \"{{run_id}}\" });"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"item": [
+				{
+					"item": [
+						{
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"exec": [
+											"pm.test(\"has rows\", function () {",
+											"    pm.expect(pm.response.json().rows.length).to.be.above(0);",
+											"});"
+										],
+										"type": "text/javascript"
+									}
+								}
+							],
+							"name": "Monthly report",
+							"request": {
+								"body": {
+									"mode": "raw",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									},
+									"raw": "{\n  \"month\": \"{{month}}\"\n}"
+								},
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"method": "POST",
+								"url": "{{base_url}}/admin/reports"
+							}
+						}
+					],
+					"name": "Reports"
+				},
+				{
+					"name": "Upload logo",
+					"request": {
+						"body": {
+							"formdata": [
+								{
+									"key": "alt",
+									"type": "text",
+									"value": "Logo"
+								},
+								{
+									"contentType": "image/png",
+									"key": "logo",
+									"src": "/home/me/logo.png",
+									"type": "file"
+								},
+								{
+									"disabled": true,
+									"key": "draft",
+									"type": "text",
+									"value": "true"
+								}
+							],
+							"mode": "formdata"
+						},
+						"header": [],
+						"method": "POST",
+						"url": "{{base_url}}/admin/logo"
+					}
+				}
+			],
+			"name": "Admin"
+		},
+		{
+			"name": "Login form",
+			"request": {
+				"auth": {
+					"basic": [
+						{
+							"key": "username",
+							"type": "string",
+							"value": "ada"
+						},
+						{
+							"key": "password",
+							"type": "string",
+							"value": "{{password}}"
+						}
+					],
+					"type": "basic"
+				},
+				"body": {
+					"mode": "urlencoded",
+					"urlencoded": [
+						{
+							"key": "grant_type",
+							"type": "text",
+							"value": "password"
+						},
+						{
+							"disabled": true,
+							"key": "scope",
+							"type": "text",
+							"value": "read"
+						}
+					]
+				},
+				"header": [],
+				"method": "POST",
+				"url": "{{base_url}}/oauth/token"
+			}
+		},
+		{
+			"name": "Search",
+			"request": {
+				"auth": {
+					"type": "noauth"
+				},
+				"body": {
+					"graphql": {
+						"query": "query Search($q: String!) {\n  search(q: $q) { id }\n}",
+						"variables": "{\n  \"q\": \"lamp\"\n}"
+					},
+					"mode": "graphql"
+				},
+				"header": [],
+				"method": "POST",
+				"url": "{{base_url}}/graphql"
+			}
+		},
+		{
+			"name": "Note",
+			"request": {
+				"auth": {
+					"jwt": [
+						{
+							"key": "algorithm",
+							"type": "string",
+							"value": "HS256"
+						},
+						{
+							"key": "secret",
+							"type": "string",
+							"value": "{{jwt_secret}}"
+						},
+						{
+							"key": "isSecretBase64Encoded",
+							"type": "boolean",
+							"value": false
+						},
+						{
+							"key": "payload",
+							"type": "string",
+							"value": "{\"sub\": \"ada\"}"
+						},
+						{
+							"key": "addTokenTo",
+							"type": "string",
+							"value": "header"
+						},
+						{
+							"key": "headerPrefix",
+							"type": "string",
+							"value": "Bearer"
+						}
+					],
+					"type": "jwt"
+				},
+				"body": {
+					"mode": "raw",
+					"options": {
+						"raw": {
+							"language": "text"
+						}
+					},
+					"raw": "Leave at the door"
+				},
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "text/plain"
+					}
+				],
+				"method": "PUT",
+				"url": "{{base_url}}/note"
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"type": "string",
+			"value": "https://api.example.com/v1"
+		},
+		{
+			"key": "api_token",
+			"type": "secret",
+			"value": "collection-token"
+		},
+		{
+			"disabled": true,
+			"key": "legacy_host",
+			"type": "string",
+			"value": "https://old.example.com"
+		}
+	]
+}

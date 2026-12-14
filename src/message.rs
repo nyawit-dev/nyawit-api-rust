@@ -90,7 +90,9 @@ pub enum SidebarMsg {
     ItemDragEnd,
     /// Backstop from a global listener for a release (`pressed: false`) or a
     /// new press the pressed row never saw. Only touches an active drag.
-    ItemDragStray { pressed: bool },
+    ItemDragStray {
+        pressed: bool,
+    },
     /// Escape or window focus loss mid-gesture: abandon it, no click.
     ItemDragCancel,
     /// Toggle the action menu of the tree row with this id.
@@ -368,7 +370,10 @@ pub enum ResponseMsg {
     SearchQueryChanged(String),
     /// Typing in the find bar paused: scan for query edit `edit` of tab
     /// `tab_id` unless something newer came first.
-    SearchSettled { tab_id: String, edit: u64 },
+    SearchSettled {
+        tab_id: String,
+        edit: u64,
+    },
     SearchToggleCase,
     /// Enter / F3 and Shift+Enter / Shift+F3: step matches, wrapping.
     SearchNext,
@@ -472,7 +477,10 @@ pub enum GitMsg {
     RemoveRepo(String),
     /// Remove the repository, deleting its collections from the workspace or
     /// keeping them out of every repository.
-    ConfirmRemoveRepo { id: String, keep_collections: bool },
+    ConfirmRemoveRepo {
+        id: String,
+        keep_collections: bool,
+    },
     CommitMessageChanged(String),
     Commit,
     RemoteUrlChanged(String),
@@ -519,7 +527,10 @@ pub struct RepoSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoHealth {
-    Ready { branch: String, changes: usize },
+    Ready {
+        branch: String,
+        changes: usize,
+    },
     /// The folder is gone: moved, deleted or on an unmounted drive.
     Missing,
     /// The folder exists but is no longer a repository.
@@ -602,7 +613,7 @@ pub enum ClashChoice {
 
 #[derive(Debug, Clone)]
 pub enum ImportMsg {
-    /// Pick a collection file (Postman, OpenAPI, HTTPie or Nyawit API) to import.
+    /// Pick a collection file (Bruno, Postman, OpenAPI, HTTPie or Nyawit API) to import.
     ImportCollectionFile,
     OpenExportDialog(String),
     CloseExportDialog,
@@ -610,6 +621,10 @@ pub enum ImportMsg {
     ExportIncludeSecretsToggled,
     ExportCollection(String),
     ExportCollectionJson(String),
+    /// Export dialog: Bruno `.bru` collection file.
+    ExportCollectionBruno(String),
+    /// Export dialog: Bruno OpenCollection `.yml` file.
+    ExportCollectionBrunoYaml(String),
     ExportAllCollections,
     CollectionsImported(crate::services::import::ImportOutcome),
     /// Start card: fill in the sample request and send it.
@@ -719,7 +734,11 @@ pub enum AppMsg {
     /// Close whichever menu is open.
     MenuDismissed,
     /// The tab strip scrolled: offset, visible width and content width.
-    TabStripScrolled { offset: f32, viewport: f32, content: f32 },
+    TabStripScrolled {
+        offset: f32,
+        viewport: f32,
+        content: f32,
+    },
     /// Window is closing — persist session before the process exits.
     WindowCloseRequested(iced::window::Id),
     AutoSaveSession,
@@ -735,7 +754,10 @@ pub enum AppMsg {
     /// A queued storage write failed once it reached the database.
     StoreFailed(String),
     /// Saving tab `tab_id` as a request failed once it reached the database.
-    RequestSaveFailed { tab_id: String, error: String },
+    RequestSaveFailed {
+        tab_id: String,
+        error: String,
+    },
     Noop,
 }
 

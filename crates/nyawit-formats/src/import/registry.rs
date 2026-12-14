@@ -35,6 +35,7 @@ impl FormatRegistry {
         Self {
             importers: vec![
                 Box::new(Postman),
+                Box::new(PostmanEnvironment),
                 Box::new(Native),
                 Box::new(HttpieExport),
                 Box::new(OpenApi),
@@ -131,6 +132,28 @@ impl Importer for Postman {
 
     fn import(&self, text: &str) -> Result<ImportOutcome, String> {
         postman::import(text)
+    }
+}
+
+struct PostmanEnvironment;
+
+impl Importer for PostmanEnvironment {
+    fn name(&self) -> &'static str {
+        "Postman environment"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        if head.contains("_postman_variable_scope") {
+            Confidence::Certain
+        } else if head.contains("\"values\"") && head.contains("\"key\"") {
+            Confidence::Possible
+        } else {
+            Confidence::No
+        }
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        postman::import_environment(text)
     }
 }
 
@@ -311,7 +334,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection or line list."
+            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection or line list."
         );
     }
 }

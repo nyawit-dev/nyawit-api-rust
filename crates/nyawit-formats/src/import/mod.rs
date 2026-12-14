@@ -10,7 +10,10 @@ mod registry;
 pub mod swagger;
 mod yaml;
 
-pub use bruno::{export_bru as bruno_export_bru, export_yaml as bruno_export_yaml};
+pub use bruno::{
+    export_bru as bruno_export_bru, export_bru_with_environments, export_yaml as bruno_export_yaml,
+    export_yaml_with_environments,
+};
 pub use registry::{Confidence, FormatRegistry, Importer};
 
 use std::borrow::Cow;

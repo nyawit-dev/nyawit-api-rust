@@ -5,9 +5,12 @@
 //! A single `.bru` file holds one request, so it imports as a collection of
 //! one; a whole `.bru` collection exports as the tree of files Bruno keeps
 //! on disk. YAML exports as one bundled `OpenCollection` document. Nyawit API
-//! requests have no documentation field and only pre-request and test
-//! scripts, so `docs` blocks are reported as warnings and Bruno's
-//! post-response script and tests share the test script.
+//! requests have no documentation, tags or per-request settings fields and
+//! only pre-request and test scripts, so `docs`, tags and non-default
+//! `settings` are reported as warnings and Bruno's post-response script and
+//! tests share the test script. Auth schemes Nyawit API can't send (digest,
+//! NTLM, AWS Signature v4, WSSE, OAuth 1.0, an OAuth 2.0 flow with no saved
+//! token) and file bodies likewise import with a warning, without that part.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -219,9 +222,96 @@ fn warn_docs(warnings: &mut Vec<String>, name: &str, docs: &str) {
 }
 
 fn warn_unsupported_auth(warnings: &mut Vec<String>, name: &str, kind: &str) {
+    let kind = match kind {
+        "awsv4" => "AWS Signature v4",
+        "oauth1" => "OAuth 1.0",
+        "oauth2" => "OAuth 2.0",
+        "ntlm" => "NTLM",
+        "wsse" => "WSSE",
+        "jwt" => "JWT",
+        other => other,
+    };
     warnings.push(format!(
         "\"{name}\" uses {kind} auth, which Nyawit API can't send, so it was imported without auth"
     ));
+}
+
+fn warn_tags(warnings: &mut Vec<String>, name: &str, tags: &[String]) {
+    let tags: Vec<&str> = tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    if !tags.is_empty() {
+        warnings.push(format!(
+            "\"{name}\" has tags ({}), which Nyawit API requests can't store, so they were not imported",
+            tags.join(", ")
+        ));
+    }
+}
+
+/// The `settings` rows that differ from Bruno's defaults, as `key: value`
+/// text. Nyawit API has no per-request timeout, redirect or URL-encoding
+/// settings, so only the defaults (which Bruno writes into every file)
+/// pass silently.
+fn non_default_settings(rows: &[(String, String)]) -> Vec<String> {
+    rows.iter()
+        .filter(|(key, value)| {
+            let value = value.trim();
+            !matches!(
+                (key.as_str(), value),
+                ("timeout", "0")
+                    | ("followRedirects" | "encodeUrl", "true")
+                    | ("maxRedirects", "5")
+            )
+        })
+        .map(|(key, value)| format!("{key}: {}", value.trim()))
+        .collect()
+}
+
+fn warn_settings(warnings: &mut Vec<String>, name: &str, rows: &[(String, String)]) {
+    let settings = non_default_settings(rows);
+    if !settings.is_empty() {
+        warnings.push(format!(
+            "\"{name}\" has request settings Nyawit API can't store ({}), so they were not imported",
+            settings.join(", ")
+        ));
+    }
+}
+
+/// An OAuth 2.0 saved access token as the auth Nyawit API can send: a bearer
+/// token normally, an API key when Bruno puts the token in the query or
+/// under a prefix other than `Bearer`.
+fn oauth2_token_auth(
+    name: &str,
+    token: String,
+    placement: &str,
+    prefix: &str,
+    query_param: &str,
+    warnings: &mut Vec<String>,
+) -> AuthSetting {
+    warnings.push(format!(
+        "\"{name}\" uses OAuth 2.0 auth; its saved access token was imported, and the OAuth flow itself was not"
+    ));
+    if placement.to_ascii_lowercase().starts_with("query") {
+        AuthSetting::Set(Auth::ApiKey {
+            name: if query_param.is_empty() {
+                "access_token".to_owned()
+            } else {
+                query_param.to_owned()
+            },
+            value: token,
+            location: ApiKeyLocation::Query,
+        })
+    } else if prefix.is_empty() || prefix == "Bearer" {
+        AuthSetting::Set(Auth::Bearer { token })
+    } else {
+        AuthSetting::Set(Auth::ApiKey {
+            name: "Authorization".to_owned(),
+            value: format!("{prefix} {token}"),
+            location: ApiKeyLocation::Header,
+        })
+    }
 }
 
 /// The auth a request ends up with, resolving `inherit` against its parent.
@@ -336,6 +426,9 @@ struct Body {
     text: String,
     graphql_variables: String,
     form_fields: Vec<FormField>,
+    /// The `Content-Type` Bruno implies for a body kind Nyawit API folds
+    /// into text (XML, SPARQL), kept as a header so the wire type survives.
+    content_type: Option<&'static str>,
 }
 
 impl Default for Body {
@@ -345,6 +438,7 @@ impl Default for Body {
             text: String::new(),
             graphql_variables: String::new(),
             form_fields: Vec::new(),
+            content_type: None,
         }
     }
 }
@@ -363,6 +457,15 @@ impl Body {
         req.body = self.text;
         req.graphql_variables = self.graphql_variables;
         req.form_data_fields = self.form_fields;
+        if let Some(content_type) = self.content_type
+            && !req
+                .headers
+                .iter()
+                .any(|h| h.key.eq_ignore_ascii_case("content-type"))
+        {
+            req.headers
+                .push(key_value("Content-Type", content_type, true));
+        }
     }
 }
 
@@ -379,6 +482,15 @@ impl Block {
     /// disables a row; a value may be a `'''…'''` multiline string or carry
     /// a type annotation (`@number 42`), which is dropped.
     fn rows(&self) -> Vec<(String, String, bool)> {
+        self.rows_annotated()
+            .into_iter()
+            .map(|(key, value, enabled, _)| (key, value, enabled))
+            .collect()
+    }
+
+    /// [`Block::rows`], with each value's type annotation (`number`,
+    /// `boolean`, …) kept beside it.
+    fn rows_annotated(&self) -> Vec<(String, String, bool, Option<&'static str>)> {
         let mut rows = Vec::new();
         let mut lines = self.content.lines().peekable();
         while let Some(line) = lines.next() {
@@ -412,15 +524,18 @@ impl Block {
                     .trim()
                     .clone_into(&mut value);
             }
-            for annotation in ["@number ", "@boolean ", "@object ", "@string "] {
-                if value.starts_with(annotation) {
-                    let start = annotation.len() + value[annotation.len()..].len()
-                        - value[annotation.len()..].trim_start().len();
+            let mut annotation = None;
+            for kind in ["number", "boolean", "object", "string"] {
+                let prefix = format!("@{kind} ");
+                if value.starts_with(&prefix) {
+                    let start = prefix.len() + value[prefix.len()..].len()
+                        - value[prefix.len()..].trim_start().len();
                     value.drain(..start);
+                    annotation = Some(kind);
                 }
             }
             if !key.is_empty() {
-                rows.push((key.to_owned(), value, enabled));
+                rows.push((key.to_owned(), value, enabled, annotation));
             }
         }
         rows
@@ -655,6 +770,21 @@ pub fn import_bru(text: &str) -> Result<ImportOutcome, String> {
     if let Some(docs) = block(&blocks, "docs") {
         warn_docs(&mut warnings, &name, &docs.text());
     }
+    if let Some(settings) = block(&blocks, "settings") {
+        let rows: Vec<(String, String)> = settings
+            .rows()
+            .into_iter()
+            .map(|(key, value, _)| (key, value))
+            .collect();
+        warn_settings(&mut warnings, &name, &rows);
+    }
+    if let Some(tags) = meta.and_then(|m| m.get("tags")) {
+        warn_tags(
+            &mut warnings,
+            &name,
+            &tags.split(',').map(str::to_owned).collect::<Vec<_>>(),
+        );
+    }
     warn_unknown_bru_blocks(&blocks, &mut warnings);
 
     let environments = (!variables.is_empty())
@@ -727,6 +857,21 @@ fn bru_without_request(
     if let Some(docs) = block(blocks, "docs") {
         warn_docs(warnings, &collection.name.clone(), &docs.text());
     }
+    if let Some(settings) = block(blocks, "settings") {
+        let rows: Vec<(String, String)> = settings
+            .rows()
+            .into_iter()
+            .map(|(key, value, _)| (key, value))
+            .collect();
+        warn_settings(warnings, &collection.name.clone(), &rows);
+    }
+    if let Some(tags) = block(blocks, "meta").and_then(|m| m.get("tags")) {
+        warn_tags(
+            warnings,
+            &collection.name.clone(),
+            &tags.split(',').map(str::to_owned).collect::<Vec<_>>(),
+        );
+    }
     let environments = (!variables.is_empty())
         .then(|| environment(collection.name.clone(), variables))
         .into_iter()
@@ -753,14 +898,18 @@ fn bru_vars_script(blocks: &[Block], name: &str) -> String {
     let Some(vars) = block(blocks, name) else {
         return String::new();
     };
-    vars.rows()
+    vars.rows_annotated()
         .iter()
-        .filter(|(_, _, enabled)| *enabled)
-        .map(|(key, value, _)| {
+        .filter(|(_, _, enabled, _)| *enabled)
+        .map(|(key, value, _, annotation)| {
             let value = if let Some(rest) = value.strip_prefix("$res") {
                 format!("res{rest}")
             } else if let Some(rest) = value.strip_prefix("$req") {
                 format!("req{rest}")
+            } else if matches!(annotation, Some("number" | "boolean" | "object"))
+                && serde_json::from_str::<Value>(value).is_ok()
+            {
+                value.clone()
             } else {
                 json!(value).to_string()
             };
@@ -869,20 +1018,33 @@ fn bru_auth(
             value: field("value"),
             location: api_key_location(&field("placement")),
         }),
+        "cookie" => AuthSetting::Set(Auth::Cookie {
+            cookies: ["cookie", "cookies", "value"]
+                .iter()
+                .map(|key| field(key))
+                .find(|value| !value.is_empty())
+                .unwrap_or_default(),
+        }),
         "oauth2" => {
             let token = ["access_token", "accessToken", "token"]
                 .iter()
                 .map(|key| field(key))
                 .find(|token| !token.is_empty());
             match token {
-                Some(token) => {
-                    warnings.push(format!(
-                        "\"{name}\" uses OAuth 2.0 auth; its saved access token was imported as a bearer token, and the OAuth flow itself was not"
-                    ));
-                    AuthSetting::Set(Auth::Bearer { token })
-                }
+                Some(token) => oauth2_token_auth(
+                    name,
+                    token,
+                    &field("token_placement"),
+                    &["token_header_prefix", "token_prefix", "tokenPrefix"]
+                        .iter()
+                        .map(|key| field(key))
+                        .find(|prefix| !prefix.is_empty())
+                        .unwrap_or_else(|| "Bearer".to_owned()),
+                    &field("token_query_param"),
+                    warnings,
+                ),
                 None => {
-                    warn_unsupported_auth(warnings, name, "OAuth 2.0");
+                    warn_unsupported_auth(warnings, name, "oauth2");
                     AuthSetting::Set(Auth::None)
                 }
             }
@@ -899,6 +1061,35 @@ fn api_key_location(placement: &str) -> ApiKeyLocation {
         ApiKeyLocation::Query
     } else {
         ApiKeyLocation::Header
+    }
+}
+
+/// A form body. Nyawit API sends a form as multipart only when it has a
+/// file field and urlencoded otherwise, so a multipart form of text fields
+/// alone (or a urlencoded form carrying a file) changes encoding on the
+/// wire; say so rather than let it pass silently.
+fn form_body(
+    mode: &str,
+    form_fields: Vec<FormField>,
+    name: &str,
+    warnings: &mut Vec<String>,
+) -> Body {
+    let has_file = form_fields
+        .iter()
+        .any(|f| f.enabled && f.field_type == FormFieldType::File);
+    if mode == "multipart-form" && !has_file && !form_fields.is_empty() {
+        warnings.push(format!(
+            "\"{name}\" has a multipart form with no file field; Nyawit API sends such a form urlencoded, so its encoding will differ"
+        ));
+    }
+    if mode == "form-urlencoded" && has_file {
+        warnings.push(format!(
+            "\"{name}\" has a urlencoded form with a file field; Nyawit API sends such a form as multipart, so its encoding will differ"
+        ));
+    }
+    Body {
+        form_fields,
+        ..Body::new(BodyType::FormData, String::new())
     }
 }
 
@@ -922,10 +1113,21 @@ fn bru_body(blocks: &[Block], mode: Option<&str>, name: &str, warnings: &mut Vec
             BodyType::Json,
             content.map_or_else(String::new, Block::text),
         ),
-        "text" | "xml" | "sparql" => Body::new(
+        "text" => Body::new(
             BodyType::Text,
             content.map_or_else(String::new, Block::text),
         ),
+        "xml" | "sparql" => Body {
+            content_type: Some(if mode == "xml" {
+                "application/xml"
+            } else {
+                "application/sparql-query"
+            }),
+            ..Body::new(
+                BodyType::Text,
+                content.map_or_else(String::new, Block::text),
+            )
+        },
         "graphql" => Body {
             graphql_variables: block_text(blocks, "body:graphql:vars"),
             ..Body::new(
@@ -933,15 +1135,17 @@ fn bru_body(blocks: &[Block], mode: Option<&str>, name: &str, warnings: &mut Vec
                 content.map_or_else(String::new, Block::text),
             )
         },
-        "form-urlencoded" | "multipart-form" => Body {
-            form_fields: content.map_or_default(|b| {
+        "form-urlencoded" | "multipart-form" => form_body(
+            &mode,
+            content.map_or_default(|b| {
                 b.rows()
                     .iter()
                     .map(|(key, value, enabled)| bru_form_field(key, value, *enabled))
                     .collect()
             }),
-            ..Body::new(BodyType::FormData, String::new())
-        },
+            name,
+            warnings,
+        ),
         other => {
             warnings.push(format!(
                 "\"{name}\" has a {other} body, which Nyawit API can't send, so it was imported without a body"
@@ -951,8 +1155,9 @@ fn bru_body(blocks: &[Block], mode: Option<&str>, name: &str, warnings: &mut Vec
     }
 }
 
-/// One form row. A multipart file row is `key: @file(path) @contentType(type)`;
-/// the file's content isn't read, so it has to be picked again before sending.
+/// One form row. A multipart file row is `key: @file(path) @contentType(type)`
+/// and a text row may carry the same trailing `@contentType(type)`; the
+/// file's content isn't read, so it has to be picked again before sending.
 fn bru_form_field(key: &str, value: &str, enabled: bool) -> FormField {
     if let Some(rest) = value.strip_prefix("@file(") {
         let (path, rest) = rest.split_once(')').unwrap_or((rest, ""));
@@ -962,6 +1167,12 @@ fn bru_form_field(key: &str, value: &str, enabled: bool) -> FormField {
             .and_then(|rest| rest.strip_suffix(')'))
             .map(str::to_owned);
         return form_field(key, "", enabled, Some(path.to_owned()), mime);
+    }
+    if let Some((text, mime)) = value.rsplit_once(" @contentType(")
+        && let Some(mime) = mime.strip_suffix(')')
+        && !mime.contains(['(', ')', ' '])
+    {
+        return form_field(key, text, enabled, None, Some(mime.to_owned()));
     }
     form_field(key, value, enabled, None, None)
 }
@@ -1146,6 +1357,9 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
             &text_of(Some(docs)),
         );
     }
+    if !single_request {
+        warn_yaml_info(&mut warnings, &collection.name.clone(), &info);
+    }
 
     let mut environments = yaml_environments(&root);
     if !collection_variables.is_empty() {
@@ -1180,6 +1394,33 @@ struct YamlImporter {
     folder_variables: HashMap<String, String>,
 }
 
+/// A YAML `settings` value as rows for [`warn_settings`].
+fn yaml_settings_rows(value: Option<&Value>) -> Vec<(String, String)> {
+    match value {
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(key, value)| (key.clone(), text_of(Some(value))))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Warn about the `info` fields Nyawit API can't store: tags and a
+/// description.
+fn warn_yaml_info(warnings: &mut Vec<String>, name: &str, info: &Value) {
+    let tags: Vec<String> = match field(info, "tags") {
+        Some(Value::Array(tags)) => tags.iter().map(|tag| text_of(Some(tag))).collect(),
+        Some(Value::String(tags)) => tags.split(',').map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    warn_tags(warnings, name, &tags);
+    for key in ["description", "summary"] {
+        if let Some(text) = field(info, key) {
+            warn_docs(warnings, name, &text_of(Some(text)));
+        }
+    }
+}
+
 impl YamlImporter {
     /// The defaults `request` (a collection's or folder's) adds to
     /// `inherited`, with the scripts beside it in `owner`.
@@ -1197,12 +1438,24 @@ impl YamlImporter {
             .map(|(key, value, enabled)| key_value(key, value, *enabled))
             .collect();
         next.headers = merge_headers(&next.headers, headers);
-        let (pre, post) = self.scripts(owner, "");
-        if !pre.is_empty() {
-            next.pre_scripts.push(pre);
+        let owner_name = text_of(field(owner, "info").and_then(|info| field(info, "name")));
+        for settings in [field(owner, "settings"), field(request, "settings")] {
+            warn_settings(
+                &mut self.warnings,
+                &owner_name,
+                &yaml_settings_rows(settings),
+            );
         }
-        if !post.is_empty() {
-            next.post_scripts.push(post);
+        // Scripts live beside the defaults (`runtime.scripts`) or inside
+        // them (`request.scripts`), depending on the writer.
+        for source in [owner, request] {
+            let (pre, post) = self.scripts(source, "");
+            if !pre.is_empty() && !next.pre_scripts.contains(&pre) {
+                next.pre_scripts.push(pre);
+            }
+            if !post.is_empty() && !next.post_scripts.contains(&post) {
+                next.post_scripts.push(post);
+            }
         }
         next
     }
@@ -1253,6 +1506,7 @@ impl YamlImporter {
         if let Some(docs) = field(item, "docs") {
             warn_docs(&mut self.warnings, &name, &text_of(Some(docs)));
         }
+        warn_yaml_info(&mut self.warnings, &name, info);
         let children = field(item, "items")
             .and_then(Value::as_array)
             .cloned()
@@ -1328,6 +1582,22 @@ impl YamlImporter {
         if let Some(docs) = field(item, "docs") {
             warn_docs(&mut self.warnings, &name, &text_of(Some(docs)));
         }
+        warn_yaml_info(&mut self.warnings, &name, &info);
+        warn_settings(
+            &mut self.warnings,
+            &name,
+            &yaml_settings_rows(field(item, "settings").or_else(|| field(&http, "settings"))),
+        );
+        let examples = field(item, "examples").or_else(|| field(&http, "examples"));
+        if examples.is_some_and(|examples| match examples {
+            Value::Array(examples) => !examples.is_empty(),
+            Value::Object(examples) => !examples.is_empty(),
+            _ => true,
+        }) {
+            self.warnings.push(format!(
+                "\"{name}\" has saved response examples, which Nyawit API requests can't store, so they were not imported"
+            ));
+        }
         Some(req)
     }
 
@@ -1342,6 +1612,11 @@ impl YamlImporter {
             match list {
                 Value::Array(scripts) => {
                     for script in scripts {
+                        if script.get("disabled").and_then(Value::as_bool) == Some(true)
+                            || script.get("enabled").and_then(Value::as_bool) == Some(false)
+                        {
+                            continue;
+                        }
                         let kind = text_of(field(script, "type"));
                         let code = text_of(field(script, "code").or_else(|| field(script, "data")));
                         match kind.as_str() {
@@ -1367,6 +1642,59 @@ impl YamlImporter {
                 _ => {}
             }
         }
+        // Runtime variables and set-variable actions are Bruno's declarative
+        // `vars:pre-request`/`vars:post-response`; keep them as the script
+        // that sets them, in their phase.
+        let mut var_scripts: Vec<(bool, String)> = Vec::new();
+        match field(&runtime, "variables") {
+            Some(Value::Array(vars)) => {
+                var_scripts.extend(vars.iter().filter_map(|var| yaml_var_script(var, None)));
+            }
+            Some(Value::Object(phases)) => {
+                for (phase, vars) in phases {
+                    if let Some(vars) = vars.as_array() {
+                        var_scripts.extend(
+                            vars.iter()
+                                .filter_map(|var| yaml_var_script(var, Some(phase))),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(actions) = field(&runtime, "actions").and_then(Value::as_array) {
+            let mut unknown: Vec<String> = Vec::new();
+            for action in actions {
+                if action.get("disabled").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                let kind = text_of(field(action, "type"));
+                if matches!(kind.as_str(), "set-variable" | "setVariable" | "set-var") {
+                    if let Some(script) = yaml_action_script(action) {
+                        var_scripts.push(script);
+                    }
+                } else if !kind.is_empty() && !unknown.contains(&kind) {
+                    unknown.push(kind);
+                }
+            }
+            if !unknown.is_empty() {
+                self.warnings.push(format!(
+                    "\"{}\" has Bruno runtime actions Nyawit API can't run ({}), so they were not imported",
+                    if name.is_empty() { "a request" } else { name },
+                    unknown.join(", ")
+                ));
+            }
+        }
+        let mut pre_vars = Vec::new();
+        for (post_phase, script) in var_scripts {
+            if post_phase {
+                post.push(script);
+            } else {
+                pre_vars.push(script);
+            }
+        }
+        pre_vars.extend(pre);
+        pre = pre_vars;
         if let Some(assertions) = field(&runtime, "assertions").and_then(Value::as_array) {
             let rows: Vec<String> = assertions
                 .iter()
@@ -1391,6 +1719,110 @@ impl YamlImporter {
         }
         (join_scripts(&pre, ""), join_scripts(&post, ""))
     }
+}
+
+/// Whether a runtime phase runs after the response.
+fn post_phase(phase: &str) -> bool {
+    let phase = phase.to_ascii_lowercase();
+    phase.contains("after") || phase.contains("post") || phase.contains("test")
+}
+
+/// The script setting one variable, as (runs after the response, code).
+fn set_var_script(name: &str, value: &str, scope: &str, phase: &str) -> (bool, String) {
+    let setter = match scope.to_ascii_lowercase().as_str() {
+        "environment" | "env" => "bru.setEnvVar",
+        "collection" => "bru.setCollectionVar",
+        "folder" => "bru.setFolderVar",
+        _ => "bru.setVar",
+    };
+    (
+        post_phase(phase),
+        format!("{setter}({}, {value});", json!(name)),
+    )
+}
+
+/// A runtime variable's value as a script expression: an `expression`, a
+/// `$res`/`$req` reference, or a literal.
+fn var_value_script(var: &Value) -> String {
+    if let Some(expression) = field(var, "expression") {
+        let expression = text_of(Some(expression));
+        if let Some(rest) = expression.strip_prefix("$res") {
+            return format!("res{rest}");
+        }
+        if let Some(rest) = expression.strip_prefix("$req") {
+            return format!("req{rest}");
+        }
+        return expression;
+    }
+    match field(var, "value") {
+        Some(Value::String(text)) => {
+            if let Some(rest) = text.strip_prefix("$res") {
+                format!("res{rest}")
+            } else if let Some(rest) = text.strip_prefix("$req") {
+                format!("req{rest}")
+            } else {
+                json!(text).to_string()
+            }
+        }
+        Some(value) => value.to_string(),
+        None => json!("").to_string(),
+    }
+}
+
+/// One `runtime.variables` row as the script that sets it.
+fn yaml_var_script(var: &Value, phase: Option<&str>) -> Option<(bool, String)> {
+    if var.get("disabled").and_then(Value::as_bool) == Some(true)
+        || var.get("enabled").and_then(Value::as_bool) == Some(false)
+    {
+        return None;
+    }
+    let name = text_of(field(var, "name").or_else(|| field(var, "key")));
+    if name.is_empty() {
+        return None;
+    }
+    let phase = phase.map_or_else(
+        || {
+            text_of(
+                field(var, "phase")
+                    .or_else(|| field(var, "type"))
+                    .or_else(|| field(var, "when")),
+            )
+        },
+        str::to_owned,
+    );
+    Some(set_var_script(
+        &name,
+        &var_value_script(var),
+        &text_of(field(var, "scope")),
+        &phase,
+    ))
+}
+
+/// One `runtime.actions` set-variable action as the script that sets it.
+fn yaml_action_script(action: &Value) -> Option<(bool, String)> {
+    let variable = field(action, "variable").cloned().unwrap_or(Value::Null);
+    let (name, scope) = match &variable {
+        Value::String(name) => (name.clone(), text_of(field(action, "scope"))),
+        _ => (
+            text_of(field(&variable, "name").or_else(|| field(&variable, "key"))),
+            text_of(field(&variable, "scope").or_else(|| field(action, "scope"))),
+        ),
+    };
+    if name.is_empty() {
+        return None;
+    }
+    let selector = field(action, "selector").cloned().unwrap_or(Value::Null);
+    let source = if field(&selector, "expression").is_some() {
+        selector
+    } else {
+        action.clone()
+    };
+    Some(set_var_script(
+        &name,
+        &var_value_script(&source),
+        &scope,
+        &text_of(field(action, "phase").or_else(|| field(action, "when"))),
+    ))
 }
 
 fn seq_of(info: &Value, index: usize) -> i64 {
@@ -1443,7 +1875,23 @@ fn yaml_auth(value: &Value, name: &str, warnings: &mut Vec<String>) -> Option<Au
         });
     }
     let kind = text_of(field(value, "type"));
-    let field_text = |key: &str| text_of(field(value, key));
+    // Credentials sit flat under `auth` or nested under the scheme's own
+    // name (`auth: {type: basic, basic: {username: …}}`), by writer.
+    let nested = field(value, &kind).cloned().unwrap_or(Value::Null);
+    let field_text = |key: &str| {
+        let nested_value = text_of(field(&nested, key));
+        if nested_value.is_empty() {
+            text_of(field(value, key))
+        } else {
+            nested_value
+        }
+    };
+    let first_text = |keys: &[&str]| {
+        keys.iter()
+            .map(|key| field_text(key))
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+    };
     Some(match kind.as_str() {
         "inherit" => AuthSetting::Inherit,
         "none" | "" => AuthSetting::Set(Auth::None),
@@ -1455,29 +1903,41 @@ fn yaml_auth(value: &Value, name: &str, warnings: &mut Vec<String>) -> Option<Au
             pass: field_text("password"),
         }),
         "apikey" => AuthSetting::Set(Auth::ApiKey {
-            name: field_text("key"),
+            name: first_text(&["key", "name"]),
             value: field_text("value"),
             location: api_key_location(&field_text("placement")),
         }),
         "cookie" => AuthSetting::Set(Auth::Cookie {
-            cookies: field_text("value"),
+            cookies: first_text(&["cookie", "cookies", "value"]),
         }),
         "oauth2" => {
-            let token = ["accessToken", "access_token", "token"]
-                .iter()
-                .map(|key| field_text(key))
-                .find(|token| !token.is_empty());
-            match token {
-                Some(token) => {
-                    warnings.push(format!(
-                        "\"{name}\" uses OAuth 2.0 auth; its saved access token was imported as a bearer token, and the OAuth flow itself was not"
-                    ));
-                    AuthSetting::Set(Auth::Bearer { token })
-                }
-                None => {
-                    warn_unsupported_auth(warnings, name, "OAuth 2.0");
-                    AuthSetting::Set(Auth::None)
-                }
+            let token = first_text(&["accessToken", "access_token", "token"]);
+            if token.is_empty() {
+                warn_unsupported_auth(warnings, name, "oauth2");
+                AuthSetting::Set(Auth::None)
+            } else {
+                let prefix_keys = [
+                    "tokenHeaderPrefix",
+                    "token_header_prefix",
+                    "tokenPrefix",
+                    "token_prefix",
+                ];
+                let prefix = if prefix_keys
+                    .iter()
+                    .any(|key| field(&nested, key).is_some() || field(value, key).is_some())
+                {
+                    first_text(&prefix_keys)
+                } else {
+                    "Bearer".to_owned()
+                };
+                oauth2_token_auth(
+                    name,
+                    token,
+                    &first_text(&["tokenPlacement", "token_placement"]),
+                    &prefix,
+                    &first_text(&["tokenQueryParam", "token_query_param"]),
+                    warnings,
+                )
             }
         }
         other => {
@@ -1518,7 +1978,15 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
     match kind.as_str() {
         "none" | "" => Body::default(),
         "json" => Body::new(BodyType::Json, body_text(&data)),
-        "text" | "xml" | "sparql" => Body::new(BodyType::Text, body_text(&data)),
+        "text" => Body::new(BodyType::Text, body_text(&data)),
+        "xml" | "sparql" => Body {
+            content_type: Some(if kind == "xml" {
+                "application/xml"
+            } else {
+                "application/sparql-query"
+            }),
+            ..Body::new(BodyType::Text, body_text(&data))
+        },
         "graphql" => {
             let (query, variables) = match &data {
                 Value::Object(_) => (
@@ -1537,10 +2005,9 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
                 ..Body::new(BodyType::GraphQL, query)
             }
         }
-        "form-urlencoded" | "multipart-form" => Body {
-            form_fields: yaml_form_fields(&data),
-            ..Body::new(BodyType::FormData, String::new())
-        },
+        "form-urlencoded" | "multipart-form" => {
+            form_body(&kind, yaml_form_fields(&data), name, warnings)
+        }
         other => {
             warnings.push(format!(
                 "\"{name}\" has a {other} body, which Nyawit API can't send, so it was imported without a body"
@@ -1678,22 +2145,28 @@ fn unique_path(path: String, used: &mut HashSet<String>) -> String {
     unreachable!("the counter always finds a free path")
 }
 
-/// One parent's children in sidebar order, folders first, each with the
-/// `seq` Bruno orders it by.
+/// One parent's children in `sort_order`, folders and requests interleaved
+/// as Bruno's `seq` interleaves them (a folder wins a tie, which is how a
+/// collection built in the app numbers its two kinds), each with the `seq`
+/// Bruno orders it by.
 fn ordered<'a>(
     groups: &'a [ImportedGroup],
     requests: &'a [SavedRequest],
 ) -> Vec<(i64, Option<&'a ImportedGroup>, Option<&'a SavedRequest>)> {
-    let mut groups: Vec<&ImportedGroup> = groups.iter().collect();
-    groups.sort_by_key(|group| group.sort_order);
-    let mut requests: Vec<&SavedRequest> = requests.iter().collect();
-    requests.sort_by_key(|request| request.sort_order);
-    groups
+    let mut children: Vec<(i64, bool, Option<&ImportedGroup>, Option<&SavedRequest>)> = groups
+        .iter()
+        .map(|group| (group.sort_order, true, Some(group), None))
+        .chain(
+            requests
+                .iter()
+                .map(|request| (request.sort_order, false, None, Some(request))),
+        )
+        .collect();
+    children.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    children
         .into_iter()
-        .map(|group| (Some(group), None))
-        .chain(requests.into_iter().map(|request| (None, Some(request))))
         .enumerate()
-        .map(|(index, (group, request))| {
+        .map(|(index, (_, _, group, request))| {
             (i64::try_from(index).unwrap_or(i64::MAX) + 1, group, request)
         })
         .collect()
@@ -1897,7 +2370,20 @@ fn bru_body_mode(req: &SavedRequest) -> &'static str {
     match req.body_type {
         BodyType::None => "none",
         BodyType::Json => "json",
-        BodyType::Text => "text",
+        // A text body whose Content-Type says XML or SPARQL exports as that
+        // Bruno body kind, which is how it most likely arrived.
+        BodyType::Text => {
+            let content_type = req
+                .headers
+                .iter()
+                .find(|h| h.enabled && h.key.eq_ignore_ascii_case("content-type"))
+                .map(|h| h.value.trim().to_ascii_lowercase());
+            match content_type.as_deref() {
+                Some("application/xml" | "text/xml") => "xml",
+                Some("application/sparql-query") => "sparql",
+                _ => "text",
+            }
+        }
         BodyType::GraphQL => "graphql",
         BodyType::FormData => {
             if req
@@ -1930,7 +2416,12 @@ fn export_url(req: &SavedRequest) -> (String, Vec<KeyValue>) {
 
 fn export_headers(req: &SavedRequest) -> Vec<KeyValue> {
     let mut headers = req.headers.clone();
-    if req.auth_type == AuthType::Cookie && !req.cookie_string.is_empty() {
+    if req.auth_type == AuthType::Cookie
+        && !req.cookie_string.is_empty()
+        && !headers
+            .iter()
+            .any(|h| h.enabled && h.key.eq_ignore_ascii_case("cookie"))
+    {
         headers.push(key_value("Cookie", &req.cookie_string, true));
     }
     headers
@@ -1957,7 +2448,7 @@ fn bru_request(req: &SavedRequest, seq: i64) -> String {
     }
     match req.body_type {
         BodyType::Json => bru_block(&mut out, "body:json", &req.body),
-        BodyType::Text => bru_block(&mut out, "body:text", &req.body),
+        BodyType::Text => bru_block(&mut out, &format!("body:{body_mode}"), &req.body),
         BodyType::GraphQL => {
             bru_block(&mut out, "body:graphql", &req.body);
             bru_block(&mut out, "body:graphql:vars", &req.graphql_variables);
@@ -1974,6 +2465,8 @@ fn bru_request(req: &SavedRequest, seq: i64) -> String {
                             let _ = write!(value, " @contentType({mime})");
                         }
                         value
+                    } else if let Some(mime) = &field.mime_type {
+                        format!("{} @contentType({mime})", field.value)
                     } else {
                         field.value.clone()
                     };
@@ -2076,7 +2569,7 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
     match req.body_type {
         BodyType::None => json!({ "type": "none" }),
         BodyType::Json => json!({ "type": "json", "data": req.body }),
-        BodyType::Text => json!({ "type": "text", "data": req.body }),
+        BodyType::Text => json!({ "type": bru_body_mode(req), "data": req.body }),
         BodyType::GraphQL => {
             let variables: Value = serde_json::from_str(&req.graphql_variables)
                 .unwrap_or_else(|_| json!(req.graphql_variables));
@@ -2389,6 +2882,11 @@ http:
         assert_eq!(got.bearer_token, want.bearer_token, "{}", want.name);
         assert_eq!(got.basic_user, want.basic_user, "{}", want.name);
         assert_eq!(got.basic_pass, want.basic_pass, "{}", want.name);
+        assert_eq!(got.api_key_name, want.api_key_name, "{}", want.name);
+        assert_eq!(got.api_key_value, want.api_key_value, "{}", want.name);
+        assert_eq!(got.api_key_location, want.api_key_location, "{}", want.name);
+        assert_eq!(got.cookie_string, want.cookie_string, "{}", want.name);
+        assert_eq!(got.sort_order, want.sort_order, "{}", want.name);
         assert_eq!(got.body_type, want.body_type, "{}", want.name);
         assert_eq!(got.body, want.body, "{}", want.name);
         assert_eq!(
@@ -2399,11 +2897,27 @@ http:
         assert_eq!(
             got.form_data_fields
                 .iter()
-                .map(|f| (f.key.as_str(), f.value.as_str(), f.enabled))
+                .map(|f| {
+                    (
+                        f.key.as_str(),
+                        f.value.as_str(),
+                        f.enabled,
+                        f.file_name.as_deref(),
+                        f.mime_type.as_deref(),
+                    )
+                })
                 .collect::<Vec<_>>(),
             want.form_data_fields
                 .iter()
-                .map(|f| (f.key.as_str(), f.value.as_str(), f.enabled))
+                .map(|f| {
+                    (
+                        f.key.as_str(),
+                        f.value.as_str(),
+                        f.enabled,
+                        f.file_name.as_deref(),
+                        f.mime_type.as_deref(),
+                    )
+                })
                 .collect::<Vec<_>>(),
             "{}",
             want.name
@@ -2478,6 +2992,275 @@ http:
                     == Some("https://dev.example.com")),
             "{environments:?}"
         );
+    }
+
+    #[test]
+    fn a_fidelity_bundle_warns_about_what_it_cant_store_and_round_trips() {
+        let outcome = import_yaml(&fixture("bruno-fidelity.yml")).expect("imports");
+        let ic = &outcome.collections[0];
+        let warnings = outcome.warnings.join("\n");
+        for expected in [
+            "tags (audit)",
+            "tags (folder-tag)",
+            "tags (nested)",
+            "documentation",
+            "timeout: 5000",
+            "followRedirects: false",
+            "encodeUrl: false",
+            "saved response examples",
+            "digest auth",
+            "file body",
+            "multipart form with no file field",
+            "OAuth 2.0",
+            "folder variables were merged",
+        ] {
+            assert!(warnings.contains(expected), "{expected}:\n{warnings}");
+        }
+        // Default settings on First pass silently.
+        assert!(
+            !warnings.contains("\"First\" has request settings"),
+            "{warnings}"
+        );
+
+        // Folders and requests interleave by seq, at the top and inside Mid.
+        assert_eq!(request(ic, "First").sort_order, 0);
+        assert_eq!(ic.groups[0].name, "Mid");
+        assert_eq!(ic.groups[0].sort_order, 1);
+        assert_eq!(request(ic, "OAuth Query").sort_order, 2);
+        assert_eq!(request(ic, "Cookie Auth").sort_order, 3);
+        assert_eq!(request(ic, "Sparql Query").sort_order, 4);
+
+        let first = request(ic, "First");
+        assert_eq!(first.auth_type, AuthType::Bearer);
+        assert!(first.pre_request_script.contains("collectionPre();"));
+
+        let nested = request(ic, "Nested Basic");
+        assert_eq!(nested.auth_type, AuthType::Basic);
+        assert_eq!(nested.basic_user, "admin2");
+        assert_eq!(nested.body_type, BodyType::Text);
+        assert_eq!(nested.body, "<note>hi</note>");
+        assert!(
+            rows(&nested.headers).contains(&("Content-Type", "application/xml", true)),
+            "{:?}",
+            nested.headers
+        );
+        assert!(
+            nested
+                .pre_request_script
+                .contains("bru.setVar(\"tenant\", \"acme\");")
+        );
+        assert!(nested.pre_request_script.contains("collectionPre();"));
+        assert!(nested.pre_request_script.contains("folderPre();"));
+        assert!(!nested.pre_request_script.contains("SHOULD_NOT_APPEAR"));
+        assert!(
+            nested
+                .test_script
+                .contains("bru.setVar(\"userId\", res.body.id);")
+        );
+        assert!(
+            nested
+                .test_script
+                .contains("bru.setEnvVar(\"savedToken\", res.body.token);")
+        );
+        assert!(
+            nested
+                .test_script
+                .contains("// Bruno assertion: res.status eq 200")
+        );
+
+        let digest = request(ic, "Digest File");
+        assert_eq!(digest.auth_type, AuthType::None);
+        assert_eq!(digest.body_type, BodyType::None);
+
+        let oauth = request(ic, "OAuth Query");
+        assert_eq!(oauth.auth_type, AuthType::ApiKey);
+        assert_eq!(oauth.api_key_name, "access_token");
+        assert_eq!(oauth.api_key_location, ApiKeyLocation::Query);
+        assert_eq!(
+            oauth.form_data_fields[0].mime_type.as_deref(),
+            Some("text/plain")
+        );
+        assert!(!oauth.form_data_fields[1].enabled);
+        assert!(oauth.test_script.contains("oauthPost();"));
+        assert!(oauth.test_script.contains("oauthTest();"));
+
+        let cookie = request(ic, "Cookie Auth");
+        assert_eq!(cookie.auth_type, AuthType::Cookie);
+        assert_eq!(cookie.cookie_string, "session=abc; theme=dark");
+
+        let sparql = request(ic, "Sparql Query");
+        assert!(
+            rows(&sparql.headers).contains(&("Content-Type", "application/sparql-query", true)),
+            "{:?}",
+            sparql.headers
+        );
+
+        let dev = outcome
+            .environments
+            .iter()
+            .find(|env| env.name == "dev")
+            .expect("dev environment");
+        assert_eq!(dev.variables["apiKey"], "");
+        let collection_env = outcome
+            .environments
+            .iter()
+            .find(|env| env.name == "Fidelity API")
+            .expect("collection variables environment");
+        assert_eq!(collection_env.variables["version"], "v9");
+        assert_eq!(collection_env.variables["folderVar"], "folder-value");
+
+        // YAML round trip: everything the domain holds survives, cookie auth
+        // travels as a Cookie header (Bruno has no cookie auth mode), and
+        // the interleaved seq order is kept.
+        let text = export_yaml_with_environments(ic, &outcome.environments, WITH_SECRETS);
+        assert!(text.contains("type: xml"), "{text}");
+        assert!(text.contains("type: sparql"), "{text}");
+        let back = import_yaml(&text).expect("export imports");
+        let back_ic = &back.collections[0];
+        assert_eq!(back_ic.groups[0].sort_order, 1);
+        for want in ic.all_requests() {
+            if want.name == "Cookie Auth" {
+                continue;
+            }
+            assert_same_request(want, request(back_ic, &want.name));
+        }
+        let back_cookie = request(back_ic, "Cookie Auth");
+        assert_eq!(back_cookie.auth_type, AuthType::None);
+        assert!(
+            rows(&back_cookie.headers).contains(&("Cookie", "session=abc; theme=dark", true)),
+            "{:?}",
+            back_cookie.headers
+        );
+
+        // The .bru tree keeps the same interleaving and body kinds.
+        let files = export_bru_with_environments(ic, &outcome.environments, WITH_SECRETS);
+        let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        let at = |path: &str| paths.iter().position(|p| *p == path).expect(path);
+        assert!(at("first.bru") < at("mid/folder.bru"), "{paths:?}");
+        assert!(at("mid/folder.bru") < at("oauth-query.bru"), "{paths:?}");
+        assert!(at("oauth-query.bru") < at("cookie-auth.bru"), "{paths:?}");
+        let nested_bru = &files[at("mid/nested-basic.bru")].1;
+        assert!(nested_bru.contains("body: xml"), "{nested_bru}");
+        assert!(nested_bru.contains("body:xml {"), "{nested_bru}");
+        assert!(nested_bru.contains("seq: 1"), "{nested_bru}");
+        let folder_bru = &files[at("mid/folder.bru")].1;
+        assert!(folder_bru.contains("seq: 2"), "{folder_bru}");
+    }
+
+    #[test]
+    fn a_fidelity_bru_request_warns_and_round_trips() {
+        let outcome = import_bru(&fixture("bruno-fidelity.bru")).expect("imports");
+        let req = request(&outcome.collections[0], "Bru Fidelity");
+        let warnings = outcome.warnings.join("\n");
+        for expected in [
+            "tags (alpha, beta)",
+            "timeout: 2500",
+            "followRedirects: false",
+            "documentation",
+            "assertions",
+        ] {
+            assert!(warnings.contains(expected), "{expected}:\n{warnings}");
+        }
+        assert_eq!(req.sort_order, 2);
+        assert_eq!(req.auth_type, AuthType::Cookie);
+        assert_eq!(req.cookie_string, "session=abc; theme=dark");
+        assert_eq!(req.form_data_fields[0].value, "Report");
+        assert_eq!(
+            req.form_data_fields[0].mime_type.as_deref(),
+            Some("text/plain")
+        );
+        assert_eq!(
+            req.form_data_fields[1].file_name.as_deref(),
+            Some("./avatar.png")
+        );
+        assert!(
+            req.pre_request_script
+                .contains("bru.setVar(\"count\", 42);")
+        );
+        assert!(
+            req.pre_request_script
+                .contains("bru.setVar(\"flag\", true);")
+        );
+        assert!(
+            req.pre_request_script
+                .contains("bru.setVar(\"label\", \"hello\");")
+        );
+        assert!(
+            req.test_script
+                .contains("bru.setVar(\"saved\", res.body.id);")
+        );
+
+        let files = export_bru(&outcome.collections[0], WITH_SECRETS);
+        let exported = &files
+            .iter()
+            .find(|(path, _)| path == "bru-fidelity.bru")
+            .expect("request file")
+            .1;
+        assert!(exported.contains("body: multipart-form"), "{exported}");
+        assert!(
+            exported.contains("title: Report @contentType(text/plain)"),
+            "{exported}"
+        );
+        assert!(
+            exported.contains("Cookie: session=abc; theme=dark"),
+            "{exported}"
+        );
+        let back = import_bru(exported).expect("export imports");
+        let back_req = request(&back.collections[0], "Bru Fidelity");
+        assert_eq!(back_req.form_data_fields[0].value, "Report");
+        assert_eq!(
+            back_req.form_data_fields[0].mime_type.as_deref(),
+            Some("text/plain")
+        );
+        assert_eq!(back_req.pre_request_script, req.pre_request_script);
+        assert_eq!(back_req.test_script, req.test_script);
+        // Cookie auth has no Bruno mode, so it comes back as a header.
+        assert_eq!(back_req.auth_type, AuthType::None);
+        assert!(
+            rows(&back_req.headers).contains(&("Cookie", "session=abc; theme=dark", true)),
+            "{:?}",
+            back_req.headers
+        );
+    }
+
+    #[test]
+    fn unsupported_auth_and_oauth_prefixes_map_with_warnings() {
+        for kind in ["digest", "ntlm", "awsv4", "wsse", "oauth1"] {
+            let text = format!(
+                "info:\n  name: X\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: https://x.io\n  auth:\n    type: {kind}\n    username: u\n"
+            );
+            let outcome = import_yaml(&text).expect("imports");
+            assert_eq!(
+                request(&outcome.collections[0], "X").auth_type,
+                AuthType::None,
+                "{kind}"
+            );
+            assert!(
+                outcome.warnings.iter().any(|w| w.contains("can't send")),
+                "{kind}: {:?}",
+                outcome.warnings
+            );
+        }
+        let text = "\
+info:
+  name: Prefixed
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: https://x.io
+  auth:
+    type: oauth2
+    accessToken: tok123
+    tokenPlacement: header
+    tokenHeaderPrefix: Token
+";
+        let outcome = import_yaml(text).expect("imports");
+        let req = request(&outcome.collections[0], "Prefixed");
+        assert_eq!(req.auth_type, AuthType::ApiKey);
+        assert_eq!(req.api_key_name, "Authorization");
+        assert_eq!(req.api_key_value, "Token tok123");
+        assert_eq!(req.api_key_location, ApiKeyLocation::Header);
     }
 
     #[test]

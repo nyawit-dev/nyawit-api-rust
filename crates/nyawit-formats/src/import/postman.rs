@@ -1,4 +1,14 @@
-//! Postman collections: import of the v2.0 and v2.1 formats, export as v2.1.
+//! Postman collections and environments: import of the v2.0 and v2.1
+//! collection formats and of environment files, export as v2.1.
+//!
+//! Nyawit API has nowhere to keep descriptions or saved response examples,
+//! so those are reported as warnings on import instead of vanishing
+//! silently. Collection and folder scripts and auth are inherited by the
+//! requests under them, as Postman runs them; on export each request
+//! carries the scripts and auth it ended up with. Environments hold no
+//! disabled variables, so a disabled one is warned about and left out.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,6 +22,7 @@ use nyawit_core::domain::{
         reconcile_url_params,
     },
 };
+use nyawit_core::secrets::{is_credential_name, is_secret_value};
 use nyawit_core::text::is_json_document;
 
 use super::{ExportOptions, ImportOutcome};
@@ -26,11 +37,14 @@ struct PostmanCollection {
     auth: Option<PostmanAuth>,
     /// The collection's variables, read by [`variables`].
     variable: Option<Value>,
+    /// Collection-level `prerequest`/`test` scripts, read by [`scripts`].
+    event: Option<Value>,
 }
 
 #[derive(Deserialize)]
 struct PostmanInfo {
     name: String,
+    description: Option<Value>,
 }
 
 /// One entry of an `item` list. Postman tells a folder from a request only
@@ -56,17 +70,27 @@ struct RawItem {
     request: Option<Value>,
     /// A folder's auth. A request's auth lives inside `request`.
     auth: Option<Value>,
+    /// `prerequest`/`test` scripts, read by [`scripts`].
+    event: Option<Value>,
+    description: Option<Value>,
+    /// Saved response examples, which Nyawit API can't store.
+    response: Option<Value>,
 }
 
 struct PostmanFolder {
     name: String,
     item: Vec<PostmanItem>,
     auth: Option<PostmanAuth>,
+    event: Option<Value>,
+    description: Option<Value>,
 }
 
 struct PostmanRequestItem {
     name: String,
     request: PostmanRequest,
+    event: Option<Value>,
+    description: Option<Value>,
+    response: Option<Value>,
 }
 
 /// Why an entry of an `item` list can't be imported. `serde_json` appends the
@@ -109,6 +133,9 @@ impl TryFrom<RawItem> for PostmanItem {
             item,
             request,
             auth,
+            event,
+            description,
+            response,
         } = raw;
         if let Some(item) = item {
             let auth = auth
@@ -118,7 +145,13 @@ impl TryFrom<RawItem> for PostmanItem {
                     name: name.clone(),
                     reason,
                 })?;
-            return Ok(Self::Folder(Box::new(PostmanFolder { name, item, auth })));
+            return Ok(Self::Folder(Box::new(PostmanFolder {
+                name,
+                item,
+                auth,
+                event,
+                description,
+            })));
         }
         let request = match request {
             // Both schema versions allow the short form `"request": "<url>"`.
@@ -132,6 +165,9 @@ impl TryFrom<RawItem> for PostmanItem {
         Ok(Self::Request(Box::new(PostmanRequestItem {
             name,
             request,
+            event,
+            description,
+            response,
         })))
     }
 }
@@ -140,9 +176,10 @@ impl TryFrom<RawItem> for PostmanItem {
 struct PostmanRequest {
     method: Option<String>,
     url: Option<PostmanUrl>,
-    header: Option<Vec<PostmanHeader>>,
+    header: Option<PostmanHeaders>,
     body: Option<PostmanBody>,
     auth: Option<PostmanAuth>,
+    description: Option<Value>,
 }
 
 impl PostmanRequest {
@@ -172,8 +209,9 @@ struct PostmanUrlObject {
     /// Segments, each a string or a `{"value": …}` object, or one string.
     path: Option<Value>,
     query: Option<Vec<PostmanParam>>,
-    /// The values of `:name` path segments, read by [`variables`].
+    /// The values of `:name` path segments, read by [`path_variables`].
     variable: Option<Value>,
+    hash: Option<String>,
 }
 
 impl PostmanUrlObject {
@@ -196,6 +234,12 @@ impl PostmanUrlObject {
         if !path.is_empty() {
             url.push('/');
             url.push_str(path.trim_start_matches('/'));
+        }
+        if let Some(hash) = &self.hash
+            && !hash.is_empty()
+        {
+            url.push('#');
+            url.push_str(hash.trim_start_matches('#'));
         }
         url
     }
@@ -221,18 +265,99 @@ fn joined(parts: Option<&Value>, separator: &str) -> String {
 #[derive(Deserialize)]
 struct PostmanHeader {
     key: String,
-    value: String,
+    /// Missing or `null` in some exports; read as empty.
+    value: Option<Value>,
     #[serde(default)]
     disabled: bool,
+    enabled: Option<bool>,
+    description: Option<Value>,
+}
+
+impl PostmanHeader {
+    fn is_disabled(&self) -> bool {
+        row_disabled(self.disabled, self.enabled)
+    }
+
+    fn value_text(&self) -> String {
+        self.value.as_ref().and_then(value_text).unwrap_or_default()
+    }
+}
+
+/// The `header` field: v2.1 writes a list of rows, v2.0 also allows one
+/// `"Key: value"` line per header in a single string.
+struct PostmanHeaders(Vec<PostmanHeader>);
+
+impl<'de> Deserialize<'de> for PostmanHeaders {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct HeadersVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for HeadersVisitor {
+            type Value = PostmanHeaders;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a sequence of headers, or header lines as one string")
+            }
+
+            fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                Vec::<PostmanHeader>::deserialize(serde::de::value::SeqAccessDeserializer::new(seq))
+                    .map(PostmanHeaders)
+            }
+
+            fn visit_str<E>(self, text: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(PostmanHeaders(
+                    text.lines()
+                        .filter_map(|line| line.split_once(':'))
+                        .map(|(key, value)| PostmanHeader {
+                            key: key.trim().to_owned(),
+                            value: Some(Value::String(value.trim().to_owned())),
+                            disabled: false,
+                            enabled: None,
+                            description: None,
+                        })
+                        .filter(|h| !h.key.is_empty())
+                        .collect(),
+                ))
+            }
+        }
+
+        deserializer.deserialize_any(HeadersVisitor)
+    }
+}
+
+/// Whether a row is off: v2.1 spells it `disabled: true`, v2.0 rows carry
+/// `enabled: false` instead.
+fn row_disabled(disabled: bool, enabled: Option<bool>) -> bool {
+    disabled || enabled == Some(false)
 }
 
 /// A query param or an `urlencoded` body field.
 #[derive(Deserialize)]
 struct PostmanParam {
     key: String,
-    value: Option<String>,
+    value: Option<Value>,
     #[serde(default)]
     disabled: bool,
+    enabled: Option<bool>,
+    description: Option<Value>,
+}
+
+impl PostmanParam {
+    fn is_disabled(&self) -> bool {
+        row_disabled(self.disabled, self.enabled)
+    }
+
+    fn value_text(&self) -> String {
+        self.value.as_ref().and_then(value_text).unwrap_or_default()
+    }
 }
 
 #[derive(Deserialize)]
@@ -243,6 +368,8 @@ struct PostmanBody {
     formdata: Option<Vec<PostmanFormField>>,
     urlencoded: Option<Vec<PostmanParam>>,
     graphql: Option<PostmanGraphQl>,
+    #[serde(default)]
+    disabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +401,8 @@ struct PostmanFormField {
     field_type: String,
     #[serde(default)]
     disabled: bool,
+    enabled: Option<bool>,
+    description: Option<Value>,
     /// A file field's path: one string, or a list when it holds several files.
     src: Option<Value>,
     content_type: Option<String>,
@@ -317,6 +446,8 @@ struct AuthSetting {
     key: String,
     #[serde(default)]
     value: Value,
+    #[serde(default)]
+    disabled: bool,
 }
 
 impl AuthSettings {
@@ -324,7 +455,10 @@ impl AuthSettings {
     /// false`) come back in their JSON spelling.
     fn get(&self, key: &str) -> Option<String> {
         let value = match self {
-            Self::List(list) => list.iter().find(|s| s.key == key).map(|s| &s.value),
+            Self::List(list) => list
+                .iter()
+                .find(|s| s.key == key && !s.disabled)
+                .map(|s| &s.value),
             Self::Map(map) => map.get(key),
         };
         value_text(value?)
@@ -341,22 +475,158 @@ fn value_text(value: &Value) -> Option<String> {
     }
 }
 
-/// The enabled `(key, value)` pairs of a `variable` list. An entry without a
-/// key, or a list that isn't one, is skipped rather than failing the import.
-fn variables(list: Option<&Value>) -> Vec<(String, String)> {
+/// Whether a `variable` entry is off (`disabled: true` or `enabled: false`).
+fn variable_disabled(entry: &Value) -> bool {
+    entry
+        .get("disabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || entry.get("enabled").and_then(Value::as_bool) == Some(false)
+}
+
+/// The `(key, value)` pairs of a `variable` list. An entry without a key, or
+/// a list that isn't one, is skipped rather than failing the import. With
+/// `keep_disabled`, a disabled entry stays with an empty value: a path
+/// variable then becomes a `{{placeholder}}` instead of a literal `:name`.
+fn variable_pairs(list: Option<&Value>, keep_disabled: bool) -> Vec<(String, String)> {
     list.and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|v| !v.get("disabled").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|v| keep_disabled || !variable_disabled(v))
         .filter_map(|v| {
             let key = v
                 .get("key")
                 .or_else(|| v.get("id"))
                 .and_then(Value::as_str)?;
-            let value = v.get("value").and_then(value_text).unwrap_or_default();
+            let value = if variable_disabled(v) {
+                String::new()
+            } else {
+                v.get("value").and_then(value_text).unwrap_or_default()
+            };
             (!key.is_empty()).then(|| (key.to_owned(), value))
         })
         .collect()
+}
+
+/// The enabled `(key, value)` pairs of a `variable` list.
+fn variables(list: Option<&Value>) -> Vec<(String, String)> {
+    variable_pairs(list, false)
+}
+
+/// The `(key, value)` pairs of a URL's path variables, disabled ones kept
+/// with no value.
+fn path_variables(list: Option<&Value>) -> Vec<(String, String)> {
+    variable_pairs(list, true)
+}
+
+/// The names of a `variable` list's disabled entries, for the warning that
+/// an environment can't hold them.
+fn disabled_variables(list: Option<&Value>) -> Vec<String> {
+    list.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|v| variable_disabled(v))
+        .filter_map(|v| {
+            v.get("key")
+                .or_else(|| v.get("id"))
+                .and_then(Value::as_str)
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// A `description` field as text: a plain string, or the
+/// `{"content": …, "format": …}` object v2.1 also allows.
+fn description_text(description: Option<&Value>) -> String {
+    match description {
+        Some(Value::String(text)) => text.clone(),
+        Some(object) => object
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Warns that `name`'s description has nowhere to go, when it has one.
+fn warn_description(warnings: &mut Vec<String>, name: &str, description: Option<&Value>) {
+    if !description_text(description).trim().is_empty() {
+        warnings.push(format!(
+            "\"{name}\" has a description, which Nyawit API can't store, so it was not imported"
+        ));
+    }
+}
+
+/// The `(pre-request, test)` scripts of an `event` list. `exec` is a list
+/// of lines (or, in older exports, one string); a disabled event doesn't
+/// run in Postman either, so it is skipped without a warning. Anything
+/// else an event can hold — another `listen`, a script kept in a file
+/// (`src`) — is warned about rather than dropped silently.
+fn scripts(
+    event: Option<&Value>,
+    owner: &str,
+    warnings: &mut Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    let (mut pre, mut test) = (Vec::new(), Vec::new());
+    let Some(events) = event else {
+        return (pre, test);
+    };
+    let Some(events) = events.as_array() else {
+        warnings.push(format!(
+            "\"{owner}\" has scripts in a shape Nyawit API can't read, so they were not imported"
+        ));
+        return (pre, test);
+    };
+    for event in events {
+        if variable_disabled(event) {
+            continue;
+        }
+        let listen = event.get("listen").and_then(Value::as_str).unwrap_or("");
+        let script = event.get("script");
+        if script
+            .and_then(|s| s.get("src"))
+            .and_then(Value::as_str)
+            .is_some_and(|src| !src.is_empty())
+        {
+            warnings.push(format!(
+                "\"{owner}\" has a {listen} script in an external file, which was not imported"
+            ));
+            continue;
+        }
+        let code = match script.and_then(|s| s.get("exec")) {
+            Some(Value::Array(lines)) => lines
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Some(Value::String(text)) => text.clone(),
+            _ => String::new(),
+        };
+        if code.trim().is_empty() {
+            continue;
+        }
+        match listen {
+            "prerequest" => pre.push(code),
+            "test" => test.push(code),
+            other => warnings.push(format!(
+                "\"{owner}\" has a {other} script, which Nyawit API can't run, so it was not imported"
+            )),
+        }
+    }
+    (pre, test)
+}
+
+/// Scripts joined in run order, blanks dropped.
+fn join_scripts(parts: &[String], own: &[String]) -> String {
+    parts
+        .iter()
+        .chain(own)
+        .map(String::as_str)
+        .filter(|script| !script.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // ── Import ────────────────────────────────────────────────────────────────────
@@ -368,7 +638,13 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let file: PostmanCollection =
         serde_json::from_str(json).map_err(|e| format!("Invalid Postman JSON: {e}"))?;
     let variables = variables(file.variable.as_ref());
-    let (collection, warnings) = convert(file);
+    let disabled = disabled_variables(file.variable.as_ref());
+    let (collection, mut warnings) = convert(file);
+    for name in disabled {
+        warnings.push(format!(
+            "collection variable \"{name}\" is disabled, and environments can't hold disabled variables, so it was not imported"
+        ));
+    }
     let environments = (!variables.is_empty())
         .then(|| AppEnvironment {
             id: uuid::Uuid::new_v4().to_string(),
@@ -394,12 +670,24 @@ fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
         collection_id: collection.id.clone(),
         warnings: Vec::new(),
     };
+    warn_description(
+        &mut importer.warnings,
+        &collection.name,
+        file.info.description.as_ref(),
+    );
     let root_auth = importer.auth(file.auth.as_ref(), &Auth::None, &collection.name);
+    let (pre_scripts, test_scripts) = scripts(
+        file.event.as_ref(),
+        &collection.name,
+        &mut importer.warnings,
+    );
     // Folders become groups, so the imported tree matches what the user sees
     // in Postman.
     let root = Parent {
         group_id: None,
         auth: &root_auth,
+        pre_scripts: &pre_scripts,
+        test_scripts: &test_scripts,
     };
     let (requests, groups) = importer.items(root, &file.item);
     let converted = ImportedCollection {
@@ -417,12 +705,15 @@ struct Importer {
     warnings: Vec<String>,
 }
 
-/// Where converted items attach, and the auth they inherit from there.
+/// Where converted items attach, and the auth and scripts they inherit
+/// from there, outermost first.
 #[derive(Clone, Copy)]
 struct Parent<'a> {
     /// The enclosing folder's group id; `None` at the collection root.
     group_id: Option<&'a str>,
     auth: &'a Auth,
+    pre_scripts: &'a [String],
+    test_scripts: &'a [String],
 }
 
 impl Importer {
@@ -451,10 +742,22 @@ impl Importer {
         sort_order: i64,
     ) -> ImportedGroup {
         let id = uuid::Uuid::new_v4().to_string();
+        warn_description(
+            &mut self.warnings,
+            &folder.name,
+            folder.description.as_ref(),
+        );
         let auth = self.auth(folder.auth.as_ref(), parent.auth, &folder.name);
+        let (own_pre, own_test) = scripts(folder.event.as_ref(), &folder.name, &mut self.warnings);
+        let mut pre_scripts = parent.pre_scripts.to_vec();
+        pre_scripts.extend(own_pre);
+        let mut test_scripts = parent.test_scripts.to_vec();
+        test_scripts.extend(own_test);
         let inside = Parent {
             group_id: Some(&id),
             auth: &auth,
+            pre_scripts: &pre_scripts,
+            test_scripts: &test_scripts,
         };
         let (requests, groups) = self.items(inside, &folder.item);
         ImportedGroup {
@@ -499,12 +802,42 @@ impl Importer {
         req.headers = r
             .header
             .iter()
-            .flatten()
-            .map(|h| key_value(&h.key, &h.value, h.disabled))
+            .flat_map(|headers| headers.0.iter())
+            .map(|h| key_value(&h.key, &h.value_text(), h.is_disabled()))
             .collect();
-        ImportedBody::from_postman(r.body.as_ref()).apply_to(&mut req);
+        let (body, body_warning) = ImportedBody::from_postman(r.body.as_ref(), &item.name);
+        body.apply_to(&mut req);
+        if let Some(warning) = body_warning {
+            self.warnings.push(warning);
+        }
         self.auth(r.auth.as_ref(), parent.auth, &item.name)
             .apply_to(&mut req);
+        let (own_pre, own_test) = scripts(item.event.as_ref(), &item.name, &mut self.warnings);
+        req.pre_request_script = join_scripts(parent.pre_scripts, &own_pre);
+        req.test_script = join_scripts(parent.test_scripts, &own_test);
+        // The description can sit on the item or inside `request`.
+        warn_description(
+            &mut self.warnings,
+            &item.name,
+            item.description.as_ref().or(r.description.as_ref()),
+        );
+        if row_descriptions(r) {
+            self.warnings.push(format!(
+                "\"{}\" has descriptions on its headers or parameters, which Nyawit API can't store, so they were not imported",
+                item.name
+            ));
+        }
+        if item
+            .response
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|responses| !responses.is_empty())
+        {
+            self.warnings.push(format!(
+                "\"{}\" has saved response examples, which Nyawit API can't store, so they were not imported",
+                item.name
+            ));
+        }
         req
     }
 
@@ -525,6 +858,35 @@ impl Importer {
     }
 }
 
+/// Whether any header, query param or body field of `r` carries a
+/// description.
+fn row_descriptions(r: &PostmanRequest) -> bool {
+    let described = |description: Option<&Value>| !description_text(description).trim().is_empty();
+    r.header
+        .iter()
+        .flat_map(|headers| headers.0.iter())
+        .any(|h| described(h.description.as_ref()))
+        || match &r.url {
+            Some(PostmanUrl::Object(object)) => object
+                .query
+                .iter()
+                .flatten()
+                .any(|p| described(p.description.as_ref())),
+            _ => false,
+        }
+        || r.body.as_ref().is_some_and(|body| {
+            body.formdata
+                .iter()
+                .flatten()
+                .any(|f| described(f.description.as_ref()))
+                || body
+                    .urlencoded
+                    .iter()
+                    .flatten()
+                    .any(|p| described(p.description.as_ref()))
+        })
+}
+
 /// The URL and its params table. A query given as `url.query` moves into the
 /// table and out of the URL, so it isn't sent twice, and each path variable
 /// is filled in, as Postman sends it.
@@ -539,13 +901,13 @@ fn url_and_params(url: Option<&PostmanUrl>) -> (String, Vec<KeyValue>) {
         .query
         .iter()
         .flatten()
-        .map(|p| key_value(&p.key, p.value.as_deref().unwrap_or_default(), p.disabled))
+        .map(|p| key_value(&p.key, &p.value_text(), p.is_disabled()))
         .collect();
     let url = match raw.find('?') {
         Some(i) if !params.is_empty() => raw[..i].to_owned(),
         _ => raw,
     };
-    let path_variables = variables(object.variable.as_ref());
+    let path_variables = path_variables(object.variable.as_ref());
     (with_path_variables(&url, &path_variables), params)
 }
 
@@ -612,7 +974,11 @@ fn formdata_field(f: &PostmanFormField) -> FormField {
         },
         file_name: if file { f.file_name() } else { None },
         mime_type: f.content_type.clone(),
-        ..form_field(&f.key, f.value.as_deref(), f.disabled)
+        ..form_field(
+            &f.key,
+            f.value.as_deref(),
+            row_disabled(f.disabled, f.enabled),
+        )
     }
 }
 
@@ -641,11 +1007,15 @@ impl ImportedBody {
         }
     }
 
-    fn from_postman(body: Option<&PostmanBody>) -> Self {
-        let Some(body) = body else {
-            return Self::new(BodyType::None, String::new());
+    /// The body, and a warning when its mode is one Nyawit API can't send
+    /// (`file`/`binary`, or anything unrecognised): those import as no
+    /// body rather than vanishing silently. A disabled body sends nothing
+    /// in Postman either, so it is simply no body.
+    fn from_postman(body: Option<&PostmanBody>, name: &str) -> (Self, Option<String>) {
+        let Some(body) = body.filter(|body| !body.disabled) else {
+            return (Self::new(BodyType::None, String::new()), None);
         };
-        match body.mode.as_deref() {
+        let converted = match body.mode.as_deref() {
             Some("raw") => {
                 let text = body.raw.clone().unwrap_or_default();
                 let language = body
@@ -665,11 +1035,20 @@ impl ImportedBody {
                 body.urlencoded
                     .iter()
                     .flatten()
-                    .map(|p| form_field(&p.key, p.value.as_deref(), p.disabled))
+                    .map(|p| form_field(&p.key, Some(&p.value_text()), p.is_disabled()))
                     .collect(),
             ),
-            _ => Self::new(BodyType::None, String::new()),
-        }
+            Some("none") | None => Self::new(BodyType::None, String::new()),
+            Some(mode) => {
+                return (
+                    Self::new(BodyType::None, String::new()),
+                    Some(format!(
+                        "\"{name}\" has a {mode} body, which Nyawit API can't send, so it was imported without a body"
+                    )),
+                );
+            }
+        };
+        (converted, None)
     }
 
     fn graphql(graphql: Option<&PostmanGraphQl>) -> Self {
@@ -846,9 +1225,22 @@ fn json_object(text: &str) -> Option<serde_json::Map<String, Value>> {
 // ── Export ────────────────────────────────────────────────────────────────────
 
 /// The collection as a Postman v2.1 file.
-pub fn export(imported: &ImportedCollection, options: ExportOptions) -> String {
-    let imported = options.apply(imported);
-    let col = json!({
+pub fn export(collection: &ImportedCollection, options: ExportOptions) -> String {
+    export_with_environments(collection, &[], options)
+}
+
+/// [`export`], with `environments`' variables as the collection's
+/// `variable` list — the one list a Postman collection holds, so several
+/// environments merge into it and a later one wins a repeated name. A
+/// credential-named literal goes out as a `secret` variable, with its
+/// value left out unless `options` includes secrets.
+pub fn export_with_environments(
+    collection: &ImportedCollection,
+    environments: &[AppEnvironment],
+    options: ExportOptions,
+) -> String {
+    let imported = options.apply(collection);
+    let mut col = json!({
         "info": {
             "_postman_id": imported.collection.id,
             "name": imported.collection.name,
@@ -856,18 +1248,61 @@ pub fn export(imported: &ImportedCollection, options: ExportOptions) -> String {
         },
         "item": export_items(&imported.groups, &imported.requests),
     });
+    let variable = exported_variables(environments, options, "string");
+    if !variable.is_empty() {
+        col["variable"] = Value::Array(variable);
+    }
 
     serde_json::to_string_pretty(&col).expect("a JSON value always serializes")
 }
 
-/// One parent's children as a Postman `item` list: folders first, then
-/// requests, in the order the sidebar shows them.
-fn export_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value> {
-    groups
-        .iter()
-        .map(export_group)
-        .chain(requests.iter().map(export_request))
+/// `environments`' variables as Postman rows, sorted by name: `key`,
+/// `value`, and `type` — `secret` for a credential-named literal (its
+/// value blanked unless secrets are included), `plain_type` otherwise
+/// (`"string"` in a collection, `"default"` in an environment).
+fn exported_variables(
+    environments: &[AppEnvironment],
+    options: ExportOptions,
+    plain_type: &str,
+) -> Vec<Value> {
+    let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
+    for env in environments {
+        for (name, value) in &env.variables {
+            merged.insert(name, value);
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(name, value)| {
+            if is_credential_name(name) && is_secret_value(value) {
+                json!({
+                    "key": name,
+                    "value": if options.include_secrets { value } else { "" },
+                    "type": "secret",
+                })
+            } else {
+                json!({ "key": name, "value": value, "type": plain_type })
+            }
+        })
         .collect()
+}
+
+/// One parent's children as a Postman `item` list, folders and requests
+/// interleaved by `sort_order` as they were imported; a tie (a collection
+/// built in the app, where the two order separately) puts the folder
+/// first, as the sidebar shows them.
+fn export_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value> {
+    let mut items: Vec<(i64, u8, Value)> = groups
+        .iter()
+        .map(|group| (group.sort_order, 0, export_group(group)))
+        .chain(
+            requests
+                .iter()
+                .map(|request| (request.sort_order, 1, export_request(request))),
+        )
+        .collect();
+    items.sort_by_key(|(order, kind, _)| (*order, *kind));
+    items.into_iter().map(|(_, _, item)| item).collect()
 }
 
 fn export_group(group: &ImportedGroup) -> Value {
@@ -880,13 +1315,26 @@ fn export_request(req: &SavedRequest) -> Value {
         .iter()
         .map(|h| json!({ "key": h.key, "value": h.value, "disabled": !h.enabled }))
         .collect();
-    if req.auth_type == AuthType::Cookie && !req.cookie_string.is_empty() {
+    if req.auth_type == AuthType::Cookie {
         // Postman has no cookie auth. The header is what Nyawit API sends for
-        // it, so the exported request still carries the session.
-        headers.push(json!({ "key": "Cookie", "value": req.cookie_string, "disabled": false }));
+        // it, so the exported request still carries the session: the raw
+        // cookie string, or the enabled cookie rows joined as one.
+        let cookies = if req.cookie_string.is_empty() {
+            req.cookies
+                .iter()
+                .filter(|row| row.enabled && !row.key.is_empty())
+                .map(|row| format!("{}={}", row.key, row.value))
+                .collect::<Vec<_>>()
+                .join("; ")
+        } else {
+            req.cookie_string.clone()
+        };
+        if !cookies.is_empty() {
+            headers.push(json!({ "key": "Cookie", "value": cookies, "disabled": false }));
+        }
     }
 
-    json!({
+    let mut item = json!({
         "name": req.name,
         "request": {
             "auth": export_auth(req),
@@ -895,7 +1343,34 @@ fn export_request(req: &SavedRequest) -> Value {
             "url": export_url(req),
             "body": export_body(req),
         }
+    });
+    let event = export_events(req);
+    if !event.is_empty() {
+        item["event"] = Value::Array(event);
+    }
+    item
+}
+
+/// The request's scripts as Postman `event`s. `exec` is the script split
+/// into lines, keeping a trailing empty line so a final newline survives
+/// the trip back.
+fn export_events(req: &SavedRequest) -> Vec<Value> {
+    [
+        ("prerequest", &req.pre_request_script),
+        ("test", &req.test_script),
+    ]
+    .into_iter()
+    .filter(|(_, script)| !script.trim().is_empty())
+    .map(|(listen, script)| {
+        json!({
+            "listen": listen,
+            "script": {
+                "exec": script.split('\n').collect::<Vec<_>>(),
+                "type": "text/javascript",
+            },
+        })
     })
+    .collect()
 }
 
 /// `url.raw` holds only the enabled params, so the `query` list is where a
@@ -1012,6 +1487,87 @@ fn export_auth(req: &SavedRequest) -> Value {
             ],
         }),
     }
+}
+
+// ── Environments ──────────────────────────────────────────────────────────────
+
+/// A Postman environment file (`name` plus `values` rows of
+/// `{key, value, enabled, type}`), as an inactive environment with
+/// warnings for what it held that an environment can't: disabled
+/// variables and row descriptions. A `secret` row imports as a plain
+/// variable; on export it is written secret again when its name reads as
+/// a credential (see [`export_environment`]).
+pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
+    let file: Value =
+        serde_json::from_str(json).map_err(|e| format!("Invalid Postman environment JSON: {e}"))?;
+    let name = file
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "Invalid Postman environment JSON: missing field `name`".to_owned())?;
+    // `values` is the environment spelling; accept `variables` too, as
+    // some tools write globals that way.
+    let values = file
+        .get("values")
+        .or_else(|| file.get("variables"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Invalid Postman environment JSON: missing field `values`".to_owned())?;
+    let mut warnings = Vec::new();
+    let mut variables = std::collections::HashMap::new();
+    for entry in values {
+        let Some(key) = entry
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|key| !key.is_empty())
+        else {
+            continue;
+        };
+        if variable_disabled(entry) {
+            warnings.push(format!(
+                "\"{key}\" is disabled, and environments can't hold disabled variables, so it was not imported"
+            ));
+            continue;
+        }
+        if !description_text(entry.get("description")).trim().is_empty() {
+            warnings.push(format!(
+                "\"{key}\" has a description, which Nyawit API can't store, so it was not imported"
+            ));
+        }
+        let value = entry.get("value").and_then(value_text).unwrap_or_default();
+        variables.insert(key.to_owned(), value);
+    }
+    Ok(ImportOutcome {
+        environments: vec![AppEnvironment {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_owned(),
+            variables,
+            is_active: false,
+        }],
+        warnings,
+        ..ImportOutcome::default()
+    })
+}
+
+/// The environment as a Postman environment file. Every variable is
+/// written enabled, sorted by name; a credential-named literal is a
+/// `secret` row, with its value left out unless `options` includes
+/// secrets.
+pub fn export_environment(environment: &AppEnvironment, options: ExportOptions) -> String {
+    let values: Vec<Value> =
+        exported_variables(std::slice::from_ref(environment), options, "default")
+            .into_iter()
+            .map(|mut row| {
+                row["enabled"] = json!(true);
+                row
+            })
+            .collect();
+    let file = json!({
+        "id": environment.id,
+        "name": environment.name,
+        "values": values,
+        "_postman_variable_scope": "environment",
+    });
+    serde_json::to_string_pretty(&file).expect("a JSON value always serializes")
 }
 
 #[cfg(test)]
@@ -1413,6 +1969,12 @@ mod import_export_tests {
                 want.name
             );
             assert_eq!(got.body_type, want.body_type, "{}", want.name);
+            assert_eq!(
+                got.pre_request_script, want.pre_request_script,
+                "{}",
+                want.name
+            );
+            assert_eq!(got.test_script, want.test_script, "{}", want.name);
             // Only the active body is exported, so form fields only travel
             // with form-data requests.
             if want.body_type == BodyType::FormData {
@@ -1987,5 +2549,389 @@ mod import_export_tests {
             outcome.warnings,
             ["\"Find\" uses PROPFIND, which Nyawit API can't send, so it was imported as GET"]
         );
+    }
+
+    // ── Scripts, descriptions, variables ──────────────────────────────────
+
+    #[test]
+    fn event_scripts_are_inherited_from_collection_and_folders() {
+        let outcome = import(&fixture("postman-v2.1-roundtrip.json")).unwrap();
+        let ic = &outcome.collections[0];
+
+        let ping = request(ic, "Ping");
+        assert!(ping.pre_request_script.contains("run_id"), "collection pre");
+        assert!(!ping.pre_request_script.contains("X-Run"), "not in Admin");
+        assert!(ping.test_script.contains("status is not 500"));
+
+        let report = request(ic, "Monthly report");
+        let pre = &report.pre_request_script;
+        assert!(
+            pre.find("run_id").unwrap() < pre.find("X-Run").unwrap(),
+            "collection script runs before the folder's: {pre}"
+        );
+        let test = &report.test_script;
+        assert!(
+            test.find("status is not 500").unwrap() < test.find("has rows").unwrap(),
+            "collection test runs before the request's: {test}"
+        );
+
+        // The storefront fixture's one test script used to be dropped.
+        let storefront = storefront();
+        let login = request(&storefront, "Login");
+        assert!(login.test_script.contains("pm.environment.set"));
+        assert!(
+            login.pre_request_script.is_empty(),
+            "empty collection event"
+        );
+    }
+
+    #[test]
+    fn scripts_export_as_events_and_come_back() {
+        let mut req = blank_request("req-scripted", "Scripted");
+        req.url = "https://example.invalid".into();
+        req.pre_request_script = "const a = 1;\nconsole.log(a);\n".into();
+        req.test_script = "pm.test(\"ok\", function () {});".into();
+        let exported: Value =
+            serde_json::from_str(&export(&collection_of(req.clone()), WITH_SECRETS)).unwrap();
+        let event = &exported["item"][0]["event"];
+        assert_eq!(event[0]["listen"], "prerequest");
+        assert_eq!(event[0]["script"]["type"], "text/javascript");
+        assert_eq!(
+            event[0]["script"]["exec"],
+            json!(["const a = 1;", "console.log(a);", ""])
+        );
+        assert_eq!(event[1]["listen"], "test");
+
+        let got = round_trip(req.clone());
+        assert_eq!(got.pre_request_script, req.pre_request_script);
+        assert_eq!(got.test_script, req.test_script);
+
+        // No scripts, no `event` key.
+        let plain = blank_request("req-plain", "Plain");
+        let exported: Value =
+            serde_json::from_str(&export(&collection_of(plain), WITH_SECRETS)).unwrap();
+        assert!(exported["item"][0].get("event").is_none());
+    }
+
+    #[test]
+    fn disabled_and_foreign_events_are_skipped_with_warnings_where_needed() {
+        let outcome = import(
+            r#"{"info": {"name": "c"}, "item": [{"name": "r",
+                "event": [
+                    {"listen": "prerequest", "disabled": true,
+                     "script": {"exec": ["off();"]}},
+                    {"listen": "test", "script": {"exec": "on();"}},
+                    {"listen": "prerequest", "script": {"src": "setup.js"}},
+                    {"listen": "mock", "script": {"exec": ["mock();"]}}
+                ],
+                "request": {"url": "https://example.invalid"}}]}"#,
+        )
+        .unwrap();
+        let req = &outcome.collections[0].requests[0];
+        assert_eq!(req.pre_request_script, "");
+        assert_eq!(req.test_script, "on();", "exec as one string");
+        assert_eq!(
+            outcome.warnings,
+            [
+                "\"r\" has a prerequest script in an external file, which was not imported",
+                "\"r\" has a mock script, which Nyawit API can't run, so it was not imported",
+            ]
+        );
+    }
+
+    #[test]
+    fn descriptions_and_saved_responses_warn_instead_of_vanishing() {
+        let outcome = import(&fixture("postman-v2.1-roundtrip.json")).unwrap();
+        for warning in [
+            "\"Roundtrip API\" has a description, which Nyawit API can't store, so it was not imported",
+            "\"Ping\" has a description, which Nyawit API can't store, so it was not imported",
+            "\"Admin\" has a description, which Nyawit API can't store, so it was not imported",
+            "\"Ping\" has descriptions on its headers or parameters, which Nyawit API can't store, so they were not imported",
+            "\"Ping\" has saved response examples, which Nyawit API can't store, so they were not imported",
+            "collection variable \"legacy_host\" is disabled, and environments can't hold disabled variables, so it was not imported",
+        ] {
+            assert!(
+                outcome.warnings.iter().any(|w| w == warning),
+                "missing {warning:?} in {:?}",
+                outcome.warnings
+            );
+        }
+        // Empty descriptions (the v2.0 fixture is full of them) stay quiet.
+        let outcome = import(&fixture("postman-v2.0-users.json")).unwrap();
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+
+    #[test]
+    fn fixture_round_trip_keeps_every_request_and_the_variables() {
+        let outcome = import(&fixture("postman-v2.1-roundtrip.json")).unwrap();
+        let original = outcome.collections[0].clone();
+        let exported = export_with_environments(&original, &outcome.environments, WITH_SECRETS);
+        let parsed: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(
+            parsed["info"]["schema"],
+            "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+        );
+        // Folders and requests keep their interleaved order.
+        let top: Vec<&str> = parsed["item"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            top,
+            ["Ping", "Admin", "Login form", "Search", "Note"],
+            "Ping was first in the file, before the Admin folder"
+        );
+        // Collection variables travel, the secret one typed as secret.
+        let variable = parsed["variable"].as_array().unwrap();
+        let row = |key: &str| variable.iter().find(|v| v["key"] == key).unwrap();
+        assert_eq!(row("base_url")["type"], "string");
+        assert_eq!(row("api_token")["type"], "secret");
+        assert_eq!(row("api_token")["value"], "collection-token");
+        assert!(
+            variable.iter().all(|v| v["key"] != "legacy_host"),
+            "disabled variable was left out on import"
+        );
+
+        let back = import(&exported).unwrap();
+        let reimported = &back.collections[0];
+        assert_eq!(reimported.collection.name, original.collection.name);
+        assert_eq!(
+            back.environments[0].variables, outcome.environments[0].variables,
+            "variables round-trip through the collection"
+        );
+        let tree = |ic: &ImportedCollection| -> Vec<(String, Vec<String>)> {
+            ic.all_groups()
+                .iter()
+                .map(|g| {
+                    let mut children: Vec<(i64, String)> = g
+                        .groups
+                        .iter()
+                        .map(|c| (c.sort_order, c.name.clone()))
+                        .chain(g.requests.iter().map(|r| (r.sort_order, r.name.clone())))
+                        .collect();
+                    children.sort();
+                    (
+                        g.name.clone(),
+                        children.into_iter().map(|(_, name)| name).collect(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(tree(reimported), tree(&original));
+        for want in original.all_requests() {
+            let got = request(reimported, &want.name);
+            assert_eq!(got.method, want.method, "{}", want.name);
+            assert_eq!(as_opened(got), as_opened(want), "{}", want.name);
+            assert_eq!(kvs(&got.headers), kvs(&want.headers), "{}", want.name);
+            assert_eq!(got.body_type, want.body_type, "{}", want.name);
+            assert_eq!(got.body, want.body, "{}", want.name);
+            assert_eq!(
+                got.graphql_variables, want.graphql_variables,
+                "{}",
+                want.name
+            );
+            assert_eq!(form_rows(got), form_rows(want), "{}", want.name);
+            assert_eq!(active_auth(got), active_auth(want), "{}", want.name);
+            assert_eq!(
+                got.pre_request_script, want.pre_request_script,
+                "{}",
+                want.name
+            );
+            assert_eq!(got.test_script, want.test_script, "{}", want.name);
+        }
+        // Inherited auth was flattened onto each request, so the second
+        // trip is stable too.
+        let again = import(&export_with_environments(
+            reimported,
+            &back.environments,
+            WITH_SECRETS,
+        ))
+        .unwrap();
+        for want in reimported.all_requests() {
+            let got = request(&again.collections[0], &want.name);
+            assert_eq!(active_auth(got), active_auth(want), "{}", want.name);
+            assert_eq!(got.test_script, want.test_script, "{}", want.name);
+        }
+    }
+
+    #[test]
+    fn export_without_secrets_blanks_secret_variables_only() {
+        let outcome = import(&fixture("postman-v2.1-roundtrip.json")).unwrap();
+        let exported = export_with_environments(
+            &outcome.collections[0],
+            &outcome.environments,
+            ExportOptions::default(),
+        );
+        assert!(!exported.contains("collection-token"), "{exported}");
+        let parsed: Value = serde_json::from_str(&exported).unwrap();
+        let variable = parsed["variable"].as_array().unwrap();
+        let row = |key: &str| variable.iter().find(|v| v["key"] == key).unwrap();
+        assert_eq!(row("api_token")["value"], "");
+        assert_eq!(row("api_token")["type"], "secret");
+        assert_eq!(row("base_url")["value"], "https://api.example.com/v1");
+    }
+
+    // ── Environments ──────────────────────────────────────────────────────
+
+    #[test]
+    fn environment_fixture_imports_with_warnings_for_what_cant_be_kept() {
+        let outcome = import_environment(&fixture("postman-environment.json")).unwrap();
+        assert!(outcome.collections.is_empty());
+        let [env] = outcome.environments.as_slice() else {
+            panic!("{:?}", outcome.environments);
+        };
+        assert_eq!(env.name, "Production");
+        assert!(!env.is_active);
+        let mut vars: Vec<(&str, &str)> = env
+            .variables
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        vars.sort_unstable();
+        assert_eq!(
+            vars,
+            [
+                ("api_token", "prod-token-123"),
+                ("base_url", "https://api.example.com/v1"),
+                ("empty", ""),
+                ("region", "eu-west"),
+            ],
+            "the disabled variable is left out"
+        );
+        assert_eq!(
+            outcome.warnings,
+            [
+                "\"region\" has a description, which Nyawit API can't store, so it was not imported",
+                "\"debug\" is disabled, and environments can't hold disabled variables, so it was not imported",
+            ]
+        );
+    }
+
+    #[test]
+    fn environment_round_trips_and_secrets_stay_out_by_default() {
+        let outcome = import_environment(&fixture("postman-environment.json")).unwrap();
+        let env = &outcome.environments[0];
+
+        let exported = export_environment(env, WITH_SECRETS);
+        let parsed: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(parsed["name"], "Production");
+        assert_eq!(parsed["_postman_variable_scope"], "environment");
+        let values = parsed["values"].as_array().unwrap();
+        let keys: Vec<&str> = values.iter().map(|v| v["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, ["api_token", "base_url", "empty", "region"], "sorted");
+        let token = &values[0];
+        assert_eq!(token["type"], "secret");
+        assert_eq!(token["value"], "prod-token-123");
+        assert_eq!(token["enabled"], true);
+        assert_eq!(values[1]["type"], "default");
+
+        let back = import_environment(&exported).unwrap();
+        assert_eq!(back.environments[0].name, env.name);
+        assert_eq!(back.environments[0].variables, env.variables);
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+
+        let shared = export_environment(env, ExportOptions::default());
+        assert!(!shared.contains("prod-token-123"), "{shared}");
+        let parsed: Value = serde_json::from_str(&shared).unwrap();
+        assert_eq!(parsed["values"][0]["value"], "");
+        assert_eq!(parsed["values"][0]["type"], "secret");
+        assert_eq!(
+            parsed["values"][1]["value"], "https://api.example.com/v1",
+            "plain variables still travel"
+        );
+    }
+
+    #[test]
+    fn malformed_environments_are_rejected() {
+        for (text, needle) in [
+            ("hello", "expected value"),
+            (r#"{"values": []}"#, "missing field `name`"),
+            (r#"{"name": "x"}"#, "missing field `values`"),
+            (
+                r#"{"info": {"name": "c"}, "item": []}"#,
+                "missing field `name`",
+            ),
+        ] {
+            let err = import_environment(text).unwrap_err();
+            assert!(
+                err.starts_with("Invalid Postman environment JSON: ") && err.contains(needle),
+                "{err}"
+            );
+        }
+        // Keyless rows are skipped, numeric values keep their spelling.
+        let outcome = import_environment(
+            r#"{"name": "n", "values": [{"value": "x"}, {"key": "port", "value": 8080}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome.environments[0].variables,
+            [("port".to_owned(), "8080".to_owned())].into()
+        );
+    }
+
+    // ── v2.0 shapes and body modes ────────────────────────────────────────
+
+    #[test]
+    fn v2_0_header_string_and_enabled_false_rows_import() {
+        let ic = import_one(
+            r#"{"info": {"name": "c"}, "item": [{"name": "r", "request": {
+                "method": "POST", "url": "https://example.invalid",
+                "header": "Accept: application/json\nX-Debug: 1",
+                "body": {"mode": "formdata", "formdata": [
+                    {"key": "on", "value": "1", "type": "text", "enabled": true},
+                    {"key": "off", "value": "2", "type": "text", "enabled": false}]}}}]}"#,
+        );
+        let req = &ic.requests[0];
+        assert_eq!(
+            kvs(&req.headers),
+            [("Accept", "application/json", true), ("X-Debug", "1", true)]
+        );
+        assert_eq!(
+            form_rows(req),
+            [
+                ("on".to_owned(), "1".to_owned(), FormFieldType::Text, true),
+                ("off".to_owned(), "2".to_owned(), FormFieldType::Text, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_body_mode_nyawit_cannot_send_warns_and_imports_as_no_body() {
+        for mode in ["file", "binary"] {
+            let outcome = import(&format!(
+                r#"{{"info": {{"name": "c"}}, "item": [{{"name": "Up", "request": {{
+                    "method": "POST", "url": "https://example.invalid",
+                    "body": {{"mode": "{mode}", "file": {{"src": "a.bin"}}}}}}}}]}}"#
+            ))
+            .unwrap();
+            assert_eq!(outcome.collections[0].requests[0].body_type, BodyType::None);
+            assert_eq!(
+                outcome.warnings,
+                [format!(
+                    "\"Up\" has a {mode} body, which Nyawit API can't send, so it was imported without a body"
+                )]
+            );
+        }
+        // A disabled body sends nothing, so it needs no warning.
+        let outcome = import(
+            r#"{"info": {"name": "c"}, "item": [{"name": "r", "request": {
+                "method": "POST", "url": "https://example.invalid",
+                "body": {"mode": "raw", "raw": "{}", "disabled": true}}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(outcome.collections[0].requests[0].body_type, BodyType::None);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    }
+
+    #[test]
+    fn a_disabled_path_variable_becomes_a_placeholder() {
+        let ic = import_one(
+            r#"{"info": {"name": "c"}, "item": [{"name": "r", "request": {"method": "GET",
+                "url": {"raw": "https://example.invalid/users/:id",
+                        "variable": [{"key": "id", "value": "7", "disabled": true}]}}}]}"#,
+        );
+        assert_eq!(ic.requests[0].url, "https://example.invalid/users/{{id}}");
     }
 }

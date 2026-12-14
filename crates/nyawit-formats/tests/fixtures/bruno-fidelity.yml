@@ -1,0 +1,175 @@
+opencollection: 1.0.0
+info:
+  name: Fidelity API
+  description: Collection description that cannot be stored.
+  tags:
+    - audit
+request:
+  auth:
+    type: bearer
+    token: "{{token}}"
+  headers:
+    - name: X-Collection
+      value: yes
+  variables:
+    - name: version
+      value: v9
+  scripts:
+    - type: before-request
+      code: collectionPre();
+config:
+  environments:
+    - name: dev
+      variables:
+        - name: baseUrl
+          value: https://dev.example.com
+        - name: apiKey
+          secret: true
+items:
+  - info:
+      name: First
+      type: http
+      seq: 1
+    http:
+      method: GET
+      url: "{{baseUrl}}/first"
+      auth: inherit
+    settings:
+      encodeUrl: true
+      timeout: 0
+      followRedirects: true
+      maxRedirects: 5
+  - info:
+      name: Mid
+      type: folder
+      seq: 2
+      tags:
+        - folder-tag
+    request:
+      variables:
+        - name: folderVar
+          value: folder-value
+      scripts:
+        - type: before-request
+          code: folderPre();
+    items:
+      - info:
+          name: Nested Basic
+          type: http
+          seq: 1
+          tags:
+            - nested
+        http:
+          method: POST
+          url: "{{baseUrl}}/nested"
+          auth:
+            type: basic
+            basic:
+              username: admin2
+              password: "{{basicPass}}"
+          body:
+            type: xml
+            data: "<note>hi</note>"
+        runtime:
+          variables:
+            - name: tenant
+              value: acme
+              phase: before-request
+            - name: userId
+              expression: $res.body.id
+              phase: after-response
+          actions:
+            - type: set-variable
+              phase: after-response
+              selector:
+                expression: res.body.token
+              variable:
+                name: savedToken
+                scope: environment
+          scripts:
+            - type: before-request
+              code: SHOULD_NOT_APPEAR();
+              disabled: true
+          assertions:
+            - expression: res.status
+              operator: eq
+              value: "200"
+        settings:
+          encodeUrl: false
+          timeout: 5000
+          followRedirects: false
+          maxRedirects: 2
+        docs: Nested documentation.
+        examples:
+          - name: ok
+            response:
+              status: 200
+      - info:
+          name: Digest File
+          type: http
+          seq: 2
+        http:
+          method: POST
+          url: "{{baseUrl}}/digest"
+          auth:
+            type: digest
+            username: digest-user
+            password: "{{digestPass}}"
+          body:
+            type: file
+            data: ./payload.bin
+  - info:
+      name: OAuth Query
+      type: http
+      seq: 3
+    http:
+      method: POST
+      url: "{{baseUrl}}/oauth"
+      auth:
+        type: oauth2
+        accessToken: "{{oauthToken}}"
+        tokenPlacement: queryparams
+      body:
+        type: multipart-form
+        data:
+          - name: title
+            value: Report
+            type: text
+            contentType: text/plain
+          - name: note
+            value: draft
+            type: text
+            disabled: true
+    runtime:
+      scripts:
+        - type: before-request
+          code: oauthPre();
+        - type: after-response
+          code: oauthPost();
+        - type: tests
+          code: oauthTest();
+  - info:
+      name: Cookie Auth
+      type: http
+      seq: 4
+    http:
+      method: GET
+      url: "{{baseUrl}}/cookie"
+      auth:
+        type: cookie
+        value: session=abc; theme=dark
+      body:
+        type: text
+        data: plain text
+  - info:
+      name: Sparql Query
+      type: http
+      seq: 5
+    http:
+      method: POST
+      url: "{{baseUrl}}/sparql"
+      auth:
+        type: none
+      body:
+        type: sparql
+        data: SELECT * WHERE { ?s ?p ?o }
