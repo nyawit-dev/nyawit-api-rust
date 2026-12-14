@@ -89,6 +89,14 @@ pub struct AppState {
     pub environments: Vec<AppEnvironment>,
     pub http_client: OnceCell<reqwest::Client>,
     /// The storage thread; `None` when the database couldn't be opened.
+    /// Every workspace and which is active; the registry file lives in
+    /// `data_dir`, each workspace's database in its own directory.
+    pub workspaces: nyawit_store::WorkspaceRegistry,
+    /// The active workspace's directory, where `store`'s database lives.
+    /// `data_dir` stays the base: registry, git repositories and log.
+    pub workspace_dir: PathBuf,
+    /// The open workspace dialog (create, rename or delete), if any.
+    pub workspace_dialog: Option<crate::state::workspaces::WorkspaceDialog>,
     pub store: Option<store::Store>,
     /// Keeps other Nyawit API processes from writing `data_dir` while this one
     /// runs.
@@ -223,6 +231,7 @@ impl AppState {
             || self.refresh.is_some()
             || self.curl_modal_open
             || self.import_dialog_open
+            || self.workspace_dialog.is_some()
             || self.settings_page.is_some()
     }
 
@@ -257,7 +266,7 @@ impl AppState {
         if let Some(store) = &self.store {
             store.flush().expect("queued writes land");
         }
-        crate::services::storage::open(&self.data_dir).expect("the database opens")
+        crate::services::storage::open(&self.workspace_dir).expect("the database opens")
     }
 
     /// Lazily build the HTTP client on first use so that TLS cert loading does

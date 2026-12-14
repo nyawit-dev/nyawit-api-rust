@@ -58,21 +58,48 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
     (state, Task::batch([boot_task, frame_task]))
 }
 
-/// Build the app state from everything persisted under `data_dir`: the
-/// database (collections, history, environments, session) and the git repo
-/// registry. Separate from `init` so tests can boot against a scratch dir.
-pub(crate) fn load(data_dir: PathBuf) -> AppState {
+/// Everything one workspace's database holds, loaded in one snapshot:
+/// collections, groups, requests, environments, history, the session (tabs
+/// and settings) and the store thread that writes back to it. Boot builds
+/// the app from it; switching workspaces replaces the same fields.
+pub(crate) struct LoadedWorkspace {
+    pub store: Option<Store>,
+    pub data_lock: Option<crate::services::storage::DataDirLock>,
+    /// Set when another window holds the workspace, or a newer build wrote
+    /// it: it opened read-only.
+    pub read_only: Option<storage::ReadOnly>,
+    /// Why nothing is being saved, when that is the case.
+    pub storage_error: Option<String>,
+    pub status_message: Option<String>,
+    pub collections: Vec<crate::domain::collection::Collection>,
+    pub groups: Vec<crate::domain::group::Group>,
+    pub requests: HashMap<String, Vec<SavedRequest>>,
+    pub environments: Vec<crate::domain::environment::AppEnvironment>,
+    pub history: Vec<crate::domain::history::HistorySummary>,
+    /// The session's tabs; `None` when it saved none, so the caller starts
+    /// with a fresh tab.
+    pub tabs: Option<TabManager>,
+    /// The saved session, for `restore_settings`; its tabs are already
+    /// taken into `tabs`.
+    pub session: Option<AppSession>,
+}
+
+/// Loads the workspace whose database lives in `dir`. `may_write` is
+/// `false` when the workspace registry itself couldn't be loaded: the data
+/// opens, but nothing may be saved over a registry nobody could read.
+pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWorkspace {
     // Another running Nyawit API, or data from a newer one, opens read-only:
     // two writers would each overwrite the other's session.
-    let (db, mut storage_error, data_lock) = match storage::open_app_data(&data_dir) {
+    let (db, mut storage_error, data_lock, read_only) = match storage::open_app_data(dir) {
         Ok(data) => (
             Some(SqliteStore::from_connection(data.conn)),
             data.read_only.map(|why| why.to_string()),
             Some(data.lock),
+            data.read_only,
         ),
         Err(e) => {
-            log::error!("couldn't open the database in {}: {e}", data_dir.display());
-            (None, Some(format!("Couldn't open the database, so nothing is being saved: {e}")), None)
+            log::error!("couldn't open the database in {}: {e}", dir.display());
+            (None, Some(format!("Couldn't open the database, so nothing is being saved: {e}")), None, None)
         }
     };
 
@@ -84,7 +111,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         storage_error = Some(format!("Couldn't load your collections, so nothing is being saved: {e}"));
         None
     });
-    let writable = db.is_some() && storage_error.is_none();
+    let writable = may_write && db.is_some() && storage_error.is_none();
     let Workspace { collections, groups, requests: saved_requests, mut environments } = workspace.unwrap_or_default();
     let mut requests: HashMap<String, Vec<SavedRequest>> =
         collections.iter().map(|c| (c.id.clone(), Vec::new())).collect();
@@ -153,6 +180,56 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         }
     }
 
+    LoadedWorkspace {
+        store,
+        data_lock,
+        read_only,
+        storage_error,
+        status_message,
+        collections,
+        groups,
+        requests,
+        environments,
+        history,
+        tabs,
+        session,
+    }
+}
+
+/// Build the app state from everything persisted under `data_dir`: the
+/// workspace registry, the active workspace's database (collections,
+/// history, environments, session) and the git repo registry. Separate
+/// from `init` so tests can boot against a scratch dir. Data saved before
+/// workspaces existed becomes the `Default` workspace in place.
+pub(crate) fn load(data_dir: PathBuf) -> AppState {
+    let (workspaces, registry_error) = match nyawit_store::WorkspaceRegistry::load_or_create(&data_dir) {
+        Ok(registry) => (registry, None),
+        Err(e) => {
+            log::error!("couldn't load the workspace registry in {}: {e}", data_dir.display());
+            (
+                nyawit_store::WorkspaceRegistry::fallback(&data_dir),
+                Some(format!("Couldn't load your workspaces, so nothing is being saved: {e}")),
+            )
+        }
+    };
+    let workspace_dir = workspaces.active_dir();
+    let loaded = load_workspace(&workspace_dir, registry_error.is_none());
+    let LoadedWorkspace {
+        store,
+        data_lock,
+        storage_error,
+        status_message,
+        collections,
+        groups,
+        requests,
+        environments,
+        history,
+        tabs,
+        session,
+        ..
+    } = loaded;
+    let storage_error = registry_error.or(storage_error);
+
     let git_repos = crate::services::repos::load(&data_dir);
     let git = crate::state::git::GitPanel::load(&data_dir);
 
@@ -167,6 +244,9 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         history,
         environments,
         http_client: std::cell::OnceCell::new(),
+        workspaces,
+        workspace_dir,
+        workspace_dialog: None,
         store,
         _data_lock: data_lock,
         data_dir,

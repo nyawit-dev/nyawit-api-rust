@@ -57,7 +57,7 @@ pub struct DataDirLock {
 /// build knows, read-only otherwise.
 pub fn open_app_data(data_dir: &Path) -> rusqlite::Result<AppData> {
     create_private_dir(data_dir).map_err(|e| fs_error("create", data_dir, &e))?;
-    let Some(lock) = lock(data_dir).map_err(|e| fs_error("lock", data_dir, &e))? else {
+    let Some(lock) = lock_dir(data_dir).map_err(|e| fs_error("lock", data_dir, &e))? else {
         return Ok(AppData {
             conn: open_read_only(data_dir)?,
             read_only: Some(ReadOnly::InUse),
@@ -82,7 +82,8 @@ pub fn open_app_data(data_dir: &Path) -> rusqlite::Result<AppData> {
 
 /// The directory's lock, or `None` when another process holds it. A file
 /// system without locks can't tell, and is treated as unshared.
-fn lock(data_dir: &Path) -> io::Result<Option<DataDirLock>> {
+pub(crate) fn lock_dir(data_dir: &Path) -> io::Result<Option<DataDirLock>> {
+    create_private_dir(data_dir)?;
     let file = private_file(&data_dir.join(LOCK_FILE))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(DataDirLock { _file: Some(file) })),

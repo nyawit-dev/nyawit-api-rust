@@ -17,7 +17,7 @@ use nyawit_core::domain::request::{
 };
 use nyawit_core::secrets::strip_collection_secrets;
 use nyawit_formats::import::{
-    ExportOptions, FormatRegistry, httpie_export, import_collection, native_export,
+    ExportOptions, FormatRegistry, bruno, httpie_export, import_collection, native_export,
     native_export_all, native_import, postman, swagger,
 };
 use serde_json::{Map, Value, json};
@@ -493,7 +493,7 @@ const FIXTURES: &[&str] = &[
 fn import_everything(text: &str) {
     let registry = FormatRegistry::standard();
     let ranked = registry.ranked(text);
-    assert_eq!(ranked.len(), 4, "every importer is ranked");
+    assert_eq!(ranked.len(), 5, "every importer is ranked");
     let check = |what: &str, result: Result<(), String>| {
         if let Err(message) = result {
             assert!(
@@ -507,6 +507,7 @@ fn import_everything(text: &str) {
     check("openapi", swagger::import(text).map(drop));
     check("httpie export", httpie_export::import(text).map(drop));
     check("native", native_import(text).map(drop));
+    check("bruno", bruno::import(text).map(drop));
 }
 
 fn as_text(rng: &mut Rng, value: &Value) -> String {
@@ -1097,7 +1098,11 @@ fn set_credentials(collection: &mut ImportedCollection, value: &str) {
 #[test]
 fn exports_leave_credentials_out_unless_asked() {
     type Export = fn(&ImportedCollection, ExportOptions) -> String;
-    let exports: [(&str, Export); 2] = [("native", native_export), ("Postman", postman::export)];
+    let exports: [(&str, Export); 3] = [
+        ("native", native_export),
+        ("Postman", postman::export),
+        ("Bruno YAML", bruno::export_yaml),
+    ];
     for (format, export) in exports {
         let mut secret = nyawit_testkit::sample_collection();
         set_credentials(&mut secret, "s3cr3t-marker");

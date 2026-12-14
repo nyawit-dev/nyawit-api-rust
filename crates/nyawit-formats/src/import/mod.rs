@@ -1,6 +1,8 @@
-//! Collection files in, collection files out: Postman, OpenAPI/Swagger,
-//! HTTPie exports and Nyawit API's own format, plus pasted HTTPie commands.
+//! Collection files in, collection files out: Postman, Bruno and
+//! `OpenCollection`, OpenAPI/Swagger, HTTPie exports and Nyawit API's own
+//! format, plus pasted HTTPie commands.
 
+pub mod bruno;
 pub mod httpie;
 pub mod httpie_export;
 pub mod postman;
@@ -8,6 +10,7 @@ mod registry;
 pub mod swagger;
 mod yaml;
 
+pub use bruno::{export_bru as bruno_export_bru, export_yaml as bruno_export_yaml};
 pub use registry::{Confidence, FormatRegistry, Importer};
 
 use std::borrow::Cow;

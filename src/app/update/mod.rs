@@ -16,6 +16,7 @@ mod sidebar;
 #[cfg(feature = "self-update")]
 mod updater;
 mod window;
+mod workspaces;
 
 pub(crate) use git::branch_task as git_branch_task;
 pub(in crate::app) use sidebar::finish_rename;
@@ -149,6 +150,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         // Sockets and their feeds are not part of the session. The palette
         // only changes something once a pick is confirmed.
         | Message::WebSocket(_)
+        // Workspace dialogs and switches persist through the registry and
+        // an explicit session save on switch, never the autosave.
+        | Message::Workspace(_)
         | Message::Palette(
             crate::message::PaletteMsg::Open
                 | crate::message::PaletteMsg::Close
@@ -181,6 +185,7 @@ fn editor_message_is_pointer_only(message: &iced_code_editor::Message) -> bool {
 fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
     match message {
         Message::Sidebar(msg) => sidebar::handle(state, msg),
+        Message::Workspace(msg) => workspaces::handle(state, msg),
         Message::Request(msg) => request::handle(state, msg),
         Message::Response(msg) => response::handle(state, msg),
         Message::WebSocket(msg) => ws::handle(state, msg),

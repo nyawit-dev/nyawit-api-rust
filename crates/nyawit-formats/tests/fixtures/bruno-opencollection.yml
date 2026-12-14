@@ -1,0 +1,108 @@
+opencollection: 1.0.0
+info:
+  name: Storefront API
+request:
+  auth:
+    type: bearer
+    token: "{{token}}"
+  headers:
+    - name: Accept
+      value: application/json
+  variables:
+    - name: version
+      value: v2
+config:
+  environments:
+    - name: dev
+      variables:
+        - name: baseUrl
+          value: https://dev.example.com
+        - name: token
+          secret: true
+items:
+  - info:
+      name: Users
+      type: folder
+      seq: 1
+    request:
+      variables:
+        - name: pageSize
+          value: "25"
+    items:
+      - info:
+          name: List Users
+          type: http
+          seq: 1
+        http:
+          method: GET
+          url: "{{baseUrl}}/users"
+          params:
+            - name: page
+              value: "1"
+              type: query
+            - name: verbose
+              value: "true"
+              type: query
+              disabled: true
+          auth: inherit
+        runtime:
+          scripts:
+            - type: tests
+              code: |-
+                test("lists users", () => {
+                  expect(res.status).to.equal(200);
+                });
+      - info:
+          name: Admin
+          type: folder
+          seq: 2
+        items:
+          - info:
+              name: Delete User
+              type: http
+              seq: 1
+            http:
+              method: DELETE
+              url: "{{baseUrl}}/users/:id"
+              params:
+                - name: id
+                  value: "7"
+                  type: path
+              auth:
+                type: basic
+                username: admin
+                password: "{{adminPassword}}"
+  - info:
+      name: Search
+      type: graphql
+      seq: 2
+    http:
+      method: POST
+      url: "{{baseUrl}}/graphql"
+      body:
+        type: graphql
+        data: |-
+          query Search($term: String!) {
+            search(term: $term) { id name }
+          }
+        variables:
+          term: boots
+      auth: inherit
+  - info:
+      name: Login
+      type: http
+      seq: 3
+    http:
+      method: POST
+      url: "{{baseUrl}}/login"
+      body:
+        type: form-urlencoded
+        data:
+          - name: email
+            value: ada@example.com
+          - name: password
+            value: "{{password}}"
+      auth:
+        type: none
+    docs: |-
+      Logs in and returns a token.

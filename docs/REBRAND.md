@@ -35,3 +35,15 @@ Note: pushes made with the workflow token do not trigger CI on `master`.
 
 ## First fork release
 `v0.4.1-nyawit.1` — first Nyawit API release from the fork, based on upstream v0.4.1. Tagging `v*` triggers `.github/workflows/release.yml`.
+
+## Fork-only feature: multiple workspaces
+Not in upstream Rustman. The base data directory holds `workspaces.json`
+(the registry: workspace list, active id, last-opened order) plus the git
+repositories and log. The `Default` workspace is the base directory itself,
+so pre-workspace data migrates in place with nothing moved; every other
+workspace lives in `workspaces/<id>/` with its own `nyawit.db`
+(collections, groups, requests, environments, history, session). Code:
+`crates/nyawit-store/src/workspaces.rs` (registry), `src/app/update/workspaces.rs`
+(switch/create/rename/delete), `src/ui/sidebar/workspaces.rs` (switcher).
+On upstream sync, conflicts are most likely in `src/app/boot.rs`,
+`src/message.rs`, `src/app/mod.rs` and `src/ui/layout/mod.rs`.

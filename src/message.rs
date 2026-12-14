@@ -4,6 +4,7 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone)]
 pub enum Message {
     Sidebar(SidebarMsg),
+    Workspace(WorkspaceMsg),
     Request(RequestMsg),
     Response(ResponseMsg),
     WebSocket(WsMsg),
@@ -113,6 +114,25 @@ pub enum SidebarMsg {
     EnvironmentVarValueChanged(String, String, String),
     EnvironmentVarRemoved(String, String),
     ToggleCollapsed,
+}
+
+/// The workspace switcher in the sidebar header and its dialogs.
+#[derive(Debug, Clone)]
+pub enum WorkspaceMsg {
+    /// Switch to the workspace with this id, reloading everything from its
+    /// own database.
+    Switch(String),
+    CreateOpened,
+    CreateNameChanged(String),
+    /// Create the workspace and switch to it.
+    CreateConfirmed,
+    RenameOpened(String),
+    RenameNameChanged(String),
+    RenameConfirmed,
+    /// Ask before deleting the workspace with this id and its database.
+    DeleteAsked(String),
+    DeleteConfirmed,
+    DialogClosed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,6 +388,8 @@ pub enum MenuId {
     OpenTabs,
     /// The collections sidebar's "New" menu.
     SidebarNew,
+    /// The sidebar header's workspace switcher.
+    Workspace,
     /// Value suggestions for the header in this row.
     HeaderSuggestions(usize),
     /// Settings → Appearance → Interface zoom.

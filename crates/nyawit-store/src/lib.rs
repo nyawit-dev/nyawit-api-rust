@@ -1,5 +1,6 @@
 //! Nyawit API's SQLite persistence: collections, groups, requests,
-//! environments, history and the session blob.
+//! environments, history and the session blob, across multiple
+//! workspaces ([`WorkspaceRegistry`]), each with its own database.
 //!
 //! [`SqliteStore`] implements the storage ports of `nyawit_core::store`,
 //! and [`StoreThread`] runs one off the caller's thread. The free functions
@@ -20,6 +21,7 @@ mod schema;
 mod session;
 mod sqlite;
 mod thread;
+mod workspaces;
 
 use std::borrow::Cow;
 
@@ -39,6 +41,9 @@ pub use rusqlite::Connection;
 pub use schema::open;
 pub use sqlite::SqliteStore;
 pub use thread::StoreThread;
+pub use workspaces::{
+    DEFAULT_WORKSPACE_NAME, REGISTRY_FILE, WorkspaceError, WorkspaceInfo, WorkspaceRegistry,
+};
 
 fn reported<T>(result: Result<T, DbError>) -> Result<T, String> {
     result.map_err(|e| e.to_string())

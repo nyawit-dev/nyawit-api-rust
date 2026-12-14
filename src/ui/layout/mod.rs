@@ -64,6 +64,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::folder_dialog(state)
     } else if state.save_dialog.is_some() {
         dialogs::save_dialog(state)
+    } else if state.workspace_dialog.is_some() {
+        dialogs::workspace_dialog(state)
     } else if state.curl_modal_open {
         dialogs::curl_modal(state)
     } else if state.import_dialog_open {
@@ -92,9 +94,11 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         SidebarPanel::Git => sidebar::git::view(state),
     };
     let content_width = state.sidebar_width.clamp(160.0, 600.0);
+    let panel = column![sidebar::workspaces::view(state), hairline(t), panel_content]
+        .height(Length::Fill);
     row![
         container(
-            row![rail, container(panel_content).width(content_width).height(Length::Fill)]
+            row![rail, container(panel).width(content_width).height(Length::Fill)]
                 .height(Length::Fill),
         )
         .style(canvas_style)
