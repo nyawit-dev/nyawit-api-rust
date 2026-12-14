@@ -9,6 +9,10 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -16,29 +20,41 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Merge upstream master into sync branch
+      - name: Merge upstream into sync/upstream, then into master
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/rust-man-org/rustman.git
           git fetch upstream master
-          if git merge-base --is-ancestor upstream/master HEAD; then
-            echo "Already up to date with upstream."
+          git fetch origin master
+          if git ls-remote --exit-code origin sync/upstream >/dev/null 2>&1; then
+            git fetch origin sync/upstream
+            git checkout -B sync/upstream origin/sync/upstream
+          else
+            git checkout -B sync/upstream origin/master
+          fi
+          conflict=0
+          git merge --no-edit origin/master || conflict=1
+          if [ "$conflict" = "0" ]; then
+            git merge --no-edit upstream/master || conflict=1
+          fi
+          if [ "$conflict" = "1" ]; then
+            git merge --abort || true
+            git checkout -B sync/upstream upstream/master
+            git push -f origin sync/upstream
+            gh pr create --base master --head sync/upstream \
+              --title "Sync upstream rustman (conflict: resolve manually)" \
+              --body "Automated upstream merge conflicted. Resolve per docs/REBRAND.md: merge master into sync/upstream locally, fix the rebrand surface, push, then merge this PR." \
+              || echo "PR already exists."
+            echo "::warning::Upstream merge conflict; PR opened for manual resolution."
             exit 0
           fi
-          git checkout -B sync/upstream
-          if ! git merge --no-edit upstream/master; then
-            echo "::error::Merge conflict with upstream. Resolve manually per docs/REBRAND.md."
-            exit 1
-          fi
+          git push origin sync/upstream
+          git checkout -B master origin/master
+          git merge --no-edit sync/upstream
+          git push origin master
+          git checkout -B sync/upstream master
           git push -f origin sync/upstream
-      - name: Open sync PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if git ls-remote --exit-code origin sync/upstream >/dev/null 2>&1; then
-            gh pr create --base master --head sync/upstream \
-              --title "Sync upstream rustman" \
-              --body "Automated weekly merge of rust-man-org/rustman master. Check rebrand surface in docs/REBRAND.md before merging." \
-              || echo "PR already exists or nothing to sync."
-          fi
+          echo "master is up to date with upstream; sync/upstream reset to master."

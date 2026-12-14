@@ -17,9 +17,14 @@ Upstream remote: https://github.com/rust-man-org/rustman.git — kept linked so 
 Unchanged on purpose: crate names, binary name, data directory, LICENSE (MIT, upstream copyright retained), logo asset. Renaming those would create merge conflicts on every upstream sync for no user benefit.
 
 ## Upstream sync
+Branches: `master` plus one permanent sync branch, `sync/upstream`. No other
+long-lived branches.
 `.github/workflows/upstream-sync.yml` runs weekly (Mon 03:00 UTC) and on manual dispatch:
-fetches upstream/master, merges into branch `sync/upstream`, opens a PR to master.
-Clean merges still go through PR review so rebrand files are checked before landing.
+merges master and upstream/master into `sync/upstream`, then merges
+`sync/upstream` into master automatically when the merge is clean, and resets
+`sync/upstream` to master. If the merge conflicts, it pushes upstream to
+`sync/upstream` and opens a PR to master for manual resolution instead.
+Note: pushes made with the workflow token do not trigger CI on master.
 
 ## Conflict procedure
 1. Merge upstream into `sync/upstream` locally: `git fetch upstream && git merge upstream/master`
