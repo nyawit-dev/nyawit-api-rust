@@ -4,7 +4,7 @@ use rusqlite::{Connection, Transaction, params};
 
 use crate::data_dir::{create_private_dir, fs_error, restrict};
 
-pub(crate) const DB_FILE: &str = "rustman.db";
+pub(crate) const DB_FILE: &str = "nyawit.db";
 
 type Migration = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 
@@ -17,7 +17,7 @@ const MIGRATIONS: &[Migration] = &[
     collection_source,
 ];
 
-/// Opens (creating if needed) `rustman.db` in `data_dir` and brings its
+/// Opens (creating if needed) `nyawit.db` in `data_dir` and brings its
 /// schema up to date. The database holds credentials, so it and its
 /// journal are readable by their owner only.
 pub fn open(data_dir: &Path) -> rusqlite::Result<Connection> {

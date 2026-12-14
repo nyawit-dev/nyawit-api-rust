@@ -46,7 +46,7 @@ pub(crate) fn tone_of(msg: &str) -> Tone {
         Tone::Error
     } else if msg.trim_end().ends_with('…') || msg.trim_end().ends_with("...") {
         Tone::Progress
-    } else if has(&["nothing", "empty", " first", "only ", "no rustman"]) {
+    } else if has(&["nothing", "empty", " first", "only ", "no nyawit"]) {
         Tone::Warning
     } else {
         Tone::Success

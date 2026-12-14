@@ -113,7 +113,7 @@ pub(super) fn repo_added(state: &mut AppState, payload: RepoAddPayload) -> Task<
         state.sidebar.panel = SidebarPanel::Collections;
         format!("Imported {count} collection(s) from {name}")
     } else {
-        format!("Added {name}: no Rustman collections in it")
+        format!("Added {name}: no Nyawit API collections in it")
     };
     state.status_message = Some(with_notes(label, &notes));
     super::activate_repo(state, id)
@@ -277,7 +277,7 @@ pub(super) fn prune_changed_upstream(state: &mut AppState) {
 }
 
 /// The unreadable files worth a word: those of collections that were kept,
-/// and Rustman-shaped ones this version can't read. A `package.json` in the
+/// and Nyawit API-shaped ones this version can't read. A `package.json` in the
 /// folder is nobody's concern.
 fn unreadable_notes(unreadable: &[UnreadableFile], kept: &[String]) -> Vec<String> {
     unreadable

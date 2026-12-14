@@ -1,9 +1,9 @@
 //! `rustman-engine` as a [`ScriptHost`], for the app and the CLI alike.
 
-use rustman_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
+use nyawit_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
 use rustman_engine::{HostInput, ResponseInput};
 
-/// Runs scripts in Rustman's scripting language.
+/// Runs scripts in Nyawit API's scripting language.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Engine;
 
@@ -38,7 +38,7 @@ fn effect(effect: rustman_engine::Effect) -> Effect {
 
 #[cfg(test)]
 mod tests {
-    use rustman_core::script::ScriptResponse;
+    use nyawit_core::script::ScriptResponse;
 
     use super::*;
 

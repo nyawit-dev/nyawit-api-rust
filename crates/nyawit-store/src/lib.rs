@@ -1,7 +1,7 @@
-//! Rustman's SQLite persistence: collections, groups, requests,
+//! Nyawit API's SQLite persistence: collections, groups, requests,
 //! environments, history and the session blob.
 //!
-//! [`SqliteStore`] implements the storage ports of `rustman_core::store`,
+//! [`SqliteStore`] implements the storage ports of `nyawit_core::store`,
 //! and [`StoreThread`] runs one off the caller's thread. The free functions
 //! over a [`Connection`] are the older interface, with errors as text.
 //!
@@ -23,11 +23,11 @@ mod thread;
 
 use std::borrow::Cow;
 
-use rustman_core::domain::collection::{Collection, SavedRequest};
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::group::Group;
-use rustman_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry, HistorySummary};
-use rustman_core::store::StoreError;
+use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::group::Group;
+use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry, HistorySummary};
+use nyawit_core::store::StoreError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 

@@ -2,7 +2,7 @@ use std::io;
 use std::sync::mpsc;
 use std::thread;
 
-use rustman_core::store::StoreError;
+use nyawit_core::store::StoreError;
 use tokio::sync::oneshot;
 
 use crate::sqlite::SqliteStore;
@@ -23,7 +23,7 @@ impl StoreThread {
     pub fn spawn(store: SqliteStore) -> io::Result<Self> {
         let (jobs, queue) = mpsc::channel::<Job>();
         thread::Builder::new()
-            .name("rustman-store".to_owned())
+            .name("nyawit-store".to_owned())
             .spawn(move || {
                 let mut store = store;
                 for job in queue {

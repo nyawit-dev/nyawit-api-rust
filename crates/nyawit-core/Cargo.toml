@@ -1,6 +1,6 @@
 [package]
-name = "rustman-core"
-description = "Rustman's domain model and `{{variable}}` templating"
+name = "nyawit-core"
+description = "Nyawit API's domain model and `{{variable}}` templating"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

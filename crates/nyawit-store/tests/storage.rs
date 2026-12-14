@@ -1,13 +1,13 @@
 //! Write → read round trips through a real database file, one table at a time.
 
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use rustman_core::domain::collection::{Collection, SavedRequest};
-use rustman_core::domain::group::{Group, ImportedCollection};
-use rustman_core::domain::history::{HISTORY_BODY_LIMIT, OmittedContent, OmittedPart};
-use rustman_core::domain::request::FormFieldType;
-use rustman_store::history_entry as history_entry_by_id;
-use rustman_store::*;
-use rustman_testkit::{
+use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::group::{Group, ImportedCollection};
+use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, OmittedContent, OmittedPart};
+use nyawit_core::domain::request::FormFieldType;
+use nyawit_store::history_entry as history_entry_by_id;
+use nyawit_store::*;
+use nyawit_testkit::{
     COLLECTION_ID, TempDir, as_written, environments, form_fields, full_saved_request,
     history_entry, request_variants, sample_collection, second_collection,
 };

@@ -90,7 +90,7 @@ pub struct AppState {
     pub http_client: OnceCell<reqwest::Client>,
     /// The storage thread; `None` when the database couldn't be opened.
     pub store: Option<store::Store>,
-    /// Keeps other Rustman processes from writing `data_dir` while this one
+    /// Keeps other Nyawit API processes from writing `data_dir` while this one
     /// runs.
     pub _data_lock: Option<crate::services::storage::DataDirLock>,
     pub data_dir: PathBuf,
@@ -108,10 +108,6 @@ pub struct AppState {
     pub palette_results: crate::ui::command_palette::Results,
     /// The open Settings page; `None` when Settings is closed.
     pub settings_page: Option<crate::ui::settings::Page>,
-    /// Footer taps toward the creator easter egg (resets on unlock).
-    pub creator_taps: u8,
-    /// Triple-tapped footer: show the hidden creator card.
-    pub creator_unlocked: bool,
     pub export_dialog_collection: Option<String>,
     pub save_dialog: Option<crate::state::sidebar::SaveDialog>,
     pub git_log: Vec<crate::services::vcs::CommitInfo>,
@@ -235,7 +231,7 @@ impl AppState {
     /// and text included).
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
         let typed = std::time::Duration::from_millis(self.default_timeout_ms);
-        if typed >= MIN_TIMEOUT { typed } else { rustman_core::run::SendOptions::default().timeout }
+        if typed >= MIN_TIMEOUT { typed } else { nyawit_core::run::SendOptions::default().timeout }
     }
 
     /// Whether the typed timeout is being replaced by the stock one.
@@ -248,7 +244,7 @@ impl AppState {
     }
 
     /// Queues `changes` on the storage thread, as one transaction.
-    pub(crate) fn write(&self, changes: Vec<rustman_core::store::Change>) {
+    pub(crate) fn write(&self, changes: Vec<nyawit_core::store::Change>) {
         if let Some(store) = &self.store {
             store.write(changes);
         }
@@ -352,15 +348,16 @@ impl AppState {
 }
 
 /// Reverse-DNS application id, and the basename of the installed
-/// `.desktop` file (`packaging/linux/io.github.animeshchaudhri.rustman.desktop`).
+/// `.desktop` file (`packaging/linux/io.github.nyawit-dev.nyawit.desktop`).
 ///
 /// On Wayland this is the *only* way a window gets an icon: the compositor
 /// ignores the pixel buffer set via `window::Settings::icon` (that is an X11 /
 /// Windows mechanism) and instead looks up an installed icon by matching the
 /// app id against a `.desktop` file. With this unset — it defaults to an empty
-/// string — Rustman showed the generic placeholder icon in the dock, task
+/// string — Nyawit API showed the generic placeholder icon in the dock, task
 /// switcher and window list on every Wayland desktop (GNOME, KDE, Sway).
-pub const APP_ID: &str = "io.github.animeshchaudhri.rustman";
+#[cfg(target_os = "linux")]
+pub const APP_ID: &str = "io.github.nyawit-dev.nyawit";
 
 /// The window's size on first open.
 pub const WINDOW_SIZE: Size = Size::new(1280.0, 800.0);

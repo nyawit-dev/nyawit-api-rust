@@ -1,4 +1,4 @@
-//! Deterministic fixtures for Rustman's tests: domain builders with fixed ids
+//! Deterministic fixtures for Nyawit API's tests: domain builders with fixed ids
 //! and timestamps (so their serialized form can be compared byte-for-byte
 //! against golden files), JSON comparison helpers and self-cleaning temp dirs.
 
@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use rustman_core::domain::collection::{Collection, SavedRequest};
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
-use rustman_core::domain::history::HistoryEntry;
-use rustman_core::domain::request::{
+use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
+use nyawit_core::domain::history::HistoryEntry;
+use nyawit_core::domain::request::{
     ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
 use serde_json::Value;
@@ -26,7 +26,7 @@ pub struct TempDir(PathBuf);
 impl TempDir {
     pub fn new(label: &str) -> Self {
         let path =
-            std::env::temp_dir().join(format!("rustman-test-{label}-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("nyawit-test-{label}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).expect("create temp dir");
         Self(path)
     }

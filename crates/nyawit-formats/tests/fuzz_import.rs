@@ -1,5 +1,5 @@
 //! Fuzz and property tests for the collection importers: Postman, OpenAPI
-//! (JSON and YAML), HTTPie exports, Rustman's native format, and the
+//! (JSON and YAML), HTTPie exports, Nyawit API's native format, and the
 //! registry that sniffs which one a file is.
 //!
 //! A user picks the file, so anything may come in: every input must end in
@@ -10,13 +10,13 @@ mod fuzz_support;
 use std::time::{Duration, Instant};
 
 use fuzz_support::{Rng, assert_linear, cases, fuzz, long_run, size};
-use rustman_core::domain::collection::{Collection, SavedRequest};
-use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
-use rustman_core::domain::request::{
+use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
+use nyawit_core::domain::request::{
     ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
-use rustman_core::secrets::strip_collection_secrets;
-use rustman_formats::import::{
+use nyawit_core::secrets::strip_collection_secrets;
+use nyawit_formats::import::{
     ExportOptions, FormatRegistry, httpie_export, import_collection, native_export,
     native_export_all, native_import, postman, swagger,
 };
@@ -576,8 +576,8 @@ fn mutated_fixtures_never_panic() {
         .map(|name| serde_json::from_str(&fixture(name)).expect("fixtures are JSON"))
         .chain([serde_json::from_str(&native_export_all(
             &[
-                rustman_testkit::sample_collection(),
-                rustman_testkit::second_collection(),
+                nyawit_testkit::sample_collection(),
+                nyawit_testkit::second_collection(),
             ],
             WITH_SECRETS,
         ))
@@ -826,7 +826,7 @@ fn yaml_aliases_do_not_expand_quadratically() {
 fn sniffing_any_prefix_never_panics() {
     let mut texts: Vec<String> = FIXTURES.iter().map(|name| fixture(name)).collect();
     texts.push(native_export_all(
-        &[rustman_testkit::sample_collection()],
+        &[nyawit_testkit::sample_collection()],
         ExportOptions::default(),
     ));
     let registry = FormatRegistry::standard();
@@ -894,7 +894,7 @@ fn row(rng: &mut Rng, i: usize) -> KeyValue {
 }
 
 fn random_request(rng: &mut Rng, i: usize) -> SavedRequest {
-    let mut req = rustman_testkit::blank_request(&format!("req-{i}"), &plain(rng));
+    let mut req = nyawit_testkit::blank_request(&format!("req-{i}"), &plain(rng));
     req.method = rng.pick(HttpMethod::all()).clone();
     req.url = format!(
         "https://x.io/{}",
@@ -1099,7 +1099,7 @@ fn exports_leave_credentials_out_unless_asked() {
     type Export = fn(&ImportedCollection, ExportOptions) -> String;
     let exports: [(&str, Export); 2] = [("native", native_export), ("Postman", postman::export)];
     for (format, export) in exports {
-        let mut secret = rustman_testkit::sample_collection();
+        let mut secret = nyawit_testkit::sample_collection();
         set_credentials(&mut secret, "s3cr3t-marker");
         let shared = export(&secret, ExportOptions::default());
         assert!(!shared.contains("s3cr3t-marker"), "{format}: {shared}");
@@ -1112,7 +1112,7 @@ fn exports_leave_credentials_out_unless_asked() {
             "{format}"
         );
 
-        let mut reference = rustman_testkit::sample_collection();
+        let mut reference = nyawit_testkit::sample_collection();
         set_credentials(&mut reference, "{{vault_token}}");
         assert_eq!(
             export(&reference, ExportOptions::default()),

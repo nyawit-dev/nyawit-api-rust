@@ -1,6 +1,6 @@
 //! The collection-file importers, and picking the one a file is meant for.
 
-use rustman_core::text::head_capped;
+use nyawit_core::text::head_capped;
 
 use super::{ImportOutcome, httpie_export, native_import, postman, swagger};
 
@@ -30,7 +30,7 @@ pub struct FormatRegistry {
 }
 
 impl FormatRegistry {
-    /// Postman, Rustman, HTTPie exports and OpenAPI/Swagger.
+    /// Postman, Nyawit API, HTTPie exports and OpenAPI/Swagger.
     pub fn standard() -> Self {
         Self {
             importers: vec![
@@ -137,7 +137,7 @@ struct Native;
 
 impl Importer for Native {
     fn name(&self) -> &'static str {
-        "Rustman collection"
+        "Nyawit API collection"
     }
 
     fn sniff(&self, head: &str) -> Confidence {
@@ -199,7 +199,7 @@ impl Importer for OpenApi {
 
 #[cfg(test)]
 mod tests {
-    use rustman_testkit::{sample_collection, second_collection};
+    use nyawit_testkit::{sample_collection, second_collection};
 
     use super::*;
     use crate::import::{ExportOptions, native_export_all};
@@ -244,7 +244,7 @@ mod tests {
                     .to_owned(),
                 "OpenAPI spec",
             ),
-            (native, "Rustman collection"),
+            (native, "Nyawit API collection"),
             (httpie.to_owned(), "HTTPie export"),
         ];
         for (text, format) in cases {
@@ -291,7 +291,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Rustman collection, HTTPie export, OpenAPI spec or line list."
+            "Not a Postman collection, Nyawit API collection, HTTPie export, OpenAPI spec or line list."
         );
     }
 }

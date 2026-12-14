@@ -1,5 +1,5 @@
 use rusqlite::{Connection, Row, params};
-use rustman_core::domain::collection::SavedRequest;
+use nyawit_core::domain::collection::SavedRequest;
 
 use crate::error::DbError;
 use crate::rows::{decode, readable};

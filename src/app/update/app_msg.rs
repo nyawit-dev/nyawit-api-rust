@@ -1,6 +1,6 @@
 use iced::Task;
-use rustman_core::script::run_tests;
-use rustman_core::store::HistoryStore;
+use nyawit_core::script::run_tests;
+use nyawit_core::store::HistoryStore;
 
 use crate::app::AppState;
 use crate::app::scripting::{Engine, save_env_changes};
@@ -159,7 +159,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         () = parse_cancel.cancelled() => AppMsg::Noop,
                         built = tokio::task::spawn_blocking(move || {
                             match serde_json::from_str::<serde_json::Value>(&body) {
-                                Ok(json) => (rustman_core::text::pretty_value(&json, use_tabs), true),
+                                Ok(json) => (nyawit_core::text::pretty_value(&json, use_tabs), true),
                                 Err(_) => (body, false),
                             }
                         }) => match built {

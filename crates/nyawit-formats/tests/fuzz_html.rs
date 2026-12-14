@@ -9,8 +9,8 @@ mod fuzz_support;
 use std::time::Duration;
 
 use fuzz_support::{Rng, assert_linear, cases, check_all, fuzz, size};
-use rustman_core::domain::response::HttpResponse;
-use rustman_formats::html::{html_preview_text, html_to_text};
+use nyawit_core::domain::response::HttpResponse;
+use nyawit_formats::html::{html_preview_text, html_to_text};
 
 const TAGS: &[&str] = &[
     "<p>",

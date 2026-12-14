@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 
-use rustman_core::run::Run;
-use rustman_core::secrets::redact_url;
-use rustman_core::text::human_size;
+use nyawit_core::run::Run;
+use nyawit_core::secrets::redact_url;
+use nyawit_core::text::human_size;
 use serde::Serialize;
 
 /// How one request went.
@@ -116,9 +116,9 @@ pub(crate) fn failures(outcomes: &[Outcome]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use rustman_core::domain::collection::SavedRequest;
-    use rustman_core::domain::response::HttpResponse;
-    use rustman_core::script::{ScriptsOutcome, TestResult};
+    use nyawit_core::domain::collection::SavedRequest;
+    use nyawit_core::domain::response::HttpResponse;
+    use nyawit_core::script::{ScriptsOutcome, TestResult};
 
     use super::*;
 

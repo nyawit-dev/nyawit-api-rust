@@ -82,7 +82,7 @@ impl ResponseView {
             None => ResponseView {
                 status: status_line(resp),
                 elapsed: duration_label(resp.duration_ms),
-                size: Some(rustman_core::text::human_size(resp.body_size)),
+                size: Some(nyawit_core::text::human_size(resp.body_size)),
                 size_tip: wire_size_tip(resp),
                 redirects: Redirects::of(&resp.redirects),
                 failure: None,
@@ -96,8 +96,8 @@ fn wire_size_tip(resp: &HttpResponse) -> Option<String> {
     (wire != resp.body_size).then(|| {
         format!(
             "{} · {} on the wire",
-            rustman_core::text::human_size(resp.body_size),
-            rustman_core::text::human_size(wire)
+            nyawit_core::text::human_size(resp.body_size),
+            nyawit_core::text::human_size(wire)
         )
     })
 }

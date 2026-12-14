@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use iced::Task;
-use rustman_core::store::{Workspace, WorkspaceStore};
-use rustman_store::SqliteStore;
+use nyawit_core::store::{Workspace, WorkspaceStore};
+use nyawit_store::SqliteStore;
 
 use crate::{
     domain::collection::SavedRequest,
@@ -22,7 +22,7 @@ mod bench;
 pub(crate) fn data_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("rustman")
+        .join("nyawit")
 }
 
 pub(crate) fn init() -> (AppState, Task<Message>) {
@@ -62,7 +62,7 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
 /// database (collections, history, environments, session) and the git repo
 /// registry. Separate from `init` so tests can boot against a scratch dir.
 pub(crate) fn load(data_dir: PathBuf) -> AppState {
-    // Another running Rustman, or data from a newer one, opens read-only:
+    // Another running Nyawit API, or data from a newer one, opens read-only:
     // two writers would each overwrite the other's session.
     let (db, mut storage_error, data_lock) = match storage::open_app_data(&data_dir) {
         Ok(data) => (
@@ -180,8 +180,6 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         palette_selected: 0,
         palette_results: Default::default(),
         settings_page: None,
-        creator_taps: 0,
-        creator_unlocked: false,
         export_dialog_collection: None,
         save_dialog: None,
         git_log: Vec::new(),
@@ -302,7 +300,7 @@ mod tests {
         let error = second.storage_error.clone().unwrap_or_default();
         assert!(error.contains("already open in another window"), "{error}");
         assert!(!second.store.as_ref().unwrap().writable());
-        second.write(vec![rustman_core::store::Change::PutEnvironment(crate::test_support::environments()[0].clone())]);
+        second.write(vec![nyawit_core::store::Change::PutEnvironment(crate::test_support::environments()[0].clone())]);
         assert!(
             storage::get_environments(&first.db()).unwrap().is_empty(),
             "the second window can't overwrite the first one's data"
@@ -315,7 +313,7 @@ mod tests {
         let mut saved = serde_json::to_value(crate::test_support::full_session()).unwrap();
         saved["tabs"].as_array_mut().unwrap().push(serde_json::json!({"id": "broken", "method": "NOT_A_METHOD"}));
         let conn = storage::open(dir.path()).unwrap();
-        rustman_store::save_session(&conn, &saved).unwrap();
+        nyawit_store::save_session(&conn, &saved).unwrap();
         drop(conn);
 
         let state = load(dir.path().to_path_buf());
@@ -391,7 +389,7 @@ mod tests {
             store
                 .connection()
                 .execute_batch("PRAGMA query_only = ON")
-                .map_err(|e| rustman_core::store::StoreError::new(e.to_string()))
+                .map_err(|e| nyawit_core::store::StoreError::new(e.to_string()))
         });
 
         state.session_dirty = true;

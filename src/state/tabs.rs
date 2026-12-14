@@ -47,7 +47,7 @@ pub struct WsMessage {
 impl WsMessage {
     /// A text frame, cut to the preview length.
     pub fn text(text: &str, frame: WsFrame) -> Self {
-        let head = rustman_core::text::head_capped(text, PREVIEW_BYTES);
+        let head = nyawit_core::text::head_capped(text, PREVIEW_BYTES);
         let text = if head.len() < text.len() { format!("{head}…") } else { head.to_owned() };
         WsMessage { text, frame }
     }
@@ -55,7 +55,7 @@ impl WsMessage {
     /// A binary frame: its size and its first bytes in hex.
     pub fn binary(data: &[u8]) -> Self {
         use std::fmt::Write as _;
-        let mut text = format!("binary · {}", rustman_core::text::human_size(data.len()));
+        let mut text = format!("binary · {}", nyawit_core::text::human_size(data.len()));
         for (i, byte) in data.iter().take(HEX_PREVIEW_BYTES).enumerate() {
             let _ = write!(text, "{}{byte:02x}", if i == 0 { " · " } else { " " });
         }
@@ -211,7 +211,7 @@ pub struct RequestTabState {
     pub script_error: Option<String>,
     /// `print(...)` calls from the last pre-request + test script run,
     /// in order, for debugging a script without needing an assertion.
-    pub script_logs: Vec<rustman_core::script::ScriptLog>,
+    pub script_logs: Vec<nyawit_core::script::ScriptLog>,
     /// `script_logs` as one selectable text_editor's content, capped (see
     /// `console::shown_text`) and kept in sync wherever `script_logs` is
     /// set. A plain `text` widget can't be selected or copied in this iced
@@ -357,8 +357,8 @@ pub struct StripLabel {
 impl RequestTabState {
     /// The tab as a request: the one conversion from editor state to the
     /// model. Identity is the tab's own; saving sets the collection.
-    pub fn to_request(&self) -> rustman_core::domain::model::Request {
-        use rustman_core::domain::model::{
+    pub fn to_request(&self) -> nyawit_core::domain::model::Request {
+        use nyawit_core::domain::model::{
             ApiKeyAuth, AuthSettings, BasicAuth, BearerAuth, BodySettings, CookieAuth, JwtAuth,
             Request, Scripts,
         };
@@ -424,7 +424,7 @@ impl RequestTabState {
         if self.jwt_algo != saved.jwt_algo {
             return false;
         }
-        let saved = rustman_core::domain::model::Request::from(saved);
+        let saved = nyawit_core::domain::model::Request::from(saved);
         let mut mine = self.to_request();
         mine.id.clone_from(&saved.id);
         mine.collection_id.clone_from(&saved.collection_id);
@@ -669,14 +669,14 @@ impl RequestTabState {
     }
 
     /// Replaces `script_logs` wholesale and rebuilds `console_editor` to match.
-    pub fn set_script_logs(&mut self, logs: Vec<rustman_core::script::ScriptLog>) {
+    pub fn set_script_logs(&mut self, logs: Vec<nyawit_core::script::ScriptLog>) {
         self.script_logs = logs;
         self.rebuild_console();
     }
 
     /// Appends to `script_logs` (e.g. a test script's logs on top of a
     /// pre-request script's) and rebuilds `console_editor` to match.
-    pub fn extend_script_logs(&mut self, logs: Vec<rustman_core::script::ScriptLog>) {
+    pub fn extend_script_logs(&mut self, logs: Vec<nyawit_core::script::ScriptLog>) {
         self.script_logs.extend(logs);
         self.rebuild_console();
     }
@@ -1413,6 +1413,11 @@ impl TabManager {
             .position(|t| t.saved_as.as_ref().map(|(_, id)| id) == Some(req_id))
         {
             self.active = idx;
+        } else if self.shows_start() {
+            // Don't leave the hidden startup placeholder beside the newly
+            // opened request as an extra duplicate tab.
+            self.tabs[0] = RequestTabState::from_saved(req);
+            self.active = 0;
         } else {
             self.tabs.push(RequestTabState::from_saved(req));
             self.active = self.tabs.len() - 1;
@@ -1869,6 +1874,8 @@ mod start_tests {
         let req: SavedRequest = RequestTabState::new().to_request().into();
         tabs.open_request(&req);
         assert!(!tabs.shows_start());
+        assert_eq!(tabs.tabs.len(), 1, "replaces the startup placeholder instead of leaving two tabs");
+        assert_eq!(tabs.active, 0);
     }
 }
 

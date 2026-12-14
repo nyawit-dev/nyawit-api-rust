@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder, ZstdDecoder};
 use futures_util::TryStreamExt;
 use reqwest::header::{CONTENT_ENCODING, HeaderMap};
-use rustman_core::domain::headers::Headers;
-use rustman_core::run::{BodySize, Response};
+use nyawit_core::domain::headers::Headers;
+use nyawit_core::run::{BodySize, Response};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::io::StreamReader;
 
@@ -29,7 +29,7 @@ enum Encoding {
 }
 
 impl Encoding {
-    /// The encoding `Content-Encoding` names, when it is a single one Rustman
+    /// The encoding `Content-Encoding` names, when it is a single one Nyawit API
     /// decodes. Anything else is kept as received.
     fn of(headers: &HeaderMap) -> Option<Self> {
         match headers.get(CONTENT_ENCODING)?.as_bytes() {

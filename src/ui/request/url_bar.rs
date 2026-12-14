@@ -308,9 +308,9 @@ fn expanded_url<'a>(
     if ws || env.is_none() || !tab.url.contains("{{") {
         return None;
     }
-    let mut url = rustman_core::template::resolve_url(&tab.url, env);
+    let mut url = nyawit_core::template::resolve_url(&tab.url, env);
     if url.len() > PREVIEW_MAX_BYTES {
-        url = format!("{}…", rustman_core::text::head_capped(&url, PREVIEW_MAX_BYTES));
+        url = format!("{}…", nyawit_core::text::head_capped(&url, PREVIEW_MAX_BYTES));
     }
     Some(
         container(text(url).size(TEXT_CAPTION).font(MONO).color(t.text_muted))

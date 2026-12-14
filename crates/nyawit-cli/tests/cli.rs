@@ -1,4 +1,4 @@
-//! `rustman-cli` end to end: the built binary against a local server.
+//! `nyawit-cli` end to end: the built binary against a local server.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -8,14 +8,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
-use rustman_core::domain::collection::{Collection, SavedRequest};
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::group::ImportedCollection;
-use rustman_core::domain::request::{HttpMethod, KeyValue};
-use rustman_core::store::{Change, SessionStore, WorkspaceStore};
-use rustman_formats::import::{ExportOptions, native_export};
-use rustman_store::SqliteStore;
-use rustman_testkit::TempDir;
+use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::group::ImportedCollection;
+use nyawit_core::domain::request::{HttpMethod, KeyValue};
+use nyawit_core::store::{Change, SessionStore, WorkspaceStore};
+use nyawit_formats::import::{ExportOptions, native_export};
+use nyawit_store::SqliteStore;
+use nyawit_testkit::TempDir;
 
 /// A local server: `/fail` answers 500 and anything else 200. Each request
 /// head is passed on before the reply goes out, so once the CLI has exited,
@@ -101,7 +101,7 @@ fn collection_file(dir: &TempDir) -> String {
 }
 
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rustman-cli"))
+    Command::new(env!("CARGO_BIN_EXE_nyawit-cli"))
         .args(args)
         .output()
         .unwrap()
@@ -253,19 +253,19 @@ fn nothing_to_run_is_a_usage_error() {
     let output = cli(&["run", "Shop", "--data-dir", &data_dir]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("no saved Rustman data in"),
+        stderr(&output).contains("no saved Nyawit API data in"),
         "{}",
         stderr(&output)
     );
     assert!(
-        !dir.path().join("rustman.db").exists(),
+        !dir.path().join("nyawit.db").exists(),
         "no database is created"
     );
 
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let output = Command::new(env!("CARGO_BIN_EXE_rustman-cli"))
+        let output = Command::new(env!("CARGO_BIN_EXE_nyawit-cli"))
             .args(["run".as_ref(), std::ffi::OsStr::from_bytes(b"caf\xe9.json")])
             .output()
             .unwrap();
@@ -280,7 +280,7 @@ fn nothing_to_run_is_a_usage_error() {
     let output = cli(&["fly"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("unknown command 'fly'"));
-    assert!(stderr(&output).contains("Usage: rustman-cli run"));
+    assert!(stderr(&output).contains("Usage: nyawit-cli run"));
 
     let file = collection_file(&dir);
     let output = cli(&["run", &file, "--request", "Nope"]);

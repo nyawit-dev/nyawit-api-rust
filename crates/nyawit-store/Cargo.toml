@@ -1,6 +1,6 @@
 [package]
-name = "rustman-store"
-description = "Rustman's SQLite persistence"
+name = "nyawit-store"
+description = "Nyawit API's SQLite persistence"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rustman-core.workspace = true
+nyawit-core.workspace = true
 
 log.workspace = true
 rusqlite.workspace = true
@@ -19,7 +19,7 @@ tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["hooks"] }
-rustman-testkit.workspace = true
+nyawit-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

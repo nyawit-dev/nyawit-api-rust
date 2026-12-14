@@ -1,5 +1,5 @@
 use reqwest::header::{HeaderName, HeaderValue};
-use rustman_core::domain::model::Auth;
+use nyawit_core::domain::model::Auth;
 
 use crate::error::SendError;
 
@@ -20,9 +20,9 @@ pub(crate) fn auth_header(
 
 #[cfg(test)]
 mod tests {
-    use rustman_core::domain::collection::SavedRequest;
-    use rustman_core::domain::environment::AppEnvironment;
-    use rustman_core::domain::request::AuthType;
+    use nyawit_core::domain::collection::SavedRequest;
+    use nyawit_core::domain::environment::AppEnvironment;
+    use nyawit_core::domain::request::AuthType;
 
     use super::*;
 

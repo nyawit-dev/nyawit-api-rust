@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use rustman_core::domain::{
+use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
@@ -12,7 +12,7 @@ use rustman_core::domain::{
         reconcile_url_params,
     },
 };
-use rustman_core::text::is_json_document;
+use nyawit_core::text::is_json_document;
 
 use super::{ExportOptions, ImportOutcome};
 
@@ -291,7 +291,7 @@ impl PostmanFormField {
     }
 }
 
-/// An `auth` block. Only the settings of schemes Rustman can send are read;
+/// An `auth` block. Only the settings of schemes Nyawit API can send are read;
 /// any other scheme is known by its `type` alone.
 #[derive(Deserialize)]
 struct PostmanAuth {
@@ -362,7 +362,7 @@ fn variables(list: Option<&Value>) -> Vec<(String, String)> {
 // ── Import ────────────────────────────────────────────────────────────────────
 
 /// A v2.0 or v2.1 collection file, with warnings for what it held that
-/// Rustman can't represent. The collection's variables come as an
+/// Nyawit API can't represent. The collection's variables come as an
 /// environment named after it.
 pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let file: PostmanCollection =
@@ -387,7 +387,7 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
 }
 
 /// The collection a parsed file describes, plus warnings about what it
-/// held that Rustman can't represent.
+/// held that Nyawit API can't represent.
 fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
     let collection = Collection::new(file.info.name);
     let mut importer = Importer {
@@ -488,7 +488,7 @@ impl Importer {
             Some(Ok(method)) => method,
             Some(Err(_)) => {
                 self.warnings.push(format!(
-                    "\"{}\" uses {}, which Rustman can't send, so it was imported as GET",
+                    "\"{}\" uses {}, which Nyawit API can't send, so it was imported as GET",
                     item.name,
                     r.method.as_deref().unwrap_or_default()
                 ));
@@ -517,7 +517,7 @@ impl Importer {
         };
         Auth::from_postman(own).unwrap_or_else(|| {
             self.warnings.push(format!(
-                "\"{item}\" uses {} auth, which Rustman can't send, so it was imported without auth",
+                "\"{item}\" uses {} auth, which Nyawit API can't send, so it was imported without auth",
                 own.kind
             ));
             Auth::None
@@ -659,7 +659,7 @@ impl ImportedBody {
             Some("formdata") => {
                 Self::form(body.formdata.iter().flatten().map(formdata_field).collect())
             }
-            // Rustman sends a form without file fields as
+            // Nyawit API sends a form without file fields as
             // application/x-www-form-urlencoded, so this keeps the request as is.
             Some("urlencoded") => Self::form(
                 body.urlencoded
@@ -698,7 +698,7 @@ impl ImportedBody {
 }
 
 /// A raw body's type from Postman's `language`. Every language but `json`
-/// (text, xml, html, javascript) is text Rustman sends as is. Older exports
+/// (text, xml, html, javascript) is text Nyawit API sends as is. Older exports
 /// have no language, so then the text itself decides.
 fn raw_body_type(language: Option<&str>, text: &str) -> BodyType {
     let is_json = match language {
@@ -713,7 +713,7 @@ fn raw_body_type(language: Option<&str>, text: &str) -> BodyType {
 }
 
 /// A request's auth once Postman's inheritance is resolved, limited to the
-/// schemes Rustman can send.
+/// schemes Nyawit API can send.
 #[derive(Debug, Clone)]
 enum Auth {
     None,
@@ -736,7 +736,7 @@ enum Auth {
 }
 
 impl Auth {
-    /// `auth` as Rustman sends it, or `None` for a scheme it can't send
+    /// `auth` as Nyawit API sends it, or `None` for a scheme it can't send
     /// (oauth2, digest, awsv4, …).
     fn from_postman(auth: &PostmanAuth) -> Option<Self> {
         let setting = |settings: &Option<AuthSettings>, key: &str| {
@@ -799,22 +799,22 @@ impl Auth {
     }
 }
 
-/// Postman's "JWT Bearer" scheme, when it is in the one shape Rustman signs:
+/// Postman's "JWT Bearer" scheme, when it is in the one shape Nyawit API signs:
 /// HS256 with a plain-text secret, sent as `Authorization: Bearer`, with no
 /// extra JWT headers and no claim besides `sub`. (`iat` and `exp` may be
-/// there too: Rustman sets those itself when it sends.)
+/// there too: Nyawit API sets those itself when it sends.)
 fn jwt_from_postman(settings: Option<&AuthSettings>) -> Option<Auth> {
     let setting = |key: &str, default: &str| {
         settings
             .and_then(|s| s.get(key))
             .unwrap_or_else(|| default.to_owned())
     };
-    let signs_like_rustman = setting("algorithm", "HS256") == "HS256"
+    let signs_like_nyawit = setting("algorithm", "HS256") == "HS256"
         && setting("isSecretBase64Encoded", "false") == "false"
         && setting("addTokenTo", "header") == "header"
         && setting("headerPrefix", "Bearer") == "Bearer"
         && json_object(&setting("header", ""))?.is_empty();
-    if !signs_like_rustman {
+    if !signs_like_nyawit {
         return None;
     }
     let claims = json_object(&setting("payload", ""))?;
@@ -881,7 +881,7 @@ fn export_request(req: &SavedRequest) -> Value {
         .map(|h| json!({ "key": h.key, "value": h.value, "disabled": !h.enabled }))
         .collect();
     if req.auth_type == AuthType::Cookie && !req.cookie_string.is_empty() {
-        // Postman has no cookie auth. The header is what Rustman sends for
+        // Postman has no cookie auth. The header is what Nyawit API sends for
         // it, so the exported request still carries the session.
         headers.push(json!({ "key": "Cookie", "value": req.cookie_string, "disabled": false }));
     }
@@ -937,7 +937,7 @@ fn raw_body(text: &str, language: &str) -> Value {
     })
 }
 
-/// A form with no file field goes out as `urlencoded`, which is how Rustman
+/// A form with no file field goes out as `urlencoded`, which is how Nyawit API
 /// sends it. Any file field, even a disabled one, makes it `formdata`, since
 /// `urlencoded` has no way to keep that field.
 fn export_form(fields: &[FormField]) -> Value {
@@ -971,7 +971,7 @@ fn export_form(fields: &[FormField]) -> Value {
     json!({ "mode": "formdata", "formdata": rows })
 }
 
-/// The request's auth as a Postman `auth` block. Rustman has no auth
+/// The request's auth as a Postman `auth` block. Nyawit API has no auth
 /// inheritance, so "no auth" is written as `noauth` instead of being left
 /// for Postman to fill from a parent.
 fn export_auth(req: &SavedRequest) -> Value {
@@ -998,7 +998,7 @@ fn export_auth(req: &SavedRequest) -> Value {
                 setting("in", req.api_key_location.as_str()),
             ],
         }),
-        // The JWT Rustman signs: HS256, `sub` as the only claim it is given,
+        // The JWT Nyawit API signs: HS256, `sub` as the only claim it is given,
         // sent as a bearer token.
         AuthType::JwtUser => json!({
             "type": "jwt",
@@ -1017,7 +1017,7 @@ fn export_auth(req: &SavedRequest) -> Value {
 #[cfg(test)]
 mod import_export_tests {
     use super::*;
-    use rustman_testkit::{blank_request, form_fields, request_variants, sample_collection};
+    use nyawit_testkit::{blank_request, form_fields, request_variants, sample_collection};
 
     /// Round trips compare every field, credentials included.
     const WITH_SECRETS: ExportOptions = ExportOptions {
@@ -1497,7 +1497,7 @@ mod import_export_tests {
             "{e}"
         );
 
-        // A Rustman export is not mistaken for a Postman collection.
+        // A Nyawit API export is not mistaken for a Postman collection.
         let ic = sample_collection();
         let native = crate::import::native_export(&ic, ExportOptions::default());
         import_error(&native);
@@ -1767,7 +1767,7 @@ mod import_export_tests {
     }
 
     #[test]
-    fn a_postman_jwt_rustman_can_sign_imports_as_jwt_auth() {
+    fn a_postman_jwt_nyawit_can_sign_imports_as_jwt_auth() {
         let text = r#"{
             "info": {"name": "JWT"},
             "item": [{"name": "Me", "request": {"url": "https://example.invalid/me", "auth": {
@@ -1791,7 +1791,7 @@ mod import_export_tests {
     }
 
     #[test]
-    fn auth_rustman_cannot_send_imports_as_none_with_a_warning() {
+    fn auth_nyawit_cannot_send_imports_as_none_with_a_warning() {
         let text = r#"{
             "info": {"name": "Odd auth"},
             "item": [
@@ -1818,7 +1818,7 @@ mod import_export_tests {
         );
         let dropped = |item: &str, kind: &str| {
             format!(
-                "\"{item}\" uses {kind} auth, which Rustman can't send, so it was imported without auth"
+                "\"{item}\" uses {kind} auth, which Nyawit API can't send, so it was imported without auth"
             )
         };
         assert_eq!(
@@ -1977,7 +1977,7 @@ mod import_export_tests {
     }
 
     #[test]
-    fn methods_rustman_cannot_send_import_as_get_with_a_warning() {
+    fn methods_nyawit_cannot_send_import_as_get_with_a_warning() {
         let outcome = import(
             r#"{"info": {"name": "c"}, "item": [{"name": "Find", "request": {"method": "PROPFIND", "url": "https://x.io"}}]}"#,
         )
@@ -1985,7 +1985,7 @@ mod import_export_tests {
         assert_eq!(outcome.collections[0].requests[0].method, HttpMethod::Get);
         assert_eq!(
             outcome.warnings,
-            ["\"Find\" uses PROPFIND, which Rustman can't send, so it was imported as GET"]
+            ["\"Find\" uses PROPFIND, which Nyawit API can't send, so it was imported as GET"]
         );
     }
 }

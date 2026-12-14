@@ -38,7 +38,7 @@ mod tests {
 
     #[test]
     fn replaces_the_file_and_leaves_no_temp_file_behind() {
-        let dir = rustman_testkit::TempDir::new("atomic");
+        let dir = nyawit_testkit::TempDir::new("atomic");
         let path = dir.path().join("a.json");
         write(&path, b"one").unwrap();
         write(&path, b"two").unwrap();
@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn a_failed_write_keeps_the_old_content() {
-        let dir = rustman_testkit::TempDir::new("atomic-fail");
+        let dir = nyawit_testkit::TempDir::new("atomic-fail");
         let path = dir.path().join("a.json");
         write(&path, b"old").unwrap();
         std::fs::create_dir(temp_path(&path)).unwrap();

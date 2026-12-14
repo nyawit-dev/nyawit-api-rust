@@ -1,5 +1,5 @@
 //! Collection files: `{id}.json` per collection at the top of the working
-//! tree. Rustman only replaces or deletes a file it can read back as the
+//! tree. Nyawit API only replaces or deletes a file it can read back as the
 //! collection the file is named after, so whatever else shares the folder
 //! (a `package.json`, a file from a newer version, a merge conflict) is left
 //! alone.
@@ -9,8 +9,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository};
-use rustman_core::domain::collection::{Collection, SavedRequest, is_valid_collection_id};
-use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
+use nyawit_core::domain::collection::{Collection, SavedRequest, is_valid_collection_id};
+use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
 use serde::{Deserialize, Serialize};
 
 use super::error::GitError;
@@ -64,7 +64,7 @@ pub struct LoadedCollections {
     pub unreadable: Vec<UnreadableFile>,
 }
 
-/// A file Rustman can't read as its own, so never overwrites or deletes.
+/// A file Nyawit API can't read as its own, so never overwrites or deletes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableFile {
     pub file: String,
@@ -82,11 +82,11 @@ impl UnreadableFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileProblem {
-    /// Not JSON: cut short, holding merge conflict markers, or never Rustman's.
+    /// Not JSON: cut short, holding merge conflict markers, or never Nyawit API's.
     Malformed(String),
     /// JSON of another tool, such as a `package.json`.
     Foreign,
-    /// Rustman-shaped JSON this version can't read, e.g. from a newer one.
+    /// Nyawit API-shaped JSON this version can't read, e.g. from a newer one.
     Unsupported(String),
     /// A collection file holding the collection with this other id.
     OtherCollection(String),
@@ -101,7 +101,7 @@ impl std::fmt::Display for UnreadableFile {
             FileProblem::Unsupported(e) => {
                 write!(
                     f,
-                    "{file} can't be read, maybe it's from a newer Rustman ({e})"
+                    "{file} can't be read, maybe it's from a newer Nyawit API ({e})"
                 )
             }
             FileProblem::OtherCollection(id) => write!(f, "{file} holds collection {id}"),
@@ -139,7 +139,7 @@ fn as_global_scripts(bytes: &[u8]) -> Content<GlobalScriptFile<String>> {
     }
 }
 
-/// Why `bytes` failed to deserialize. Rustman's files are JSON objects with
+/// Why `bytes` failed to deserialize. Nyawit API's files are JSON objects with
 /// `marker` as a key.
 fn problem(bytes: &[u8], marker: &str, error: &serde_json::Error) -> FileProblem {
     match serde_json::from_slice::<serde_json::Value>(bytes) {
@@ -157,7 +157,7 @@ pub fn is_trackable(id: &str) -> bool {
     id != GLOBAL_SCRIPT_STEM && is_valid_collection_id(id)
 }
 
-/// The collection id `path` would hold, if its name is one Rustman writes.
+/// The collection id `path` would hold, if its name is one Nyawit API writes.
 fn collection_stem(path: &Path) -> Option<&str> {
     let stem = path.file_name()?.to_str()?.strip_suffix(".json")?;
     is_trackable(stem).then_some(stem)
@@ -247,7 +247,7 @@ pub fn read_commit_global_script(data_dir: &Path, commit_id: &str) -> Option<(St
 
 /// Writes `collections`, secrets blanked, and the global scripts into the
 /// working tree of the existing repository at `data_dir`, and deletes the
-/// files of Rustman collections no longer listed. Files Rustman can't read
+/// files of Nyawit API collections no longer listed. Files Nyawit API can't read
 /// as its own are never touched; they come back in [`Skipped`].
 pub fn write_working_tree(
     data_dir: &Path,
@@ -268,7 +268,7 @@ pub fn write_working_tree(
         };
         current.insert(id);
         let mut stripped = imported.clone();
-        rustman_core::secrets::strip_collection_secrets(&mut stripped);
+        nyawit_core::secrets::strip_collection_secrets(&mut stripped);
         let file = CollectionFileRef {
             collection: &stripped.collection,
             requests: &stripped.requests,
@@ -326,7 +326,7 @@ fn write_global_scripts(
 }
 
 /// Atomically writes `bytes` to `path` unless it already holds them, or
-/// holds something `read` doesn't recognise as Rustman's.
+/// holds something `read` doesn't recognise as Nyawit API's.
 fn replace<T>(
     path: &Path,
     bytes: &[u8],

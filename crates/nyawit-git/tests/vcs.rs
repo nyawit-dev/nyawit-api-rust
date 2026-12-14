@@ -2,17 +2,17 @@
 //! only "remote" state is a ref written by hand or a URL never contacted.
 
 use git2::Repository;
-use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::group::ImportedCollection;
-use rustman_git::vcs::*;
-use rustman_testkit::{
+use nyawit_core::domain::collection::SavedRequest;
+use nyawit_core::domain::group::ImportedCollection;
+use nyawit_git::vcs::*;
+use nyawit_testkit::{
     COLLECTION_ID, GLOBAL_PRE_REQUEST_SCRIPT, GLOBAL_TEST_SCRIPT, TempDir, as_written,
     full_saved_request, kv, sample_collection, second_collection,
 };
 
 fn me() -> GitIdentity {
     GitIdentity {
-        name: "Rustman Test".into(),
+        name: "Nyawit Test".into(),
         email: "test@example.invalid".into(),
     }
 }
@@ -67,7 +67,7 @@ fn secrets(r: &SavedRequest) -> [&str; 5] {
 /// `collection` as git should hold it, by the one rule for what's secret.
 fn without_secrets(collection: &ImportedCollection) -> ImportedCollection {
     let mut out = collection.clone();
-    rustman_core::secrets::strip_collection_secrets(&mut out);
+    nyawit_core::secrets::strip_collection_secrets(&mut out);
     out
 }
 
@@ -227,7 +227,7 @@ fn rewriting_the_tree_drops_removed_collections_and_empty_globals() {
 }
 
 #[test]
-fn refreshing_never_deletes_files_rustman_did_not_write() {
+fn refreshing_never_deletes_files_nyawit_did_not_write() {
     let dir = repo("vcs-foreign");
     let package = r#"{"name": "web", "version": "1.0.0"}"#;
     let tsconfig = "{\n  // comments make this JSONC\n  \"compilerOptions\": {}\n}\n";
@@ -249,12 +249,12 @@ fn refreshing_never_deletes_files_rustman_did_not_write() {
     assert_eq!(read("api-export.json"), export, "named after another id");
     assert!(
         !dir.path().join(format!("{COLLECTION_ID}.json")).exists(),
-        "Rustman's own file is still removed with its collection"
+        "Nyawit API's own file is still removed with its collection"
     );
 }
 
 #[test]
-fn files_rustman_cannot_read_are_reported_and_never_overwritten_or_deleted() {
+fn files_nyawit_cannot_read_are_reported_and_never_overwritten_or_deleted() {
     let dir = repo("vcs-unreadable");
     let both = [sample_collection(), second_collection()];
     write_working_tree(dir.path(), &both, "pre", "").unwrap();
@@ -464,7 +464,7 @@ fn credential_rows_keep_local_values_while_other_row_edits_come_from_git() {
     ];
     local.requests[0].cookies = vec![kv("c-sid", "sid", "abc", true)];
     let mut pulled = local.clone();
-    rustman_core::secrets::strip_collection_secrets(&mut pulled);
+    nyawit_core::secrets::strip_collection_secrets(&mut pulled);
     assert_eq!(pulled.requests[0].headers[0].value, "", "git never sees it");
     pulled.requests[0].headers[1].value = "off".into();
 
@@ -534,7 +534,7 @@ fn commits_show_up_in_the_log_newest_first() {
     let repo = Repository::open(dir.path()).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     let author = head.author();
-    assert_eq!(author.name().ok(), Some("Rustman Test"));
+    assert_eq!(author.name().ok(), Some("Nyawit Test"));
     assert_eq!(author.email().ok(), Some("test@example.invalid"));
     assert_eq!(head.parent_id(0).unwrap().to_string(), first);
     assert!(
@@ -735,8 +735,13 @@ fn remote_url_is_stored_and_updated_without_contacting_it() {
 /// as the user's config and `system` as the machine's, and nothing else, so
 /// the identity of whoever runs the tests can't leak into it. Returns
 /// whether this is that child, which then runs the test body.
+fn git_path(path: &std::path::Path) -> String {
+    let s = path.display().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
+}
+
 fn with_only_these_git_configs(name: &str, global: &str, system: &str) -> bool {
-    const CHILD: &str = "RUSTMAN_TEST_ISOLATED_GIT";
+    const CHILD: &str = "NYAWIT_TEST_ISOLATED_GIT";
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
@@ -744,7 +749,7 @@ fn with_only_these_git_configs(name: &str, global: &str, system: &str) -> bool {
     let (global_path, system_path) = (configs.path().join("global"), configs.path().join("system"));
     std::fs::write(
         &global_path,
-        global.replace("{dir}", &configs.path().display().to_string()),
+        global.replace("{dir}", &git_path(configs.path())),
     )
     .unwrap();
     std::fs::write(&system_path, system).unwrap();
@@ -801,8 +806,8 @@ fn the_identity_is_the_one_git_itself_would_commit_with() {
     let mut config = std::fs::read_to_string(&local).unwrap();
     config.push_str(&format!(
         "[user]\n\tname = Work Ada\n[includeIf \"gitdir:{}/\"]\n\tpath = {}\n",
-        workdir.display(),
-        included.display()
+        git_path(&workdir),
+        git_path(&included)
     ));
     std::fs::write(&local, config).unwrap();
     assert_eq!(

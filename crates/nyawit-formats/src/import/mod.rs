@@ -1,5 +1,5 @@
 //! Collection files in, collection files out: Postman, OpenAPI/Swagger,
-//! HTTPie exports and Rustman's own format, plus pasted HTTPie commands.
+//! HTTPie exports and Nyawit API's own format, plus pasted HTTPie commands.
 
 pub mod httpie;
 pub mod httpie_export;
@@ -13,10 +13,10 @@ pub use registry::{Confidence, FormatRegistry, Importer};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use rustman_core::domain::collection::{Collection, SavedRequest};
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
-use rustman_core::secrets::strip_collection_secrets;
+use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
+use nyawit_core::secrets::strip_collection_secrets;
 use serde::{Deserialize, Serialize};
 
 /// The collections an import produced, the environments holding the
@@ -57,7 +57,7 @@ pub struct ExportOptions {
     /// be shared holds none: each bearer token, Basic password, API key
     /// value, JWT secret, Cookie auth string and cookie row value is written
     /// empty, as is the value of every credential header row
-    /// ([`is_credential_name`](rustman_core::secrets::is_credential_name))
+    /// ([`is_credential_name`](nyawit_core::secrets::is_credential_name))
     /// and of every source header naming no `{{variable}}`, and a URL's
     /// `user:password@` loses its password.
     /// `"basic_pass": "hunter2"` goes out as `""`, while a value that is only
@@ -106,7 +106,7 @@ impl<'a> From<&'a ImportedCollection> for NativeCollectionRef<'a> {
     }
 }
 
-/// One collection in Rustman's native format.
+/// One collection in Nyawit API's native format.
 pub fn native_export(collection: &ImportedCollection, options: ExportOptions) -> String {
     let collection = options.apply(collection);
     serde_json::to_string_pretty(&NativeCollectionRef::from(&*collection))
@@ -134,7 +134,7 @@ pub fn native_import(json: &str) -> Result<Vec<ImportedCollection>, String> {
     };
     files
         .map(|files| files.into_iter().map(convert).collect())
-        .map_err(|e| format!("Not a Rustman collection: {e}"))
+        .map_err(|e| format!("Not a Nyawit API collection: {e}"))
 }
 
 /// A collection file in any supported format: see [`FormatRegistry::import`].

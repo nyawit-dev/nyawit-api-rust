@@ -2,22 +2,22 @@
 //! every crate leans on: `{{variable}}` substitution, URL resolution,
 //! byte-budget cuts, percent-encoding and the params/query sync.
 //!
-//! Runs are seeded, so failures reproduce. `RUSTMAN_FUZZ_CASES` scales the
+//! Runs are seeded, so failures reproduce. `NYAWIT_FUZZ_CASES` scales the
 //! case counts up for long runs.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::headers::Headers;
-use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::{
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::headers::Headers;
+use nyawit_core::domain::model::Auth;
+use nyawit_core::domain::request::{
     HttpMethod, KeyValue, reconcile_url_params, sync_params_from_url, sync_url_from_params,
 };
-use rustman_core::domain::resolved::{ResolvedBody, ResolvedRequest};
-use rustman_core::template::{resolve_url, substitute};
-use rustman_core::text::{head_capped, human_size, is_json_document, pretty_json};
-use rustman_core::url::percent_encode;
+use nyawit_core::domain::resolved::{ResolvedBody, ResolvedRequest};
+use nyawit_core::template::{resolve_url, substitute};
+use nyawit_core::text::{head_capped, human_size, is_json_document, pretty_json};
+use nyawit_core::url::percent_encode;
 
 // ── Support ──────────────────────────────────────────────────────────────────
 
@@ -98,14 +98,14 @@ impl Rng {
 }
 
 fn cases(default: usize) -> usize {
-    std::env::var("RUSTMAN_FUZZ_CASES")
+    std::env::var("NYAWIT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
 
 fn long_run() -> bool {
-    std::env::var("RUSTMAN_FUZZ_CASES").is_ok_and(|v| v.parse::<usize>().is_ok())
+    std::env::var("NYAWIT_FUZZ_CASES").is_ok_and(|v| v.parse::<usize>().is_ok())
 }
 
 fn env(vars: &[(&str, &str)]) -> AppEnvironment {

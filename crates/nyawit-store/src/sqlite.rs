@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use rusqlite::Connection;
-use rustman_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry};
-use rustman_core::store::{
+use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry};
+use nyawit_core::store::{
     Change, HistoryStore, SessionStore, StoreError, Workspace, WorkspaceStore,
 };
 use serde::Serialize;

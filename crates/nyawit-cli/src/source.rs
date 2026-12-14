@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::group::ImportedCollection;
-use rustman_core::domain::model::Scripts;
-use rustman_core::store::{SessionStore, Workspace, WorkspaceStore};
-use rustman_formats::import::{ImportOutcome, import_collection};
-use rustman_store::SqliteStore;
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::group::ImportedCollection;
+use nyawit_core::domain::model::Scripts;
+use nyawit_core::store::{SessionStore, Workspace, WorkspaceStore};
+use nyawit_formats::import::{ImportOutcome, import_collection};
+use nyawit_store::SqliteStore;
 use serde::Deserialize;
 
 use crate::args::RunOptions;
@@ -41,8 +41,8 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     let mut env = match (&options.env, workspace) {
         (Some(name), Some(ws)) => saved_env(ws, name)?,
         _ => AppEnvironment {
-            id: "rustman-cli".to_owned(),
-            name: "rustman-cli".to_owned(),
+            id: "nyawit-cli".to_owned(),
+            name: "nyawit-cli".to_owned(),
             variables: Default::default(),
             is_active: true,
         },
@@ -62,7 +62,7 @@ fn data_dir(options: &RunOptions) -> PathBuf {
     options.data_dir.clone().unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("rustman")
+            .join("nyawit")
     })
 }
 
@@ -77,9 +77,9 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
         #[serde(default)]
         global_test_script: String,
     }
-    if !data_dir.join("rustman.db").is_file() {
+    if !data_dir.join("nyawit.db").is_file() {
         return Err(format!(
-            "no saved Rustman data in {}; pass --data-dir, or a collection file",
+            "no saved Nyawit API data in {}; pass --data-dir, or a collection file",
             data_dir.display()
         ));
     }
@@ -92,7 +92,7 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
         },
         Ok(None) => Scripts::default(),
         Err(e) => {
-            eprintln!("rustman-cli: running without the app's global scripts: {e}");
+            eprintln!("nyawit-cli: running without the app's global scripts: {e}");
             Scripts::default()
         }
     };
@@ -143,7 +143,7 @@ fn imported(file: &Path) -> Result<ImportOutcome, String> {
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
     let outcome = import_collection(&text)?;
     for warning in &outcome.warnings {
-        eprintln!("rustman-cli: {}: {warning}", file.display());
+        eprintln!("nyawit-cli: {}: {warning}", file.display());
     }
     Ok(outcome)
 }

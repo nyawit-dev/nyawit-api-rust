@@ -1,13 +1,13 @@
 //! Credentials stay in the local database: collection files in git hold
-//! them blanked by [`rustman_core::secrets`], and loading a file back must
+//! them blanked by [`nyawit_core::secrets`], and loading a file back must
 //! never let those blanks replace the values kept locally.
 
 use std::collections::HashMap;
 
-use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::group::{ImportedCollection, ImportedGroup};
-use rustman_core::domain::request::KeyValue;
-use rustman_core::secrets::{is_secret_value, strip_secrets};
+use nyawit_core::domain::collection::SavedRequest;
+use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
+use nyawit_core::domain::request::KeyValue;
+use nyawit_core::secrets::{is_secret_value, strip_secrets};
 
 /// Fills the secrets an incoming (pulled, checked out or restored)
 /// collection lacks from `local`, the same collection's requests as stored

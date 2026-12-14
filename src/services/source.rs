@@ -1,11 +1,11 @@
 //! Fetching the document a collection comes from, and reading it as
 //! collections whatever its format.
 
-use rustman_core::domain::collection::{CollectionSource, SavedRequest};
-use rustman_core::domain::environment::AppEnvironment;
-use rustman_core::domain::request::KeyValue;
-use rustman_core::run::{HttpTransport, Response, SendOptions};
-use rustman_core::text::human_size;
+use nyawit_core::domain::collection::{CollectionSource, SavedRequest};
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::request::KeyValue;
+use nyawit_core::run::{HttpTransport, Response, SendOptions};
+use nyawit_core::text::human_size;
 
 use super::import::{FormatRegistry, ImportOutcome};
 
@@ -60,13 +60,13 @@ impl Fetch {
         let mut source = CollectionSource {
             url: self.url.trim().to_owned(),
             format: format.to_owned(),
-            fetched_at: rustman_core::time::now_millis(),
+            fetched_at: nyawit_core::time::now_millis(),
             etag: response.headers.get("etag").map(str::to_owned),
             last_modified: response.headers.get("last-modified").map(str::to_owned),
             headers: self.headers.iter().filter(|h| !h.key.trim().is_empty()).cloned().collect(),
             operations: Default::default(),
         };
-        rustman_core::secrets::strip_source_secrets(&mut source);
+        nyawit_core::secrets::strip_source_secrets(&mut source);
         source
     }
 }
@@ -166,7 +166,7 @@ mod tests {
         let yaml = "openapi: 3.0.0\ninfo: {title: Pets, version: '1'}\npaths: {/pets: {get: {operationId: listPets}}}\n";
         let postman = r#"{"info": {"_postman_id": "x", "name": "P", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/"}, "item": []}"#;
         let native = r#"{"collection": {"id": "c1", "name": "C", "created_at": 0}, "requests": []}"#;
-        for (body, format) in [(yaml, "OpenAPI spec"), (postman, "Postman collection"), (native, "Rustman collection")] {
+        for (body, format) in [(yaml, "OpenAPI spec"), (postman, "Postman collection"), (native, "Nyawit API collection")] {
             let outcome = read(&fetch, &response(200, body)).unwrap();
             let source = outcome.collections[0].collection.source.clone().unwrap();
             assert_eq!(source.format, format);

@@ -1,4 +1,4 @@
-//! `rustman-cli`: sends the requests of a Rustman collection from the
+//! `nyawit-cli`: sends the requests of a Nyawit API collection from the
 //! command line, for scripts and CI.
 
 mod args;
@@ -8,13 +8,13 @@ mod source;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::group::ImportedCollection;
-use rustman_core::domain::model::Request;
-use rustman_core::run::{Runner, SendOptions};
-use rustman_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
-use rustman_http::{ReqwestTransport, TlsOptions, try_build_client};
-use rustman_script::Engine;
+use nyawit_core::domain::collection::SavedRequest;
+use nyawit_core::domain::group::ImportedCollection;
+use nyawit_core::domain::model::Request;
+use nyawit_core::run::{Runner, SendOptions};
+use nyawit_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
+use nyawit_http::{ReqwestTransport, TlsOptions, try_build_client};
+use nyawit_script::Engine;
 
 use crate::args::{Command, RunOptions, USAGE};
 use crate::report::Outcome;
@@ -28,7 +28,7 @@ fn main() -> ExitCode {
             Ok(0) => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
             Err(e) => {
-                eprintln!("rustman-cli: {e}");
+                eprintln!("nyawit-cli: {e}");
                 ExitCode::from(2)
             }
         },
@@ -37,11 +37,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("rustman-cli {}", env!("CARGO_PKG_VERSION"));
+            println!("nyawit-cli {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("rustman-cli: {e}\n\n{USAGE}");
+            eprintln!("nyawit-cli: {e}\n\n{USAGE}");
             ExitCode::from(2)
         }
     }
@@ -53,12 +53,12 @@ struct StderrLog;
 
 impl log::Log for StderrLog {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Warn && metadata.target().starts_with("rustman")
+        metadata.level() <= log::Level::Warn && metadata.target().starts_with("nyawit")
     }
 
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            eprintln!("rustman-cli: {}", record.args());
+            eprintln!("nyawit-cli: {}", record.args());
         }
     }
 

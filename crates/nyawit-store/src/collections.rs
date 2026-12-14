@@ -1,5 +1,5 @@
 use rusqlite::{Connection, params};
-use rustman_core::domain::collection::{Collection, CollectionSource};
+use nyawit_core::domain::collection::{Collection, CollectionSource};
 
 use crate::error::{DbError, atomically};
 use crate::groups;

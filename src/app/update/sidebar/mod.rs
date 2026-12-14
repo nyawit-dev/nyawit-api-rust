@@ -5,7 +5,7 @@ mod history;
 mod tree;
 
 use iced::Task;
-use rustman_core::store::HistoryStore;
+use nyawit_core::store::HistoryStore;
 
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};

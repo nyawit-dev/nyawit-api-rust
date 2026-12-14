@@ -12,7 +12,7 @@ pub(crate) enum DbError {
 
 fn sql_message(error: &rusqlite::Error) -> String {
     if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ReadOnly) {
-        "Not saved: Rustman is read-only in this window".to_owned()
+        "Not saved: Nyawit API is read-only in this window".to_owned()
     } else {
         error.to_string()
     }

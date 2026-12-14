@@ -14,7 +14,7 @@ use super::ids::{CollectionId, GroupId, RequestId};
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 use crate::jwt::make_jwt;
 
-/// The only JWT algorithm Rustman signs with.
+/// The only JWT algorithm Nyawit API signs with.
 const JWT_ALGO: &str = "HS256";
 
 /// A request in a collection, a tab or a history entry.

@@ -10,15 +10,15 @@ use rusqlite::{Connection, OpenFlags, ffi};
 
 use crate::schema;
 
-const LOCK_FILE: &str = "rustman.lock";
+const LOCK_FILE: &str = "nyawit.lock";
 
 /// Why this process may read the app's data but not write it. Its text is
 /// for a banner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadOnly {
-    /// Another Rustman holds the data directory.
+    /// Another Nyawit API holds the data directory.
     InUse,
-    /// The database was last written by a newer Rustman, whose data this
+    /// The database was last written by a newer Nyawit API, whose data this
     /// build could damage.
     NewerSchema,
 }
@@ -27,10 +27,10 @@ impl fmt::Display for ReadOnly {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InUse => {
-                "Rustman is already open in another window, so changes made here aren't saved."
+                "Nyawit API is already open in another window, so changes made here aren't saved."
             }
             Self::NewerSchema => {
-                "This data was saved by a newer Rustman, so changes made here aren't saved. Update Rustman to edit it."
+                "This data was saved by a newer Nyawit API, so changes made here aren't saved. Update Nyawit API to edit it."
             }
         })
     }
@@ -53,7 +53,7 @@ pub struct DataDirLock {
 }
 
 /// Opens the app's data in `data_dir`, creating it if needed: read-write
-/// when no other Rustman holds the directory and the schema is one this
+/// when no other Nyawit API holds the directory and the schema is one this
 /// build knows, read-only otherwise.
 pub fn open_app_data(data_dir: &Path) -> rusqlite::Result<AppData> {
     create_private_dir(data_dir).map_err(|e| fs_error("create", data_dir, &e))?;

@@ -6,14 +6,14 @@ pub mod format;
 pub mod source;
 pub mod spreadsheet;
 
-pub use rustman_formats::{curl, import};
-pub use rustman_git::{repos, vcs};
-pub use rustman_http::websocket;
+pub use nyawit_formats::{curl, import};
+pub use nyawit_git::{repos, vcs};
+pub use nyawit_http::websocket;
 #[cfg(feature = "self-update")]
-pub use rustman_update as update;
+pub use nyawit_update as update;
 
 pub mod http {
-    pub use rustman_http::*;
+    pub use nyawit_http::*;
 
     use crate::domain::model::Request;
     use crate::domain::response::HttpResponse;
@@ -32,11 +32,11 @@ pub mod http {
 }
 
 pub mod storage {
-    pub use rustman_store::*;
+    pub use nyawit_store::*;
 
     use crate::state::session::AppSession;
 
     pub fn load_session(conn: &Connection) -> Result<Option<AppSession>, String> {
-        rustman_store::load_session(conn)
+        nyawit_store::load_session(conn)
     }
 }

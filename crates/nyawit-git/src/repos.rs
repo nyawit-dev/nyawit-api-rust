@@ -181,7 +181,7 @@ pub fn slug(name: &str) -> String {
         .collect();
     match cleaned.trim_matches('-') {
         "" => "repo".to_owned(),
-        device if rustman_core::text::is_windows_device_name(device) => format!("{device}-repo"),
+        device if nyawit_core::text::is_windows_device_name(device) => format!("{device}-repo"),
         trimmed => trimmed.to_owned(),
     }
 }
@@ -207,7 +207,7 @@ pub fn name_from_path(path: &Path) -> String {
 mod tests {
     use super::*;
 
-    use rustman_testkit::TempDir;
+    use nyawit_testkit::TempDir;
 
     fn repo(id: &str) -> GitRepo {
         GitRepo {

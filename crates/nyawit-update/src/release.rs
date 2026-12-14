@@ -51,7 +51,7 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// An API token, sent to the GitHub API only, and only when set here rather
 /// than picked up from a CI-style `GITHUB_TOKEN`.
-const TOKEN_VAR: &str = "RUSTMAN_GITHUB_TOKEN";
+const TOKEN_VAR: &str = "NYAWIT_GITHUB_TOKEN";
 
 pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateError> {
     let target = asset_target()?;
@@ -154,7 +154,7 @@ fn api_client(current: &str) -> Result<Client, UpdateError> {
         }
     }
     Ok(Client::builder()
-        .user_agent(format!("rustman/{current}"))
+        .user_agent(format!("nyawit/{current}"))
         .default_headers(headers)
         .build()?)
 }
@@ -173,7 +173,7 @@ fn download_client(current: &str) -> Result<Client, UpdateError> {
         }
     });
     Ok(Client::builder()
-        .user_agent(format!("rustman/{current}"))
+        .user_agent(format!("nyawit/{current}"))
         .redirect(policy)
         .build()?)
 }
@@ -307,44 +307,44 @@ mod tests {
     fn picks_the_tarball_not_the_dmg_when_both_contain_the_target() {
         for assets in [
             vec![
-                asset("Rustman-macos-universal.dmg"),
-                asset("Rustman-macos-universal.tar.gz"),
+                asset("Nyawit-macos-universal.dmg"),
+                asset("Nyawit-macos-universal.tar.gz"),
             ],
             vec![
-                asset("Rustman-macos-universal.tar.gz"),
-                asset("Rustman-macos-universal.dmg"),
+                asset("Nyawit-macos-universal.tar.gz"),
+                asset("Nyawit-macos-universal.dmg"),
             ],
         ] {
             let picked = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz").unwrap();
-            assert_eq!(picked.name, "Rustman-macos-universal.tar.gz");
+            assert_eq!(picked.name, "Nyawit-macos-universal.tar.gz");
         }
     }
 
     #[test]
     fn never_picks_a_cli_archive() {
         let assets = [
-            "rustman-cli-x86_64-linux.tar.gz",
-            "rustman-cli-aarch64-linux.tar.gz",
-            "rustman-cli-universal-macos.tar.gz",
-            "rustman-cli-x86_64-windows.zip",
-            "rustman-cli-aarch64-windows.zip",
-            "rustman-linux-x86_64.tar.gz",
-            "rustman-linux-aarch64.tar.gz",
-            "Rustman-macos-universal.tar.gz",
-            "rustman-windows-x86_64.zip",
-            "rustman-windows-aarch64.zip",
+            "nyawit-cli-x86_64-linux.tar.gz",
+            "nyawit-cli-aarch64-linux.tar.gz",
+            "nyawit-cli-universal-macos.tar.gz",
+            "nyawit-cli-x86_64-windows.zip",
+            "nyawit-cli-aarch64-windows.zip",
+            "nyawit-linux-x86_64.tar.gz",
+            "nyawit-linux-aarch64.tar.gz",
+            "Nyawit-macos-universal.tar.gz",
+            "nyawit-windows-x86_64.zip",
+            "nyawit-windows-aarch64.zip",
         ]
         .map(asset);
         for (target, extension, app) in [
-            ("linux-x86_64", ".tar.gz", "rustman-linux-x86_64.tar.gz"),
-            ("linux-aarch64", ".tar.gz", "rustman-linux-aarch64.tar.gz"),
+            ("linux-x86_64", ".tar.gz", "nyawit-linux-x86_64.tar.gz"),
+            ("linux-aarch64", ".tar.gz", "nyawit-linux-aarch64.tar.gz"),
             (
                 "macos-universal",
                 ".tar.gz",
-                "Rustman-macos-universal.tar.gz",
+                "Nyawit-macos-universal.tar.gz",
             ),
-            ("windows-x86_64", ".zip", "rustman-windows-x86_64.zip"),
-            ("windows-aarch64", ".zip", "rustman-windows-aarch64.zip"),
+            ("windows-x86_64", ".zip", "nyawit-windows-x86_64.zip"),
+            ("windows-aarch64", ".zip", "nyawit-windows-aarch64.zip"),
         ] {
             assert_eq!(
                 pick_asset(&assets, "1.2.3", target, extension)
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn errors_clearly_when_no_matching_asset_exists() {
-        let assets = vec![asset("Rustman-macos-universal.dmg")];
+        let assets = vec![asset("Nyawit-macos-universal.dmg")];
         let err = pick_asset(&assets, "1.2.3", "macos-universal", ".tar.gz")
             .unwrap_err()
             .to_string();
@@ -367,11 +367,11 @@ mod tests {
     #[test]
     fn never_picks_a_nokit_asset() {
         let assets = vec![
-            asset("rustman-linux-x86_64-nokit.tar.gz"),
-            asset("rustman-linux-x86_64.tar.gz"),
+            asset("nyawit-linux-x86_64-nokit.tar.gz"),
+            asset("nyawit-linux-x86_64.tar.gz"),
         ];
         let picked = pick_asset(&assets, "1.2.3", "linux-x86_64", ".tar.gz").unwrap();
-        assert_eq!(picked.name, "rustman-linux-x86_64.tar.gz");
+        assert_eq!(picked.name, "nyawit-linux-x86_64.tar.gz");
     }
 
     const ARCHIVE: &[u8] = b"archive bytes";
@@ -388,9 +388,9 @@ mod tests {
             .collect();
         let good = sums(&[
             format!("{} other.zip", "0".repeat(64)),
-            format!("{actual}  rustman-linux-x86_64.tar.gz"),
+            format!("{actual}  nyawit-linux-x86_64.tar.gz"),
         ]);
-        verify(ARCHIVE, "rustman-linux-x86_64.tar.gz", &good).unwrap();
+        verify(ARCHIVE, "nyawit-linux-x86_64.tar.gz", &good).unwrap();
         let binary_mode = sums(&[format!("{} *a.zip", actual.to_uppercase())]);
         verify(ARCHIVE, "a.zip", &binary_mode).unwrap();
 
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn only_https_github_downloads_are_trusted() {
         for url in [
-            "https://github.com/rust-man-org/rustman/releases/download/v1/a.zip",
+            "https://github.com/nyawit-dev/nyawit-api-rust/releases/download/v1/a.zip",
             "https://objects.githubusercontent.com/x",
             "https://release-assets.githubusercontent.com/x",
         ] {

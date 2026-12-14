@@ -1,9 +1,9 @@
-use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::{HttpMethod, graphql_body};
-use rustman_core::domain::resolved::{
+use nyawit_core::domain::model::Auth;
+use nyawit_core::domain::request::{HttpMethod, graphql_body};
+use nyawit_core::domain::resolved::{
     FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
 };
-use rustman_core::url::percent_encode;
+use nyawit_core::url::percent_encode;
 
 /// The request as a multi-line `curl` command, one option per line. Fails
 /// only on GraphQL variables that aren't a JSON object.
@@ -24,7 +24,7 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         auth.as_ref()
             .and_then(|(name, value)| auth_arg(&req.auth, name, value)),
     );
-    // Rustman sends the auth's header in place of any row with its name.
+    // Nyawit API sends the auth's header in place of any row with its name.
     parts.extend(
         req.headers
             .iter()
@@ -109,7 +109,7 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
 }
 
 /// Without any file the form goes as `--data-urlencode`, matching how
-/// Rustman sends it.
+/// Nyawit API sends it.
 fn form_args(fields: &[ResolvedField<'_>]) -> Vec<String> {
     let multipart = is_multipart_form(fields);
     fields
@@ -162,7 +162,7 @@ fn shell_escape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rustman_core::domain::request::ApiKeyLocation;
+    use nyawit_core::domain::request::ApiKeyLocation;
 
     use super::*;
 
@@ -190,9 +190,9 @@ mod tests {
 
     #[test]
     fn form_data_fields_produce_form_flags() {
-        let cmd = form(vec![text("name", "rustman"), file("avatar", "avatar.png")]);
+        let cmd = form(vec![text("name", "nyawit"), file("avatar", "avatar.png")]);
 
-        assert!(cmd.contains("--form-string name=rustman"), "cmd was: {cmd}");
+        assert!(cmd.contains("--form-string name=nyawit"), "cmd was: {cmd}");
         assert!(cmd.contains("--form avatar=@avatar.png"), "cmd was: {cmd}");
         assert!(!cmd.contains("--data-raw"));
     }

@@ -8,8 +8,8 @@ mod url;
 use std::fmt::Write as _;
 
 use iced::Task;
-use rustman_core::run::SendOptions;
-use rustman_core::store::Change;
+use nyawit_core::run::SendOptions;
+use nyawit_core::store::Change;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
@@ -42,7 +42,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             Task::none()
         }
 
-        ImportMsg::ExportCollectionJson(col_id) => export_collection(state, &col_id, Format::Rustman),
+        ImportMsg::ExportCollectionJson(col_id) => export_collection(state, &col_id, Format::Nyawit),
         ImportMsg::ExportCollection(col_id) => export_collection(state, &col_id, Format::Postman),
 
         ImportMsg::ExportAllCollections => {
@@ -59,7 +59,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
                 &all,
                 crate::services::import::ExportOptions::default(),
             );
-            let file_name = "rustman-collections.json".to_owned();
+            let file_name = "nyawit-collections.json".to_owned();
             save_json(file_name, "Export All Collections", json)
         }
 
@@ -146,7 +146,7 @@ fn fetch_source(
 #[derive(Debug, Clone, Copy)]
 enum Format {
     Postman,
-    Rustman,
+    Nyawit,
 }
 
 /// Closes the Export dialog and saves the collection in `format`, with
@@ -156,7 +156,7 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
     let Some((name, json)) = exported(state, col_id, format) else { return Task::none() };
     match format {
         Format::Postman => save_json(format!("{name}.postman_collection.json"), "Export Postman Collection", json),
-        Format::Rustman => save_json(format!("{name}.rustman.json"), "Export Rustman Collection", json),
+        Format::Nyawit => save_json(format!("{name}.nyawit.json"), "Export Nyawit API Collection", json),
     }
 }
 
@@ -169,7 +169,7 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
     };
     let json = match format {
         Format::Postman => crate::services::import::postman::export(&imported, options),
-        Format::Rustman => crate::services::import::native_export(&imported, options),
+        Format::Nyawit => crate::services::import::native_export(&imported, options),
     };
     Some((collection.name.clone(), json))
 }
@@ -179,7 +179,7 @@ fn pick_collection_file() -> Task<Message> {
         async {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter("JSON | YAML", &["json", "yml", "yaml"])
-                .set_title("Import a collection (Postman, OpenAPI, HTTPie or Rustman)")
+                .set_title("Import a collection (Postman, OpenAPI, HTTPie or Nyawit API)")
                 .pick_file()
                 .await?;
             let limit = crate::consts::IMPORT_FILE_LIMIT;
@@ -207,7 +207,7 @@ fn import_summary(requests: usize, warnings: &[String]) -> String {
     }
     let s = if warnings.len() == 1 { "" } else { "s" };
     let _ = write!(summary, " · {} warning{s}: ", warnings.len());
-    summary.push_str(&rustman_core::text::listed(warnings, WARNINGS_LISTED));
+    summary.push_str(&nyawit_core::text::listed(warnings, WARNINGS_LISTED));
     summary
 }
 
@@ -291,11 +291,11 @@ mod tests {
             let _ = crate::app::update::update(state, crate::message::Message::Import(msg));
         };
         send(&mut state, super::ImportMsg::OpenExportDialog(id.clone()));
-        for format in [super::Format::Postman, super::Format::Rustman] {
+        for format in [super::Format::Postman, super::Format::Nyawit] {
             assert!(!super::exported(&state, &id, format).unwrap().1.contains("s3cret-token"), "{format:?} strips by default");
         }
         send(&mut state, super::ImportMsg::ExportIncludeSecretsToggled);
-        for format in [super::Format::Postman, super::Format::Rustman] {
+        for format in [super::Format::Postman, super::Format::Nyawit] {
             assert!(super::exported(&state, &id, format).unwrap().1.contains("s3cret-token"), "{format:?} keeps them when asked");
         }
         send(&mut state, super::ImportMsg::OpenExportDialog(id));
@@ -315,7 +315,7 @@ mod tests {
         let postman = r#"{"info":{"name":"Dav","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
             "item":[{"name":"Find","request":{"method":"PROPFIND","url":"https://dav.example/files"}}]}"#;
         let outcome = crate::services::import::import_collection(postman).expect("valid Postman file");
-        assert!(!outcome.warnings.is_empty(), "PROPFIND has no Rustman method");
+        assert!(!outcome.warnings.is_empty(), "PROPFIND has no Nyawit method");
         let dir = TempDir::new("postman-warnings");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let _ = crate::app::update::update(&mut state, crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)));

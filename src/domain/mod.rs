@@ -1,1 +1,1 @@
-pub use rustman_core::domain::*;
+pub use nyawit_core::domain::*;

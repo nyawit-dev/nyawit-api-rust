@@ -1,10 +1,10 @@
 //! The storage ports over SQLite, and the thread that runs them.
 
-use rustman_core::domain::collection::CollectionSource;
-use rustman_core::domain::group::{Group, ImportedCollection};
-use rustman_core::store::{Change, HistoryStore, SessionStore, Workspace, WorkspaceStore};
-use rustman_store::{SqliteStore, StoreThread};
-use rustman_testkit::{TempDir, as_written, environments, history_entry, sample_collection};
+use nyawit_core::domain::collection::CollectionSource;
+use nyawit_core::domain::group::{Group, ImportedCollection};
+use nyawit_core::store::{Change, HistoryStore, SessionStore, Workspace, WorkspaceStore};
+use nyawit_store::{SqliteStore, StoreThread};
+use nyawit_testkit::{TempDir, as_written, environments, history_entry, sample_collection};
 use serde::{Deserialize, Serialize};
 
 fn store() -> SqliteStore {
@@ -79,7 +79,7 @@ fn a_collection_source_is_stored_set_and_cleared_with_the_collection() {
         fetched_at: 1_785_000_200_000,
         etag: Some("W/\"42\"".into()),
         last_modified: Some("Wed, 21 Oct 2026 07:28:00 GMT".into()),
-        headers: vec![rustman_testkit::kv(
+        headers: vec![nyawit_testkit::kv(
             "h1",
             "Authorization",
             "Bearer {{token}}",

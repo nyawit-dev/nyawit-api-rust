@@ -11,14 +11,14 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use fuzz_support::{Rng, assert_linear, cases, fuzz, size};
-use rustman_core::domain::headers::Headers;
-use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::{ApiKeyLocation, BodyType, HttpMethod};
-use rustman_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
-use rustman_core::text::is_json_document;
-use rustman_core::url::percent_encode;
-use rustman_formats::curl;
-use rustman_formats::import::{classify_pasted_command, httpie};
+use nyawit_core::domain::headers::Headers;
+use nyawit_core::domain::model::Auth;
+use nyawit_core::domain::request::{ApiKeyLocation, BodyType, HttpMethod};
+use nyawit_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
+use nyawit_core::text::is_json_document;
+use nyawit_core::url::percent_encode;
+use nyawit_formats::curl;
+use nyawit_formats::import::{classify_pasted_command, httpie};
 
 // ── Generators ───────────────────────────────────────────────────────────────
 
@@ -898,7 +898,7 @@ fn data_urlencode_names_may_contain_an_at_sign() {
 
 #[test]
 fn an_exported_text_body_keeps_the_plain_text_type_it_is_sent_with() {
-    let mut saved = rustman_testkit::blank_request("r", "r");
+    let mut saved = nyawit_testkit::blank_request("r", "r");
     saved.method = HttpMethod::Put;
     saved.url = "https://x.io/notes".into();
     saved.body_type = BodyType::Text;

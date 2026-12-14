@@ -106,7 +106,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             return Task::perform(
                 async move {
                     let path = std::env::temp_dir().join(format!(
-                        "rustman-preview-{}-{}.html",
+                        "nyawit-preview-{}-{}.html",
                         std::process::id(),
                         std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -661,7 +661,7 @@ mod body_search_tests {
 #[cfg(test)]
 mod console_tests {
     use iced::widget::text_editor::{Action, Edit};
-    use rustman_core::script::{ScriptLog, ScriptSource};
+    use nyawit_core::script::{ScriptLog, ScriptSource};
 
     use super::*;
     use crate::test_support::TempDir;

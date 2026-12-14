@@ -149,8 +149,8 @@ fn form_value_viewer<'a>(
                     Space::new().width(Length::Fill),
                     text(format!(
                         "{} of {}",
-                        rustman_core::text::human_size(end - start),
-                        rustman_core::text::human_size(field.value.len())
+                        nyawit_core::text::human_size(end - start),
+                        nyawit_core::text::human_size(field.value.len())
                     ))
                     .size(10)
                     .color(Palette::text_subtle()),

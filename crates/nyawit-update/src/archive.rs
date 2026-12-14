@@ -4,9 +4,9 @@ use crate::error::UpdateError;
 
 /// The executable inside a release archive.
 #[cfg(not(target_os = "windows"))]
-const BIN_NAME: &str = "rustman";
+const BIN_NAME: &str = "nyawit";
 #[cfg(target_os = "windows")]
-const BIN_NAME: &str = "rustman.exe";
+const BIN_NAME: &str = "nyawit.exe";
 
 /// Unpacks the binary from a downloaded archive and swaps it in for the
 /// running executable. Blocking: decompression and file I/O.
@@ -15,7 +15,7 @@ pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> 
     let tmp = current
         .parent()
         .ok_or(UpdateError::NoExeDir)?
-        .join(".rustman-update.tmp");
+        .join(".nyawit-update.tmp");
     extract_binary(archive, &tmp)?;
     verify_binary(&tmp)?;
     self_replace::self_replace(&tmp)?;
@@ -50,8 +50,8 @@ fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
     let mut tarball = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     for entry in tarball.entries()? {
         let mut entry = entry?;
-        // The Linux tarball opens with a `rustman/` directory entry, whose
-        // file name is also `rustman`.
+        // The Linux tarball opens with a `nyawit/` directory entry, whose
+        // file name is also `nyawit`.
         let is_binary = entry.header().entry_type().is_file()
             && entry
                 .path()
@@ -106,7 +106,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            Self(std::env::temp_dir().join(format!("rustman-update-{name}-{}", std::process::id())))
+            Self(std::env::temp_dir().join(format!("nyawit-update-{name}-{}", std::process::id())))
         }
     }
 
@@ -119,13 +119,13 @@ mod tests {
     #[test]
     fn the_binary_is_found_anywhere_in_the_tarball() {
         let out = Scratch::new("found");
-        let archive = tarball("rustman/rustman", b"\x7fELF and the rest");
+        let archive = tarball("nyawit/nyawit", b"\x7fELF and the rest");
         extract_binary(&archive, &out.0).unwrap();
         verify_binary(&out.0).unwrap();
         assert_eq!(std::fs::read(&out.0).unwrap(), b"\x7fELF and the rest");
     }
 
-    /// Laid out the way release.yml packs Linux builds: the `rustman/`
+    /// Laid out the way release.yml packs Linux builds: the `nyawit/`
     /// directory entry first, then the binary inside it.
     #[test]
     fn the_binary_is_found_after_its_directory_entry() {
@@ -135,14 +135,14 @@ mod tests {
         dir.set_size(0);
         dir.set_mode(0o755);
         builder
-            .append_data(&mut dir, "rustman/", std::io::empty())
+            .append_data(&mut dir, "nyawit/", std::io::empty())
             .unwrap();
         let binary = b"\x7fELF and the rest";
         let mut file = tar::Header::new_gnu();
         file.set_size(binary.len() as u64);
         file.set_mode(0o755);
         builder
-            .append_data(&mut file, "rustman/rustman", &binary[..])
+            .append_data(&mut file, "nyawit/nyawit", &binary[..])
             .unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(&builder.into_inner().unwrap()).unwrap();
@@ -155,8 +155,8 @@ mod tests {
     #[test]
     fn an_archive_without_the_binary_is_an_error() {
         let out = Scratch::new("missing");
-        let err = extract_binary(&tarball("rustman/README", b"hi"), &out.0).unwrap_err();
-        assert_eq!(err.to_string(), "'rustman' not found in archive");
+        let err = extract_binary(&tarball("nyawit/README", b"hi"), &out.0).unwrap_err();
+        assert_eq!(err.to_string(), "'nyawit' not found in archive");
     }
 
     #[test]

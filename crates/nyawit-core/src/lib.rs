@@ -1,4 +1,4 @@
-//! Rustman's domain model, the pure helpers every other crate shares, and
+//! Nyawit API's domain model, the pure helpers every other crate shares, and
 //! the ports the others implement: [`run::HttpTransport`],
 //! [`script::ScriptHost`] and the [`store`] traits. Nothing here performs
 //! I/O.

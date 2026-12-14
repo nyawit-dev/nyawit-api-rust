@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
-use rustman_core::domain::{
+use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
     request::{BodyType, HttpMethod, KeyValue},

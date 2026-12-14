@@ -3397,6 +3397,165 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyawit"
+version = "0.4.1"
+dependencies = [
+ "base64 0.23.0",
+ "calamine",
+ "chrono",
+ "dirs",
+ "futures-util",
+ "iced",
+ "iced-code-editor",
+ "iced_core",
+ "iced_runtime",
+ "image",
+ "log",
+ "nyawit-core",
+ "nyawit-formats",
+ "nyawit-git",
+ "nyawit-http",
+ "nyawit-script",
+ "nyawit-store",
+ "nyawit-testkit",
+ "nyawit-update",
+ "open",
+ "reqwest",
+ "rfd",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "ttf-parser",
+ "uuid",
+ "winresource",
+ "zip",
+]
+
+[[package]]
+name = "nyawit-cli"
+version = "0.4.1"
+dependencies = [
+ "dirs",
+ "log",
+ "nyawit-core",
+ "nyawit-formats",
+ "nyawit-http",
+ "nyawit-script",
+ "nyawit-store",
+ "nyawit-testkit",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "nyawit-core"
+version = "0.4.1"
+dependencies = [
+ "base64 0.23.0",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "uuid",
+]
+
+[[package]]
+name = "nyawit-formats"
+version = "0.4.1"
+dependencies = [
+ "base64 0.23.0",
+ "log",
+ "nyawit-core",
+ "nyawit-testkit",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "uuid",
+]
+
+[[package]]
+name = "nyawit-git"
+version = "0.4.1"
+dependencies = [
+ "git2",
+ "log",
+ "nyawit-core",
+ "nyawit-testkit",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "nyawit-http"
+version = "0.4.1"
+dependencies = [
+ "async-compression",
+ "base64 0.23.0",
+ "futures-util",
+ "http",
+ "log",
+ "nyawit-core",
+ "reqwest",
+ "rustls",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+]
+
+[[package]]
+name = "nyawit-script"
+version = "0.4.1"
+dependencies = [
+ "nyawit-core",
+ "rustman-engine",
+]
+
+[[package]]
+name = "nyawit-store"
+version = "0.4.1"
+dependencies = [
+ "log",
+ "nyawit-core",
+ "nyawit-testkit",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "nyawit-testkit"
+version = "0.4.1"
+dependencies = [
+ "nyawit-core",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "nyawit-update"
+version = "0.4.1"
+dependencies = [
+ "flate2",
+ "log",
+ "reqwest",
+ "self-replace",
+ "serde",
+ "sha2 0.11.0",
+ "tar",
+ "thiserror 2.0.18",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "objc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4819,72 +4978,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustman"
-version = "0.4.1"
-dependencies = [
- "base64 0.23.0",
- "calamine",
- "chrono",
- "dirs",
- "futures-util",
- "iced",
- "iced-code-editor",
- "iced_core",
- "iced_runtime",
- "image",
- "log",
- "open",
- "reqwest",
- "rfd",
- "rusqlite",
- "rustman-core",
- "rustman-formats",
- "rustman-git",
- "rustman-http",
- "rustman-script",
- "rustman-store",
- "rustman-testkit",
- "rustman-update",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "ttf-parser",
- "uuid",
- "winresource",
- "zip",
-]
-
-[[package]]
-name = "rustman-cli"
-version = "0.4.1"
-dependencies = [
- "dirs",
- "log",
- "rustman-core",
- "rustman-formats",
- "rustman-http",
- "rustman-script",
- "rustman-store",
- "rustman-testkit",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "rustman-core"
-version = "0.4.1"
-dependencies = [
- "base64 0.23.0",
- "hmac",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "uuid",
-]
-
-[[package]]
 name = "rustman-engine"
 version = "0.1.1"
 source = "git+https://github.com/rust-man-org/rustman-engine?tag=v0.1.1#2f481d70fe34afeff3ecde3c7a855b4e13b57698"
@@ -4893,99 +4986,6 @@ dependencies = [
  "base64 0.23.0",
  "serde_json",
  "sha2 0.10.9",
-]
-
-[[package]]
-name = "rustman-formats"
-version = "0.4.1"
-dependencies = [
- "base64 0.23.0",
- "log",
- "rustman-core",
- "rustman-testkit",
- "serde",
- "serde_json",
- "serde_yaml",
- "uuid",
-]
-
-[[package]]
-name = "rustman-git"
-version = "0.4.1"
-dependencies = [
- "git2",
- "log",
- "rustman-core",
- "rustman-testkit",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "rustman-http"
-version = "0.4.1"
-dependencies = [
- "async-compression",
- "base64 0.23.0",
- "futures-util",
- "http",
- "log",
- "reqwest",
- "rustls",
- "rustman-core",
- "thiserror 2.0.18",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
-]
-
-[[package]]
-name = "rustman-script"
-version = "0.4.1"
-dependencies = [
- "rustman-core",
- "rustman-engine",
-]
-
-[[package]]
-name = "rustman-store"
-version = "0.4.1"
-dependencies = [
- "log",
- "rusqlite",
- "rustman-core",
- "rustman-testkit",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
-name = "rustman-testkit"
-version = "0.4.1"
-dependencies = [
- "rustman-core",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "rustman-update"
-version = "0.4.1"
-dependencies = [
- "flate2",
- "log",
- "reqwest",
- "self-replace",
- "serde",
- "sha2 0.11.0",
- "tar",
- "thiserror 2.0.18",
- "tokio",
- "zip",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! Where the time goes when a history entry opens, against a copy of a real
 //! profile:
-//! `RM_BENCH_DATA=<dir holding rustman.db> cargo test bench_history_open -- --ignored --nocapture`
+//! `NYAWIT_BENCH_DATA=<dir holding nyawit.db> cargo test bench_history_open -- --ignored --nocapture`
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -127,7 +127,7 @@ fn editor_parts(large: &str) {
 }
 
 #[test]
-#[ignore = "bench: history open on a copy of RM_BENCH_DATA"]
+#[ignore = "bench: history open on a copy of NYAWIT_BENCH_DATA"]
 fn bench_history_open() {
     let Some(data) = crate::test_support::bench_data() else {
         return;

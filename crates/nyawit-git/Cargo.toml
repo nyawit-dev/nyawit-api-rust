@@ -1,6 +1,6 @@
 [package]
-name = "rustman-git"
-description = "Rustman's git-backed collection store and repository registry"
+name = "nyawit-git"
+description = "Nyawit API's git-backed collection store and repository registry"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rustman-core.workspace = true
+nyawit-core.workspace = true
 
 git2.workspace = true
 log.workspace = true
@@ -17,7 +17,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-rustman-testkit.workspace = true
+nyawit-testkit.workspace = true
 
 [lints]
 workspace = true

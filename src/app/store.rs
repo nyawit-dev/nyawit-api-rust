@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use iced::Subscription;
 use iced::futures::stream;
-use rustman_core::store::{Change, StoreError, WorkspaceStore};
-use rustman_store::{SqliteStore, StoreThread};
+use nyawit_core::store::{Change, StoreError, WorkspaceStore};
+use nyawit_store::{SqliteStore, StoreThread};
 use tokio::sync::mpsc;
 
 use crate::message::{AppMsg, Message};

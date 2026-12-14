@@ -415,12 +415,12 @@ mod tests {
                 mime_type: None,
             },
         ];
-        let resolved = req.resolve(Some(&env(&[("k", "name"), ("v", "rustman")])));
+        let resolved = req.resolve(Some(&env(&[("k", "name"), ("v", "nyawit")])));
         assert_eq!(
             resolved.body,
             ResolvedBody::Form(vec![ResolvedField {
                 name: "name".into(),
-                value: FieldValue::Text("rustman".into()),
+                value: FieldValue::Text("nyawit".into()),
             }])
         );
     }

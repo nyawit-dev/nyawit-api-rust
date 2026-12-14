@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use iced::Task;
-use rustman_core::store::Change;
+use nyawit_core::store::Change;
 
 use crate::app::AppState;
 use crate::app::tree::{self as workspace, NodeKind};

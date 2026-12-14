@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use rustman_core::text::human_size;
+use nyawit_core::text::human_size;
 use tokio::io::AsyncReadExt as _;
 
 #[derive(Debug)]

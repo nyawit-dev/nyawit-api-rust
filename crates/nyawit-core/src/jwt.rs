@@ -1,4 +1,4 @@
-//! HS256 JSON Web Tokens, the one kind Rustman signs.
+//! HS256 JSON Web Tokens, the one kind Nyawit API signs.
 
 use base64::{Engine as _, engine::general_purpose};
 use hmac::{Hmac, KeyInit, Mac};

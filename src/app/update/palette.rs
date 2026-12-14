@@ -126,8 +126,13 @@ fn keep_in_view(state: &AppState) -> Task<Message> {
     operation::scroll_to(LIST_ID, AbsoluteOffset { x: None, y: Some(to) })
 }
 
-/// Closes the palette and runs the hit at `index`.
+/// Closes the palette and runs the hit at `index`. Guarded on `palette_open`
+/// because both `text_input::on_submit` and the global `palette_keys`
+/// subscription fire on the same Enter press.
 fn confirm(state: &mut AppState, index: usize) -> Task<Message> {
+    if !state.palette_open {
+        return Task::none();
+    }
     let target = state.palette_results.hits.get(index).map(|hit| hit.target.clone());
     state.palette_open = false;
     match target.and_then(|target| message_for(state, target)) {
@@ -211,6 +216,17 @@ mod tests {
         state.tabs.tabs.retain(|t| t.title != "two");
         state.tabs.active = 0;
         assert!(message_for(&state, hit.target).is_none(), "a closed tab switches nowhere");
+    }
+
+    #[test]
+    fn a_second_confirm_in_the_same_frame_does_nothing() {
+        let (mut state, _dir) = state_with_requests(0);
+        send(&mut state, PaletteMsg::Open);
+        send(&mut state, PaletteMsg::QueryChanged("New Collection".into()));
+        let first = confirm(&mut state, 0);
+        let second = confirm(&mut state, 0);
+        assert_eq!(first.units(), 1, "first Enter runs the command");
+        assert_eq!(second.units(), 0, "duplicate Enter in the same frame is ignored");
     }
 
     /// `cargo test --release bench_palette -- --ignored --nocapture`

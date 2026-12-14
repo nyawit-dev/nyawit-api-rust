@@ -2,7 +2,7 @@
 //! layout toggles, and the window controls. Empty space drags the window;
 //! a double click maximizes it.
 
-use iced::widget::{Space, button, container, mouse_area, row, svg, text};
+use iced::widget::{Space, button, container, image, mouse_area, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
@@ -28,7 +28,7 @@ const LOGO: f32 = 20.0;
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS: f32 = 72.0;
 
-static LOGO_SVG: &[u8] = include_bytes!("../../../public/rustman-logo.svg");
+static LOGO_PNG: &[u8] = include_bytes!("../../../public/icon.png");
 
 pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let bar = row![
@@ -45,7 +45,7 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 }
 
 fn brand(t: &Tokens) -> Element<'_, Message> {
-    let logo = svg(svg::Handle::from_memory(LOGO_SVG)).width(LOGO).height(LOGO);
+    let logo = image(image::Handle::from_bytes(LOGO_PNG)).width(LOGO).height(LOGO);
     #[cfg(target_os = "macos")]
     let lead: Element<'_, Message> = row![Space::new().width(TRAFFIC_LIGHTS), logo].into();
     #[cfg(not(target_os = "macos"))]

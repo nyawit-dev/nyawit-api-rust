@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use iced::Task;
-use rustman_core::run::{Runner, SendOptions};
-use rustman_core::script::prepare;
-use rustman_core::store::{Change, WorkspaceStore};
+use nyawit_core::run::{Runner, SendOptions};
+use nyawit_core::script::prepare;
+use nyawit_core::store::{Change, WorkspaceStore};
 
 use crate::{
     domain::collection::SavedRequest,
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn a_failed_pre_request_script_shows_this_sends_logs_not_the_last_ones() {
-        use rustman_core::script::{ScriptLog, ScriptSource};
+        use nyawit_core::script::{ScriptLog, ScriptSource};
         let dir = TempDir::new("send-script-fails");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         state.global_pre_request_editor = iced::widget::text_editor::Content::with_text("print(\"this send\")");

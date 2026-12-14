@@ -574,7 +574,7 @@ pub enum ClashChoice {
 
 #[derive(Debug, Clone)]
 pub enum ImportMsg {
-    /// Pick a collection file (Postman, OpenAPI, HTTPie or Rustman) to import.
+    /// Pick a collection file (Postman, OpenAPI, HTTPie or Nyawit API) to import.
     ImportCollectionFile,
     OpenExportDialog(String),
     CloseExportDialog,
@@ -734,8 +734,6 @@ pub enum SettingsMsg {
     GlobalTestScriptEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).
     TlsOptionToggled(TlsOption),
-    /// Three taps on the About footer reveal the creator card.
-    CreatorTapped,
     #[cfg(feature = "self-update")]
     AutoCheckUpdatesToggled,
 }

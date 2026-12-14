@@ -86,7 +86,7 @@ impl RefreshSummary {
         [("Added", &self.added), ("Changed", &self.changed), ("Removed", &self.removed)]
             .into_iter()
             .filter(|(_, names)| !names.is_empty())
-            .map(|(kind, names)| format!("{kind}: {}", rustman_core::text::listed(names, NAMES_LISTED)))
+            .map(|(kind, names)| format!("{kind}: {}", nyawit_core::text::listed(names, NAMES_LISTED)))
             .collect()
     }
 }

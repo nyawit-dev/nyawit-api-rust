@@ -2,10 +2,10 @@ use base64::{Engine as _, engine::general_purpose};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, Method, RequestBuilder};
-use rustman_core::domain::headers::Headers;
-use rustman_core::domain::model::Auth;
-use rustman_core::domain::request::{HttpMethod, graphql_body};
-use rustman_core::domain::resolved::{
+use nyawit_core::domain::headers::Headers;
+use nyawit_core::domain::model::Auth;
+use nyawit_core::domain::request::{HttpMethod, graphql_body};
+use nyawit_core::domain::resolved::{
     FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
 };
 
@@ -68,7 +68,7 @@ fn reqwest_method(method: &HttpMethod) -> Method {
 }
 
 /// The header rows, then the auth header, which replaces any row with its
-/// name, then the encodings Rustman decodes unless the rows name their own.
+/// name, then the encodings Nyawit API decodes unless the rows name their own.
 fn header_map(headers: Headers, auth: &Auth<String>) -> Result<HeaderMap, SendError> {
     let mut map = HeaderMap::with_capacity(headers.len() + 2);
     for (name, value) in headers {

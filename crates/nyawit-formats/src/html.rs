@@ -4,8 +4,8 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
-use rustman_core::domain::response::HttpResponse;
-use rustman_core::text::head_capped;
+use nyawit_core::domain::response::HttpResponse;
+use nyawit_core::text::head_capped;
 
 /// Input past this size isn't converted: the preview would be unreadable
 /// anyway, and the source stays one copy away.

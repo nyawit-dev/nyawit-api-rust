@@ -81,9 +81,9 @@ jobs:
           prerelease: false
           generate_release_notes: true
 
-  # ── Rustman iced · Linux binary ───────────────────────────────────────────────
+  # ── Nyawit API iced · Linux binary ────────────────────────────────────────────
   build-linux-iced:
-    name: Build · Rustman iced · Linux ${{ matrix.arch }}
+    name: Build · Nyawit API iced · Linux ${{ matrix.arch }}
     needs: prepare
     permissions:
       contents: write
@@ -134,40 +134,40 @@ jobs:
       - name: Build (release)
         run: |
           cargo build --release
-          cargo build --release -p rustman-cli
+          cargo build --release -p nyawit-cli
 
       - name: Package binary
         # Ship the desktop entry, icon and installer alongside the binary. A
         # bare binary has no icon anywhere in a Linux desktop: Wayland
         # compositors resolve a window's icon by matching its app id against an
         # installed .desktop file, and X11 launchers need one too. Users ran
-        # Rustman with the generic placeholder icon because the tarball had
+        # Nyawit API with the generic placeholder icon because the tarball had
         # nothing to install.
         run: |
-          mkdir -p dist/rustman
-          cp target/release/rustman dist/rustman/
-          cp public/icon.png dist/rustman/
-          cp packaging/linux/io.github.animeshchaudhri.rustman.desktop dist/rustman/
-          cp packaging/linux/install-desktop-entry.sh dist/rustman/
-          chmod +x dist/rustman/install-desktop-entry.sh dist/rustman/rustman
-          tar czf rustman-linux-${{ matrix.arch }}.tar.gz -C dist rustman
+          mkdir -p dist/nyawit
+          cp target/release/nyawit dist/nyawit/
+          cp public/icon.png dist/nyawit/
+          cp packaging/linux/io.github.nyawit-dev.nyawit.desktop dist/nyawit/
+          cp packaging/linux/install-desktop-entry.sh dist/nyawit/
+          chmod +x dist/nyawit/install-desktop-entry.sh dist/nyawit/nyawit
+          tar czf nyawit-linux-${{ matrix.arch }}.tar.gz -C dist nyawit
 
       - name: Package CLI
         # Arch before OS, so the in-app updater (which matches "linux-<arch>")
         # can never pick the CLI archive instead of the app.
-        run: tar czf rustman-cli-${{ matrix.arch }}-linux.tar.gz -C target/release rustman-cli
+        run: tar czf nyawit-cli-${{ matrix.arch }}-linux.tar.gz -C target/release nyawit-cli
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           files: |
-            rustman-linux-${{ matrix.arch }}.tar.gz
-            rustman-cli-${{ matrix.arch }}-linux.tar.gz
+            nyawit-linux-${{ matrix.arch }}.tar.gz
+            nyawit-cli-${{ matrix.arch }}-linux.tar.gz
 
-  # ── Rustman iced · macOS universal binary ────────────────────────────────────
+  # ── Nyawit API iced · macOS universal binary ─────────────────────────────────
   build-macos-iced:
-    name: Build · Rustman iced · macOS universal
+    name: Build · Nyawit API iced · macOS universal
     needs: prepare
     permissions:
       contents: write
@@ -194,54 +194,54 @@ jobs:
       - name: Build arm64
         run: |
           cargo build --release --target aarch64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin -p rustman-cli
+          cargo build --release --target aarch64-apple-darwin -p nyawit-cli
 
       - name: Build x86_64
         run: |
           cargo build --release --target x86_64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin -p rustman-cli
+          cargo build --release --target x86_64-apple-darwin -p nyawit-cli
 
       - name: Create universal binary
         run: |
           lipo -create \
-            target/aarch64-apple-darwin/release/rustman \
-            target/x86_64-apple-darwin/release/rustman \
-            -output rustman-universal
+            target/aarch64-apple-darwin/release/nyawit \
+            target/x86_64-apple-darwin/release/nyawit \
+            -output nyawit-universal
 
       - name: Package CLI
         run: |
           lipo -create \
-            target/aarch64-apple-darwin/release/rustman-cli \
-            target/x86_64-apple-darwin/release/rustman-cli \
-            -output rustman-cli
-          tar czf rustman-cli-universal-macos.tar.gz rustman-cli
+            target/aarch64-apple-darwin/release/nyawit-cli \
+            target/x86_64-apple-darwin/release/nyawit-cli \
+            -output nyawit-cli
+          tar czf nyawit-cli-universal-macos.tar.gz nyawit-cli
 
       - name: Package universal binary (for in-app self-update)
         run: |
-          cp rustman-universal rustman
-          tar czf Rustman-macos-universal.tar.gz rustman
+          cp nyawit-universal nyawit
+          tar czf Nyawit-macos-universal.tar.gz nyawit
 
       - name: Build .app bundle
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          mkdir -p Rustman.app/Contents/MacOS
-          mkdir -p Rustman.app/Contents/Resources
-          cp rustman-universal Rustman.app/Contents/MacOS/rustman
+          mkdir -p Nyawit.app/Contents/MacOS
+          mkdir -p Nyawit.app/Contents/Resources
+          cp nyawit-universal Nyawit.app/Contents/MacOS/nyawit
 
-          cat > Rustman.app/Contents/Info.plist << EOF
+          cat > Nyawit.app/Contents/Info.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleExecutable</key>
-            <string>rustman</string>
+            <string>nyawit</string>
             <key>CFBundleIdentifier</key>
-            <string>com.animeshchaudhri.rustman</string>
+            <string>io.github.nyawit-dev.nyawit</string>
             <key>CFBundleName</key>
-            <string>Rustman</string>
+            <string>Nyawit API</string>
             <key>CFBundleDisplayName</key>
-            <string>Rustman</string>
+            <string>Nyawit API</string>
             <key>CFBundleVersion</key>
             <string>${VERSION}</string>
             <key>CFBundleShortVersionString</key>
@@ -268,34 +268,34 @@ jobs:
           sips -z 128  128  public/icon.png --out AppIcon.iconset/icon_128x128.png
           sips -z 256  256  public/icon.png --out AppIcon.iconset/icon_128x128@2x.png
           sips -z 256  256  public/icon.png --out AppIcon.iconset/icon_256x256.png
-          iconutil -c icns AppIcon.iconset -o Rustman.app/Contents/Resources/AppIcon.icns
+          iconutil -c icns AppIcon.iconset -o Nyawit.app/Contents/Resources/AppIcon.icns
 
       - name: Create DMG
         run: |
           brew install create-dmg
           create-dmg \
-            --volname "Rustman" \
-            --volicon "Rustman.app/Contents/Resources/AppIcon.icns" \
+            --volname "Nyawit API" \
+            --volicon "Nyawit.app/Contents/Resources/AppIcon.icns" \
             --window-size 800 400 \
             --icon-size 120 \
-            --icon "Rustman.app" 200 185 \
+            --icon "Nyawit.app" 200 185 \
             --app-drop-link 600 185 \
-            --hide-extension "Rustman.app" \
-            "Rustman-macos-universal.dmg" \
-            "Rustman.app"
+            --hide-extension "Nyawit.app" \
+            "Nyawit-macos-universal.dmg" \
+            "Nyawit.app"
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           files: |
-            Rustman-macos-universal.dmg
-            Rustman-macos-universal.tar.gz
-            rustman-cli-universal-macos.tar.gz
+            Nyawit-macos-universal.dmg
+            Nyawit-macos-universal.tar.gz
+            nyawit-cli-universal-macos.tar.gz
 
-  # ── Rustman iced · Windows ───────────────────────────────────────────────────
+  # ── Nyawit API iced · Windows ────────────────────────────────────────────────
   build-windows-iced:
-    name: Build · Rustman iced · Windows ${{ matrix.arch }}
+    name: Build · Nyawit API iced · Windows ${{ matrix.arch }}
     needs: prepare
     permissions:
       contents: write
@@ -329,21 +329,21 @@ jobs:
       - name: Build (release)
         run: |
           cargo build --release
-          cargo build --release -p rustman-cli
+          cargo build --release -p nyawit-cli
 
       - name: Package binary
         shell: pwsh
         run: |
-          Compress-Archive -Path target\release\rustman.exe -DestinationPath rustman-windows-${{ matrix.arch }}.zip
-          Compress-Archive -Path target\release\rustman-cli.exe -DestinationPath rustman-cli-${{ matrix.arch }}-windows.zip
+          Compress-Archive -Path target\release\nyawit.exe -DestinationPath nyawit-windows-${{ matrix.arch }}.zip
+          Compress-Archive -Path target\release\nyawit-cli.exe -DestinationPath nyawit-cli-${{ matrix.arch }}-windows.zip
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           files: |
-            rustman-windows-${{ matrix.arch }}.zip
-            rustman-cli-${{ matrix.arch }}-windows.zip
+            nyawit-windows-${{ matrix.arch }}.zip
+            nyawit-cli-${{ matrix.arch }}-windows.zip
 
   # ── Checksums the in-app updater verifies downloads against ──────────────────
   checksums:

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 
 use iced::Task;
-use rustman_core::store::StoreError;
+use nyawit_core::store::StoreError;
 
 use super::worker::{self, Tree};
 use crate::app::AppState;

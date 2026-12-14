@@ -1,6 +1,6 @@
 [package]
-name = "rustman-http"
-description = "Rustman's HTTP and WebSocket transport"
+name = "nyawit-http"
+description = "Nyawit API's HTTP and WebSocket transport"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rustman-core.workspace = true
+nyawit-core.workspace = true
 
 async-compression.workspace = true
 base64.workspace = true

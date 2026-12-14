@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
-use rustman_core::domain::group::Group;
+use nyawit_core::domain::group::Group;
 
 use crate::error::{DbError, atomically};
 

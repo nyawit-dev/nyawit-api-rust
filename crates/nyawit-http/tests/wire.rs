@@ -7,13 +7,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose};
-use rustman_core::domain::collection::SavedRequest;
-use rustman_core::domain::request::{
+use nyawit_core::domain::collection::SavedRequest;
+use nyawit_core::domain::request::{
     ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
-use rustman_core::domain::response::{HttpResponse, Redirect};
-use rustman_core::run::{Runner, SendOptions};
-use rustman_http::{ReqwestTransport, TlsOptions, build_client_with};
+use nyawit_core::domain::response::{HttpResponse, Redirect};
+use nyawit_core::run::{Runner, SendOptions};
+use nyawit_http::{ReqwestTransport, TlsOptions, build_client_with};
 
 struct Captured {
     head: String,
@@ -242,7 +242,7 @@ async fn multipart_carries_text_and_file_parts() {
     let (url, server) = serve_once(ok());
     let mut req = post(format!("{url}/upload"), BodyType::FormData);
     req.form_data_fields = vec![
-        field("name", "rustman"),
+        field("name", "nyawit"),
         file("avatar", "avatar.png", b"fake png bytes", "image/png"),
     ];
 
@@ -250,7 +250,7 @@ async fn multipart_carries_text_and_file_parts() {
     let wire = server.join().unwrap();
     assert!(wire.header("content-type")[0].starts_with("multipart/form-data; boundary="));
     let body = wire.body_text();
-    assert!(body.contains("name=\"name\"\r\n\r\nrustman\r\n"), "{body}");
+    assert!(body.contains("name=\"name\"\r\n\r\nnyawit\r\n"), "{body}");
     assert!(body.contains("filename=\"avatar.png\""), "{body}");
     assert!(
         body.contains("Content-Type: image/png\r\n\r\nfake png bytes"),
@@ -482,7 +482,7 @@ fn ok_saying(body: &str) -> Vec<u8> {
 /// test only, so no other test sees it.
 #[tokio::test]
 async fn loopback_skips_the_environment_s_proxy_and_other_hosts_use_it() {
-    const CHILD: &str = "RUSTMAN_TEST_PROXY_CHILD";
+    const CHILD: &str = "NYAWIT_TEST_PROXY_CHILD";
     let get = |url: String| {
         let mut req = post(url, BodyType::None);
         req.method = HttpMethod::Get;
@@ -499,6 +499,17 @@ async fn loopback_skips_the_environment_s_proxy_and_other_hosts_use_it() {
     }
     let (proxy, proxied) = serve_once(ok_saying("via proxy"));
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    for name in [
+        "NO_PROXY",
+        "no_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "REQUEST_METHOD",
+    ] {
+        child.env_remove(name);
+    }
     child
         .args([
             "loopback_skips_the_environment_s_proxy_and_other_hosts_use_it",
@@ -507,16 +518,6 @@ async fn loopback_skips_the_environment_s_proxy_and_other_hosts_use_it() {
         ])
         .env(CHILD, "1")
         .env("HTTP_PROXY", &proxy);
-    for name in [
-        "NO_PROXY",
-        "no_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-        "http_proxy",
-        "REQUEST_METHOD",
-    ] {
-        child.env_remove(name);
-    }
     let output = child.output().unwrap();
     let report = String::from_utf8_lossy(&output.stdout);
     assert!(

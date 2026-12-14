@@ -1,4 +1,4 @@
-name: CI — Rustman iced
+name: CI — Nyawit API iced
 
 on:
   push:
@@ -69,8 +69,8 @@ jobs:
       - name: Upload binary artefact
         uses: actions/upload-artifact@v4
         with:
-          name: rustman-linux-${{ matrix.arch }}
-          path: target/release/rustman
+          name: nyawit-linux-${{ matrix.arch }}
+          path: target/release/nyawit
           if-no-files-found: error
           retention-days: 7
 
@@ -108,9 +108,9 @@ jobs:
       # pedantic set in [workspace.lints]) now; the app joins once its own
       # cleanup lands.
       LIB_CRATES: >-
-        -p rustman-cli -p rustman-core -p rustman-formats -p rustman-git
-        -p rustman-http -p rustman-script -p rustman-store -p rustman-testkit
-        -p rustman-update
+        -p nyawit-cli -p nyawit-core -p nyawit-formats -p nyawit-git
+        -p nyawit-http -p nyawit-script -p nyawit-store -p nyawit-testkit
+        -p nyawit-update
     steps:
       - uses: actions/checkout@v4
 

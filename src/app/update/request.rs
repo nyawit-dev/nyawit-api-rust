@@ -12,7 +12,7 @@ use crate::message::{AppMsg, FormatTarget, Message, PickedFile, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
 use crate::state::tabs::{EditKind, Keeps, RequestTabState, body_syntax, editor_message_edits_content};
-use rustman_core::text::human_size;
+use nyawit_core::text::human_size;
 
 /// Pasted commands above this size parse on the blocking pool, so a huge
 /// paste never adds parsing time to iced's own input shaping.
@@ -93,7 +93,7 @@ fn send(state: &mut AppState) -> Task<Message> {
     let timeout_ms = state.default_timeout_ms;
     let env = state.environments.iter().find(|e| e.is_active);
     let tab = state.tabs.active_tab_mut();
-    let url = rustman_core::template::resolve_url(&tab.url, env);
+    let url = nyawit_core::template::resolve_url(&tab.url, env);
     tab.sent = Some(crate::state::response_view::Sent::new(&tab.method, &url, std::time::Instant::now()));
     if !tab.is_loading
         && let Some(resp) = tab.response.take()
@@ -274,7 +274,13 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ForTab(..) => {}
         RequestMsg::NewTab => {
-            state.tabs.new_tab();
+            if state.tabs.shows_start() {
+                // Reveal the untouched startup placeholder instead of pushing
+                // a second "New Request" tab alongside it.
+                state.tabs.reveal_active();
+            } else {
+                state.tabs.new_tab();
+            }
             return super::app_msg::focus_url_bar(state);
         }
         RequestMsg::CloseTab(id) => {
@@ -495,7 +501,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::WsConnect => {
             let env = state.environments.iter().find(|e| e.is_active);
             let tab = state.tabs.active_tab_mut();
-            tab.ws.url = rustman_core::template::resolve_url(&tab.url, env);
+            tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env);
             tab.ws.connecting = true;
             tab.ws.connected = false;
             tab.ws.messages.clear();
@@ -2222,7 +2228,7 @@ fn apply_parsed_command(
         match method.parse() {
             Ok(m) => tab.method = m,
             Err(_) => notes.push(format!(
-                "Rustman can't send {method} requests, so this one is {}.",
+                "Nyawit API can't send {method} requests, so this one is {}.",
                 tab.method.as_str()
             )),
         }
@@ -2246,7 +2252,7 @@ fn apply_parsed_command(
     let has_body = body.is_some();
     if let Some(body) = body {
         let is_json = content_type.as_deref().is_some_and(|ct| ct.contains("json"))
-            || rustman_core::text::is_json_document(&body);
+            || nyawit_core::text::is_json_document(&body);
         let (body_type, syntax) = if is_json { (BodyType::Json, "json") } else { (BodyType::Text, "txt") };
         tab.body_type = body_type;
         tab.body_editor = make_code_editor(&body, syntax);
@@ -2481,6 +2487,19 @@ mod close_tab_tests {
         let tab = state.tabs.active_tab();
         assert_eq!(tab.body_editor.content(), "{\"a\": 1}", "focus is in the URL bar, not the body");
         assert!(!tab.modified);
+    }
+
+    #[test]
+    fn new_tab_from_start_reveals_single_tab_without_duplicating() {
+        let dir = TempDir::new("new-tab-from-start");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        assert!(state.tabs.shows_start());
+        let focus = handle(&mut state, RequestMsg::NewTab);
+        assert!(focus.units() > 0, "the URL bar is focused");
+        assert!(!state.tabs.shows_start());
+        assert_eq!(state.tabs.tabs.len(), 1, "reveals the single startup tab instead of creating two");
+        let _ = handle(&mut state, RequestMsg::NewTab);
+        assert_eq!(state.tabs.tabs.len(), 2, "a subsequent NewTab opens a second tab");
     }
 
     #[test]

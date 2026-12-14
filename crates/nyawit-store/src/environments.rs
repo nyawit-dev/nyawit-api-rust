@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
-use rustman_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::environment::AppEnvironment;
 
 use crate::error::{DbError, atomically};
 

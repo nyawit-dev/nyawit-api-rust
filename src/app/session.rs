@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use rustman_core::store::SessionStore;
+use nyawit_core::store::SessionStore;
 
 use crate::message::{AppMsg, Message};
 use crate::services::http::TlsPin;

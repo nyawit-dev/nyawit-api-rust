@@ -1,0 +1,25 @@
+# CONTOH konfigurasi lokal (tidak dipakai cargo). Salin menjadi
+# .cargo/config.toml di mesinmu bila perlu; file itu di-gitignore
+# karena isinya path absolut per-mesin dan merusak CI/mesin lain.
+# Sesuaikan path di bawah dengan mesinmu.
+#
+# Konfigurasi build untuk mesin tanpa Visual Studio Build Tools.
+#
+# 1. target-dir dipindah ke path tanpa spasi. Build script `gpui`
+#    memanggil windres tanpa mengutip path, sehingga path proyek yang
+#    mengandung spasi ("D:\My Apps Project\...") membuat build gagal.
+# 2. CC/AR menunjuk compiler MinGW (w64devkit) untuk crate yang punya
+#    kode C (ring, rquickjs).
+# 3. GPUI_SHADERS_DIR berisi shader DXBC hasil kompilasi lewat
+#    d3dcompiler_47.dll, karena fxc.exe (Windows SDK) tidak tersedia.
+#    Regenerate dengan: powershell -File scripts/compile-shaders.ps1
+#
+# Catatan: folder w64devkit juga sudah ditambahkan ke PATH user.
+
+[build]
+target-dir = "C:/Users/ringga/AppData/Local/nyawit-dev/target"
+
+[env]
+CC = "gcc"
+AR = "ar"
+GPUI_SHADERS_DIR = "C:/Users/ringga/AppData/Local/nyawit-dev/gpui-shaders"

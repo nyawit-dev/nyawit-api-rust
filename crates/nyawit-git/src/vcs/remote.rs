@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn an_option_shaped_url_is_not_an_option() {
-        let dir = rustman_testkit::TempDir::new("clone-option");
+        let dir = nyawit_testkit::TempDir::new("clone-option");
         let marker = dir.path().join("pwned");
         let url = format!("--upload-pack=touch {}", marker.display());
         let result = clone_repo(&url, &dir.path().join("dest"));

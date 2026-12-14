@@ -1,8 +1,8 @@
 //! The script console's text: each printed line under a tag naming the
 //! script that printed it.
 
-use rustman_core::script::{ScriptLog, ScriptSource};
-use rustman_core::text::{head_capped, human_size};
+use nyawit_core::script::{ScriptLog, ScriptSource};
+use nyawit_core::text::{head_capped, human_size};
 
 use crate::consts::CONSOLE_BYTES;
 

@@ -63,7 +63,7 @@ pub fn text_cell<'a>(
         row![
             container(text(head).size(size).color(Palette::text()).width(Length::Fill))
                 .width(Length::Fill),
-            text(rustman_core::text::human_size(value.len()))
+            text(nyawit_core::text::human_size(value.len()))
                 .size(10)
                 .color(Palette::text_subtle()),
         ]
@@ -88,7 +88,7 @@ pub fn preview<'a, M: 'a>(value: &str, t: &'a crate::ui::theme::Tokens) -> Eleme
             .font(crate::ui::theme::MONO)
             .color(t.text)
             .width(Length::Fill),
-        text(rustman_core::text::human_size(value.len()))
+        text(nyawit_core::text::human_size(value.len()))
             .size(crate::ui::theme::TEXT_CAPTION)
             .color(t.text_subtle),
     ]

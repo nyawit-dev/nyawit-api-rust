@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
 use base64::{Engine as _, engine::general_purpose};
-use rustman_core::domain::headers::Headers;
-use rustman_core::text::{head_capped, is_json_document};
-use rustman_core::url::percent_encode;
+use nyawit_core::domain::headers::Headers;
+use nyawit_core::text::{head_capped, is_json_document};
+use nyawit_core::url::percent_encode;
 
 use super::options::{Arg, parse_args};
 use super::shell;

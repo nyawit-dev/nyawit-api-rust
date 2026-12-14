@@ -114,7 +114,7 @@ mod tests {
         state.url_import.error = Some("The server answered 404 Not Found.".into());
         let _ = super::super::import_dialog(&state);
 
-        let mut collection = rustman_testkit::sample_collection();
+        let mut collection = nyawit_testkit::sample_collection();
         collection.collection.source = Some(CollectionSource {
             url: "https://x.io/openapi.json".into(),
             format: "OpenAPI spec".into(),

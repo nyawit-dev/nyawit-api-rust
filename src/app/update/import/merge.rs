@@ -170,7 +170,7 @@ fn adopt(theirs: &mut SavedRequest, mine: &SavedRequest) {
     carry_ids(&mut theirs.cookies, &mine.cookies);
     carry_ids(&mut theirs.form_data_fields, &mine.form_data_fields);
     let mut stripped = mine.clone();
-    rustman_core::secrets::strip_secrets(&mut stripped);
+    nyawit_core::secrets::strip_secrets(&mut stripped);
     for (row, blanked) in mine.headers.iter().zip(&stripped.headers) {
         let credential = row.value != blanked.value;
         if credential && !theirs.headers.iter().any(|h| h.key().eq_ignore_ascii_case(row.key())) {
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn the_same_document_again_changes_nothing() {
-        let mut local = rustman_testkit::sample_collection();
+        let mut local = nyawit_testkit::sample_collection();
         local.collection.source = Some(source(&[]));
         let mut upstream = local.clone();
         remint(&mut upstream.groups, None);
@@ -370,7 +370,7 @@ mod tests {
         let mut mine = request("a", "Me", HttpMethod::Get, "https://x.io/me", None);
         mine.auth_type = AuthType::Bearer;
         mine.bearer_token = "s3cret".into();
-        mine.headers = vec![rustman_testkit::kv("h1", "Authorization", "Bearer abc", true), rustman_testkit::kv("h2", "X-Api-Key", "k3y", true)];
+        mine.headers = vec![nyawit_testkit::kv("h1", "Authorization", "Bearer abc", true), nyawit_testkit::kv("h2", "X-Api-Key", "k3y", true)];
         mine.pre_request_script = "set_env(\"a\", \"b\")".into();
         let mut also_mine = request("b", "Keys", HttpMethod::Get, "https://x.io/keys", None);
         also_mine.auth_type = AuthType::Bearer;
@@ -378,7 +378,7 @@ mod tests {
         let local = collection("c", vec![mine, also_mine], Vec::new(), &[]);
 
         let mut theirs = request("a2", "Me", HttpMethod::Get, "https://x.io/me", None);
-        theirs.headers = vec![rustman_testkit::kv("t1", "x-api-key", "", true), rustman_testkit::kv("t2", "X-Trace", "1", true)];
+        theirs.headers = vec![nyawit_testkit::kv("t1", "x-api-key", "", true), nyawit_testkit::kv("t2", "X-Trace", "1", true)];
         let mut also_theirs = request("b2", "Keys", HttpMethod::Get, "https://x.io/keys", None);
         also_theirs.auth_type = AuthType::Bearer;
         also_theirs.bearer_token = "from-the-document".into();

@@ -3,12 +3,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub(crate) const USAGE: &str = "\
-Usage: rustman-cli run <SOURCE> [OPTIONS]
+Usage: nyawit-cli run <SOURCE> [OPTIONS]
 
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
 
-SOURCE is a collection file (Rustman or Postman), or the name or id of a
+SOURCE is a collection file (Nyawit API or Postman), or the name or id of a
 collection saved in the app.
 
 Options:

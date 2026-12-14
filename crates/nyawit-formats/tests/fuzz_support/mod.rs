@@ -1,7 +1,7 @@
 //! Shared pieces of the fuzz tests: a seeded generator, panic capture that
 //! keeps the terminal quiet, input shrinking and a linear-time check.
 //!
-//! Every run is deterministic. `RUSTMAN_FUZZ_CASES` scales the case counts
+//! Every run is deterministic. `NYAWIT_FUZZ_CASES` scales the case counts
 //! up for long runs; the defaults keep each test well under two seconds in a
 //! debug build.
 
@@ -128,19 +128,19 @@ impl Rng {
     }
 }
 
-/// The number of cases to run: `RUSTMAN_FUZZ_CASES` when set, else
+/// The number of cases to run: `NYAWIT_FUZZ_CASES` when set, else
 /// `default`.
 pub(crate) fn cases(default: usize) -> usize {
-    std::env::var("RUSTMAN_FUZZ_CASES")
+    std::env::var("NYAWIT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
 
-/// Whether this is a long run (`RUSTMAN_FUZZ_CASES` set to a number): timing
+/// Whether this is a long run (`NYAWIT_FUZZ_CASES` set to a number): timing
 /// tests then use full-size inputs.
 pub(crate) fn long_run() -> bool {
-    std::env::var("RUSTMAN_FUZZ_CASES").is_ok_and(|v| v.parse::<usize>().is_ok())
+    std::env::var("NYAWIT_FUZZ_CASES").is_ok_and(|v| v.parse::<usize>().is_ok())
 }
 
 /// `long` in a long run, else `short`.

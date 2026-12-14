@@ -1,4 +1,4 @@
-//! Golden fixtures for every format Rustman writes to disk or exports: DB
+//! Golden fixtures for every format Nyawit API writes to disk or exports: DB
 //! rows and schema, the session, native collection exports, the git working
 //! tree, the Postman export and the git repo registry.
 //!
@@ -12,7 +12,7 @@
 //! builds wrote (before groups, manual ordering and GraphQL variables), so
 //! the refactor keeps loading what real users have saved.
 //!
-//! To accept an intentional format change: `RUSTMAN_BLESS=1 cargo test`,
+//! To accept an intentional format change: `NYAWIT_BLESS=1 cargo test`,
 //! then `cargo test`, then review the diff (see `test_support::golden_path`).
 
 use std::collections::BTreeMap;
@@ -69,7 +69,7 @@ fn assert_is_sample_collection(ic: &ImportedCollection) {
 /// `sample_collection()` as git holds it, by the one rule for what's secret.
 fn sample_collection_as_committed() -> ImportedCollection {
     let mut committed = sample_collection();
-    rustman_core::secrets::strip_collection_secrets(&mut committed);
+    nyawit_core::secrets::strip_collection_secrets(&mut committed);
     committed
 }
 
@@ -594,7 +594,7 @@ fn legacy_session_resaves_to_golden() {
 // ── Native collection export ──────────────────────────────────────────────────
 
 /// The export goldens pin every field, credentials included; the default,
-/// which leaves them out, is pinned by rustman-formats' tests.
+/// which leaves them out, is pinned by nyawit-formats' tests.
 const WITH_SECRETS: import::ExportOptions = import::ExportOptions {
     include_secrets: true,
 };
@@ -839,7 +839,7 @@ fn aug_2026_database_upgrades_to_golden_schema_and_loads() {
     let legacy_request = read_golden("legacy/saved_request_2026_08.json");
     let legacy_session = read_golden("legacy/session_2026_08.json");
     {
-        let old = Connection::open(dir.path().join("rustman.db")).unwrap();
+        let old = Connection::open(dir.path().join("nyawit.db")).unwrap();
         old.execute_batch(AUG_2026_SCHEMA).unwrap();
         old.execute(
             "INSERT INTO collections (id, name, created_at) VALUES \
@@ -946,7 +946,7 @@ fn git_repos_golden_loads() {
     );
     assert_eq!(
         repos[1].path,
-        std::path::PathBuf::from("/data/rustman/repos/team-api")
+        std::path::PathBuf::from("/data/nyawit/repos/team-api")
     );
     assert_eq!(
         repos[1].remote_url.as_deref(),

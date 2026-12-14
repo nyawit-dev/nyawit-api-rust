@@ -1,6 +1,6 @@
 [package]
-name = "rustman-update"
-description = "Rustman's self-update from GitHub releases"
+name = "nyawit-update"
+description = "Nyawit API's self-update from GitHub releases"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

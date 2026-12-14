@@ -1,11 +1,11 @@
 use serde_json::Value;
 
-use rustman_core::domain::{
+use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
     request::{BodyType, HttpMethod, KeyValue},
 };
-use rustman_core::url::percent_encode;
+use nyawit_core::url::percent_encode;
 
 use super::{ImportOutcome, yaml};
 
@@ -171,7 +171,7 @@ fn walk_paths(
             let mut req = SavedRequest::new_in(col_id.to_owned(), name);
             req.method = method_str.parse().unwrap_or_else(|_| {
                 outcome.warnings.push(format!(
-                    "{label} uses a method Rustman can't send, so it was imported as GET"
+                    "{label} uses a method Nyawit API can't send, so it was imported as GET"
                 ));
                 HttpMethod::Get
             });
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(outcome.collections[0].requests[0].method, HttpMethod::Get);
         assert_eq!(
             outcome.warnings,
-            ["TRACE /debug uses a method Rustman can't send, so it was imported as GET"]
+            ["TRACE /debug uses a method Nyawit API can't send, so it was imported as GET"]
         );
     }
 

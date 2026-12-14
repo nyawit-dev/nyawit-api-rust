@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn a_re_import_asks_before_replacing_the_collection_here() {
         let (mut state, _dir) = app();
-        let original = rustman_testkit::sample_collection();
+        let original = nyawit_testkit::sample_collection();
         let id = original.collection.id.clone();
         import(&mut state, vec![original.clone()]);
         let mut changed = original.clone();
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn a_copy_gets_fresh_ids_and_keeps_its_folders() {
         let (mut state, _dir) = app();
-        let original = rustman_testkit::sample_collection();
+        let original = nyawit_testkit::sample_collection();
         let id = original.collection.id.clone();
         import(&mut state, vec![original.clone()]);
         let before = ids(&state, &id);
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn request_ids_of_another_collection_only_come_in_as_a_copy() {
         let (mut state, _dir) = app();
-        let original = rustman_testkit::sample_collection();
+        let original = nyawit_testkit::sample_collection();
         let id = original.collection.id.clone();
         import(&mut state, vec![original.clone()]);
         let mut other = original.clone();
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn collections_after_a_clash_wait_for_its_answer() {
         let (mut state, _dir) = app();
-        let original = rustman_testkit::sample_collection();
+        let original = nyawit_testkit::sample_collection();
         import(&mut state, vec![original.clone()]);
         let mut fresh_one = as_copy(&state, original.clone());
         fresh_one.collection.name = "Fresh".into();

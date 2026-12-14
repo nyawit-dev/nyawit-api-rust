@@ -167,8 +167,8 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         option(
             t,
             icons::braces(),
-            "Rustman JSON",
-            "Lossless; imports back into Rustman",
+            "Nyawit API JSON",
+            "Lossless; imports back into Nyawit API",
             None,
             Message::Import(ImportMsg::ExportCollectionJson(id)),
         ),
@@ -366,8 +366,8 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         body = body.push(
             text(format!(
                 "Showing {} of {}; Copy takes the full command.",
-                rustman_core::text::human_size(head.len()),
-                rustman_core::text::human_size(command.len()),
+                nyawit_core::text::human_size(head.len()),
+                nyawit_core::text::human_size(command.len()),
             ))
             .size(TEXT_SM)
             .color(t.on_raised.status.warning),
@@ -432,7 +432,7 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 t,
                 icons::file_input(),
                 "Import a collection…",
-                "Postman, OpenAPI, HTTPie or a Rustman export",
+                "Postman, OpenAPI, HTTPie or a Nyawit API export",
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
             ),

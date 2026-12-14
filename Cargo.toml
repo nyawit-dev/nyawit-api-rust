@@ -1,12 +1,12 @@
 [package]
-name = "rustman"
+name = "nyawit"
 version = "0.4.1"
 edition = "2024"
-description = "Nyawit API — pure-Rust native API testing tool built with iced (fork of Rustman)"
-authors = ["animeshchaudhri"]
+description = "Nyawit API — pure-Rust native API testing tool built with iced (fork of Rustman by Animesh Chaudhri)"
+authors = ["Nyawit Dev"]
 
 [[bin]]
-name = "rustman"
+name = "nyawit"
 path = "src/main.rs"
 
 [workspace]
@@ -15,19 +15,19 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.4.1"
 edition = "2024"
-authors = ["animeshchaudhri"]
+authors = ["Nyawit Dev"]
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
-rustman-core = { path = "crates/rustman-core" }
-rustman-formats = { path = "crates/rustman-formats" }
-rustman-git = { path = "crates/rustman-git" }
-rustman-http = { path = "crates/rustman-http" }
-rustman-script = { path = "crates/rustman-script" }
-rustman-store = { path = "crates/rustman-store" }
-rustman-testkit = { path = "crates/rustman-testkit" }
-rustman-update = { path = "crates/rustman-update" }
+nyawit-core = { path = "crates/nyawit-core" }
+nyawit-formats = { path = "crates/nyawit-formats" }
+nyawit-git = { path = "crates/nyawit-git" }
+nyawit-http = { path = "crates/nyawit-http" }
+nyawit-script = { path = "crates/nyawit-script" }
+nyawit-store = { path = "crates/nyawit-store" }
+nyawit-testkit = { path = "crates/nyawit-testkit" }
+nyawit-update = { path = "crates/nyawit-update" }
 # The pre-request/test scripting language: its own repo under rust-man-org.
 # Bump the tag to pick up engine changes. For local engine work, point the
 # override at a checkout instead:
@@ -35,7 +35,7 @@ rustman-update = { path = "crates/rustman-update" }
 #   rustman-engine = { path = "../rust-man-org/rustman-engine" }
 rustman-engine = { git = "https://github.com/rust-man-org/rustman-engine", tag = "v0.1.1" }
 
-# rustman-http decodes response bodies itself, so the wire headers and size
+# nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
 base64 = "0.23"
@@ -111,11 +111,11 @@ unused_self = "warn"
 # check itself is opt-in.
 #
 # Distro packages build with `--no-default-features`. The package manager owns
-# /usr/bin/rustman and delivers updates, so for those builds the updater, its
+# /usr/bin/nyawit and delivers updates, so for those builds the updater, its
 # boot-time check and its archive/swapping dependencies are compiled out
 # entirely — nothing in the binary can overwrite a package-owned file.
 default = ["self-update"]
-self-update = ["dep:rustman-update"]
+self-update = ["dep:nyawit-update"]
 
 [dependencies]
 # GUI
@@ -140,11 +140,11 @@ futures-util.workspace = true
 
 # Domain model and templating, import/export formats, git-backed
 # collections, the HTTP/WebSocket transport and SQLite storage
-rustman-core.workspace = true
-rustman-formats.workspace = true
-rustman-git.workspace = true
-rustman-http.workspace = true
-rustman-store.workspace = true
+nyawit-core.workspace = true
+nyawit-formats.workspace = true
+nyawit-git.workspace = true
+nyawit-http.workspace = true
+nyawit-store.workspace = true
 
 # Serialisation
 serde.workspace = true
@@ -158,7 +158,7 @@ base64.workspace = true
 
 # In-app self-update (feature `self-update`, on by default). Optional so
 # package-manager builds (`--no-default-features`) drop it entirely.
-rustman-update = { workspace = true, optional = true }
+nyawit-update = { workspace = true, optional = true }
 
 # Misc
 uuid.workspace = true
@@ -173,10 +173,10 @@ rfd = "0.17"
 calamine = "0.36"
 
 # Pre-request and test scripts, through rustman-engine.
-rustman-script.workspace = true
+nyawit-script.workspace = true
 
 [dev-dependencies]
-rustman-testkit.workspace = true
+nyawit-testkit.workspace = true
 # Tests drive the app's tasks to completion.
 iced_runtime = "0.14"
 

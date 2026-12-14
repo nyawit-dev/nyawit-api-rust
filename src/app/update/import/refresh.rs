@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use iced::Task;
-use rustman_core::store::Change;
+use nyawit_core::store::Change;
 
 use crate::app::AppState;
 use crate::domain::collection::Collection;

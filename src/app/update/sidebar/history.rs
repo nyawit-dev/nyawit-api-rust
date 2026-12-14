@@ -2,8 +2,8 @@
 //! it is opened, off the UI thread.
 
 use iced::Task;
-use rustman_core::store::StoreError;
-use rustman_core::text::human_size;
+use nyawit_core::store::StoreError;
+use nyawit_core::text::human_size;
 
 use crate::app::AppState;
 use crate::domain::history::{HistoryEntry, OmittedContent, OmittedPart};
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn opening_an_entry_reads_it_in_the_background_then_opens_a_tab() {
         let (mut state, _dir) = app();
-        let entry = rustman_testkit::history_entry();
+        let entry = nyawit_testkit::history_entry();
         recorded(&mut state, &entry);
         let tabs = state.tabs.tabs.len();
         let task = send(&mut state, SidebarMsg::HistoryEntryOpened(entry.id.clone()));
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn each_open_of_an_entry_is_its_own_unsaved_draft() {
         let (mut state, _dir) = app();
-        let entry = rustman_testkit::history_entry();
+        let entry = nyawit_testkit::history_entry();
         let tabs = state.tabs.tabs.len();
         for _ in 0..2 {
             let _ = send(&mut state, SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry.clone())))));
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn an_entry_cleared_before_it_is_opened_says_so() {
         let (mut state, _dir) = app();
-        let entry = rustman_testkit::history_entry();
+        let entry = nyawit_testkit::history_entry();
         recorded(&mut state, &entry);
         let _ = send(&mut state, SidebarMsg::ClearHistory);
         let task = send(&mut state, SidebarMsg::HistoryEntryOpened(entry.id.clone()));
@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn an_open_asked_for_before_a_clear_still_finds_its_entry() {
         let (mut state, _dir) = app();
-        let entry = rustman_testkit::history_entry();
+        let entry = nyawit_testkit::history_entry();
         recorded(&mut state, &entry);
         let task = send(&mut state, SidebarMsg::HistoryEntryOpened(entry.id.clone()));
         let _ = send(&mut state, SidebarMsg::ClearHistory);
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn parts_left_out_of_history_are_named_with_their_size() {
         let (mut state, _dir) = app();
-        let mut entry = rustman_testkit::history_entry();
+        let mut entry = nyawit_testkit::history_entry();
         entry.omitted = vec![
             OmittedPart {
                 what: OmittedContent::Body,

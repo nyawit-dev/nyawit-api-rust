@@ -29,13 +29,6 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::GlobalPreRequestScriptEdited(action) => state.global_pre_request_editor.perform(action),
         SettingsMsg::GlobalTestScriptEdited(action) => state.global_test_editor.perform(action),
         SettingsMsg::TlsOptionToggled(option) => toggle_tls(state, option),
-        SettingsMsg::CreatorTapped => {
-            state.creator_taps += 1;
-            if state.creator_taps >= 3 {
-                state.creator_taps = 0;
-                state.creator_unlocked = !state.creator_unlocked;
-            }
-        }
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
     }

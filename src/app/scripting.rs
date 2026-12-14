@@ -1,10 +1,10 @@
 //! Scripts in the app: the shared engine host, and saving what scripts
 //! change.
 
-pub(crate) use rustman_script::Engine;
+pub(crate) use nyawit_script::Engine;
 
-use rustman_core::script::ScriptsOutcome;
-use rustman_core::store::Change;
+use nyawit_core::script::ScriptsOutcome;
+use nyawit_core::store::Change;
 
 use super::AppState;
 
@@ -22,7 +22,7 @@ pub(crate) fn save_env_changes(state: &AppState, env_id: Option<&str>, outcome: 
 mod tests {
     use std::collections::HashMap;
 
-    use rustman_core::script::ScriptInput;
+    use nyawit_core::script::ScriptInput;
 
     use crate::domain::environment::AppEnvironment;
     use crate::domain::request::KeyValue;

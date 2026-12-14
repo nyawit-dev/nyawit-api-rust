@@ -1,12 +1,12 @@
 //! One writer per data directory, read-only on a newer schema, and files
 //! private to their owner.
 
-use rustman_core::domain::collection::Collection;
-use rustman_store::{
+use nyawit_core::domain::collection::Collection;
+use nyawit_store::{
     ReadOnly, create_collection, get_collections, open, open_app_data, save_session,
     session_array_len,
 };
-use rustman_testkit::TempDir;
+use nyawit_testkit::TempDir;
 
 fn collection(id: &str) -> Collection {
     Collection {
@@ -32,7 +32,7 @@ fn a_second_process_gets_the_data_read_only_until_the_first_lets_go() {
         "it can still read"
     );
     let err = create_collection(&second.conn, &collection("lost")).unwrap_err();
-    assert_eq!(err, "Not saved: Rustman is read-only in this window");
+    assert_eq!(err, "Not saved: Nyawit API is read-only in this window");
 
     drop((first, second));
     let third = open_app_data(dir.path()).unwrap();
@@ -69,7 +69,7 @@ fn the_data_is_readable_by_its_owner_only() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = TempDir::new("data-dir-modes");
-    let data_dir = dir.path().join("rustman");
+    let data_dir = dir.path().join("nyawit");
     let data = open_app_data(&data_dir).unwrap();
     create_collection(&data.conn, &collection("c")).unwrap();
 
@@ -81,7 +81,7 @@ fn the_data_is_readable_by_its_owner_only() {
             & 0o777
     };
     assert_eq!(mode(""), 0o700);
-    for file in ["rustman.db", "rustman.db-wal", "rustman.lock"] {
+    for file in ["nyawit.db", "nyawit.db-wal", "nyawit.lock"] {
         assert_eq!(mode(file), 0o600, "{file}");
     }
 }

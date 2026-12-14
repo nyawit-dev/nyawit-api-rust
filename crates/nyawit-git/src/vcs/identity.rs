@@ -1,5 +1,5 @@
 //! The identity plain `git commit` would use, for when the user set no
-//! override in Rustman. A repository's own `user.email`, or one a
+//! override in Nyawit API. A repository's own `user.email`, or one a
 //! conditional include sets for it, is never bypassed: a commit pushed with
 //! the wrong email can't be taken back.
 

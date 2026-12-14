@@ -12,7 +12,7 @@ mod shell;
 
 pub use generator::export;
 pub use parser::{CurlForm, ParsedCurl, parse};
-pub use rustman_core::domain::headers::Headers;
+pub use nyawit_core::domain::headers::Headers;
 
 pub(crate) use parser::looks_like_command;
 pub(crate) use shell::split as tokenize;

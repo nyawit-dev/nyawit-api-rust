@@ -1,4 +1,4 @@
-//! Startup, shutdown, everyday-action and idle costs on a copy of a real profile and a synthetic one: `RM_BENCH_DATA=<dir holding rustman.db> cargo test --bin rustman app::boot::bench -- --ignored --nocapture --test-threads=1`
+//! Startup, shutdown, everyday-action and idle costs on a copy of a real profile and a synthetic one: `NYAWIT_BENCH_DATA=<dir holding nyawit.db> cargo test --bin nyawit app::boot::bench -- --ignored --nocapture --test-threads=1`
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ fn timed<T>(scenario: &str, stage: &str, f: impl FnOnce() -> T) -> T {
 }
 
 fn data() -> Option<PathBuf> {
-    std::env::var_os("RM_BENCH_DATA").map(PathBuf::from)
+    std::env::var_os("NYAWIT_BENCH_DATA").map(PathBuf::from)
 }
 
 /// A copy of a profile on the data's own filesystem, so SQLite pays real
@@ -295,7 +295,7 @@ fn make_synthetic(dir: &Path) -> String {
 }
 
 fn wal_bytes(dir: &Path) -> u64 {
-    std::fs::metadata(dir.join("rustman.db-wal")).map_or(0, |m| m.len())
+    std::fs::metadata(dir.join("nyawit.db-wal")).map_or(0, |m| m.len())
 }
 
 fn body_bytes(snap: &TabSnapshot) -> usize {
@@ -307,7 +307,7 @@ fn body_bytes(snap: &TabSnapshot) -> usize {
 /// Startup in fresh processes: the app's own order, the same split into
 /// stages, and the profile scaled up.
 #[test]
-#[ignore = "bench: startup on a copy of RM_BENCH_DATA"]
+#[ignore = "bench: startup on a copy of NYAWIT_BENCH_DATA"]
 fn bench_startup() {
     if is_child() || bench_data().is_none() {
         return;
@@ -397,7 +397,7 @@ fn startup_stages() {
 
 /// What a close request and the teardown after it cost, real and synthetic.
 #[test]
-#[ignore = "bench: close and teardown on a copy of RM_BENCH_DATA"]
+#[ignore = "bench: close and teardown on a copy of NYAWIT_BENCH_DATA"]
 fn bench_shutdown() {
     let (false, Some(data)) = (is_child(), bench_data()) else { return };
     load_fonts();
@@ -449,7 +449,7 @@ fn bench_shutdown() {
     runtime.spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
             let value: serde_json::Value = serde_json::from_str(&body).unwrap();
-            rustman_core::text::pretty_value(&value, false)
+            nyawit_core::text::pretty_value(&value, false)
         })
         .await;
     });
@@ -463,7 +463,7 @@ fn bench_shutdown() {
 
 /// Update plus the frame iced draws after it, on a 50-tab, 2,000-request profile.
 #[test]
-#[ignore = "bench: everyday actions on a copy of RM_BENCH_DATA"]
+#[ignore = "bench: everyday actions on a copy of NYAWIT_BENCH_DATA"]
 fn bench_everyday() {
     let (false, Some(data)) = (is_child(), bench_data()) else { return };
     load_fonts();
