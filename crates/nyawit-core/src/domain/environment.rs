@@ -47,6 +47,10 @@ pub fn global_environment(environments: &[AppEnvironment]) -> Option<&AppEnviron
 /// only when no layer defines anything, so callers can pass the result
 /// straight to `resolve`-style APIs that take an optional environment.
 ///
+fn extend_variables(variables: &mut HashMap<String, String>, layer: &HashMap<String, String>) {
+    variables.extend(layer.iter().map(|(name, value)| (name.clone(), value.clone())));
+}
+
 /// When the active environment *is* the global scope it is applied once,
 /// as the global layer: collection variables still override it, rather
 /// than the same map winning again as the top layer.
@@ -58,21 +62,14 @@ pub fn merged_variables(
     if global.is_none() && active.is_none() && collection_variables.is_empty() {
         return None;
     }
-    fn extend(variables: &mut HashMap<String, String>, layer: &HashMap<String, String>) {
-        variables.extend(
-            layer
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone())),
-        );
-    }
     let active_is_global = active.is_some_and(is_global_environment);
     let mut variables: HashMap<String, String> = HashMap::new();
     match global {
-        Some(global) => extend(&mut variables, &global.variables),
+        Some(global) => extend_variables(&mut variables, &global.variables),
         // The active environment is the global scope and no global was
         // handed over separately: it still forms the bottom layer.
         None if active_is_global => {
-            extend(&mut variables, &active.expect("checked above").variables)
+            extend_variables(&mut variables, &active.expect("checked above").variables);
         }
         None => {}
     }
@@ -82,7 +79,7 @@ pub fn merged_variables(
             .map(|(name, value)| (name.clone(), value.clone())),
     );
     if let Some(active) = active.filter(|active| !is_global_environment(active)) {
-        extend(&mut variables, &active.variables);
+        extend_variables(&mut variables, &active.variables);
     }
     let (id, name, is_active) = match active {
         Some(active) => (active.id.clone(), active.name.clone(), active.is_active),

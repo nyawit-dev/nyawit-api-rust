@@ -32,8 +32,7 @@ pub(super) fn load_task(state: &AppState) -> Task<Message> {
     };
     Task::perform(
         store.read(|store| {
-            nyawit_store::get_all_flows(store.connection())
-                .map_err(|e| nyawit_core::store::StoreError::new(e))
+            nyawit_store::get_all_flows(store.connection()).map_err(nyawit_core::store::StoreError::new)
         }),
         |result| Message::Flow(FlowMsg::Loaded(result)),
     )

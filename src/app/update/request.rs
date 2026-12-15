@@ -142,7 +142,7 @@ fn walk_history(state: &mut AppState, forward: bool) {
     }
 }
 
-/// Starts the browser OAuth2 flow for the active tab. Runs before the tab
+/// Starts the browser `OAuth2` flow for the active tab. Runs before the tab
 /// is borrowed for `apply`'s match, because it needs `state.http()` (a
 /// whole-state borrow) while the arm below only has the tab.
 fn oauth_get_token(state: &mut AppState) -> Task<Message> {
@@ -243,8 +243,8 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             show_rows_in_bulk_editors(tab);
         }
         RequestMsg::UrlEdited(action) => {
-            tab.revealed = true;
             use iced::widget::text_editor::{Action as UrlAction, Edit as UrlEdit};
+            tab.revealed = true;
             match action {
                 // The bar is single-line: Enter never lands.
                 UrlAction::Edit(UrlEdit::Enter) => return Task::none(),
@@ -437,7 +437,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ParamAppended(field, text) => {
             let _ = handle(state, RequestMsg::ParamAdded);
-            let row = state.tabs.active_tab().params.last().map(|p| p.id.clone()).unwrap_or_default();
+            let row = state.tabs.active_tab().params.last().map_or_else(Default::default, |p| p.id.clone());
             let focus = focus_cell(&row, field);
             let edited = type_into_added_row(state, match field {
                 crate::message::KvField::Key => RequestMsg::ParamKeyChanged(row, text),
@@ -447,7 +447,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::HeaderAppended(field, text) => {
             let _ = handle(state, RequestMsg::HeaderAdded);
-            let row = state.tabs.active_tab().headers.last().map(|h| h.id.clone()).unwrap_or_default();
+            let row = state.tabs.active_tab().headers.last().map_or_else(Default::default, |h| h.id.clone());
             let focus = focus_cell(&row, field);
             let edited = type_into_added_row(state, match field {
                 crate::message::KvField::Key => RequestMsg::HeaderKeyChanged(row, text),
@@ -870,8 +870,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 .form_fields
                 .iter()
                 .find(|f| f.id == id)
-                .map(|f| f.value.clone())
-                .unwrap_or_default();
+                .map_or_else(Default::default, |f| f.value.clone());
             state.status_message = Some("Copied!".to_owned());
             return iced::clipboard::write::<Message>(body);
         }
@@ -962,6 +961,7 @@ fn url_action_edits_content(action: &iced::widget::text_editor::Action) -> bool 
 /// applied, coalescing runs of keystrokes in one field into a single entry.
 /// Returns whether the message is a paste, which typing after it must not join.
 fn record_undo(tab: &mut RequestTabState, msg: &RequestMsg) -> bool {
+    use iced::widget::text_editor::{Action, Edit};
     match edit_class(tab, msg) {
         EditClass::Skip => {}
         EditClass::Break => tab.last_edit = None,
@@ -984,7 +984,6 @@ fn record_undo(tab: &mut RequestTabState, msg: &RequestMsg) -> bool {
             }
         }
     }
-    use iced::widget::text_editor::{Action, Edit};
     matches!(msg, RequestMsg::Pasted(_) | RequestMsg::UrlEdited(Action::Edit(Edit::Paste(_))))
 }
 
@@ -2991,8 +2990,8 @@ mod bulk_edit_tests {
         assert_eq!(state.tabs.active_tab().url, "https://x.test/?q=a%0Ab&flag=1", "an edit on another line");
     }
 
-    fn bulk_text(bulk: &Option<iced::widget::text_editor::Content>) -> String {
-        bulk.as_ref().map(iced::widget::text_editor::Content::text).unwrap_or_default()
+    fn bulk_text(bulk: Option<&iced::widget::text_editor::Content>) -> String {
+        bulk.map_or_else(String::new, iced::widget::text_editor::Content::text)
     }
 
     #[test]
@@ -3002,7 +3001,7 @@ mod bulk_edit_tests {
         let _ = handle(&mut state, RequestMsg::UrlChanged("https://x.test/?q=a".into()));
         let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
         let _ = handle(&mut state, RequestMsg::UrlChanged("https://x.test/?q=a&page=2".into()));
-        assert_eq!(bulk_text(&state.tabs.active_tab().params_bulk), "q: a\npage: 2");
+        assert_eq!(bulk_text(state.tabs.active_tab().params_bulk.as_ref()), "q: a\npage: 2");
         let _ = handle(&mut state, RequestMsg::ParamsBulkEdited(Action::Move(Motion::DocumentEnd)));
         let _ = handle(&mut state, RequestMsg::ParamsBulkEdited(Action::Edit(Edit::Insert('0'))));
         let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
@@ -3020,7 +3019,7 @@ mod bulk_edit_tests {
         let _ = handle(&mut state, RequestMsg::ParamsBulkToggle);
         let _ = handle(&mut state, RequestMsg::ImportCurl("curl 'https://y.test/?a=1' -H 'X-New: 1'".into()));
         let tab = state.tabs.active_tab();
-        assert_eq!((bulk_text(&tab.headers_bulk).as_str(), bulk_text(&tab.params_bulk).as_str()), ("X-New: 1", "a: 1"));
+        assert_eq!((bulk_text(tab.headers_bulk.as_ref()).as_str(), bulk_text(tab.params_bulk.as_ref()).as_str()), ("X-New: 1", "a: 1"));
         let _ = handle(&mut state, RequestMsg::HeadersBulkEdited(Action::Move(Motion::DocumentEnd)));
         let _ = handle(&mut state, RequestMsg::HeadersBulkEdited(Action::Edit(Edit::Insert('0'))));
         let _ = handle(&mut state, RequestMsg::HeadersBulkToggle);

@@ -1,4 +1,4 @@
-//! OAuth2 authorization-code flow over HTTP: trading a code (and a
+//! `OAuth2` authorization-code flow over HTTP: trading a code (and a
 //! refresh token) at the token endpoint, and the loopback browser flow
 //! that obtains the code. The pure `PKCE` and URL helpers live in
 //! `nyawit-core`'s `oauth` module.

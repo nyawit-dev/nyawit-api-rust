@@ -8,6 +8,7 @@ use std::fmt::Display;
 use serde::de::DeserializeOwned;
 
 thread_local! {
+    #[allow(clippy::missing_const_for_thread_local)]
     static SKIPPED: Cell<usize> = const { Cell::new(0) };
 }
 

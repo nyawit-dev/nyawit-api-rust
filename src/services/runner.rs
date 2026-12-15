@@ -1,6 +1,6 @@
 //! In-app collection runner: send a collection's saved requests one after
 //! another (the CLI's loop, from the stored requests rather than any tab),
-//! and turn the outcomes into HTML and JUnit reports.
+//! and turn the outcomes into HTML and `JUnit` reports.
 //!
 //! The report writers are adapted from `nyawit-cli`'s `report.rs`, which is
 //! a binary crate and cannot be imported here; the CLI is unchanged.
@@ -136,8 +136,7 @@ pub async fn run_collection(
             let per_request = request
                 .timeout_ms
                 .filter(|ms| *ms > 0)
-                .map(Duration::from_millis)
-                .unwrap_or(timeout);
+                .map_or(timeout, Duration::from_millis);
             let runner = Runner::new(
                 ReqwestTransport::new(client.clone()),
                 SendOptions {
@@ -220,8 +219,7 @@ pub async fn run_flow(
         let per_request = request
             .timeout_ms
             .filter(|ms| *ms > 0)
-            .map(Duration::from_millis)
-            .unwrap_or(timeout);
+            .map_or(timeout, Duration::from_millis);
         let runner = Runner::new(
             ReqwestTransport::new(client.clone()),
             SendOptions {

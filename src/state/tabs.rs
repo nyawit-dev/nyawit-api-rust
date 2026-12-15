@@ -3,6 +3,7 @@ use iced::widget::text_editor;
 use iced_code_editor::CodeEditor;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::consts::{BODY_PASTE_LIMIT, VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
 use crate::domain::{
@@ -103,6 +104,79 @@ impl WsFeed {
     }
 }
 
+/// Runtime state of a tab's Server-Sent Events stream. Like [`WsState`]
+/// this is never persisted: events live only as long as the tab does, and a
+/// restored tab starts disconnected with an empty feed.
+#[derive(Debug, Default)]
+pub struct SseState {
+    /// The resolved URL (still carrying the `sse://`/`sses://` scheme) and
+    /// enabled headers the subscription dials, captured at Connect so later
+    /// edits cannot retarget a live stream.
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub connected: bool,
+    pub connecting: bool,
+    pub events: SseFeed,
+    /// Why the last stream ended abnormally, if it did.
+    pub error: Option<String>,
+    /// Bumped on every Connect; stream messages carry the generation they
+    /// belong to so a late event from a previous stream cannot land in the
+    /// current one.
+    pub generation: u64,
+    /// Cancels the subscription's stream when the user disconnects. The
+    /// subscription itself is also dropped at that point (its identity
+    /// leaves the batch), which is the primary stop; this makes the stop
+    /// prompt instead of waiting for the next frame to notice.
+    pub cancel: Option<CancellationToken>,
+}
+
+/// Events an SSE feed keeps, the oldest dropped first — the
+/// [`WsFeed`]-shaped cap for streams, at most [`SSE_FEED_EVENTS`] of them.
+#[derive(Debug, Default)]
+pub struct SseFeed {
+    events: std::collections::VecDeque<nyawit_http::sse::SseEvent>,
+    /// Events ever pushed, so each one has a number that stays its own.
+    pushed: u64,
+}
+
+/// How many events an SSE feed keeps.
+pub const SSE_FEED_EVENTS: usize = 1_000;
+
+impl SseFeed {
+    pub fn push(&mut self, mut event: nyawit_http::sse::SseEvent) {
+        // One huge event must not grow the feed without bound: keep the
+        // same preview length a WebSocket frame keeps.
+        let head = nyawit_core::text::head_capped(&event.data, PREVIEW_BYTES);
+        if head.len() < event.data.len() {
+            event.data = format!("{head}…");
+        }
+        if self.events.len() == SSE_FEED_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(event);
+        self.pushed += 1;
+    }
+
+    pub fn clear(&mut self) {
+        self.events.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// The newest `n` events, oldest first, each with its sequence number.
+    pub fn newest(&self, n: usize) -> impl Iterator<Item = (u64, &nyawit_http::sse::SseEvent)> {
+        let skip = self.events.len().saturating_sub(n);
+        let first = self.pushed - self.events.len() as u64 + skip as u64;
+        (first..).zip(self.events.iter().skip(skip))
+    }
+}
+
 /// A rich preview for a binary response body, populated asynchronously once
 /// the response arrives (see `AppMsg::SpreadsheetPreviewReady`). `None` means
 /// either the response isn't binary, the binary type has no richer preview,
@@ -173,7 +247,7 @@ pub struct RequestTabState {
     /// `None` when the provider never said. Mirrors
     /// `SavedRequest::oauth_expires_at`.
     pub oauth_expires_at: Option<u64>,
-    /// A browser OAuth2 flow started from this tab is still running.
+    /// A browser `OAuth2` flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
     pub pre_request_editor: CodeEditor,
@@ -229,13 +303,15 @@ pub struct RequestTabState {
     /// `print(...)` calls from the last pre-request + test script run,
     /// in order, for debugging a script without needing an assertion.
     pub script_logs: Vec<nyawit_core::script::ScriptLog>,
-    /// `script_logs` as one selectable text_editor's content, capped (see
+    /// `script_logs` as one selectable `text_editor`'s content, capped (see
     /// `console::shown_text`) and kept in sync wherever `script_logs` is
     /// set. A plain `text` widget can't be selected or copied in this iced
     /// version, and there's no read-only mode, so only non-edit actions are
     /// performed on it.
     pub console_editor: text_editor::Content,
     pub ws: WsState,
+    /// Runtime-only SSE stream state; see [`SseState`].
+    pub sse: SseState,
     pub saved_as: Option<(String, String)>,
     pub jobs: JobManager,
     pub undo: Vec<EditSnapshot>,
@@ -548,6 +624,7 @@ impl RequestTabState {
             active_request_tab: crate::message::RequestTab::Params,
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
+            sse: SseState::default(),
             response: None,
             response_view: None,
             sent: None,
@@ -954,6 +1031,14 @@ impl RequestTabState {
         u.starts_with("ws://") || u.starts_with("wss://")
     }
 
+    /// Whether the tab is in Server-Sent Events mode: an `sse://` (plain) or
+    /// `sses://` (TLS) URL, the SSE counterpart of [`Self::is_websocket`].
+    /// The service maps the scheme back to `http://`/`https://` on the wire.
+    pub fn is_sse(&self) -> bool {
+        let u = self.url.trim().to_ascii_lowercase();
+        u.starts_with("sse://") || u.starts_with("sses://")
+    }
+
     pub fn from_saved(req: &SavedRequest) -> Self {
         let (url, params) = crate::domain::request::reconcile_url_params(&req.url, &req.params);
         Self {
@@ -1029,6 +1114,7 @@ impl RequestTabState {
         self.script_logs = old.script_logs;
         self.console_editor = old.console_editor;
         self.ws = old.ws;
+        self.sse = old.sse;
         self.jobs = old.jobs;
         self.jobs.cancel(JobKind::Format);
         self.show_basic_pass = old.show_basic_pass;
@@ -1396,7 +1482,7 @@ pub fn has_json_shape(content: &str) -> bool {
     )
 }
 
-/// Create a themed CodeEditor for the given content and syntax.
+/// Create a themed `CodeEditor` for the given content and syntax.
 pub fn make_code_editor(content: &str, syntax: &str) -> CodeEditor {
     use crate::ui::theme::{MONO, Palette};
     let mut ed = CodeEditor::new(content, syntax);

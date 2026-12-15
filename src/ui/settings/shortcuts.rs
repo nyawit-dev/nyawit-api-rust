@@ -152,7 +152,7 @@ pub(crate) fn parse_chord(input: &str) -> Result<Option<String>, String> {
         .split('+')
         .map(|part| part.trim().to_lowercase())
         .collect();
-    if parts.iter().any(|part| part.is_empty()) {
+    if parts.iter().any(std::string::String::is_empty) {
         return Err("an empty part (check for a stray \"+\")".to_owned());
     }
     let (modifiers, key_part) = parts.split_at(parts.len() - 1);
@@ -239,7 +239,7 @@ pub(crate) fn chord_from_key(key: &Key, modifiers: Modifiers) -> Option<String> 
                 _ => return None,
             }
         }
-        Key::Named(named) => named_key_name(&named)?,
+        Key::Named(named) => named_key_name(named)?,
         Key::Unidentified => return None,
     };
     let mut chord = String::new();
@@ -271,7 +271,7 @@ pub(crate) fn chord_with_shift(canonical: &str) -> Option<String> {
     })
 }
 
-fn named_key_name(named: &Named) -> Option<String> {
+fn named_key_name(named: Named) -> Option<String> {
     let name = match named {
         Named::Enter => "enter",
         Named::Escape => "escape",
@@ -291,7 +291,7 @@ fn named_key_name(named: &Named) -> Option<String> {
             // Function keys: read the number off the variant instead of
             // naming twelve variants ("F5" or "F(5)" depending on iced).
             let debug = format!("{other:?}");
-            let digits: String = debug.chars().filter(|c| c.is_ascii_digit()).collect();
+            let digits: String = debug.chars().filter(char::is_ascii_digit).collect();
             let number: u32 = digits.parse().ok()?;
             if debug.starts_with('F') && (1..=12).contains(&number) {
                 return Some(format!("f{number}"));
@@ -419,7 +419,7 @@ mod tests {
         for input in ["k", "tab", "ctrl+", "ctrl", "ctrl+ctrl+k", "ctrl+banana", "meta+alt", "ctrl+shift", "f13+ctrl"] {
             assert!(parse_chord(input).is_err(), "{input:?} must not parse");
         }
-        assert_eq!(parse_chord("ctrl+banana").unwrap_err().contains("banana"), true);
+        assert!(parse_chord("ctrl+banana").unwrap_err().contains("banana"));
     }
 
     #[test]

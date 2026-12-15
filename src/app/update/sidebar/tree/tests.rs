@@ -24,7 +24,7 @@ fn app() -> (AppState, TempDir) {
         state.collections.push(collection);
         state.sidebar.expanded.insert(cid.into());
         for (order, rid) in ids.into_iter().enumerate() {
-            let mut r = SavedRequest::new_in_group(cid.into(), None, rid.into(), order as i64);
+            let mut r = SavedRequest::new_in_group(cid.into(), None, rid.into(), i64::try_from(order).unwrap_or(i64::MAX));
             r.id = rid.into();
             storage::create_request(&state.db(), &r).unwrap();
             state.requests.entry(cid.into()).or_default().push(r);

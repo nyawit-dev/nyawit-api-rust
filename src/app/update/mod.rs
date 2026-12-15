@@ -14,6 +14,7 @@ mod response;
 mod runner;
 mod save_dialog;
 mod settings;
+mod sse;
 mod sidebar;
 #[cfg(feature = "self-update")]
 mod updater;
@@ -74,104 +75,63 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     }
     !matches!(
         message,
-        Message::App(
-            crate::message::AppMsg::AutoSaveSession
-                | crate::message::AppMsg::WindowCloseRequested(_)
-                | crate::message::AppMsg::Noop
-                | crate::message::AppMsg::SpinnerTick
-                // The folder watcher only reads; a reload saves the
-                // session explicitly before it replaces the tabs.
-                | crate::message::AppMsg::WorkspaceFilesChanged { .. }
-                | crate::message::AppMsg::MenuToggled(_)
-                | crate::message::AppMsg::MenuDismissed
-                | crate::message::AppMsg::TabStripScrolled { .. }
-        )
-        | Message::Window(
-            crate::message::WindowMsg::Drag
-                | crate::message::WindowMsg::DragResize(_)
-                | crate::message::WindowMsg::ToggleMaximize
-                | crate::message::WindowMsg::Minimize
-                | crate::message::WindowMsg::Close
-                | crate::message::WindowMsg::Resized(_)
-                | crate::message::WindowMsg::MaximizedChanged(_)
-        )
-        | Message::Response(crate::message::ResponseMsg::FailureDetailsToggled)
-        | Message::Git(crate::message::GitMsg::BranchLoaded { .. })
-        | Message::ModifiersChanged(_)
-        // Pressing, dragging over and right-clicking tree rows is transient
-        // UI; only the outcome (a click that opens a tab, a drop that moves
-        // a row — both via ItemDragEnd) touches anything persisted.
-        | Message::Sidebar(
-            crate::message::SidebarMsg::ItemPressed(_)
-                | crate::message::SidebarMsg::ItemDragStarted(_)
-                | crate::message::SidebarMsg::ItemDragHover { .. }
-                | crate::message::SidebarMsg::ItemDragLeave(_)
-                | crate::message::SidebarMsg::ItemDragCancel
-                | crate::message::SidebarMsg::ItemDragStray { pressed: true }
-                | crate::message::SidebarMsg::ContextMenuOpened(_)
-                | crate::message::SidebarMsg::ContextMenuClosed
-                | crate::message::SidebarMsg::TreeScrolled(_)
-        )
-        // Expanded editors are transient UI: paging or expanding never
-        // touches the persisted snapshot. A rejected oversized paste changes
-        // nothing either — the old URL is kept. The import dialog chrome is
-        // likewise UI-only until a parse lands.
-        | Message::Request(
-            crate::message::RequestMsg::FormValueExpandToggled(_)
-                | crate::message::RequestMsg::FormValuePagePrev(_)
-                | crate::message::RequestMsg::FormValuePageNext(_)
-                | crate::message::RequestMsg::OversizedUrlRejected(_)
-                | crate::message::RequestMsg::OpenImportDialog
-                | crate::message::RequestMsg::CloseImportDialog
-                | crate::message::RequestMsg::ImportFromClipboard
-                | crate::message::RequestMsg::ImportFromFile
-        )
-        | Message::Import(crate::message::ImportMsg::Url(
-            crate::message::UrlMsg::UrlChanged(_)
-                | crate::message::UrlMsg::HeaderNameChanged(_)
-                | crate::message::UrlMsg::HeaderValueChanged(_)
-        ))
-        // Saving or opening a response body only writes a file and a
-        // transient status line; nothing in the persisted session snapshot
-        // changes. The body find bar, the read-only viewer and console, and
-        // the viewer's pages are likewise viewer-only state.
-        | Message::Response(
-            crate::message::ResponseMsg::SaveBody
-                | crate::message::ResponseMsg::BodySaved(_)
-                | crate::message::ResponseMsg::OpenBodyInBrowser
-                | crate::message::ResponseMsg::BodyOpened(_)
-                | crate::message::ResponseMsg::SearchOpen
-                | crate::message::ResponseMsg::SearchClose
-                | crate::message::ResponseMsg::SearchQueryChanged(_)
-                | crate::message::ResponseMsg::SearchSettled { .. }
-                | crate::message::ResponseMsg::SearchToggleCase
-                | crate::message::ResponseMsg::SearchNext
-                | crate::message::ResponseMsg::SearchPrev
-                | crate::message::ResponseMsg::ViewerEdited(_)
-                | crate::message::ResponseMsg::ViewerPagePrev
-                | crate::message::ResponseMsg::ViewerPageNext
-                | crate::message::ResponseMsg::ConsoleEdited(_)
-        )
-        // Sockets and their feeds are not part of the session. The palette
-        // only changes something once a pick is confirmed.
-        | Message::WebSocket(_)
-        // Workspace dialogs and switches persist through the registry and
-        // an explicit session save on switch, never the autosave. The
-        // runner dialog is likewise transient; a finished run writes the
-        // environment its scripts changed explicitly.
-        | Message::Workspace(_)
-        | Message::Runner(_)
-        // Flow edits write through to the store at once and are not part
-        // of the persisted session, like the runner dialog.
-        | Message::Flow(_)
-        | Message::Palette(
-            crate::message::PaletteMsg::Open
-                | crate::message::PaletteMsg::Close
-                | crate::message::PaletteMsg::QueryChanged(_)
-                | crate::message::PaletteMsg::MoveDown
-                | crate::message::PaletteMsg::MoveUp
-                | crate::message::PaletteMsg::Scrolled(_)
-        )
+        Message::App(crate::message::AppMsg::AutoSaveSession |
+crate::message::AppMsg::WindowCloseRequested(_) | crate::message::AppMsg::Noop
+| crate::message::AppMsg::SpinnerTick |
+crate::message::AppMsg::WorkspaceFilesChanged { .. } |
+crate::message::AppMsg::MenuToggled(_) | crate::message::AppMsg::MenuDismissed
+| crate::message::AppMsg::TabStripScrolled { .. }) |
+Message::Window(crate::message::WindowMsg::Drag |
+crate::message::WindowMsg::DragResize(_) |
+crate::message::WindowMsg::ToggleMaximize |
+crate::message::WindowMsg::Minimize | crate::message::WindowMsg::Close |
+crate::message::WindowMsg::Resized(_) |
+crate::message::WindowMsg::MaximizedChanged(_)) |
+Message::Response(crate::message::ResponseMsg::FailureDetailsToggled |
+crate::message::ResponseMsg::SaveBody |
+crate::message::ResponseMsg::BodySaved(_) |
+crate::message::ResponseMsg::OpenBodyInBrowser |
+crate::message::ResponseMsg::BodyOpened(_) |
+crate::message::ResponseMsg::SearchOpen |
+crate::message::ResponseMsg::SearchClose |
+crate::message::ResponseMsg::SearchQueryChanged(_) |
+crate::message::ResponseMsg::SearchSettled { .. } |
+crate::message::ResponseMsg::SearchToggleCase |
+crate::message::ResponseMsg::SearchNext |
+crate::message::ResponseMsg::SearchPrev |
+crate::message::ResponseMsg::ViewerEdited(_) |
+crate::message::ResponseMsg::ViewerPagePrev |
+crate::message::ResponseMsg::ViewerPageNext |
+crate::message::ResponseMsg::ConsoleEdited(_)) |
+Message::Git(crate::message::GitMsg::BranchLoaded { .. }) |
+Message::ModifiersChanged(_) |
+Message::Sidebar(crate::message::SidebarMsg::ItemPressed(_) |
+crate::message::SidebarMsg::ItemDragStarted(_) |
+crate::message::SidebarMsg::ItemDragHover { .. } |
+crate::message::SidebarMsg::ItemDragLeave(_) |
+crate::message::SidebarMsg::ItemDragCancel |
+crate::message::SidebarMsg::ItemDragStray { pressed: true } |
+crate::message::SidebarMsg::ContextMenuOpened(_) |
+crate::message::SidebarMsg::ContextMenuClosed |
+crate::message::SidebarMsg::TreeScrolled(_)) |
+Message::Request(crate::message::RequestMsg::FormValueExpandToggled(_) |
+crate::message::RequestMsg::FormValuePagePrev(_) |
+crate::message::RequestMsg::FormValuePageNext(_) |
+crate::message::RequestMsg::OversizedUrlRejected(_) |
+crate::message::RequestMsg::OpenImportDialog |
+crate::message::RequestMsg::CloseImportDialog |
+crate::message::RequestMsg::ImportFromClipboard |
+crate::message::RequestMsg::ImportFromFile) |
+Message::Import(crate::message::ImportMsg::Url(crate::message::UrlMsg::UrlChanged(_)
+| crate::message::UrlMsg::HeaderNameChanged(_) |
+crate::message::UrlMsg::HeaderValueChanged(_))) | Message::WebSocket(_) |
+Message::Sse(_) | Message::Workspace(_) | Message::Runner(_) |
+Message::Flow(_) |
+Message::Palette(crate::message::PaletteMsg::Open |
+crate::message::PaletteMsg::Close |
+crate::message::PaletteMsg::QueryChanged(_) |
+crate::message::PaletteMsg::MoveDown | crate::message::PaletteMsg::MoveUp |
+crate::message::PaletteMsg::Scrolled(_))
     )
 }
 
@@ -198,6 +158,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Sidebar(msg) => sidebar::handle(state, msg),
         Message::Workspace(msg) => workspaces::handle(state, msg),
         Message::Request(msg) => request::handle(state, msg),
+        Message::Sse(msg) => sse::handle(state, msg),
         Message::Response(msg) => response::handle(state, msg),
         Message::WebSocket(msg) => ws::handle(state, msg),
         Message::Palette(msg) => palette::handle(state, msg),

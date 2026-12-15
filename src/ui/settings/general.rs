@@ -77,7 +77,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 /// menu would only hide the alternative. The live locale is rust-i18n's
 /// global one (see `AppSession::locale`).
 fn language<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let current = crate::state::session::normalize_locale(&*rust_i18n::locale());
+    let current = crate::state::session::normalize_locale(&rust_i18n::locale());
     row![
         language_button(t, "en", t!("settings.general.language_english").to_string(), current == "en"),
         language_button(t, "id", t!("settings.general.language_indonesian").to_string(), current == "id"),

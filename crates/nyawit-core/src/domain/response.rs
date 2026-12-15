@@ -52,8 +52,7 @@ impl HttpResponse {
             .headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.to_ascii_lowercase())
-            .unwrap_or_default();
+            .map_or_else(String::new, |(_, value)| value.to_ascii_lowercase());
 
         if content_type.contains("spreadsheet")
             || content_type.contains("ms-excel")

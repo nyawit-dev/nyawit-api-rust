@@ -94,7 +94,7 @@ fn unresolved_variables_warning(model: &Request, env: Option<&AppEnvironment>) -
     Some(format!("Unresolved variables ({}); sending anyway", names.join(", ")))
 }
 
-/// An OAuth2 refresh outcome computed for a send that has not gone out
+/// An `OAuth2` refresh outcome computed for a send that has not gone out
 /// yet, handed back to the UI thread through
 /// [`store_pending_oauth_refresh`] / [`take_pending_oauth_refresh`] so this
 /// send can store the fresh tokens on the tab before the pre-request
@@ -116,13 +116,13 @@ static PENDING_OAUTH_REFRESH: std::sync::Mutex<Option<PendingOAuthRefresh>> =
     std::sync::Mutex::new(None);
 
 fn store_pending_oauth_refresh(pending: PendingOAuthRefresh) {
-    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *slot = Some(pending);
 }
 
 /// Takes the pending outcome for `tab_id`, leaving another tab's in place.
 fn take_pending_oauth_refresh(tab_id: &str) -> Option<PendingOAuthRefresh> {
-    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.as_ref()
         .is_some_and(|pending| pending.tab_id == tab_id)
         .then(|| slot.take())
@@ -133,8 +133,8 @@ fn now_epoch_seconds() -> u64 {
     u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default()
 }
 
-/// The refresh call's arguments when `tab`'s OAuth2 access token is due
-/// for one: the tab's auth is OAuth2, its access token is empty or its
+/// The refresh call's arguments when `tab`'s `OAuth2` access token is due
+/// for one: the tab's auth is `OAuth2`, its access token is empty or its
 /// known expiry has passed, and a refresh token, token URL and client id
 /// are all present. The client secret is sent only when one is set, as in
 /// the browser flow. Anything else is not due and goes out as typed.
@@ -306,8 +306,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         .collections
         .iter()
         .find(|c| c.id == model.collection_id.as_str())
-        .map(|c| c.variables.clone())
-        .unwrap_or_default();
+        .map_or_else(Default::default, |c| c.variables.clone());
     let scoped_env =
         merged_variables(&collection_variables, global_env.as_ref(), active_env.as_ref());
     if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
@@ -385,9 +384,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // zero never reaches here (the field treats it as unset).
     let timeout = model
         .timeout_ms
-        .filter(|ms| *ms > 0)
-        .map(Duration::from_millis)
-        .unwrap_or_else(|| state.request_timeout());
+        .filter(|ms| *ms > 0).map_or_else(|| state.request_timeout(), Duration::from_millis);
     let runner = Runner::new(ReqwestTransport::new(client), send_options(timeout));
 
     Task::perform(

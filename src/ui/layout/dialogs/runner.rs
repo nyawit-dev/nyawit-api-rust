@@ -1,5 +1,5 @@
 //! The collection runner dialog: run a collection's saved requests in
-//! order, see how each went, and save the HTML or JUnit report.
+//! order, see how each went, and save the HTML or `JUnit` report.
 
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Color, Element, Length};

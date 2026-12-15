@@ -207,6 +207,9 @@ zip.workspace = true
 [patch.crates-io]
 iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
 
+[lints]
+workspace = true
+
 [profile.release]
 opt-level = 3
 strip = true

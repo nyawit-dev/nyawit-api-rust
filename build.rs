@@ -41,9 +41,7 @@ fn configured_resource(icon_path: &str) -> winresource::WindowsResource {
 #[cfg(windows)]
 fn embed_windows_resource(icon: &std::path::Path) -> std::io::Result<()> {
     let is_gnu = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
-    let has_spaces = std::env::var("CARGO_MANIFEST_DIR")
-        .map(|d| d.contains(char::is_whitespace))
-        .unwrap_or(false);
+    let has_spaces = std::env::var("CARGO_MANIFEST_DIR").is_ok_and(|d| d.contains(char::is_whitespace));
 
     // `winresource` passes `-I{CARGO_MANIFEST_DIR}` unquoted to `windres`, which
     // breaks on GNU toolchains when the workspace path contains spaces.

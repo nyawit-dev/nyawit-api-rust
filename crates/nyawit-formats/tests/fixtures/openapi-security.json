@@ -1,0 +1,72 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Security Fixture", "version": "1.0.0" },
+  "servers": [{ "url": "https://api.example.com/v1" }],
+  "components": {
+    "securitySchemes": {
+      "basicAuth": { "type": "http", "scheme": "basic" },
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" },
+      "apiKeyAuth": { "type": "apiKey", "in": "header", "name": "X-Api-Key" },
+      "apiKeyQuery": { "type": "apiKey", "in": "query", "name": "api_key" },
+      "oauth2Auth": {
+        "type": "oauth2",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://auth.example.com/oauth/authorize",
+            "tokenUrl": "https://auth.example.com/oauth/token",
+            "scopes": { "read:pets": "Read pets", "write:pets": "Write pets" }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/basic": {
+      "get": {
+        "summary": "Basic op",
+        "operationId": "basicOp",
+        "security": [{ "basicAuth": [] }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/bearer": {
+      "get": {
+        "summary": "Bearer op",
+        "operationId": "bearerOp",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/apikey-header": {
+      "get": {
+        "summary": "ApiKey header op",
+        "operationId": "apiKeyHeaderOp",
+        "security": [{ "apiKeyAuth": [] }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/apikey-query": {
+      "get": {
+        "summary": "ApiKey query op",
+        "operationId": "apiKeyQueryOp",
+        "security": [{ "apiKeyQuery": [] }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/oauth": {
+      "get": {
+        "summary": "OAuth2 op",
+        "operationId": "oauth2Op",
+        "security": [{ "oauth2Auth": ["read:pets"] }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/open": {
+      "get": {
+        "summary": "Open op",
+        "operationId": "openOp",
+        "responses": { "200": { "description": "OK" } }
+      }
+    }
+  }
+}

@@ -304,6 +304,7 @@ thread_local! {
     /// cannot capture `AppState`; the view refreshes this mirror every
     /// frame, on the UI thread that also dispatches keys. Empty means the
     /// stock chords alone — exactly the behaviour before rebinding existed.
+    #[allow(clippy::missing_const_for_thread_local)]
     static ACTIVE_KEYBINDINGS: std::cell::RefCell<std::collections::BTreeMap<String, String>> =
         const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
 }
@@ -339,6 +340,7 @@ fn app_shortcuts_with(
 ) -> Option<Message> {
     use crate::message::{AppMsg, PaletteMsg};
     use crate::ui::settings::shortcuts::{chord_from_key, chord_with_shift, effective_chord};
+    use iced::keyboard::{Key, key::Named};
     if let Some(pressed) = chord_from_key(key, modifiers) {
         let bound = |id: &str| effective_chord(bindings, id).is_some_and(|chord| chord == pressed);
         // Taken here, ahead of the fields, so a text input never types the
@@ -361,7 +363,6 @@ fn app_shortcuts_with(
             }
         }
     }
-    use iced::keyboard::{Key, key::Named};
     if modifiers.command() && !modifiers.alt() {
         match key.as_ref() {
             Key::Character("/") => return Some(Message::Request(RequestMsg::CommentToggle)),

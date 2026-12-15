@@ -95,7 +95,7 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
 
     if exists {
         if let Some(existing) = state.collections.iter_mut().find(|c| c.id == col.id) {
-            existing.name = col.name.clone();
+            col.name.clone_into(&mut existing.name);
             existing.source.clone_from(&col.source);
         }
     } else {
@@ -355,7 +355,7 @@ pub fn apply_drop(
     if groups.iter().any(|g| g.id == dragged) {
         let old_collection = root_collection_of(groups, dragged);
         if let Some(g) = groups.iter_mut().find(|g| g.id == dragged) {
-            g.parent_id = plan.parent_id.clone();
+            plan.parent_id.clone_into(&mut g.parent_id);
             g.parent_is_collection = plan.parent_is_collection;
         }
         // Renumber the destination's folders with the dragged one placed.
@@ -372,7 +372,7 @@ pub fn apply_drop(
         let order = insert_at_anchor(ids, dragged, &plan.anchor);
         for (i, id) in order.iter().enumerate() {
             if let Some(g) = groups.iter_mut().find(|g| &g.id == id)
-                && (g.sort_order != i as i64 || g.id == dragged) {
+                && (g.sort_order != i64::try_from(i).unwrap_or(i64::MAX) || g.id == dragged) {
                     g.sort_order = i as i64;
                     outcome.groups.push(g.id.clone());
                 }
@@ -402,7 +402,7 @@ pub fn apply_drop(
             }
             let dest = requests.entry(plan.collection_id.clone()).or_default();
             for mut r in moving {
-                r.collection_id = plan.collection_id.clone();
+                plan.collection_id.clone_into(&mut r.collection_id);
                 outcome.requests.push(r.id.clone());
                 outcome
                     .moved_collection
@@ -430,7 +430,7 @@ pub fn apply_drop(
             .moved_collection
             .push((req.id.clone(), plan.collection_id.clone()));
     }
-    req.collection_id = plan.collection_id.clone();
+    plan.collection_id.clone_into(&mut req.collection_id);
     req.group_id = new_group_id.clone();
     let dest = requests.entry(plan.collection_id.clone()).or_default();
     let mut siblings: Vec<&SavedRequest> = dest

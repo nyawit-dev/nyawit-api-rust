@@ -1,0 +1,213 @@
+use iced::Task;
+
+use crate::app::AppState;
+use crate::message::{Message, SseMsg};
+use crate::state::tabs::RequestTabState;
+
+/// Handles a tab's SSE messages. Mirrors the WebSocket split: Connect
+/// resolves the URL and headers against the active environment and leaves
+/// the dialling to the per-tab subscription.
+pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
+    match msg {
+        SseMsg::Connect => {
+            // Building the client here (rather than in the subscription)
+            // surfaces a TLS setup failure as a stream error at once
+            // instead of leaving the tab "connecting" forever.
+            if let Err(error) = state.http() {
+                let tab = state.tabs.active_tab_mut();
+                tab.sse.error = Some(error);
+                return Task::none();
+            }
+            let env = state.active_env().cloned();
+            let env = env.as_ref();
+            let tab = state.tabs.active_tab_mut();
+            if !tab.is_sse() || tab.sse.connecting || tab.sse.connected {
+                return Task::none();
+            }
+            tab.sse.url = nyawit_core::template::resolve_url(&tab.url, env);
+            // Enabled, non-blank header rows, `{{variables}}` expanded —
+            // the same rows a normal send puts on the wire. Auth headers
+            // are not synthesized here (the WebSocket mode sends none
+            // either); a user who needs them adds the header row.
+            tab.sse.headers = tab
+                .headers
+                .iter()
+                .filter(|h| h.enabled && !h.key.is_empty())
+                .map(|h| {
+                    (
+                        nyawit_core::template::substitute(&h.key, env),
+                        nyawit_core::template::substitute(&h.value, env),
+                    )
+                })
+                .collect();
+            tab.sse.generation += 1;
+            tab.sse.cancel = Some(tokio_util::sync::CancellationToken::new());
+            tab.sse.connecting = true;
+            tab.sse.connected = false;
+            tab.sse.error = None;
+            tab.sse.events.clear();
+        }
+        SseMsg::Disconnect => {
+            let tab = state.tabs.active_tab_mut();
+            disconnect(tab);
+        }
+        SseMsg::Connected { tab_id, generation } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation) {
+                tab.sse.connecting = false;
+                tab.sse.connected = true;
+            }
+        }
+        SseMsg::EventReceived { tab_id, generation, event } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation) {
+                tab.sse.events.push(event);
+            }
+        }
+        SseMsg::Disconnected { tab_id, generation, error } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation) {
+                disconnect(tab);
+                if let Some(error) = error {
+                    tab.sse.error = Some(error);
+                }
+            }
+        }
+    }
+    Task::none()
+}
+
+/// The tab a stream message belongs to, when it is still the stream the tab
+/// thinks it is on: same tab, same generation, and not already ended by a
+/// user disconnect (which clears both flags). Late messages from a dead
+/// stream are dropped here.
+fn live_tab<'a>(state: &'a mut AppState, tab_id: &str, generation: u64) -> Option<&'a mut RequestTabState> {
+    state
+        .tabs
+        .get_mut(tab_id)
+        .filter(|t| t.sse.generation == generation && (t.sse.connecting || t.sse.connected))
+}
+
+/// Ends a tab's stream: flags down and the cancel token fired, so the
+/// subscription stream stops at once instead of at the next event (the
+/// subscription leaving the batch on the next frame is the backstop).
+fn disconnect(tab: &mut RequestTabState) {
+    tab.sse.connected = false;
+    tab.sse.connecting = false;
+    if let Some(cancel) = tab.sse.cancel.take() {
+        cancel.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::SseMsg;
+    use crate::test_support::TempDir;
+
+    fn send(state: &mut AppState, msg: SseMsg) {
+        let _ = crate::app::update::update(state, Message::Sse(msg));
+    }
+
+    #[test]
+    fn sse_mode_is_detected_from_the_scheme() {
+        let mut tab = RequestTabState::new();
+        for url in ["sse://example.com/s", "sses://example.com/s", " SSE://example.com/s "] {
+            tab.set_url(url.to_owned());
+            assert!(tab.is_sse(), "{url}");
+            assert!(!tab.is_websocket());
+        }
+        for url in ["http://example.com/s", "https://example.com/s", "ws://example.com/s", ""] {
+            tab.set_url(url.to_owned());
+            assert!(!tab.is_sse(), "{url}");
+        }
+    }
+
+    #[test]
+    fn connecting_resolves_url_and_headers_against_the_active_environment() {
+        let dir = TempDir::new("sse");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.environments = vec![crate::domain::environment::AppEnvironment {
+            id: "e".into(),
+            name: "e".into(),
+            variables: [("host".to_owned(), "events.example".to_owned()), ("key".to_owned(), "s3cret".to_owned())].into(),
+            is_active: true,
+        }];
+        let tab = state.tabs.active_tab_mut();
+        tab.set_url("sse://{{host}}/stream".to_owned());
+        tab.headers = vec![
+            crate::domain::request::KeyValue {
+                key: "Authorization".into(),
+                value: "Bearer {{key}}".into(),
+                enabled: true,
+                ..crate::domain::request::KeyValue::new_empty()
+            },
+            crate::domain::request::KeyValue {
+                key: "X-Off".into(),
+                value: "no".into(),
+                enabled: false,
+                ..crate::domain::request::KeyValue::new_empty()
+            },
+        ];
+        send(&mut state, SseMsg::Connect);
+        let sse = &state.tabs.active_tab().sse;
+        assert_eq!(sse.url, "sse://events.example/stream");
+        assert_eq!(sse.headers, [("Authorization".to_owned(), "Bearer s3cret".to_owned())]);
+        assert!(sse.connecting && !sse.connected);
+        assert_eq!(sse.generation, 1);
+    }
+
+    #[test]
+    fn events_land_in_their_own_tab_and_stale_generations_are_dropped() {
+        let dir = TempDir::new("sse");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let background = state.tabs.active_tab().id.clone();
+        state.tabs.tabs.push(RequestTabState::new());
+        state.tabs.active = state.tabs.tabs.len() - 1;
+        let foreground = state.tabs.active_tab().id.clone();
+
+        let event = crate::services::sse::SseEvent { event: "tick".into(), data: "hi".into(), id: Some("7".into()) };
+        for tab in &mut state.tabs.tabs {
+            tab.sse.connecting = true;
+            tab.sse.generation = 3;
+        }
+        send(&mut state, SseMsg::EventReceived { tab_id: background.clone(), generation: 3, event: event.clone() });
+        // A late event from the previous stream (generation 2) is dropped.
+        send(&mut state, SseMsg::EventReceived { tab_id: background.clone(), generation: 2, event });
+        send(&mut state, SseMsg::Disconnected { tab_id: "closed-tab".into(), generation: 3, error: Some("x".into()) });
+
+        let tab = |id: &str| state.tabs.tabs.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(tab(&background).sse.events.len(), 1);
+        assert_eq!(tab(&background).sse.events.newest(1).next().unwrap().1.data, "hi");
+        assert!(tab(&foreground).sse.events.is_empty());
+    }
+
+    #[test]
+    fn disconnect_before_connect_opens_is_final() {
+        let dir = TempDir::new("sse");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.tabs.active_tab_mut().set_url("sse://example.com/s".to_owned());
+        send(&mut state, SseMsg::Connect);
+        let tab_id = state.tabs.active_tab().id.clone();
+        let generation = state.tabs.active_tab().sse.generation;
+        send(&mut state, SseMsg::Disconnect);
+        // The stream answering after the user disconnected must not
+        // reconnect the tab or record an error over the clean ending.
+        send(&mut state, SseMsg::Connected { tab_id: tab_id.clone(), generation });
+        send(&mut state, SseMsg::Disconnected { tab_id, generation, error: Some("stream closed".into()) });
+        let sse = &state.tabs.active_tab().sse;
+        assert!(!sse.connected && !sse.connecting && sse.error.is_none());
+    }
+
+    #[test]
+    fn the_feed_keeps_only_the_newest_events() {
+        let mut feed = crate::state::tabs::SseFeed::default();
+        for i in 0..crate::state::tabs::SSE_FEED_EVENTS + 5 {
+            feed.push(crate::services::sse::SseEvent {
+                event: "message".into(),
+                data: i.to_string(),
+                id: None,
+            });
+        }
+        assert_eq!(feed.len(), crate::state::tabs::SSE_FEED_EVENTS);
+        assert_eq!(feed.newest(usize::MAX).next().map(|(_, e)| e.data.as_str()), Some("5"));
+        assert_eq!(feed.newest(1).next().map(|(_, e)| e.data.as_str()), Some("1004"));
+    }
+}

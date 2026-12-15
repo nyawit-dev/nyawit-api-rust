@@ -32,7 +32,7 @@ nothing could be run.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
-    Run(RunOptions),
+    Run(Box<RunOptions>),
     Help,
     Version,
 }
@@ -65,7 +65,7 @@ pub(crate) fn utf8(args: impl IntoIterator<Item = OsString>) -> Result<Vec<Strin
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut args = args.into_iter();
     match args.next().as_deref() {
-        Some("run") => parse_run(args).map(Command::Run),
+        Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
@@ -142,7 +142,7 @@ mod tests {
             .chain(args.iter().copied())
             .map(str::to_owned);
         match parse(args)? {
-            Command::Run(options) => Ok(options),
+            Command::Run(options) => Ok(*options),
             other => panic!("{other:?}"),
         }
     }

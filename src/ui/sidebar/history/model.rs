@@ -68,8 +68,8 @@ impl HistoryCache {
             self.lines = lines(&state.history, today, width);
             self.key = Some(Key {
                 len: state.history.len(),
-                newest: state.history.first().map(|e| e.id.clone()).unwrap_or_default(),
-                oldest: state.history.last().map(|e| e.id.clone()).unwrap_or_default(),
+                newest: state.history.first().map_or_else(Default::default, |e| e.id.clone()),
+                oldest: state.history.last().map_or_else(Default::default, |e| e.id.clone()),
                 today,
                 width_bits: width.to_bits(),
             });
@@ -96,8 +96,7 @@ fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
     let budget = width - 3.0 * SPACE_MD - *METHOD_COLUMN - status_width;
     let (host, path) = fit_url(host, path, budget);
     let time = chrono::DateTime::from_timestamp_millis(entry.timestamp)
-        .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
-        .unwrap_or_default();
+        .map_or_else(Default::default, |t| t.with_timezone(&Local).format("%H:%M").to_string());
     EntryLine {
         id: entry.id.clone(),
         method: entry.method.clone(),

@@ -14,7 +14,7 @@ use crate::ui::components::tooltip::tooltip_at;
 use crate::ui::theme::{MONO, Tokens, UI_FONT, UI_FONT_MEDIUM};
 
 const ELLIPSIS: char = '…';
-/// JetBrains Mono advances every glyph by exactly this many em.
+/// `JetBrains` Mono advances every glyph by exactly this many em.
 const MONO_ADVANCE_EM: f32 = 0.6;
 /// Advance used for glyphs the font lacks, about the Noto Sans mean.
 const FALLBACK_ADVANCE_EM: f32 = 0.55;

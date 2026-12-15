@@ -34,7 +34,7 @@ impl Fetch {
 
     fn request(&self) -> SavedRequest {
         let mut request = SavedRequest::new_in(String::new(), String::new());
-        request.url = self.url.trim().to_owned();
+        self.url.trim().clone_into(&mut request.url);
         request.headers = self
             .headers
             .iter()

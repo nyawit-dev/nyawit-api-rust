@@ -162,14 +162,14 @@ pub struct AppState {
     pub pac_url_input: String,
     pub git_history_search: String,
     pub theme_idx: usize,
-    /// Split ratio: request panel FillPortion (1-99). Response = 100 - panel_split.
+    /// Split ratio: request panel `FillPortion` (1-99). Response = 100 - `panel_split`.
     pub panel_split: u16,
     /// Sidebar content width in px (issue #53: the sidebar used to be a fixed
     /// 264px and could not be adjusted). Excludes the 48px icon rail.
     pub sidebar_width: f32,
     /// Layout direction: false = top/bottom, true = left/right.
     pub horizontal_layout: bool,
-    /// UI zoom level (0.7 – 2.0). Applied via iced scale_factor.
+    /// UI zoom level (0.7 – 2.0). Applied via iced `scale_factor`.
     pub ui_scale: f64,
     /// Auto-update progress for the banner + settings panel. Absent when the
     /// `self-update` feature is compiled out (package-manager builds).
@@ -188,7 +188,7 @@ pub struct AppState {
 
     pub global_pre_request_editor: iced::widget::text_editor::Content,
     /// Runs before every request's own test script. See
-    /// `global_pre_request_editor` for why this is a plain text_editor.
+    /// `global_pre_request_editor` for why this is a plain `text_editor`.
     pub global_test_editor: iced::widget::text_editor::Content,
     /// TLS/connection overrides for endpoints a default client can't reach
     /// (self-signed certs, HTTP/2-hostile servers, TLS-version pinning).
@@ -474,7 +474,7 @@ pub(crate) fn settle(state: &mut AppState, task: iced::Task<crate::message::Mess
             ),
         None => Vec::new(),
     };
-    messages.extend(state.store.as_ref().map(store::Store::failed_so_far).unwrap_or_default());
+    messages.extend(state.store.as_ref().map_or_else(Default::default, store::Store::failed_so_far));
     for message in messages {
         let next = crate::app::update::update(state, message);
         settle(state, next);

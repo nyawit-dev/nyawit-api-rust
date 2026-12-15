@@ -320,13 +320,12 @@ fn run_scripts(
 }
 
 fn env_pairs(env: Option<&AppEnvironment>) -> Vec<(String, String)> {
-    env.map(|e| {
+    env.map_or_else(Vec::new, |e| {
         e.variables
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     })
-    .unwrap_or_default()
 }
 
 fn enabled_pairs(rows: &[KeyValue]) -> Vec<(String, String)> {
@@ -374,8 +373,7 @@ pub(crate) mod tests {
                 .effects
                 .iter()
                 .find(|(name, _)| *name == source)
-                .map(|(_, effects)| effects.clone())
-                .unwrap_or_default())
+                .map_or_else(Vec::new, |(_, effects)| effects.clone()))
         }
     }
 

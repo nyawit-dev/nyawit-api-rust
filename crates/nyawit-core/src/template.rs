@@ -34,7 +34,7 @@ const MAX_RESOLUTION_DEPTH: usize = 10;
 /// - `$timestamp`: seconds since the Unix epoch (0 before it).
 /// - `$timestampMs`: milliseconds since the Unix epoch.
 /// - `$randomInt`: a random integer in `0..=1_000_000` (inclusive), drawn
-///   from UUID bytes modulo 1_000_001.
+///   from `UUID` bytes modulo `1_000_001`.
 /// - `$randomString`: 16 random `[A-Za-z0-9]` characters, from UUID bytes.
 ///
 /// Dynamic names expand even with `env` `None`; every other name stays

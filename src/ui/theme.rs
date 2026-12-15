@@ -401,7 +401,7 @@ pub const THEMES: &[ThemeSpec] = &[
         surface_high: Color::from_rgb(0.090, 0.176, 0.141),
         surface_raised: Color::from_rgb(0.122, 0.227, 0.180),
         row_odd: Color::from_rgb(0.055, 0.110, 0.090),
-        border: Color::from_rgb(0.184, 0.318, 0.259),
+        border: Color::from_rgb8(47, 81, 66),
         border_subtle: Color::from_rgb(0.114, 0.200, 0.161),
         text: Color::from_rgb(0.863, 0.933, 0.886),
         text_muted: Color::from_rgb(0.561, 0.682, 0.612),

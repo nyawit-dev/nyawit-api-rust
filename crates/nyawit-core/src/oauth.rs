@@ -1,4 +1,4 @@
-//! OAuth2 helpers that need no I/O: `PKCE` pairs, the authorization URL,
+//! `OAuth2` helpers that need no I/O: `PKCE` pairs, the authorization URL,
 //! the token-endpoint response shape and an in-memory token store. The
 //! HTTP side (exchanging codes, the loopback browser flow) lives in
 //! `nyawit-http`'s `oauth` module.
@@ -19,6 +19,12 @@ use crate::url::percent_encode;
 pub struct PkcePair {
     pub verifier: String,
     pub challenge: String,
+}
+
+impl Default for PkcePair {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PkcePair {
@@ -391,7 +397,7 @@ mod tests {
         assert!(expiring.is_expired(Duration::from_secs(60)));
 
         let unknown = StoredToken::new("atok".into(), None, None);
-        assert!(!unknown.is_expired(Duration::from_secs(3600_000)));
+        assert!(!unknown.is_expired(Duration::from_secs(3_600_000)));
 
         assert_eq!(store.get("https://idp/token", "other"), None);
         assert_eq!(store.get("https://other/token", "cid"), None);

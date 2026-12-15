@@ -8,6 +8,7 @@ pub enum Message {
     Request(RequestMsg),
     Response(ResponseMsg),
     WebSocket(WsMsg),
+    Sse(SseMsg),
     Palette(PaletteMsg),
     SaveDialog(SaveDialogMsg),
     Git(GitMsg),
@@ -370,10 +371,10 @@ pub enum RequestMsg {
     /// task sends back (a Ctrl+V clipboard read) can arrive after a tab
     /// switch. Dropped once that tab is closed.
     ForTab(String, Box<RequestMsg>),
-    /// Run the OAuth2 browser flow for the active tab. Appended last so
+    /// Run the `OAuth2` browser flow for the active tab. Appended last so
     /// other in-flight additions keep their positions.
     OAuthGetToken,
-    /// Result of the OAuth2 browser flow (`OAuthGetToken`), or why it
+    /// Result of the `OAuth2` browser flow (`OAuthGetToken`), or why it
     /// failed. Delivered wrapped in `ForTab` for the tab that asked, so a
     /// tab switch while the browser is open cannot land the token elsewhere.
     OAuthTokenReceived(Result<nyawit_core::oauth::TokenResponse, String>),
@@ -490,6 +491,34 @@ pub enum WsMsg {
     Handshake {
         tab_id: String,
         sender: mpsc::Sender<String>,
+    },
+}
+
+// ── Server-Sent Events ────────────────────────────────────────────────────────
+
+/// Events of a tab's SSE stream (an `sse://`/`sses://` URL; see `SseState`),
+/// mirroring [`WsMsg`]: the stream messages carry the tab and the connect
+/// generation they belong to, so a background tab's events — or a previous
+/// stream's late ones — never land in the wrong feed. `Connect` and
+/// `Disconnect` name the active tab, which is where the URL bar sends them.
+#[derive(Debug, Clone)]
+pub enum SseMsg {
+    Connect,
+    Disconnect,
+    /// The subscription's HTTP request was answered; the stream is open.
+    Connected { tab_id: String, generation: u64 },
+    /// One dispatched event from tab `tab_id`'s stream.
+    EventReceived {
+        tab_id: String,
+        generation: u64,
+        event: crate::services::sse::SseEvent,
+    },
+    /// Tab `tab_id`'s stream ended; `error` says why when it was not a
+    /// clean server-side close.
+    Disconnected {
+        tab_id: String,
+        generation: u64,
+        error: Option<String>,
     },
 }
 
@@ -675,7 +704,7 @@ pub enum ImportMsg {
     ExportCollectionJson(String),
     /// Export dialog: Bruno `.bru` collection file.
     ExportCollectionBruno(String),
-    /// Export dialog: Bruno OpenCollection `.yml` file.
+    /// Export dialog: Bruno `OpenCollection` `.yml` file.
     ExportCollectionBrunoYaml(String),
     ExportAllCollections,
     CollectionsImported(crate::services::import::ImportOutcome),

@@ -3,7 +3,8 @@
 use nyawit_core::text::head_capped;
 
 use super::{
-    ImportOutcome, asyncapi, bruno, httpie_export, insomnia, native_import, postman, swagger,
+    ImportOutcome, asyncapi, bruno, har, httpie_export, insomnia, native_import, postman,
+    swagger,
 };
 
 /// Bytes of a file the importers look at to recognise it.
@@ -32,8 +33,8 @@ pub struct FormatRegistry {
 }
 
 impl FormatRegistry {
-    /// Postman, Nyawit API, HTTPie exports, OpenAPI/Swagger, Bruno, `Insomnia`
-    /// and `AsyncAPI`.
+    /// Postman, Nyawit API, HTTPie exports, OpenAPI/Swagger, Bruno, `Insomnia`,
+    /// `AsyncAPI` and HAR.
     pub fn standard() -> Self {
         Self {
             importers: vec![
@@ -45,6 +46,7 @@ impl FormatRegistry {
                 Box::new(Bruno),
                 Box::new(Insomnia),
                 Box::new(AsyncApi),
+                Box::new(Har),
             ],
         }
     }
@@ -258,6 +260,22 @@ impl Importer for AsyncApi {
     }
 }
 
+struct Har;
+
+impl Importer for Har {
+    fn name(&self) -> &'static str {
+        "HAR file"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        har::sniff(head)
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        har::import(text)
+    }
+}
+
 struct Bruno;
 
 impl Importer for Bruno {
@@ -327,6 +345,7 @@ mod tests {
             (fixture("bruno-environment.bru"), "Bruno collection"),
             (fixture("bruno-opencollection.yml"), "Bruno collection"),
             (fixture("insomnia-workspace.json"), "Insomnia workspace"),
+            (fixture("har-sample.har"), "HAR file"),
         ];
         for (text, format) in cases {
             assert_eq!(claimants(&text), [format]);
@@ -372,7 +391,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection, Insomnia workspace, AsyncAPI spec or line list."
+            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection, Insomnia workspace, AsyncAPI spec, HAR file or line list."
         );
     }
 }

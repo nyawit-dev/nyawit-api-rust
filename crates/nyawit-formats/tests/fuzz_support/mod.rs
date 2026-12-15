@@ -149,6 +149,7 @@ pub(crate) fn size(short: usize, long: usize) -> usize {
 }
 
 thread_local! {
+    #[allow(clippy::missing_const_for_thread_local)]
     static QUIET: Cell<bool> = const { Cell::new(false) };
 }
 

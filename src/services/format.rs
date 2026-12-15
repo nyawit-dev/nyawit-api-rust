@@ -136,16 +136,15 @@ fn byte_commonness(b: u8) -> u8 {
 fn find_either_byte(hay: &[u8], a: u8, b: u8) -> Option<usize> {
     const CHUNK: usize = 32;
     let mut base = 0;
-    let mut chunks = hay.chunks_exact(CHUNK);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = hay.as_chunks::<CHUNK>();
+    for chunk in chunks {
         let hit = chunk.iter().fold(false, |acc, &x| acc | (x == a) | (x == b));
         if hit {
             return chunk.iter().position(|&x| x == a || x == b).map(|p| base + p);
         }
         base += CHUNK;
     }
-    chunks
-        .remainder()
+    remainder
         .iter()
         .position(|&x| x == a || x == b)
         .map(|p| base + p)
@@ -385,7 +384,7 @@ impl BodySearch {
     /// number. A body too large to scan per keystroke is scanned once the
     /// typing settles, if no later edit or scan came first.
     pub fn defer_query(&mut self, query: &str) -> u64 {
-        self.query = head_capped(query, MAX_SEARCH_QUERY_BYTES).to_owned();
+        head_capped(query, MAX_SEARCH_QUERY_BYTES).clone_into(&mut self.query);
         self.edits = self.edits.wrapping_add(1);
         self.unscanned = Some(self.edits);
         self.edits

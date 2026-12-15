@@ -145,7 +145,7 @@ pub async fn call_unary(
     let response = grpc
         .unary(request, path, codec)
         .await
-        .map_err(status_error)?;
+        .map_err(|e| status_error(&e))?;
     dynamic_to_json(response.get_ref())
 }
 
@@ -216,7 +216,7 @@ async fn reflection_once(
     let mut responses = client
         .server_reflection_info(Request::new(ReceiverStream::new(rx)))
         .await
-        .map_err(status_error)?
+        .map_err(|e| status_error(&e))?
         .into_inner();
     let first = responses.next().await;
     drop(tx);
@@ -229,7 +229,7 @@ async fn reflection_once(
             Some(other) => Ok(other),
             None => Err("The server answered the reflection request without a result".into()),
         },
-        Some(Err(status)) => Err(status_error(status)),
+        Some(Err(status)) => Err(status_error(&status)),
         None => Err("The server closed the reflection stream without answering".into()),
     }
 }
@@ -336,7 +336,7 @@ fn dynamic_to_json(message: &DynamicMessage) -> Result<String, String> {
 }
 
 /// Turns a non-OK gRPC status into a user-readable sentence.
-fn status_error(status: Status) -> String {
+fn status_error(status: &Status) -> String {
     let code = status.code();
     if code == Code::Ok {
         return "The server returned an unexpected success status".into();

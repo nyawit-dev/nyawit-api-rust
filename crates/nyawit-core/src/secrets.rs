@@ -48,7 +48,7 @@ pub fn is_credential_name(name: &str) -> bool {
 
 /// Blanks every credential [`is_secret_value`] flags in `request`: the
 /// bearer token, Basic password, API key value, JWT secret, Cookie auth
-/// string and the OAuth2 client secret, access token and refresh token
+/// string and the `OAuth2` client secret, access token and refresh token
 /// whichever auth is active, every cookie row's value, the value of
 /// each header row and each query param row [`is_credential_name`] flags,
 /// the password in the URL's `user:password@`, and the value of each

@@ -200,10 +200,10 @@ impl MockRule {
     }
 
     fn matches(&self, request: &ParsedRequest) -> bool {
-        if let Some(method) = &self.method {
-            if !method.eq_ignore_ascii_case(&request.method) {
-                return false;
-            }
+        if let Some(method) = &self.method
+            && !method.eq_ignore_ascii_case(&request.method)
+        {
+            return false;
         }
         let path_matches = match self.path.strip_suffix('*') {
             Some(prefix) => request.path.starts_with(prefix),
@@ -427,14 +427,11 @@ async fn read_request_inner(stream: &mut TcpStream) -> std::io::Result<ReadOutco
     };
     // An unparsable Content-Length is a malformed head, not a silent 0:
     // draining the wrong number of bytes would desynchronize the reply.
-    let content_length = match content_length_of(&request.headers) {
-        Ok(length) => length,
-        Err(()) => {
-            return Ok(ReadOutcome::Reply(
-                400,
-                "Mock server: malformed Content-Length\n",
-            ));
-        }
+    let Ok(content_length) = content_length_of(&request.headers) else {
+        return Ok(ReadOutcome::Reply(
+            400,
+            "Mock server: malformed Content-Length\n",
+        ));
     };
     // Drain (and discard) the body the client already announced, so the
     // reply goes out on a clean connection. Bytes past the body in the

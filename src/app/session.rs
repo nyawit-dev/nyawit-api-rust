@@ -20,8 +20,9 @@ thread_local! {
     /// Background commit-on-save threads not yet joined, so leaving the
     /// app (and tests) can wait for the commit they started instead of
     /// racing it.
+    #[allow(clippy::missing_const_for_thread_local)]
     static COMMIT_JOBS: RefCell<Vec<std::thread::JoinHandle<()>>> =
-        RefCell::new(Vec::new());
+        const { RefCell::new(Vec::new()) };
 }
 
 /// Hands the session to the storage thread, which serializes and writes it
@@ -149,13 +150,13 @@ fn commit_on_save_blocking(
     message: &str,
 ) {
     static COMMIT_LOCK: Mutex<()> = Mutex::new(());
-    let _guard = COMMIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = COMMIT_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if crate::services::vcs::has_conflicts(dir) {
         log::debug!("commit-on-save skipped: the workspace has merge conflicts");
         return;
     }
     match crate::services::vcs::commit(dir, identity, message) {
-        Ok(id) => log::info!("commit-on-save committed ({:.8})", id),
+        Ok(id) => log::info!("commit-on-save committed ({id:.8})"),
         Err(e) => log::warn!("commit-on-save failed: {e}"),
     }
 }
@@ -189,7 +190,7 @@ fn workspace_commit_identity(state: &AppState) -> crate::services::vcs::GitIdent
 /// setting. The settings half must mirror `restore_settings` field for field.
 pub(crate) fn session_from_state(state: &AppState) -> AppSession {
     AppSession {
-        tabs: state.tabs.tabs.iter().map(|t| t.into()).collect(),
+        tabs: state.tabs.tabs.iter().map(std::convert::Into::into).collect(),
         active_tab: state.tabs.active,
         active_env_id: state.active_env().map(|e| e.id.clone()),
         sidebar_panel: format!("{:?}", state.sidebar.panel),
@@ -225,7 +226,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         keybindings: crate::ui::settings::shortcuts::normalize_keybindings(&state.keybindings),
         // No `AppState` field: the global rust-i18n locale is the live
         // value (see `AppSession::locale`).
-        locale: crate::state::session::normalize_locale(&*rust_i18n::locale()),
+        locale: crate::state::session::normalize_locale(&rust_i18n::locale()),
     }
 }
 
@@ -264,10 +265,10 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // `None` = a session from before the identity was saved here: keep what
     // boot read from the repository's git config.
     if let Some(name) = &sess.git_user_name {
-        state.git_user_name = name.clone();
+        name.clone_into(&mut state.git_user_name);
     }
     if let Some(email) = &sess.git_user_email {
-        state.git_user_email = email.clone();
+        email.clone_into(&mut state.git_user_email);
     }
     state.commit_on_save = sess.commit_on_save;
     state.tls_options = crate::services::http::TlsOptions {
@@ -287,7 +288,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     {
         state.auto_check_updates = sess.auto_check_updates;
     }
-    state.pac_url = sess.pac_url.clone();
+    state.pac_url.clone_from(&sess.pac_url);
     state.pac_url_input = sess.pac_url.clone().unwrap_or_default();
     state.keybindings = crate::ui::settings::shortcuts::normalize_keybindings(&sess.keybindings);
     state.keybinding_drafts.clear();
@@ -338,6 +339,7 @@ mod round_trip_tests {
     /// option, zoom and split used to reset; the git identity only survived
     /// when both halves were set).
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn every_user_setting_survives_a_restart() {
         let dir = TempDir::new("settings");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());

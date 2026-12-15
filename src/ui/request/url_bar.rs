@@ -9,7 +9,7 @@ use rust_i18n::t;
 
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;
-use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel};
+use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel, SseMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
@@ -43,8 +43,11 @@ pub fn view<'a>(
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let ws = tab.is_websocket();
+    let sse = tab.is_sse();
     let lead: Element<'a, Message> = if ws {
         ws_badge(t)
+    } else if sse {
+        sse_badge(t)
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
@@ -52,8 +55,14 @@ pub fn view<'a>(
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
         .padding([SPACE_MD, SPACE_LG]);
-    bar = bar.push(if ws { ws_action(tab, t) } else { send_or_cancel(tab, t) });
-    if !ws {
+    bar = bar.push(if ws {
+        ws_action(tab, t)
+    } else if sse {
+        sse_action(tab, t)
+    } else {
+        send_or_cancel(tab, t)
+    });
+    if !ws && !sse {
         bar = bar.push(timeout_field(tab, t));
         bar = bar.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
     }
@@ -63,8 +72,17 @@ pub fn view<'a>(
             .padding(Padding { left: SPACE_MD, ..Padding::ZERO }),
     );
     let mut outer = column![bar];
-    if let Some(preview) = expanded_url(tab, env, ws, t) {
+    if let Some(preview) = expanded_url(tab, env, ws || sse, t) {
         outer = outer.push(preview);
+    }
+    if sse {
+        // The feed under the bar; the main area (layout) still shows the
+        // request/response panes behind it.
+        outer = outer.push(
+            container(crate::ui::request::sse::view(tab))
+                .height(360)
+                .width(Length::Fill),
+        );
     }
     outer.into()
 }
@@ -171,6 +189,17 @@ fn ws_badge(t: &Tokens) -> Element<'_, Message> {
         .into()
 }
 
+fn sse_badge(t: &Tokens) -> Element<'_, Message> {
+    container(text("SSE").font(MONO).size(TEXT_SM).color(t.accent_text))
+        .center_y(Length::Fill)
+        .width(METHOD_WIDTH)
+        .padding(Padding {
+            left: SPACE_LG,
+            ..Padding::ZERO
+        })
+        .into()
+}
+
 fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let hero = |label, variant| crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width());
     if tab.is_loading {
@@ -201,6 +230,19 @@ fn timeout_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
         .width(TIMEOUT_WIDTH)
         .style(move |_, s| field::field_on(t, s, Surface::Canvas));
     tooltip(t, field, "Timeout for this request only (ms); empty uses the default", None)
+}
+
+fn sse_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let (label, variant, msg) = if tab.sse.connected {
+        (t!("request.disconnect").to_string(), Variant::Secondary, Some(Message::Sse(SseMsg::Disconnect)))
+    } else if tab.sse.connecting {
+        ("Connecting…".to_owned(), Variant::Primary, None)
+    } else {
+        (t!("request.connect").to_string(), Variant::Primary, Some(Message::Sse(SseMsg::Connect)))
+    };
+    button(t, label, variant, Size::Hero)
+        .on_press_maybe(msg)
+        .into()
 }
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {

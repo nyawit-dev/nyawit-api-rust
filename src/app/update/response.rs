@@ -27,8 +27,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                     if editor_text.is_empty() {
                         tab.response
                             .as_ref()
-                            .map(|r| r.body.clone())
-                            .unwrap_or_default()
+                            .map_or_else(Default::default, |r| r.body.clone())
                     } else {
                         editor_text
                     }
@@ -110,8 +109,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                         std::process::id(),
                         std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_millis())
-                            .unwrap_or(0)
+                            .map_or(0, |d| d.as_millis())
                     ));
                     tokio::fs::write(&path, html.as_bytes())
                         .await

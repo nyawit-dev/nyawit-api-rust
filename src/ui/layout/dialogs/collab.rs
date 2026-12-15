@@ -141,8 +141,7 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
                         let mut list = column![];
                         for line in lines {
                             let date = chrono::DateTime::from_timestamp(line.timestamp, 0)
-                                .map(|when| when.format("%Y-%m-%d").to_string())
-                                .unwrap_or_default();
+                                .map_or_else(Default::default, |when| when.format("%Y-%m-%d").to_string());
                             list = list.push(
                                 text(format!(
                                     "{:>4}  {:<8}  {:<14}  {}  {}",

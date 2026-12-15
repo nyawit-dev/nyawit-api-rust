@@ -1,4 +1,4 @@
-use futures_util::SinkExt as _;
+use futures_util::{SinkExt as _, StreamExt as _};
 use iced::event::{self, Event};
 use iced::{Subscription, keyboard, window};
 
@@ -41,6 +41,32 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                 },
                 ws_stream,
             )
+        })
+        .collect();
+
+    // One subscription per tab with a live SSE stream, mirroring the
+    // WebSocket subscriptions above. The HTTP client is cloned in only for
+    // tabs that actually stream; a client that failed to build was already
+    // reported as an error at Connect, so such a tab has no subscription.
+    let sse_subs: Vec<_> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|t| t.sse.connecting || t.sse.connected)
+        .filter_map(|t| {
+            state.http().ok().cloned().map(|client| {
+                Subscription::run_with(
+                    SseConn {
+                        tab_id: t.id.clone(),
+                        url: t.sse.url.clone(),
+                        headers: t.sse.headers.clone(),
+                        generation: t.sse.generation,
+                        client,
+                        cancel: t.sse.cancel.clone().unwrap_or_default(),
+                    },
+                    sse_stream,
+                )
+            })
         })
         .collect();
 
@@ -108,6 +134,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
             .map(|(_, size)| Message::Window(crate::message::WindowMsg::Resized(size))),
     );
     all.extend(ws_subs);
+    all.extend(sse_subs);
     Subscription::batch(all)
 }
 
@@ -163,6 +190,99 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                 }
                 Err(e) => {
                     let _ = output.send(Message::WebSocket(WsMsg::Error { tab_id, error: e })).await;
+                }
+            }
+        },
+    )
+}
+
+/// Identity + inputs for a tab's SSE subscription. `Hash` drives
+/// subscription identity (tab, URL, headers, connect generation), so the
+/// stream is kept alive while a tab stays connected and replaced on a
+/// reconnect; the client and cancel token are inputs that must not churn
+/// the identity, so `Hash` is hand-written to skip them.
+struct SseConn {
+    tab_id: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    generation: u64,
+    client: reqwest::Client,
+    cancel: tokio_util::sync::CancellationToken,
+}
+
+impl std::hash::Hash for SseConn {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.tab_id.hash(state);
+        self.url.hash(state);
+        self.headers.hash(state);
+        self.generation.hash(state);
+    }
+}
+
+fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + use<> {
+    let client = conn.client.clone();
+    let url = conn.url.clone();
+    let headers = conn.headers.clone();
+    let cancel = conn.cancel.clone();
+    let tab_id = conn.tab_id.clone();
+    let generation = conn.generation;
+    iced::stream::channel(
+        256,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use crate::message::SseMsg;
+            match crate::services::sse::connect_sse(client, url, headers, cancel).await {
+                Ok(mut events) => {
+                    let _ = output
+                        .send(Message::Sse(SseMsg::Connected {
+                            tab_id: tab_id.clone(),
+                            generation,
+                        }))
+                        .await;
+                    while let Some(event) = events.next().await {
+                        match event {
+                            Ok(event) => {
+                                let sent = output
+                                    .send(Message::Sse(SseMsg::EventReceived {
+                                        tab_id: tab_id.clone(),
+                                        generation,
+                                        event,
+                                    }))
+                                    .await;
+                                if sent.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(error) => {
+                                let _ = output
+                                    .send(Message::Sse(SseMsg::Disconnected {
+                                        tab_id: tab_id.clone(),
+                                        generation,
+                                        error: Some(error),
+                                    }))
+                                    .await;
+                                return;
+                            }
+                        }
+                    }
+                    // The server closed the stream (or the user
+                    // disconnected: the handler drops this because the
+                    // tab's flags are already down).
+                    let _ = output
+                        .send(Message::Sse(SseMsg::Disconnected {
+                            tab_id,
+                            generation,
+                            error: None,
+                        }))
+                        .await;
+                }
+                Err(error) => {
+                    let _ = output
+                        .send(Message::Sse(SseMsg::Disconnected {
+                            tab_id,
+                            generation,
+                            error: Some(error),
+                        }))
+                        .await;
                 }
             }
         },
@@ -430,10 +550,10 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
 }
 
 fn palette_keys(event: Event, _status: event::Status, _id: window::Id) -> Option<Message> {
+    use keyboard::key::Named;
     let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else {
         return None;
     };
-    use keyboard::key::Named;
     match key.as_ref() {
         keyboard::Key::Named(Named::Escape) => Some(Message::Palette(PaletteMsg::Close)),
         keyboard::Key::Named(Named::ArrowDown) => Some(Message::Palette(PaletteMsg::MoveDown)),

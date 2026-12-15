@@ -101,7 +101,7 @@ fn build_client(options: &TlsOptions, proxy: Option<Proxy>) -> Result<Client, St
             .map_err(|e| format!("invalid CA certificate '{}': {e}", path.display()))?;
         builder = builder.add_root_certificate(cert);
     }
-    if let Some(identity) = client_identity(&options)? {
+    if let Some(identity) = client_identity(options)? {
         builder = builder.identity(identity);
     }
     match proxy {

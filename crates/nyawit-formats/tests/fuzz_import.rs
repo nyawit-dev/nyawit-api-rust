@@ -493,7 +493,7 @@ const FIXTURES: &[&str] = &[
 fn import_everything(text: &str) {
     let registry = FormatRegistry::standard();
     let ranked = registry.ranked(text);
-    assert_eq!(ranked.len(), 8, "every importer is ranked");
+    assert_eq!(ranked.len(), 9, "every importer is ranked");
     let check = |what: &str, result: Result<(), String>| {
         if let Err(message) = result {
             assert!(

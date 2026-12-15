@@ -513,14 +513,13 @@ fn owned_ids(
         repos
             .iter()
             .find(|r| r.id == repo_id)
-            .map(|r| {
+            .map_or_else(Default::default, |r| {
                 r.collection_ids
                     .iter()
                     .filter(|id| all_collection_ids.contains(id))
                     .cloned()
                     .collect()
             })
-            .unwrap_or_default()
     }
 }
 
@@ -591,7 +590,7 @@ mod restore_tests {
             name: id.to_owned(),
             path: PathBuf::from("/tmp"),
             remote_url: None,
-            collection_ids: cols.iter().map(|s| s.to_string()).collect(),
+            collection_ids: cols.iter().copied().map(str::to_owned).collect(),
         }
     }
 

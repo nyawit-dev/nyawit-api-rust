@@ -95,13 +95,13 @@ static PENDING_PAC: std::sync::Mutex<Option<PendingPac>> = std::sync::Mutex::new
 
 /// Records `pending` for the tab whose re-issued send consumes it.
 pub(crate) fn store_pending(pending: PendingPac) {
-    let mut slot = PENDING_PAC.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = PENDING_PAC.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *slot = Some(pending);
 }
 
 /// Takes the pending outcome for `tab_id`, leaving another tab's in place.
 pub(crate) fn take_pending(tab_id: &str) -> Option<PendingPac> {
-    let mut slot = PENDING_PAC.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = PENDING_PAC.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.as_ref()
         .is_some_and(|pending| pending.tab_id == tab_id)
         .then(|| slot.take())
@@ -321,7 +321,7 @@ fn host_ipv4(host: &str) -> Option<Ipv4Addr> {
         .ok()?
         .filter_map(|addr| match addr.ip() {
             std::net::IpAddr::V4(v4) => Some(v4),
-            _ => None,
+            std::net::IpAddr::V6(_) => None,
         })
         .next()
 }
@@ -627,7 +627,7 @@ fn parse_bool_expr(toks: &[Tok]) -> Result<BoolExpr, String> {
     if parser.pos != toks.len() {
         return Err(format!(
             "PAC: unexpected '{}' in a condition",
-            toks.get(parser.pos).map(tok_text).unwrap_or_default()
+            toks.get(parser.pos).map_or_else(Default::default, tok_text)
         ));
     }
     Ok(expr)
@@ -715,7 +715,7 @@ impl BoolParser<'_> {
             other => {
                 return Err(format!(
                     "PAC: expected a value in a condition, found '{}'",
-                    other.map(tok_text).unwrap_or_default()
+                    other.map_or_else(Default::default, tok_text)
                 ));
             }
         }
@@ -798,7 +798,7 @@ fn expect_sym(toks: &[Tok], pos: &mut usize, sym: &str) -> Result<(), String> {
     } else {
         Err(format!(
             "PAC: expected '{sym}', found '{}'",
-            toks.get(*pos).map(tok_text).unwrap_or_default()
+            toks.get(*pos).map_or_else(Default::default, tok_text)
         ))
     }
 }
@@ -811,7 +811,7 @@ fn expect_ident(toks: &[Tok], pos: &mut usize) -> Result<String, String> {
         }
         other => Err(format!(
             "PAC: expected a name, found '{}'",
-            other.map(tok_text).unwrap_or_default()
+            other.map_or_else(Default::default, tok_text)
         )),
     }
 }

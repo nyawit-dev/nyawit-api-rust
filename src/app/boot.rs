@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use iced::Task;
 use nyawit_core::domain::request::KeyValue;
 use nyawit_core::secrets::{is_secret_value, strip_secrets, strip_source_secrets};
-use nyawit_core::store::{Workspace, WorkspaceStore};
+use nyawit_core::store::Workspace;
 use nyawit_store::SqliteStore;
 
 use crate::{
@@ -89,6 +89,8 @@ pub(crate) struct LoadedWorkspace {
 /// Loads the workspace whose database lives in `dir`. `may_write` is
 /// `false` when the workspace registry itself couldn't be loaded: the data
 /// opens, but nothing may be saved over a registry nobody could read.
+// One boot path for every workspace shape; splitting it is tracked work.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWorkspace {
     // Another running Nyawit API, or data from a newer one, opens read-only:
     // two writers would each overwrite the other's session.
@@ -108,7 +110,7 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
     // Read before the store thread starts, in one snapshot: the first frame
     // waits on it either way. A workspace that didn't load opens read-only,
     // so saving can't overwrite what is still on disk.
-    let workspace = db.as_ref().map(|db| db.load_workspace()).transpose().unwrap_or_else(|e| {
+    let workspace = db.as_ref().map(nyawit_core::store::WorkspaceStore::load_workspace).transpose().unwrap_or_else(|e| {
         log::error!("couldn't load the workspace: {e}");
         storage_error = Some(format!("Couldn't load your collections, so nothing is being saved: {e}"));
         None
@@ -531,6 +533,8 @@ fn keep_unreadable_session(conn: &storage::Connection, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use nyawit_core::store::WorkspaceStore as _;
+
     use super::*;
     use crate::test_support::TempDir;
 
@@ -698,6 +702,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn sqlite_data_becomes_files_then_files_win_with_secrets_from_the_database() {
         use nyawit_core::store::Change;
 

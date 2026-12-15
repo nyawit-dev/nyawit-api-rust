@@ -39,8 +39,7 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
     let requests: Vec<&SavedRequest> = state
         .requests
         .get(&collection_id)
-        .map(|rs| rs.iter().collect())
-        .unwrap_or_default();
+        .map_or_else(Default::default, |rs| rs.iter().collect());
     let by_id: HashMap<&str, &SavedRequest> =
         requests.iter().map(|r| (r.id.as_str(), *r)).collect();
 

@@ -687,6 +687,9 @@ fn block<'a>(blocks: &'a [Block], name: &str) -> Option<&'a Block> {
 }
 
 /// A `.bru` request, environment, or collection/folder defaults file.
+// Splitting this parser further is tracked work; the allow is scoped to
+// this function rather than the module.
+#[allow(clippy::too_many_lines)]
 pub fn import_bru(text: &str) -> Result<ImportOutcome, String> {
     let blocks = parse_blocks(text)?;
     if blocks.is_empty() {
@@ -732,10 +735,10 @@ pub fn import_bru(text: &str) -> Result<ImportOutcome, String> {
         .flat_map(Block::rows)
         .map(|(key, value, enabled)| key_value(&key, &value, enabled))
         .collect();
-    let path_params = block(&blocks, "params:path").map_or_default(Block::rows);
+    let path_params = block(&blocks, "params:path").map_or_else(Default::default, Block::rows);
     let url = method_block.get("url").unwrap_or_default();
     (req.url, req.params) = url_and_params(&apply_path_params(&url, &path_params), &query);
-    req.headers = block(&blocks, "headers").map_or_default(|b| {
+    req.headers = block(&blocks, "headers").map_or_else(Default::default, |b| {
         b.rows()
             .iter()
             .map(|(key, value, enabled)| key_value(key, value, *enabled))
@@ -1137,7 +1140,7 @@ fn bru_body(blocks: &[Block], mode: Option<&str>, name: &str, warnings: &mut Vec
         },
         "form-urlencoded" | "multipart-form" => form_body(
             &mode,
-            content.map_or_default(|b| {
+            content.map_or_else(Default::default, |b| {
                 b.rows()
                     .iter()
                     .map(|(key, value, enabled)| bru_form_field(key, value, *enabled))
@@ -1603,6 +1606,7 @@ impl YamlImporter {
 
     /// The pre-request and post-response/test scripts of an item, with its
     /// assertions kept as comments after the tests.
+    #[allow(clippy::too_many_lines)]
     fn scripts(&mut self, item: &Value, name: &str) -> (String, String) {
         let runtime = field(item, "runtime").cloned().unwrap_or(Value::Null);
         let mut pre = Vec::new();
@@ -2999,6 +3003,7 @@ http:
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn a_fidelity_bundle_warns_about_what_it_cant_store_and_round_trips() {
         let outcome = import_yaml(&fixture("bruno-fidelity.yml")).expect("imports");
         let ic = &outcome.collections[0];

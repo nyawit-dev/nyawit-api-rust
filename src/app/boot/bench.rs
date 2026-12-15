@@ -278,7 +278,7 @@ fn json_array(min_bytes: usize, pretty: bool) -> String {
 }
 
 fn small_request(collection: &str, group: Option<String>, i: usize) -> SavedRequest {
-    let mut req = SavedRequest::new_in_group(collection.to_owned(), group, format!("Request {i}"), i as i64);
+    let mut req = SavedRequest::new_in_group(collection.to_owned(), group, format!("Request {i}"), i64::try_from(i).unwrap_or(i64::MAX));
     req.url = format!("https://api.example.com/v1/resource/{i}?page=1&limit=20");
     req.headers = vec![KeyValue {
         key: "Accept".to_owned(),
@@ -320,7 +320,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             parent_id: col.id.clone(),
             parent_is_collection: true,
             name: format!("Folder {f}"),
-            sort_order: f as i64,
+            sort_order: i64::try_from(f).unwrap_or(i64::MAX),
         };
         storage::create_group(&conn, &group).unwrap();
         for i in (f..count).step_by(SYNTH_FOLDERS) {
@@ -477,7 +477,7 @@ fn bench_shutdown() {
             .unwrap()
         });
         timed(s, "persist_session total (what WindowCloseRequested runs)", || {
-            crate::app::session::persist_session(&mut state)
+            crate::app::session::persist_session(&mut state);
         });
         state.session_dirty = false;
         let task = timed(s, "update(WindowCloseRequested) total", || {
@@ -513,6 +513,7 @@ fn bench_shutdown() {
 /// Update plus the frame iced draws after it, on a 50-tab, 2,000-request profile.
 #[test]
 #[ignore = "bench: everyday actions on a copy of NYAWIT_BENCH_DATA"]
+#[allow(clippy::too_many_lines)]
 fn bench_everyday() {
     let (false, Some(data)) = (is_child(), bench_data()) else { return };
     load_fonts();
@@ -791,7 +792,7 @@ fn visual_diff(actual: &[u8], baseline: &[u8]) -> (usize, f64, f64) {
     let pixels = actual.len() / 4;
     let mut differing = 0usize;
     let mut total = 0u64;
-    for (a, b) in actual.chunks_exact(4).zip(baseline.chunks_exact(4)) {
+    for (a, b) in actual.as_chunks::<4>().0.iter().zip(baseline.as_chunks::<4>().0.iter()) {
         let mut differs = false;
         for i in 0..4 {
             let diff = a[i].abs_diff(b[i]);
@@ -849,15 +850,13 @@ fn visual_diff_counts_pixels_over_tolerance() {
 /// [`VIS_CHANNEL_TOL`].
 #[test]
 #[ignore = "visual regression: opt-in screenshot compare against tests/fixtures/visual baselines"]
+#[allow(clippy::too_many_lines)]
 fn visual_regression() {
     let bless = visual_bless();
     load_fonts();
-    let renderer = match iced::futures::executor::block_on(<iced::Renderer as Headless>::new(UI_FONT, Pixels(16.0), Some("tiny-skia"))) {
-        Some(renderer) => renderer,
-        None => {
-            eprintln!("VISUAL SKIP no software renderer (tiny-skia headless unavailable on this machine)");
-            return;
-        }
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(UI_FONT, Pixels(16.0), Some("tiny-skia"))) else {
+        eprintln!("VISUAL SKIP no software renderer (tiny-skia headless unavailable on this machine)");
+        return;
     };
     let mut frames = Frames {
         renderer,

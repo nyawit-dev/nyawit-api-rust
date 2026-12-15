@@ -48,8 +48,7 @@ fn toggle_edit(state: &mut AppState, id: String) {
         .environments
         .iter()
         .find(|e| e.id == id)
-        .map(|e| variable_rows(e.variables.iter()))
-        .unwrap_or_default();
+        .map_or_else(Default::default, |e| variable_rows(e.variables.iter()));
     state.sidebar.env_editing = Some(id);
     state.sidebar.env_edit_rows = rows;
 }

@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
-    request::{BodyType, HttpMethod, KeyValue},
+    request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue},
 };
 use nyawit_core::url::percent_encode;
 
@@ -41,7 +43,15 @@ pub fn import(input: &str) -> Result<ImportOutcome, String> {
 
     let collection = Collection::new(name);
     let mut outcome = ImportOutcome::default();
-    let requests = walk_paths(&collection.id, &base_url, paths, body_of, &mut outcome);
+    let security = SecuritySchemes::from_spec(&v);
+    let requests = walk_paths(
+        &collection.id,
+        &base_url,
+        paths,
+        body_of,
+        &security,
+        &mut outcome,
+    );
     outcome.collections.push(ImportedCollection {
         collection,
         requests,
@@ -68,8 +78,7 @@ fn extract_base_url_oas3(v: &Value) -> String {
         .and_then(|a| a.first())
         .and_then(|s| s.get("url"))
         .and_then(|u| u.as_str())
-        .map(|u| u.trim_end_matches('/').to_owned())
-        .unwrap_or_default()
+        .map_or_else(String::new, |u| u.trim_end_matches('/').to_owned())
 }
 
 fn extract_request_body_oas3(op: &Value) -> (String, BodyType) {
@@ -148,6 +157,7 @@ fn walk_paths(
     base_url: &str,
     paths: &serde_json::Map<String, Value>,
     body_of: BodyOf,
+    security: &SecuritySchemes<'_>,
     outcome: &mut ImportOutcome,
 ) -> Vec<SavedRequest> {
     const METHODS: [&str; 8] = [
@@ -178,6 +188,7 @@ fn walk_paths(
             req.url = operation_url(base_url, path, op);
             req.headers = extract_headers(op);
             (req.body, req.body_type) = body_of(op);
+            apply_security(&mut req, op, security, &label, outcome);
             if let Some(operation_id) = op.get("operationId").and_then(Value::as_str) {
                 outcome
                     .operation_ids
@@ -187,6 +198,265 @@ fn walk_paths(
         }
     }
     out
+}
+
+// ── Security schemes ──────────────────────────────────────────────────────────
+
+/// The spec's security scheme definitions (OpenAPI 3 `components.securitySchemes`
+/// and Swagger 2 `securityDefinitions`, by name) plus the root-level `security`
+/// requirement an operation without its own inherits.
+struct SecuritySchemes<'a> {
+    definitions: BTreeMap<&'a str, &'a Value>,
+    root: Option<&'a Value>,
+}
+
+impl<'a> SecuritySchemes<'a> {
+    fn from_spec(spec: &'a Value) -> Self {
+        let mut definitions = BTreeMap::new();
+        let containers = [
+            spec.get("securityDefinitions"),
+            spec.get("components")
+                .and_then(|c| c.get("securitySchemes")),
+        ];
+        for container in containers {
+            if let Some(schemes) = container.and_then(Value::as_object) {
+                for (name, definition) in schemes {
+                    definitions.insert(name.as_str(), definition);
+                }
+            }
+        }
+        Self {
+            definitions,
+            root: spec.get("security"),
+        }
+    }
+}
+
+/// The auth one operation's `security` requirement maps to, if any. The
+/// operation's own requirement wins over the root one, and an explicit empty
+/// `security: []` (or an empty `{}` requirement) means no auth rather than
+/// inheriting the root. Requirements are alternatives, so the first scheme
+/// that maps is used; a scheme that can't map is noted once, after the
+/// alternatives have had their chance.
+fn apply_security(
+    req: &mut SavedRequest,
+    op: &Value,
+    security: &SecuritySchemes<'_>,
+    label: &str,
+    outcome: &mut ImportOutcome,
+) {
+    let Some(requirement) = op.get("security").or(security.root) else {
+        return;
+    };
+    let Some(requirements) = requirement.as_array() else {
+        outcome.warnings.push(format!(
+            "{label} has a security requirement Nyawit API can't read, so it was imported without auth"
+        ));
+        return;
+    };
+    let mut unsupported: Option<String> = None;
+    for requirement in requirements {
+        let Some(schemes) = requirement.as_object() else {
+            unsupported.get_or_insert_with(|| {
+                format!(
+                    "{label} has a security requirement Nyawit API can't read, so it was imported without auth"
+                )
+            });
+            continue;
+        };
+        for (name, scopes) in schemes {
+            let required_scopes: Vec<String> = scopes.as_array().map_or_else(Vec::new, |arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            });
+            let Some(definition) = security.definitions.get(name.as_str()) else {
+                unsupported.get_or_insert_with(|| {
+                    format!(
+                        "{label} uses security scheme \"{name}\", which isn't defined in this spec, so it was imported without auth"
+                    )
+                });
+                continue;
+            };
+            match apply_scheme(req, label, name, definition, &required_scopes) {
+                Ok(Some(warning)) => {
+                    outcome.warnings.push(warning);
+                    return;
+                }
+                Ok(None) => return,
+                Err(warning) => {
+                    unsupported.get_or_insert(warning);
+                }
+            }
+        }
+    }
+    if let Some(warning) = unsupported {
+        outcome.warnings.push(warning);
+    }
+}
+
+/// One scheme definition as the request's auth, with credential values left
+/// empty for the user to fill in (a spec carries none). `Ok(Some(warning))`
+/// is a scheme that mapped with a caveat; `Err(warning)` is one Nyawit API
+/// can't send.
+fn apply_scheme(
+    req: &mut SavedRequest,
+    label: &str,
+    name: &str,
+    definition: &Value,
+    required_scopes: &[String],
+) -> Result<Option<String>, String> {
+    let unsupported = |what: String| {
+        format!(
+            "{label} uses security scheme \"{name}\" ({what}), which Nyawit API can't send, so it was imported without auth"
+        )
+    };
+    let text = |field: &str| {
+        definition
+            .get(field)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    match definition.get("type").and_then(Value::as_str).unwrap_or("") {
+        "http" => {
+            let scheme = text("scheme");
+            if scheme.eq_ignore_ascii_case("basic") {
+                req.auth_type = AuthType::Basic;
+                Ok(None)
+            } else if scheme.eq_ignore_ascii_case("bearer") {
+                req.auth_type = AuthType::Bearer;
+                Ok(None)
+            } else if scheme.is_empty() {
+                Err(unsupported("an HTTP scheme with no name".to_owned()))
+            } else {
+                Err(unsupported(format!("HTTP scheme \"{scheme}\"")))
+            }
+        }
+        // Swagger 2 spells the same thing without the HTTP wrapper.
+        "basic" => {
+            req.auth_type = AuthType::Basic;
+            Ok(None)
+        }
+        "apiKey" => {
+            let location = match text("in").to_ascii_lowercase().as_str() {
+                "header" => ApiKeyLocation::Header,
+                "query" => ApiKeyLocation::Query,
+                other => {
+                    return Err(unsupported(if other.is_empty() {
+                        "an API key with no location".to_owned()
+                    } else {
+                        format!("an API key in \"{other}\"")
+                    }));
+                }
+            };
+            req.auth_type = AuthType::ApiKey;
+            req.api_key_name = text("name");
+            req.api_key_value.clear();
+            req.api_key_location = location;
+            Ok(None)
+        }
+        "oauth2" => {
+            let (auth_url, token_url, flow_scopes) = oauth2_parts(definition);
+            req.auth_type = AuthType::OAuth2;
+            req.oauth_auth_url = auth_url;
+            req.oauth_token_url = token_url;
+            req.oauth_client_id.clear();
+            req.oauth_client_secret.clear();
+            req.oauth_access_token.clear();
+            // The requirement's scopes are the ones this operation needs;
+            // only when it names none (as this app's own export writes) fall
+            // back to the scopes the flow declares.
+            req.oauth_scopes = if required_scopes.is_empty() {
+                flow_scopes.join(" ")
+            } else {
+                required_scopes.join(" ")
+            };
+            Ok(None)
+        }
+        "openIdConnect" => {
+            req.auth_type = AuthType::OAuth2;
+            req.oauth_auth_url = text("openIdConnectUrl");
+            req.oauth_token_url.clear();
+            req.oauth_client_id.clear();
+            req.oauth_client_secret.clear();
+            req.oauth_access_token.clear();
+            req.oauth_scopes = required_scopes.join(" ");
+            Ok(Some(format!(
+                "{label} uses security scheme \"{name}\" (OpenID Connect), which was imported as OAuth2 without a token URL, so fill in the token URL before sending"
+            )))
+        }
+        other => Err(unsupported(if other.is_empty() {
+            "a scheme with no type".to_owned()
+        } else {
+            format!("a \"{other}\" scheme")
+        })),
+    }
+}
+
+/// An `OAuth2` scheme's `(authorizationUrl, tokenUrl, scopes)`. OpenAPI 3 puts
+/// them in `flows`, one set per flow; Swagger 2 puts them on the scheme
+/// itself. The authorization-code flow wins, then implicit, password and
+/// client-credentials, with later flows only filling gaps the earlier ones
+/// left (as this app's exporter, which writes only authorizationCode, needs).
+fn oauth2_parts(definition: &Value) -> (String, String, Vec<String>) {
+    let mut auth_url = String::new();
+    let mut token_url = String::new();
+    let mut scopes: Vec<String> = Vec::new();
+    match definition.get("flows").and_then(Value::as_object) {
+        Some(flows) => {
+            for flow_name in ["authorizationCode", "implicit", "password", "clientCredentials"] {
+                if let Some(flow) = flows.get(flow_name) {
+                    fill_oauth2(flow, &mut auth_url, &mut token_url, &mut scopes);
+                }
+            }
+            for flow in flows.values() {
+                fill_oauth2(flow, &mut auth_url, &mut token_url, &mut scopes);
+            }
+        }
+        None => fill_oauth2(definition, &mut auth_url, &mut token_url, &mut scopes),
+    }
+    (auth_url, token_url, scopes)
+}
+
+/// Fill whichever of `auth_url` / `token_url` / `scopes` `flow` still lacks
+/// from one flow object.
+fn fill_oauth2(
+    flow: &Value,
+    auth_url: &mut String,
+    token_url: &mut String,
+    scopes: &mut Vec<String>,
+) {
+    if auth_url.is_empty() {
+        flow.get("authorizationUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .clone_into(auth_url);
+    }
+    if token_url.is_empty() {
+        flow.get("tokenUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .clone_into(token_url);
+    }
+    if scopes.is_empty() {
+        *scopes = scope_names(flow.get("scopes"));
+    }
+}
+
+/// A flow's scope names: the keys of its `scopes` object (the values are
+/// descriptions), or the strings of a `scopes` list.
+fn scope_names(scopes: Option<&Value>) -> Vec<String> {
+    match scopes {
+        Some(Value::Object(map)) => map.keys().cloned().collect(),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn operation_url(base_url: &str, path: &str, op: &Value) -> String {
@@ -543,6 +813,233 @@ paths:
         assert_eq!(col.name, "User API");
         assert_eq!(reqs.len(), 1);
         assert!(reqs[0].url.starts_with("https://api.example.com/v1/users"));
+    }
+
+    fn by_summary<'a>(requests: &'a [SavedRequest], summary: &str) -> &'a SavedRequest {
+        requests
+            .iter()
+            .find(|r| r.name == summary)
+            .unwrap_or_else(|| panic!("no request named {summary}"))
+    }
+
+    #[test]
+    fn security_fixture_maps_each_scheme_type_to_auth() {
+        let spec = include_str!("../../tests/fixtures/openapi-security.json");
+        let outcome = super::import(spec).unwrap();
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        let requests = &outcome.collections[0].requests;
+
+        let basic = by_summary(requests, "Basic op");
+        assert_eq!(basic.auth_type, AuthType::Basic);
+        assert_eq!(basic.basic_user, "");
+        assert_eq!(basic.basic_pass, "");
+
+        let bearer = by_summary(requests, "Bearer op");
+        assert_eq!(bearer.auth_type, AuthType::Bearer);
+        assert_eq!(bearer.bearer_token, "");
+
+        let key_header = by_summary(requests, "ApiKey header op");
+        assert_eq!(key_header.auth_type, AuthType::ApiKey);
+        assert_eq!(key_header.api_key_name, "X-Api-Key");
+        assert_eq!(key_header.api_key_location, ApiKeyLocation::Header);
+        assert_eq!(key_header.api_key_value, "");
+
+        let key_query = by_summary(requests, "ApiKey query op");
+        assert_eq!(key_query.auth_type, AuthType::ApiKey);
+        assert_eq!(key_query.api_key_name, "api_key");
+        assert_eq!(key_query.api_key_location, ApiKeyLocation::Query);
+
+        let oauth = by_summary(requests, "OAuth2 op");
+        assert_eq!(oauth.auth_type, AuthType::OAuth2);
+        assert_eq!(
+            oauth.oauth_auth_url,
+            "https://auth.example.com/oauth/authorize"
+        );
+        assert_eq!(oauth.oauth_token_url, "https://auth.example.com/oauth/token");
+        // The operation's requirement scopes, not every scope the flow declares.
+        assert_eq!(oauth.oauth_scopes, "read:pets");
+        assert_eq!(oauth.oauth_client_id, "");
+        assert_eq!(oauth.oauth_client_secret, "");
+        assert_eq!(oauth.oauth_access_token, "");
+
+        assert_eq!(by_summary(requests, "Open op").auth_type, AuthType::None);
+    }
+
+    #[test]
+    fn security_round_trips_through_the_openapi_exporter() {
+        use std::collections::BTreeMap;
+
+        use crate::import::ExportOptions;
+
+        fn auth_by_name(collections: &[ImportedCollection]) -> BTreeMap<String, String> {
+            collections[0]
+                .requests
+                .iter()
+                .map(|r| {
+                    (
+                        r.name.clone(),
+                        format!(
+                            "{:?}|{}|{}|{}|{}|{}",
+                            r.auth_type,
+                            r.api_key_name,
+                            r.api_key_location.as_str(),
+                            r.oauth_auth_url,
+                            r.oauth_token_url,
+                            r.oauth_scopes
+                        ),
+                    )
+                })
+                .collect()
+        }
+
+        let spec = include_str!("../../tests/fixtures/openapi-security.json");
+        let first = super::import(spec).unwrap().collections;
+        let exported = crate::import::openapi_export(
+            &first[0],
+            ExportOptions {
+                include_secrets: true,
+            },
+        );
+        let second = super::import(&exported).unwrap().collections;
+        assert_eq!(auth_by_name(&first), auth_by_name(&second), "{exported}");
+    }
+
+    #[test]
+    fn root_security_is_inherited_until_an_operation_overrides_it() {
+        let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"},
+            "components": {"securitySchemes": {
+                "bearerAuth": {"type": "http", "scheme": "bearer"},
+                "basicAuth": {"type": "http", "scheme": "basic"}}},
+            "security": [{"bearerAuth": []}],
+            "paths": {
+                "/inherit": {"get": {"summary": "Inherit"}},
+                "/none": {"get": {"summary": "Explicit none", "security": []}},
+                "/optional": {"get": {"summary": "Optional", "security": [{}]}},
+                "/basic": {"get": {"summary": "Basic", "security": [{"basicAuth": []}]}}
+            }}"#;
+        let outcome = super::import(spec).unwrap();
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        let requests = &outcome.collections[0].requests;
+        assert_eq!(by_summary(requests, "Inherit").auth_type, AuthType::Bearer);
+        assert_eq!(
+            by_summary(requests, "Explicit none").auth_type,
+            AuthType::None
+        );
+        assert_eq!(by_summary(requests, "Optional").auth_type, AuthType::None);
+        assert_eq!(by_summary(requests, "Basic").auth_type, AuthType::Basic);
+    }
+
+    #[test]
+    fn unknown_and_unsupported_schemes_warn_and_import_without_auth() {
+        let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"},
+            "components": {"securitySchemes": {
+                "digestAuth": {"type": "http", "scheme": "digest"}}},
+            "paths": {
+                "/missing": {"get": {"summary": "Missing", "security": [{"missingAuth": []}]}},
+                "/digest": {"get": {"summary": "Digest", "security": [{"digestAuth": []}]}}
+            }}"#;
+        let outcome = super::import(spec).unwrap();
+        let requests = &outcome.collections[0].requests;
+        assert_eq!(by_summary(requests, "Missing").auth_type, AuthType::None);
+        assert_eq!(by_summary(requests, "Digest").auth_type, AuthType::None);
+        assert_eq!(outcome.warnings.len(), 2, "{:?}", outcome.warnings);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|w| w.contains("missingAuth") && w.contains("GET /missing")),
+            "{:?}",
+            outcome.warnings
+        );
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|w| w.contains("digestAuth") && w.contains("can't send")),
+            "{:?}",
+            outcome.warnings
+        );
+    }
+
+    #[test]
+    fn openid_connect_imports_as_oauth2_without_a_token_url() {
+        let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"},
+            "components": {"securitySchemes": {
+                "oidc": {"type": "openIdConnect",
+                         "openIdConnectUrl": "https://idp.example.com/.well-known/openid-configuration"}}},
+            "paths": {
+                "/me": {"get": {"summary": "Me", "security": [{"oidc": ["openid"]}]}}
+            }}"#;
+        let outcome = super::import(spec).unwrap();
+        let req = &outcome.collections[0].requests[0];
+        assert_eq!(req.auth_type, AuthType::OAuth2);
+        assert_eq!(
+            req.oauth_auth_url,
+            "https://idp.example.com/.well-known/openid-configuration"
+        );
+        assert_eq!(req.oauth_token_url, "");
+        assert_eq!(req.oauth_scopes, "openid");
+        assert!(
+            outcome.warnings.iter().any(|w| w.contains("OpenID Connect")),
+            "{:?}",
+            outcome.warnings
+        );
+    }
+
+    #[test]
+    fn oauth2_flow_scopes_are_the_fallback_when_a_requirement_names_none() {
+        let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"},
+            "components": {"securitySchemes": {
+                "oauthClient": {"type": "oauth2", "flows": {
+                    "clientCredentials": {
+                        "tokenUrl": "https://auth.example.com/token",
+                        "scopes": {"billing:read": "Read billing"}}}}}},
+            "paths": {
+                "/billing": {"get": {"summary": "Billing", "security": [{"oauthClient": []}]}}
+            }}"#;
+        let outcome = super::import(spec).unwrap();
+        let req = &outcome.collections[0].requests[0];
+        assert_eq!(req.auth_type, AuthType::OAuth2);
+        assert_eq!(req.oauth_auth_url, "");
+        assert_eq!(req.oauth_token_url, "https://auth.example.com/token");
+        assert_eq!(req.oauth_scopes, "billing:read");
+    }
+
+    #[test]
+    fn swagger2_security_definitions_map_like_oas3_ones() {
+        let spec = r#"{"swagger": "2.0", "info": {"title": "T", "version": "1"},
+            "host": "api.example.com",
+            "securityDefinitions": {
+                "basicDef": {"type": "basic"},
+                "keyDef": {"type": "apiKey", "name": "X-Key", "in": "query"},
+                "oauthDef": {"type": "oauth2", "flow": "implicit",
+                             "authorizationUrl": "https://auth.example.com/authorize",
+                             "scopes": {"read": "Read", "write": "Write"}}},
+            "security": [{"keyDef": []}],
+            "paths": {
+                "/basic": {"get": {"summary": "Basic", "security": [{"basicDef": []}]}},
+                "/key": {"get": {"summary": "Key"}},
+                "/oauth": {"get": {"summary": "Oauth scoped", "security": [{"oauthDef": ["read"]}]}},
+                "/oauth-all": {"get": {"summary": "Oauth all", "security": [{"oauthDef": []}]}}
+            }}"#;
+        let outcome = super::import(spec).unwrap();
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        let requests = &outcome.collections[0].requests;
+        assert_eq!(by_summary(requests, "Basic").auth_type, AuthType::Basic);
+
+        let key = by_summary(requests, "Key");
+        assert_eq!(key.auth_type, AuthType::ApiKey);
+        assert_eq!(key.api_key_name, "X-Key");
+        assert_eq!(key.api_key_location, ApiKeyLocation::Query);
+
+        let scoped = by_summary(requests, "Oauth scoped");
+        assert_eq!(scoped.auth_type, AuthType::OAuth2);
+        assert_eq!(scoped.oauth_auth_url, "https://auth.example.com/authorize");
+        assert_eq!(scoped.oauth_token_url, "");
+        assert_eq!(scoped.oauth_scopes, "read");
+
+        let all = by_summary(requests, "Oauth all");
+        assert_eq!(all.oauth_scopes, "read write");
     }
 
     #[test]

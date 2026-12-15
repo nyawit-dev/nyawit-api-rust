@@ -7,6 +7,20 @@
 //! still shows the hardcoded English strings in `src/ui/**`.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+// The binary's modules are private by construction, so `pub` items are
+// unreachable from outside the crate by design; the workspace-wide
+// `unreachable_pub` warn would flag hundreds of internal items.
+#![allow(unreachable_pub)]
+// Structural exceptions, adopted with the workspace lints (see Cargo.toml):
+// the update loop is one match per message family and several view/test
+// functions exceed 100 lines by construction; iced handler signatures pass
+// messages by value; scroll/bench cast sites are bounded by the values
+// they cast. Splitting those properly is tracked work, not lint noise.
+#![allow(clippy::too_many_lines)]
+#![allow(clippy::needless_pass_by_value)]
+#![allow(clippy::cast_possible_wrap)]
+#![allow(clippy::cast_sign_loss)]
+#![allow(clippy::cast_possible_truncation)]
 
 rust_i18n::i18n!("locales", fallback = "en");
 

@@ -47,7 +47,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 /// The collection the Flows section lists and creates flows in: the
 /// active tab's saved collection, else the first collection.
-fn flow_collection<'a>(state: &'a AppState) -> Option<&'a crate::domain::collection::Collection> {
+fn flow_collection(state: &AppState) -> Option<&crate::domain::collection::Collection> {
     let saved_in = state
         .tabs
         .active_tab()
@@ -338,7 +338,7 @@ mod tests {
     fn big_tree(dir: &TempDir) -> AppState {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         state.collections = vec![Collection { id: "c".into(), name: "C".into(), created_at: 0, source: None, variables: Default::default() }];
-        let requests = (0..REQUESTS).map(|i| SavedRequest::new_in_group("c".into(), None, format!("Request {i}"), i as i64));
+        let requests = (0..REQUESTS).map(|i| SavedRequest::new_in_group("c".into(), None, format!("Request {i}"), i64::try_from(i).unwrap_or(i64::MAX)));
         state.requests.insert("c".into(), requests.collect());
         state.sidebar.expanded.insert("c".into());
         state

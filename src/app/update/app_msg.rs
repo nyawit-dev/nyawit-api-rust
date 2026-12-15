@@ -162,7 +162,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             t.extend_script_logs(scripts.logs);
 
             let body = match preview {
-                Preview::Text => t.response.as_ref().map(|r| r.body.clone()).unwrap_or_default(),
+                Preview::Text => t.response.as_ref().map_or_else(Default::default, |r| r.body.clone()),
                 Preview::Nothing => {
                     t.response_preview = crate::state::tabs::ResponsePreview::None;
                     t.viewer_processing = false;
@@ -349,7 +349,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 return Task::none();
             }
             let dirty = state.tabs.tabs.iter().any(|t| t.modified);
-            let writable = state.store.as_ref().is_some_and(|store| store.writable());
+            let writable = state.store.as_ref().is_some_and(super::super::store::Store::writable);
             let conflicts = crate::services::vcs::has_conflicts(&dir);
             match watcher_decision(dirty, state.modal_open(), conflicts, writable, state.git.jobs.is_busy()) {
                 WatcherDecision::Defer => {}

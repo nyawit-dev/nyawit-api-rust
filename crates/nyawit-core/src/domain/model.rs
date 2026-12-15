@@ -165,7 +165,7 @@ pub struct JwtAuth {
     pub subject: String,
 }
 
-/// OAuth2 authorization-code settings. On disk ([`SavedRequest`]) these are
+/// `OAuth2` authorization-code settings. On disk ([`SavedRequest`]) these are
 /// the flat `oauth_*` fields; only `access_token` is sent, as a bearer
 /// token — the URLs, client identity and scopes drive the browser flow in
 /// `nyawit-http`'s `oauth` module.

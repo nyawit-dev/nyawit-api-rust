@@ -128,10 +128,9 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
                 blame,
                 ..
             }) = &mut state.collab_dialog
+                && *open_path == path
             {
-                if *open_path == path {
-                    *blame = Some(result);
-                }
+                *blame = Some(result);
             }
             Task::none()
         }
@@ -234,7 +233,7 @@ fn typed(state: &mut AppState, name: String) {
 /// window (another Nyawit API holds the data, or the registry couldn't be
 /// read) switching or deleting would race the window that owns the data.
 fn may_manage(state: &mut AppState) -> bool {
-    if state.store.as_ref().is_some_and(|store| store.writable()) {
+    if state.store.as_ref().is_some_and(super::super::store::Store::writable) {
         return true;
     }
     state.chrome.open_menu = None;
@@ -438,7 +437,7 @@ pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorksp
     state.git_new_branch.clear();
     state.git_diff = None;
     state.git = crate::state::git::GitPanel::load(&state.data_dir);
-    state.git_active_repo = crate::services::repos::WORKSPACE_ID.to_owned();
+    crate::services::repos::WORKSPACE_ID.clone_into(&mut state.git_active_repo);
     state.git_repo_summaries.clear();
     state.git_clone_url.clear();
     state.git_history_search.clear();
@@ -452,6 +451,239 @@ pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorksp
         crate::app::session::restore_settings(state, sess);
     }
 }
+
+/// Reloads the active workspace from its files after they changed under
+/// the app (conflict resolution, history restore, pull).
+fn reload_workspace(state: &mut AppState) {
+    let dir = state.workspace_dir.clone();
+    reload_from_files(state, dir);
+}
+
+/// Reloads `dir`'s workspace into `state`. Flushing and releasing the
+/// current store and data lock first is essential: `load_workspace` opens
+/// the same folder's database afresh, and this window's own lock would
+/// otherwise make that open read-only ("already open in another window"
+/// — our own lock), silently keeping the old in-memory state.
+pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
+    if let Some(store) = &state.store
+        && let Err(e) = store.flush()
+    {
+        log::warn!("flushing queued writes before reloading the workspace: {e}");
+    }
+    state.store = None;
+    state._data_lock = None;
+    let loaded = crate::app::boot::load_workspace(&dir, true);
+    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
+        apply(state, loaded, dir);
+    } else if let Some(error) = &loaded.storage_error {
+        state.storage_error = Some(error.clone());
+    }
+}
+
+
+/// Opens the conflict resolver, or says there is nothing to resolve.
+fn open_conflicts(state: &mut AppState) {
+    state.chrome.open_menu = None;
+    crate::app::boot::persist_file_workspace(state);
+    match crate::services::vcs::conflicts(&state.workspace_dir) {
+        Ok(files) if files.is_empty() => {
+            state.status_message =
+                Some("No merge conflicts in the workspace files.".to_owned());
+        }
+        Ok(files) => {
+            state.collab_dialog = Some(CollabDialog::Conflicts {
+                files,
+                selected: 0,
+                error: None,
+            });
+        }
+        Err(e) => state.status_message = Some(format!("Merge conflicts: {e}")),
+    }
+}
+
+fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
+    if !may_manage(state) {
+        return;
+    }
+    let Some(CollabDialog::Conflicts {
+        files, selected, ..
+    }) = &state.collab_dialog
+    else {
+        return;
+    };
+    let Some(path) = files.get(*selected).map(|f| f.path.clone()) else {
+        return;
+    };
+    let resolution = match choice {
+        ConflictChoice::Ours => crate::services::vcs::Resolution::Ours,
+        ConflictChoice::Theirs => crate::services::vcs::Resolution::Theirs,
+        ConflictChoice::Both => crate::services::vcs::Resolution::Both,
+    };
+    match crate::services::vcs::resolve_conflict(&state.workspace_dir, &path, &resolution) {
+        Ok(remaining) if remaining.is_empty() => {
+            state.collab_dialog = None;
+            reload_workspace(state);
+            state.status_message = Some(format!(
+                "Resolved {path}. All conflicts are resolved — commit to finish the merge."
+            ));
+        }
+        Ok(remaining) => {
+            let left = remaining.len();
+            state.collab_dialog = Some(CollabDialog::Conflicts {
+                files: remaining,
+                selected: 0,
+                error: None,
+            });
+            state.status_message =
+                Some(format!("Resolved {path}; {left} conflict(s) left."));
+        }
+        Err(e) => {
+            if let Some(CollabDialog::Conflicts { error, .. }) = &mut state.collab_dialog {
+                *error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+/// Opens one saved request's Git history: the commits that touched its
+/// YAML file in the workspace repository.
+fn open_request_history(state: &mut AppState, request_id: &str) {
+    state.chrome.open_menu = None;
+    state.sidebar.context_menu = None;
+    crate::app::boot::persist_file_workspace(state);
+    let request_name = state
+        .requests
+        .values()
+        .flatten()
+        .find(|r| r.id == request_id)
+        .map_or_else(|| "Request".to_owned(), |r| r.name.clone());
+    let path = nyawit_store::file_workspace::FileWorkspace::open(
+        &state.workspace_dir,
+        state.workspaces.active().name.as_str(),
+    )
+    .and_then(|files| files.request_path(request_id));
+    let path = match path {
+        Ok(Some(path)) => path.to_string_lossy().replace('\\', "/"),
+        Ok(None) => {
+            state.status_message = Some(
+                "This request has no workspace file yet; save it first.".to_owned(),
+            );
+            return;
+        }
+        Err(e) => {
+            state.status_message = Some(format!("Request history: {e}"));
+            return;
+        }
+    };
+    let commits = crate::services::vcs::file_log(&state.workspace_dir, &path, 50);
+    let (selected, preview) = match commits.first() {
+        Some(commit) => (
+            Some(0),
+            crate::services::vcs::file_at_commit(&state.workspace_dir, &commit.id, &path)
+                .ok()
+                .flatten(),
+        ),
+        None => (None, None),
+    };
+    state.collab_dialog = Some(CollabDialog::RequestHistory {
+        request_name,
+        path,
+        commits,
+        selected,
+        preview,
+        blame: None,
+        show_blame: false,
+        error: None,
+    });
+}
+
+/// Reads the open request's per-line blame off the UI thread and sends the
+/// lines back as [`WorkspaceMsg::RequestBlameLoaded`].
+fn load_request_blame(state: &mut AppState) -> Task<Message> {
+    let Some(CollabDialog::RequestHistory { path, .. }) = &state.collab_dialog else {
+        return Task::none();
+    };
+    let dir = state.workspace_dir.clone();
+    let path = path.clone();
+    let path_for_msg = path.clone();
+    Task::perform(
+        async move {
+            match tokio::task::spawn_blocking(move || {
+                crate::services::vcs::blame_file(&dir, &path)
+            })
+            .await
+            {
+                Ok(Ok(lines)) => Ok(lines),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(format!("Could not load blame: {e}")),
+            }
+        },
+        move |result| Message::Workspace(WorkspaceMsg::RequestBlameLoaded {
+            path: path_for_msg.clone(),
+            result,
+        }),
+    )
+}
+
+fn select_history_commit(state: &mut AppState, index: usize) {
+    let Some(CollabDialog::RequestHistory {
+        path,
+        commits,
+        selected,
+        preview,
+        ..
+    }) = &mut state.collab_dialog
+    else {
+        return;
+    };
+    let Some(commit) = commits.get(index) else {
+        return;
+    };
+    *selected = Some(index);
+    *preview = crate::services::vcs::file_at_commit(&state.workspace_dir, &commit.id, path)
+        .ok()
+        .flatten();
+}
+
+fn restore_history(state: &mut AppState) {
+    if !may_manage(state) {
+        return;
+    }
+    let Some(CollabDialog::RequestHistory {
+        request_name,
+        path,
+        commits,
+        selected,
+        ..
+    }) = &state.collab_dialog
+    else {
+        return;
+    };
+    let Some(commit) = selected.and_then(|i| commits.get(i)) else {
+        return;
+    };
+    let (request_name, path, commit_id) = (
+        request_name.clone(),
+        path.clone(),
+        commit.id.clone(),
+    );
+    match crate::services::vcs::restore_file(&state.workspace_dir, &commit_id, &path) {
+        Ok(_) => {
+            state.collab_dialog = None;
+            reload_workspace(state);
+            state.status_message = Some(format!(
+                "'{request_name}' restored from {}. Review and commit to keep it.",
+                &commit_id[..commit_id.len().min(8)]
+            ));
+        }
+        Err(e) => {
+            if let Some(CollabDialog::RequestHistory { error, .. }) = &mut state.collab_dialog {
+                *error = Some(e.to_string());
+            }
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -767,236 +999,5 @@ mod tests {
         assert!(status.contains("read-only"), "{status}");
         send(&mut second, WorkspaceMsg::CreateOpened);
         assert!(second.workspace_dialog.is_none());
-    }
-}
-
-/// Opens the conflict resolver, or says there is nothing to resolve.
-fn open_conflicts(state: &mut AppState) {
-    state.chrome.open_menu = None;
-    crate::app::boot::persist_file_workspace(state);
-    match crate::services::vcs::conflicts(&state.workspace_dir) {
-        Ok(files) if files.is_empty() => {
-            state.status_message =
-                Some("No merge conflicts in the workspace files.".to_owned());
-        }
-        Ok(files) => {
-            state.collab_dialog = Some(CollabDialog::Conflicts {
-                files,
-                selected: 0,
-                error: None,
-            });
-        }
-        Err(e) => state.status_message = Some(format!("Merge conflicts: {e}")),
-    }
-}
-
-fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
-    if !may_manage(state) {
-        return;
-    }
-    let Some(CollabDialog::Conflicts {
-        files, selected, ..
-    }) = &state.collab_dialog
-    else {
-        return;
-    };
-    let Some(path) = files.get(*selected).map(|f| f.path.clone()) else {
-        return;
-    };
-    let resolution = match choice {
-        ConflictChoice::Ours => crate::services::vcs::Resolution::Ours,
-        ConflictChoice::Theirs => crate::services::vcs::Resolution::Theirs,
-        ConflictChoice::Both => crate::services::vcs::Resolution::Both,
-    };
-    match crate::services::vcs::resolve_conflict(&state.workspace_dir, &path, &resolution) {
-        Ok(remaining) if remaining.is_empty() => {
-            state.collab_dialog = None;
-            reload_workspace(state);
-            state.status_message = Some(format!(
-                "Resolved {path}. All conflicts are resolved — commit to finish the merge."
-            ));
-        }
-        Ok(remaining) => {
-            let left = remaining.len();
-            state.collab_dialog = Some(CollabDialog::Conflicts {
-                files: remaining,
-                selected: 0,
-                error: None,
-            });
-            state.status_message =
-                Some(format!("Resolved {path}; {left} conflict(s) left."));
-        }
-        Err(e) => {
-            if let Some(CollabDialog::Conflicts { error, .. }) = &mut state.collab_dialog {
-                *error = Some(e.to_string());
-            }
-        }
-    }
-}
-
-/// Opens one saved request's Git history: the commits that touched its
-/// YAML file in the workspace repository.
-fn open_request_history(state: &mut AppState, request_id: &str) {
-    state.chrome.open_menu = None;
-    state.sidebar.context_menu = None;
-    crate::app::boot::persist_file_workspace(state);
-    let request_name = state
-        .requests
-        .values()
-        .flatten()
-        .find(|r| r.id == request_id)
-        .map_or_else(|| "Request".to_owned(), |r| r.name.clone());
-    let path = nyawit_store::file_workspace::FileWorkspace::open(
-        &state.workspace_dir,
-        state.workspaces.active().name.as_str(),
-    )
-    .and_then(|files| files.request_path(request_id));
-    let path = match path {
-        Ok(Some(path)) => path.to_string_lossy().replace('\\', "/"),
-        Ok(None) => {
-            state.status_message = Some(
-                "This request has no workspace file yet; save it first.".to_owned(),
-            );
-            return;
-        }
-        Err(e) => {
-            state.status_message = Some(format!("Request history: {e}"));
-            return;
-        }
-    };
-    let commits = crate::services::vcs::file_log(&state.workspace_dir, &path, 50);
-    let (selected, preview) = match commits.first() {
-        Some(commit) => (
-            Some(0),
-            crate::services::vcs::file_at_commit(&state.workspace_dir, &commit.id, &path)
-                .ok()
-                .flatten(),
-        ),
-        None => (None, None),
-    };
-    state.collab_dialog = Some(CollabDialog::RequestHistory {
-        request_name,
-        path,
-        commits,
-        selected,
-        preview,
-        blame: None,
-        show_blame: false,
-        error: None,
-    });
-}
-
-/// Reads the open request's per-line blame off the UI thread and sends the
-/// lines back as [`WorkspaceMsg::RequestBlameLoaded`].
-fn load_request_blame(state: &mut AppState) -> Task<Message> {
-    let Some(CollabDialog::RequestHistory { path, .. }) = &state.collab_dialog else {
-        return Task::none();
-    };
-    let dir = state.workspace_dir.clone();
-    let path = path.clone();
-    let path_for_msg = path.clone();
-    Task::perform(
-        async move {
-            match tokio::task::spawn_blocking(move || {
-                crate::services::vcs::blame_file(&dir, &path)
-            })
-            .await
-            {
-                Ok(Ok(lines)) => Ok(lines),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(e) => Err(format!("Could not load blame: {e}")),
-            }
-        },
-        move |result| Message::Workspace(WorkspaceMsg::RequestBlameLoaded {
-            path: path_for_msg.clone(),
-            result,
-        }),
-    )
-}
-
-fn select_history_commit(state: &mut AppState, index: usize) {
-    let Some(CollabDialog::RequestHistory {
-        path,
-        commits,
-        selected,
-        preview,
-        ..
-    }) = &mut state.collab_dialog
-    else {
-        return;
-    };
-    let Some(commit) = commits.get(index) else {
-        return;
-    };
-    *selected = Some(index);
-    *preview = crate::services::vcs::file_at_commit(&state.workspace_dir, &commit.id, path)
-        .ok()
-        .flatten();
-}
-
-fn restore_history(state: &mut AppState) {
-    if !may_manage(state) {
-        return;
-    }
-    let Some(CollabDialog::RequestHistory {
-        request_name,
-        path,
-        commits,
-        selected,
-        ..
-    }) = &state.collab_dialog
-    else {
-        return;
-    };
-    let Some(commit) = selected.and_then(|i| commits.get(i)) else {
-        return;
-    };
-    let (request_name, path, commit_id) = (
-        request_name.clone(),
-        path.clone(),
-        commit.id.clone(),
-    );
-    match crate::services::vcs::restore_file(&state.workspace_dir, &commit_id, &path) {
-        Ok(_) => {
-            state.collab_dialog = None;
-            reload_workspace(state);
-            state.status_message = Some(format!(
-                "'{request_name}' restored from {}. Review and commit to keep it.",
-                &commit_id[..commit_id.len().min(8)]
-            ));
-        }
-        Err(e) => {
-            if let Some(CollabDialog::RequestHistory { error, .. }) = &mut state.collab_dialog {
-                *error = Some(e.to_string());
-            }
-        }
-    }
-}
-
-/// Reloads the active workspace from its files after they changed under
-/// the app (conflict resolution, history restore, pull).
-fn reload_workspace(state: &mut AppState) {
-    let dir = state.workspace_dir.clone();
-    reload_from_files(state, dir);
-}
-
-/// Reloads `dir`'s workspace into `state`. Flushing and releasing the
-/// current store and data lock first is essential: `load_workspace` opens
-/// the same folder's database afresh, and this window's own lock would
-/// otherwise make that open read-only ("already open in another window"
-/// — our own lock), silently keeping the old in-memory state.
-pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
-    if let Some(store) = &state.store
-        && let Err(e) = store.flush()
-    {
-        log::warn!("flushing queued writes before reloading the workspace: {e}");
-    }
-    state.store = None;
-    state._data_lock = None;
-    let loaded = crate::app::boot::load_workspace(&dir, true);
-    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
-        apply(state, loaded, dir);
-    } else if let Some(error) = &loaded.storage_error {
-        state.storage_error = Some(error.clone());
     }
 }

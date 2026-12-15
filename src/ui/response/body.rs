@@ -462,9 +462,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     let content_type = resp
         .headers
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.clone())
-        .unwrap_or_else(|| "unknown type".to_owned());
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type")).map_or_else(|| "unknown type".to_owned(), |(_, value)| value.clone());
 
     let size_str = if resp.body_size < 1024 {
         format!("{} B", resp.body_size)

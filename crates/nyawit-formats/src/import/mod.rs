@@ -4,6 +4,7 @@
 
 pub mod asyncapi;
 pub mod bruno;
+pub mod har;
 pub mod httpie;
 pub mod httpie_export;
 pub mod insomnia;
@@ -17,6 +18,7 @@ pub use bruno::{
     export_bru as bruno_export_bru, export_bru_with_environments, export_yaml as bruno_export_yaml,
     export_yaml_with_environments,
 };
+pub use har::export as har_export;
 pub use openapi_export::{export as openapi_export, export_yaml as openapi_export_yaml};
 pub use registry::{Confidence, FormatRegistry, Importer};
 
