@@ -631,6 +631,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         keybindings: std::collections::BTreeMap::new(),
         keybinding_drafts: std::collections::BTreeMap::new(),
         keybinding_error: None,
+        keybinding_capture: None,
         session_dirty: false,
         session_changed_at: std::time::Instant::now(),
         keyboard_modifiers: iced::keyboard::Modifiers::default(),

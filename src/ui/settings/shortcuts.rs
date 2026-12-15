@@ -20,10 +20,11 @@ use super::rule;
 /// One row of Settings → Shortcuts: a stable binding id, its label, the keys
 /// it is shown with, its stock chord and whether the user may rebind it.
 ///
-/// Only the actions handled by `ui::layout::{app,loading}_shortcuts` are
-/// editable. The rest are handled in `app::subscription` (a plain-fn global
-/// listener), in `ui::widgets::key_guard` (Ctrl+Enter sends), or are ranges
-/// (Alt+1–9, the three zoom chords) and stay fixed — see the page hint.
+/// Every action matched by its chord in force — in
+/// `ui::layout::{app,loading}_shortcuts`, in the global key listener
+/// (`app::subscription`), or in the key guard (Send) — is editable. The
+/// ranges (Alt+1–9, the three zoom chords) and closing a dialog stay
+/// fixed — see the page hint.
 struct ShortcutDef {
     id: &'static str,
     label: &'static str,
@@ -40,7 +41,7 @@ const SHORTCUTS: [ShortcutDef; 13] = [
         keys: "Enter",
         with_modifier: true,
         default_chord: "ctrl+enter",
-        editable: false,
+        editable: true,
     },
     ShortcutDef {
         id: "new_tab",
@@ -48,7 +49,7 @@ const SHORTCUTS: [ShortcutDef; 13] = [
         keys: "T",
         with_modifier: true,
         default_chord: "ctrl+t",
-        editable: false,
+        editable: true,
     },
     ShortcutDef {
         id: "close_tab",
@@ -56,7 +57,7 @@ const SHORTCUTS: [ShortcutDef; 13] = [
         keys: "W",
         with_modifier: true,
         default_chord: "ctrl+w",
-        editable: false,
+        editable: true,
     },
     ShortcutDef {
         id: "save_request",
@@ -88,7 +89,7 @@ const SHORTCUTS: [ShortcutDef; 13] = [
         keys: "F",
         with_modifier: true,
         default_chord: "ctrl+f",
-        editable: false,
+        editable: true,
     },
     ShortcutDef {
         id: "copy_as_curl",
@@ -96,7 +97,7 @@ const SHORTCUTS: [ShortcutDef; 13] = [
         keys: "E",
         with_modifier: true,
         default_chord: "ctrl+e",
-        editable: false,
+        editable: true,
     },
     ShortcutDef {
         id: "import_curl",
@@ -104,7 +105,7 @@ const SHORTCUTS: [ShortcutDef; 13] = [
         keys: "I",
         with_modifier: true,
         default_chord: "ctrl+i",
-        editable: false,
+        editable: true,
     },
     ShortcutDef {
         id: "next_tab",
@@ -464,6 +465,18 @@ fn editable_control<'a>(
             .align_y(Alignment::Center)
     ]
     .spacing(SPACE_MD);
+    // Press-to-capture: the next key press becomes this row's chord
+    // instead of being typed or fired.
+    let capturing = state.keybinding_capture.as_deref() == Some(def.id);
+    controls = controls.push(small_button(
+        t,
+        if capturing {
+            t!("settings.shortcuts.capturing").to_string()
+        } else {
+            t!("settings.shortcuts.capture").to_string()
+        },
+        Message::Settings(SettingsMsg::KeybindingCaptureStarted(def.id.to_owned())),
+    ));
     if state.keybindings.contains_key(def.id) {
         controls = controls.push(small_button(
             t,
@@ -600,7 +613,15 @@ mod tests {
             None,
             "empty disables"
         );
-        assert!(is_editable("next_tab") && !is_editable("send_request") && !is_editable("zoom"));
+        assert!(
+            is_editable("next_tab")
+                && is_editable("send_request")
+                && is_editable("new_tab")
+                && is_editable("find_in_response")
+                && !is_editable("zoom")
+                && !is_editable("switch_to_tab")
+                && !is_editable("close_dialog")
+        );
     }
 
     #[test]

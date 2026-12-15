@@ -150,17 +150,21 @@ where
                 ..
             }) = event
         {
-            use keyboard::key::Named;
-            // Always intercept Cmd+Enter so body editors don't also insert a newline.
-            if *key == keyboard::Key::Named(Named::Enter) && modifiers.command() {
-                shell.publish(self.on_send.clone());
-                shell.capture_event();
-                return;
-            }
+            // The shortcut map runs first so press-to-capture can claim a
+            // press before it also fires the action it names.
             if let Some(map) = self.shortcuts
                 && let Some(message) = map(key, *modifiers)
             {
                 shell.publish(message);
+                shell.capture_event();
+                return;
+            }
+            // Always intercept the chord in force for Send (stock
+            // Cmd+Enter) so body editors don't also insert a newline when
+            // it is the Enter chord; a rebound chord is matched in the
+            // layout's mirror instead of a hard-coded key.
+            if crate::ui::layout::send_chord_matches(key, *modifiers) {
+                shell.publish(self.on_send.clone());
                 shell.capture_event();
                 return;
             }

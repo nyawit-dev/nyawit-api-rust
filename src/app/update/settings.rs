@@ -9,8 +9,14 @@ const MAX_ZOOM: f64 = 2.0;
 
 pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
     match msg {
-        SettingsMsg::PageSelected(page) => state.settings_page = Some(page),
-        SettingsMsg::Closed => state.settings_page = None,
+        SettingsMsg::PageSelected(page) => {
+            state.keybinding_capture = None;
+            state.settings_page = Some(page)
+        }
+        SettingsMsg::Closed => {
+            state.keybinding_capture = None;
+            state.settings_page = None
+        }
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);
@@ -57,12 +63,30 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.keybindings.remove(&id);
             state.keybinding_drafts.remove(&id);
             state.keybinding_error = None;
+            if state.keybinding_capture.as_deref() == Some(id.as_str()) {
+                state.keybinding_capture = None;
+            }
         }
         SettingsMsg::KeybindingsReset => {
             state.keybindings.clear();
             state.keybinding_drafts.clear();
             state.keybinding_error = None;
+            state.keybinding_capture = None;
         }
+        SettingsMsg::KeybindingCaptureStarted(id) => {
+            // Pressing Capture for the action already listening cancels it.
+            state.keybinding_capture = if state.keybinding_capture.as_deref() == Some(id.as_str()) {
+                None
+            } else {
+                Some(id)
+            };
+        }
+        SettingsMsg::KeybindingCaptured(chord) => {
+            if let Some(id) = state.keybinding_capture.take() {
+                edit_keybinding(state, &id, chord);
+            }
+        }
+        SettingsMsg::KeybindingCaptureCancelled => state.keybinding_capture = None,
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => {
             state.auto_check_updates = !state.auto_check_updates
@@ -276,6 +300,39 @@ mod tests {
         );
         let _ = send(&mut state, SettingsMsg::KeybindingReset("focus_url".into()));
         assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
+    }
+
+    #[test]
+    fn a_captured_chord_applies_and_escape_cancels() {
+        let (mut state, _dir) = app();
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingCaptureStarted("send_request".into()),
+        );
+        assert_eq!(state.keybinding_capture.as_deref(), Some("send_request"));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingCaptured("ctrl+shift+enter".into()),
+        );
+        assert!(state.keybinding_capture.is_none());
+        assert_eq!(
+            state.keybindings.get("send_request").map(String::as_str),
+            Some("ctrl+shift+enter")
+        );
+
+        // Starting capture again for the same action cancels it.
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingCaptureStarted("new_tab".into()),
+        );
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingCaptureStarted("new_tab".into()),
+        );
+        assert!(state.keybinding_capture.is_none());
+        let _ = send(&mut state, SettingsMsg::KeybindingCaptureCancelled);
+        assert!(state.keybinding_capture.is_none());
+        assert!(!state.keybindings.contains_key("new_tab"));
     }
 
     #[test]

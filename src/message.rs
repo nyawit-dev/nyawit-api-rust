@@ -998,6 +998,13 @@ pub enum SettingsMsg {
     KeybindingReset(String),
     /// Every editable action back to its stock chord.
     KeybindingsReset,
+    /// Begin press-to-capture for this action id (again to cancel): the
+    /// next key press is taken as its chord instead of acting.
+    KeybindingCaptureStarted(String),
+    /// A chord captured by press-to-capture, in canonical form.
+    KeybindingCaptured(String),
+    /// Press-to-capture abandoned (Escape or leaving the page).
+    KeybindingCaptureCancelled,
     /// The PAC script URL, typed (empty turns PAC off).
     PacUrlChanged(String),
     #[cfg(feature = "self-update")]

@@ -488,27 +488,76 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         return None;
     };
 
+    // Press-to-capture (Settings → Shortcuts) claims the press first, so
+    // the key being captured never also fires the action it names.
+    if let Some(message) = crate::ui::layout::capture_keybinding(&key, modifiers) {
+        return Some(message);
+    }
+    // The rebindable actions handled here (the rest live in the key
+    // guard's shortcut map) match the chord in force for their id; a
+    // rebound press is taken before the stock match below, and each stock
+    // arm stands only while its id has no override. Ctrl+P and
+    // Ctrl+Shift+F stay as stock palette aliases alongside the rebound
+    // chord, like the PageDown/PageUp tab aliases.
+    let bindings = crate::ui::layout::active_keybindings();
+    if let Some(pressed) = crate::ui::settings::shortcuts::chord_from_key(&key, modifiers) {
+        let bound = |id: &str| {
+            crate::ui::settings::shortcuts::effective_chord(&bindings, id)
+                .is_some_and(|chord| chord == pressed)
+        };
+        if bound("new_tab") {
+            return Some(Message::Request(RequestMsg::NewTab));
+        }
+        if bound("close_tab") {
+            return Some(Message::Request(RequestMsg::CloseCurrentTab));
+        }
+        if bound("copy_as_curl") {
+            return Some(Message::Request(RequestMsg::ExportCurl));
+        }
+        if bound("import_curl") {
+            return Some(Message::Request(RequestMsg::ImportFromClipboard));
+        }
+        if bound("find_in_response") {
+            return Some(Message::Response(ResponseMsg::SearchOpen));
+        }
+        if bound("command_palette") {
+            return Some(Message::Palette(PaletteMsg::Open));
+        }
+    }
+
     match key.as_ref() {
         keyboard::Key::Character("p") if modifiers.command() => {
             Some(Message::Palette(PaletteMsg::Open))
         }
-        keyboard::Key::Character("t") if modifiers.command() => {
+        keyboard::Key::Character("t")
+            if modifiers.command() && !bindings.contains_key("new_tab") =>
+        {
             Some(Message::Request(RequestMsg::NewTab))
         }
-        keyboard::Key::Character("w") if modifiers.command() => {
+        keyboard::Key::Character("w")
+            if modifiers.command() && !bindings.contains_key("close_tab") =>
+        {
             Some(Message::Request(RequestMsg::CloseCurrentTab))
         }
-        keyboard::Key::Character("e") if modifiers.command() => {
+        keyboard::Key::Character("e")
+            if modifiers.command() && !bindings.contains_key("copy_as_curl") =>
+        {
             Some(Message::Request(RequestMsg::ExportCurl))
         }
         // Import a curl/HTTPie command straight from the clipboard, bypassing
         // text widgets entirely: pasting megabytes into an input freezes
         // iced's shaping for minutes (see `URL_GUARD_LEN`), so huge commands
         // go through here instead of Ctrl+V. Explicit gesture, never polled.
-        keyboard::Key::Character("i") if modifiers.command() => {
+        keyboard::Key::Character("i")
+            if modifiers.command() && !bindings.contains_key("import_curl") =>
+        {
             Some(Message::Request(RequestMsg::ImportFromClipboard))
         }
-        keyboard::Key::Character("f") if modifiers.command() && !modifiers.shift() => {
+        keyboard::Key::Character("f")
+            if modifiers.command()
+                && !modifiers.shift()
+                && !bindings.contains_key("find_in_response") =>
+        {
             Some(Message::Response(ResponseMsg::SearchOpen))
         }
         keyboard::Key::Character("f") if modifiers.command() && modifiers.shift() => {

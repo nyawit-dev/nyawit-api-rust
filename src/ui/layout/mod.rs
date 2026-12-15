@@ -29,6 +29,7 @@ use style::{canvas_style, icon_btn_style};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     set_active_keybindings(&state.keybindings);
+    set_keybinding_capture(state.keybinding_capture.as_deref());
     let t = state.tokens();
     let custom_frame = !state.window_prefs.system_title_bar;
     // A press anywhere also closes an open collection row menu; the nested
@@ -367,22 +368,73 @@ fn set_active_keybindings(bindings: &std::collections::BTreeMap<String, String>)
     ACTIVE_KEYBINDINGS.with(|active| *active.borrow_mut() = bindings.clone());
 }
 
-fn active_keybindings() -> std::collections::BTreeMap<String, String> {
+pub(crate) fn active_keybindings() -> std::collections::BTreeMap<String, String> {
     ACTIVE_KEYBINDINGS.with(|active| active.borrow().clone())
+}
+
+thread_local! {
+    /// The action id press-to-capture is listening for, mirrored for the
+    /// plain-`fn` key paths (key guard map and the global listener) the
+    /// same way `ACTIVE_KEYBINDINGS` is. `None` when not capturing.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static KEYBINDING_CAPTURE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn set_keybinding_capture(id: Option<&str>) {
+    KEYBINDING_CAPTURE.with(|capture| *capture.borrow_mut() = id.map(ToOwned::to_owned));
+}
+
+/// One key press while press-to-capture listens: plain Escape cancels,
+/// any chordable press is taken as the binding. `None` when not capturing
+/// (or the key has no chord spelling, in which case capture stays armed).
+pub(crate) fn capture_keybinding(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
+    use crate::message::SettingsMsg;
+    use crate::ui::settings::shortcuts::chord_from_key;
+    use iced::keyboard::{Key, key::Named};
+    let id = KEYBINDING_CAPTURE.with(|capture| capture.borrow_mut().take())?;
+    if matches!(key.as_ref(), Key::Named(Named::Escape)) && modifiers.is_empty() {
+        return Some(Message::Settings(SettingsMsg::KeybindingCaptureCancelled));
+    }
+    match chord_from_key(key, modifiers) {
+        Some(chord) => Some(Message::Settings(SettingsMsg::KeybindingCaptured(chord))),
+        None => {
+            KEYBINDING_CAPTURE.with(|capture| *capture.borrow_mut() = Some(id));
+            None
+        }
+    }
+}
+
+/// Whether this press matches the chord in force for "send_request".
+/// The key guard asks before its stock Ctrl+Enter intercept, so a rebound
+/// or disabled Send chord replaces Ctrl+Enter instead of adding to it.
+pub(crate) fn send_chord_matches(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> bool {
+    use crate::ui::settings::shortcuts::{chord_from_key, effective_chord};
+    let bindings = active_keybindings();
+    effective_chord(&bindings, "send_request")
+        .is_some_and(|chord| chord_from_key(key, modifiers).as_deref() == Some(chord.as_str()))
 }
 
 /// Shortcuts every API client has that the global key listener lacks:
 /// Ctrl+L focuses the URL (browser muscle memory), Ctrl+K opens the palette
 /// (Postman/Insomnia/Bruno all use it), Ctrl+Tab / Ctrl+PageDown cycle tabs.
 ///
-/// The four actions Settings → Shortcuts can rebind are matched against the
+/// The actions Settings → Shortcuts can rebind are matched against the
 /// chord in force for their id; with no saved override that is the stock
 /// chord, checked as an exact canonical chord — the former
 /// `command && !alt && !shift` guards spell out the same thing. Ctrl+Tab's
 /// PageDown/PageUp aliases and Ctrl+/ (comment toggle, not in the list)
 /// stay hard-coded; a rebound or disabled "next tab" replaces its aliases
-/// along with its chord. Handling in `app::subscription` and in the key
-/// guard itself (Ctrl+Enter) is untouched.
+/// along with its chord. The remaining rebindable actions (new/close tab,
+/// find, cURL import/export) are matched the same way in the global key
+/// listener (`app::subscription`), and Send in the key guard, all against
+/// the same mirrored bindings.
 fn app_shortcuts(
     key: &iced::keyboard::Key,
     modifiers: iced::keyboard::Modifiers,
@@ -398,6 +450,11 @@ fn app_shortcuts_with(
     use crate::message::{AppMsg, PaletteMsg};
     use crate::ui::settings::shortcuts::{chord_from_key, chord_with_shift, effective_chord};
     use iced::keyboard::{Key, key::Named};
+    // Press-to-capture outranks every other binding, Send included: the
+    // key being captured must not also fire the action it names.
+    if let Some(message) = capture_keybinding(key, modifiers) {
+        return Some(message);
+    }
     if let Some(pressed) = chord_from_key(key, modifiers) {
         let bound = |id: &str| effective_chord(bindings, id).is_some_and(|chord| chord == pressed);
         // Taken here, ahead of the fields, so a text input never types the

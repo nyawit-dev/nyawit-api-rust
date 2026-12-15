@@ -202,6 +202,9 @@ pub struct AppState {
     pub keybinding_drafts: std::collections::BTreeMap<String, String>,
     /// Why the last chord text did not parse, shown under the list.
     pub keybinding_error: Option<String>,
+    /// Action id currently listening for a captured chord
+    /// (Settings → Shortcuts press-to-capture). Not persisted.
+    pub keybinding_capture: Option<String>,
 
     /// The session has changes not yet handed to the store.
     pub session_dirty: bool,
