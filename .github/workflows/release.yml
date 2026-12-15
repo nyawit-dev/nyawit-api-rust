@@ -157,6 +157,28 @@ jobs:
         # can never pick the CLI archive instead of the app.
         run: tar czf nyawit-cli-${{ matrix.arch }}-linux.tar.gz -C target/release nyawit-cli
 
+      - name: Build .deb package
+        # The .deb owns /usr/bin/nyawit, so build a variant with the in-app
+        # updater compiled out (see Cargo.toml features). This runs after the
+        # tarball/CLI above have already copied their binaries, so it cannot
+        # change those artifacts. dpkg-deb ships with Ubuntu runners.
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$ARCH" in
+            x86_64) DEB_ARCH=amd64 ;;
+            aarch64) DEB_ARCH=arm64 ;;
+            *) echo "::error::no Debian arch mapping for $ARCH" >&2; exit 1 ;;
+          esac
+          cargo build --release --no-default-features
+          chmod +x packaging/linux/deb/build-deb.sh
+          packaging/linux/deb/build-deb.sh \
+            target/release/nyawit "$VERSION" "$DEB_ARCH" \
+            "nyawit_${VERSION}_${DEB_ARCH}.deb"
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -164,6 +186,7 @@ jobs:
           files: |
             nyawit-linux-${{ matrix.arch }}.tar.gz
             nyawit-cli-${{ matrix.arch }}-linux.tar.gz
+            nyawit_*.deb
 
   # ── Nyawit API iced · macOS universal binary ─────────────────────────────────
   build-macos-iced:
@@ -337,6 +360,38 @@ jobs:
           Compress-Archive -Path target\release\nyawit.exe -DestinationPath nyawit-windows-${{ matrix.arch }}.zip
           Compress-Archive -Path target\release\nyawit-cli.exe -DestinationPath nyawit-cli-${{ matrix.arch }}-windows.zip
 
+      - name: Ensure NSIS is available
+        shell: pwsh
+        # makensis is normally preinstalled on GitHub Windows runners; fall
+        # back to Chocolatey so this job does not depend on image contents.
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $nsisDir = "C:\Program Files (x86)\NSIS"
+            if (-not (Test-Path $nsisDir)) { $nsisDir = "C:\Program Files\NSIS" }
+            Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+          }
+
+      - name: Build Windows setup installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $binary = (Resolve-Path target\release\nyawit.exe).Path
+          $icon = (Resolve-Path public\icon.ico).Path
+          $out = "nyawit-${{ matrix.arch }}-setup.exe"
+          $nsisArgs = @(
+            "/DVERSION=$env:VERSION"
+            "/DARCH=${{ matrix.arch }}"
+            "/DBINARY=$binary"
+            "/DICON=$icon"
+            "/DOUT=$out"
+            "packaging\windows\installer.nsi"
+          )
+          & makensis @nsisArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item $out | Select-Object Name, Length
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -344,6 +399,7 @@ jobs:
           files: |
             nyawit-windows-${{ matrix.arch }}.zip
             nyawit-cli-${{ matrix.arch }}-windows.zip
+            nyawit-${{ matrix.arch }}-setup.exe
 
   # ── Checksums the in-app updater verifies downloads against ──────────────────
   checksums:
@@ -362,7 +418,8 @@ jobs:
           set -euo pipefail
           mkdir assets
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
-            --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg'
+            --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg' \
+            --pattern '*.deb' --pattern '*.exe'
           (cd assets && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
 

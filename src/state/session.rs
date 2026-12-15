@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::tabs::TabSnapshot;
@@ -75,6 +77,16 @@ pub struct AppSession {
     /// Pin the handshake to TLS 1.3.
     #[serde(default)]
     pub tls_force_tls13: bool,
+    /// Extra root CA as a PEM file (Settings → Network & TLS). Absent is
+    /// the system store alone, as before this was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_ca_cert_path: Option<PathBuf>,
+    /// Client certificate for mTLS, as a PEM file. Needs the key too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_client_cert_path: Option<PathBuf>,
+    /// Private key for the mTLS client certificate, as a PEM file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_client_key_path: Option<PathBuf>,
     /// Check GitHub releases on launch (issue #57). Off by default: old
     /// sessions that predate the setting get the new quiet behavior too.
     #[serde(default)]

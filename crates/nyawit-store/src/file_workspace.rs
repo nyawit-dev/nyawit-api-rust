@@ -833,6 +833,7 @@ mod tests {
             jwt_algo: "HS256".into(),
             pre_request_script: String::new(),
             test_script: String::new(),
+            timeout_ms: None,
         }
     }
 

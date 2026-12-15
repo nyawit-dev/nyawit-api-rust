@@ -37,6 +37,9 @@ pub struct Request {
     /// What the scripting `cookie()` built-in reads. Not sent.
     pub script_cookies: Vec<KeyValue>,
     pub scripts: Scripts,
+    /// Per-request send timeout in milliseconds; `None` uses the caller's
+    /// default. See [`SavedRequest::timeout_ms`].
+    pub timeout_ms: Option<u64>,
 }
 
 /// The pre-request and test scripts.
@@ -442,6 +445,7 @@ impl From<SavedRequest> for Request {
                 pre_request: r.pre_request_script,
                 test: r.test_script,
             },
+            timeout_ms: r.timeout_ms,
         }
     }
 }
@@ -484,6 +488,7 @@ impl From<Request> for SavedRequest {
             jwt_algo: JWT_ALGO.to_owned(),
             pre_request_script: r.scripts.pre_request,
             test_script: r.scripts.test,
+            timeout_ms: r.timeout_ms,
         }
     }
 }
@@ -520,6 +525,8 @@ struct SavedRequestRef<'a> {
     jwt_algo: &'a str,
     pre_request_script: &'a str,
     test_script: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
 }
 
 impl Serialize for Request {
@@ -553,6 +560,7 @@ impl Serialize for Request {
             jwt_algo: JWT_ALGO,
             pre_request_script: &self.scripts.pre_request,
             test_script: &self.scripts.test,
+            timeout_ms: self.timeout_ms,
         }
         .serialize(serializer)
     }

@@ -89,10 +89,14 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
 
     let tab_id = tab.id.clone();
-    let runner = Runner::new(
-        ReqwestTransport::new(client),
-        send_options(state.request_timeout()),
-    );
+    // A per-request timeout the user typed wins over the app-wide default;
+    // zero never reaches here (the field treats it as unset).
+    let timeout = model
+        .timeout_ms
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or_else(|| state.request_timeout());
+    let runner = Runner::new(ReqwestTransport::new(client), send_options(timeout));
 
     Task::perform(
         async move {

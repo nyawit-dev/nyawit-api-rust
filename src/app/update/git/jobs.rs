@@ -53,8 +53,15 @@ fn start_next(state: &mut AppState) -> Task<Message> {
 fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
     match job {
         GitJob::Refresh => {
+            let generation = state.git.generation;
+            if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
+                let repos = repos_with_workspace(state);
+                return Some(blocking(move || {
+                    worker::refresh_workspace(&repos, generation)
+                }));
+            }
             let repos = state.git_repos.clone();
-            let (active, generation) = (state.git_active_repo.clone(), state.git.generation);
+            let active = state.git_active_repo.clone();
             with_tree(state, &state.git_active_repo, move |tree| {
                 worker::refresh(&repos, active, generation, &tree)
             })
@@ -71,9 +78,24 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
         } => {
             let committed = super::owned_collection_ids(state, &repo);
             let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
+            if repo == crate::services::repos::WORKSPACE_ID {
+                let path = state.workspace_dir.clone();
+                return Some(blocking(move || {
+                    worker::commit_workspace(&path, &identity, &message, note)
+                }));
+            }
             with_tree(state, &repo, move |tree| {
                 worker::commit(&tree, &identity, &message, note)
             })
+        }
+        GitJob::WorkspaceCommit { message, identity } => {
+            let committed =
+                super::owned_collection_ids(state, crate::services::repos::WORKSPACE_ID);
+            let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
+            let path = state.workspace_dir.clone();
+            Some(blocking(move || {
+                worker::commit_workspace(&path, &identity, &message, note)
+            }))
         }
         GitJob::SetRemote { repo, url } => {
             let path = repo_path(state, &repo)?;
@@ -92,6 +114,10 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
             Some(blocking(move || worker::push(&path)))
         }
         GitJob::Pull { repo } => {
+            if repo == crate::services::repos::WORKSPACE_ID {
+                let path = state.workspace_dir.clone();
+                return Some(blocking(move || worker::pull_workspace(&path)));
+            }
             let id = repo.clone();
             with_tree(state, &id, move |tree| worker::pull(repo, tree))
         }
@@ -185,11 +211,28 @@ pub(super) fn read_collections(
 }
 
 pub(super) fn repo_path(state: &AppState, repo: &str) -> Option<PathBuf> {
+    if repo == crate::services::repos::WORKSPACE_ID {
+        return Some(state.workspace_dir.clone());
+    }
     state
         .git_repos
         .iter()
         .find(|r| r.id == repo)
         .map(|r| r.path.clone())
+}
+
+/// The registry entries the panel lists, with the workspace folder first
+/// when it is the active repository.
+fn repos_with_workspace(state: &AppState) -> Vec<crate::services::repos::GitRepo> {
+    let mut repos = vec![crate::services::repos::GitRepo {
+        id: crate::services::repos::WORKSPACE_ID.to_owned(),
+        name: "Workspace".to_owned(),
+        path: state.workspace_dir.clone(),
+        remote_url: None,
+        collection_ids: Vec::new(),
+    }];
+    repos.extend(state.git_repos.iter().cloned());
+    repos
 }
 
 #[cfg(test)]

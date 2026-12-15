@@ -215,6 +215,23 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.modified = true;
             }
         }
+        RequestMsg::TimeoutEdited(text) => {
+            // The field's text is kept verbatim; only a parseable value (or
+            // an empty field, meaning the app-wide default) changes what a
+            // send would use.
+            let parsed = if text.trim().is_empty() {
+                Some(None)
+            } else {
+                text.trim().parse::<u64>().ok().filter(|ms| *ms > 0).map(Some)
+            };
+            if let Some(timeout_ms) = parsed
+                && tab.timeout_ms != timeout_ms
+            {
+                tab.timeout_ms = timeout_ms;
+                tab.modified = true;
+            }
+            tab.timeout_input = text;
+        }
         RequestMsg::TabSelected(t) => tab.active_request_tab = t,
         RequestMsg::BodyEdited(msg) => {
             let content_changed = editor_message_edits_content(&msg);
@@ -871,6 +888,9 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         // checkpoints itself.
         M::UrlEdited(Action::Edit(Edit::Paste(_))) | M::Pasted(_) | M::Send | M::TabSelected(_) => Break,
         M::MethodChanged(m) => picked(tab.method != *m, Keeps::Fields),
+        // Coalesced by the field's own text: compare what the input shows,
+        // not the parsed value an in-progress entry has not produced yet.
+        M::TimeoutEdited(v) => field(&tab.timeout_input, v, K::Timeout),
         M::HeaderAdded | M::ParamAdded => Discrete(Keeps::Fields),
         M::HeaderRemoved(id) | M::HeaderToggled(id) => picked(row(&tab.headers, id).is_some(), Keeps::Fields),
         M::ParamRemoved(id) | M::ParamToggled(id) => picked(row(&tab.params, id).is_some(), Keeps::Fields),

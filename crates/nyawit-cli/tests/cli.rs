@@ -173,6 +173,52 @@ fn json_output_reports_every_request() {
 }
 
 #[test]
+fn html_and_junit_reports_are_written() {
+    let dir = TempDir::new("cli-reports");
+    let file = collection_file(&dir);
+    let (base, server) = serve();
+    let html = dir.path().join("report.html");
+    let junit = dir.path().join("report.xml");
+    let html_arg = html.to_string_lossy().into_owned();
+    let junit_arg = junit.to_string_lossy().into_owned();
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--html",
+        &html_arg,
+        "--junit",
+        &junit_arg,
+    ]);
+
+    heads(&server);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+
+    let html_text = std::fs::read_to_string(&html).unwrap();
+    assert!(html_text.contains("<table"), "{html_text}");
+    assert!(
+        html_text.contains("Healthy") && html_text.contains("Broken"),
+        "{html_text}"
+    );
+
+    let xml = std::fs::read_to_string(&junit).unwrap();
+    assert!(
+        xml.contains("<testsuites") && xml.contains("<testsuite"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("<testcase") && xml.contains("<failure"),
+        "{xml}"
+    );
+    assert!(
+        xml.contains("tests=\"2\"") && xml.contains("failures=\"1\""),
+        "{xml}"
+    );
+}
+
+#[test]
 fn one_request_can_be_picked_by_name() {
     let dir = TempDir::new("cli-pick");
     let file = collection_file(&dir);

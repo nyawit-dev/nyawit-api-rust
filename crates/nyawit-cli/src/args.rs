@@ -19,6 +19,8 @@ Options:
   --insecure         Accept invalid TLS certificates
   --no-scripts       Don't run pre-request and test scripts
   --json             Print the results as JSON
+  --html <PATH>      Write an HTML report to this file
+  --junit <PATH>     Write a JUnit XML report to this file
   --data-dir <DIR>   Where the app keeps its data [default: the app's]
   -h, --help         Print this help
   -V, --version      Print the version
@@ -45,6 +47,8 @@ pub(crate) struct RunOptions {
     pub(crate) insecure: bool,
     pub(crate) scripts: bool,
     pub(crate) json: bool,
+    pub(crate) html: Option<PathBuf>,
+    pub(crate) junit: Option<PathBuf>,
     pub(crate) data_dir: Option<PathBuf>,
 }
 
@@ -80,6 +84,8 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
         insecure: false,
         scripts: true,
         json: false,
+        html: None,
+        junit: None,
         data_dir: None,
     };
     while let Some(arg) = args.next() {
@@ -116,6 +122,8 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
             "--insecure" => options.insecure = true,
             "--no-scripts" => options.scripts = false,
             "--json" => options.json = true,
+            "--html" => options.html = Some(PathBuf::from(value()?)),
+            "--junit" => options.junit = Some(PathBuf::from(value()?)),
             flag if flag.starts_with('-') => return Err(format!("unknown option '{flag}'")),
             _ if source.is_none() => source = Some(flag),
             extra => return Err(format!("unexpected argument '{extra}'")),
@@ -154,6 +162,9 @@ mod tests {
             "--insecure",
             "--no-scripts",
             "--json",
+            "--html",
+            "report.html",
+            "--junit=report.xml",
             "--data-dir",
             "/tmp/rm",
         ])
@@ -170,6 +181,8 @@ mod tests {
         assert_eq!(options.timeout, Duration::from_millis(1500));
         assert_eq!(options.request.as_deref(), Some("List"));
         assert!(options.insecure && options.json && !options.scripts);
+        assert_eq!(options.html, Some(PathBuf::from("report.html")));
+        assert_eq!(options.junit, Some(PathBuf::from("report.xml")));
         assert_eq!(options.data_dir, Some(PathBuf::from("/tmp/rm")));
     }
 
@@ -182,6 +195,8 @@ mod tests {
             "unknown option '--nope'"
         );
         assert_eq!(run(&["a", "--env"]).unwrap_err(), "--env needs a value");
+        assert_eq!(run(&["a", "--html"]).unwrap_err(), "--html needs a value");
+        assert_eq!(run(&["a", "--junit"]).unwrap_err(), "--junit needs a value");
         assert_eq!(
             run(&["a", "--var", "x"]).unwrap_err(),
             "--var takes KEY=VALUE, not 'x'"

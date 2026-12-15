@@ -1,5 +1,6 @@
 //! The collaboration dialogs: merge-conflict resolution (ours vs theirs,
-//! side by side) and one request's Git history (commits, preview, restore).
+//! side by side) and one request's Git history (commits, preview, restore)
+//! with a per-line blame tab.
 
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
@@ -115,10 +116,65 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
             commits,
             selected,
             preview,
+            blame,
+            show_blame,
             error,
         } => {
             let mut body = column![paragraph(t, path.clone()), Space::new().height(SPACE_MD)];
-            if commits.is_empty() {
+            let toggle = Message::Workspace(WorkspaceMsg::RequestBlameToggled);
+            // Clicking the already-active Blame tab reloads it.
+            let blame_click = if *show_blame {
+                Message::Workspace(WorkspaceMsg::RequestBlameOpened)
+            } else {
+                toggle.clone()
+            };
+            let tabs = row![
+                tab_button(t, "Commits", !*show_blame, toggle),
+                tab_button(t, "Blame", *show_blame, blame_click),
+            ]
+            .spacing(SPACE_XS);
+            body = body.push(tabs).push(Space::new().height(SPACE_MD));
+
+            if *show_blame {
+                match blame {
+                    Some(Ok(lines)) if !lines.is_empty() => {
+                        let mut list = column![];
+                        for line in lines {
+                            let date = chrono::DateTime::from_timestamp(line.timestamp, 0)
+                                .map(|when| when.format("%Y-%m-%d").to_string())
+                                .unwrap_or_default();
+                            list = list.push(
+                                text(format!(
+                                    "{:>4}  {:<8}  {:<14}  {}  {}",
+                                    line.line_no,
+                                    line.short_id,
+                                    line.author,
+                                    date,
+                                    line.text
+                                ))
+                                .font(MONO)
+                                .size(TEXT_CAPTION)
+                                .color(t.text_muted),
+                            );
+                        }
+                        body = body
+                            .push(label(t, "Committed version — last change per line"))
+                            .push(scroll::both(t, list).height(PANE_HEIGHT));
+                    }
+                    Some(Ok(_)) => {
+                        body = body.push(paragraph(
+                            t,
+                            "Nothing to blame: this file has no committed lines.",
+                        ));
+                    }
+                    Some(Err(e)) => {
+                        body = body.push(note(e.clone(), t.on_raised.status.error));
+                    }
+                    None => {
+                        body = body.push(paragraph(t, "Loading blame…"));
+                    }
+                }
+            } else if commits.is_empty() {
                 body = body.push(paragraph(
                     t,
                     "No commits touch this request yet. Initialize Git in the workspace \
@@ -171,6 +227,29 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
             .view(t)
         }
     }
+}
+
+/// One tab of the request dialog: the active one is filled, the other is a
+/// borderless ghost. Both press the same toggle message.
+fn tab_button<'a>(
+    t: &'static Tokens,
+    caption: &'static str,
+    active: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    button_on(
+        t,
+        Surface::Raised,
+        caption,
+        if active {
+            Variant::Secondary
+        } else {
+            Variant::Ghost
+        },
+        Size::Compact,
+    )
+    .on_press(on_press)
+    .into()
 }
 
 /// A selectable list row in a collab dialog.

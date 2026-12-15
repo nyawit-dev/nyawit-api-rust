@@ -117,6 +117,12 @@ pub struct SavedRequest {
     pub jwt_algo: String,
     pub pre_request_script: String,
     pub test_script: String,
+    /// Per-request send timeout in milliseconds. `None` (the default, and
+    /// what every file written before this field existed reads as) uses the
+    /// app-wide default. Skipped when serializing `None` so files written
+    /// by older builds stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 impl SavedRequest {
@@ -171,6 +177,7 @@ impl SavedRequest {
             jwt_algo: default_jwt_algo(),
             pre_request_script: String::new(),
             test_script: String::new(),
+            timeout_ms: None,
         }
     }
 }

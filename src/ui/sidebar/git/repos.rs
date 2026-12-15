@@ -3,7 +3,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, RepoHealth};
-use crate::services::repos::LOCAL_ID;
+use crate::services::repos::{LOCAL_ID, WORKSPACE_ID};
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, status_dot, tooltip};
@@ -53,7 +53,37 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
 
 pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
-    let mut list = column![section(t, "Repositories", Some(state.git_repos.len()), None)];
+    let mut list = column![section(t, "Repositories", Some(state.git_repos.len() + 1), None)];
+    // The workspace folder itself, whose YAML files are committable as-is.
+    // It has no remove action: it is the folder the app is working in.
+    {
+        let active = state.git_active_repo == WORKSPACE_ID;
+        let summary = state.git_repo_summaries.iter().find(|s| s.id == WORKSPACE_ID);
+        let dot = if active { t.accent } else { t.border_strong };
+        let mut content = row![
+            container(status_dot::dot(dot)).width(CONTROL_SM).center_x(CONTROL_SM),
+            text("Workspace").size(TEXT_MD).color(t.text).width(Length::Fill),
+        ]
+        .spacing(0)
+        .align_y(Alignment::Center);
+        match summary.map(|s| &s.health) {
+            Some(RepoHealth::Ready { branch, changes }) => {
+                if *changes > 0 {
+                    content = content.push(text(changes.to_string()).size(TEXT_CAPTION).color(t.status.warning));
+                }
+                content = content.push(text(branch.as_str()).size(TEXT_CAPTION).font(MONO).color(t.text_subtle));
+            }
+            Some(RepoHealth::Missing) => content = content.push(text("Folder missing").size(TEXT_CAPTION).color(t.status.error)),
+            Some(RepoHealth::NotARepository) => content = content.push(text("Not a repo").size(TEXT_CAPTION).color(t.status.error)),
+            Some(RepoHealth::Failed(_)) => content = content.push(text("Unreadable").size(TEXT_CAPTION).color(t.status.error)),
+            None => {}
+        }
+        list = list.push(selectable_row(
+            t,
+            content.spacing(SPACE_MD),
+            Some(Message::Git(GitMsg::SelectRepo(WORKSPACE_ID.to_owned()))),
+        ));
+    }
     for repo in &state.git_repos {
         let active = repo.id == state.git_active_repo;
         let summary = state.git_repo_summaries.iter().find(|s| s.id == repo.id);

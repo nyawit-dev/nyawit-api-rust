@@ -2,7 +2,7 @@
 
 This is the doc I keep for myself about how Nyawit API is built, what is solid, and what is still rough. Nyawit API is an [iced](https://iced.rs) API client in a Cargo workspace: the app in `src/` (about 34k lines) and library crates in `crates/` (about 22k), tests included, plus [rustman-engine](https://github.com/rust-man-org/rustman-engine) for scripting. The app's entry point is `src/main.rs`, which calls `app::run` in `src/app/mod.rs`.
 
-Where something is stubbed or half wired, I say so.
+Where something is stubbed or half wired, I say so. The verified inventory of what is still open or only partly done lives in [PLAN-REMAINING-WORK.md](PLAN-REMAINING-WORK.md); the roadmap below is the implementation view.
 
 ## Toolchain
 
@@ -21,10 +21,10 @@ The root package is the `nyawit` app (iced). Everything below the UI lives in li
 | Crate | What it owns | Depends on |
 |-------|--------------|------------|
 | `nyawit-core` | The domain model, pure helpers and ports, no I/O. `domain::{collection, group, request, model, resolved, headers, ids, response, environment, history}`: `model::Request` keeps every auth scheme's and body kind's settings, and `effective()` is what is sent; `resolved::ResolvedRequest` is a request with its variables expanded, the one input to transports and exporters. `run` (`Runner`, the `HttpTransport` and `Clock` ports, `Response`, `SendOptions`), `script` (the `ScriptHost` port; `prepare` runs the pre-request scripts and `run_tests` the test scripts), `store` (`Workspace`, `Change`, and the `WorkspaceStore`/`HistoryStore`/`SessionStore` ports), `secrets` (which saved values are credentials, and `strip_secrets`), `template` (`substitute`, `resolve_url`), `text`, `url`, `time`, `jwt`. | serde, serde_json, uuid, base64, hmac, sha2 |
-| `nyawit-formats` | Import and export. `curl` (shell → options → parser, and `export` from a `ResolvedRequest`), `import` (`FormatRegistry` ranking HTTPie, Postman, OpenAPI/Swagger and the native format by how sure each is; `import_collection` returns the collections with their warnings; `classify_pasted_command`; `ExportOptions` with `include_secrets`), and `html` (readable text from HTML responses). Fixtures live in `crates/nyawit-formats/tests/fixtures/`. | core, serde_json, serde_yaml |
+| `nyawit-formats` | Import and export. `curl` (shell → options → parser, and `export` from a `ResolvedRequest`), `import` (`FormatRegistry` ranking HTTPie, Postman, Bruno/OpenCollection, OpenAPI/Swagger and the native format by how sure each is; `import_collection` returns the collections with their warnings; `classify_pasted_command`; `ExportOptions` with `include_secrets`), `import::postman` and `import::bruno` (two-way converters that read and write scripts, variables, auth and bodies), and `html` (readable text from HTML responses). Fixtures live in `crates/nyawit-formats/tests/fixtures/`. | core, serde_json, serde_yaml |
 | `nyawit-http` | The transport. `ReqwestTransport` implements `HttpTransport`; it decodes gzip, deflate, br and zstd itself, so the size cap applies to the decoded body and the response keeps its wire headers and wire size. `TlsOptions` with `TlsPin`, `build_client_with`, `make_jwt`, and `websocket` (tokio-tungstenite). | core, reqwest, async-compression, tokio |
 | `nyawit-script` | `Engine`, the one `ScriptHost`, over `rustman-engine`. The app and the CLI share it. | core, rustman-engine |
-| `nyawit-store` | SQLite persistence (rusqlite). `SqliteStore` implements the core storage ports, and `StoreThread` runs one on its own thread, jobs in order. Also free functions over a `Connection`, the interface the app still uses: collections, groups, requests, environments, history (with `history_summaries` that never read requests, and bodies over 10 MiB left out), and the session blob, generic over its type. Numbered migrations tracked in `PRAGMA user_version`; multi-statement writes run in a savepoint. `data_dir` holds the lock that lets one process write a data directory. | core, rusqlite, tokio (sync) |
+| `nyawit-store` | SQLite persistence (rusqlite). `SqliteStore` implements the core storage ports, and `StoreThread` runs one on its own thread, jobs in order. Also free functions over a `Connection`, the interface the app still uses: collections, groups, requests, environments, history (with `history_summaries` that never read requests, and bodies over 10 MiB left out), and the session blob, generic over its type. Numbered migrations tracked in `PRAGMA user_version`; multi-statement writes run in a savepoint. `data_dir` holds the lock that lets one process write a data directory. It also owns the file-workspace subsystem: `file_workspace.rs` (a folder of `*.nyawit.yaml` files as the source of truth, a `.nyawit/index.db` FTS5 cache and the generated `.gitignore`) and `templates.rs` (the built-in workspace templates). The on-disk format is pinned in `docs/WORKSPACE-FORMAT.md`. | core, rusqlite, tokio (sync) |
 | `nyawit-git` | `vcs` (the git working tree with one JSON file per collection, via git2 and your system git: history, branches, remotes, identity, and keeping local secrets on read-back) and `repos` (the `git_repos.json` registry). Writes are atomic. | core, git2 |
 | `nyawit-update` | The in-app self-update: `check` and `install` against the GitHub releases, verified against the release's `SHA256SUMS`, and `restart`. The app depends on it only with the `self-update` feature. | reqwest, self-replace, sha2, flate2/tar (zip on Windows) |
 | `nyawit-cli` | The `nyawit-cli` binary. `nyawit-cli run <SOURCE>` sends a collection's requests from a Nyawit API or Postman file, or from the app's saved data, with `--env`/`--var`, a table or `--json`, and exit status 1 when a request fails: no response, a status from 400, or a failed test. It runs the pre-request and test scripts (plus the app's global ones for a saved collection) unless `--no-scripts`, and what one request's scripts set, the next one reads. | core, formats, http, script, store |
@@ -42,7 +42,7 @@ Inside the app, `src/` splits into six concerns.
 |--------|------------------|
 | `domain/` | Re-exports `nyawit_core::domain`, so `crate::domain::…` paths keep working. |
 | `state/` | Mutable runtime state. `RequestTabState` and `TabSnapshot` (`tabs.rs`), `AppSession` (`session.rs`), sidebar and Git panel state. This is the in-memory model the UI draws and the reducers change. |
-| `services/` | `curl`, `import`, `websocket`, `vcs` and `repos` re-export the crates above, and `http` re-exports `nyawit-http` plus the app's `HttpResult`. `storage` re-exports `nyawit-store` and fixes the session type to `AppSession`. `update` re-exports `nyawit-update` when the `self-update` feature is on. The app's own: `format.rs` (response search and paging, plus re-exports of `nyawit_core::text::pretty_json` and `nyawit_formats::html`), `files.rs` (reading picked files without trusting their reported size, so `/dev/zero` and FIFOs are refused), and `spreadsheet.rs`. |
+| `services/` | `curl`, `import`, `websocket`, `vcs` and `repos` re-export the crates above, and `http` re-exports `nyawit-http` plus the app's `HttpResult`. `storage` re-exports `nyawit-store` (including the file-workspace helpers and templates) and fixes the session type to `AppSession`. `update` re-exports `nyawit-update` when the `self-update` feature is on. The app's own: `format.rs` (response search and paging, plus re-exports of `nyawit_core::text::pretty_json` and `nyawit_formats::html`), `files.rs` (reading picked files without trusting their reported size, so `/dev/zero` and FIFOs are refused), and `spreadsheet.rs`. |
 | `app/` | The core. `mod.rs` holds `AppState` and the `update()` entry, `boot.rs` builds the first state from SQLite, `session.rs` persists the session (debounced, written on the store thread), `store.rs` queues writes on the storage thread, `request_ops.rs` sends the active tab, `scripting.rs` saves what scripts change, `subscription.rs` wires events, and `update/` holds the per-message reducers. |
 | `ui/` | View code only. It reads `AppState` and emits messages. It never mutates state. |
 | `jobs/` | Background task bookkeeping. `JobManager` (`manager.rs`) is a per-tab generation and cancellation slot table keyed by `JobKind`. |
@@ -69,7 +69,7 @@ Background jobs are superseded, not raced. `JobManager::start` cancels the slot'
 
 ### Persistence
 
-There are two storage layers and they are not equals.
+There are two storage layers and they are not equals, plus a file-workspace mode that swaps which one is authoritative.
 
 1. **SQLite (`nyawit-store`) is the source of truth.** Collections, requests, environments, history, and the session blob are read at boot and written on every change. A `SavedRequest` is serialized whole to JSON and kept as a row. The data directory is `dirs::data_dir()/nyawit` (`~/.local/share/nyawit` on Linux), and the CLI reads the same one unless given `--data-dir`.
 
@@ -82,6 +82,14 @@ There are two storage layers and they are not equals.
    - Collection ids are validated before they become file names. A file Nyawit API can't read as its own collection is never overwritten, deleted or treated as a removed collection.
    - Git jobs run one at a time (`app/update/git/jobs.rs`) and a stale result is dropped. System git runs with `GIT_TERMINAL_PROMPT=0` and is killed after 10 minutes, and credentials are removed from its error messages.
    - `vcs::checkout_branch` in `Checkout::Safe` mode refuses while anything is uncommitted; the panel then offers commit or discard. After a pull, branch switch or restore, clean tabs reload in place and edited tabs offer Reload or Keep mine.
+
+3. **A file workspace (`nyawit-store`'s `file_workspace.rs`) swaps the relationship.** The source of truth is a plain folder of versioned `*.nyawit.yaml` files — one file per request, folder, collection and environment — meant to be committed to git and shared. `workspace.nyawit.yaml` is the manifest, and folder nesting on disk *is* the folder tree. SQLite is still present, but as local state rather than the authority: `.nyawit/index.db` is a rebuildable FTS5 cache of file hashes, mtimes and names/URLs (safe to delete; it rebuilds from the files), and `nyawit.db` holds history, the session and the real secrets. So the two layers above remain the app's state for a local (non-file) workspace; a file workspace keeps that same local database and simply makes the YAML folder authoritative for collections and requests.
+
+   - A `.gitignore` is generated at init so local state (`.nyawit/`, `nyawit.db`, its WAL/lock/log files and `workspaces.json`) never gets committed.
+   - Credentials are stripped on every write, with the same rules as shared exports, and merge back from `nyawit.db` by id when the workspace opens (that merge-back is still being tightened; see `PLAN-REMAINING-WORK.md`). History, open tabs/session and the active environment stay local.
+   - `sort_order` is written into every request and folder file, so reordering stops rewriting the whole collection and two people editing different requests stop colliding. Hand edits are picked up on open/switch and the index reindexes only what changed; `poll_changes` checks for external edits without parsing anything.
+   - `templates.rs` can seed a new workspace from the Blank, REST CRUD, Auth flow and GraphQL templates, all written as ordinary files with `{{variable}}` references instead of secrets.
+   - The on-disk format is pinned in `docs/WORKSPACE-FORMAT.md`. The conflict resolver (`nyawit-git`'s `vcs/conflicts.rs`, surfaced in the workspace menu through `dialogs/collab.rs`) works on this folder; the Source Control panel in item 2 above is the older SQLite-backed path and is not fully pointed at a workspace folder yet (see `PLAN-REMAINING-WORK.md`).
 
 ### Git identity
 
@@ -115,7 +123,7 @@ The other integration suites are `nyawit-store/tests/` (storage, workspace, data
 
 ### CI and lints
 
-`.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64, checks the `--no-default-features` build, runs the tests in both feature sets, and lints. The lint policy:
+`.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64 and checks the `--no-default-features` build there; the release build keeps those extra architectures. Tests and lint now run on Linux, macOS and Windows in a matrix with `fail-fast: false` and `shell: bash` on every OS (Windows defaults to pwsh, and the lint job relies on bash for `$LIB_CRATES`). Tests run in both feature sets on all three OSes, and clippy covers both feature sets on the library crates. The lint policy:
 
 - Every crate in `crates/` must pass `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. `unsafe_code` is forbidden and `unreachable_pub` warns.
 - The app package doesn't opt into `[workspace.lints]` yet. Workspace-wide fmt and clippy run in CI as information only (`continue-on-error`) until it does.
@@ -171,7 +179,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 ## Rough edges I know about
 
 - **`TabSnapshot::from` copies the request fields by hand.** `RequestTabState::to_request` is the one conversion for sending, saving and history, but the session snapshot still lists every field itself. A new field on `RequestTabState` has to be added there by hand, or it won't survive a restart.
-- **Timeout is global only.** `default_timeout_ms` lives on `AppState`, is editable in Settings → General, and round trips through the session. `request_ops` turns it into the `SendOptions` timeout, and a value under one second means 30 s. `SavedRequest` and the tab have no timeout field. See the roadmap.
+- **Timeout has a global default and a per-request override.** `default_timeout_ms` lives on `AppState`, is editable in Settings → General, and round trips through the session; a value under one second means 30 s. A request may instead carry its own `timeout_ms` (`SavedRequest`, the tab, and the timeout field beside Send): when set, `request_ops` puts it in `SendOptions` in place of the global. The field is skipped when serializing `None`, so older files stay byte-identical.
 - **The Save dialog always writes a new request.** It mints a fresh id, so saving an already saved tab through the dialog makes a copy and leaves the original where it was. Ctrl/Cmd+S on a saved tab updates it in place.
 - **Startup does work it could defer.** A restored session builds every tab's code editors at boot, including tabs never opened, and the first editor's font fallback search and the syntect setup run on the UI thread.
 
@@ -187,10 +195,12 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | WebSocket | works | A `ws://` or `wss://` URL switches the panel to WebSocket mode. Events stream in over a subscription per connected tab; binary frames show as size and hex; the list keeps the newest 1,000 messages. The URL comes back with the session, but the connection doesn't. |
 | Import cURL | works | Shell splitting for bash, Windows cmd and PowerShell, option grammar and flag handling in `nyawit-formats` (`curl/`). Pasted into the URL bar, or Ctrl/Cmd+I from the clipboard. Unsupported options are reported as notes. Unit and fuzz tested. |
 | Import HTTPie | works | Detected from the URL bar like cURL. |
-| Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. Scripts (JavaScript) and collection variables are not imported. |
+| Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. JavaScript pre-request and test scripts are imported, with collection and folder scripts inherited by their requests as Postman runs them, and collection variables are imported as an environment named after the collection. Descriptions and saved response examples have nowhere to go and are reported as warnings. |
 | Import OpenAPI | works, partial | JSON or YAML, both offered by the file picker. No security scheme to auth mapping. |
 | Export cURL | works | Method, URL, headers, cookies, body, and every auth type, shell escaped, in a copyable dialog. `{{variables}}` filled in by default, or kept. A GET with a body stays a GET; a GraphQL body is exported compiled, with the Content-Type the app sends. |
-| Export Postman v2.1 | works, lossy | Folders, params (disabled ones too), headers, auth, and bodies. Cookie auth goes out as a `Cookie` header. Scripts are not exported. Secrets are left out unless "Include secrets" is on. |
+| Export Postman v2.1 | works, lossy | Folders, params (disabled ones too), headers, auth, and bodies. Cookie auth goes out as a `Cookie` header. Pre-request and test scripts are exported as `event` rows, and environments go out as the collection's `variable` list. Secrets are left out unless "Include secrets" is on. |
+| Import Bruno / OpenCollection | works, lossy | `crates/nyawit-formats/src/import/bruno.rs`: Bruno `.bru` request and environment files and OpenCollection `.yml`/`.yaml` (a bundled collection, a single request or an environment). Auth, params, headers, bodies, scripts and variables are imported; Bruno's post-response script and tests map to the test script. Docs, tags, non-default settings, unsupported auth schemes and file bodies are reported as warnings instead of being dropped silently. |
+| Export Bruno / OpenCollection | works, lossy | A `.bru` collection exports as a tree of `.bru` files (one per request, folder and environment, plus `bruno.json`); OpenCollection exports as one bundled YAML document. Scripts and auth are carried out, and the "Include secrets" switch applies to environment variables. |
 | Export Nyawit API JSON | works | Lossless; one collection or all of them. Same "Include secrets" switch. |
 | Git for collections | works | Source Control panel with manual commit, log, restore with a confirmation, branches with a safe checkout, working diff, multiple repos, and clone, fetch, pull and push through system git. Secrets stripped from commits and kept locally. SQLite stays the source of truth. |
 | Git identity | works | Settings → Git override, else the repo's resolved git config. No hardcoded fallback. |
@@ -213,12 +223,14 @@ Browser capture is the harder half: open a browser from the app, record what it 
 
 ### 2. Finish the git story
 
-- Commit on save or delete, as an option.
-- A `.gitignore` written at init.
-- One file per request instead of one JSON file per collection, so reordering a request stops rewriting the whole file and two people editing different requests stop colliding.
-- Conflict handling. A conflicting pull has to be resolved in a terminal today, and the app reads the result back.
-- Stable ordering so commits stop churning when nothing really changed.
-- Treat secrets in query params, which stripping leaves alone because a credential can't be told from a param's name.
+Most of this list is now covered by the file-workspace subsystem (`nyawit-store`'s `file_workspace.rs`, format in `docs/WORKSPACE-FORMAT.md`) and the in-app conflict resolver. Only the first and last items below are still genuinely open.
+
+- **Still open — commit on save or delete, as an option.** Commits stay manual in both the SQLite-backed git store and a file workspace.
+- **Done (file-workspace) — a `.gitignore` written at init**, keeping the index cache, `nyawit.db` and the local lock/log files out of the commit.
+- **Done (file-workspace) — one file per request** instead of one JSON file per collection, so reordering a request stops rewriting the whole file and two people editing different requests stop colliding.
+- **Done — conflict handling.** A conflicting pull no longer has to be resolved in a terminal: `nyawit-git`'s `vcs/conflicts.rs` detects conflicts from git index stages and leftover `<<<<<<<` markers, and the workspace menu's dialog (`dialogs/collab.rs`) shows ours and theirs side by side, writes and stages the side you pick, and refuses autosave, commit and push until conflicts are resolved. The app still reads the result back from the working tree.
+- **Done (file-workspace) — stable ordering** via `sort_order` in every request and folder file, so commits stop churning when nothing really changed.
+- **Still open — treat secrets in query params**, which stripping leaves alone because a credential can't be told from a param's name.
 
 ### 3. More import and export
 
@@ -228,9 +240,9 @@ Map OpenAPI security schemes to auth. Then HAR import, and HAR or OpenAPI export
 
 `AppEnvironment` is the only scope. Add collection and global stores merged with the active environment, dynamic values like `{{$guid}}` and `{{$timestamp}}`, and recursive, deterministic resolution. Flagging unresolved `{{tokens}}` before a send would help.
 
-### 5. Per-request timeout
+### 5. Per-request timeout — done
 
-Add a `timeout_ms` to `SavedRequest` and the tab, a control to edit it, and have `request_ops` put it in `SendOptions` in place of the global when set. Low risk and isolated.
+`timeout_ms` lives on `SavedRequest` and the tab (with a field beside Send and round-trips through the session snapshot and undo), and `request_ops` puts it in `SendOptions` in place of the global when set. See the rough-edges note above.
 
 ### 6. Grow the scripting engine
 

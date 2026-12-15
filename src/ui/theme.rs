@@ -393,6 +393,27 @@ pub const THEMES: &[ThemeSpec] = &[
         accent_text: Some(Color::from_rgb(0.427, 0.157, 0.851)), // #6d28d9
         syntax_theme: Some("InspiredGitHub"),
     },
+    ThemeSpec {
+        name: "Hutan Malam",
+        dark: true,
+        background: Color::from_rgb(0.043, 0.082, 0.071),
+        surface: Color::from_rgb(0.067, 0.129, 0.106),
+        surface_high: Color::from_rgb(0.090, 0.176, 0.141),
+        surface_raised: Color::from_rgb(0.122, 0.227, 0.180),
+        row_odd: Color::from_rgb(0.055, 0.110, 0.090),
+        border: Color::from_rgb(0.184, 0.318, 0.259),
+        border_subtle: Color::from_rgb(0.114, 0.200, 0.161),
+        text: Color::from_rgb(0.863, 0.933, 0.886),
+        text_muted: Color::from_rgb(0.561, 0.682, 0.612),
+        text_subtle: Color::from_rgb(0.369, 0.490, 0.420),
+        accent: Color::from_rgb(0.290, 0.871, 0.502),
+        hover: Color::from_rgb(0.086, 0.153, 0.122),
+        chrome: Color::from_rgb(0.027, 0.063, 0.047),
+        methods: DARK_METHODS,
+        status: DARK_STATUS,
+        accent_text: None,
+        syntax_theme: Some("base16-ocean.dark"),
+    },
 ];
 
 /// The resolved design tokens of one theme: every color a view needs, by role.

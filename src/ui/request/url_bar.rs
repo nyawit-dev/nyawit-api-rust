@@ -2,7 +2,7 @@
 //! Send (or Cancel), the "…" menu for import and cURL export, and the
 //! environment chip.
 
-use iced::widget::{Space, column, container, row, text, text_editor};
+use iced::widget::{Space, column, container, row, text, text_editor, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::domain::environment::AppEnvironment;
@@ -28,6 +28,8 @@ pub const URL_EDITOR_ID: &str = "url-bar";
 const METHOD_WIDTH: f32 = 92.0;
 /// Width of the "…" and environment menus.
 const MENU_WIDTH: f32 = 280.0;
+/// Width of the per-request timeout field.
+const TIMEOUT_WIDTH: f32 = 104.0;
 /// Expanded URLs longer than this are cut for the preview line.
 const PREVIEW_MAX_BYTES: usize = 256;
 
@@ -50,6 +52,7 @@ pub fn view<'a>(
         .padding([SPACE_MD, SPACE_LG]);
     bar = bar.push(if ws { ws_action(tab, t) } else { send_or_cancel(tab, t) });
     if !ws {
+        bar = bar.push(timeout_field(tab, t));
         bar = bar.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
     }
     // The environment chip sits a step further out than the other controls.
@@ -183,6 +186,17 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
         "Send",
         Some(shortcut("Enter")),
     )
+}
+
+/// The per-request timeout: empty uses the app-wide default from Settings.
+fn timeout_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let field: iced::widget::TextInput<'a, Message> = text_input("Timeout (ms)", &tab.timeout_input)
+        .on_input(|v: String| Message::Request(RequestMsg::TimeoutEdited(v)))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 1.0, SPACE_MD])
+        .width(TIMEOUT_WIDTH)
+        .style(move |_, s| field::field_on(t, s, Surface::Canvas));
+    tooltip(t, field, "Timeout for this request only (ms); empty uses the default", None)
 }
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {

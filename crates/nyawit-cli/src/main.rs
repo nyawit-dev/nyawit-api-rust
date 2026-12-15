@@ -5,7 +5,9 @@ mod args;
 mod report;
 mod source;
 
+use std::fs::File;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use nyawit_core::domain::collection::SavedRequest;
@@ -80,6 +82,13 @@ impl ScriptHost for Scripting {
     }
 }
 
+/// Creates `path` and lets `write` fill it, naming the file on any error.
+fn write_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> Result<(), String> {
+    let mut file =
+        File::create(path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    write(&mut file).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// Sends the requests in order, reporting each as it finishes, and returns
 /// how many failed.
 fn run(options: &RunOptions) -> Result<usize, String> {
@@ -102,7 +111,7 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         });
     }
 
-    let client = try_build_client(TlsOptions {
+    let client = try_build_client(&TlsOptions {
         accept_invalid_certs: options.insecure,
         ..TlsOptions::default()
     })?;
@@ -141,5 +150,11 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     }
     .map_err(output_error)?;
     out.flush().map_err(output_error)?;
+    if let Some(path) = &options.html {
+        write_file(path, |file| report::html(file, &outcomes))?;
+    }
+    if let Some(path) = &options.junit {
+        write_file(path, |file| report::junit(file, &outcomes))?;
+    }
     Ok(report::failures(&outcomes))
 }

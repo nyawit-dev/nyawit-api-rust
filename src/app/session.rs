@@ -75,6 +75,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         tls_http1_only: state.tls_options.http1_only,
         tls_force_tls12: state.tls_options.pin == TlsPin::Tls12,
         tls_force_tls13: state.tls_options.pin == TlsPin::Tls13,
+        tls_ca_cert_path: state.tls_options.ca_cert_path.clone(),
+        tls_client_cert_path: state.tls_options.client_cert_path.clone(),
+        tls_client_key_path: state.tls_options.client_key_path.clone(),
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
@@ -133,6 +136,9 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
             (false, true) => TlsPin::Tls13,
             _ => TlsPin::Any,
         },
+        ca_cert_path: sess.tls_ca_cert_path.clone(),
+        client_cert_path: sess.tls_client_cert_path.clone(),
+        client_key_path: sess.tls_client_key_path.clone(),
     };
     #[cfg(feature = "self-update")]
     {
@@ -209,6 +215,18 @@ mod round_trip_tests {
             &mut state,
             Message::Settings(SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13)),
         );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::TlsCaCertPathChanged("certs/ca.pem".into())),
+        );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::TlsClientCertPathChanged("certs/client.pem".into())),
+        );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::TlsClientKeyPathChanged("certs/client.key".into())),
+        );
         #[cfg(feature = "self-update")]
         send(&mut state, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled));
         state.global_pre_request_editor =
@@ -241,6 +259,18 @@ mod round_trip_tests {
         assert!(restored.tls_options.accept_invalid_certs);
         assert!(restored.tls_options.http1_only);
         assert_eq!(restored.tls_options.pin, TlsPin::Tls13);
+        assert_eq!(
+            restored.tls_options.ca_cert_path,
+            Some(std::path::PathBuf::from("certs/ca.pem"))
+        );
+        assert_eq!(
+            restored.tls_options.client_cert_path,
+            Some(std::path::PathBuf::from("certs/client.pem"))
+        );
+        assert_eq!(
+            restored.tls_options.client_key_path,
+            Some(std::path::PathBuf::from("certs/client.key"))
+        );
         #[cfg(feature = "self-update")]
         assert!(restored.auto_check_updates);
         assert_eq!(restored.global_pre_request_editor.text().trim_end(), "set(\"a\", 1)");

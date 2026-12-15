@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 /// The id of the built-in repository under `<data_dir>/collections`.
 pub const LOCAL_ID: &str = "local";
 
+/// The id of the active workspace folder, used by the Git panel for the
+/// workspace itself. It is never written to the registry file: the folder is
+/// `state.workspace_dir`, known only to the app.
+pub const WORKSPACE_ID: &str = "workspace";
+
 const REGISTRY_FILE: &str = "git_repos.json";
 /// The registry as it was before the last save, read when the main file
 /// can't be.

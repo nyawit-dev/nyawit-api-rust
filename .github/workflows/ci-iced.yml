@@ -75,12 +75,30 @@ jobs:
           retention-days: 7
 
   test:
-    name: Test · Linux x86_64
-    runs-on: ubuntu-latest
+    name: Test · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-latest
+          - os: macos
+            runner: macos-latest
+          - os: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    # Bash on every OS so the apt install script and any shell expansion stay
+    # identical across Linux, macOS and Windows (Windows defaults to pwsh).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install system dependencies
+      # Only Linux needs the X/xkb/dbus dev packages; macOS and Windows ship
+      # everything the iced/wgpu build needs with the runner image.
+      - name: Install system dependencies (Linux only)
+        if: matrix.os == 'linux'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
@@ -94,15 +112,30 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       # Both feature sets: distro packages build without the updater, and
-      # tests must pass there too.
+      # tests must pass there too — on every supported OS.
       - name: Test
         run: cargo test --workspace --all-targets
       - name: Test (no default features)
         run: cargo test --workspace --all-targets --no-default-features
 
   lint:
-    name: Lint
-    runs-on: ubuntu-latest
+    name: Lint · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-latest
+          - os: macos
+            runner: macos-latest
+          - os: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    # $LIB_CRATES below is a bash env-var expansion; force bash on Windows
+    # (whose default shell is pwsh) so the crate list is applied everywhere.
+    defaults:
+      run:
+        shell: bash
     env:
       # The library crates are held to fmt + clippy (with the curated
       # pedantic set in [workspace.lints]) now; the app joins once its own
@@ -114,7 +147,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install system dependencies
+      # Only Linux needs the X/xkb/dbus dev packages; macOS and Windows ship
+      # everything the iced/wgpu build needs with the runner image.
+      - name: Install system dependencies (Linux only)
+        if: matrix.os == 'linux'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
@@ -135,6 +171,10 @@ jobs:
       - name: clippy (library crates)
         run: cargo clippy $LIB_CRATES --all-targets -- -D warnings
 
+      # Clippy also covers both feature sets, mirroring the test job.
+      - name: clippy (library crates, no default features)
+        run: cargo clippy $LIB_CRATES --all-targets --no-default-features -- -D warnings
+
       - name: rustfmt (workspace)
         continue-on-error: true
         run: cargo fmt --all --check
@@ -142,3 +182,7 @@ jobs:
       - name: clippy (workspace)
         continue-on-error: true
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: clippy (workspace, no default features)
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings

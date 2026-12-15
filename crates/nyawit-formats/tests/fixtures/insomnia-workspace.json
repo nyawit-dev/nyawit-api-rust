@@ -1,0 +1,85 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-01-15T10:00:00.000Z",
+  "__export_source": "insomnia.desktop.app:v2023.5.8",
+  "resources": [
+    {
+      "_id": "wrk_example",
+      "_type": "workspace",
+      "name": "Example API",
+      "description": "A workspace exported from Insomnia."
+    },
+    {
+      "_id": "env_base",
+      "_type": "environment",
+      "parentId": "wrk_example",
+      "name": "Base Environment",
+      "data": {
+        "base_url": "https://api.example.com",
+        "token": "{{vault_token}}"
+      },
+      "isPrivate": false
+    },
+    {
+      "_id": "env_local",
+      "_type": "environment",
+      "parentId": "wrk_example",
+      "name": "Local",
+      "data": { "base_url": "http://localhost:8080" },
+      "isPrivate": true
+    },
+    {
+      "_id": "fld_users",
+      "_type": "request_group",
+      "parentId": "wrk_example",
+      "name": "Users",
+      "environment": {}
+    },
+    {
+      "_id": "req_list",
+      "_type": "request",
+      "parentId": "fld_users",
+      "name": "List users",
+      "method": "GET",
+      "url": "https://api.example.com/users?page=1",
+      "parameters": [
+        { "name": "page", "value": "2", "disabled": false }
+      ],
+      "headers": [
+        { "name": "Accept", "value": "application/json", "disabled": false }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{token}}"
+      },
+      "description": "Lists every user."
+    },
+    {
+      "_id": "req_create",
+      "_type": "request",
+      "parentId": "fld_users",
+      "name": "Create user",
+      "method": "POST",
+      "url": "{{ base_url }}/users",
+      "headers": [
+        { "name": "Content-Type", "value": "application/json", "disabled": false }
+      ],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Ada\"\n}"
+      },
+      "authentication": {
+        "type": "header",
+        "key": "X-Api-Key",
+        "value": "abc123"
+      }
+    },
+    {
+      "_id": "spec_1",
+      "_type": "api_spec",
+      "parentId": "wrk_example",
+      "name": "OpenAPI definition"
+    }
+  ]
+}

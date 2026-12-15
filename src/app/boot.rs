@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use iced::Task;
+use nyawit_core::domain::request::KeyValue;
+use nyawit_core::secrets::{is_secret_value, strip_secrets, strip_source_secrets};
 use nyawit_core::store::{Workspace, WorkspaceStore};
 use nyawit_store::SqliteStore;
 
@@ -236,19 +238,17 @@ fn sync_file_workspace(
         return Ok(());
     }
     let mut data = files.load_all()?;
+    // Files are the source of truth for everything else; only the values
+    // stripped on write come back from the database, by id — the same merge
+    // a pulled/restored git collection gets.
     for request in &mut data.requests {
         if let Some(saved) = requests.iter().find(|r| r.id == request.id) {
-            for (file_value, saved_value) in [
-                (&mut request.bearer_token, &saved.bearer_token),
-                (&mut request.basic_pass, &saved.basic_pass),
-                (&mut request.api_key_value, &saved.api_key_value),
-                (&mut request.jwt_secret, &saved.jwt_secret),
-                (&mut request.cookie_string, &saved.cookie_string),
-            ] {
-                if file_value.is_empty() {
-                    file_value.clone_from(saved_value);
-                }
-            }
+            keep_request_secrets(request, saved);
+        }
+    }
+    for collection in &mut data.collections {
+        if let Some(saved) = collections.iter().find(|c| c.id == collection.id) {
+            keep_source_secrets(collection, saved);
         }
     }
     for environment in &mut data.environments {
@@ -274,6 +274,70 @@ fn sync_file_workspace(
     *requests = data.requests;
     *environments = data.environments;
     Ok(())
+}
+
+/// Restores the credentials a workspace file left blank from the database
+/// copy of the same request. Mirrors `nyawit_git::vcs::secrets::keep_local_secrets`:
+/// files win for every other field, a real local secret is never replaced by
+/// a blank value, and the credential header/cookie rows are matched by id so
+/// edits to other rows still come from the file.
+fn keep_request_secrets(theirs: &mut SavedRequest, mine: &SavedRequest) {
+    let mut stripped = mine.clone();
+    strip_secrets(&mut stripped);
+    keep(&mut theirs.bearer_token, &mine.bearer_token);
+    keep(&mut theirs.basic_pass, &mine.basic_pass);
+    keep(&mut theirs.api_key_value, &mine.api_key_value);
+    keep(&mut theirs.jwt_secret, &mine.jwt_secret);
+    keep(&mut theirs.cookie_string, &mine.cookie_string);
+    keep_rows(&mut theirs.headers, &mine.headers, &stripped.headers);
+    keep_rows(&mut theirs.cookies, &mine.cookies, &stripped.cookies);
+    if theirs.url == stripped.url {
+        // The file kept the passwordless URL, so the local `user:password@`
+        // still owns it; an externally edited URL is left alone.
+        mine.url.clone_into(&mut theirs.url);
+    }
+}
+
+/// Restores an imported collection's source header values, which
+/// file-workspace writes blank through `strip_source_secrets`. Rows are
+/// matched by id; a `{{variable}}` reference in the file is left alone.
+fn keep_source_secrets(
+    theirs: &mut crate::domain::collection::Collection,
+    mine: &crate::domain::collection::Collection,
+) {
+    let (Some(file_source), Some(local_source)) = (theirs.source.as_mut(), mine.source.as_ref())
+    else {
+        return;
+    };
+    let mut stripped = local_source.clone();
+    strip_source_secrets(&mut stripped);
+    keep_rows(
+        &mut file_source.headers,
+        &local_source.headers,
+        &stripped.headers,
+    );
+}
+
+/// The local value wins, unless both are `{{variable}}` references: then the
+/// file's choice of variable wins. A real local secret is never replaced.
+fn keep(theirs: &mut String, mine: &str) {
+    let reference_in_file =
+        !theirs.trim().is_empty() && !is_secret_value(theirs) && !is_secret_value(mine);
+    if !mine.is_empty() && !reference_in_file {
+        mine.clone_into(theirs);
+    }
+}
+
+/// [`keep`] for the rows whose local value stripping blanks, matched by id.
+fn keep_rows(theirs: &mut [KeyValue], mine: &[KeyValue], stripped: &[KeyValue]) {
+    for row in theirs {
+        let local = mine.iter().zip(stripped).find(|(m, _)| m.id == row.id);
+        if let Some((mine, stripped)) = local
+            && stripped.value != mine.value
+        {
+            keep(&mut row.value, &mine.value);
+        }
+    }
 }
 
 /// Writes the current collections/environments back to the workspace
@@ -599,5 +663,190 @@ mod tests {
         crate::app::settle(&mut state, task);
         assert!(state.tabs.active_tab().modified);
         assert!(state.status_message.as_deref().is_some_and(|m| m.starts_with("Couldn't save the request")));
+    }
+
+    /// The text of every YAML file a workspace folder holds, for asserting
+    /// that stripped values never reached disk.
+    fn yaml_files(dir: &std::path::Path) -> String {
+        fn walk(dir: &std::path::Path, out: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "yaml") {
+                    out.push_str(&std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(dir, &mut out);
+        out
+    }
+
+    #[test]
+    fn sqlite_data_becomes_files_then_files_win_with_secrets_from_the_database() {
+        use nyawit_core::store::Change;
+
+        let dir = TempDir::new("boot-file-migration");
+
+        // The pre-file-workspace shape: a collection whose source has a
+        // literal auth header, a request with every kind of secret, and an
+        // active environment whose token is a secret.
+        let mut collection = crate::domain::collection::Collection::new("Migration".into());
+        collection.id = "col-migration".into();
+        collection.source = Some(crate::domain::collection::CollectionSource {
+            url: "https://x.io/openapi.json".into(),
+            format: "OpenAPI spec".into(),
+            fetched_at: 1,
+            etag: None,
+            last_modified: None,
+            headers: vec![crate::test_support::kv(
+                "s-auth",
+                "Authorization",
+                "Bearer source-secret",
+                true,
+            )],
+            operations: Default::default(),
+        });
+        let mut request = crate::test_support::blank_request("req-migration", "Secrets request");
+        request.collection_id = collection.id.clone();
+        request.url = "https://me:password-secret@x.io/a".into();
+        request.bearer_token = "bearer-secret".into();
+        request.basic_pass = "basic-secret".into();
+        request.api_key_value = "key-secret".into();
+        request.jwt_secret = "jwt-secret".into();
+        request.cookie_string = "sid=cookie-string-secret".into();
+        request.headers = vec![
+            crate::test_support::kv("h-auth", "Authorization", "Bearer header-secret", true),
+            crate::test_support::kv("h-debug", "X-Debug", "keep-me", true),
+        ];
+        request.cookies = vec![crate::test_support::kv(
+            "c-session",
+            "session",
+            "cookie-row-secret",
+            true,
+        )];
+        let mut environment = crate::test_support::environments()[0].clone();
+        environment.id = "env-migration".into();
+        environment
+            .variables
+            .insert("token".into(), "env-token-secret".into());
+        environment.is_active = true;
+
+        {
+            let mut store = SqliteStore::open(dir.path()).unwrap();
+            store
+                .apply(&[
+                    Change::PutCollection(collection),
+                    Change::PutRequest(Box::new(request)),
+                    Change::PutEnvironment(environment),
+                ])
+                .unwrap();
+        }
+
+        // First open: no files yet, so the database snapshot is materialized.
+        {
+            let state = load(dir.path().to_path_buf());
+            assert_eq!(state.storage_error, None);
+            assert_eq!(state.requests.values().flatten().count(), 1);
+        }
+        let files = yaml_files(dir.path());
+        for secret in [
+            "bearer-secret",
+            "basic-secret",
+            "key-secret",
+            "jwt-secret",
+            "cookie-string-secret",
+            "cookie-row-secret",
+            "header-secret",
+            "password-secret",
+            "source-secret",
+            "env-token-secret",
+        ] {
+            assert!(!files.contains(secret), "{secret} was written to a file");
+        }
+        assert!(files.contains("keep-me"), "non-secret values reach the files");
+
+        // Change only a non-secret field in the database: the next open must
+        // still show the file's value, not this one.
+        {
+            let mut store = SqliteStore::open(dir.path()).unwrap();
+            store
+                .apply(&[Change::RenameRequest {
+                    id: "req-migration".into(),
+                    name: "Renamed in the database".into(),
+                }])
+                .unwrap();
+        }
+
+        // Reopen: files win for ordinary fields; every stripped secret comes
+        // back from the database by request / row / env id.
+        let state = load(dir.path().to_path_buf());
+        let loaded = state
+            .requests
+            .values()
+            .flatten()
+            .next()
+            .expect("the request loaded");
+        assert_eq!(loaded.name, "Secrets request", "the file wins");
+        assert_eq!(loaded.bearer_token, "bearer-secret");
+        assert_eq!(loaded.basic_pass, "basic-secret");
+        assert_eq!(loaded.api_key_value, "key-secret");
+        assert_eq!(loaded.jwt_secret, "jwt-secret");
+        assert_eq!(loaded.cookie_string, "sid=cookie-string-secret");
+        assert_eq!(loaded.url, "https://me:password-secret@x.io/a");
+        assert_eq!(
+            loaded
+                .headers
+                .iter()
+                .find(|r| r.id == "h-auth")
+                .unwrap()
+                .value,
+            "Bearer header-secret"
+        );
+        assert_eq!(
+            loaded
+                .headers
+                .iter()
+                .find(|r| r.id == "h-debug")
+                .unwrap()
+                .value,
+            "keep-me"
+        );
+        assert_eq!(
+            loaded
+                .cookies
+                .iter()
+                .find(|r| r.id == "c-session")
+                .unwrap()
+                .value,
+            "cookie-row-secret"
+        );
+        assert_eq!(
+            state.collections[0]
+                .source
+                .as_ref()
+                .unwrap()
+                .headers
+                .iter()
+                .find(|r| r.id == "s-auth")
+                .unwrap()
+                .value,
+            "Bearer source-secret"
+        );
+        let env = state
+            .environments
+            .iter()
+            .find(|e| e.id == "env-migration")
+            .unwrap();
+        assert!(env.is_active);
+        assert_eq!(
+            env.variables.get("token").map(String::as_str),
+            Some("env-token-secret")
+        );
+        assert_eq!(
+            env.variables.get("base_url").map(String::as_str),
+            Some("http://localhost:8080")
+        );
     }
 }

@@ -41,7 +41,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         layout_card(t, "Top / Bottom", false, !state.horizontal_layout),
     ]);
     column![
-        section(t, "Theme", "Each theme is a full token set, so method and status colors stay readable in all eight.", themes),
+        section(t, "Theme", "Each theme is a full token set, so method and status colors stay readable in all nine.", themes),
         Space::new().height(SPACE_2XL),
         section(t, "Layout", "Where the response goes. Side by side is the default from 1280 px wide.", layouts),
         Space::new().height(SPACE_2XL),

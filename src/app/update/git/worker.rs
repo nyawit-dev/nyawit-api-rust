@@ -45,6 +45,22 @@ fn done(result: Result<String, GitError>) -> GitMsg {
 /// state. The Local repository is the app's own and is created on demand;
 /// any other one that went missing is reported, never recreated.
 pub(super) fn refresh(repos: &[GitRepo], active: String, generation: u64, tree: &Tree) -> GitMsg {
+    refresh_inner(repos, active, generation, Some(tree))
+}
+
+/// Reads every repository's state for the panel with the workspace folder
+/// active. No working tree is written: the folder's YAML files are already
+/// the saved form, and the JSON tree must never be dumped into them.
+pub(super) fn refresh_workspace(repos: &[GitRepo], generation: u64) -> GitMsg {
+    refresh_inner(repos, repos::WORKSPACE_ID.to_owned(), generation, None)
+}
+
+fn refresh_inner(
+    repos: &[GitRepo],
+    active: String,
+    generation: u64,
+    tree: Option<&Tree>,
+) -> GitMsg {
     let mut view = GitView {
         repo: active,
         generation,
@@ -64,7 +80,10 @@ pub(super) fn refresh(repos: &[GitRepo], active: String, generation: u64, tree: 
                 .push(format!("Couldn't create the Local repository: {e}"));
         }
         let is_active = repo.id == view.repo;
-        let written = is_active.then(|| tree.write());
+        let written = match (is_active, tree) {
+            (true, Some(tree)) => Some(tree.write()),
+            _ => None,
+        };
         let health = match vcs::status(&repo.path) {
             Ok(status) => {
                 let health = RepoHealth::Ready {
@@ -72,14 +91,22 @@ pub(super) fn refresh(repos: &[GitRepo], active: String, generation: u64, tree: 
                     changes: status.changes.len(),
                 };
                 if is_active {
-                    view.warnings.extend(match written {
-                        Some(Ok(skipped)) => describe(&skipped, &tree.collections),
-                        Some(Err(e)) => vec![format!("Couldn't update the working tree: {e}")],
-                        None => Vec::new(),
+                    view.warnings.extend(match (written, tree) {
+                        (Some(Ok(skipped)), Some(tree)) => {
+                            describe(&skipped, &tree.collections)
+                        }
+                        (Some(Err(e)), _) => {
+                            vec![format!("Couldn't update the working tree: {e}")]
+                        }
+                        _ => Vec::new(),
                     });
                     view.branches = vcs::branches(&repo.path).unwrap_or_default();
                     view.log = vcs::full_log(&repo.path, LOG_LIMIT);
-                    view.removed_names = removed_collection_names(&repo.path, &status, &view.log);
+                    view.removed_names = if tree.is_some() {
+                        removed_collection_names(&repo.path, &status, &view.log)
+                    } else {
+                        HashMap::new()
+                    };
                     view.identity = vcs::resolve_identity(&repo.path);
                     view.status = Some(status);
                 }
@@ -177,6 +204,32 @@ pub(super) fn commit(
             None => done,
         })
     }))
+}
+
+/// Commits the workspace folder exactly as it stands: its YAML files were
+/// synced by the caller, and secrets/local state never enter because they
+/// are stripped on write and gitignored.
+pub(super) fn commit_workspace(
+    path: &Path,
+    identity: &GitIdentity,
+    message: &str,
+    note: Option<String>,
+) -> GitMsg {
+    done(vcs::commit(path, identity, message).map(|_| {
+        let done = format!("Committed as {} <{}>.", identity.name, identity.email);
+        match note {
+            Some(note) => format!("{done} {note}"),
+            None => done,
+        }
+    }))
+}
+
+/// Pulls the workspace folder; the caller reloads it from its files.
+pub(super) fn pull_workspace(path: &Path) -> GitMsg {
+    match vcs::pull(path) {
+        Ok(summary) => GitMsg::WorkspacePulled(summary),
+        Err(e) => error(&e),
+    }
 }
 
 pub(super) fn set_remote(path: &Path, url: &str) -> GitMsg {

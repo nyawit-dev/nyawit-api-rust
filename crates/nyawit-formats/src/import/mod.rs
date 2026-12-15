@@ -2,9 +2,12 @@
 //! `OpenCollection`, OpenAPI/Swagger, HTTPie exports and Nyawit API's own
 //! format, plus pasted HTTPie commands.
 
+pub mod asyncapi;
 pub mod bruno;
 pub mod httpie;
 pub mod httpie_export;
+pub mod insomnia;
+pub mod openapi_export;
 pub mod postman;
 mod registry;
 pub mod swagger;
@@ -14,6 +17,7 @@ pub use bruno::{
     export_bru as bruno_export_bru, export_bru_with_environments, export_yaml as bruno_export_yaml,
     export_yaml_with_environments,
 };
+pub use openapi_export::{export as openapi_export, export_yaml as openapi_export_yaml};
 pub use registry::{Confidence, FormatRegistry, Importer};
 
 use std::borrow::Cow;

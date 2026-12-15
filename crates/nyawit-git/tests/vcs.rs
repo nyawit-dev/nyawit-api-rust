@@ -951,3 +951,51 @@ fn file_history_lists_only_commits_that_touched_the_file() {
     // Restore is an uncommitted edit, not a new commit.
     assert_eq!(full_log(dir.path(), 10).len(), 3);
 }
+
+#[test]
+fn blame_attributes_each_line_to_the_commit_that_last_changed_it() {
+    let dir = repo("vcs-blame");
+    let file = dir.path().join("req.nyawit.yaml");
+    let path = "req.nyawit.yaml";
+    std::fs::write(&file, "name: One\nurl: https://one.example\nmethod: GET\n").unwrap();
+    let first = commit(dir.path(), &me(), "add request").unwrap();
+    // The second commit changes only the URL line; blame should keep the
+    // other two lines attributed to the first commit.
+    std::fs::write(&file, "name: One\nurl: https://two.example\nmethod: GET\n").unwrap();
+    let second = commit(dir.path(), &me(), "change url").unwrap();
+
+    let blame = blame_file(dir.path(), path).unwrap();
+    assert_eq!(blame.len(), 3, "{blame:?}");
+    assert_eq!(blame[0].line_no, 1);
+    assert_eq!(blame[0].commit_id, first);
+    assert_eq!(blame[0].text, "name: One");
+    assert_eq!(blame[1].line_no, 2);
+    assert_eq!(blame[1].commit_id, second);
+    assert_eq!(blame[1].short_id, &second[..8]);
+    assert_eq!(blame[1].text, "url: https://two.example");
+    assert_eq!(blame[2].commit_id, first);
+    assert_eq!(blame[2].text, "method: GET");
+    assert_eq!(blame[0].author, "Nyawit Test");
+    assert!(blame[0].timestamp > 1_700_000_000);
+}
+
+#[test]
+fn blame_reports_uncommitted_files_and_fresh_repos_friendly() {
+    let fresh = repo("vcs-blame-fresh");
+    std::fs::write(fresh.path().join("x.txt"), "x\n").unwrap();
+    let err = blame_file(fresh.path(), "x.txt").unwrap_err().to_string();
+    assert!(err.contains("commit the workspace first"), "{err}");
+
+    let dir = repo("vcs-blame-uncommitted");
+    std::fs::write(dir.path().join("committed.txt"), "x\n").unwrap();
+    commit(dir.path(), &me(), "first").unwrap();
+    std::fs::write(dir.path().join("new.txt"), "y\n").unwrap();
+    let err = blame_file(dir.path(), "new.txt").unwrap_err().to_string();
+    assert!(err.contains("has not been committed yet"), "{err}");
+
+    assert!(blame_file(dir.path(), "../escape.txt").is_err());
+    assert!(matches!(
+        blame_file(&dir.path().join("gone"), "committed.txt"),
+        Err(GitError::Missing(_))
+    ));
+}

@@ -283,7 +283,7 @@ impl AppState {
         if let Some(client) = self.http_client.get() {
             return Ok(client);
         }
-        let client = crate::services::http::build_client_with(self.tls_options)?;
+        let client = crate::services::http::build_client_with(&self.tls_options)?;
         Ok(self.http_client.get_or_init(|| client))
     }
 

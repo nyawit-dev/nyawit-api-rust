@@ -8,6 +8,7 @@ mod error;
 mod redirect;
 mod request;
 mod response;
+pub mod sse;
 mod transport;
 pub mod websocket;
 

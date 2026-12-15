@@ -227,6 +227,12 @@ pub struct RequestTabState {
     pub headers_bulk: Option<text_editor::Content>,
     pub params_bulk: Option<text_editor::Content>,
     pub show_basic_pass: bool,
+    /// Per-request send timeout in milliseconds; `None` uses the app-wide
+    /// default. Mirrors `SavedRequest::timeout_ms`.
+    pub timeout_ms: Option<u64>,
+    /// What the timeout field shows, kept verbatim so an in-progress or
+    /// invalid entry survives focus changes; empty means "use the default".
+    pub timeout_input: String,
 }
 
 /// Identifies the field an edit targets, so a run of keystrokes in one field
@@ -254,6 +260,8 @@ pub enum EditKind {
     FormValue(String),
     /// The body or GraphQL variables editor, which keep their own history.
     Body,
+    /// The per-request timeout field.
+    Timeout,
 }
 
 /// What a checkpoint keeps besides the request line, params, headers, auth
@@ -288,6 +296,7 @@ pub struct EditSnapshot {
     jwt_secret: String,
     jwt_subject: String,
     jwt_algo: String,
+    timeout_ms: Option<u64>,
     body_type: BodyType,
     form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
@@ -405,6 +414,7 @@ impl RequestTabState {
                 pre_request: self.pre_request_editor.content(),
                 test: self.test_editor.content(),
             },
+            timeout_ms: self.timeout_ms,
         }
     }
 
@@ -519,6 +529,8 @@ impl RequestTabState {
             headers_bulk: None,
             params_bulk: None,
             show_basic_pass: false,
+            timeout_ms: None,
+            timeout_input: String::new(),
         }
     }
 
@@ -550,6 +562,7 @@ impl RequestTabState {
             jwt_secret: self.jwt_secret.clone(),
             jwt_subject: self.jwt_subject.clone(),
             jwt_algo: self.jwt_algo.clone(),
+            timeout_ms: self.timeout_ms,
             body_type: self.body_type.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
             body: (keeps == Keeps::Body).then(|| {
@@ -566,6 +579,8 @@ impl RequestTabState {
     /// checkpoint kept them.
     pub fn restore_edit(&mut self, s: EditSnapshot) -> EditSnapshot {
         use std::mem::replace;
+        let timeout_ms = replace(&mut self.timeout_ms, s.timeout_ms);
+        self.timeout_input = timeout_text(self.timeout_ms);
         let body_type = replace(&mut self.body_type, s.body_type);
         let form_fields = s.form_fields.map(|form| replace(&mut self.form_fields, form));
         if form_fields.is_some() {
@@ -591,6 +606,7 @@ impl RequestTabState {
             jwt_secret: replace(&mut self.jwt_secret, s.jwt_secret),
             jwt_subject: replace(&mut self.jwt_subject, s.jwt_subject),
             jwt_algo: replace(&mut self.jwt_algo, s.jwt_algo),
+            timeout_ms,
             body_type,
             form_fields,
             body,
@@ -892,6 +908,8 @@ impl RequestTabState {
             jwt_secret: req.jwt_secret.clone(),
             jwt_subject: req.jwt_subject.clone(),
             jwt_algo: req.jwt_algo.clone(),
+            timeout_ms: req.timeout_ms,
+            timeout_input: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
             ..Self::from_parts(EditorText {
                 url,
@@ -965,6 +983,8 @@ impl RequestTabState {
             jwt_secret: snap.jwt_secret,
             jwt_subject: snap.jwt_subject,
             jwt_algo: snap.jwt_algo,
+            timeout_ms: snap.timeout_ms,
+            timeout_input: timeout_text(snap.timeout_ms),
             saved_as: snap.saved_as,
             active_request_tab: snap.active_request_tab,
             active_response_tab: snap.active_response_tab,
@@ -1466,6 +1486,13 @@ pub struct TabSnapshot {
     pub active_response_tab: crate::message::ResponseTab,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub modified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+/// The timeout field's text for a stored value: empty for the default.
+fn timeout_text(timeout_ms: Option<u64>) -> String {
+    timeout_ms.map_or_else(String::new, |ms| ms.to_string())
 }
 
 fn default_jwt_algo() -> String {
@@ -1503,6 +1530,7 @@ impl From<&RequestTabState> for TabSnapshot {
             active_request_tab: t.active_request_tab.clone(),
             active_response_tab: t.active_response_tab.clone(),
             modified: t.modified,
+            timeout_ms: t.timeout_ms,
         }
     }
 }

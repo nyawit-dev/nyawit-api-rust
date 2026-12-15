@@ -53,6 +53,10 @@ pub enum CollabDialog {
         selected: Option<usize>,
         /// The selected commit's version of the file, for preview.
         preview: Option<String>,
+        /// Per-line blame of the committed file, loaded on demand.
+        blame: Option<Result<Vec<crate::services::vcs::BlameLine>, String>>,
+        /// Whether the blame view is shown instead of the commit list.
+        show_blame: bool,
         error: Option<String>,
     },
 }

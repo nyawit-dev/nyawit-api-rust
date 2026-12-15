@@ -138,6 +138,12 @@ pub enum GitJob {
         message: String,
         identity: GitIdentity,
     },
+    /// Commit the workspace folder as-is (its YAML files); no working tree
+    /// is written first.
+    WorkspaceCommit {
+        message: String,
+        identity: GitIdentity,
+    },
     SetRemote {
         repo: String,
         url: String,

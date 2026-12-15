@@ -153,6 +153,16 @@ pub enum WorkspaceMsg {
     /// Restore the selected history version over the request file.
     HistoryRestore,
     CollabClosed,
+    /// Load the per-line blame of the request whose history dialog is open.
+    RequestBlameOpened,
+    /// The blame lines for that request, or why they could not be read.
+    /// Carries the path so a late result cannot land in a different dialog.
+    RequestBlameLoaded {
+        path: String,
+        result: Result<Vec<crate::services::vcs::BlameLine>, String>,
+    },
+    /// Switch the request dialog between its commit list and blame view.
+    RequestBlameToggled,
 }
 
 /// Which side of a merge conflict wins.
@@ -206,6 +216,8 @@ pub enum RequestMsg {
     /// huge pastes route to import without ever entering the widget.
     UrlEdited(iced::widget::text_editor::Action),
     MethodChanged(crate::domain::request::HttpMethod),
+    /// The per-request timeout field's text (empty = app-wide default).
+    TimeoutEdited(String),
     TabSelected(RequestTab),
     // Headers
     // Header and param rows go by id: an index from the last frame points
@@ -534,6 +546,8 @@ pub enum GitMsg {
         diff: String,
     },
     Synced(Box<SyncPayload>),
+    /// The workspace folder was pulled from git; reload it from its files.
+    WorkspacePulled(String),
     HistorySearchChanged(String),
     Done(String),
     Error(String),
@@ -804,6 +818,12 @@ pub enum SettingsMsg {
     GlobalTestScriptEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).
     TlsOptionToggled(TlsOption),
+    /// The custom CA PEM path, typed (empty clears it).
+    TlsCaCertPathChanged(String),
+    /// The mTLS client certificate PEM path, typed (empty clears it).
+    TlsClientCertPathChanged(String),
+    /// The mTLS client key PEM path, typed (empty clears it).
+    TlsClientKeyPathChanged(String),
     #[cfg(feature = "self-update")]
     AutoCheckUpdatesToggled,
 }

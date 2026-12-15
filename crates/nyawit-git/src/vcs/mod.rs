@@ -7,6 +7,7 @@
 //! [`GitError::Missing`] or [`GitError::NotARepository`] otherwise; only
 //! [`init`] creates one.
 
+mod blame;
 mod conflicts;
 mod error;
 mod files;
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, Repository};
 
+pub use blame::{BlameLine, blame_file};
 pub use conflicts::{
     ConflictedFile, Resolution, conflicts, has_conflicts, parse_markers, resolve_conflict,
 };

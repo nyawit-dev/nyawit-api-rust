@@ -61,6 +61,16 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         },
         GitMsg::RepoAdded(payload) => sync::repo_added(state, *payload),
         GitMsg::Synced(payload) => sync::synced(state, *payload),
+        GitMsg::WorkspacePulled(summary) => {
+            state.status_message = Some(format!("Pull: {summary}"));
+            let dir = state.workspace_dir.clone();
+            let loaded = crate::app::boot::load_workspace(&dir, true);
+            if loaded.storage_error.is_none() && loaded.store.is_some() {
+                super::workspaces::apply(state, loaded, dir);
+                return jobs::enqueue(state, GitJob::Refresh);
+            }
+            Task::none()
+        }
         GitMsg::RemoveRepo(id) => ask_remove_repo(state, &id),
         GitMsg::ConfirmRemoveRepo {
             id,
@@ -137,6 +147,23 @@ fn edit(field: &mut String, value: String) -> Task<Message> {
 /// The panel's actions on the active repository, each queued as a job.
 fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
     let repo = state.git_active_repo.clone();
+    // The workspace folder has no JSON working tree to switch or restore
+    // from: branch switches and restores there would need the file-format
+    // sync, so point at the workspace menu instead of silently doing the
+    // wrong thing.
+    if repo == repos::WORKSPACE_ID
+        && matches!(
+            action,
+            GitMsg::SwitchBranch(_) | GitMsg::RestoreCommit(_)
+        )
+    {
+        state.status_message = Some(
+            "Branch switch and restore aren't available for the workspace folder here; \
+             use the workspace menu, or keep a repository for the JSON working tree."
+                .to_owned(),
+        );
+        return Task::none();
+    }
     let job = match action {
         GitMsg::Commit => return commit(state),
         GitMsg::SetRemote => {
@@ -228,6 +255,21 @@ fn commit(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     state.git_commit_message.clear();
+    if repo == repos::WORKSPACE_ID {
+        // The folder's YAML files are the commit content: sync them first,
+        // and never commit over unresolved merge conflicts.
+        if vcs::has_conflicts(&state.workspace_dir) {
+            state.status_message = Some(
+                "Resolve the merge conflicts before committing the workspace.".to_owned(),
+            );
+            return Task::none();
+        }
+        crate::app::boot::persist_file_workspace(state);
+        return jobs::enqueue(
+            state,
+            GitJob::WorkspaceCommit { message, identity },
+        );
+    }
     jobs::enqueue(
         state,
         GitJob::Commit {
@@ -452,6 +494,14 @@ fn owned_ids(
     local_only: &[String],
     repo_id: &str,
 ) -> Vec<String> {
+    if repo_id == repos::WORKSPACE_ID {
+        // The workspace folder holds every collection except local-only ones.
+        return all_collection_ids
+            .iter()
+            .filter(|id| !local_only.contains(id))
+            .cloned()
+            .collect();
+    }
     if repo_id == repos::LOCAL_ID {
         let claimed: HashSet<&String> = repos
             .iter()
@@ -572,6 +622,16 @@ mod restore_tests {
         assert_eq!(
             owned_ids(&repos, &all, &["local1".into()], repos::LOCAL_ID),
             vec!["local2"]
+        );
+    }
+
+    #[test]
+    fn the_workspace_owns_everything_except_local_only() {
+        let repos = vec![repo(repos::LOCAL_ID, &[]), repo("r1", &["a"])];
+        let all = vec!["a".into(), "b".into(), "c".into()];
+        assert_eq!(
+            owned_ids(&repos, &all, &["c".into()], repos::WORKSPACE_ID),
+            vec!["a", "b"]
         );
     }
 

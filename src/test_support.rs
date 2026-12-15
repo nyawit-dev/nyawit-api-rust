@@ -144,6 +144,7 @@ pub fn full_tab() -> TabSnapshot {
         active_request_tab: RequestTab::Scripts,
         active_response_tab: ResponseTab::Tests,
         modified: false,
+        timeout_ms: None,
     }
 }
 
@@ -178,6 +179,7 @@ pub fn scratch_tab() -> TabSnapshot {
         active_request_tab: RequestTab::default(),
         active_response_tab: ResponseTab::default(),
         modified: false,
+        timeout_ms: None,
     }
 }
 

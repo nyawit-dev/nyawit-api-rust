@@ -154,7 +154,7 @@ fn file(key: &str, name: &str, bytes: &[u8], mime: &str) -> FormField {
 }
 
 async fn send(req: &SavedRequest) -> HttpResponse {
-    let transport = ReqwestTransport::new(build_client_with(TlsOptions::default()).unwrap());
+    let transport = ReqwestTransport::new(build_client_with(&TlsOptions::default()).unwrap());
     let options = SendOptions {
         timeout: Duration::from_secs(5),
         ..SendOptions::default()

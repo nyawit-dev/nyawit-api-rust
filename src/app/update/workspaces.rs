@@ -107,7 +107,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
         }
         WorkspaceMsg::RequestHistoryOpened(id) => {
             open_request_history(state, &id);
-            Task::none()
+            load_request_blame(state)
         }
         WorkspaceMsg::HistoryCommitSelected(index) => {
             select_history_commit(state, index);
@@ -120,6 +120,38 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
         WorkspaceMsg::CollabClosed => {
             state.collab_dialog = None;
             Task::none()
+        }
+        WorkspaceMsg::RequestBlameOpened => load_request_blame(state),
+        WorkspaceMsg::RequestBlameLoaded { path, result } => {
+            if let Some(CollabDialog::RequestHistory {
+                path: open_path,
+                blame,
+                ..
+            }) = &mut state.collab_dialog
+            {
+                if *open_path == path {
+                    *blame = Some(result);
+                }
+            }
+            Task::none()
+        }
+        WorkspaceMsg::RequestBlameToggled => {
+            let (show_blame, need_load) = match &mut state.collab_dialog {
+                Some(CollabDialog::RequestHistory {
+                    blame,
+                    show_blame,
+                    ..
+                }) => {
+                    *show_blame = !*show_blame;
+                    (*show_blame, blame.is_none())
+                }
+                _ => return Task::none(),
+            };
+            if show_blame && need_load {
+                load_request_blame(state)
+            } else {
+                Task::none()
+            }
         }
     }
 }
@@ -349,7 +381,7 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
 /// one, and clears transient state that pointed into it (open dialogs,
 /// tree expansion, undo, git panel). The git repository registry, log and
 /// window itself belong to the base data directory and stay.
-fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorkspace, dir: std::path::PathBuf) {
+pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorkspace, dir: std::path::PathBuf) {
     state.collections = loaded.collections;
     state.groups = loaded.groups;
     state.requests = loaded.requests;
@@ -404,7 +436,7 @@ fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorkspace, dir: s
     state.git_new_branch.clear();
     state.git_diff = None;
     state.git = crate::state::git::GitPanel::load(&state.data_dir);
-    state.git_active_repo = crate::services::repos::LOCAL_ID.to_owned();
+    state.git_active_repo = crate::services::repos::WORKSPACE_ID.to_owned();
     state.git_repo_summaries.clear();
     state.git_clone_url.clear();
     state.git_history_search.clear();
@@ -846,8 +878,38 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
         commits,
         selected,
         preview,
+        blame: None,
+        show_blame: false,
         error: None,
     });
+}
+
+/// Reads the open request's per-line blame off the UI thread and sends the
+/// lines back as [`WorkspaceMsg::RequestBlameLoaded`].
+fn load_request_blame(state: &mut AppState) -> Task<Message> {
+    let Some(CollabDialog::RequestHistory { path, .. }) = &state.collab_dialog else {
+        return Task::none();
+    };
+    let dir = state.workspace_dir.clone();
+    let path = path.clone();
+    let path_for_msg = path.clone();
+    Task::perform(
+        async move {
+            match tokio::task::spawn_blocking(move || {
+                crate::services::vcs::blame_file(&dir, &path)
+            })
+            .await
+            {
+                Ok(Ok(lines)) => Ok(lines),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(format!("Could not load blame: {e}")),
+            }
+        },
+        move |result| Message::Workspace(WorkspaceMsg::RequestBlameLoaded {
+            path: path_for_msg.clone(),
+            result,
+        }),
+    )
 }
 
 fn select_history_commit(state: &mut AppState, index: usize) {

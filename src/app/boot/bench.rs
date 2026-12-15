@@ -1,4 +1,8 @@
 //! Startup, shutdown, everyday-action and idle costs on a copy of a real profile and a synthetic one: `NYAWIT_BENCH_DATA=<dir holding nyawit.db> cargo test --bin nyawit app::boot::bench -- --ignored --nocapture --test-threads=1`
+//!
+//! The standalone 10k-request benchmark builds its own data and needs no env var:
+//! `cargo test --bin nyawit app::boot::bench::bench_10k -- --ignored --nocapture --test-threads=1`
+//! (optionally `NYAWIT_BENCH_REQUESTS=N` to change the scale).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -37,6 +41,9 @@ const CHILD: &str = "RM_BENCH_CHILD";
 const SYNTH_TABS: usize = 50;
 const SYNTH_FOLDERS: usize = 30;
 const SYNTH_REQUESTS: usize = 2000;
+/// Default scale of the standalone 10k benchmark. Can be lowered at runtime
+/// with `NYAWIT_BENCH_REQUESTS` (see `bench_request_count`).
+const SYNTH_REQUESTS_10K: usize = 10_000;
 const LARGE_BODY: usize = 5 * 1024 * 1024;
 const LARGE_RESPONSE: usize = 10 * 1024 * 1024;
 
@@ -63,6 +70,17 @@ fn data() -> Option<PathBuf> {
     std::env::var_os("NYAWIT_BENCH_DATA").map(PathBuf::from)
 }
 
+/// Scale for `bench_10k`. `NYAWIT_BENCH_REQUESTS=N` overrides the 10,000
+/// default (e.g. `N=100` for a quick debug smoke test). Values must leave at
+/// least `SYNTH_TABS + 1` requests so the tab session can be restored.
+fn bench_request_count() -> usize {
+    std::env::var("NYAWIT_BENCH_REQUESTS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > SYNTH_TABS)
+        .unwrap_or(SYNTH_REQUESTS_10K)
+}
+
 /// A copy of a profile on the data's own filesystem, so SQLite pays real
 /// fsyncs (the test temp dir is a tmpfs here).
 struct Scratch(PathBuf);
@@ -73,6 +91,16 @@ impl Scratch {
         let path = parent.join(format!("bench-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         copy_dir(from, &path);
+        Self(path)
+    }
+
+    /// A brand-new data dir for benchmarks that generate their own profile.
+    /// Note: on this machine the system temp dir is a tmpfs, so SQLite does
+    /// not pay real fsyncs here (unlike the `NYAWIT_BENCH_DATA` copies).
+    fn fresh(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("bench-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
 
@@ -255,6 +283,12 @@ fn snapshot_of(req: &SavedRequest) -> TabSnapshot {
 /// Adds 2,000 requests in 30 folders and a 50-tab session (one tab holds a
 /// 5 MB body) to the profile in `dir`.
 fn make_synthetic(dir: &Path) -> String {
+    make_synthetic_with(dir, SYNTH_REQUESTS)
+}
+
+/// Same builder with a configurable request count. `count` must be greater
+/// than `SYNTH_TABS` so the restored tab session can be filled.
+fn make_synthetic_with(dir: &Path, count: usize) -> String {
     let conn = storage::open(dir).unwrap();
     let col = Collection {
         id: "synthetic".to_owned(),
@@ -264,7 +298,7 @@ fn make_synthetic(dir: &Path) -> String {
     };
     conn.execute_batch("BEGIN").unwrap();
     storage::create_collection(&conn, &col).unwrap();
-    let mut requests = Vec::with_capacity(SYNTH_REQUESTS);
+    let mut requests = Vec::with_capacity(count);
     for f in 0..SYNTH_FOLDERS {
         let group = Group {
             id: format!("folder-{f}"),
@@ -274,7 +308,7 @@ fn make_synthetic(dir: &Path) -> String {
             sort_order: f as i64,
         };
         storage::create_group(&conn, &group).unwrap();
-        for i in (f..SYNTH_REQUESTS).step_by(SYNTH_FOLDERS) {
+        for i in (f..count).step_by(SYNTH_FOLDERS) {
             let req = small_request(&col.id, Some(group.id.clone()), i);
             storage::create_request(&conn, &req).unwrap();
             requests.push(req);
@@ -615,6 +649,69 @@ fn bench_everyday() {
             state.tabs.tabs.iter().filter(|t| t.ws.connecting || t.ws.connected).count()
         ),
     );
+}
+
+// ── 10,000 requests ───────────────────────────────────────────────────────────
+
+/// The 10,000-request scale benchmark: generation, a cold `boot::load`, the
+/// listing queries and the sidebar frame with all 10k rows visible.
+///
+/// Kept separate from the 2,000-request tests so their numbers stay
+/// comparable. `#[ignore]`d because generating and decoding 10k rows is slow
+/// in debug builds (prefer `--release`); `NYAWIT_BENCH_REQUESTS=N` lowers the
+/// scale for a quicker debug smoke test and affects only this test.
+#[test]
+#[ignore = "bench: 10k requests; slow in debug builds, prefer --release"]
+fn bench_10k() {
+    let count = bench_request_count();
+    let s = "10k";
+
+    // Self-contained: make_synthetic_with creates nyawit.db here, and the
+    // default workspace of boot::load is that same directory, so no
+    // NYAWIT_BENCH_DATA copy is needed.
+    let scratch = Scratch::fresh(&format!("10k-{count}"));
+    let dir = scratch.path();
+
+    // Generation is reported on its own: in debug builds the per-row
+    // `create_request` calls dominate it and would swamp the startup number.
+    let col = timed(s, &format!("generate {count} requests (debug is slow)"), || {
+        make_synthetic_with(&dir, count)
+    });
+
+    let conn = storage::open(&dir).unwrap();
+    let collections = timed(s, "get_collections", || storage::get_collections(&conn).unwrap());
+    let listed = timed(s, &format!("get_requests ({count} rows, one query per collection)"), || {
+        collections.iter().map(|c| storage::get_requests(&conn, &c.id).unwrap().len()).sum::<usize>()
+    });
+    note(s, &format!("listed {listed} requests across {} collections", collections.len()));
+    drop(conn);
+
+    let state = timed(s, "boot::load (cold)", || super::load(dir.clone()));
+    note(s, &format!("restored {} tabs", state.tabs.tabs.len()));
+
+    load_fonts();
+    let mut frames = Frames::new();
+    frames.frame(s, "first frame", &state);
+
+    let mut state = state;
+    let click = |state: &mut AppState, id: &str| {
+        let _ = send(state, Message::Sidebar(SidebarMsg::ItemPressed(id.to_owned())));
+        let _ = send(state, Message::Sidebar(SidebarMsg::ItemDragEnd));
+    };
+    state.sidebar.expanded.remove(&col);
+    frames.frame(s, "settle", &state);
+    timed(s, "expand collection: update", || click(&mut state, &col));
+    frames.frame(s, "expand collection: frame", &state);
+    timed(s, &format!("expand all {SYNTH_FOLDERS} folders: update"), || {
+        for f in 0..SYNTH_FOLDERS {
+            click(&mut state, &format!("folder-{f}"));
+        }
+    });
+    frames.frame(s, &format!("{count} rows visible: frame"), &state);
+    frames.frame(s, &format!("{count} rows visible: next frame"), &state);
+    let scrolled = Message::Sidebar(SidebarMsg::TreeScrolled(500.0 * crate::ui::theme::ROW_HEIGHT));
+    let _ = timed(s, "scroll 500 rows: update", || send(&mut state, scrolled));
+    frames.frame(s, "scrolled 500 rows: frame", &state);
 }
 
 fn postman_collection() -> String {

@@ -72,7 +72,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             }));
             entries.push(
                 Item::new(
-                    "Git history…",
+                    "Git history & blame…",
                     Message::Workspace(WorkspaceMsg::RequestHistoryOpened(id.clone())),
                 )
                 .icon(icons::history())

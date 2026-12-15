@@ -29,6 +29,18 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::GlobalPreRequestScriptEdited(action) => state.global_pre_request_editor.perform(action),
         SettingsMsg::GlobalTestScriptEdited(action) => state.global_test_editor.perform(action),
         SettingsMsg::TlsOptionToggled(option) => toggle_tls(state, option),
+        SettingsMsg::TlsCaCertPathChanged(v) => {
+            state.tls_options.ca_cert_path = path_from_input(&v);
+            state.invalidate_http_client();
+        }
+        SettingsMsg::TlsClientCertPathChanged(v) => {
+            state.tls_options.client_cert_path = path_from_input(&v);
+            state.invalidate_http_client();
+        }
+        SettingsMsg::TlsClientKeyPathChanged(v) => {
+            state.tls_options.client_key_path = path_from_input(&v);
+            state.invalidate_http_client();
+        }
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
     }
@@ -45,6 +57,14 @@ fn toggle_tls(state: &mut AppState, option: TlsOption) {
     }
     // The client owns its TLS config and pool, so a change needs a new one.
     state.invalidate_http_client();
+}
+
+/// A typed PEM path, or `None` when the field is blank: an empty field
+/// means "no custom file", not a file named "". Whitespace around a pasted
+/// path is never part of it.
+fn path_from_input(v: &str) -> Option<std::path::PathBuf> {
+    let trimmed = v.trim();
+    (!trimmed.is_empty()).then(|| std::path::PathBuf::from(trimmed))
 }
 
 /// Selecting the active pin clears it; selecting another replaces it.
@@ -93,6 +113,28 @@ mod tests {
         assert_eq!(send(&mut state, SettingsMsg::GitNameChanged("Ada".into())).units(), 0);
         assert_eq!(send(&mut state, SettingsMsg::GitEmailChanged("ada@example.invalid".into())).units(), 0);
         assert_eq!((state.git_user_name.as_str(), state.git_user_email.as_str()), ("Ada", "ada@example.invalid"));
+    }
+
+    #[test]
+    fn the_tls_pem_paths_are_kept_and_a_blank_field_clears_them() {
+        let (mut state, _dir) = app();
+        let _ = send(&mut state, SettingsMsg::TlsCaCertPathChanged(" certs/ca.pem ".into()));
+        assert_eq!(
+            state.tls_options.ca_cert_path,
+            Some(std::path::PathBuf::from("certs/ca.pem"))
+        );
+        let _ = send(&mut state, SettingsMsg::TlsClientCertPathChanged("certs/client.pem".into()));
+        let _ = send(&mut state, SettingsMsg::TlsClientKeyPathChanged("certs/client.key".into()));
+        assert_eq!(
+            state.tls_options.client_cert_path,
+            Some(std::path::PathBuf::from("certs/client.pem"))
+        );
+        assert_eq!(
+            state.tls_options.client_key_path,
+            Some(std::path::PathBuf::from("certs/client.key"))
+        );
+        let _ = send(&mut state, SettingsMsg::TlsCaCertPathChanged("  ".into()));
+        assert_eq!(state.tls_options.ca_cert_path, None, "a blank field is no custom CA");
     }
 
     #[test]

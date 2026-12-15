@@ -2,7 +2,9 @@
 
 use nyawit_core::text::head_capped;
 
-use super::{ImportOutcome, bruno, httpie_export, native_import, postman, swagger};
+use super::{
+    ImportOutcome, asyncapi, bruno, httpie_export, insomnia, native_import, postman, swagger,
+};
 
 /// Bytes of a file the importers look at to recognise it.
 const SNIFF_BYTES: usize = 4096;
@@ -30,7 +32,8 @@ pub struct FormatRegistry {
 }
 
 impl FormatRegistry {
-    /// Postman, Nyawit API, HTTPie exports, OpenAPI/Swagger and Bruno.
+    /// Postman, Nyawit API, HTTPie exports, OpenAPI/Swagger, Bruno, `Insomnia`
+    /// and `AsyncAPI`.
     pub fn standard() -> Self {
         Self {
             importers: vec![
@@ -40,6 +43,8 @@ impl FormatRegistry {
                 Box::new(HttpieExport),
                 Box::new(OpenApi),
                 Box::new(Bruno),
+                Box::new(Insomnia),
+                Box::new(AsyncApi),
             ],
         }
     }
@@ -221,6 +226,38 @@ impl Importer for OpenApi {
     }
 }
 
+struct Insomnia;
+
+impl Importer for Insomnia {
+    fn name(&self) -> &'static str {
+        "Insomnia workspace"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        insomnia::sniff(head)
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        insomnia::import(text)
+    }
+}
+
+struct AsyncApi;
+
+impl Importer for AsyncApi {
+    fn name(&self) -> &'static str {
+        "AsyncAPI spec"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        asyncapi::sniff(head)
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        asyncapi::import(text)
+    }
+}
+
 struct Bruno;
 
 impl Importer for Bruno {
@@ -289,6 +326,7 @@ mod tests {
             (fixture("bruno-create-user.bru"), "Bruno collection"),
             (fixture("bruno-environment.bru"), "Bruno collection"),
             (fixture("bruno-opencollection.yml"), "Bruno collection"),
+            (fixture("insomnia-workspace.json"), "Insomnia workspace"),
         ];
         for (text, format) in cases {
             assert_eq!(claimants(&text), [format]);
@@ -334,7 +372,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection or line list."
+            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection, Insomnia workspace, AsyncAPI spec or line list."
         );
     }
 }
