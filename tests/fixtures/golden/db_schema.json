@@ -27,6 +27,13 @@
       "not_null": false,
       "default": null,
       "primary_key": false
+    },
+    {
+      "name": "variables",
+      "type": "TEXT",
+      "not_null": false,
+      "default": null,
+      "primary_key": false
     }
   ],
   "environments": [

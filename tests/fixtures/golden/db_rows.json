@@ -4,7 +4,8 @@
       "id": "col-storefront",
       "name": "Storefront API",
       "created_at": 1785000000000,
-      "source": null
+      "source": null,
+      "variables": null
     }
   ],
   "groups": [
