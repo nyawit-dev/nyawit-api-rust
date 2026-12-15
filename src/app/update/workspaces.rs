@@ -821,7 +821,11 @@ mod tests {
         ));
         send(&mut state, WorkspaceMsg::RenameNameChanged("Client".into()));
         send(&mut state, WorkspaceMsg::RenameConfirmed);
-        assert!(state.workspace_dialog.is_none());
+        assert!(
+            state.workspace_dialog.is_none(),
+            "rename to Client left dialog: {:?}",
+            state.workspace_dialog
+        );
         assert_eq!(state.workspaces.active().name, "Client");
 
         // The active workspace can't be deleted.
@@ -838,7 +842,11 @@ mod tests {
         let default_dir = dir.path().to_path_buf();
         send(&mut state, WorkspaceMsg::DeleteAsked("default".into()));
         send(&mut state, WorkspaceMsg::DeleteConfirmed);
-        assert!(state.workspace_dialog.is_none());
+        assert!(
+            state.workspace_dialog.is_none(),
+            "delete of default left dialog: {:?}",
+            state.workspace_dialog
+        );
         assert_eq!(state.workspaces.workspaces().len(), 1);
         assert!(!default_dir.join("nyawit.db").exists());
         assert!(

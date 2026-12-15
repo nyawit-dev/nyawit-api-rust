@@ -410,6 +410,10 @@ mod tests {
             &mut state,
             SidebarMsg::EnvironmentVarKeyChanged(first.clone(), token, "token".into()),
         );
+        // Land the token in the workspace files first: with file-workspace
+        // sync the files are what a reload reads (the database contributes
+        // only secrets/active), so the clear below must not reach them.
+        crate::app::boot::persist_file_workspace(&state);
         state
             .environments
             .iter_mut()
@@ -419,7 +423,6 @@ mod tests {
             .clear();
 
         send(&mut state, SidebarMsg::EnvironmentSelected(second.clone()));
-        crate::app::boot::persist_file_workspace(&state);
         drop(state);
         let reloaded = crate::app::boot::load(dir.path().to_path_buf());
         let active: Vec<&str> = reloaded
