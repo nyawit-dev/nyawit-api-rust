@@ -25,6 +25,13 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             pick_collection_file()
         }
 
+        ImportMsg::ImportCollectionFolder => {
+            state.import_dialog_open = false;
+            state.chrome.open_menu = None;
+            state.sidebar.context_menu = None;
+            pick_project_folder()
+        }
+
         ImportMsg::OpenExportDialog(col_id) => {
             state.export_dialog_collection = Some(col_id);
             state.sidebar.export_include_secrets = false;
@@ -51,6 +58,9 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
         }
         ImportMsg::ExportCollectionBrunoYaml(col_id) => {
             export_collection(state, &col_id, Format::BrunoYaml)
+        }
+        ImportMsg::ExportCollectionProject(col_id) => {
+            export_collection(state, &col_id, Format::Project)
         }
 
         ImportMsg::ExportAllCollections => {
@@ -159,6 +169,7 @@ enum Format {
     Nyawit,
     Bruno,
     BrunoYaml,
+    Project,
 }
 
 /// Closes the Export dialog and saves the collection in `format`, with
@@ -208,6 +219,11 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
                 options,
             ),
         ),
+        Format::Project => save_project_tree(nyawit_formats::import::project::export_project(
+            &imported,
+            &state.environments,
+            options,
+        )),
     }
 }
 
@@ -247,6 +263,67 @@ fn save_bru_tree(name: String, files: Vec<(String, String)>) -> Task<Message> {
     )
 }
 
+/// Ask for a folder and write the Nyawit project tree directly under it.
+///
+/// The picked folder may already exist and be empty or not: a file whose
+/// relative path matches one in `files` is overwritten (atomically, like
+/// every export here), and files matching nothing are left alone — the
+/// same contract as the Bruno tree export above.
+fn save_project_tree(files: Vec<(String, String)>) -> Task<Message> {
+    Task::perform(
+        async move {
+            let folder = rfd::AsyncFileDialog::new()
+                .set_title("Export Nyawit Project — choose a folder")
+                .pick_folder()
+                .await?;
+            let root = folder.path().to_path_buf();
+            let root_for_msg = root.clone();
+            let count = files.len();
+            let written = tokio::task::spawn_blocking(move || write_tree(&root, &files))
+                .await
+                .map_err(std::io::Error::other)
+                .and_then(|r| r);
+            Some(
+                written
+                    .map(|written| format!("{} ({written} of {count} files)", root_for_msg.display()))
+                    .map_err(|e| format!("Nyawit project export: {e}")),
+            )
+        },
+        |outcome| match outcome {
+            Some(Ok(path)) => Message::Import(ImportMsg::ExportDone(path)),
+            Some(Err(e)) => Message::Import(ImportMsg::ExportFailed(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+/// Writes each `(relative, content)` pair under `root`, creating parent
+/// directories. A relative path that is absolute or escapes `root` via
+/// `..` is refused rather than written outside the picked folder.
+fn write_tree(root: &std::path::Path, files: &[(String, String)]) -> std::io::Result<usize> {
+    let mut written = 0;
+    for (relative, content) in files {
+        let relative = std::path::Path::new(relative);
+        let escapes = relative.is_absolute()
+            || relative
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+        if escapes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to write outside the folder: {}", relative.display()),
+            ));
+        }
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        write_atomically(&path, content.as_bytes())?;
+        written += 1;
+    }
+    Ok(written)
+}
+
 #[cfg(test)]
 /// The collection's name and its export as one string (the Bruno `.bru`
 /// tree concatenated), for tests and secret-stripping checks.
@@ -277,6 +354,15 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
             &state.environments,
             options,
         ),
+        Format::Project => nyawit_formats::import::project::export_project(
+            &imported,
+            &state.environments,
+            options,
+        )
+        .into_iter()
+        .map(|(path, content)| format!("{path}\n{content}"))
+        .collect::<Vec<_>>()
+        .join("\n"),
     };
     Some((collection.name.clone(), text))
 }
@@ -304,6 +390,167 @@ fn pick_collection_file() -> Task<Message> {
             Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
             None => Message::App(AppMsg::Noop),
         },
+    )
+}
+
+/// The most text files an opened project folder may hand the importer.
+const PROJECT_MAX_FILES: usize = 2000;
+/// A single project file past this size is skipped, never read whole.
+const PROJECT_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
+/// Extensions a project folder may contribute: the Nyawit native files
+/// (`.nyawit.json`, environments), Bruno/`.bru` and `OpenCollection` trees.
+/// Anything else (README, images, binaries) never reaches the importer.
+const PROJECT_EXTENSIONS: [&str; 5] = ["json", "yml", "yaml", "bru", "toml"];
+/// Directory names never descended into, whatever they hold.
+const PROJECT_SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+
+/// Ask for a project folder, read it (bounded, off the UI thread) and
+/// import what `nyawit_formats::import::project` makes of it, exactly like
+/// a picked collection file: same outcome, same clash handling via
+/// [`ImportMsg::CollectionsImported`].
+fn pick_project_folder() -> Task<Message> {
+    Task::perform(
+        async {
+            let folder = rfd::AsyncFileDialog::new()
+                .set_title("Open Nyawit Project folder")
+                .pick_folder()
+                .await?;
+            let root = folder.path().to_path_buf();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    let files = read_project_folder(&root)?;
+                    nyawit_formats::import::project::import_project(&files)
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|outcome| outcome),
+            )
+        },
+        |outcome| match outcome {
+            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+/// Every project text file under `root` as `(relative path, text)` pairs —
+/// relative with `/` separators, the shape the formats importer expects —
+/// bounded by [`PROJECT_MAX_FILES`] and [`PROJECT_MAX_FILE_BYTES`]. Only a
+/// failure to read `root` itself is an error; an unreadable entry below it
+/// is skipped, as are symlinks (a link could leave the picked folder).
+fn read_project_folder(root: &std::path::Path) -> Result<Vec<(String, String)>, String> {
+    collect_project_files(root, PROJECT_MAX_FILES, PROJECT_MAX_FILE_BYTES)
+}
+
+fn collect_project_files(
+    root: &std::path::Path,
+    max_files: usize,
+    max_bytes: usize,
+) -> Result<Vec<(String, String)>, String> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if files.len() >= max_files {
+            break;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if dir == root => {
+                return Err(format!("Couldn't read {}: {e}", dir.display()));
+            }
+            Err(_) => continue,
+        };
+        // Sorted, so the truncation at `max_files` is the same every run.
+        let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        let mut subdirs = Vec::new();
+        for entry in entries {
+            if files.len() >= max_files {
+                break;
+            }
+            let Ok(file_type) = entry.file_type() else { continue };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if file_type.is_dir() {
+                if !is_skipped_project_dir(&entry.file_name().to_string_lossy()) {
+                    subdirs.push(path);
+                }
+            } else if file_type.is_file()
+                && let Some(pair) = read_project_file(root, &path, max_bytes)
+            {
+                files.push(pair);
+            }
+        }
+        // Reversed, so subdirectories are visited in their sorted order.
+        subdirs.reverse();
+        stack.extend(subdirs);
+    }
+    Ok(files)
+}
+
+/// One file's `(relative path, text)`, or `None` when it is not a project
+/// text file, is past `max_bytes` (checked before and while reading, so a
+/// growing file is still bounded), or is not UTF-8.
+fn read_project_file(
+    root: &std::path::Path,
+    path: &std::path::Path,
+    max_bytes: usize,
+) -> Option<(String, String)> {
+    use std::io::Read as _;
+
+    if !is_project_file(path) {
+        return None;
+    }
+    let claimed = std::fs::metadata(path).map_or(u64::MAX, |m| m.len());
+    if claimed > max_bytes as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > max_bytes {
+        return None;
+    }
+    let relative = project_relative_path(root, path)?;
+    Some((relative, String::from_utf8(bytes).ok()?))
+}
+
+/// Whether `path` carries a project extension (case-insensitive).
+fn is_project_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            PROJECT_EXTENSIONS
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
+}
+
+/// Whether a directory named `name` is never descended into.
+fn is_skipped_project_dir(name: &str) -> bool {
+    PROJECT_SKIPPED_DIRS
+        .iter()
+        .any(|skipped| name.eq_ignore_ascii_case(skipped))
+}
+
+/// `path` under `root` as a `/`-separated relative path, on every OS.
+fn project_relative_path(root: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+    Some(
+        relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
     )
 }
 
@@ -384,7 +631,7 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 
 #[cfg(test)]
 mod tests {
-    use super::{import_summary, write_atomically};
+    use super::{import_summary, write_atomically, write_tree};
     use crate::services::import::ImportOutcome;
     use crate::test_support::TempDir;
 
@@ -428,6 +675,7 @@ mod tests {
             super::Format::Nyawit,
             super::Format::Bruno,
             super::Format::BrunoYaml,
+            super::Format::Project,
         ] {
             assert!(
                 !super::exported(&state, &id, format)
@@ -443,6 +691,7 @@ mod tests {
             super::Format::Nyawit,
             super::Format::Bruno,
             super::Format::BrunoYaml,
+            super::Format::Project,
         ] {
             assert!(
                 super::exported(&state, &id, format)
@@ -552,5 +801,106 @@ mod tests {
             !dir.path().join("taken.tmp").exists(),
             "the temp file is cleaned up"
         );
+    }
+
+    #[test]
+    fn opening_a_project_folder_closes_the_dialogs_it_came_from() {
+        let dir = TempDir::new("project-folder");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.import_dialog_open = true;
+        state.chrome.open_menu = Some(crate::message::MenuId::SidebarNew);
+        let _ = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::ImportCollectionFolder),
+        );
+        assert!(!state.import_dialog_open);
+        assert_eq!(state.chrome.open_menu, None);
+    }
+
+    #[test]
+    fn a_project_walk_keeps_only_bounded_text_files() {
+        let dir = TempDir::new("project-walk");
+        let root = dir.path();
+        let write = |relative: &str, content: &[u8]| {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, content).unwrap();
+        };
+        write("nyawit.collection.json", b"{}");
+        write("requests/a.nyawit.json", b"{}");
+        write("requests/b.bru", b"bru!");
+        write("environments/local.YML", b"x: y");
+        write("environments/dev.toml", b"k=1");
+        // Never descended into, whatever they hold.
+        write(".git/ignored.json", b"{}");
+        write("node_modules/pkg.json", b"{}");
+        write("target/build.json", b"{}");
+        // Wrong extension, no extension, past the byte cap, not UTF-8.
+        write("README.md", b"# hi");
+        write("notes", b"hi");
+        write("big.json", b"12345");
+        write("bad.json", &[0xff, 0xfe]);
+
+        let files = super::collect_project_files(root, 2000, 4).expect("folder reads");
+        let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "nyawit.collection.json",
+                "environments/dev.toml",
+                "environments/local.YML",
+                "requests/a.nyawit.json",
+                "requests/b.bru",
+            ],
+            "sorted walk, `/` separators, only project text files: {paths:?}"
+        );
+        // The file cap truncates the same sorted walk.
+        let capped = super::collect_project_files(root, 2, 4).expect("folder reads");
+        assert_eq!(capped.len(), 2);
+    }
+
+    #[test]
+    fn project_file_and_dir_names_are_judged_case_insensitively() {
+        use std::path::Path;
+
+        assert!(super::is_project_file(Path::new("A.JSON")));
+        assert!(super::is_project_file(Path::new("a.nyawit.json")));
+        assert!(!super::is_project_file(Path::new("README.md")));
+        assert!(!super::is_project_file(Path::new("no-extension")));
+        assert!(super::is_skipped_project_dir(".GIT"));
+        assert!(super::is_skipped_project_dir("Target"));
+        assert!(!super::is_skipped_project_dir("requests"));
+    }
+
+    #[test]
+    fn a_project_tree_overwrites_matching_files_and_leaves_the_rest() {
+        let dir = TempDir::new("project-write");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("requests")).unwrap();
+        std::fs::write(root.join("requests/a.json"), b"old").unwrap();
+        std::fs::write(root.join("keep.txt"), b"keep").unwrap();
+
+        let written = write_tree(
+            root,
+            &[
+                ("requests/a.json".to_owned(), "new".to_owned()),
+                ("environments/e.yml".to_owned(), "x: y".to_owned()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(written, 2);
+        assert_eq!(std::fs::read(root.join("requests/a.json")).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(root.join("environments/e.yml")).unwrap(),
+            b"x: y",
+            "parent directories are created"
+        );
+        assert_eq!(std::fs::read(root.join("keep.txt")).unwrap(), b"keep");
+
+        assert!(
+            write_tree(root, &[("../evil.json".to_owned(), "x".to_owned())]).is_err(),
+            "a path escaping the picked folder is refused"
+        );
+        assert!(!root.parent().unwrap().join("evil.json").exists());
     }
 }

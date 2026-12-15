@@ -54,8 +54,7 @@ pub fn sniff(head: &str) -> Confidence {
 /// A HAR 1.2 file as one "Imported HAR" collection, one request per entry.
 pub fn import(json: &str) -> Result<ImportOutcome, String> {
     let json = json.strip_prefix('\u{feff}').unwrap_or(json);
-    let file: Value =
-        serde_json::from_str(json).map_err(|e| format!("Not a HAR file: {e}"))?;
+    let file: Value = serde_json::from_str(json).map_err(|e| format!("Not a HAR file: {e}"))?;
     let log = file
         .get("log")
         .filter(|log| log.is_object())
@@ -141,10 +140,7 @@ fn convert(request: &Value, collection_id: &str, unknown_methods: &mut usize) ->
 
     let (body_type, body, form_data_fields) = body_of(request.get("postData"));
 
-    let mut req = SavedRequest::new_in(
-        collection_id.to_owned(),
-        request_name(&method, &url),
-    );
+    let mut req = SavedRequest::new_in(collection_id.to_owned(), request_name(&method, &url));
     req.method = method;
     req.url = url;
     req.params = params;
@@ -173,7 +169,11 @@ fn request_name(method: &HttpMethod, url: &str) -> String {
         },
         None => before_query.to_owned(),
     };
-    format!("{} {}", method.as_str(), if path.is_empty() { "/" } else { &path })
+    format!(
+        "{} {}",
+        method.as_str(),
+        if path.is_empty() { "/" } else { &path }
+    )
 }
 
 /// `(body type, body text, form fields)` for a HAR `postData`.
@@ -226,12 +226,14 @@ fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>) {
         let fields: Vec<FormField> = params
             .into_iter()
             .flatten()
-            .map(|p| form_field(
-                &text_field(p, "name").unwrap_or_default(),
-                &text_field(p, "value").unwrap_or_default(),
-                text_field(p, "fileName").filter(|name| !name.is_empty()),
-                text_field(p, "contentType").filter(|mime| !mime.is_empty()),
-            ))
+            .map(|p| {
+                form_field(
+                    &text_field(p, "name").unwrap_or_default(),
+                    &text_field(p, "value").unwrap_or_default(),
+                    text_field(p, "fileName").filter(|name| !name.is_empty()),
+                    text_field(p, "contentType").filter(|mime| !mime.is_empty()),
+                )
+            })
             .collect();
         let kind = if fields.is_empty() {
             BodyType::None
@@ -465,8 +467,8 @@ mod tests {
     use super::*;
 
     fn fixture() -> String {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/har-sample.har");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/har-sample.har");
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
 
@@ -489,11 +491,12 @@ mod tests {
         let list = &collection.requests[0];
         assert_eq!(list.method, HttpMethod::Get);
         assert_eq!(list.name, "GET /users");
-        assert!(list.url.starts_with("https://api.example.com/users?"), "{}", list.url);
-        assert_eq!(
-            pairs(&list.params),
-            [kv("page", "2"), kv("active", "true")]
+        assert!(
+            list.url.starts_with("https://api.example.com/users?"),
+            "{}",
+            list.url
         );
+        assert_eq!(pairs(&list.params), [kv("page", "2"), kv("active", "true")]);
         // The pseudo-header is framing, not a field; the rest stays as
         // captured, generic browser headers included.
         assert_eq!(
@@ -546,7 +549,11 @@ mod tests {
         assert_eq!(req.body_type, BodyType::Json);
         assert_eq!(req.body, "{\"a\": 1}");
         assert_eq!(outcome.warnings.len(), 1);
-        assert!(outcome.warnings[0].contains("PROPFIND") || outcome.warnings[0].contains("method"), "{}", outcome.warnings[0]);
+        assert!(
+            outcome.warnings[0].contains("PROPFIND") || outcome.warnings[0].contains("method"),
+            "{}",
+            outcome.warnings[0]
+        );
     }
 
     #[test]
@@ -659,10 +666,7 @@ mod tests {
         let back = &outcome.collections[0].requests[0];
         assert_eq!(back.method, HttpMethod::Post);
         assert_eq!(back.url, "https://api.example.com/users?draft=true&page=2");
-        assert_eq!(
-            pairs(&back.params),
-            [kv("draft", "true"), kv("page", "2")]
-        );
+        assert_eq!(pairs(&back.params), [kv("draft", "true"), kv("page", "2")]);
         assert_eq!(
             pairs(&back.headers),
             [

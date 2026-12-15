@@ -2085,7 +2085,7 @@ fn yaml_form_fields(data: &Value) -> Vec<FormField> {
 
 /// A file name for `name`: lower-case words joined by `-`, never empty and
 /// never a name Windows reserves for a device.
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -2153,7 +2153,7 @@ fn unique_path(path: String, used: &mut HashSet<String>) -> String {
 /// as Bruno's `seq` interleaves them (a folder wins a tie, which is how a
 /// collection built in the app numbers its two kinds), each with the `seq`
 /// Bruno orders it by.
-fn ordered<'a>(
+pub(super) fn ordered<'a>(
     groups: &'a [ImportedGroup],
     requests: &'a [SavedRequest],
 ) -> Vec<(i64, Option<&'a ImportedGroup>, Option<&'a SavedRequest>)> {
@@ -2607,7 +2607,7 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
     }
 }
 
-fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
+pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
     let (url, params) = export_url(req);
     let mut http = json!({
         "method": req.method.as_str(),

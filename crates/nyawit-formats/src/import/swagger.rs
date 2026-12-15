@@ -406,7 +406,12 @@ fn oauth2_parts(definition: &Value) -> (String, String, Vec<String>) {
     let mut scopes: Vec<String> = Vec::new();
     match definition.get("flows").and_then(Value::as_object) {
         Some(flows) => {
-            for flow_name in ["authorizationCode", "implicit", "password", "clientCredentials"] {
+            for flow_name in [
+                "authorizationCode",
+                "implicit",
+                "password",
+                "clientCredentials",
+            ] {
                 if let Some(flow) = flows.get(flow_name) {
                     fill_oauth2(flow, &mut auth_url, &mut token_url, &mut scopes);
                 }
@@ -855,7 +860,10 @@ paths:
             oauth.oauth_auth_url,
             "https://auth.example.com/oauth/authorize"
         );
-        assert_eq!(oauth.oauth_token_url, "https://auth.example.com/oauth/token");
+        assert_eq!(
+            oauth.oauth_token_url,
+            "https://auth.example.com/oauth/token"
+        );
         // The operation's requirement scopes, not every scope the flow declares.
         assert_eq!(oauth.oauth_scopes, "read:pets");
         assert_eq!(oauth.oauth_client_id, "");
@@ -980,7 +988,10 @@ paths:
         assert_eq!(req.oauth_token_url, "");
         assert_eq!(req.oauth_scopes, "openid");
         assert!(
-            outcome.warnings.iter().any(|w| w.contains("OpenID Connect")),
+            outcome
+                .warnings
+                .iter()
+                .any(|w| w.contains("OpenID Connect")),
             "{:?}",
             outcome.warnings
         );

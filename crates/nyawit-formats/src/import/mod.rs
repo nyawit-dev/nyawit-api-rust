@@ -10,6 +10,7 @@ pub mod httpie_export;
 pub mod insomnia;
 pub mod openapi_export;
 pub mod postman;
+pub mod project;
 mod registry;
 pub mod swagger;
 mod yaml;
@@ -19,6 +20,7 @@ pub use bruno::{
     export_yaml_with_environments,
 };
 pub use har::export as har_export;
+pub use project::{export_project, import_project};
 pub use openapi_export::{export as openapi_export, export_yaml as openapi_export_yaml};
 pub use registry::{Confidence, FormatRegistry, Importer};
 

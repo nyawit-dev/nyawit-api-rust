@@ -719,6 +719,11 @@ pub enum ImportMsg {
     Url(UrlMsg),
     /// Fetching a collection's source again.
     Refresh(RefreshMsg),
+    /// Pick a project folder to open as a collection (see
+    /// `nyawit_formats::import::project::import_project`).
+    ImportCollectionFolder,
+    /// Export dialog: the collection as a Nyawit project folder.
+    ExportCollectionProject(String),
 }
 
 #[derive(Debug, Clone)]

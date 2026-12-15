@@ -431,7 +431,7 @@ pub fn apply_drop(
             .push((req.id.clone(), plan.collection_id.clone()));
     }
     plan.collection_id.clone_into(&mut req.collection_id);
-    req.group_id = new_group_id.clone();
+    req.group_id.clone_from(&new_group_id);
     let dest = requests.entry(plan.collection_id.clone()).or_default();
     let mut siblings: Vec<&SavedRequest> = dest
         .iter()

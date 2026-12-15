@@ -216,6 +216,16 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   umum, Cancel/Connect url_bar — format placeholder rumit tetap EN);
   visual regression harness selesai (ignored test + bless mode, tanpa
   baseline ter-commit — bless pertama di mesin CI adalah follow-up).
+- 2026-12-15 (batch G+H): HAR import/export; OpenAPI security→auth;
+  SSE streaming UI (skema `sse://`); adopsi `[workspace.lints]` untuk app
+  (crate-level allow ter-scope untuk `unreachable_pub`/lint struktural,
+  sisanya diperbaiki — clippy app+libs `-D warnings` hijau di toolchain
+  lokal). **Project folder**: `import_project`/`export_project` di
+  formats (deteksi Nyawit native/Bruno/OpenCollection, ekspor manifest +
+  requests JSON + pohon YAML + environments yml/toml + README) dan UI
+  Open/Export di app; terverifikasi terhadap folder referensi nyata
+  (import ≥30 request + round-trip). Warning sweep + unit test menyeluruh
+  menyusul sebagai langkah penutup setelah semua feature rampung.
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

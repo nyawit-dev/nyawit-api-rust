@@ -115,6 +115,12 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
         .icon(icons::import())
         .shortcut(shortcut("I"))
         .into(),
+        Item::new(
+            "Open project folder…",
+            Message::Import(ImportMsg::ImportCollectionFolder),
+        )
+        .icon(icons::folder())
+        .into(),
         Item::new("Export…", Message::Import(ImportMsg::ExportAllCollections))
             .icon(icons::export())
             .into(),
