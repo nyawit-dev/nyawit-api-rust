@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="0" errors="0" time="0.035">
+  <testsuite name="Nyawit API" tests="3" failures="0" errors="0" skipped="0" time="0.035">
+    <testcase name="Health" classname="GET" time="0.028">
+    </testcase>
+    <testcase name="Create item" classname="POST" time="0.005">
+    </testcase>
+    <testcase name="List items" classname="GET" time="0.002">
+    </testcase>
+  </testsuite>
+</testsuites>

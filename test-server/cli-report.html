@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nyawit API report</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; }
+    table { border-collapse: collapse; }
+    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }
+    .pass { color: #080; } .fail { color: #c00; }
+  </style>
+</head>
+<body>
+  <h1>Nyawit API report</h1>
+  <p>3 requests, 0 failed</p>
+  <table>
+    <thead>
+      <tr><th>Name</th><th>Method</th><th>URL</th><th>Status</th><th>Duration</th><th>Result</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Health</td>
+        <td>GET</td>
+        <td>http://127.0.0.1:4567/health</td>
+        <td>200</td>
+        <td>28 ms</td>
+        <td class="pass">PASS</td>
+      </tr>
+      <tr>
+        <td>Create item</td>
+        <td>POST</td>
+        <td>http://127.0.0.1:4567/api/items</td>
+        <td>201</td>
+        <td>5 ms</td>
+        <td class="pass">PASS</td>
+      </tr>
+      <tr>
+        <td>List items</td>
+        <td>GET</td>
+        <td>http://127.0.0.1:4567/api/items?limit=5</td>
+        <td>200</td>
+        <td>2 ms</td>
+        <td class="pass">PASS</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
