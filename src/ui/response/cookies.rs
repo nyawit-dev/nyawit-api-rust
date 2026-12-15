@@ -3,6 +3,8 @@ use iced::{
     widget::{column, container, row, text},
 };
 
+use rust_i18n::t;
+
 use crate::{
     message::Message,
     state::tabs::RequestTabState,
@@ -11,13 +13,13 @@ use crate::{
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let Some(resp) = &tab.response else {
-        return kv_table::empty_state("No response yet.");
+        return kv_table::empty_state(t!("response.headers.no_response").as_ref());
     };
 
     let cookies = set_cookies(&resp.headers);
 
     if cookies.is_empty() {
-        return kv_table::empty_state("No Set-Cookie headers in this response.");
+        return kv_table::empty_state(t!("response.cookies.empty").as_ref());
     }
 
     let mut col = column![].spacing(0);
@@ -34,7 +36,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .width(32)
                 .padding([3, 4]),
                 container(
-                    text("Name")
+                    text(t!("response.cookies.name").to_string())
                         .size(10)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),
@@ -42,7 +44,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .width(180)
                 .padding([3, 4]),
                 container(
-                    text("Value")
+                    text(t!("response.cookies.value").to_string())
                         .size(10)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),

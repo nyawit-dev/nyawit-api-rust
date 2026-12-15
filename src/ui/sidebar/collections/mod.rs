@@ -39,7 +39,15 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     };
     super::undo::layer(
         state,
-        column![header(state, t), hairline(t), body, hairline(t), flows_section(state, t)]
+        column![
+            header(state, t),
+            hairline(t),
+            body,
+            hairline(t),
+            flows_section(state, t),
+            hairline(t),
+            super::mock::section(state, t)
+        ]
             .height(Length::Fill)
             .into(),
     )

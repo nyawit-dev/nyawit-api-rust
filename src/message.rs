@@ -9,6 +9,7 @@ pub enum Message {
     Response(ResponseMsg),
     WebSocket(WsMsg),
     Sse(SseMsg),
+    Grpc(GrpcMsg),
     Palette(PaletteMsg),
     SaveDialog(SaveDialogMsg),
     Git(GitMsg),
@@ -129,6 +130,9 @@ pub enum SidebarMsg {
     CollectionVarKeyChanged(String, String, String),
     CollectionVarValueChanged(String, String, String),
     CollectionVarRemoved(String, String),
+    /// The mock-server section at the foot of the Collections panel
+    /// (runtime only; see `state::mock`).
+    Mock(MockMsg),
 }
 
 /// The workspace switcher in the sidebar header and its dialogs.
@@ -527,6 +531,44 @@ pub enum SseMsg {
         tab_id: String,
         generation: u64,
         error: Option<String>,
+    },
+}
+
+// ── gRPC ──────────────────────────────────────────────────────────────────────
+
+/// Messages of a tab's gRPC panel (a `grpc://`/`grpcs://` URL; see
+/// `GrpcState`), mirroring [`SseMsg`]: `Discover`/`Call`/`Cancel` and the
+/// picker/editor choices name the active tab, while the async results
+/// carry the tab and the operation generation they belong to, so a late
+/// answer — or one from a cancelled operation — never lands in the wrong
+/// tab. Discover/call are plain request/response tasks
+/// (`Task::perform`), not subscriptions.
+#[derive(Debug, Clone)]
+pub enum GrpcMsg {
+    /// Ask the server at the active tab's URL for its reflected services.
+    Discover,
+    /// Call the selected unary method with the request editor's JSON.
+    Call,
+    /// Abandon any in-flight discover/call (its result is dropped).
+    Cancel,
+    /// A service name picked in the service picker.
+    ServiceSelected(String),
+    /// A method entry picked in the method picker (its display label;
+    /// streaming methods carry a marker the handler resolves back).
+    MethodSelected(String),
+    /// An event from the request JSON editor.
+    RequestEdited(iced_code_editor::Message),
+    /// Server reflection finished (or failed) for one Discover.
+    Discovered {
+        tab_id: String,
+        generation: u64,
+        result: Result<Vec<crate::services::grpc::GrpcService>, String>,
+    },
+    /// A unary call finished (or failed) for one Call.
+    CallFinished {
+        tab_id: String,
+        generation: u64,
+        result: Result<String, String>,
     },
 }
 
@@ -1014,4 +1056,42 @@ pub enum FlowMsg {
     },
     /// Close the editor dialog.
     Closed,
+}
+
+// ── Mock server ───────────────────────────────────────────────────────────────
+
+/// Messages for the mock-server section at the foot of the sidebar's
+/// Collections panel: editing the runtime-only rule drafts and starting
+/// or stopping the local mock server (`state::mock`).
+#[derive(Debug, Clone)]
+pub enum MockMsg {
+    /// Bind `127.0.0.1:0`, serve the current rules, and report the chosen
+    /// address back as [`Started`](Self::Started).
+    StartRequested,
+    /// Stop the running server (its handle is dropped).
+    StopRequested,
+    /// A start finished, under the generation it began with; a stale
+    /// generation (a workspace switch reset the section meanwhile) is
+    /// ignored. `Ok` carries the bound address.
+    Started {
+        generation: u64,
+        result: Result<std::net::SocketAddr, String>,
+    },
+    /// Open the editor on a fresh draft.
+    RuleAddRequested,
+    /// Open the editor on the rule at this index.
+    RuleEditRequested(usize),
+    /// Remove the rule at this index.
+    RuleDeleteRequested(usize),
+    /// The editor's path / method / status / content-type fields.
+    EditorPathChanged(String),
+    EditorMethodChanged(String),
+    EditorStatusChanged(String),
+    EditorContentTypeChanged(String),
+    /// A keystroke-level event in the editor's body `text_editor`.
+    EditorBodyEdited(iced::widget::text_editor::Action),
+    /// Validate the draft and add it (or replace the edited rule).
+    EditorSaveRequested,
+    /// Close the editor without saving.
+    EditorCancelRequested,
 }

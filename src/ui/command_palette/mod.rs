@@ -80,7 +80,7 @@ fn text_room(end: &End) -> f32 {
         End::None => enter,
         End::Shortcut(keys) => cap(keys).max(enter),
         End::Status { code, ago } => {
-            let status = if *code == 0 { "Error".to_owned() } else { code.to_string() };
+            let status = if *code == 0 { t!("palette.error").to_string() } else { code.to_string() };
             let texts = Measured::new(status, TEXT_SM, Face::Regular).width() + Measured::new(ago.as_str(), TEXT_SM, Face::Regular).width();
             texts + 2.0 * SPACE_LG + enter
         }
@@ -295,7 +295,7 @@ fn end<'a>(t: &'static Tokens, end: &'a End, selected: bool) -> Element<'a, Mess
         ..Padding::ZERO
     });
     if let End::Status { code, ago } = end {
-        let status = if *code == 0 { "Error".to_owned() } else { code.to_string() };
+        let status = if *code == 0 { t!("palette.error").to_string() } else { code.to_string() };
         items = items
             .push(text(status).size(TEXT_SM).color(raised_status(t, *code)))
             .push(text(ago.as_str()).size(TEXT_SM).color(r.text_muted));

@@ -5,6 +5,8 @@
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{ConflictChoice, Message, WorkspaceMsg};
 use crate::state::workspaces::CollabDialog;
@@ -15,7 +17,8 @@ use crate::ui::theme::{
     Tokens, UI_FONT_MEDIUM,
 };
 
-use super::{Dialog, cancel, confirm, label, note, paragraph, title};
+use super::locations::translated_label;
+use super::{Dialog, cancel, confirm, note, paragraph, title};
 
 const WIDE_COLLAB: f32 = 780.0;
 const PANE_HEIGHT: f32 = 240.0;
@@ -43,7 +46,7 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
                         if file.hunks == 1 { "" } else { "s" }
                     )
                 } else {
-                    " (deleted on one side)".to_owned()
+                    t!("dialog.conflict_deleted_one_side").to_string()
                 };
                 list = list.push(choice_row(
                     t,
@@ -55,8 +58,8 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
             let current = files.get(*selected);
             let panes = match current {
                 Some(file) => row![
-                    pane(t, "Ours (this workspace)", file.ours.as_deref()),
-                    pane(t, "Theirs (incoming)", file.theirs.as_deref()),
+                    pane(t, t!("dialog.ours_pane").to_string(), file.ours.as_deref()),
+                    pane(t, t!("dialog.theirs_pane").to_string(), file.theirs.as_deref()),
                 ]
                 .spacing(SPACE_MD),
                 None => row![],
@@ -81,15 +84,15 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
             let resolve = |choice| Message::Workspace(WorkspaceMsg::ConflictResolve(choice));
             Dialog {
                 width: WIDE_COLLAB,
-                title: title(t, "Resolve merge conflicts"),
+                title: title(t, t!("dialog.conflicts_title").to_string()),
                 subtitle: None,
                 body: body.into(),
                 footer: vec![
-                    cancel(t, "Close", close.clone()),
+                    cancel(t, t!("dialog.close").to_string(), close.clone()),
                     button_on(
                         t,
                         Surface::Raised,
-                        "Keep both",
+                        t!("dialog.keep_both").to_string(),
                         Variant::Secondary,
                         Size::Large,
                     )
@@ -98,13 +101,13 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
                     button_on(
                         t,
                         Surface::Raised,
-                        "Use theirs",
+                        t!("dialog.use_theirs").to_string(),
                         Variant::Secondary,
                         Size::Large,
                     )
                     .on_press(resolve(ConflictChoice::Theirs))
                     .into(),
-                    confirm(t, "Use ours", resolve(ConflictChoice::Ours)),
+                    confirm(t, t!("dialog.use_ours").to_string(), resolve(ConflictChoice::Ours)),
                 ],
                 dismiss: close,
             }
@@ -129,8 +132,8 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
                 toggle.clone()
             };
             let tabs = row![
-                tab_button(t, "Commits", !*show_blame, toggle),
-                tab_button(t, "Blame", *show_blame, blame_click),
+                tab_button(t, t!("dialog.commits_tab").to_string(), !*show_blame, toggle),
+                tab_button(t, t!("dialog.blame_tab").to_string(), *show_blame, blame_click),
             ]
             .spacing(SPACE_XS);
             body = body.push(tabs).push(Space::new().height(SPACE_MD));
@@ -157,27 +160,26 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
                             );
                         }
                         body = body
-                            .push(label(t, "Committed version — last change per line"))
+                            .push(translated_label(t, t!("dialog.committed_version_label").to_string()))
                             .push(scroll::both(t, list).height(PANE_HEIGHT));
                     }
                     Some(Ok(_)) => {
                         body = body.push(paragraph(
                             t,
-                            "Nothing to blame: this file has no committed lines.",
+                            t!("dialog.blame_empty").to_string(),
                         ));
                     }
                     Some(Err(e)) => {
                         body = body.push(note(e.clone(), t.on_raised.status.error));
                     }
                     None => {
-                        body = body.push(paragraph(t, "Loading blame…"));
+                        body = body.push(paragraph(t, t!("dialog.loading_blame").to_string()));
                     }
                 }
             } else if commits.is_empty() {
                 body = body.push(paragraph(
                     t,
-                    "No commits touch this request yet. Initialize Git in the workspace \
-                     (workspace menu) and commit the workspace to start its history.",
+                    t!("dialog.no_commits_touching").to_string(),
                 ));
             } else {
                 let mut list = column![];
@@ -202,22 +204,22 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
                 body = body
                     .push(scroll::hidden(t, list).height(LIST_HEIGHT))
                     .push(Space::new().height(SPACE_MD))
-                    .push(label(t, "Version in the selected commit"))
-                    .push(pane(t, "Preview", preview.as_deref()));
+                    .push(translated_label(t, t!("dialog.version_in_commit_label").to_string()))
+                    .push(pane(t, t!("dialog.preview").to_string(), preview.as_deref()));
             }
             if let Some(error) = error {
                 body = body.push(note(error.clone(), t.on_raised.status.error));
             }
             Dialog {
                 width: WIDE_COLLAB,
-                title: title(t, format!("History of '{request_name}'")),
+                title: title(t, format!("{}{request_name}'", t!("dialog.history_title_prefix"))),
                 subtitle: None,
                 body: body.into(),
                 footer: vec![
-                    cancel(t, "Close", close.clone()),
+                    cancel(t, t!("dialog.close").to_string(), close.clone()),
                     confirm(
                         t,
-                        "Restore this version",
+                        t!("dialog.restore_this_version").to_string(),
                         selected.map(|_| Message::Workspace(WorkspaceMsg::HistoryRestore)),
                     ),
                 ],
@@ -232,7 +234,7 @@ pub(in crate::ui::layout) fn collab_dialog(state: &AppState) -> Element<'_, Mess
 /// borderless ghost. Both press the same toggle message.
 fn tab_button<'a>(
     t: &'static Tokens,
-    caption: &'static str,
+    caption: String,
     active: bool,
     on_press: Message,
 ) -> Element<'a, Message> {
@@ -291,7 +293,7 @@ fn choice_row<'a>(
 /// mono pane. `None` means that side deleted the file.
 fn pane<'a>(
     t: &'static Tokens,
-    heading: &'static str,
+    heading: String,
     content: Option<&'a str>,
 ) -> Element<'a, Message> {
     let body: Element<'a, Message> = match content {
@@ -308,7 +310,7 @@ fn pane<'a>(
         .height(PANE_HEIGHT)
         .into(),
         None => container(
-            text("(deleted on this side)")
+            text(t!("dialog.deleted_this_side").to_string())
                 .size(TEXT_MD)
                 .color(t.on_raised.status.error),
         )

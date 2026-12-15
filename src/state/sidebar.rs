@@ -6,6 +6,7 @@ use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::environment::AppEnvironment;
 use crate::domain::flow::Flow;
 use crate::state::flow::FlowDialog;
+use crate::state::mock::MockState;
 use crate::domain::group::ImportedCollection;
 use crate::domain::request::KeyValue;
 use crate::message::SidebarPanel;
@@ -242,6 +243,9 @@ pub struct SidebarState {
     pub flows_loaded: bool,
     /// The open flow editor dialog, if any.
     pub flow_dialog: Option<FlowDialog>,
+    /// Mock-server rules and editor (runtime only, never persisted; reset
+    /// on workspace switch — see `state::mock`).
+    pub mock: MockState,
 }
 
 impl SidebarState {
@@ -341,6 +345,7 @@ impl Default for SidebarState {
             flows: Vec::new(),
             flows_loaded: false,
             flow_dialog: None,
+            mock: MockState::default(),
         }
     }
 }

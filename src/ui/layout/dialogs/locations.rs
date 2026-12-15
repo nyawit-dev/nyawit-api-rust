@@ -5,6 +5,8 @@
 use iced::widget::{Space, column, container, row, stack, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::domain::group::Group;
 use crate::message::{FolderDialogMsg, Message, SaveDialogMsg, SidebarMsg};
@@ -14,10 +16,10 @@ use crate::ui::components::{field, scroll};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_LG, CONTROL_XL, HAIRLINE, ICON_LG, ICON_MD, LINE_MD, MONO, ROW_HEIGHT, SPACE_LG,
-    SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, line,
+    SPACE_MD, SPACE_XL, SPACE_XS, TAB_INDICATOR, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
 };
 
-use super::{Dialog, MEDIUM, cancel, confirm, label, note, panel, title};
+use super::{Dialog, MEDIUM, cancel, confirm, note, panel, title};
 
 /// One level of nesting in the location list.
 const INDENT: f32 = ICON_LG + SPACE_XS;
@@ -53,7 +55,7 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     let send = Message::SaveDialog;
-    let name = name_field(t, "Request name", &dialog.name)
+    let name = name_field(t, t!("dialog.request_name_placeholder").to_string(), &dialog.name)
         .id("save-dialog-name")
         .on_input(move |s| send(SaveDialogMsg::NameChanged(s)))
         .on_submit(send(SaveDialogMsg::Confirm));
@@ -68,17 +70,17 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
     let placed = dialog.new_collection.is_some() || dialog.parent.is_some();
     let body = with_hint(
         t,
-        column![label(t, "Name"), name, Space::new().height(SPACE_XL), label(t, "Location"), locations(state, t, picker)],
-        (!placed).then_some("Choose where to save the request"),
+        column![translated_label(t, t!("dialog.name_label").to_string()), name, Space::new().height(SPACE_XL), translated_label(t, t!("dialog.location_label").to_string()), locations(state, t, picker)],
+        (!placed).then_some(t!("dialog.save_location_hint").to_string()),
     );
     Dialog {
         width: MEDIUM,
-        title: title(t, "Save request"),
+        title: title(t, t!("dialog.save_request_title").to_string()),
         subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
         body: body.into(),
         footer: vec![
-            cancel(t, "Cancel", send(SaveDialogMsg::Close)),
-            confirm(t, "Save", placed.then(|| send(SaveDialogMsg::Confirm))),
+            cancel(t, t!("dialog.cancel").to_string(), send(SaveDialogMsg::Close)),
+            confirm(t, t!("dialog.save").to_string(), placed.then(|| send(SaveDialogMsg::Confirm))),
         ],
         dismiss: send(SaveDialogMsg::Close),
     }
@@ -86,7 +88,7 @@ pub(in crate::ui::layout) fn save_dialog(state: &AppState) -> Element<'_, Messag
 }
 
 /// `body`, then `hint` under it when a location is still missing.
-fn with_hint<'a>(t: &'a Tokens, body: iced::widget::Column<'a, Message>, hint: Option<&'static str>) -> iced::widget::Column<'a, Message> {
+fn with_hint<'a>(t: &'a Tokens, body: iced::widget::Column<'a, Message>, hint: Option<String>) -> iced::widget::Column<'a, Message> {
     match hint {
         Some(hint) => body.push(note(hint, t.on_raised.text_muted)),
         None => body,
@@ -99,7 +101,7 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
         return Space::new().into();
     };
     let send = |msg| Message::Sidebar(SidebarMsg::FolderDialog(msg));
-    let name = name_field(t, "New Folder", &dialog.name)
+    let name = name_field(t, t!("dialog.new_folder_placeholder").to_string(), &dialog.name)
         .id(folder_name_input_id())
         .on_input(move |s| send(FolderDialogMsg::NameChanged(s)))
         .on_submit(send(FolderDialogMsg::Confirmed));
@@ -114,29 +116,47 @@ pub(in crate::ui::layout) fn folder_dialog(state: &AppState) -> Element<'_, Mess
     let placed = dialog.new_collection.is_some() || dialog.parent.is_some();
     let body = with_hint(
         t,
-        column![label(t, "Name"), name, Space::new().height(SPACE_XL), label(t, "Location"), locations(state, t, picker)],
-        (!placed).then_some("Choose where to put the folder"),
+        column![translated_label(t, t!("dialog.name_label").to_string()), name, Space::new().height(SPACE_XL), translated_label(t, t!("dialog.location_label").to_string()), locations(state, t, picker)],
+        (!placed).then_some(t!("dialog.folder_location_hint").to_string()),
     );
     Dialog {
         width: MEDIUM,
-        title: title(t, "New folder"),
+        title: title(t, t!("dialog.new_folder_title").to_string()),
         subtitle: None,
         body: body.into(),
         footer: vec![
-            cancel(t, "Cancel", send(FolderDialogMsg::Closed)),
-            confirm(t, "Create", placed.then(|| send(FolderDialogMsg::Confirmed))),
+            cancel(t, t!("dialog.cancel").to_string(), send(FolderDialogMsg::Closed)),
+            confirm(t, t!("dialog.create").to_string(), placed.then(|| send(FolderDialogMsg::Confirmed))),
         ],
         dismiss: send(FolderDialogMsg::Closed),
     }
     .view(t)
 }
 
-pub(super) fn name_field<'a>(t: &'a Tokens, placeholder: &'a str, value: &'a str) -> text_input::TextInput<'a, Message> {
-    text_input(placeholder, value)
+pub(super) fn name_field<'a>(t: &'a Tokens, placeholder: impl Into<String>, value: &'a str) -> text_input::TextInput<'a, Message> {
+    let placeholder: String = placeholder.into();
+    text_input(&placeholder, value)
         .size(TEXT_MD)
         .line_height(line(LINE_MD))
         .padding([(CONTROL_XL - LINE_MD) / 2.0, SPACE_LG])
         .style(move |_, s| field::field_on(t, s, Surface::Raised))
+}
+
+/// `super::label` needs a `&'static str`, which a per-render translated
+/// string is not; this is the same styling taking an owned string.
+/// Keep in sync with `label` in `mod.rs`.
+pub(super) fn translated_label<'a>(t: &'a Tokens, s: String) -> Element<'a, Message> {
+    container(
+        text(s)
+            .size(TEXT_SM)
+            .font(UI_FONT_MEDIUM)
+            .color(t.on_raised.text_muted),
+    )
+    .padding(Padding {
+        bottom: SPACE_XS + 2.0,
+        ..Padding::ZERO
+    })
+    .into()
 }
 
 /// Collections and their folders as a short tree, then "New collection".
@@ -148,7 +168,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
         list = folders(state, t, &picker, list, &collection.id, true, 1);
     }
     let new: Element<'a, Message> = if let Some(typed) = picker.new_collection {
-        let input = text_input("Collection name", typed)
+        let input = text_input(t!("dialog.collection_name_placeholder").as_ref(), typed)
             .on_input(picker.name_new)
             .on_submit(picker.submit)
             .size(TEXT_MD)
@@ -164,7 +184,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
             t,
             row![
                 icon(icons::folder_plus(), t),
-                text("New collection").size(TEXT_MD).color(t.on_raised.text_muted),
+                text(t!("dialog.new_collection").to_string()).size(TEXT_MD).color(t.on_raised.text_muted),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),

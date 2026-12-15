@@ -4,6 +4,8 @@
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Color, Element, Length};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, RunnerMsg};
 use crate::services::runner::{self, ReportKind, RunOutcome};
@@ -28,12 +30,11 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
 
     let mut body = column![paragraph(
         t,
-        "Requests run in order, with their pre-request and test scripts; \
-         environment changes carry over from one request to the next.",
+        t!("dialog.runner_intro").to_string(),
     )]
     .spacing(SPACE_MD);
     if snapshot.running {
-        body = body.push(paragraph(t, "Running…"));
+        body = body.push(paragraph(t, t!("dialog.running").to_string()));
     }
     if let Some(text_note) = snapshot.note.clone() {
         body = body.push(note(text_note, t.on_raised.status.error));
@@ -56,30 +57,30 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
             ))
             .push(panel(t, scroll::both(t, table(t, &snapshot.outcomes)).height(TABLE_HEIGHT)));
     } else if !snapshot.running {
-        body = body.push(paragraph(t, "No requests have run yet."));
+        body = body.push(paragraph(t, t!("dialog.runner_no_requests_run").to_string()));
     }
 
     let footer = if snapshot.running {
         vec![
-            cancel(t, "Cancel run", send(RunnerMsg::CancelRequested)),
-            cancel(t, "Close", close.clone()),
+            cancel(t, t!("dialog.cancel_run").to_string(), send(RunnerMsg::CancelRequested)),
+            cancel(t, t!("dialog.close").to_string(), close.clone()),
         ]
     } else {
-        let mut footer = vec![cancel(t, "Close", close.clone())];
+        let mut footer = vec![cancel(t, t!("dialog.close").to_string(), close.clone())];
         if !snapshot.outcomes.is_empty() {
-            footer.push(cancel(t, "Export HTML…", send(RunnerMsg::ExportReport(ReportKind::Html))));
+            footer.push(cancel(t, t!("dialog.export_html").to_string(), send(RunnerMsg::ExportReport(ReportKind::Html))));
             footer.push(cancel(
                 t,
-                "Export JUnit…",
+                t!("dialog.export_junit").to_string(),
                 send(RunnerMsg::ExportReport(ReportKind::Junit)),
             ));
         }
         footer.push(confirm(
             t,
             if snapshot.outcomes.is_empty() {
-                "Run collection"
+                t!("sidebar.collections.menu.run_collection").to_string()
             } else {
-                "Run again"
+                t!("dialog.run_again").to_string()
             },
             send(RunnerMsg::RunRequested),
         ));
@@ -88,7 +89,7 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
 
     Dialog {
         width: WIDE,
-        title: title(t, format!("Run “{}”", snapshot.collection_name)),
+        title: title(t, format!("{}{}”", t!("dialog.run_title_prefix"), snapshot.collection_name)),
         subtitle: None,
         body: body.into(),
         footer,
@@ -101,12 +102,12 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
 fn table<'a>(t: &'a Tokens, outcomes: &[RunOutcome]) -> Element<'a, Message> {
     let mut rows = column![
         row![
-            cell(t, "Name", Length::FillPortion(2), t.on_raised.text_muted),
-            cell(t, "Method", Length::Fixed(METHOD_WIDTH), t.on_raised.text_muted),
-            cell(t, "URL", Length::FillPortion(3), t.on_raised.text_muted),
-            cell(t, "Status", Length::Fixed(STATUS_WIDTH), t.on_raised.text_muted),
-            cell(t, "Duration", Length::Fixed(DURATION_WIDTH), t.on_raised.text_muted),
-            cell(t, "Result", Length::Fixed(RESULT_WIDTH), t.on_raised.text_muted),
+            cell(t, t!("sidebar.rename.placeholder").as_ref(), Length::FillPortion(2), t.on_raised.text_muted),
+            cell(t, t!("dialog.runner_method").as_ref(), Length::Fixed(METHOD_WIDTH), t.on_raised.text_muted),
+            cell(t, t!("dialog.runner_url").as_ref(), Length::FillPortion(3), t.on_raised.text_muted),
+            cell(t, t!("dialog.runner_status").as_ref(), Length::Fixed(STATUS_WIDTH), t.on_raised.text_muted),
+            cell(t, t!("dialog.runner_duration").as_ref(), Length::Fixed(DURATION_WIDTH), t.on_raised.text_muted),
+            cell(t, t!("dialog.runner_result").as_ref(), Length::Fixed(RESULT_WIDTH), t.on_raised.text_muted),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)

@@ -44,10 +44,13 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let ws = tab.is_websocket();
     let sse = tab.is_sse();
+    let grpc = tab.is_grpc();
     let lead: Element<'a, Message> = if ws {
         ws_badge(t)
     } else if sse {
         sse_badge(t)
+    } else if grpc {
+        grpc_badge(t)
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
@@ -59,10 +62,13 @@ pub fn view<'a>(
         ws_action(tab, t)
     } else if sse {
         sse_action(tab, t)
+    } else if grpc {
+        // Discover/Call live in the panel below; the bar has no action.
+        Space::new().width(0).into()
     } else {
         send_or_cancel(tab, t)
     });
-    if !ws && !sse {
+    if !ws && !sse && !grpc {
         bar = bar.push(timeout_field(tab, t));
         bar = bar.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
     }
@@ -72,7 +78,7 @@ pub fn view<'a>(
             .padding(Padding { left: SPACE_MD, ..Padding::ZERO }),
     );
     let mut outer = column![bar];
-    if let Some(preview) = expanded_url(tab, env, ws || sse, t) {
+    if let Some(preview) = expanded_url(tab, env, ws || sse || grpc, t) {
         outer = outer.push(preview);
     }
     if sse {
@@ -81,6 +87,14 @@ pub fn view<'a>(
         outer = outer.push(
             container(crate::ui::request::sse::view(tab))
                 .height(360)
+                .width(Length::Fill),
+        );
+    }
+    if grpc {
+        // The panel under the bar, like the SSE feed.
+        outer = outer.push(
+            container(crate::ui::request::grpc::view(tab))
+                .height(440)
                 .width(Length::Fill),
         );
     }
@@ -189,6 +203,17 @@ fn ws_badge(t: &Tokens) -> Element<'_, Message> {
         .into()
 }
 
+fn grpc_badge(t: &Tokens) -> Element<'_, Message> {
+    container(text("gRPC").font(MONO).size(TEXT_SM).color(t.accent_text))
+        .center_y(Length::Fill)
+        .width(METHOD_WIDTH)
+        .padding(Padding {
+            left: SPACE_LG,
+            ..Padding::ZERO
+        })
+        .into()
+}
+
 fn sse_badge(t: &Tokens) -> Element<'_, Message> {
     container(text("SSE").font(MONO).size(TEXT_SM).color(t.accent_text))
         .center_y(Length::Fill)
@@ -223,20 +248,20 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
 
 /// The per-request timeout: empty uses the app-wide default from Settings.
 fn timeout_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let field: iced::widget::TextInput<'a, Message> = text_input("Timeout (ms)", &tab.timeout_input)
+    let field: iced::widget::TextInput<'a, Message> = text_input(t!("request.timeout_placeholder").as_ref(), &tab.timeout_input)
         .on_input(|v: String| Message::Request(RequestMsg::TimeoutEdited(v)))
         .size(TEXT_SM)
         .padding([SPACE_XS + 1.0, SPACE_MD])
         .width(TIMEOUT_WIDTH)
         .style(move |_, s| field::field_on(t, s, Surface::Canvas));
-    tooltip(t, field, "Timeout for this request only (ms); empty uses the default", None)
+    tooltip(t, field, t!("request.timeout_tip").to_string(), None)
 }
 
 fn sse_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.sse.connected {
         (t!("request.disconnect").to_string(), Variant::Secondary, Some(Message::Sse(SseMsg::Disconnect)))
     } else if tab.sse.connecting {
-        ("Connecting…".to_owned(), Variant::Primary, None)
+        (t!("request.connecting").to_string(), Variant::Primary, None)
     } else {
         (t!("request.connect").to_string(), Variant::Primary, Some(Message::Sse(SseMsg::Connect)))
     };
@@ -249,7 +274,7 @@ fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message
     let (label, variant, msg) = if tab.ws.connected {
         (t!("request.disconnect").to_string(), Variant::Secondary, Some(RequestMsg::WsDisconnect))
     } else if tab.ws.connecting {
-        ("Connecting…".to_owned(), Variant::Primary, None)
+        (t!("request.connecting").to_string(), Variant::Primary, None)
     } else {
         (t!("request.connect").to_string(), Variant::Primary, Some(RequestMsg::WsConnect))
     };
@@ -265,11 +290,11 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
         menu::panel(
             t,
             vec![
-                Item::new("Import cURL / HTTPie…", Message::Request(RequestMsg::OpenImportDialog))
+                Item::new(t!("request.actions.import_curl").to_string(), Message::Request(RequestMsg::OpenImportDialog))
                     .icon(icons::import())
                     .shortcut(shortcut("I"))
                     .into(),
-                Item::new("Copy as cURL", Message::Request(RequestMsg::ExportCurl))
+                Item::new(t!("dialog.copy_as_curl").to_string(), Message::Request(RequestMsg::ExportCurl))
                     .icon(icons::curl())
                     .shortcut(shortcut("E"))
                     .into(),
@@ -280,7 +305,7 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Import cURL, copy as cURL",
+        t!("request.actions.tooltip").to_string(),
         None,
     )
 }

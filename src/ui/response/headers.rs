@@ -3,6 +3,8 @@ use iced::{
     widget::{column, container, row, text},
 };
 
+use rust_i18n::t;
+
 use crate::{
     message::Message,
     state::tabs::RequestTabState,
@@ -11,14 +13,14 @@ use crate::{
 
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let Some(resp) = &tab.response else {
-        return kv_table::empty_state("No response yet.");
+        return kv_table::empty_state(t!("response.headers.no_response").as_ref());
     };
 
     let mut entries: Vec<_> = resp.headers.iter().collect();
     entries.sort_by_key(|(k, _)| k.as_str());
 
     if entries.is_empty() {
-        return kv_table::empty_state("No response headers.");
+        return kv_table::empty_state(t!("response.headers.empty").as_ref());
     }
 
     let mut col = column![].spacing(0);

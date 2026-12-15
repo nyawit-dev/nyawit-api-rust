@@ -1,6 +1,7 @@
 pub mod console;
 pub mod flow;
 pub mod git;
+pub mod mock;
 pub mod response_view;
 pub mod session;
 pub mod sidebar;

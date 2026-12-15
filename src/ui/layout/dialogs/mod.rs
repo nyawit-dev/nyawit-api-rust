@@ -123,19 +123,8 @@ fn paragraph<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, M
         .into()
 }
 
-fn label<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
-    container(
-        text(s)
-            .size(TEXT_SM)
-            .font(UI_FONT_MEDIUM)
-            .color(t.on_raised.text_muted),
-    )
-    .padding(Padding {
-        bottom: SPACE_XS + 2.0,
-        ..Padding::ZERO
-    })
-    .into()
-}
+// (The former `label` helper here was removed when every caller moved to
+// the localized `translated_label` in `locations.rs`.)
 
 /// A line of small text under a field: a hint, or what went wrong.
 fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {

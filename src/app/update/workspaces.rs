@@ -410,6 +410,9 @@ pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorksp
     sidebar.flows = loaded.flows;
     sidebar.flows_loaded = true;
     sidebar.flow_dialog = None;
+    // Mock rules are runtime-only and never persisted: the old workspace's
+    // server stops and its rules go with it.
+    sidebar.mock.reset();
     sidebar.confirm_delete = None;
     sidebar.import_clash = None;
     sidebar.undo = None;

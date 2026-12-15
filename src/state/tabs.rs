@@ -177,6 +177,68 @@ impl SseFeed {
     }
 }
 
+/// Runtime state of a tab's gRPC panel. Like [`WsState`]/[`SseState`] this
+/// is never persisted: discovered services and the last response live only
+/// as long as the tab does, and a restored tab starts undiscovered. Only
+/// the tab URL (`grpc://`/`grpcs://`) is saved — Discover re-fetches the
+/// schema from the server.
+pub struct GrpcState {
+    /// The endpoint snapshot (host[:port] part, scheme stripped) and TLS
+    /// flag captured at Discover/Call, so later URL edits cannot retarget
+    /// an in-flight operation.
+    pub endpoint: String,
+    pub tls: bool,
+    /// Services as last reported by server reflection.
+    pub services: Vec<nyawit_http::grpc::GrpcService>,
+    pub selected_service: Option<String>,
+    pub selected_method: Option<String>,
+    pub discovering: bool,
+    pub calling: bool,
+    /// Why the last discover/call failed, if it did.
+    pub error: Option<String>,
+    /// The unary request JSON being edited (sent empty as `{}`).
+    pub request_editor: CodeEditor,
+    /// The last unary response JSON, exactly as the engine rendered it.
+    pub response_json: String,
+    /// Bumped on every Discover/Call/Cancel; results carry the generation
+    /// they belong to so a late answer cannot land after a newer operation
+    /// (or a cancel) superseded it.
+    pub generation: u64,
+}
+
+impl Default for GrpcState {
+    fn default() -> Self {
+        Self {
+            endpoint: String::new(),
+            tls: false,
+            services: Vec::new(),
+            selected_service: None,
+            selected_method: None,
+            discovering: false,
+            calling: false,
+            error: None,
+            request_editor: make_code_editor("{}", "json"),
+            response_json: String::new(),
+            generation: 0,
+        }
+    }
+}
+
+impl GrpcState {
+    /// The service the picker shows, if it is still among the discovered.
+    pub fn selected_service_info(&self) -> Option<&nyawit_http::grpc::GrpcService> {
+        let name = self.selected_service.as_deref()?;
+        self.services.iter().find(|s| s.name == name)
+    }
+
+    /// The selected method within the selected service, if any.
+    pub fn selected_method_info(&self) -> Option<&nyawit_http::grpc::GrpcMethod> {
+        let name = self.selected_method.as_deref()?;
+        self.selected_service_info()
+            .and_then(|s| s.methods.iter().find(|m| m.name == name))
+    }
+}
+
 /// A rich preview for a binary response body, populated asynchronously once
 /// the response arrives (see `AppMsg::SpreadsheetPreviewReady`). `None` means
 /// either the response isn't binary, the binary type has no richer preview,
@@ -312,6 +374,8 @@ pub struct RequestTabState {
     pub ws: WsState,
     /// Runtime-only SSE stream state; see [`SseState`].
     pub sse: SseState,
+    /// Runtime-only gRPC panel state; see [`GrpcState`].
+    pub grpc: GrpcState,
     pub saved_as: Option<(String, String)>,
     pub jobs: JobManager,
     pub undo: Vec<EditSnapshot>,
@@ -625,6 +689,7 @@ impl RequestTabState {
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
             sse: SseState::default(),
+            grpc: GrpcState::default(),
             response: None,
             response_view: None,
             sent: None,
@@ -1018,6 +1083,7 @@ impl RequestTabState {
             &mut self.response_editor,
             &mut self.pre_request_editor,
             &mut self.test_editor,
+            &mut self.grpc.request_editor,
         ] {
             editor.set_theme(style);
         }
@@ -1037,6 +1103,15 @@ impl RequestTabState {
     pub fn is_sse(&self) -> bool {
         let u = self.url.trim().to_ascii_lowercase();
         u.starts_with("sse://") || u.starts_with("sses://")
+    }
+
+    /// Whether the tab is in gRPC mode: a `grpc://` (plain) or `grpcs://`
+    /// (TLS) URL, the gRPC counterpart of [`Self::is_sse`]. The service
+    /// strips the scheme and passes host[:port] plus the TLS flag to the
+    /// `nyawit_http::grpc` engine, which builds its own channel.
+    pub fn is_grpc(&self) -> bool {
+        let u = self.url.trim().to_ascii_lowercase();
+        u.starts_with("grpc://") || u.starts_with("grpcs://")
     }
 
     pub fn from_saved(req: &SavedRequest) -> Self {
@@ -1115,6 +1190,7 @@ impl RequestTabState {
         self.console_editor = old.console_editor;
         self.ws = old.ws;
         self.sse = old.sse;
+        self.grpc = old.grpc;
         self.jobs = old.jobs;
         self.jobs.cancel(JobKind::Format);
         self.show_basic_pass = old.show_basic_pass;

@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 use iced::widget::{Text, row, text};
 use iced::{Alignment, Element};
 
+use rust_i18n::t;
+
 use crate::domain::response::HttpResponse;
 use crate::message::{Message, ResponseMsg};
 use crate::state::response_view::ResponseView;
@@ -63,7 +65,7 @@ fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
 }
 
 fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
-    let action = |icon, msg: Option<ResponseMsg>, label: &'static str, keys: Option<String>| {
+    let action = |icon, msg: Option<ResponseMsg>, label: String, keys: Option<String>| {
         tooltip(
             t,
             icon_button(t, icon, IconSize::Small).on_press_maybe(msg.map(Message::Response)),
@@ -73,9 +75,9 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
     };
     let savable = !resp.body_stored || resp.binary_data.is_some();
     row![
-        action(icons::search(), Some(ResponseMsg::SearchOpen), "Search", Some(shortcut("F"))),
-        action(icons::import(), savable.then_some(ResponseMsg::SaveBody), "Save to file", None),
-        action(icons::copy(), (!resp.is_binary).then_some(ResponseMsg::CopyBody), "Copy body", None),
+        action(icons::search(), Some(ResponseMsg::SearchOpen), t!("response.header.search").to_string(), Some(shortcut("F"))),
+        action(icons::import(), savable.then_some(ResponseMsg::SaveBody), t!("response.header.save_to_file").to_string(), None),
+        action(icons::copy(), (!resp.is_binary).then_some(ResponseMsg::CopyBody), t!("response.header.copy_body").to_string(), None),
     ]
     .spacing(SPACE_MD)
     .into()

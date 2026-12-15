@@ -1,8 +1,12 @@
 //! The response pane before there is a body to show: waiting, nothing sent
 //! yet, and a request that failed without a response.
 
+use std::sync::OnceLock;
+
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
+
+use rust_i18n::t;
 
 use crate::message::{Message, RequestMsg, ResponseMsg};
 use crate::state::response_view::{Failure, FailureKind};
@@ -28,22 +32,32 @@ const DETAIL_LABEL_WIDTH: f32 = 96.0;
 const OPTICAL_LIFT: f32 = 64.0;
 
 /// The caption-only bar shown while there are no response tabs.
-const CAPTION: &str = "Response";
+/// `Tab::caption` borrows its label for `'static`, but `t!` returns an owned
+/// string, so each locale's label is leaked once into these cells (the same
+/// pattern as `response::tabs`).
+static CAPTION_EN: OnceLock<&'static str> = OnceLock::new();
+static CAPTION_ID: OnceLock<&'static str> = OnceLock::new();
+
+fn caption() -> &'static str {
+    let indonesian = crate::state::session::normalize_locale(&rust_i18n::locale()) == "id";
+    let cell = if indonesian { &CAPTION_ID } else { &CAPTION_EN };
+    cell.get_or_init(|| Box::leak(t!("response.states.caption").to_string().into_boxed_str()))
+}
 
 pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let started = tab.sent.as_ref().map_or_else(std::time::Instant::now, |s| s.started);
     let bar = TabBar::new(t)
-        .tab(Tab::caption(CAPTION))
+        .tab(Tab::caption(caption()))
         .trailing(text(format::seconds(started.elapsed().as_millis())).size(TEXT_SM).color(t.text_muted))
         .progress(Some(started));
-    let waiting = tab.sent.as_ref().map_or("Waiting for a response", |s| s.waiting.as_str());
-    column![bar, centered(prompt(t, waiting, "Press", "Esc", "to cancel"))].into()
+    let waiting = tab.sent.as_ref().map_or_else(|| t!("response.states.waiting_fallback").to_string(), |s| s.waiting.clone());
+    column![bar, centered(prompt(t, waiting, t!("response.states.press").to_string(), "Esc", t!("response.states.to_cancel").to_string()))].into()
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {
     column![
-        TabBar::new(t).tab(Tab::caption(CAPTION)),
-        centered(prompt(t, "No response yet", "Press", SEND_KEYS, "to send it")),
+        TabBar::new(t).tab(Tab::caption(caption())),
+        centered(prompt(t, t!("response.states.empty_title").to_string(), t!("response.states.press").to_string(), SEND_KEYS, t!("response.states.to_send").to_string())),
     ]
     .into()
 }
@@ -54,7 +68,7 @@ const SEND_KEYS: &str = "Cmd Enter";
 const SEND_KEYS: &str = "Ctrl Enter";
 
 pub fn failed<'a>(tab: &'a RequestTabState, failure: &'a Failure, status: &'a str, t: &'a Tokens) -> Element<'a, Message> {
-    let bar = TabBar::new(t).tab(Tab::caption(CAPTION)).trailing(
+    let bar = TabBar::new(t).tab(Tab::caption(caption())).trailing(
         row![
             status_dot::status_text(status, t.status.error),
             text(failure.elapsed.as_str()).size(TEXT_SM).color(t.text_muted),
@@ -65,7 +79,7 @@ pub fn failed<'a>(tab: &'a RequestTabState, failure: &'a Failure, status: &'a st
     column![bar, centered(failure_card(tab, failure, t))].into()
 }
 
-fn prompt<'a>(t: &'a Tokens, title: &'a str, before: &'a str, keys: &'a str, after: &'a str) -> Element<'a, Message> {
+fn prompt<'a>(t: &'a Tokens, title: impl iced::widget::text::IntoFragment<'a>, before: impl iced::widget::text::IntoFragment<'a>, keys: &'a str, after: impl iced::widget::text::IntoFragment<'a>) -> Element<'a, Message> {
     column![
         text(title).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
         row![
@@ -137,9 +151,9 @@ fn failure_icon(kind: FailureKind, t: &Tokens) -> Element<'_, Message> {
 fn failure_actions(details_open: bool, t: &Tokens) -> Element<'_, Message> {
     let chevron = if details_open { icons::chevron_up() } else { icons::chevron_down() };
     row![
-        button_with_icon(t, icons::refresh(), "Retry", Variant::Secondary, Size::Large)
+        button_with_icon(t, icons::refresh(), t!("response.states.retry").to_string(), Variant::Secondary, Size::Large)
             .on_press(Message::Request(RequestMsg::Send)),
-        button_with_trailing_icon(t, "Details", chevron, Variant::Ghost, Size::Large)
+        button_with_trailing_icon(t, t!("response.states.details").to_string(), chevron, Variant::Ghost, Size::Large)
             .on_press(Message::Response(ResponseMsg::FailureDetailsToggled)),
     ]
     .spacing(SPACE_MD)
@@ -147,17 +161,17 @@ fn failure_actions(details_open: bool, t: &Tokens) -> Element<'_, Message> {
 }
 
 fn failure_details<'a>(failure: &'a Failure, t: &'a Tokens) -> Element<'a, Message> {
-    let line = |label: &'a str, value: &'a str| {
+    let line = |label: String, value: &'a str| {
         row![
             text(label).size(TEXT_SM).line_height(line(LINE_SM)).color(t.text_muted).width(DETAIL_LABEL_WIDTH),
             text(value).size(TEXT_SM).line_height(line(LINE_SM)).font(MONO).color(t.text).width(Length::Fill),
         ]
         .spacing(SPACE_LG)
     };
-    let mut rows = column![line("Error", failure.detail.as_str())].spacing(SPACE_XS);
+    let mut rows = column![line(t!("response.states.detail_error").to_string(), failure.detail.as_str())].spacing(SPACE_XS);
     if let Some(request) = &failure.request {
-        rows = rows.push(line("Request", request.as_str()));
+        rows = rows.push(line(t!("response.states.detail_request").to_string(), request.as_str()));
     }
-    rows = rows.push(line("Failed after", failure.elapsed.as_str()));
+    rows = rows.push(line(t!("response.states.detail_failed_after").to_string(), failure.elapsed.as_str()));
     column![hairline(t), rows].spacing(SPACE_LG).into()
 }

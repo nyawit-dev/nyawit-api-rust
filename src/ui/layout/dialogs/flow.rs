@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::domain::collection::SavedRequest;
 use crate::domain::flow::FlowStep;
@@ -21,8 +23,8 @@ use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::scroll;
 use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
 
-use super::locations::name_field;
-use super::{Dialog, WIDE, cancel, confirm, danger, label, note, paragraph, panel, title};
+use super::locations::{name_field, translated_label};
+use super::{Dialog, WIDE, cancel, confirm, danger, note, paragraph, panel, title};
 
 const STEPS_HEIGHT: f32 = 210.0;
 const PICK_HEIGHT: f32 = 92.0;
@@ -43,22 +45,22 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
     let by_id: HashMap<&str, &SavedRequest> =
         requests.iter().map(|r| (r.id.as_str(), *r)).collect();
 
-    let name = name_field(t, "Flow name", &dialog.flow.name)
+    let name = name_field(t, t!("dialog.flow_name_placeholder").to_string(), &dialog.flow.name)
         .on_input(move |s| send(FlowMsg::NameChanged(s)));
 
     let mut body = column![
-        label(t, "Name"),
+        translated_label(t, t!("dialog.name_label").to_string()),
         name,
         Space::new().height(SPACE_MD),
-        label(t, "Steps"),
+        translated_label(t, t!("dialog.steps_label").to_string()),
         panel(t, scroll::vertical(t, steps(t, dialog, &by_id)).height(STEPS_HEIGHT)),
         Space::new().height(SPACE_MD),
-        label(t, "Add a step"),
+        translated_label(t, t!("dialog.add_step_label").to_string()),
         panel(t, scroll::vertical(t, pick_list(t, dialog, &requests)).height(PICK_HEIGHT)),
     ]
     .spacing(SPACE_XS);
 
-    let add_step = button_on(t, Surface::Raised, "Add step", Variant::Secondary, Size::Compact)
+    let add_step = button_on(t, Surface::Raised, t!("dialog.add_step").to_string(), Variant::Secondary, Size::Compact)
         .on_press_maybe(
             dialog
                 .picked_request
@@ -69,13 +71,13 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
 
     let running = snapshot.is_some_and(|d| d.running);
     if running {
-        body = body.push(paragraph(t, "Running…"));
+        body = body.push(paragraph(t, t!("dialog.running").to_string()));
     } else if let Some(snapshot) = snapshot
         && !snapshot.outcomes.is_empty()
     {
         body = body
             .push(Space::new().height(SPACE_MD))
-            .push(label(t, "Last run"))
+            .push(translated_label(t, t!("dialog.last_run_label").to_string()))
             .push(panel(
                 t,
                 scroll::vertical(t, results(t, &snapshot.outcomes)).height(RESULTS_HEIGHT),
@@ -87,16 +89,16 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
 
     let footer = if running {
         vec![
-            cancel(t, "Cancel run", send(FlowMsg::RunCancelRequested)),
-            cancel(t, "Close", send(FlowMsg::Closed)),
+            cancel(t, t!("dialog.cancel_run").to_string(), send(FlowMsg::RunCancelRequested)),
+            cancel(t, t!("dialog.close").to_string(), send(FlowMsg::Closed)),
         ]
     } else {
         vec![
-            danger(t, "Delete flow", send(FlowMsg::DeleteRequested(dialog.flow.id.clone()))),
-            cancel(t, "Close", send(FlowMsg::Closed)),
+            danger(t, t!("dialog.delete_flow").to_string(), send(FlowMsg::DeleteRequested(dialog.flow.id.clone()))),
+            cancel(t, t!("dialog.close").to_string(), send(FlowMsg::Closed)),
             confirm(
                 t,
-                "Run flow",
+                t!("dialog.run_flow").to_string(),
                 (!dialog.flow.steps.is_empty()).then(|| send(FlowMsg::RunRequested)),
             ),
         ]
@@ -104,10 +106,10 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
 
     Dialog {
         width: WIDE,
-        title: title(t, if dialog.is_new { "New flow" } else { "Flow" }),
+        title: title(t, if dialog.is_new { t!("sidebar.flows.new_flow").to_string() } else { t!("dialog.flow_title").to_string() }),
         subtitle: Some(paragraph(
             t,
-            "Steps run in order; each step's extracts bind values the next step can use as {{variables}}.",
+            t!("dialog.flow_subtitle").to_string(),
         )),
         body: body.into(),
         footer,
@@ -126,7 +128,7 @@ fn steps<'a>(
     let mut list = column![].spacing(SPACE_MD);
     if dialog.flow.steps.is_empty() {
         list = list.push(
-            text("No steps yet — pick a request below and add it.")
+            text(t!("dialog.flow_no_steps").to_string())
                 .size(TEXT_SM)
                 .color(t.on_raised.text_muted),
         );
@@ -135,7 +137,7 @@ fn steps<'a>(
         list = list.push(step_row(t, dialog, by_id, index, step));
         for (rule_index, rule) in step.extract.iter().enumerate() {
             let label_text = format!("{} → {{{}}}", rule.describe(), rule.var_name);
-            let remove = button_on(t, Surface::Raised, "Remove", Variant::Ghost, Size::Compact)
+            let remove = button_on(t, Surface::Raised, t!("dialog.remove").to_string(), Variant::Ghost, Size::Compact)
                 .on_press(send(FlowMsg::ExtractRemoved {
                     step: index,
                     rule: rule_index,
@@ -164,11 +166,11 @@ fn steps<'a>(
                 .size(TEXT_SM)
                 .padding([SPACE_XS, SPACE_MD])
                 .on_input(move |s| send(FlowMsg::ExtractSourceChanged(index, s)));
-        let var_input = text_input("variable", &var)
+        let var_input = text_input(t!("dialog.extract_variable_placeholder").as_ref(), &var)
             .size(TEXT_SM)
             .padding([SPACE_XS, SPACE_MD])
             .on_input(move |s| send(FlowMsg::ExtractVarChanged(index, s)));
-        let add = button_on(t, Surface::Raised, "Extract", Variant::Secondary, Size::Compact)
+        let add = button_on(t, Surface::Raised, t!("dialog.extract_action").to_string(), Variant::Secondary, Size::Compact)
             .on_press(send(FlowMsg::ExtractAdded(index)));
         list = list.push(
             row![source_input.width(Length::FillPortion(2)), var_input.width(Length::FillPortion(1)), add]
@@ -189,14 +191,14 @@ fn step_row<'a>(
     let send = Message::Flow;
     let (name, method) = match by_id.get(step.request_id.as_str()) {
         Some(request) => (request.name.clone(), request.method.as_str().to_owned()),
-        None => ("(missing request)".to_owned(), String::new()),
+        None => (t!("dialog.missing_request").to_string(), String::new()),
     };
     let title = format!("{}. {name}", index + 1);
-    let up = button_on(t, Surface::Raised, "Up", Variant::Ghost, Size::Compact)
+    let up = button_on(t, Surface::Raised, t!("dialog.step_up").to_string(), Variant::Ghost, Size::Compact)
         .on_press_maybe((index > 0).then(|| send(FlowMsg::StepMovedUp(index))));
-    let down = button_on(t, Surface::Raised, "Down", Variant::Ghost, Size::Compact)
+    let down = button_on(t, Surface::Raised, t!("dialog.step_down").to_string(), Variant::Ghost, Size::Compact)
         .on_press_maybe((index + 1 < dialog.flow.steps.len()).then(|| send(FlowMsg::StepMovedDown(index))));
-    let remove = button_on(t, Surface::Raised, "Remove", Variant::Ghost, Size::Compact)
+    let remove = button_on(t, Surface::Raised, t!("dialog.remove").to_string(), Variant::Ghost, Size::Compact)
         .on_press(send(FlowMsg::StepRemoved(index)));
     row![
         text(method).size(TEXT_SM).font(MONO).color(t.on_raised.text_muted),
@@ -220,7 +222,7 @@ fn pick_list<'a>(
     let mut list = column![].spacing(SPACE_XS);
     if requests.is_empty() {
         list = list.push(
-            text("This collection has no requests yet.")
+            text(t!("dialog.flow_no_requests").to_string())
                 .size(TEXT_SM)
                 .color(t.on_raised.text_muted),
         );

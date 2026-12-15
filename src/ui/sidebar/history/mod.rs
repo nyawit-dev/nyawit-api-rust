@@ -33,13 +33,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let clear = button(t, "Clear", Variant::Ghost, Size::Compact)
+    let clear = button(t, t!("sidebar.history.clear").to_string(), Variant::Ghost, Size::Compact)
         .on_press_maybe((!state.history.is_empty()).then_some(Message::Sidebar(SidebarMsg::ClearHistory)));
     container(
         row![
             text(t!("sidebar.history").to_string()).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
-            tooltip::tooltip(t, clear, "Delete all history entries", None),
+            tooltip::tooltip(t, clear, t!("sidebar.history.clear_tooltip").to_string(), None),
         ]
         .align_y(Alignment::Center),
     )
@@ -118,12 +118,12 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
-    let new = button_with_icon(t, icons::file_plus(), "New request", Variant::Secondary, Size::Regular)
+    let new = button_with_icon(t, icons::file_plus(), t!("layout.new_request").to_string(), Variant::Secondary, Size::Regular)
         .on_press(Message::Request(RequestMsg::NewTab));
     container(
         column![
-            text("No history yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Every request you send is listed here, newest first.")
+            text(t!("sidebar.history.empty_title").to_string()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.history.empty_body").to_string())
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

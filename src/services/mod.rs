@@ -3,6 +3,7 @@
 
 pub mod files;
 pub mod format;
+pub mod grpc;
 pub mod pac;
 pub mod sse;
 pub mod runner;

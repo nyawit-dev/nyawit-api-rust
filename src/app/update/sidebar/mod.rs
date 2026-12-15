@@ -2,6 +2,7 @@ mod delete;
 mod environments;
 mod folder_dialog;
 mod history;
+mod mock;
 mod tree;
 
 use iced::Task;
@@ -46,6 +47,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::CollectionVarKeyChanged(..)
         | SidebarMsg::CollectionVarValueChanged(..)
         | SidebarMsg::CollectionVarRemoved(..) => environments::handle(state, msg),
+        SidebarMsg::Mock(msg) => return mock::handle(state, msg),
         tree_msg => return tree::handle(state, tree_msg),
     }
     Task::none()

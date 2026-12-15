@@ -237,6 +237,11 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   `len`/`join`/`first`/`last`, string helpers, `now_ms`/`now_s` — repo ini
   kini depend ke fork tersebut (tag `v0.2.0`); clone lokal untuk
   pengembangan ada di `../rust-man-org/nyawit-engine`.
+- 2026-12-15 (batch J): panel gRPC (discover + unary call, skema
+  `grpc://`), UI mock server (rule drafts runtime-only, start/stop,
+  reset saat switch), i18n diperluas ke 324 kunci (panel request/response,
+  menu sidebar, dialogs, palette). App kini di `[workspace.lints]` penuh:
+  clippy `-D warnings` hijau untuk app + semua library crates.
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS
