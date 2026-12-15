@@ -90,9 +90,7 @@ uuid = { version = "1", features = ["v4"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
-# `deny`, not `forbid`, so the one audited site (setting WGPU_POWER_PREF
-# before any threads exist in src/main.rs) can allow it locally.
-unsafe_code = "deny"
+unsafe_code = "forbid"
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]
@@ -191,11 +189,6 @@ rfd = "0.17"
 # Response preview: spreadsheet (pure Rust). HTML responses are converted to
 # readable text instead of embedding a native web engine.
 calamine = "0.36"
-
-# PAC files are JavaScript; Boa evaluates them (with the PAC helper
-# functions registered natively) behind a deadline interrupt. The subset
-# evaluator in services/pac.rs stays as fallback.
-boa_engine = "0.20"
 
 # Pre-request and test scripts, through nyawit-engine.
 nyawit-script.workspace = true

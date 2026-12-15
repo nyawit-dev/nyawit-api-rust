@@ -74,7 +74,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Requests and responses
 
 - **HTTP through reqwest.** No browser CORS limits. gzip, deflate, brotli and zstd responses are decoded, and the response keeps its real `Content-Encoding`, `Content-Length` and size on the wire. The response header shows how many redirects were followed.
-- **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown and the full decoded body (up to 64 MB) is spooled to a temp file, so **Save** still writes it whole. The viewer pages through the body held, and search covers all of it.
+- **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown. The viewer pages through the body, and search covers all of it.
 - **Network & TLS.** Send HTTP/1.1 only, ignore certificate errors (the status bar shows a **TLS checks off** chip while that is on), or force TLS 1.2 or 1.3.
 - **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.
 - **Auth.** Bearer, Basic, API key (header or query), Cookie, JWT (HS256), and OAuth2 (authorization code + PKCE, with refresh-token storage and auto-renew).
@@ -179,8 +179,8 @@ A few things are still missing.
 - **Git commits are manual by default.** The optional **Commit on save** in Settings → Git commits a workspace folder after autosave. Merge conflicts can be resolved in the app's conflict dialog.
 - **Query-param secrets are stripped by name.** Git commits and exports blank auth fields, cookies, credential headers and query params whose name looks like a credential — a secret under an innocent param name stays in the file.
 - **Timeouts: global default, per-request override.** Settings → General sets the default (30 s); a request can carry its own timeout beside Send.
-- **gRPC streaming calls are collected whole.** Reflection and dynamic unary calls stream their replies into the pane (capped at 1,000 messages); a bidirectional call half-closes after its request messages are sent, so interactive send-while-receiving sessions are not supported.
-- **Oversized responses spool to disk.** Bodies past 10 MB still preview their first 10 MB (scripts and history see that prefix), but the full decoded body up to 64 MB is kept in a temp file and **Save** copies it whole; past the spool cap the preview prefix is all there is.
+- **gRPC streaming is not supported yet.** Reflection and dynamic unary calls work; streaming methods are listed but calling one is refused.
+- **Oversized responses are truncated.** Bodies past 10 MB keep their first 10 MB in the viewer; the rest is not streamed to disk.
 - **The CLI doesn't save what scripts change.** `set_env` in a `nyawit-cli` run lasts for that run only.
 
 ## Download

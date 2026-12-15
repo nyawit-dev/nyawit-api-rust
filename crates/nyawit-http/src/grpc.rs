@@ -9,11 +9,8 @@
 //!
 //! # Limitations (follow-ups)
 //!
-//! - Streaming calls are collected whole, up to
-//!   [`MAX_STREAM_MESSAGES`] messages: a server stream that outlives the
-//!   cap fails with an explanation instead of growing without bound. A
-//!   bidirectional call half-closes after the request messages are sent,
-//!   so interactive send-while-receiving sessions are not supported.
+//! - Unary calls only. Streaming methods are listed by discovery, but calling
+//!   one is refused with an explanation until streaming support lands.
 //! - Discovery speaks the Server Reflection `v1` API only. Servers that
 //!   expose reflection solely under the older `v1alpha` name are not reached
 //!   yet.
@@ -106,35 +103,13 @@ pub async fn discover_services(endpoint: String, tls: bool) -> Result<Vec<GrpcSe
     Ok(services)
 }
 
-/// How many messages a streaming call collects at most before failing
-/// with an explanation instead of reading forever.
-pub const MAX_STREAM_MESSAGES: usize = 1000;
-
-/// Which of the four gRPC call shapes a method descriptor declares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StreamKind {
-    Unary,
-    ClientStreaming,
-    ServerStreaming,
-    Bidirectional,
-}
-
-fn stream_kind(method: &MethodDescriptor) -> StreamKind {
-    match (method.is_client_streaming(), method.is_server_streaming()) {
-        (false, false) => StreamKind::Unary,
-        (true, false) => StreamKind::ClientStreaming,
-        (false, true) => StreamKind::ServerStreaming,
-        (true, true) => StreamKind::Bidirectional,
-    }
-}
-
 /// Calls one unary method on the server at `endpoint`.
 ///
 /// The schema for `service`/`method` is fetched through server reflection,
 /// `request_json` is encoded against it, and the response is returned as a
 /// JSON string. An empty `request_json` is sent as an empty object (`{}`).
 /// `metadata` entries become gRPC call metadata headers. Streaming methods
-/// are refused here; use [`call_streaming`] for them.
+/// are refused for now; see the module documentation.
 pub async fn call_unary(
     endpoint: String,
     tls: bool,
@@ -143,10 +118,15 @@ pub async fn call_unary(
     request_json: &str,
     metadata: Vec<(String, String)>,
 ) -> Result<String, String> {
-    let (mut grpc, method_desc, path) = prepare_call(&endpoint, tls, service, method).await?;
-    if stream_kind(&method_desc) != StreamKind::Unary {
+    let channel = connect_channel(&endpoint, tls).await?;
+    let service_name = service.trim().trim_start_matches('.');
+    let mut reflection = ServerReflectionClient::new(channel.clone());
+    let pool = fetch_pool(&mut reflection, service_name).await?;
+
+    let method_desc = find_method(&pool, service_name, method)?;
+    if method_desc.is_client_streaming() || method_desc.is_server_streaming() {
         return Err(format!(
-            "'{}' is a streaming method — use a streaming call for it",
+            "'{}' is a streaming method — streaming calls are not supported yet",
             method_desc.full_name()
         ));
     }
@@ -155,6 +135,10 @@ pub async fn call_unary(
     let mut request = Request::new(message);
     *request.metadata_mut() = build_metadata(&metadata)?;
 
+    let path = format!("/{service_name}/{}", method_desc.name())
+        .parse()
+        .map_err(|_| "That service and method do not form a valid gRPC path".to_owned())?;
+    let mut grpc = tonic::client::Grpc::new(channel);
     let codec = DynamicCodec {
         output: method_desc.output(),
     };
@@ -163,130 +147,6 @@ pub async fn call_unary(
         .await
         .map_err(|e| status_error(&e))?;
     dynamic_to_json(response.get_ref())
-}
-
-/// Calls a streaming method and collects its messages as JSON strings.
-///
-/// `request_jsons` holds one JSON object per request message: exactly one
-/// for a server-streaming method, any number (including none) for
-/// client-streaming and bidirectional ones. A bidirectional call
-/// half-closes once the requests are sent, then collects the replies.
-/// Collection stops with an error past `max_messages` messages.
-pub async fn call_streaming(
-    endpoint: String,
-    tls: bool,
-    service: &str,
-    method: &str,
-    request_jsons: &[String],
-    metadata: Vec<(String, String)>,
-    max_messages: usize,
-) -> Result<Vec<String>, String> {
-    let (mut grpc, method_desc, path) = prepare_call(&endpoint, tls, service, method).await?;
-    let encode = |index: usize, json: &str| {
-        json_to_dynamic(&method_desc.input(), json)
-            .map_err(|e| format!("request message {}: {e}", index + 1))
-    };
-    let codec = DynamicCodec {
-        output: method_desc.output(),
-    };
-    let metadata_map = build_metadata(&metadata)?;
-    match stream_kind(&method_desc) {
-        StreamKind::Unary => Err(format!(
-            "'{}' is a unary method — use a unary call for it",
-            method_desc.full_name()
-        )),
-        StreamKind::ClientStreaming => {
-            let messages = request_jsons
-                .iter()
-                .enumerate()
-                .map(|(i, json)| encode(i, json))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut request = Request::new(tokio_stream::iter(messages));
-            *request.metadata_mut() = metadata_map;
-            let response = grpc
-                .client_streaming(request, path, codec)
-                .await
-                .map_err(|e| status_error(&e))?;
-            Ok(vec![dynamic_to_json(response.get_ref())?])
-        }
-        StreamKind::ServerStreaming => {
-            let [json] = request_jsons else {
-                return Err(format!(
-                    "'{}' is server-streaming and takes exactly one request message, got {}",
-                    method_desc.full_name(),
-                    request_jsons.len()
-                ));
-            };
-            let mut request = Request::new(encode(0, json)?);
-            *request.metadata_mut() = metadata_map;
-            let stream = grpc
-                .server_streaming(request, path, codec)
-                .await
-                .map_err(|e| status_error(&e))?
-                .into_inner();
-            collect_messages(stream, max_messages).await
-        }
-        StreamKind::Bidirectional => {
-            let messages = request_jsons
-                .iter()
-                .enumerate()
-                .map(|(i, json)| encode(i, json))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut request = Request::new(tokio_stream::iter(messages));
-            *request.metadata_mut() = metadata_map;
-            let stream = grpc
-                .streaming(request, path, codec)
-                .await
-                .map_err(|e| status_error(&e))?
-                .into_inner();
-            collect_messages(stream, max_messages).await
-        }
-    }
-}
-
-/// Drains a response stream into JSON strings, refusing past the cap.
-async fn collect_messages(
-    mut stream: tonic::Streaming<DynamicMessage>,
-    max_messages: usize,
-) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    while let Some(item) = stream.next().await {
-        let message = item.map_err(|e| status_error(&e))?;
-        out.push(dynamic_to_json(&message)?);
-        if out.len() > max_messages {
-            return Err(format!(
-                "The stream produced more than {max_messages} messages; stopped collecting"
-            ));
-        }
-    }
-    Ok(out)
-}
-
-/// Connects, fetches the method's schema by reflection, and resolves the
-/// call path — the shared preamble of [`call_unary`] and
-/// [`call_streaming`].
-async fn prepare_call(
-    endpoint: &str,
-    tls: bool,
-    service: &str,
-    method: &str,
-) -> Result<
-    (
-        tonic::client::Grpc<Channel>,
-        MethodDescriptor,
-        tonic::codegen::http::uri::PathAndQuery,
-    ),
-    String,
-> {
-    let channel = connect_channel(endpoint, tls).await?;
-    let service_name = service.trim().trim_start_matches('.');
-    let mut reflection = ServerReflectionClient::new(channel.clone());
-    let pool = fetch_pool(&mut reflection, service_name).await?;
-    let method_desc = find_method(&pool, service_name, method)?;
-    let path = format!("/{service_name}/{}", method_desc.name())
-        .parse()
-        .map_err(|_| "That service and method do not form a valid gRPC path".to_owned())?;
-    Ok((tonic::client::Grpc::new(channel), method_desc, path))
 }
 
 /// Connects to `endpoint`, choosing the scheme from the address or `tls`.
@@ -607,40 +467,14 @@ mod tests {
             ],
             service: vec![ServiceDescriptorProto {
                 name: Some("Greeter".into()),
-                method: vec![
-                    MethodDescriptorProto {
-                        name: Some("SayHello".into()),
-                        input_type: Some(".test.v1.HelloRequest".into()),
-                        output_type: Some(".test.v1.HelloReply".into()),
-                        client_streaming: Some(false),
-                        server_streaming: Some(false),
-                        ..Default::default()
-                    },
-                    MethodDescriptorProto {
-                        name: Some("Watch".into()),
-                        input_type: Some(".test.v1.HelloRequest".into()),
-                        output_type: Some(".test.v1.HelloReply".into()),
-                        client_streaming: Some(false),
-                        server_streaming: Some(true),
-                        ..Default::default()
-                    },
-                    MethodDescriptorProto {
-                        name: Some("Sum".into()),
-                        input_type: Some(".test.v1.HelloRequest".into()),
-                        output_type: Some(".test.v1.HelloReply".into()),
-                        client_streaming: Some(true),
-                        server_streaming: Some(false),
-                        ..Default::default()
-                    },
-                    MethodDescriptorProto {
-                        name: Some("Chat".into()),
-                        input_type: Some(".test.v1.HelloRequest".into()),
-                        output_type: Some(".test.v1.HelloReply".into()),
-                        client_streaming: Some(true),
-                        server_streaming: Some(true),
-                        ..Default::default()
-                    },
-                ],
+                method: vec![MethodDescriptorProto {
+                    name: Some("SayHello".into()),
+                    input_type: Some(".test.v1.HelloRequest".into()),
+                    output_type: Some(".test.v1.HelloReply".into()),
+                    client_streaming: Some(false),
+                    server_streaming: Some(false),
+                    ..Default::default()
+                }],
                 ..Default::default()
             }],
             ..Default::default()
@@ -701,18 +535,6 @@ mod tests {
         let missing_method = find_method(&pool, "test.v1.Greeter", "Wave")
             .expect_err("unknown method must be reported");
         assert!(missing_method.contains("was not found"), "{missing_method}");
-    }
-
-    #[test]
-    fn stream_kinds_classify_by_both_flags() {
-        let pool = test_pool();
-        let kind = |name: &str| {
-            stream_kind(&find_method(&pool, "test.v1.Greeter", name).expect("method exists"))
-        };
-        assert_eq!(kind("SayHello"), StreamKind::Unary);
-        assert_eq!(kind("Watch"), StreamKind::ServerStreaming);
-        assert_eq!(kind("Sum"), StreamKind::ClientStreaming);
-        assert_eq!(kind("Chat"), StreamKind::Bidirectional);
     }
 
     #[test]

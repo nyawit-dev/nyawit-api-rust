@@ -1,8 +1,6 @@
 use iced::widget::Text;
 
-use crate::message::{
-    AppMsg, ImportMsg, LayoutMsg, Message, RequestMsg, SettingsMsg, SidebarMsg, SidebarPanel,
-};
+use crate::message::{AppMsg, ImportMsg, LayoutMsg, Message, RequestMsg, SettingsMsg, SidebarMsg, SidebarPanel};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
 
@@ -46,9 +44,7 @@ const fn suggested(command: Command) -> Command {
 }
 
 pub static COMMANDS: [Command; 25] = [
-    suggested(command("New Tab", Some("T"), icons::plus, || {
-        Message::Request(RequestMsg::NewTab)
-    })),
+    suggested(command("New Tab", Some("T"), icons::plus, || Message::Request(RequestMsg::NewTab))),
     command("New WebSocket Request", None, icons::plus, || {
         Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket))
     }),
@@ -58,45 +54,23 @@ pub static COMMANDS: [Command; 25] = [
     command("New gRPC Request", None, icons::plus, || {
         Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc))
     }),
-    command("Send Request", Some("Enter"), icons::send, || {
-        Message::Request(RequestMsg::Send)
-    }),
-    command("Save Request", Some("S"), icons::check, || {
-        Message::Request(RequestMsg::SaveRequest)
-    }),
-    command("Close Tab", Some("W"), icons::close, || {
-        Message::Request(RequestMsg::CloseCurrentTab)
-    }),
-    command("Focus URL Bar", Some("L"), icons::globe, || {
-        Message::App(AppMsg::FocusUrlBar)
-    }),
-    command("Export Request as cURL", Some("E"), icons::curl, || {
-        Message::Request(RequestMsg::ExportCurl)
-    }),
+    command("Send Request", Some("Enter"), icons::send, || Message::Request(RequestMsg::Send)),
+    command("Save Request", Some("S"), icons::check, || Message::Request(RequestMsg::SaveRequest)),
+    command("Close Tab", Some("W"), icons::close, || Message::Request(RequestMsg::CloseCurrentTab)),
+    command("Focus URL Bar", Some("L"), icons::globe, || Message::App(AppMsg::FocusUrlBar)),
+    command("Export Request as cURL", Some("E"), icons::curl, || Message::Request(RequestMsg::ExportCurl)),
     command("Import cURL / HTTPie Command", None, icons::import, || {
         Message::Request(RequestMsg::OpenImportDialog)
     }),
-    suggested(command(
-        "Import cURL From Clipboard",
-        Some("I"),
-        icons::clipboard_paste,
-        || Message::Request(RequestMsg::ImportFromClipboard),
-    )),
-    command(
-        "Import Collection From File",
-        None,
-        icons::file_input,
-        || Message::Import(ImportMsg::ImportCollectionFile),
-    ),
-    command("Export All Collections", None, icons::export, || {
-        Message::Import(ImportMsg::ExportAllCollections)
+    suggested(command("Import cURL From Clipboard", Some("I"), icons::clipboard_paste, || {
+        Message::Request(RequestMsg::ImportFromClipboard)
+    })),
+    command("Import Collection From File", None, icons::file_input, || {
+        Message::Import(ImportMsg::ImportCollectionFile)
     }),
-    command("New Collection", None, icons::folder_plus, || {
-        Message::Sidebar(SidebarMsg::NewCollection)
-    }),
-    command("New Environment", None, icons::environments, || {
-        Message::Sidebar(SidebarMsg::EnvironmentCreated)
-    }),
+    command("Export All Collections", None, icons::export, || Message::Import(ImportMsg::ExportAllCollections)),
+    command("New Collection", None, icons::folder_plus, || Message::Sidebar(SidebarMsg::NewCollection)),
+    command("New Environment", None, icons::environments, || Message::Sidebar(SidebarMsg::EnvironmentCreated)),
     command("Show Collections", None, icons::collections, || {
         Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Collections))
     }),
@@ -110,25 +84,15 @@ pub static COMMANDS: [Command; 25] = [
         Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Git))
     }),
     command("Open Settings", None, icons::settings, || {
-        Message::Settings(SettingsMsg::PageSelected(
-            crate::ui::settings::Page::General,
-        ))
+        Message::Settings(SettingsMsg::PageSelected(crate::ui::settings::Page::General))
     }),
-    command("Toggle Sidebar", None, icons::arrow_left, || {
-        Message::Sidebar(SidebarMsg::ToggleCollapsed)
-    }),
+    command("Toggle Sidebar", None, icons::arrow_left, || Message::Sidebar(SidebarMsg::ToggleCollapsed)),
     command("Toggle Split Direction", None, icons::braces, || {
         Message::Settings(SettingsMsg::LayoutDirectionToggled)
     }),
-    command("Zoom In", Some("="), icons::plus, || {
-        Message::Layout(LayoutMsg::ZoomIn)
-    }),
-    command("Zoom Out", Some("-"), icons::arrow_down, || {
-        Message::Layout(LayoutMsg::ZoomOut)
-    }),
-    command("Reset Zoom", Some("0"), icons::refresh, || {
-        Message::Layout(LayoutMsg::ZoomReset)
-    }),
+    command("Zoom In", Some("="), icons::plus, || Message::Layout(LayoutMsg::ZoomIn)),
+    command("Zoom Out", Some("-"), icons::arrow_down, || Message::Layout(LayoutMsg::ZoomOut)),
+    command("Reset Zoom", Some("0"), icons::refresh, || Message::Layout(LayoutMsg::ZoomReset)),
 ];
 
 #[cfg(test)]

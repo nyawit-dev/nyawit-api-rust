@@ -77,11 +77,7 @@ mod tests {
         let dir = DATA_DIR.lock().unwrap().clone().unwrap();
         let conn = storage::open(&dir).map_err(|e| e.to_string())?;
         let saved: Option<AppSession> = storage::load_session(&conn)?;
-        let urls: Vec<String> = saved
-            .into_iter()
-            .flat_map(|s| s.tabs)
-            .map(|t| t.url)
-            .collect();
+        let urls: Vec<String> = saved.into_iter().flat_map(|s| s.tabs).map(|t| t.url).collect();
         Err(urls.join(" "))
     }
 
@@ -90,18 +86,10 @@ mod tests {
         let dir = crate::test_support::TempDir::new("restart");
         *DATA_DIR.lock().unwrap() = Some(dir.path().to_path_buf());
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        let _ = crate::app::update::update(
-            &mut state,
-            Message::Request(RequestMsg::UrlChanged("https://pending.example".into())),
-        );
+        let _ = crate::app::update::update(&mut state, Message::Request(RequestMsg::UrlChanged("https://pending.example".into())));
         assert!(state.session_dirty, "not autosaved yet");
         restart(&mut state, relaunch);
-        let UpdateState::Failed(on_disk) = &state.update else {
-            panic!("the stand-in relaunch fails")
-        };
-        assert!(
-            on_disk.contains("https://pending.example"),
-            "on disk at relaunch: {on_disk:?}"
-        );
+        let UpdateState::Failed(on_disk) = &state.update else { panic!("the stand-in relaunch fails") };
+        assert!(on_disk.contains("https://pending.example"), "on disk at relaunch: {on_disk:?}");
     }
 }

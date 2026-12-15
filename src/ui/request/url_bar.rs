@@ -12,10 +12,10 @@ use crate::domain::request::HttpMethod;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel, SseMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
-use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
+use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::{Surface, field, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
@@ -73,16 +73,8 @@ pub fn view<'a>(
     }
     // The environment chip sits a step further out than the other controls.
     bar = bar.push(
-        container(env_menu(
-            env,
-            environments,
-            open_menu == Some(MenuId::Environment),
-            t,
-        ))
-        .padding(Padding {
-            left: SPACE_MD,
-            ..Padding::ZERO
-        }),
+        container(env_menu(env, environments, open_menu == Some(MenuId::Environment), t))
+            .padding(Padding { left: SPACE_MD, ..Padding::ZERO }),
     );
     let mut outer = column![bar];
     // The per-request timeout sits on its own row under the bar, beside the
@@ -90,18 +82,18 @@ pub fn view<'a>(
     // env chip) pushed the row past the pane edge at narrow splits, where
     // the URL editor's intrinsic width leaves no room to shrink into.
     if !ws && !sse && !grpc {
-        let mut sub_row = row![timeout_field(tab, t)]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center);
+        let mut sub_row = row![timeout_field(tab, t)].spacing(SPACE_MD).align_y(Alignment::Center);
         if let Some(preview) = expanded_url(tab, env, false, t) {
             sub_row = sub_row.push(preview);
         }
-        outer = outer.push(container(sub_row).padding(Padding {
-            top: 0.0,
-            right: SPACE_LG,
-            bottom: SPACE_MD,
-            left: SPACE_LG,
-        }));
+        outer = outer.push(
+            container(sub_row).padding(Padding {
+                top: 0.0,
+                right: SPACE_LG,
+                bottom: SPACE_MD,
+                left: SPACE_LG,
+            }),
+        );
     } else if let Some(preview) = expanded_url(tab, env, ws || sse || grpc, t) {
         outer = outer.push(preview);
     }
@@ -125,11 +117,7 @@ pub fn view<'a>(
     outer.into()
 }
 
-fn url_field<'a>(
-    lead: Element<'a, Message>,
-    tab: &'a RequestTabState,
-    t: &'a Tokens,
-) -> Element<'a, Message> {
+fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let editor = text_editor(&tab.url_editor)
         .id(URL_EDITOR_ID)
         .placeholder(t!("request.url_placeholder").to_string())
@@ -141,12 +129,9 @@ fn url_field<'a>(
         .wrapping(iced_core::text::Wrapping::None)
         .style(move |_, _| editor_style(t));
     let field = container(
-        row![
-            lead,
-            container(editor).center_y(Length::Fill).width(Length::Fill)
-        ]
-        .align_y(Alignment::Center)
-        .height(Length::Fill),
+        row![lead, container(editor).center_y(Length::Fill).width(Length::Fill)]
+            .align_y(Alignment::Center)
+            .height(Length::Fill),
     )
     .height(CONTROL_XL)
     .width(Length::Fill);
@@ -174,10 +159,7 @@ fn editor_style(t: &Tokens) -> text_editor::Style {
 fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Element<'a, Message> {
     let trigger = iced::widget::button(
         row![
-            text(tab.method.as_str())
-                .font(MONO)
-                .size(TEXT_SM)
-                .color(t.method_color(tab.method.as_str())),
+            text(tab.method.as_str()).font(MONO).size(TEXT_SM).color(t.method_color(tab.method.as_str())),
             Space::new().width(Length::Fill),
             icons::chevron_down().size(TEXT_SM).color(t.text_muted),
         ]
@@ -195,22 +177,13 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
     .style(move |_, status| method_trigger_style(t, status, open));
     let panel = open.then(|| menu::panel(t, method_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
     row![
-        menu::popover(
-            trigger,
-            panel,
-            Align::Start,
-            Message::App(AppMsg::MenuDismissed)
-        ),
+        menu::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed)),
         crate::ui::components::vsep(t, CONTROL_XL - 2.0),
     ]
     .into()
 }
 
-fn method_trigger_style(
-    t: &Tokens,
-    status: iced::widget::button::Status,
-    open: bool,
-) -> iced::widget::button::Style {
+fn method_trigger_style(t: &Tokens, status: iced::widget::button::Status, open: bool) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let lit = open || matches!(status, Status::Hovered | Status::Pressed);
     iced::widget::button::Style {
@@ -227,13 +200,10 @@ fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Mes
     let mut entries: Vec<Entry<'a, Message>> = HttpMethod::all()
         .iter()
         .map(|m| {
-            Item::new(
-                m.as_str(),
-                Message::Request(RequestMsg::MethodChanged(m.clone())),
-            )
-            .styled(t.on_raised.methods.for_method(m.as_str()), MONO)
-            .checked(&tab.method == m)
-            .into()
+            Item::new(m.as_str(), Message::Request(RequestMsg::MethodChanged(m.clone())))
+                .styled(t.on_raised.methods.for_method(m.as_str()), MONO)
+                .checked(&tab.method == m)
+                .into()
         })
         .collect();
     entries.push(Entry::Separator);
@@ -259,12 +229,7 @@ fn protocol_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
 
 /// The `WS`/`SSE`/`gRPC` lead of a non-HTTP tab: a menu button, so the tab
 /// can be converted back to HTTP (or to another protocol) from here.
-fn kind_badge<'a>(
-    tab: &'a RequestTabState,
-    open: bool,
-    t: &'a Tokens,
-    label: &'a str,
-) -> Element<'a, Message> {
+fn kind_badge<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens, label: &'a str) -> Element<'a, Message> {
     let trigger = iced::widget::button(
         row![
             text(label).font(MONO).size(TEXT_SM).color(t.accent_text),
@@ -285,21 +250,14 @@ fn kind_badge<'a>(
     .style(move |_, status| method_trigger_style(t, status, open));
     let panel = open.then(|| menu::panel(t, protocol_entries(tab), METHOD_WIDTH + SPACE_LG * 4.0));
     row![
-        menu::popover(
-            trigger,
-            panel,
-            Align::Start,
-            Message::App(AppMsg::MenuDismissed)
-        ),
+        menu::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed)),
         crate::ui::components::vsep(t, CONTROL_XL - 2.0),
     ]
     .into()
 }
 
 fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let hero = |label, variant| {
-        crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width())
-    };
+    let hero = |label, variant| crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width());
     if tab.is_loading {
         let cancel = t!("request.cancel").to_string();
         return tooltip(
@@ -313,8 +271,7 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     let send = t!("request.send").to_string();
     tooltip(
         t,
-        hero(send.clone(), Variant::Primary)
-            .on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
+        hero(send.clone(), Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
         send,
         Some(shortcut("Enter")),
     )
@@ -322,33 +279,22 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
 
 /// The per-request timeout: empty uses the app-wide default from Settings.
 fn timeout_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    let field: iced::widget::TextInput<'a, Message> = text_input(
-        t!("request.timeout_placeholder").as_ref(),
-        &tab.timeout_input,
-    )
-    .on_input(|v: String| Message::Request(RequestMsg::TimeoutEdited(v)))
-    .size(TEXT_SM)
-    .padding([SPACE_XS + 1.0, SPACE_MD])
-    .width(TIMEOUT_WIDTH)
-    .style(move |_, s| field::field_on(t, s, Surface::Canvas));
+    let field: iced::widget::TextInput<'a, Message> = text_input(t!("request.timeout_placeholder").as_ref(), &tab.timeout_input)
+        .on_input(|v: String| Message::Request(RequestMsg::TimeoutEdited(v)))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 1.0, SPACE_MD])
+        .width(TIMEOUT_WIDTH)
+        .style(move |_, s| field::field_on(t, s, Surface::Canvas));
     tooltip(t, field, t!("request.timeout_tip").to_string(), None)
 }
 
 fn sse_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.sse.connected {
-        (
-            t!("request.disconnect").to_string(),
-            Variant::Secondary,
-            Some(Message::Sse(SseMsg::Disconnect)),
-        )
+        (t!("request.disconnect").to_string(), Variant::Secondary, Some(Message::Sse(SseMsg::Disconnect)))
     } else if tab.sse.connecting {
         (t!("request.connecting").to_string(), Variant::Primary, None)
     } else {
-        (
-            t!("request.connect").to_string(),
-            Variant::Primary,
-            Some(Message::Sse(SseMsg::Connect)),
-        )
+        (t!("request.connect").to_string(), Variant::Primary, Some(Message::Sse(SseMsg::Connect)))
     };
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg)
@@ -357,19 +303,11 @@ fn sse_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messag
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.ws.connected {
-        (
-            t!("request.disconnect").to_string(),
-            Variant::Secondary,
-            Some(RequestMsg::WsDisconnect),
-        )
+        (t!("request.disconnect").to_string(), Variant::Secondary, Some(RequestMsg::WsDisconnect))
     } else if tab.ws.connecting {
         (t!("request.connecting").to_string(), Variant::Primary, None)
     } else {
-        (
-            t!("request.connect").to_string(),
-            Variant::Primary,
-            Some(RequestMsg::WsConnect),
-        )
+        (t!("request.connect").to_string(), Variant::Primary, Some(RequestMsg::WsConnect))
     };
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg.map(Message::Request))
@@ -383,32 +321,21 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
         menu::panel(
             t,
             vec![
-                Item::new(
-                    t!("request.actions.import_curl").to_string(),
-                    Message::Request(RequestMsg::OpenImportDialog),
-                )
-                .icon(icons::import())
-                .shortcut(shortcut("I"))
-                .into(),
-                Item::new(
-                    t!("dialog.copy_as_curl").to_string(),
-                    Message::Request(RequestMsg::ExportCurl),
-                )
-                .icon(icons::curl())
-                .shortcut(shortcut("E"))
-                .into(),
+                Item::new(t!("request.actions.import_curl").to_string(), Message::Request(RequestMsg::OpenImportDialog))
+                    .icon(icons::import())
+                    .shortcut(shortcut("I"))
+                    .into(),
+                Item::new(t!("dialog.copy_as_curl").to_string(), Message::Request(RequestMsg::ExportCurl))
+                    .icon(icons::curl())
+                    .shortcut(shortcut("E"))
+                    .into(),
             ],
             MENU_WIDTH,
         )
     });
     tooltip(
         t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
+        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
         t!("request.actions.tooltip").to_string(),
         None,
     )
@@ -445,22 +372,13 @@ fn env_menu<'a>(
     let panel = open.then(|| menu::panel(t, env_entries(env, environments), MENU_WIDTH));
     tooltip(
         t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
+        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
         t!("request.env.label").to_string(),
         None,
     )
 }
 
-fn env_chip_style(
-    t: &Tokens,
-    status: iced::widget::button::Status,
-    open: bool,
-) -> iced::widget::button::Style {
+fn env_chip_style(t: &Tokens, status: iced::widget::button::Status, open: bool) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let lit = open || matches!(status, Status::Hovered | Status::Pressed);
     iced::widget::button::Style {
@@ -475,10 +393,7 @@ fn env_chip_style(
     }
 }
 
-fn env_entries<'a>(
-    active: Option<&AppEnvironment>,
-    environments: &'a [AppEnvironment],
-) -> Vec<Entry<'a, Message>> {
+fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnvironment]) -> Vec<Entry<'a, Message>> {
     let select = |id: &str| Message::Sidebar(SidebarMsg::EnvironmentSelected(id.to_owned()));
     let mut entries: Vec<Entry<'a, Message>> = environments
         .iter()
@@ -488,19 +403,12 @@ fn env_entries<'a>(
                 .into()
         })
         .collect();
-    entries.push(
-        Item::new(t!("request.env.none").to_string(), select(""))
-            .checked(active.is_none())
-            .into(),
-    );
+    entries.push(Item::new(t!("request.env.none").to_string(), select("")).checked(active.is_none()).into());
     entries.push(Entry::Separator);
     entries.push(
-        Item::new(
-            t!("request.env.manage").to_string(),
-            Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)),
-        )
-        .icon(icons::environments())
-        .into(),
+        Item::new(t!("request.env.manage").to_string(), Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
+            .icon(icons::environments())
+            .into(),
     );
     entries
 }
@@ -518,10 +426,7 @@ fn expanded_url<'a>(
     }
     let mut url = nyawit_core::template::resolve_url(&tab.url, env);
     if url.len() > PREVIEW_MAX_BYTES {
-        url = format!(
-            "{}…",
-            nyawit_core::text::head_capped(&url, PREVIEW_MAX_BYTES)
-        );
+        url = format!("{}…", nyawit_core::text::head_capped(&url, PREVIEW_MAX_BYTES));
     }
     Some(
         container(text(url).size(TEXT_CAPTION).font(MONO).color(t.text_muted))

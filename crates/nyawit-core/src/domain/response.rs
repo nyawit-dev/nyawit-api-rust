@@ -22,14 +22,6 @@ pub struct HttpResponse {
     /// Never persisted, so history and collections don't fill with blobs.
     #[serde(skip)]
     pub binary_data: Option<Vec<u8>>,
-    /// The full decoded body spooled on disk when it was too large to
-    /// keep whole (`body_stored`): `body`/`binary_data` hold only the
-    /// preview prefix, this file holds every decoded byte the transport
-    /// read, so Save can still write the complete body. Never persisted
-    /// (history entries lose it); the file belongs to the live response
-    /// and is removed with it.
-    #[serde(skip)]
-    pub body_file: Option<std::path::PathBuf>,
     pub duration_ms: u64,
     pub error: Option<String>,
     /// The redirects followed to get here, in order.

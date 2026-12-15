@@ -111,12 +111,7 @@ fn dump_table(conn: &Connection, table: &str) -> Value {
     let mut stmt = conn
         .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
         .unwrap();
-    let columns: Vec<String> = stmt
-        .column_names()
-        .iter()
-        .copied()
-        .map(str::to_owned)
-        .collect();
+    let columns: Vec<String> = stmt.column_names().iter().copied().map(str::to_owned).collect();
     let mut rows = stmt.query([]).unwrap();
     let mut out = Vec::new();
     while let Some(row) = rows.next().unwrap() {
@@ -411,8 +406,7 @@ fn every_saved_request() -> Vec<SavedRequest> {
     all.extend(sample_collection().all_requests().into_iter().cloned());
     all.extend(second_collection().all_requests().into_iter().cloned());
     all.push(decode("legacy/saved_request_2026_08.json"));
-    let legacy =
-        import::native_import(&read_golden("legacy/collection_file_2026_08.json")).unwrap();
+    let legacy = import::native_import(&read_golden("legacy/collection_file_2026_08.json")).unwrap();
     all.extend(legacy[0].requests.iter().cloned());
     all
 }

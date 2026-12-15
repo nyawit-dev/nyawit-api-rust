@@ -28,9 +28,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             parent_id,
             parent_is_collection,
         } => new_group(state, &parent_id, parent_is_collection, NEW_FOLDER),
-        SidebarMsg::CloneRequest { id, collection_id } => {
-            return clone_request(state, &id, &collection_id);
-        }
+        SidebarMsg::CloneRequest { id, collection_id } => return clone_request(state, &id, &collection_id),
         SidebarMsg::RenameStarted(target) => return start_rename(state, target),
         SidebarMsg::RenameEdited(name) => {
             if let Some(target) = state.sidebar.renaming.as_ref().map(|r| r.target.clone()) {
@@ -86,14 +84,13 @@ fn handle_gesture(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             }
         }
         SidebarMsg::ItemDragStray { pressed }
-            if state.sidebar.drag.as_ref().is_some_and(|d| d.active) =>
-        {
-            if pressed {
-                state.sidebar.drag = None;
-            } else {
-                return finish_gesture(state);
+            if state.sidebar.drag.as_ref().is_some_and(|d| d.active) => {
+                if pressed {
+                    state.sidebar.drag = None;
+                } else {
+                    return finish_gesture(state);
+                }
             }
-        }
         SidebarMsg::ItemDragEnd => return finish_gesture(state),
         SidebarMsg::ItemDragCancel => state.sidebar.drag = None,
         _ => {}
@@ -162,10 +159,7 @@ fn toggle_expanded(state: &mut AppState, id: &str) {
 
 /// Takes the requests alone, not the whole state, so a request can open a
 /// tab without being cloned out first: bodies can run to megabytes.
-fn find_request<'a>(
-    requests: &'a HashMap<String, Vec<SavedRequest>>,
-    id: &str,
-) -> Option<&'a SavedRequest> {
+fn find_request<'a>(requests: &'a HashMap<String, Vec<SavedRequest>>, id: &str) -> Option<&'a SavedRequest> {
     requests.values().flatten().find(|r| r.id == id)
 }
 
@@ -205,41 +199,19 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
     let Some(collection_id) = collection_id else {
         return;
     };
-    let siblings = state
-        .requests
-        .get(&collection_id)
-        .map_or(&[][..], Vec::as_slice);
+    let siblings = state.requests.get(&collection_id).map_or(&[][..], Vec::as_slice);
     let order = workspace::next_request_order(siblings, parent_id, parent_is_collection);
     let group_id = (!parent_is_collection).then(|| parent_id.to_owned());
-    let request = SavedRequest::new_in_group(
-        collection_id.clone(),
-        group_id,
-        "New Request".to_owned(),
-        order,
-    );
+    let request = SavedRequest::new_in_group(collection_id.clone(), group_id, "New Request".to_owned(), order);
     state.write(vec![Change::PutRequest(Box::new(request.clone()))]);
     expand_to_request(state, &request.collection_id, request.group_id.as_deref());
     state.tabs.open_request(&request);
-    state
-        .requests
-        .entry(collection_id)
-        .or_default()
-        .push(request);
+    state.requests.entry(collection_id).or_default().push(request);
 }
 
-pub(super) fn new_group(
-    state: &mut AppState,
-    parent_id: &str,
-    parent_is_collection: bool,
-    name: &str,
-) {
+pub(super) fn new_group(state: &mut AppState, parent_id: &str, parent_is_collection: bool, name: &str) {
     let order = workspace::next_group_order(&state.groups, parent_id, parent_is_collection);
-    let group = Group::new(
-        parent_id.to_owned(),
-        parent_is_collection,
-        name.to_owned(),
-        order,
-    );
+    let group = Group::new(parent_id.to_owned(), parent_is_collection, name.to_owned(), order);
     state.write(vec![Change::AddGroup(group.clone())]);
     state.groups.push(group);
     expand_to(state, parent_id, parent_is_collection);
@@ -263,11 +235,7 @@ fn clone_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Me
         id: copy.id.clone(),
         collection_id: copy.collection_id.clone(),
     };
-    state
-        .requests
-        .entry(collection_id.to_owned())
-        .or_default()
-        .push(copy);
+    state.requests.entry(collection_id.to_owned()).or_default().push(copy);
     start_rename(state, target)
 }
 
@@ -287,24 +255,10 @@ fn clone_name(name: &str, existing: &[&str]) -> String {
 
 fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
     let original = match &target {
-        RenameTarget::Collection { id } => state
-            .collections
-            .iter()
-            .find(|c| &c.id == id)
-            .map(|c| c.name.clone()),
-        RenameTarget::Group { id } => state
-            .groups
-            .iter()
-            .find(|g| &g.id == id)
-            .map(|g| g.name.clone()),
-        RenameTarget::Request { id, .. } => {
-            find_request(&state.requests, id).map(|r| r.name.clone())
-        }
-        RenameTarget::Environment { id } => state
-            .environments
-            .iter()
-            .find(|e| &e.id == id)
-            .map(|e| e.name.clone()),
+        RenameTarget::Collection { id } => state.collections.iter().find(|c| &c.id == id).map(|c| c.name.clone()),
+        RenameTarget::Group { id } => state.groups.iter().find(|g| &g.id == id).map(|g| g.name.clone()),
+        RenameTarget::Request { id, .. } => find_request(&state.requests, id).map(|r| r.name.clone()),
+        RenameTarget::Environment { id } => state.environments.iter().find(|e| &e.id == id).map(|e| e.name.clone()),
     };
     let Some(original) = original else {
         return Task::none();
@@ -318,45 +272,24 @@ fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
 /// Stores the name the rename ended on. Keystrokes only change it in
 /// memory, so a request's row is written once, not once per letter.
 pub(in crate::app) fn finish_rename(state: &mut AppState) {
-    let Some(Rename { target, original }) = state.sidebar.renaming.take() else {
-        return;
-    };
+    let Some(Rename { target, original }) = state.sidebar.renaming.take() else { return };
     let change = match &target {
-        RenameTarget::Collection { id } => {
-            state
-                .collections
-                .iter()
-                .find(|c| &c.id == id)
-                .map(|c| Change::RenameCollection {
-                    id: id.clone(),
-                    name: c.name.clone(),
-                })
-        }
-        RenameTarget::Group { id } => {
-            state
-                .groups
-                .iter()
-                .find(|g| &g.id == id)
-                .map(|g| Change::RenameGroup {
-                    id: id.clone(),
-                    name: g.name.clone(),
-                })
-        }
-        RenameTarget::Environment { id } => state
-            .environments
+        RenameTarget::Collection { id } => state
+            .collections
             .iter()
-            .find(|e| &e.id == id)
-            .map(|e| Change::PutEnvironment(e.clone())),
+            .find(|c| &c.id == id)
+            .map(|c| Change::RenameCollection { id: id.clone(), name: c.name.clone() }),
+        RenameTarget::Group { id } => state
+            .groups
+            .iter()
+            .find(|g| &g.id == id)
+            .map(|g| Change::RenameGroup { id: id.clone(), name: g.name.clone() }),
+        RenameTarget::Environment { id } => state.environments.iter().find(|e| &e.id == id).map(|e| Change::PutEnvironment(e.clone())),
         RenameTarget::Request { id, .. } => {
-            find_request(&state.requests, id).map(|r| Change::RenameRequest {
-                id: id.clone(),
-                name: r.name.clone(),
-            })
+            find_request(&state.requests, id).map(|r| Change::RenameRequest { id: id.clone(), name: r.name.clone() })
         }
     };
-    if let Some(change) =
-        change.filter(|_| current_name(state, &target).is_some_and(|name| name != original))
-    {
+    if let Some(change) = change.filter(|_| current_name(state, &target).is_some_and(|name| name != original)) {
         state.write(vec![change]);
     }
 }
@@ -370,24 +303,10 @@ fn cancel_rename(state: &mut AppState) {
 
 fn current_name<'a>(state: &'a AppState, target: &RenameTarget) -> Option<&'a str> {
     match target {
-        RenameTarget::Collection { id } => state
-            .collections
-            .iter()
-            .find(|c| &c.id == id)
-            .map(|c| c.name.as_str()),
-        RenameTarget::Group { id } => state
-            .groups
-            .iter()
-            .find(|g| &g.id == id)
-            .map(|g| g.name.as_str()),
-        RenameTarget::Request { id, .. } => {
-            find_request(&state.requests, id).map(|r| r.name.as_str())
-        }
-        RenameTarget::Environment { id } => state
-            .environments
-            .iter()
-            .find(|e| &e.id == id)
-            .map(|e| e.name.as_str()),
+        RenameTarget::Collection { id } => state.collections.iter().find(|c| &c.id == id).map(|c| c.name.as_str()),
+        RenameTarget::Group { id } => state.groups.iter().find(|g| &g.id == id).map(|g| g.name.as_str()),
+        RenameTarget::Request { id, .. } => find_request(&state.requests, id).map(|r| r.name.as_str()),
+        RenameTarget::Environment { id } => state.environments.iter().find(|e| &e.id == id).map(|e| e.name.as_str()),
     }
 }
 
@@ -416,11 +335,7 @@ fn apply_name(state: &mut AppState, target: &RenameTarget, name: String) {
                     tab.title.clone_from(&name);
                 }
             }
-            if let Some(request) = state
-                .requests
-                .get_mut(collection_id)
-                .and_then(|reqs| reqs.iter_mut().find(|r| &r.id == id))
-            {
+            if let Some(request) = state.requests.get_mut(collection_id).and_then(|reqs| reqs.iter_mut().find(|r| &r.id == id)) {
                 request.name = name;
             }
         }
@@ -442,26 +357,14 @@ fn drop_item(state: &mut AppState, dragged: &str, target: &DropTarget) {
         return;
     };
     let outcome = workspace::apply_drop(&mut state.groups, &mut state.requests, dragged, &plan);
-    let moved_requests = state
-        .requests
-        .values()
-        .flatten()
-        .filter(|r| outcome.requests.contains(&r.id));
-    let mut changes: Vec<Change> = moved_requests
-        .map(|r| Change::PutRequest(Box::new(r.clone())))
-        .collect();
-    changes.extend(
-        state
-            .groups
-            .iter()
-            .filter(|g| outcome.groups.contains(&g.id))
-            .map(|g| Change::PlaceGroup {
-                id: g.id.clone(),
-                parent_id: g.parent_id.clone(),
-                parent_is_collection: g.parent_is_collection,
-                sort_order: g.sort_order,
-            }),
-    );
+    let moved_requests = state.requests.values().flatten().filter(|r| outcome.requests.contains(&r.id));
+    let mut changes: Vec<Change> = moved_requests.map(|r| Change::PutRequest(Box::new(r.clone()))).collect();
+    changes.extend(state.groups.iter().filter(|g| outcome.groups.contains(&g.id)).map(|g| Change::PlaceGroup {
+        id: g.id.clone(),
+        parent_id: g.parent_id.clone(),
+        parent_is_collection: g.parent_is_collection,
+        sort_order: g.sort_order,
+    }));
     state.write(changes);
     // A tab is linked by (collection, request): one left pointing at the old
     // collection would save the request back there.

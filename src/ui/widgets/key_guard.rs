@@ -42,11 +42,7 @@ pub fn key_guard<'a, Message, Theme, Renderer>(
 /// Whether a key press is undo (`Some(false)`) or redo (`Some(true)`):
 /// Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and, off macOS, Ctrl+Y. A key counts by its
 /// Latin letter, so the Z key still undoes on a Cyrillic or Greek layout.
-pub fn history_key(
-    key: &keyboard::Key,
-    physical: Physical,
-    modifiers: keyboard::Modifiers,
-) -> Option<bool> {
+pub fn history_key(key: &keyboard::Key, physical: Physical, modifiers: keyboard::Modifiers) -> Option<bool> {
     if !modifiers.command() {
         return None;
     }
@@ -143,15 +139,15 @@ where
         // A field typed in elsewhere (see `typing_scope`) already took it.
         if self.enabled
             && !shell.is_event_captured()
-            && let Event::Keyboard(keyboard::Event::KeyPressed {
-                key,
-                physical_key,
-                modifiers,
-                ..
-            }) = event
+            && let Event::Keyboard(keyboard::Event::KeyPressed { key, physical_key, modifiers, .. }) = event
         {
-            // The shortcut map runs first so press-to-capture can claim a
-            // press before it also fires the action it names.
+            use keyboard::key::Named;
+            // Always intercept Cmd+Enter so body editors don't also insert a newline.
+            if *key == keyboard::Key::Named(Named::Enter) && modifiers.command() {
+                shell.publish(self.on_send.clone());
+                shell.capture_event();
+                return;
+            }
             if let Some(map) = self.shortcuts
                 && let Some(message) = map(key, *modifiers)
             {
@@ -159,24 +155,14 @@ where
                 shell.capture_event();
                 return;
             }
-            // Always intercept the chord in force for Send (stock
-            // Cmd+Enter) so body editors don't also insert a newline when
-            // it is the Enter chord; a rebound chord is matched in the
-            // layout's mirror instead of a hard-coded key.
-            if crate::ui::layout::send_chord_matches(key, *modifiers) {
-                shell.publish(self.on_send.clone());
-                shell.capture_event();
-                return;
-            }
             if let Some(redo) = history_key(key, *physical_key, *modifiers)
                 && let Some(message) = if redo { &self.on_redo } else { &self.on_undo }
             {
-                let message =
-                    match focused_in(&mut self.content, &mut tree.children[0], layout, renderer) {
-                        Some(Some(id)) if self.untracked.contains(&id) => None,
-                        None if !redo => self.on_idle_undo.as_ref().or(Some(message)),
-                        _ => Some(message),
-                    };
+                let message = match focused_in(&mut self.content, &mut tree.children[0], layout, renderer) {
+                    Some(Some(id)) if self.untracked.contains(&id) => None,
+                    None if !redo => self.on_idle_undo.as_ref().or(Some(message)),
+                    _ => Some(message),
+                };
                 if let Some(message) = message {
                     shell.publish(message.clone());
                     shell.capture_event();
@@ -272,11 +258,7 @@ mod tests {
     use super::history_key;
 
     fn cmd() -> Modifiers {
-        if cfg!(target_os = "macos") {
-            Modifiers::LOGO
-        } else {
-            Modifiers::CTRL
-        }
+        if cfg!(target_os = "macos") { Modifiers::LOGO } else { Modifiers::CTRL }
     }
 
     fn press(c: &str, code: Code, modifiers: Modifiers) -> Option<bool> {
@@ -287,40 +269,23 @@ mod tests {
     fn z_undoes_and_shift_z_redoes() {
         assert_eq!(press("z", Code::KeyZ, cmd()), Some(false));
         assert_eq!(press("Z", Code::KeyZ, cmd() | Modifiers::SHIFT), Some(true));
-        assert_eq!(
-            press("z", Code::KeyZ, Modifiers::empty()),
-            None,
-            "a typed z"
-        );
+        assert_eq!(press("z", Code::KeyZ, Modifiers::empty()), None, "a typed z");
         let unknown = Physical::Unidentified(NativeCode::Unidentified);
-        assert_eq!(
-            history_key(&Key::Character("z".into()), unknown, cmd()),
-            Some(false)
-        );
+        assert_eq!(history_key(&Key::Character("z".into()), unknown, cmd()), Some(false));
     }
 
     #[test]
     #[cfg(not(target_os = "macos"))]
     fn ctrl_y_redoes_off_macos() {
         assert_eq!(press("y", Code::KeyY, Modifiers::CTRL), Some(true));
-        assert_eq!(
-            press("y", Code::KeyY, Modifiers::CTRL | Modifiers::SHIFT),
-            None
-        );
+        assert_eq!(press("y", Code::KeyY, Modifiers::CTRL | Modifiers::SHIFT), None);
     }
 
     #[test]
     fn the_z_key_undoes_on_layouts_without_a_latin_z() {
         assert_eq!(press("я", Code::KeyZ, cmd()), Some(false), "Russian");
-        assert_eq!(
-            press("ζ", Code::KeyZ, cmd() | Modifiers::SHIFT),
-            Some(true),
-            "Greek"
-        );
-        assert_eq!(
-            press("н", Code::KeyY, cmd()).is_some(),
-            !cfg!(target_os = "macos")
-        );
+        assert_eq!(press("ζ", Code::KeyZ, cmd() | Modifiers::SHIFT), Some(true), "Greek");
+        assert_eq!(press("н", Code::KeyY, cmd()).is_some(), !cfg!(target_os = "macos"));
         assert_eq!(press("я", Code::KeyX, cmd()), None);
     }
 }

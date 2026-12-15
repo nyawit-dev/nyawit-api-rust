@@ -56,14 +56,10 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     } else {
         Space::new().into()
     };
-    let refresh =
-        icon_button(t, icons::refresh(), IconSize::Small).on_press(Message::Git(GitMsg::Refresh));
+    let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(Message::Git(GitMsg::Refresh));
     container(
         row![
-            text(t!("sidebar.source_control").to_string())
-                .size(TEXT_LG)
-                .font(UI_FONT_MEDIUM)
-                .color(t.text),
+            text(t!("sidebar.source_control").to_string()).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             status,
             tooltip::tooltip(t, refresh, "Refresh", None),
@@ -92,16 +88,10 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
     let branch = status.map_or("", |s| s.branch.as_str());
     let title = row![
         icons::folder_git().size(ICON_SM).color(t.text_muted),
-        text(repo_name)
-            .size(TEXT_SM)
-            .font(UI_FONT_MEDIUM)
-            .color(t.text),
+        text(repo_name).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
         Space::new().width(Length::Fill),
         icons::git_branch().size(ICON_SM).color(t.text_muted),
-        text(branch)
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(t.text_muted),
+        text(branch).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -121,9 +111,7 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
 
     container(
         column![
-            container(title)
-                .height(ROW_HEIGHT)
-                .align_y(Alignment::Center),
+            container(title).height(ROW_HEIGHT).align_y(Alignment::Center),
             message,
             commit,
             author(state, t),
@@ -137,35 +125,21 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
 
 /// Who the commit will be made as, by the lookup the commit itself uses.
 fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let open_settings = Message::Settings(crate::message::SettingsMsg::PageSelected(
-        crate::ui::settings::Page::Git,
-    ));
-    let identity = crate::state::git::commit_identity(
-        &state.git_user_name,
-        &state.git_user_email,
-        state.git.repo_identity.as_ref(),
-    );
+    let open_settings = Message::Settings(crate::message::SettingsMsg::PageSelected(crate::ui::settings::Page::Git));
+    let identity = crate::state::git::commit_identity(&state.git_user_name, &state.git_user_email, state.git.repo_identity.as_ref());
     match identity {
         Some(identity) => iced::widget::button(
-            text(format!(
-                "Committing as {} <{}>",
-                identity.name, identity.email
-            ))
-            .size(TEXT_CAPTION)
-            .color(t.text_subtle),
+            text(format!("Committing as {} <{}>", identity.name, identity.email))
+                .size(TEXT_CAPTION)
+                .color(t.text_subtle),
         )
         .padding(0)
         .style(iced::widget::button::text)
         .on_press(open_settings)
         .into(),
-        None => button(
-            t,
-            "Set your name and email to commit",
-            Variant::Ghost,
-            Size::Compact,
-        )
-        .on_press(open_settings)
-        .into(),
+        None => button(t, "Set your name and email to commit", Variant::Ghost, Size::Compact)
+            .on_press(open_settings)
+            .into(),
     }
 }
 
@@ -177,17 +151,9 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let idle = !state.git.jobs.is_busy();
     if status.is_some_and(|s| s.remote_url.is_some()) {
         let (ahead, behind) = status.map_or((0, 0), |s| (s.ahead, s.behind));
-        let counts = text(sync_counts(ahead, behind))
-            .size(TEXT_SM)
-            .color(t.text_muted);
+        let counts = text(sync_counts(ahead, behind)).size(TEXT_SM).color(t.text_muted);
         let action = |icon: iced::widget::Text<'static>, label: &'static str, msg: GitMsg| {
-            tooltip::tooltip(
-                t,
-                icon_button(t, icon, IconSize::Small)
-                    .on_press_maybe(idle.then_some(Message::Git(msg))),
-                label,
-                None,
-            )
+            tooltip::tooltip(t, icon_button(t, icon, IconSize::Small).on_press_maybe(idle.then_some(Message::Git(msg))), label, None)
         };
         return row![
             counts,
@@ -211,8 +177,7 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .style(move |_, s| field::field(t, s));
     row![
         remote,
-        button(t, "Set remote", Variant::Secondary, Size::Compact)
-            .on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
+        button(t, "Set remote", Variant::Secondary, Size::Compact).on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center)
@@ -230,20 +195,10 @@ fn sync_counts(ahead: usize, behind: usize) -> String {
 }
 
 /// A section title with an optional count: "Changes 5".
-fn section<'a>(
-    t: &'static Tokens,
-    title: &'static str,
-    count: Option<usize>,
-    end: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let mut head = row![
-        text(title)
-            .size(TEXT_CAPTION)
-            .font(UI_FONT_MEDIUM)
-            .color(t.text_muted)
-    ]
-    .spacing(SPACE_XS + 2.0)
-    .align_y(Alignment::Center);
+fn section<'a>(t: &'static Tokens, title: &'static str, count: Option<usize>, end: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    let mut head = row![text(title).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted)]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center);
     if let Some(n) = count {
         head = head.push(text(n.to_string()).size(TEXT_CAPTION).color(t.text_subtle));
     }

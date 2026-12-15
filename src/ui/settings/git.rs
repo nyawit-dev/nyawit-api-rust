@@ -31,31 +31,19 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 t,
                 t!("settings.git.name").to_string(),
                 t!("settings.git.name_desc").to_string(),
-                input(
-                    fallback.map_or("Your Name", |id| id.name.as_str()),
-                    &state.git_user_name,
-                    SettingsMsg::GitNameChanged,
-                ),
+                input(fallback.map_or("Your Name", |id| id.name.as_str()), &state.git_user_name, SettingsMsg::GitNameChanged),
             ),
             setting_row(
                 t,
                 t!("settings.git.email").to_string(),
                 t!("settings.git.email_desc").to_string(),
-                input(
-                    fallback.map_or("you@example.com", |id| id.email.as_str()),
-                    &state.git_user_email,
-                    SettingsMsg::GitEmailChanged,
-                ),
+                input(fallback.map_or("you@example.com", |id| id.email.as_str()), &state.git_user_email, SettingsMsg::GitEmailChanged),
             ),
             setting_row(
                 t,
                 t!("settings.git.commit_on_save").to_string(),
                 t!("settings.git.commit_on_save_desc").to_string(),
-                switch(
-                    t,
-                    state.commit_on_save,
-                    Message::Settings(SettingsMsg::CommitOnSaveToggled),
-                ),
+                switch(t, state.commit_on_save, Message::Settings(SettingsMsg::CommitOnSaveToggled)),
             ),
         ],
     )

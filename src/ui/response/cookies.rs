@@ -153,9 +153,6 @@ mod tests {
             "set-cookie".to_owned(),
             "sid=abc; Path=/; HttpOnly\ntheme=dark\nempty=".to_owned(),
         )]);
-        assert_eq!(
-            set_cookies(&headers),
-            [("sid", "abc"), ("theme", "dark"), ("empty", "")]
-        );
+        assert_eq!(set_cookies(&headers), [("sid", "abc"), ("theme", "dark"), ("empty", "")]);
     }
 }

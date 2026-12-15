@@ -25,18 +25,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .width(TIMEOUT_FIELD)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let scripts = column![
-        script(
-            t,
-            t!("settings.general.pre_request_script").to_string(),
-            text_editor(&state.global_pre_request_editor)
-                .on_action(|a| { Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a)) })
-        ),
-        script(
-            t,
-            t!("settings.general.test_script").to_string(),
-            text_editor(&state.global_test_editor)
-                .on_action(|a| { Message::Settings(SettingsMsg::GlobalTestScriptEdited(a)) })
-        ),
+        script(t, t!("settings.general.pre_request_script").to_string(), text_editor(&state.global_pre_request_editor).on_action(|a| {
+            Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a))
+        })),
+        script(t, t!("settings.general.test_script").to_string(), text_editor(&state.global_test_editor).on_action(|a| {
+            Message::Settings(SettingsMsg::GlobalTestScriptEdited(a))
+        })),
     ]
     .spacing(SPACE_XL);
     column![
@@ -53,11 +47,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     t,
                     t!("settings.general.system_title_bar").to_string(),
                     t!("settings.general.system_title_bar_desc").to_string(),
-                    switch(
-                        t,
-                        state.window_prefs.system_title_bar,
-                        Message::Window(WindowMsg::SystemTitleBarToggled)
-                    ),
+                    switch(t, state.window_prefs.system_title_bar, Message::Window(WindowMsg::SystemTitleBarToggled)),
                 ),
                 setting_row(
                     t,
@@ -89,39 +79,17 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 fn language<'a>(t: &'static Tokens) -> Element<'a, Message> {
     let current = crate::state::session::normalize_locale(&rust_i18n::locale());
     row![
-        language_button(
-            t,
-            "en",
-            t!("settings.general.language_english").to_string(),
-            current == "en"
-        ),
-        language_button(
-            t,
-            "id",
-            t!("settings.general.language_indonesian").to_string(),
-            current == "id"
-        ),
+        language_button(t, "en", t!("settings.general.language_english").to_string(), current == "en"),
+        language_button(t, "id", t!("settings.general.language_indonesian").to_string(), current == "id"),
     ]
     .spacing(SPACE_MD)
     .into()
 }
 
-fn language_button<'a>(
-    t: &'static Tokens,
-    locale: &'static str,
-    label: String,
-    on: bool,
-) -> Element<'a, Message> {
-    button(
-        t,
-        label,
-        if on { Variant::Primary } else { Variant::Ghost },
-        Size::Regular,
-    )
-    .on_press(Message::Settings(SettingsMsg::LocaleChanged(
-        locale.to_owned(),
-    )))
-    .into()
+fn language_button<'a>(t: &'static Tokens, locale: &'static str, label: String, on: bool) -> Element<'a, Message> {
+    button(t, label, if on { Variant::Primary } else { Variant::Ghost }, Size::Regular)
+        .on_press(Message::Settings(SettingsMsg::LocaleChanged(locale.to_owned())))
+        .into()
 }
 
 fn script<'a>(
@@ -137,14 +105,7 @@ fn script<'a>(
         .style(move |_, status| text_editor::Style {
             background: Background::Color(t.surface),
             border: Border {
-                color: field::field_border(
-                    t,
-                    Surface::Raised,
-                    !matches!(
-                        status,
-                        text_editor::Status::Active | text_editor::Status::Disabled
-                    ),
-                ),
+                color: field::field_border(t, Surface::Raised, !matches!(status, text_editor::Status::Active | text_editor::Status::Disabled)),
                 width: HAIRLINE,
                 radius: RADIUS_SM.into(),
             },
@@ -153,11 +114,7 @@ fn script<'a>(
             selection: field::selection(t),
         });
     column![
-        text(label)
-            .size(TEXT_SM)
-            .line_height(line(LINE_SM))
-            .font(UI_FONT_MEDIUM)
-            .color(t.on_raised.text_muted),
+        text(label).size(TEXT_SM).line_height(line(LINE_SM)).font(UI_FONT_MEDIUM).color(t.on_raised.text_muted),
         container(editor).height(SCRIPT_HEIGHT),
     ]
     .spacing(SPACE_XS + 2.0)

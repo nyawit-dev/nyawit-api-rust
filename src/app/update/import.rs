@@ -238,9 +238,7 @@ fn save_project_tree(files: Vec<(String, String)>) -> Task<Message> {
                 .and_then(|r| r);
             Some(
                 written
-                    .map(|written| {
-                        format!("{} ({written} of {count} files)", root_for_msg.display())
-                    })
+                    .map(|written| format!("{} ({written} of {count} files)", root_for_msg.display()))
                     .map_err(|e| format!("Nyawit project export: {e}")),
             )
         },
@@ -266,10 +264,7 @@ fn write_tree(root: &std::path::Path, files: &[(String, String)]) -> std::io::Re
         if escapes {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                format!(
-                    "refusing to write outside the folder: {}",
-                    relative.display()
-                ),
+                format!("refusing to write outside the folder: {}", relative.display()),
             ));
         }
         let path = root.join(relative);
@@ -303,13 +298,15 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
             &state.environments,
             options,
         ),
-        Format::Project => {
-            nyawit_formats::import::project::export_project(&imported, &state.environments, options)
-                .into_iter()
-                .map(|(path, content)| format!("{path}\n{content}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        Format::Project => nyawit_formats::import::project::export_project(
+            &imported,
+            &state.environments,
+            options,
+        )
+        .into_iter()
+        .map(|(path, content)| format!("{path}\n{content}"))
+        .collect::<Vec<_>>()
+        .join("\n"),
     };
     Some((collection.name.clone(), text))
 }
@@ -416,9 +413,7 @@ fn collect_project_files(
             if files.len() >= max_files {
                 break;
             }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
+            let Ok(file_type) = entry.file_type() else { continue };
             if file_type.is_symlink() {
                 continue;
             }
@@ -726,11 +721,7 @@ mod tests {
             2,
             "saved, and not added twice (imported + seeded global)"
         );
-        let env = reloaded
-            .environments
-            .iter()
-            .find(|e| e.name == "Shop")
-            .unwrap();
+        let env = reloaded.environments.iter().find(|e| e.name == "Shop").unwrap();
         assert!(env.is_active);
     }
 

@@ -24,12 +24,7 @@ fn app() -> (AppState, TempDir) {
         state.collections.push(collection);
         state.sidebar.expanded.insert(cid.into());
         for (order, rid) in ids.into_iter().enumerate() {
-            let mut r = SavedRequest::new_in_group(
-                cid.into(),
-                None,
-                rid.into(),
-                i64::try_from(order).unwrap_or(i64::MAX),
-            );
+            let mut r = SavedRequest::new_in_group(cid.into(), None, rid.into(), i64::try_from(order).unwrap_or(i64::MAX));
             r.id = rid.into();
             storage::create_request(&state.db(), &r).unwrap();
             state.requests.entry(cid.into()).or_default().push(r);
@@ -53,12 +48,7 @@ fn order(state: &AppState, col: &str) -> Vec<String> {
 }
 
 fn active_request(state: &AppState) -> Option<&str> {
-    state
-        .tabs
-        .active_tab()
-        .saved_as
-        .as_ref()
-        .map(|(_, id)| id.as_str())
+    state.tabs.active_tab().saved_as.as_ref().map(|(_, id)| id.as_str())
 }
 
 fn names(state: &AppState) -> Vec<String> {
@@ -72,17 +62,8 @@ fn first_clone_of_an_untaken_name_gets_the_copy_suffix() {
 
 #[test]
 fn repeated_clones_number_upward_ignoring_case() {
-    assert_eq!(
-        clone_name(
-            "Get user",
-            &["Get user", "Get user copy", "Get user copy 2"]
-        ),
-        "Get user copy 3"
-    );
-    assert_eq!(
-        clone_name("Get user", &["Get user", "GET USER COPY"]),
-        "Get user copy 2"
-    );
+    assert_eq!(clone_name("Get user", &["Get user", "Get user copy", "Get user copy 2"]), "Get user copy 3");
+    assert_eq!(clone_name("Get user", &["Get user", "GET USER COPY"]), "Get user copy 2");
 }
 
 #[test]
@@ -115,10 +96,7 @@ fn a_drag_across_collections_moves_and_persists() {
             position: DropPosition::Before,
         }),
     );
-    assert!(
-        state.sidebar.drag.as_ref().unwrap().target.is_none(),
-        "below the threshold nothing is a drop"
-    );
+    assert!(state.sidebar.drag.as_ref().unwrap().target.is_none(), "below the threshold nothing is a drop");
 
     send(&mut state, side(SidebarMsg::ItemDragStarted("r1".into())));
     send(
@@ -136,7 +114,6 @@ fn a_drag_across_collections_moves_and_persists() {
     assert_eq!(order(&state, "b"), vec!["r3", "r1"]);
     assert_ne!(active_request(&state), Some("r1"), "a drop is not a click");
 
-    crate::app::boot::persist_file_workspace(&state);
     drop(state);
     let reloaded = crate::app::boot::load(dir.path().to_path_buf());
     assert_eq!(order(&reloaded, "b"), vec!["r3", "r1"]);
@@ -155,10 +132,7 @@ fn invalid_targets_are_not_offered_and_escape_cancels() {
             position: DropPosition::Inside,
         }),
     );
-    assert!(
-        state.sidebar.drag.as_ref().unwrap().target.is_none(),
-        "requests have no inside"
-    );
+    assert!(state.sidebar.drag.as_ref().unwrap().target.is_none(), "requests have no inside");
 
     send(
         &mut state,
@@ -169,11 +143,7 @@ fn invalid_targets_are_not_offered_and_escape_cancels() {
     );
     send(&mut state, side(SidebarMsg::ItemDragCancel));
     send(&mut state, side(SidebarMsg::ItemDragEnd));
-    assert_eq!(
-        order(&state, "a"),
-        vec!["r1", "r2"],
-        "cancelled: nothing moved"
-    );
+    assert_eq!(order(&state, "a"), vec!["r1", "r2"], "cancelled: nothing moved");
     assert_ne!(active_request(&state), Some("r1"), "and no click either");
 }
 
@@ -181,14 +151,8 @@ fn invalid_targets_are_not_offered_and_escape_cancels() {
 fn the_backstop_only_touches_active_drags() {
     let (mut state, _dir) = app();
     send(&mut state, side(SidebarMsg::ItemPressed("r1".into())));
-    send(
-        &mut state,
-        side(SidebarMsg::ItemDragStray { pressed: false }),
-    );
-    assert!(
-        state.sidebar.drag.is_some(),
-        "a pending press is the row's business"
-    );
+    send(&mut state, side(SidebarMsg::ItemDragStray { pressed: false }));
+    assert!(state.sidebar.drag.is_some(), "a pending press is the row's business");
 
     send(&mut state, side(SidebarMsg::ItemDragStarted("r1".into())));
     send(
@@ -198,36 +162,22 @@ fn the_backstop_only_touches_active_drags() {
             position: DropPosition::Inside,
         }),
     );
-    send(
-        &mut state,
-        side(SidebarMsg::ItemDragStray { pressed: false }),
-    );
+    send(&mut state, side(SidebarMsg::ItemDragStray { pressed: false }));
     assert!(state.sidebar.drag.is_none());
     assert_eq!(order(&state, "b"), vec!["r3", "r1"]);
 
     send(&mut state, side(SidebarMsg::ItemPressed("r2".into())));
     send(&mut state, side(SidebarMsg::ItemDragStarted("r2".into())));
-    send(
-        &mut state,
-        side(SidebarMsg::ItemDragStray { pressed: true }),
-    );
+    send(&mut state, side(SidebarMsg::ItemDragStray { pressed: true }));
     assert!(state.sidebar.drag.is_none());
 }
 
 #[test]
 fn escape_restores_the_name_a_rename_started_from() {
     let (mut state, _dir) = app();
-    send(
-        &mut state,
-        side(SidebarMsg::RenameStarted(RenameTarget::Collection {
-            id: "a".into(),
-        })),
-    );
+    send(&mut state, side(SidebarMsg::RenameStarted(RenameTarget::Collection { id: "a".into() })));
     send(&mut state, side(SidebarMsg::RenameEdited("Typed".into())));
-    assert_eq!(
-        state.collections[0].name, "Typed",
-        "renames apply as you type"
-    );
+    assert_eq!(state.collections[0].name, "Typed", "renames apply as you type");
     send(&mut state, side(SidebarMsg::CancelRename));
     assert_eq!(state.collections[0].name, "a");
     assert!(state.sidebar.renaming.is_none());
@@ -244,22 +194,14 @@ fn renaming_a_request_retitles_its_open_tab() {
             collection_id: "a".into(),
         })),
     );
-    send(
-        &mut state,
-        side(SidebarMsg::RenameEdited("List users".into())),
-    );
+    send(&mut state, side(SidebarMsg::RenameEdited("List users".into())));
     send(&mut state, side(SidebarMsg::RenameFinished));
     assert_eq!(state.tabs.active_tab().title, "List users");
     assert!(state.sidebar.renaming.is_none());
 }
 
 fn stored_name(state: &AppState, collection: &str, id: &str) -> String {
-    storage::get_requests(&state.db(), collection)
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == id)
-        .unwrap()
-        .name
+    storage::get_requests(&state.db(), collection).unwrap().into_iter().find(|r| r.id == id).unwrap().name
 }
 
 #[test]
@@ -273,15 +215,8 @@ fn a_rename_is_stored_once_it_finishes_not_per_keystroke() {
     for typed in ["L", "Li", "List"] {
         send(&mut state, side(SidebarMsg::RenameEdited(typed.into())));
     }
-    assert_eq!(
-        state.requests["a"][0].name, "List",
-        "the row shows each keystroke"
-    );
-    assert_eq!(
-        stored_name(&state, "a", "r1"),
-        "r1",
-        "nothing is written while typing"
-    );
+    assert_eq!(state.requests["a"][0].name, "List", "the row shows each keystroke");
+    assert_eq!(stored_name(&state, "a", "r1"), "r1", "nothing is written while typing");
     send(&mut state, side(SidebarMsg::RenameFinished));
     assert_eq!(stored_name(&state, "a", "r1"), "List");
 
@@ -289,31 +224,15 @@ fn a_rename_is_stored_once_it_finishes_not_per_keystroke() {
     send(&mut state, side(SidebarMsg::RenameEdited("Gone".into())));
     send(&mut state, side(SidebarMsg::CancelRename));
     assert_eq!(state.requests["a"][0].name, "List");
-    assert_eq!(
-        stored_name(&state, "a", "r1"),
-        "List",
-        "a cancelled rename writes nothing"
-    );
+    assert_eq!(stored_name(&state, "a", "r1"), "List", "a cancelled rename writes nothing");
 }
 
 #[test]
 fn starting_another_rename_stores_the_one_in_progress() {
     let (mut state, _dir) = app();
-    send(
-        &mut state,
-        side(SidebarMsg::RenameStarted(RenameTarget::Request {
-            id: "r1".into(),
-            collection_id: "a".into(),
-        })),
-    );
+    send(&mut state, side(SidebarMsg::RenameStarted(RenameTarget::Request { id: "r1".into(), collection_id: "a".into() })));
     send(&mut state, side(SidebarMsg::RenameEdited("First".into())));
-    send(
-        &mut state,
-        side(SidebarMsg::RenameStarted(RenameTarget::Request {
-            id: "r2".into(),
-            collection_id: "a".into(),
-        })),
-    );
+    send(&mut state, side(SidebarMsg::RenameStarted(RenameTarget::Request { id: "r2".into(), collection_id: "a".into() })));
     assert_eq!(stored_name(&state, "a", "r1"), "First");
 }
 
@@ -322,17 +241,8 @@ fn starting_another_rename_stores_the_one_in_progress() {
 #[test]
 fn closing_the_window_stores_a_rename_left_open() {
     let (mut state, _dir) = app();
-    send(
-        &mut state,
-        side(SidebarMsg::RenameStarted(RenameTarget::Request {
-            id: "r1".into(),
-            collection_id: "a".into(),
-        })),
-    );
-    send(
-        &mut state,
-        side(SidebarMsg::RenameEdited("List users".into())),
-    );
+    send(&mut state, side(SidebarMsg::RenameStarted(RenameTarget::Request { id: "r1".into(), collection_id: "a".into() })));
+    send(&mut state, side(SidebarMsg::RenameEdited("List users".into())));
     crate::app::session::save_before_exit(&mut state);
     assert_eq!(stored_name(&state, "a", "r1"), "List users");
 }
@@ -351,19 +261,11 @@ fn every_workspace_mutation_reaches_the_rendered_tree() {
         let now = model::fingerprint(state);
         assert_ne!(now, last, "{what} left the tree fingerprint unchanged");
         last = now;
-        let cached: Vec<&str> = cache
-            .sync(state)
-            .iter()
-            .map(|l| l.row.name.as_str())
-            .collect();
+        let cached: Vec<&str> = cache.sync(state).iter().map(|l| l.row.name.as_str()).collect();
         assert_eq!(cached, names(state), "{what}: the cached rows are stale");
     };
 
-    step(
-        &mut state,
-        "create collection",
-        side(SidebarMsg::NewCollection),
-    );
+    step(&mut state, "create collection", side(SidebarMsg::NewCollection));
     assert!(names(&state).contains(&"New Collection".to_owned()));
 
     step(
@@ -386,17 +288,8 @@ fn every_workspace_mutation_reaches_the_rendered_tree() {
     );
     assert!(names(&state).contains(&"New Request".to_owned()));
 
-    send(
-        &mut state,
-        side(SidebarMsg::RenameStarted(RenameTarget::Collection {
-            id: "b".into(),
-        })),
-    );
-    step(
-        &mut state,
-        "rename",
-        side(SidebarMsg::RenameEdited("Billing".into())),
-    );
+    send(&mut state, side(SidebarMsg::RenameStarted(RenameTarget::Collection { id: "b".into() })));
+    step(&mut state, "rename", side(SidebarMsg::RenameEdited("Billing".into())));
     assert!(names(&state).contains(&"Billing".to_owned()));
 
     step(
@@ -422,11 +315,7 @@ fn every_workspace_mutation_reaches_the_rendered_tree() {
     step(&mut state, "move", side(SidebarMsg::ItemDragEnd));
     let rows = names(&state);
     let r3 = rows.iter().position(|n| n == "r3").unwrap();
-    assert_eq!(
-        rows[r3 + 1],
-        "r1",
-        "the moved request renders after its new sibling"
-    );
+    assert_eq!(rows[r3 + 1], "r1", "the moved request renders after its new sibling");
 
     step(
         &mut state,
@@ -441,64 +330,27 @@ fn every_workspace_mutation_reaches_the_rendered_tree() {
     step(
         &mut state,
         "import",
-        Message::Import(ImportMsg::CollectionsImported(
-            vec![crate::test_support::sample_collection()].into(),
-        )),
+        Message::Import(ImportMsg::CollectionsImported(vec![crate::test_support::sample_collection()].into())),
     );
     assert!(names(&state).contains(&"Storefront API".to_owned()));
 
     send(&mut state, side(SidebarMsg::RequestOpened("r3".into())));
-    send(
-        &mut state,
-        Message::Request(RequestMsg::MethodChanged(HttpMethod::Delete)),
-    );
-    step(
-        &mut state,
-        "save with Ctrl+S",
-        Message::Request(RequestMsg::SaveRequest),
-    );
-    let r3 = model::rows(&state)
-        .into_iter()
-        .find(|r| r.id == "r3")
-        .unwrap();
-    assert!(matches!(
-        r3.kind,
-        model::RowKind::Request {
-            method: HttpMethod::Delete,
-            ..
-        }
-    ));
+    send(&mut state, Message::Request(RequestMsg::MethodChanged(HttpMethod::Delete)));
+    step(&mut state, "save with Ctrl+S", Message::Request(RequestMsg::SaveRequest));
+    let r3 = model::rows(&state).into_iter().find(|r| r.id == "r3").unwrap();
+    assert!(matches!(r3.kind, model::RowKind::Request { method: HttpMethod::Delete, .. }));
 
     send(&mut state, Message::Request(RequestMsg::NewTab));
     send(&mut state, Message::Request(RequestMsg::SaveRequest));
-    send(
-        &mut state,
-        Message::SaveDialog(SaveDialogMsg::NameChanged("Saved here".into())),
-    );
-    send(
-        &mut state,
-        Message::SaveDialog(SaveDialogMsg::ParentSelected("a".into())),
-    );
-    step(
-        &mut state,
-        "save dialog",
-        Message::SaveDialog(SaveDialogMsg::Confirm),
-    );
+    send(&mut state, Message::SaveDialog(SaveDialogMsg::NameChanged("Saved here".into())));
+    send(&mut state, Message::SaveDialog(SaveDialogMsg::ParentSelected("a".into())));
+    step(&mut state, "save dialog", Message::SaveDialog(SaveDialogMsg::Confirm));
     assert!(names(&state).contains(&"Saved here".to_owned()));
 
     send(&mut state, side(SidebarMsg::ItemPressed("a".into())));
     step(&mut state, "collapse", side(SidebarMsg::ItemDragEnd));
-    send(
-        &mut state,
-        side(SidebarMsg::DeleteAsked(
-            crate::state::sidebar::DeleteTarget::Collection("a".into()),
-        )),
-    );
-    step(
-        &mut state,
-        "delete collection",
-        side(SidebarMsg::DeleteConfirmed),
-    );
+    send(&mut state, side(SidebarMsg::DeleteAsked(crate::state::sidebar::DeleteTarget::Collection("a".into()))));
+    step(&mut state, "delete collection", side(SidebarMsg::DeleteConfirmed));
     assert!(!names(&state).contains(&"Saved here".to_owned()));
 }
 
@@ -520,13 +372,11 @@ fn bench_tree_view() {
         });
         state.sidebar.expanded.insert(cid.clone());
         for g in 0..5 {
-            let group =
-                crate::domain::group::Group::new(cid.clone(), true, format!("Folder {g}"), g);
+            let group = crate::domain::group::Group::new(cid.clone(), true, format!("Folder {g}"), g);
             state.sidebar.expanded.insert(group.id.clone());
             for r in 0..10 {
                 let name = format!("Request number {r} in folder {g}");
-                let request =
-                    SavedRequest::new_in_group(cid.clone(), Some(group.id.clone()), name, r);
+                let request = SavedRequest::new_in_group(cid.clone(), Some(group.id.clone()), name, r);
                 state.requests.entry(cid.clone()).or_default().push(request);
             }
             state.groups.push(group);

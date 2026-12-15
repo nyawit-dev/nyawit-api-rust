@@ -571,10 +571,7 @@ pub enum SseMsg {
     Connect,
     Disconnect,
     /// The subscription's HTTP request was answered; the stream is open.
-    Connected {
-        tab_id: String,
-        generation: u64,
-    },
+    Connected { tab_id: String, generation: u64 },
     /// One dispatched event from tab `tab_id`'s stream.
     EventReceived {
         tab_id: String,
@@ -937,10 +934,7 @@ pub enum AppMsg {
     /// another editor, a `git pull` in a terminal). Carries the folder the
     /// watcher was watching, so a change from a workspace that is no
     /// longer active can be dropped, and how many files changed.
-    WorkspaceFilesChanged {
-        dir: std::path::PathBuf,
-        changed: usize,
-    },
+    WorkspaceFilesChanged { dir: std::path::PathBuf, changed: usize },
     /// A status-bar toast timed out. Carries the text it was shown for, so a
     /// newer message that replaced it in the meantime is left alone.
     DismissStatus(String),
@@ -998,13 +992,6 @@ pub enum SettingsMsg {
     KeybindingReset(String),
     /// Every editable action back to its stock chord.
     KeybindingsReset,
-    /// Begin press-to-capture for this action id (again to cancel): the
-    /// next key press is taken as its chord instead of acting.
-    KeybindingCaptureStarted(String),
-    /// A chord captured by press-to-capture, in canonical form.
-    KeybindingCaptured(String),
-    /// Press-to-capture abandoned (Escape or leaving the page).
-    KeybindingCaptureCancelled,
     /// The PAC script URL, typed (empty turns PAC off).
     PacUrlChanged(String),
     #[cfg(feature = "self-update")]
@@ -1071,3 +1058,4 @@ pub enum RunnerMsg {
     /// Close the dialog, stopping any run still going.
     Closed,
 }
+

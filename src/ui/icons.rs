@@ -13,9 +13,7 @@ pub const ICON_FONT: iced::Font = iced::Font::with_name("lucide");
 pub fn logo_handle() -> iced::widget::image::Handle {
     static LOGO_BYTES: &[u8] = include_bytes!("../../public/icon.png");
     static HANDLE: std::sync::OnceLock<iced::widget::image::Handle> = std::sync::OnceLock::new();
-    HANDLE
-        .get_or_init(|| iced::widget::image::Handle::from_bytes(LOGO_BYTES))
-        .clone()
+    HANDLE.get_or_init(|| iced::widget::image::Handle::from_bytes(LOGO_BYTES)).clone()
 }
 
 /// Default on-screen size for an icon glyph.

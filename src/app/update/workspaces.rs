@@ -93,9 +93,8 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             Task::none()
         }
         WorkspaceMsg::ConflictSelected(index) => {
-            if let Some(CollabDialog::Conflicts {
-                files, selected, ..
-            }) = &mut state.collab_dialog
+            if let Some(CollabDialog::Conflicts { files, selected, .. }) =
+                &mut state.collab_dialog
                 && index < files.len()
             {
                 *selected = index;
@@ -138,7 +137,9 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
         WorkspaceMsg::RequestBlameToggled => {
             let (show_blame, need_load) = match &mut state.collab_dialog {
                 Some(CollabDialog::RequestHistory {
-                    blame, show_blame, ..
+                    blame,
+                    show_blame,
+                    ..
                 }) => {
                     *show_blame = !*show_blame;
                     (*show_blame, blame.is_none())
@@ -199,9 +200,8 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
                 .map(|id| format!("Workspace committed ({}).", &id[..id.len().min(8)]))
         }
         GitAction::Pull => crate::services::vcs::pull(&dir),
-        GitAction::Push => {
-            crate::services::vcs::push(&dir).map(|()| "Workspace pushed.".to_owned())
-        }
+        GitAction::Push => crate::services::vcs::push(&dir)
+            .map(|()| "Workspace pushed.".to_owned()),
     };
     match result {
         Ok(message) => {
@@ -233,11 +233,7 @@ fn typed(state: &mut AppState, name: String) {
 /// window (another Nyawit API holds the data, or the registry couldn't be
 /// read) switching or deleting would race the window that owns the data.
 fn may_manage(state: &mut AppState) -> bool {
-    if state
-        .store
-        .as_ref()
-        .is_some_and(super::super::store::Store::writable)
-    {
+    if state.store.as_ref().is_some_and(super::super::store::Store::writable) {
         return true;
     }
     state.chrome.open_menu = None;
@@ -256,7 +252,8 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
             if template != "blank" {
                 let dir = state.workspaces.dir_of(&info);
                 if let Err(e) = nyawit_store::templates::apply(&dir, &info.name, &template) {
-                    if let Some(WorkspaceDialog::Create { error, .. }) = &mut state.workspace_dialog
+                    if let Some(WorkspaceDialog::Create { error, .. }) =
+                        &mut state.workspace_dialog
                     {
                         *error = Some(format!(
                             "Workspace created, but the template couldn't be written: {e}"
@@ -380,11 +377,7 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
 /// one, and clears transient state that pointed into it (open dialogs,
 /// tree expansion, undo, git panel). The git repository registry, log and
 /// window itself belong to the base data directory and stay.
-pub(super) fn apply(
-    state: &mut AppState,
-    loaded: crate::app::boot::LoadedWorkspace,
-    dir: std::path::PathBuf,
-) {
+pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorkspace, dir: std::path::PathBuf) {
     state.collections = loaded.collections;
     state.groups = loaded.groups;
     state.requests = loaded.requests;
@@ -482,13 +475,15 @@ pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
     }
 }
 
+
 /// Opens the conflict resolver, or says there is nothing to resolve.
 fn open_conflicts(state: &mut AppState) {
     state.chrome.open_menu = None;
     crate::app::boot::persist_file_workspace(state);
     match crate::services::vcs::conflicts(&state.workspace_dir) {
         Ok(files) if files.is_empty() => {
-            state.status_message = Some("No merge conflicts in the workspace files.".to_owned());
+            state.status_message =
+                Some("No merge conflicts in the workspace files.".to_owned());
         }
         Ok(files) => {
             state.collab_dialog = Some(CollabDialog::Conflicts {
@@ -534,7 +529,8 @@ fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
                 selected: 0,
                 error: None,
             });
-            state.status_message = Some(format!("Resolved {path}; {left} conflict(s) left."));
+            state.status_message =
+                Some(format!("Resolved {path}; {left} conflict(s) left."));
         }
         Err(e) => {
             if let Some(CollabDialog::Conflicts { error, .. }) = &mut state.collab_dialog {
@@ -564,8 +560,9 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
     let path = match path {
         Ok(Some(path)) => path.to_string_lossy().replace('\\', "/"),
         Ok(None) => {
-            state.status_message =
-                Some("This request has no workspace file yet; save it first.".to_owned());
+            state.status_message = Some(
+                "This request has no workspace file yet; save it first.".to_owned(),
+            );
             return;
         }
         Err(e) => {
@@ -606,20 +603,20 @@ fn load_request_blame(state: &mut AppState) -> Task<Message> {
     let path_for_msg = path.clone();
     Task::perform(
         async move {
-            match tokio::task::spawn_blocking(move || crate::services::vcs::blame_file(&dir, &path))
-                .await
+            match tokio::task::spawn_blocking(move || {
+                crate::services::vcs::blame_file(&dir, &path)
+            })
+            .await
             {
                 Ok(Ok(lines)) => Ok(lines),
                 Ok(Err(e)) => Err(e.to_string()),
                 Err(e) => Err(format!("Could not load blame: {e}")),
             }
         },
-        move |result| {
-            Message::Workspace(WorkspaceMsg::RequestBlameLoaded {
-                path: path_for_msg.clone(),
-                result,
-            })
-        },
+        move |result| Message::Workspace(WorkspaceMsg::RequestBlameLoaded {
+            path: path_for_msg.clone(),
+            result,
+        }),
     )
 }
 
@@ -660,7 +657,11 @@ fn restore_history(state: &mut AppState) {
     let Some(commit) = selected.and_then(|i| commits.get(i)) else {
         return;
     };
-    let (request_name, path, commit_id) = (request_name.clone(), path.clone(), commit.id.clone());
+    let (request_name, path, commit_id) = (
+        request_name.clone(),
+        path.clone(),
+        commit.id.clone(),
+    );
     match crate::services::vcs::restore_file(&state.workspace_dir, &commit_id, &path) {
         Ok(_) => {
             state.collab_dialog = None;
@@ -677,6 +678,7 @@ fn restore_history(state: &mut AppState) {
         }
     }
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -821,11 +823,7 @@ mod tests {
         ));
         send(&mut state, WorkspaceMsg::RenameNameChanged("Client".into()));
         send(&mut state, WorkspaceMsg::RenameConfirmed);
-        assert!(
-            state.workspace_dialog.is_none(),
-            "rename to Client left dialog: {:?}",
-            state.workspace_dialog
-        );
+        assert!(state.workspace_dialog.is_none());
         assert_eq!(state.workspaces.active().name, "Client");
 
         // The active workspace can't be deleted.
@@ -842,11 +840,7 @@ mod tests {
         let default_dir = dir.path().to_path_buf();
         send(&mut state, WorkspaceMsg::DeleteAsked("default".into()));
         send(&mut state, WorkspaceMsg::DeleteConfirmed);
-        assert!(
-            state.workspace_dialog.is_none(),
-            "delete of default left dialog: {:?}",
-            state.workspace_dialog
-        );
+        assert!(state.workspace_dialog.is_none());
         assert_eq!(state.workspaces.workspaces().len(), 1);
         assert!(!default_dir.join("nyawit.db").exists());
         assert!(
@@ -952,15 +946,20 @@ mod tests {
         send(&mut state, WorkspaceMsg::CreateConfirmed);
         send(&mut state, WorkspaceMsg::GitInit);
         send(&mut state, WorkspaceMsg::GitCommit);
-        let request_id = state.requests.values().flatten().next().unwrap().id.clone();
+        let request_id = state
+            .requests
+            .values()
+            .flatten()
+            .next()
+            .unwrap()
+            .id
+            .clone();
         send(
             &mut state,
             WorkspaceMsg::RequestHistoryOpened(request_id.clone()),
         );
         let commits = match &state.collab_dialog {
-            Some(CollabDialog::RequestHistory {
-                commits, preview, ..
-            }) => {
+            Some(CollabDialog::RequestHistory { commits, preview, .. }) => {
                 assert!(preview.is_some(), "newest version previews");
                 commits.len()
             }

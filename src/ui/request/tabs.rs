@@ -57,11 +57,7 @@ fn tab_label(kind: &RequestTab) -> &'static str {
         RequestTab::WebSocket => return "WebSocket",
     };
     let indonesian = crate::state::session::normalize_locale(&rust_i18n::locale()) == "id";
-    let cells = if indonesian {
-        &TAB_LABELS_ID
-    } else {
-        &TAB_LABELS_EN
-    };
+    let cells = if indonesian { &TAB_LABELS_ID } else { &TAB_LABELS_EN };
     cells[index].get_or_init(|| {
         Box::leak(
             match kind {
@@ -89,35 +85,18 @@ const BODY_TYPES: [(BodyType, &str); 5] = [
 /// Width of the body-type menu panel.
 const BODY_MENU_WIDTH: f32 = 200.0;
 
-pub fn view<'a>(
-    tab: &'a RequestTabState,
-    t: &'a Tokens,
-    open_menu: Option<MenuId>,
-) -> Element<'a, Message> {
+pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, open_menu: Option<MenuId>) -> Element<'a, Message> {
     let bar = TABS.iter().fold(TabBar::new(t), |bar, kind| {
         bar.tab(
-            Tab::new(
-                tab_label(kind),
-                Message::Request(RequestMsg::TabSelected(kind.clone())),
-            )
-            .active(&tab.active_request_tab == kind)
-            .count(count(tab, kind)),
+            Tab::new(tab_label(kind), Message::Request(RequestMsg::TabSelected(kind.clone())))
+                .active(&tab.active_request_tab == kind)
+                .count(count(tab, kind)),
         )
     });
     match tab.active_request_tab {
-        RequestTab::Body => {
-            bar.trailing(body_controls(tab, t, open_menu == Some(MenuId::BodyType)))
-        }
-        RequestTab::Params => bar.trailing(bulk_toggle(
-            t,
-            tab.params_bulk.is_some(),
-            RequestMsg::ParamsBulkToggle,
-        )),
-        RequestTab::Headers => bar.trailing(bulk_toggle(
-            t,
-            tab.headers_bulk.is_some(),
-            RequestMsg::HeadersBulkToggle,
-        )),
+        RequestTab::Body => bar.trailing(body_controls(tab, t, open_menu == Some(MenuId::BodyType))),
+        RequestTab::Params => bar.trailing(bulk_toggle(t, tab.params_bulk.is_some(), RequestMsg::ParamsBulkToggle)),
+        RequestTab::Headers => bar.trailing(bulk_toggle(t, tab.headers_bulk.is_some(), RequestMsg::HeadersBulkToggle)),
         _ => bar,
     }
     .into()
@@ -127,16 +106,8 @@ pub fn view<'a>(
 /// key or a value (`?=v` counts), a header needs a name.
 fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
     match kind {
-        RequestTab::Params => tab
-            .params
-            .iter()
-            .filter(|p| p.enabled && !p.is_blank())
-            .count(),
-        RequestTab::Headers => tab
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .count(),
+        RequestTab::Params => tab.params.iter().filter(|p| p.enabled && !p.is_blank()).count(),
+        RequestTab::Headers => tab.headers.iter().filter(|h| h.enabled && !h.key.is_empty()).count(),
         _ => 0,
     }
 }
@@ -152,11 +123,7 @@ fn bulk_toggle(t: &Tokens, bulk: bool, msg: RequestMsg) -> Element<'_, Message> 
         .into()
 }
 
-fn body_controls<'a>(
-    tab: &'a RequestTabState,
-    t: &'a Tokens,
-    menu_open: bool,
-) -> Element<'a, Message> {
+fn body_controls<'a>(tab: &'a RequestTabState, t: &'a Tokens, menu_open: bool) -> Element<'a, Message> {
     let mut controls = row![].spacing(SPACE_XS).align_y(Alignment::Center);
     if tab.body_type == BodyType::Json {
         controls = controls.push(tooltip(
@@ -176,12 +143,7 @@ fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> El
     let panel = open.then(|| menu::panel(t, body_type_entries(tab), BODY_MENU_WIDTH));
     tooltip(
         t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
+        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
         t!("request.body_type.label").to_string(),
         None,
     )
@@ -191,23 +153,17 @@ fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     let mut entries: Vec<Entry<'a, Message>> = BODY_TYPES
         .iter()
         .map(|(kind, _label)| {
-            Item::new(
-                body_type_label(kind),
-                Message::Request(RequestMsg::BodyTypeChanged(kind.clone())),
-            )
-            .checked(&tab.body_type == kind)
-            .into()
+            Item::new(body_type_label(kind), Message::Request(RequestMsg::BodyTypeChanged(kind.clone())))
+                .checked(&tab.body_type == kind)
+                .into()
         })
         .collect();
     if matches!(tab.body_type, BodyType::Json | BodyType::Text) {
         entries.push(Entry::Separator);
         entries.push(
-            Item::new(
-                t!("request.body_type.indent_tabs").to_string(),
-                Message::Request(RequestMsg::ToggleBodyIndentStyle),
-            )
-            .checked(tab.body_indent_tabs)
-            .into(),
+            Item::new(t!("request.body_type.indent_tabs").to_string(), Message::Request(RequestMsg::ToggleBodyIndentStyle))
+                .checked(tab.body_indent_tabs)
+                .into(),
         );
     }
     entries

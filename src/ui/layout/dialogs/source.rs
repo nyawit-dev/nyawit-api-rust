@@ -26,38 +26,24 @@ pub(super) fn url_form<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Me
         .on_input(move |s| send(UrlMsg::UrlChanged(s)))
         .on_submit(send(UrlMsg::Submitted));
     let header = row![
-        name_field(
-            t,
-            t!("dialog.header_name_placeholder").to_string(),
-            &form.header_name
-        )
-        .on_input(move |s| send(UrlMsg::HeaderNameChanged(s)))
-        .on_submit(send(UrlMsg::Submitted))
-        .width(HEADER_NAME_WIDTH),
+        name_field(t, t!("dialog.header_name_placeholder").to_string(), &form.header_name)
+            .on_input(move |s| send(UrlMsg::HeaderNameChanged(s)))
+            .on_submit(send(UrlMsg::Submitted))
+            .width(HEADER_NAME_WIDTH),
         name_field(t, "Bearer {{token}}", &form.header_value)
             .on_input(move |s| send(UrlMsg::HeaderValueChanged(s)))
             .on_submit(send(UrlMsg::Submitted)),
     ]
     .spacing(SPACE_MD);
     let status = match (&form.error, form.fetching) {
-        (_, true) => note(
-            t!("dialog.url_fetching").to_string(),
-            t.on_raised.text_muted,
-        ),
+        (_, true) => note(t!("dialog.url_fetching").to_string(), t.on_raised.text_muted),
         (Some(error), false) => note(error.as_str(), t.on_raised.status.error),
         (None, false) => note(
             t!("dialog.url_variables_note").to_string(),
             t.on_raised.text_muted,
         ),
     };
-    column![
-        translated_label(t, t!("dialog.from_url_label").to_string()),
-        url,
-        Space::new().height(SPACE_MD),
-        header,
-        status
-    ]
-    .into()
+    column![translated_label(t, t!("dialog.from_url_label").to_string()), url, Space::new().height(SPACE_MD), header, status].into()
 }
 
 pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Message> {
@@ -65,62 +51,33 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
     let Some(refresh) = &state.refresh else {
         return Space::new().into();
     };
-    let collection = state
-        .collections
-        .iter()
-        .find(|c| c.id == refresh.collection_id);
+    let collection = state.collections.iter().find(|c| c.id == refresh.collection_id);
     let name = collection.map_or("", |c| c.name.as_str());
-    let url = collection
-        .and_then(|c| c.source.as_ref())
-        .map_or("", |s| s.url.as_str());
+    let url = collection.and_then(|c| c.source.as_ref()).map_or("", |s| s.url.as_str());
     let send = |msg| Message::Import(ImportMsg::Refresh(msg));
     let close = send(RefreshMsg::Closed);
     let (body, footer): (Element<'_, Message>, Vec<Element<'_, Message>>) = match &refresh.phase {
-        RefreshPhase::Fetching => (
-            paragraph(t, t!("dialog.refresh_fetching").to_string()),
-            vec![cancel(t, t!("dialog.cancel").to_string(), close.clone())],
-        ),
+        RefreshPhase::Fetching => (paragraph(t, t!("dialog.refresh_fetching").to_string()), vec![cancel(t, t!("dialog.cancel").to_string(), close.clone())]),
         RefreshPhase::UpToDate => (
             paragraph(t, t!("dialog.refresh_up_to_date").to_string()),
             vec![cancel(t, t!("dialog.close").to_string(), close.clone())],
         ),
         RefreshPhase::Failed(error) => (
-            text(error.as_str())
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
-                .color(t.on_raised.status.error)
-                .into(),
+            text(error.as_str()).size(TEXT_MD).line_height(line(LINE_MD)).color(t.on_raised.status.error).into(),
             vec![cancel(t, t!("dialog.close").to_string(), close.clone())],
         ),
         RefreshPhase::Ready { summary, .. } => {
-            let mut body = column![
-                text(summary.counts())
-                    .size(TEXT_MD)
-                    .line_height(line(LINE_MD))
-                    .font(UI_FONT_MEDIUM)
-                    .color(t.text)
-            ];
+            let mut body = column![text(summary.counts()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text)];
             for detail in summary.details() {
-                body = body.push(
-                    text(detail)
-                        .size(TEXT_SM)
-                        .line_height(line(LINE_SM))
-                        .color(t.on_raised.text_muted),
-                );
+                body = body.push(text(detail).size(TEXT_SM).line_height(line(LINE_SM)).color(t.on_raised.text_muted));
             }
-            let body = body
-                .push(Space::new().height(SPACE_MD))
-                .push(paragraph(t, t!("dialog.refresh_ready_note").to_string()));
+            let body = body.push(Space::new().height(SPACE_MD)).push(paragraph(
+                t,
+                t!("dialog.refresh_ready_note").to_string(),
+            ));
             (
                 body.spacing(SPACE_XS).into(),
-                vec![
-                    cancel(t, t!("dialog.cancel").to_string(), close.clone()),
-                    confirm(
-                        t,
-                        t!("dialog.update_collection").to_string(),
-                        send(RefreshMsg::Confirmed),
-                    ),
-                ],
+                vec![cancel(t, t!("dialog.cancel").to_string(), close.clone()), confirm(t, t!("dialog.update_collection").to_string(), send(RefreshMsg::Confirmed))],
             )
         }
     };
@@ -133,14 +90,7 @@ pub(in crate::ui::layout) fn refresh_dialog(state: &AppState) -> Element<'_, Mes
     Dialog {
         width: MEDIUM,
         title: title(t, format!("{}{name}”", t!("dialog.refresh_title_prefix"))),
-        subtitle: Some(
-            container(subtitle)
-                .padding(Padding {
-                    top: SPACE_XS,
-                    ..Padding::ZERO
-                })
-                .into(),
-        ),
+        subtitle: Some(container(subtitle).padding(Padding { top: SPACE_XS, ..Padding::ZERO }).into()),
         body,
         footer,
         dismiss: close,
@@ -188,12 +138,7 @@ mod tests {
                 ..RefreshSummary::default()
             },
         };
-        for phase in [
-            RefreshPhase::Fetching,
-            RefreshPhase::UpToDate,
-            RefreshPhase::Failed("offline".into()),
-            ready,
-        ] {
+        for phase in [RefreshPhase::Fetching, RefreshPhase::UpToDate, RefreshPhase::Failed("offline".into()), ready] {
             state.refresh = Some(SourceRefresh {
                 collection_id: id.clone(),
                 phase,

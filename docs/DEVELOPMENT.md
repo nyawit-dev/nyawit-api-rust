@@ -117,8 +117,6 @@ Never bless to make a refactor pass.
 
 Baselines are bound to the fonts, OS, iced version and rasterizer that produced them — pixel-identical output across machines is not promised. Bless only on the same kind of machine that will run the comparison (the CI runner OS), and review the PNG diff before committing: `NYAWIT_VISUAL_BLESS=1 cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1` (refused when `CI` is set). Never bless to make a refactor pass.
 
-No baselines are committed yet. To produce the first set, run the **Visual baselines (bless)** workflow from the Actions tab (manual dispatch, Linux runner): it blesses with `env -u CI` and uploads `tests/fixtures/visual/` as the `visual-baselines` artifact. Download it, review the PNGs, and commit them; after that, run the ignored test above on a schedule (or before UI-touching releases) to compare.
-
 ### Fuzz and property tests
 
 `crates/nyawit-formats/tests/fuzz_curl.rs`, `fuzz_import.rs` and `fuzz_html.rs`, and `crates/nyawit-core/tests/fuzz_template.rs`, drive the parsers with a seeded generator, so every run is deterministic. They check three properties: no input panics (release builds abort on panic), large inputs parse in linear time, and a request exported as cURL imports back as the same request. `NYAWIT_FUZZ_CASES` scales the case counts up for long runs; the defaults keep each test under two seconds in a debug build. rustman-engine has its own fuzz tests in its repo.
@@ -134,7 +132,7 @@ The other integration suites are `nyawit-store/tests/` (storage, workspace, data
 `.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64 and checks the `--no-default-features` build there; the release build keeps those extra architectures. Tests and lint now run on Linux, macOS and Windows in a matrix with `fail-fast: false` and `shell: bash` on every OS (Windows defaults to pwsh, and the lint job relies on bash for `$LIB_CRATES`). Tests run in both feature sets on all three OSes, and clippy covers both feature sets on the library crates. The lint policy:
 
 - Every crate in `crates/` must pass `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. `unsafe_code` is forbidden and `unreachable_pub` warns.
-- The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`). Every crate, the app included, must pass `cargo fmt --check` (CI enforces it workspace-wide with the pinned 1.95.0 toolchain). Clippy `-D warnings` is enforced on the library crates in CI; workspace-wide clippy still runs as information only (`continue-on-error`), with `cargo clippy --workspace --all-targets -- -D warnings` as the local gate for the app.
+- The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`). CI enforces fmt + clippy on the library crates and runs workspace-wide fmt/clippy as information only (`continue-on-error`); the enforced gate for the app is `cargo clippy --workspace --all-targets -- -D warnings` run locally/in review.
 
 ## Decisions worth remembering
 
@@ -160,11 +158,11 @@ Things to watch. A newer upstream editor has to be re-forked and re-tagged by ha
 
 A multi-megabyte response must not crash the UI, exhaust memory or freeze the editor.
 
-- `ReqwestTransport` streams the body, decoding as it goes, keeping at most `SendOptions::body_limit` (10 MB) of decoded bytes in memory, so a small compressed body that inflates to gigabytes is never held whole. Past the limit the decoded bytes are spooled whole to a temp file (`Response::body_file`, capped at 64 MB decoded in `nyawit-http`'s `BodySink`; past the cap reading stops and the spool is discarded). A text body keeps that first 10 MB in the viewer with `body_stored` set; a binary body past the limit keeps no preview bytes. Test scripts still see only the in-memory prefix, and history never persists the spool path (`#[serde(skip)]`).
-- Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body held, and search covers the whole body held. Save copies the spool file when one exists, so the complete oversized body is retrievable whole; the spool file is deleted when the tab's response is replaced and at process exit (`cleanup_response_spool`).
+- `ReqwestTransport` streams the body, decoding as it goes, and stops just past `SendOptions::body_limit` (10 MB) of decoded bytes, so a small compressed body that inflates to gigabytes is never held whole. A text body keeps that first 10 MB and `body_stored` is set, so the viewer can say the rest was cut off. A binary body past the limit keeps no bytes, and the viewer says the preview was skipped.
+- Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body, and search covers the whole body held.
 - The spreadsheet preview reads the first 200 rows and 26 columns of the first sheet.
 
-Viewing an oversized body in windows read from the spool (instead of the in-memory prefix) is not started.
+Streaming the rest of an oversized body to disk and viewing it in windows is not started.
 
 ### Release profile
 

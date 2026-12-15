@@ -96,9 +96,7 @@ impl<M> PanelSplitter<'_, M> {
     }
 }
 
-impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
-    for PanelSplitter<'_, M>
-{
+impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer> for PanelSplitter<'_, M> {
     fn tag(&self) -> widget::tree::Tag {
         widget::tree::Tag::of::<State>()
     }
@@ -111,12 +109,7 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
         Size::new(Length::Fill, Length::Fill)
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         layout::atomic(limits, Length::Fill, Length::Fill)
     }
 
@@ -179,18 +172,12 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
         let state = tree.state.downcast_mut::<State>();
         let area = layout.bounds();
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if self.near_line(area, cursor) =>
-            {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.near_line(area, cursor) => {
                 state.dragging = true;
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
-                let extent = pane_extent(
-                    Some(self.along(area, *position) + HAIRLINE),
-                    0.0,
-                    self.total(area),
-                );
+                let extent = pane_extent(Some(self.along(area, *position) + HAIRLINE), 0.0, self.total(area));
                 if (extent - self.extent).abs() >= 1.0 {
                     self.extent = extent;
                     shell.publish((self.on_resize)(extent));
@@ -223,9 +210,7 @@ mod tests {
     #[test]
     fn both_panes_keep_their_minimum() {
         assert!((pane_extent(Some(10.0), 520.0, 1136.0) - MIN_PANE).abs() < f32::EPSILON);
-        assert!(
-            (pane_extent(Some(5000.0), 520.0, 1136.0) - (1136.0 - MIN_PANE)).abs() < f32::EPSILON
-        );
+        assert!((pane_extent(Some(5000.0), 520.0, 1136.0) - (1136.0 - MIN_PANE)).abs() < f32::EPSILON);
         assert!(
             (pane_extent(Some(400.0), 520.0, 200.0) - MIN_PANE).abs() < f32::EPSILON,
             "a tiny window still shows the request"

@@ -44,9 +44,7 @@ fn main() -> iced::Result {
     rust_i18n::set_locale("en");
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
-    let result = app::run();
-    nyawit_http::cleanup_response_spool();
-    result
+    app::run()
 }
 
 /// Default to the integrated GPU on Linux unless the user says otherwise.
@@ -78,7 +76,6 @@ fn main() -> iced::Result {
 /// `WGPU_ADAPTER_NAME`) from the environment is respected untouched, so anyone
 /// who wants the discrete GPU can still ask for it with
 /// `WGPU_POWER_PREF=high cargo run`.
-#[allow(unsafe_code)]
 fn prefer_integrated_gpu_on_linux() {
     #[cfg(target_os = "linux")]
     {

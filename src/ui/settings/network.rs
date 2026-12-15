@@ -19,10 +19,8 @@ const FIELD_WIDTH: f32 = 260.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let tls = &state.tls_options;
-    let path_input = |placeholder: &'a str,
-                      value: &'a str,
-                      on_input: fn(String) -> SettingsMsg|
-     -> Element<'a, Message> {
+    let path_input =
+        |placeholder: &'a str, value: &'a str, on_input: fn(String) -> SettingsMsg| -> Element<'a, Message> {
         container(
             text_input(placeholder, value)
                 .on_input(move |v| Message::Settings(on_input(v)))
@@ -41,16 +39,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         path.as_deref().and_then(|p| p.to_str()).unwrap_or("")
     };
     let toggle = |label, hint, on, option| {
-        setting_row(
-            t,
-            label,
-            hint,
-            switch(
-                t,
-                on,
-                Message::Settings(SettingsMsg::TlsOptionToggled(option)),
-            ),
-        )
+        setting_row(t, label, hint, switch(t, on, Message::Settings(SettingsMsg::TlsOptionToggled(option))))
     };
     column![
         rows(
@@ -68,63 +57,35 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     tls.accept_invalid_certs,
                     TlsOption::AcceptInvalidCerts,
                 ),
-                toggle(
-                    t!("settings.network.force_tls12").to_string(),
-                    t!("settings.network.force_tls12_desc").to_string(),
-                    tls.pin == TlsPin::Tls12,
-                    TlsOption::ForceTls12
-                ),
-                toggle(
-                    t!("settings.network.force_tls13").to_string(),
-                    t!("settings.network.force_tls13_desc").to_string(),
-                    tls.pin == TlsPin::Tls13,
-                    TlsOption::ForceTls13
-                ),
+                toggle(t!("settings.network.force_tls12").to_string(), t!("settings.network.force_tls12_desc").to_string(), tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
+                toggle(t!("settings.network.force_tls13").to_string(), t!("settings.network.force_tls13_desc").to_string(), tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
                 setting_row(
                     t,
                     t!("settings.network.ca_cert").to_string(),
                     t!("settings.network.ca_cert_desc").to_string(),
-                    path_input(
-                        "/path/to/ca.pem",
-                        shown(&tls.ca_cert_path),
-                        SettingsMsg::TlsCaCertPathChanged
-                    ),
+                    path_input("/path/to/ca.pem", shown(&tls.ca_cert_path), SettingsMsg::TlsCaCertPathChanged),
                 ),
                 setting_row(
                     t,
                     t!("settings.network.client_cert").to_string(),
                     t!("settings.network.client_cert_desc").to_string(),
-                    path_input(
-                        "/path/to/client.pem",
-                        shown(&tls.client_cert_path),
-                        SettingsMsg::TlsClientCertPathChanged
-                    ),
+                    path_input("/path/to/client.pem", shown(&tls.client_cert_path), SettingsMsg::TlsClientCertPathChanged),
                 ),
                 setting_row(
                     t,
                     t!("settings.network.client_key").to_string(),
                     t!("settings.network.client_key_desc").to_string(),
-                    path_input(
-                        "/path/to/client.key",
-                        shown(&tls.client_key_path),
-                        SettingsMsg::TlsClientKeyPathChanged
-                    ),
+                    path_input("/path/to/client.key", shown(&tls.client_key_path), SettingsMsg::TlsClientKeyPathChanged),
                 ),
                 setting_row(
                     t,
                     t!("settings.network.pac_proxy_url").to_string(),
                     t!("settings.network.pac_proxy_url_desc").to_string(),
-                    path_input(
-                        "http://proxy.corp/proxy.pac",
-                        &state.pac_url_input,
-                        SettingsMsg::PacUrlChanged
-                    ),
+                    path_input("http://proxy.corp/proxy.pac", &state.pac_url_input, SettingsMsg::PacUrlChanged),
                 ),
             ],
         ),
-        text(t!("settings.network.changes_apply").to_string())
-            .size(TEXT_SM)
-            .color(t.on_raised.text_muted),
+        text(t!("settings.network.changes_apply").to_string()).size(TEXT_SM).color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XL)
     .into()
@@ -139,9 +100,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
     }
     let content = row![
         icons::shield_alert().size(TEXT_SM).color(t.status.error),
-        text(t!("settings.network.tls_checks_off").to_string())
-            .size(TEXT_CAPTION)
-            .color(t.text),
+        text(t!("settings.network.tls_checks_off").to_string()).size(TEXT_CAPTION).color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -159,14 +118,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
             ..Default::default()
         });
     let tip = t!("settings.network.tls_checks_off_tip").to_string();
-    Some(
-        container(tooltip(t, pill, tip, None))
-            .padding(Padding {
-                left: SPACE_XS,
-                ..Padding::ZERO
-            })
-            .into(),
-    )
+    Some(container(tooltip(t, pill, tip, None)).padding(Padding { left: SPACE_XS, ..Padding::ZERO }).into())
 }
 
 #[cfg(test)]

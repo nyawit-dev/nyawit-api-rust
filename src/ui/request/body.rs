@@ -66,7 +66,10 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 /// Expand + copy buttons for a form row, shown only when the value is in
 /// preview mode (too big/multiline for an inline input). Small values stay
 /// directly editable/selectable, so they need neither.
-fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Element<'a, Message> {
+fn preview_actions<'a>(
+    tab: &'a RequestTabState,
+    field: &'a FormField,
+) -> Element<'a, Message> {
     let is_preview = field.field_type == FormFieldType::Text
         && !crate::ui::request::cell::is_inline(&field.value);
     if !is_preview {
@@ -83,15 +86,11 @@ fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Elemen
             .size(10)
             .color(Palette::text_muted())
         )
-        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(
-            field.id.clone()
-        )))
+        .on_press(Message::Request(RequestMsg::FormValueExpandToggled(field.id.clone())))
         .style(iced::widget::button::text)
         .padding([3, 4]),
         button(icons::copy().size(10).color(Palette::text_muted()))
-            .on_press(Message::Request(RequestMsg::FormValueCopy(
-                field.id.clone()
-            )))
+            .on_press(Message::Request(RequestMsg::FormValueCopy(field.id.clone())))
             .style(iced::widget::button::text)
             .padding([3, 4]),
     ]
@@ -126,9 +125,7 @@ fn form_value_viewer<'a>(
         .padding([4, 6])
         .style(iced::widget::button::text);
     let prev = if page > 0 {
-        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(
-            id.to_owned(),
-        )))
+        prev.on_press(Message::Request(RequestMsg::FormValuePagePrev(id.to_owned())))
     } else {
         prev
     };
@@ -136,9 +133,7 @@ fn form_value_viewer<'a>(
         .padding([4, 6])
         .style(iced::widget::button::text);
     let next = if page + 1 < count {
-        next.on_press(Message::Request(RequestMsg::FormValuePageNext(
-            id.to_owned(),
-        )))
+        next.on_press(Message::Request(RequestMsg::FormValuePageNext(id.to_owned())))
     } else {
         next
     };
@@ -214,9 +209,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                 .size(10)
                 .color(if is_file { accent } else { muted }),
         )
-        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(
-            id.to_owned(),
-        )))
+        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(id.to_owned())))
         .style(move |_, _| iced::widget::button::Style {
             background: if is_file {
                 Some(Background::Color(Palette::accent_soft()))
@@ -237,9 +230,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
             let label = field.file_name.as_deref().unwrap_or("Choose file…");
             row![
                 button(text(label).size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(
-                        id.to_owned()
-                    )))
+                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(id.to_owned())))
                     .style(|_, s| iced::widget::button::Style {
                         background: Some(Background::Color(
                             if matches!(s, iced::widget::button::Status::Hovered) {
@@ -286,9 +277,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                 value_widget,
                 preview_actions(tab, field),
                 button(icons::close().size(10).color(Palette::text_muted()))
-                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(
-                        id.to_owned()
-                    )))
+                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(id.to_owned())))
                     .style(iced::widget::button::text)
                     .padding([3, 6]),
             ]
@@ -331,7 +320,5 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
         )
         .width(Length::Fill),
     );
-    crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
-        .height(Length::Fill)
-        .into()
+    crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col).height(Length::Fill).into()
 }

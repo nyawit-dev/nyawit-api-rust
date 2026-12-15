@@ -21,8 +21,7 @@ const RESPONSE_PREVIEW_BYTES: usize = 64 * 1024;
 /// The gRPC panel of a tab in gRPC mode, under the URL bar like the SSE
 /// feed: the endpoint (from the tab URL, read-only), Discover, service and
 /// method pickers, a JSON request editor, Call, and the response. Streaming
-/// methods take one JSON message per line (or a JSON array) and collect
-/// their replies into a JSON array in the response pane.
+/// methods are listed (marked) but Call refuses them with an explanation.
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let grpc = &tab.grpc;
     let tokens = Palette::tokens();
@@ -34,19 +33,11 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         tab.url.trim().to_owned()
     };
     let busy = grpc.discovering || grpc.calling;
-    let discover_label = if grpc.discovering {
-        "Discovering…"
-    } else {
-        "Discover"
-    };
+    let discover_label = if grpc.discovering { "Discovering…" } else { "Discover" };
     let discover_btn = button(tokens, discover_label, Variant::Primary, Size::Hero)
         .on_press_maybe((!busy).then_some(Message::Grpc(GrpcMsg::Discover)));
     let mut top_row = row![
-        text(endpoint)
-            .size(TEXT_SM)
-            .font(MONO)
-            .color(Palette::text_muted())
-            .width(Length::Fill),
+        text(endpoint).size(TEXT_SM).font(MONO).color(Palette::text_muted()).width(Length::Fill),
         discover_btn,
     ]
     .spacing(8)
@@ -71,9 +62,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     .style(styles::pick_list)
     .width(300);
 
-    let method_labels: Vec<String> = grpc.selected_service_info().map_or_else(Vec::new, |s| {
-        s.methods.iter().map(grpc_service::method_label).collect()
-    });
+    let method_labels: Vec<String> = grpc
+        .selected_service_info()
+        .map_or_else(Vec::new, |s| s.methods.iter().map(grpc_service::method_label).collect());
     let selected_label = grpc.selected_method_info().map(grpc_service::method_label);
     let method_picker = pick_list(method_labels, selected_label, |label: String| {
         Message::Grpc(GrpcMsg::MethodSelected(label))
@@ -103,39 +94,32 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     // ── Selected method note ───────────────────────────────────────────────
     let mut note = row![].spacing(8);
     if let Some(method) = grpc.selected_method_info() {
-        let directional = if grpc_service::is_streaming(method) {
-            " (streaming)"
+        if grpc_service::is_streaming(method) {
+            note = note.push(
+                text("Streaming method — calls are not supported yet.")
+                    .size(TEXT_CAPTION)
+                    .color(Palette::error()),
+            );
         } else {
-            ""
-        };
-        note = note.push(
-            text(format!(
-                "{} → {}{directional}",
-                method.input_type, method.output_type
-            ))
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(Palette::text_subtle()),
-        );
+            note = note.push(
+                text(format!("{} → {}", method.input_type, method.output_type))
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(Palette::text_subtle()),
+            );
+        }
     }
 
     // ── Request editor + Call ──────────────────────────────────────────────
-    let client_streaming = grpc
-        .selected_method_info()
-        .is_some_and(|m| m.client_streaming);
-    let request_label = text(if client_streaming {
-        "Request JSON (one message per line)"
-    } else {
-        "Request JSON"
-    })
-    .size(TEXT_SM)
-    .color(Palette::text_muted());
+    let request_label = text("Request JSON").size(TEXT_SM).color(Palette::text_muted());
     let editor: Element<Message> = grpc
         .request_editor
         .view()
         .map(|m| Message::Grpc(GrpcMsg::RequestEdited(m)));
     let has_selection = grpc.selected_service.is_some() && grpc.selected_method.is_some();
     let call_label = if grpc.calling { "Calling…" } else { "Call" };
+    // A selected streaming method stays callable-looking on purpose: Call
+    // refuses it with an explanation rather than silently doing nothing.
     let call_btn = button(tokens, call_label, Variant::Primary, Size::Hero)
         .on_press_maybe((has_selection && !busy).then_some(Message::Grpc(GrpcMsg::Call)));
 
@@ -161,34 +145,21 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     // ── Response ───────────────────────────────────────────────────────────
     content = content.push(text("Response").size(TEXT_SM).color(Palette::text_muted()));
     let response_body: Element<Message> = if grpc.response_json.is_empty() {
-        container(
-            text("No response yet — Discover, pick a method, then Call.")
-                .size(TEXT_SM)
-                .color(Palette::text_subtle()),
-        )
-        .width(Length::Fill)
-        .into()
+        container(text("No response yet — Discover, pick a method, then Call.").size(TEXT_SM).color(Palette::text_subtle()))
+            .width(Length::Fill)
+            .into()
     } else {
         let pretty = pretty_json(&grpc.response_json);
         let head = nyawit_core::text::head_capped(&pretty, RESPONSE_PREVIEW_BYTES);
         let shown = if head.len() < pretty.len() {
-            format!(
-                "{head}\n… ({} total, showing a preview)",
-                nyawit_core::text::human_size(pretty.len())
-            )
+            format!("{head}\n… ({} total, showing a preview)", nyawit_core::text::human_size(pretty.len()))
         } else {
             head.to_owned()
         };
-        text(shown)
-            .size(TEXT_MD)
-            .font(MONO)
-            .color(Palette::text())
-            .width(Length::Fill)
-            .into()
+        text(shown).size(TEXT_MD).font(MONO).color(Palette::text()).width(Length::Fill).into()
     };
-    let response_pane =
-        crate::ui::components::scroll::vertical(tokens, container(response_body).padding([4, 0]))
-            .height(Length::Fill);
+    let response_pane = crate::ui::components::scroll::vertical(tokens, container(response_body).padding([4, 0]))
+        .height(Length::Fill);
     content = content.push(response_pane);
 
     container(content.padding([8, 12]).height(Length::Fill)).into()

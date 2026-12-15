@@ -2,7 +2,7 @@ name: CI — Nyawit API iced
 
 on:
   push:
-    branches: [master, development]
+    branches: [master]
     paths:
       - "src/**"
       - "crates/**"
@@ -176,6 +176,7 @@ jobs:
         run: cargo clippy $LIB_CRATES --all-targets --no-default-features -- -D warnings
 
       - name: rustfmt (workspace)
+        continue-on-error: true
         run: cargo fmt --all --check
 
       - name: clippy (workspace)

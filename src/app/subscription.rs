@@ -10,11 +10,7 @@ use crate::{
 use super::AppState;
 
 pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
-    let keys: KeyListener = if state.modal_open() {
-        window_keys
-    } else {
-        global_keys
-    };
+    let keys: KeyListener = if state.modal_open() { window_keys } else { global_keys };
     let global = event::listen_with(keys);
     let kbd = if state.palette_open {
         Subscription::batch([global, event::listen_with(palette_keys)])
@@ -193,9 +189,7 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                     }
                 }
                 Err(e) => {
-                    let _ = output
-                        .send(Message::WebSocket(WsMsg::Error { tab_id, error: e }))
-                        .await;
+                    let _ = output.send(Message::WebSocket(WsMsg::Error { tab_id, error: e })).await;
                 }
             }
         },
@@ -322,9 +316,7 @@ struct WorkspaceWatcher {
 /// edit (or a `git pull`) is stable. While a reported change stays
 /// unloaded (the handler deferred it), it is re-reported each tick; the
 /// handler is responsible for not nagging about it.
-fn workspace_watch_stream(
-    watcher: &WorkspaceWatcher,
-) -> impl iced::futures::Stream<Item = Message> + use<> {
+fn workspace_watch_stream(watcher: &WorkspaceWatcher) -> impl iced::futures::Stream<Item = Message> + use<> {
     let dir = watcher.dir.clone();
     iced::stream::channel(
         256,
@@ -427,14 +419,10 @@ fn tree_drag_events(event: Event, _status: event::Status, _window: window::Id) -
     match event {
         Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => {
-            Some(Message::Sidebar(SidebarMsg::ItemDragStray {
-                pressed: false,
-            }))
+            Some(Message::Sidebar(SidebarMsg::ItemDragStray { pressed: false }))
         }
         Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
-            Some(Message::Sidebar(SidebarMsg::ItemDragStray {
-                pressed: true,
-            }))
+            Some(Message::Sidebar(SidebarMsg::ItemDragStray { pressed: true }))
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -471,9 +459,8 @@ type KeyListener = fn(Event, event::Status, window::Id) -> Option<Message>;
 /// The only key handling under a modal: the modal's own widgets take the
 /// keys, and the window can still be closed.
 fn window_keys(event: Event, _status: event::Status, window_id: window::Id) -> Option<Message> {
-    matches!(event, Event::Window(window::Event::CloseRequested)).then_some(Message::App(
-        crate::message::AppMsg::WindowCloseRequested(window_id),
-    ))
+    matches!(event, Event::Window(window::Event::CloseRequested))
+        .then_some(Message::App(crate::message::AppMsg::WindowCloseRequested(window_id)))
 }
 
 fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Option<Message> {
@@ -488,76 +475,27 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         return None;
     };
 
-    // Press-to-capture (Settings → Shortcuts) claims the press first, so
-    // the key being captured never also fires the action it names.
-    if let Some(message) = crate::ui::layout::capture_keybinding(&key, modifiers) {
-        return Some(message);
-    }
-    // The rebindable actions handled here (the rest live in the key
-    // guard's shortcut map) match the chord in force for their id; a
-    // rebound press is taken before the stock match below, and each stock
-    // arm stands only while its id has no override. Ctrl+P and
-    // Ctrl+Shift+F stay as stock palette aliases alongside the rebound
-    // chord, like the PageDown/PageUp tab aliases.
-    let bindings = crate::ui::layout::active_keybindings();
-    if let Some(pressed) = crate::ui::settings::shortcuts::chord_from_key(&key, modifiers) {
-        let bound = |id: &str| {
-            crate::ui::settings::shortcuts::effective_chord(&bindings, id)
-                .is_some_and(|chord| chord == pressed)
-        };
-        if bound("new_tab") {
-            return Some(Message::Request(RequestMsg::NewTab));
-        }
-        if bound("close_tab") {
-            return Some(Message::Request(RequestMsg::CloseCurrentTab));
-        }
-        if bound("copy_as_curl") {
-            return Some(Message::Request(RequestMsg::ExportCurl));
-        }
-        if bound("import_curl") {
-            return Some(Message::Request(RequestMsg::ImportFromClipboard));
-        }
-        if bound("find_in_response") {
-            return Some(Message::Response(ResponseMsg::SearchOpen));
-        }
-        if bound("command_palette") {
-            return Some(Message::Palette(PaletteMsg::Open));
-        }
-    }
-
     match key.as_ref() {
         keyboard::Key::Character("p") if modifiers.command() => {
             Some(Message::Palette(PaletteMsg::Open))
         }
-        keyboard::Key::Character("t")
-            if modifiers.command() && !bindings.contains_key("new_tab") =>
-        {
+        keyboard::Key::Character("t") if modifiers.command() => {
             Some(Message::Request(RequestMsg::NewTab))
         }
-        keyboard::Key::Character("w")
-            if modifiers.command() && !bindings.contains_key("close_tab") =>
-        {
+        keyboard::Key::Character("w") if modifiers.command() => {
             Some(Message::Request(RequestMsg::CloseCurrentTab))
         }
-        keyboard::Key::Character("e")
-            if modifiers.command() && !bindings.contains_key("copy_as_curl") =>
-        {
+        keyboard::Key::Character("e") if modifiers.command() => {
             Some(Message::Request(RequestMsg::ExportCurl))
         }
         // Import a curl/HTTPie command straight from the clipboard, bypassing
         // text widgets entirely: pasting megabytes into an input freezes
         // iced's shaping for minutes (see `URL_GUARD_LEN`), so huge commands
         // go through here instead of Ctrl+V. Explicit gesture, never polled.
-        keyboard::Key::Character("i")
-            if modifiers.command() && !bindings.contains_key("import_curl") =>
-        {
+        keyboard::Key::Character("i") if modifiers.command() => {
             Some(Message::Request(RequestMsg::ImportFromClipboard))
         }
-        keyboard::Key::Character("f")
-            if modifiers.command()
-                && !modifiers.shift()
-                && !bindings.contains_key("find_in_response") =>
-        {
+        keyboard::Key::Character("f") if modifiers.command() && !modifiers.shift() => {
             Some(Message::Response(ResponseMsg::SearchOpen))
         }
         keyboard::Key::Character("f") if modifiers.command() && modifiers.shift() => {
@@ -656,10 +594,7 @@ mod tests {
         ));
         assert!(global_keys(ctrl_w(), event::Status::Captured, id).is_none());
         let close = Event::Window(window::Event::CloseRequested);
-        assert!(
-            global_keys(close, event::Status::Captured, id).is_some(),
-            "closing the window always works"
-        );
+        assert!(global_keys(close, event::Status::Captured, id).is_some(), "closing the window always works");
     }
 
     /// Ctrl+F opens the response find bar unless a widget took it: a focused
@@ -679,15 +614,10 @@ mod tests {
     fn only_a_loading_active_tab_ticks() {
         let dir = crate::test_support::TempDir::new("loading-tick");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.tabs.reveal_active();
         state.tabs.new_tab();
         let idle = subscription(&state).units();
         state.tabs.tabs[0].is_loading = true;
-        assert_eq!(
-            subscription(&state).units(),
-            idle,
-            "a background tab's request redraws nothing"
-        );
+        assert_eq!(subscription(&state).units(), idle, "a background tab's request redraws nothing");
         state.tabs.active_tab_mut().is_loading = true;
         assert_eq!(subscription(&state).units(), idle + 1);
     }
@@ -713,12 +643,7 @@ mod tests {
     #[test]
     fn under_a_modal_only_closing_the_window_gets_through() {
         let id = window::Id::unique();
-        for key in [
-            ctrl_w(),
-            press("t", Modifiers::COMMAND),
-            press("i", Modifiers::COMMAND),
-            press("1", Modifiers::ALT),
-        ] {
+        for key in [ctrl_w(), press("t", Modifiers::COMMAND), press("i", Modifiers::COMMAND), press("1", Modifiers::ALT)] {
             assert!(window_keys(key, event::Status::Ignored, id).is_none());
         }
         let close = Event::Window(window::Event::CloseRequested);

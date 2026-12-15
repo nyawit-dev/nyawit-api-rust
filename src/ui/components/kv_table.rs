@@ -11,8 +11,8 @@ use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, TEXT_SM,
-    Tokens, UI_FONT, line,
+    CONTROL_LG, HAIRLINE, LINE_SM, MONO, line, RADIUS_XS, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, TEXT_SM, Tokens,
+    UI_FONT,
 };
 
 /// Percent of the width up to the value column's hairline.
@@ -76,39 +76,15 @@ pub fn kv_table<'a, M: Clone + 'a>(
     table = table.push(placeholder_row(t, actions, placeholder));
     let mut content = column![table];
     if let (true, Some(help)) = (empty, help) {
-        content = content.push(
-            container(
-                text(help)
-                    .size(TEXT_SM)
-                    .line_height(line(LINE_SM))
-                    .color(t.text_muted),
-            )
-            .padding(SPACE_LG),
-        );
+        content = content.push(container(text(help).size(TEXT_SM).line_height(line(LINE_SM)).color(t.text_muted)).padding(SPACE_LG));
     }
     content.into()
 }
 
 fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
     let id = r.id;
-    let key = cell(
-        t,
-        "Key",
-        r.key,
-        MONO,
-        Some(input_id(id, KvField::Key)),
-        move |s| (a.key)(id.to_owned(), s),
-        a.paste,
-    );
-    let value = cell(
-        t,
-        "Value",
-        r.value,
-        MONO,
-        Some(input_id(id, KvField::Value)),
-        move |s| (a.value)(id.to_owned(), s),
-        a.paste,
-    );
+    let key = cell(t, "Key", r.key, MONO, Some(input_id(id, KvField::Key)), move |s| (a.key)(id.to_owned(), s), a.paste);
+    let value = cell(t, "Value", r.value, MONO, Some(input_id(id, KvField::Value)), move |s| (a.value)(id.to_owned(), s), a.paste);
     let mut value_cell = row![value].align_y(Alignment::Center);
     if let Some(suffix) = r.suffix {
         value_cell = value_cell.push(suffix);
@@ -120,74 +96,35 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         .style(move |_, status| checkbox_style(t, status));
     let check = container(check)
         .width(EDGE_CELL)
-        .padding(Padding {
-            left: SPACE_LG,
-            ..Padding::ZERO
-        })
+        .padding(Padding { left: SPACE_LG, ..Padding::ZERO })
         .center_y(Length::Fill);
     let base = framed(t, columns(t, check.into(), key, value_cell.into()));
-    let remove = icon_button(t, icons::close().size(TEXT_SM), IconSize::Small)
-        .on_press_with(move || (a.remove)(id.to_owned()));
+    let remove = icon_button(t, icons::close().size(TEXT_SM), IconSize::Small).on_press_with(move || (a.remove)(id.to_owned()));
     let remove = tooltip(t, remove, "Remove", None);
     let tinted = hover_box(base, move |hovered| container::Style {
         background: hovered.then_some(Background::Color(t.hover)),
         ..Default::default()
     });
-    hover(
-        tinted,
-        row![
-            Space::new().width(Length::Fill),
-            container(remove).center(EDGE_CELL)
-        ],
-    )
+    hover(tinted, row![Space::new().width(Length::Fill), container(remove).center(EDGE_CELL)])
 }
 
-fn placeholder_row<'a, M: Clone + 'a>(
-    t: &'a Tokens,
-    a: Actions<M>,
-    placeholder: &'a str,
-) -> Element<'a, M> {
+fn placeholder_row<'a, M: Clone + 'a>(t: &'a Tokens, a: Actions<M>, placeholder: &'a str) -> Element<'a, M> {
     framed(
         t,
         columns(
             t,
             Space::new().width(EDGE_CELL).into(),
-            cell(
-                t,
-                placeholder,
-                "",
-                UI_FONT,
-                None,
-                move |s| (a.append)(KvField::Key, s),
-                a.paste,
-            ),
-            cell(
-                t,
-                "Value",
-                "",
-                UI_FONT,
-                None,
-                move |s| (a.append)(KvField::Value, s),
-                a.paste,
-            ),
+            cell(t, placeholder, "", UI_FONT, None, move |s| (a.append)(KvField::Key, s), a.paste),
+            cell(t, "Value", "", UI_FONT, None, move |s| (a.append)(KvField::Value, s), a.paste),
         ),
     )
 }
 
 /// The mockup's grid: checkbox and key take 35 %, the value (after its
 /// hairline) and the delete slot take the rest.
-fn columns<'a, M: 'a>(
-    t: &'a Tokens,
-    lead: Element<'a, M>,
-    key: Element<'a, M>,
-    value: Element<'a, M>,
-) -> iced::widget::Row<'a, M> {
+fn columns<'a, M: 'a>(t: &'a Tokens, lead: Element<'a, M>, key: Element<'a, M>, value: Element<'a, M>) -> iced::widget::Row<'a, M> {
     row![
-        row![
-            lead,
-            container(key).width(Length::Fill).center_y(Length::Fill)
-        ]
-        .width(Length::FillPortion(KEY_PORTION)),
+        row![lead, container(key).width(Length::Fill).center_y(Length::Fill)].width(Length::FillPortion(KEY_PORTION)),
         row![
             vhairline(t),
             container(value).width(Length::Fill).center_y(Length::Fill),
@@ -199,13 +136,7 @@ fn columns<'a, M: 'a>(
 
 /// A 32 px row with its bottom hairline.
 fn framed<'a, M: 'a>(t: &'a Tokens, content: iced::widget::Row<'a, M>) -> Element<'a, M> {
-    column![
-        content
-            .height(TABLE_ROW_HEIGHT - HAIRLINE)
-            .align_y(Alignment::Center),
-        hairline(t)
-    ]
-    .into()
+    column![content.height(TABLE_ROW_HEIGHT - HAIRLINE).align_y(Alignment::Center), hairline(t)].into()
 }
 
 /// A borderless input; values too large to edit inline show a preview.
@@ -235,26 +166,17 @@ fn cell<'a, M: Clone + 'a>(
         .into()
 }
 
-fn checkbox_style(
-    t: &Tokens,
-    status: iced::widget::checkbox::Status,
-) -> iced::widget::checkbox::Style {
+fn checkbox_style(t: &Tokens, status: iced::widget::checkbox::Status) -> iced::widget::checkbox::Style {
     use iced::widget::checkbox::Status;
     let checked = matches!(
         status,
-        Status::Active { is_checked: true }
-            | Status::Hovered { is_checked: true }
-            | Status::Disabled { is_checked: true }
+        Status::Active { is_checked: true } | Status::Hovered { is_checked: true } | Status::Disabled { is_checked: true }
     );
     iced::widget::checkbox::Style {
         background: Background::Color(if checked { t.accent_fill } else { t.surface }),
         icon_color: t.on_accent,
         border: Border {
-            color: if checked {
-                t.accent_fill
-            } else {
-                t.border_strong
-            },
+            color: if checked { t.accent_fill } else { t.border_strong },
             width: if checked { 0.0 } else { HAIRLINE },
             radius: RADIUS_XS.into(),
         },

@@ -47,11 +47,6 @@ pub struct Response {
     pub body: Vec<u8>,
     /// The body went past the limit, so `body` holds only its start.
     pub truncated: bool,
-    /// Where the full decoded body was spooled on disk when it went past
-    /// the limit (bounded by the transport's spool cap), so the complete
-    /// body stays retrievable without being held in memory. `None` when
-    /// the body fit, or past the spool cap where reading stopped.
-    pub body_file: Option<std::path::PathBuf>,
     pub size: BodySize,
     /// The redirects followed to get here, in order.
     pub redirects: Vec<Redirect>,
@@ -227,7 +222,6 @@ impl From<Execution> for HttpResponse {
             body_size: response.size.decoded,
             wire_size: Some(u64::try_from(response.size.wire).unwrap_or(u64::MAX)),
             body_stored: response.truncated,
-            body_file: response.body_file,
             duration_ms: u64::try_from(execution.duration.as_millis()).unwrap_or(u64::MAX),
             redirects: response.redirects,
             ..Self::default()
@@ -344,7 +338,6 @@ mod tests {
             .collect(),
             body: body.to_vec(),
             truncated,
-            body_file: None,
             size: BodySize {
                 wire: 3,
                 decoded: body.len(),

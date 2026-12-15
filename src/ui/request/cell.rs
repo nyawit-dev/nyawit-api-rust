@@ -17,7 +17,11 @@ use iced::{
     widget::{container, row, text, text_input},
 };
 
-use crate::{consts::INLINE_LIMIT, message::Message, ui::theme::Palette};
+use crate::{
+    consts::INLINE_LIMIT,
+    message::Message,
+    ui::theme::Palette,
+};
 
 /// Chars of the leading line shown in a preview.
 const PREVIEW_CHARS: usize = 200;
@@ -57,13 +61,8 @@ pub fn text_cell<'a>(
     head.push('…');
     container(
         row![
-            container(
-                text(head)
-                    .size(size)
-                    .color(Palette::text())
-                    .width(Length::Fill)
-            )
-            .width(Length::Fill),
+            container(text(head).size(size).color(Palette::text()).width(Length::Fill))
+                .width(Length::Fill),
             text(nyawit_core::text::human_size(value.len()))
                 .size(10)
                 .color(Palette::text_subtle()),

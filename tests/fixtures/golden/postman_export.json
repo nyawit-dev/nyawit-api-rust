@@ -89,29 +89,7 @@
                     "variables": "{\n  \"id\": \"42\"\n}"
                   }
                 }
-              },
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "exec": [
-                      "env.set(\"started\", now())",
-                      ""
-                    ],
-                    "type": "text/javascript"
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "exec": [
-                      "test(\"ok\", status == 200)",
-                      ""
-                    ],
-                    "type": "text/javascript"
-                  }
-                }
-              ]
+              }
             },
             {
               "name": "Upload image",
@@ -207,6 +185,10 @@
       ]
     },
     {
+      "name": "Empty folder",
+      "item": []
+    },
+    {
       "name": "List products",
       "request": {
         "auth": {
@@ -228,10 +210,6 @@
           "mode": "none"
         }
       }
-    },
-    {
-      "name": "Empty folder",
-      "item": []
     },
     {
       "name": "Replace description",

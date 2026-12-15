@@ -6,10 +6,7 @@ use iced::{
 use crate::{
     message::Message,
     state::tabs::RequestTabState,
-    ui::{
-        theme::{Palette, Tokens},
-        widgets::kv_table,
-    },
+    ui::{theme::{Palette, Tokens}, widgets::kv_table},
 };
 
 /// Tallest the console grows in this tab.

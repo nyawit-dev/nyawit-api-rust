@@ -49,10 +49,7 @@ pub fn init(data_dir: &Path) {
     static LOGGER: OnceLock<Logger> = OnceLock::new();
     let mut failed = None;
     let logger = LOGGER.get_or_init(|| Logger {
-        file: open(data_dir)
-            .map(Mutex::new)
-            .map_err(|e| failed = Some(e))
-            .ok(),
+        file: open(data_dir).map(Mutex::new).map_err(|e| failed = Some(e)).ok(),
     });
     if log::set_logger(logger).is_ok() {
         log::set_max_level(LevelFilter::Warn);
@@ -91,45 +88,27 @@ mod tests {
         assert_eq!(fs::read(dir.path().join(ROTATED)).unwrap(), big);
         assert_eq!(fs::read(dir.path().join(FILE)).unwrap(), b"");
         drop(open(dir.path()).unwrap());
-        assert_eq!(
-            fs::read(dir.path().join(ROTATED)).unwrap().len(),
-            big.len(),
-            "a small log stays"
-        );
+        assert_eq!(fs::read(dir.path().join(ROTATED)).unwrap().len(), big.len(), "a small log stays");
     }
 
     #[test]
     fn only_nyawits_own_warnings_and_errors_are_written() {
         let dir = TempDir::new("log-filter");
-        let logger = Logger {
-            file: Some(Mutex::new(open(dir.path()).unwrap())),
-        };
+        let logger = Logger { file: Some(Mutex::new(open(dir.path()).unwrap())) };
         for (level, target) in [
             (Level::Warn, "nyawit_store::rows"),
             (Level::Error, "nyawit::app::boot"),
             (Level::Info, "nyawit::app"),
             (Level::Warn, "wgpu_core::device"),
         ] {
-            logger.log(
-                &Record::builder()
-                    .level(level)
-                    .target(target)
-                    .args(format_args!("{target}"))
-                    .build(),
-            );
+            logger.log(&Record::builder().level(level).target(target).args(format_args!("{target}")).build());
         }
 
         let written = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        let lines: Vec<_> = written
-            .lines()
-            .map(|l| l.split_once(' ').unwrap().1.split_once(' ').unwrap().1)
-            .collect();
+        let lines: Vec<_> = written.lines().map(|l| l.split_once(' ').unwrap().1.split_once(' ').unwrap().1).collect();
         assert_eq!(
             lines,
-            [
-                "WARN nyawit_store::rows: nyawit_store::rows",
-                "ERROR nyawit::app::boot: nyawit::app::boot"
-            ]
+            ["WARN nyawit_store::rows: nyawit_store::rows", "ERROR nyawit::app::boot: nyawit::app::boot"]
         );
     }
 }

@@ -27,11 +27,7 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             tab.grpc.error = None;
             let tab_id = tab.id.clone();
             Task::perform(grpc_service::discover(endpoint, tls), move |result| {
-                Message::Grpc(GrpcMsg::Discovered {
-                    tab_id,
-                    generation,
-                    result,
-                })
+                Message::Grpc(GrpcMsg::Discovered { tab_id, generation, result })
             })
         }
         GrpcMsg::Call => call(state),
@@ -65,23 +61,14 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             let task = tab.grpc.request_editor.update(&editor_msg);
             task.map(|m| Message::Grpc(GrpcMsg::RequestEdited(m)))
         }
-        GrpcMsg::Discovered {
-            tab_id,
-            generation,
-            result,
-        } => {
+        GrpcMsg::Discovered { tab_id, generation, result } => {
             if let Some(tab) = live_tab(state, &tab_id, generation).filter(|t| t.grpc.discovering) {
                 tab.grpc.discovering = false;
                 match result {
                     Ok(services) => {
-                        let keep = tab
-                            .grpc
-                            .selected_service
-                            .clone()
-                            .filter(|name| services.iter().any(|s| &s.name == name));
+                        let keep = tab.grpc.selected_service.clone().filter(|name| services.iter().any(|s| &s.name == name));
                         tab.grpc.services = services;
-                        tab.grpc.selected_service =
-                            keep.or_else(|| tab.grpc.services.first().map(|s| s.name.clone()));
+                        tab.grpc.selected_service = keep.or_else(|| tab.grpc.services.first().map(|s| s.name.clone()));
                         tab.grpc.selected_method = default_method(tab);
                     }
                     Err(error) => {
@@ -94,11 +81,7 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             }
             Task::none()
         }
-        GrpcMsg::CallFinished {
-            tab_id,
-            generation,
-            result,
-        } => {
+        GrpcMsg::CallFinished { tab_id, generation, result } => {
             if let Some(tab) = live_tab(state, &tab_id, generation).filter(|t| t.grpc.calling) {
                 tab.grpc.calling = false;
                 match result {
@@ -111,38 +94,26 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     }
 }
 
-/// Starts the selected call, unary or streaming: snapshots the endpoint,
-/// request JSON (split into messages for streaming methods) and metadata
-/// (the tab's enabled header rows, `{{variables}}` expanded, keys
-/// lowercased as gRPC metadata requires), then performs the call.
+/// Starts the selected unary call: snapshots the endpoint, request JSON
+/// and metadata (the tab's enabled header rows, `{{variables}}` expanded,
+/// keys lowercased as gRPC metadata requires), then performs the call.
 fn call(state: &mut AppState) -> Task<Message> {
     let env = state.active_env().cloned();
     let tab = state.tabs.active_tab_mut();
     if !tab.is_grpc() || tab.grpc.discovering || tab.grpc.calling {
         return Task::none();
     }
-    let (Some(service), Some(method)) = (
-        tab.grpc.selected_service.clone(),
-        tab.grpc.selected_method.clone(),
-    ) else {
+    let (Some(service), Some(method)) = (tab.grpc.selected_service.clone(), tab.grpc.selected_method.clone()) else {
         tab.grpc.error = Some("Discover a server first, then pick a service and method".to_owned());
         return Task::none();
     };
-    let info = tab.grpc.selected_method_info().cloned();
-    let streaming = info.as_ref().is_some_and(grpc_service::is_streaming);
-    let client_streaming = info.as_ref().is_some_and(|m| m.client_streaming);
-    let request_json = tab.grpc.request_editor.content();
-    let stream_requests = if streaming {
-        match grpc_service::split_stream_requests(&request_json, client_streaming) {
-            Ok(requests) => requests,
-            Err(error) => {
-                tab.grpc.error = Some(error);
-                return Task::none();
-            }
-        }
-    } else {
-        Vec::new()
-    };
+    if let Some(info) = tab.grpc.selected_method_info().filter(|m| grpc_service::is_streaming(m)) {
+        tab.grpc.error = Some(format!(
+            "'{}' is a streaming method — streaming calls are not supported yet",
+            info.name
+        ));
+        return Task::none();
+    }
     // Prefer the endpoint captured at Discover; fall back to the current
     // URL when a call somehow precedes one.
     if tab.grpc.endpoint.is_empty() {
@@ -157,62 +128,31 @@ fn call(state: &mut AppState) -> Task<Message> {
         .filter(|h| h.enabled && !h.key.trim().is_empty())
         .map(|h| {
             (
-                nyawit_core::template::substitute(&h.key, env.as_ref())
-                    .trim()
-                    .to_ascii_lowercase(),
+                nyawit_core::template::substitute(&h.key, env.as_ref()).trim().to_ascii_lowercase(),
                 nyawit_core::template::substitute(&h.value, env.as_ref()),
             )
         })
         .collect();
     let endpoint = tab.grpc.endpoint.clone();
     let tls = tab.grpc.tls;
+    let request_json = tab.grpc.request_editor.content();
     tab.grpc.generation += 1;
     let generation = tab.grpc.generation;
     tab.grpc.calling = true;
     tab.grpc.error = None;
     tab.grpc.response_json.clear();
     let tab_id = tab.id.clone();
-    // A streaming call collects its messages as one JSON array of
-    // message objects, which the response pane pretty-prints as-is.
     Task::perform(
-        async move {
-            if streaming {
-                grpc_service::call_streaming(
-                    endpoint,
-                    tls,
-                    &service,
-                    &method,
-                    stream_requests,
-                    metadata,
-                )
-                .await
-                .and_then(|messages| serde_json::to_string(&messages).map_err(|e| e.to_string()))
-            } else {
-                grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata).await
-            }
-        },
-        move |result| {
-            Message::Grpc(GrpcMsg::CallFinished {
-                tab_id,
-                generation,
-                result,
-            })
-        },
+        async move { grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata).await },
+        move |result| Message::Grpc(GrpcMsg::CallFinished { tab_id, generation, result }),
     )
 }
 
 /// The tab an async result belongs to, when it is still the tab and the
 /// generation current: a result from a superseded or cancelled operation
 /// (generation moved on) is dropped here.
-fn live_tab<'a>(
-    state: &'a mut AppState,
-    tab_id: &str,
-    generation: u64,
-) -> Option<&'a mut RequestTabState> {
-    state
-        .tabs
-        .get_mut(tab_id)
-        .filter(|t| t.grpc.generation == generation)
+fn live_tab<'a>(state: &'a mut AppState, tab_id: &str, generation: u64) -> Option<&'a mut RequestTabState> {
+    state.tabs.get_mut(tab_id).filter(|t| t.grpc.generation == generation)
 }
 
 /// The method a (new) selected service opens on: its first unary method,
@@ -261,7 +201,10 @@ mod tests {
     fn greeter() -> GrpcService {
         GrpcService {
             name: "greet.v1.Greeter".into(),
-            methods: vec![method("SayHello", false, false), method("Chat", true, true)],
+            methods: vec![
+                method("SayHello", false, false),
+                method("Chat", true, true),
+            ],
         }
     }
 
@@ -275,11 +218,7 @@ mod tests {
     #[test]
     fn grpc_mode_is_detected_from_the_scheme() {
         let mut tab = RequestTabState::new();
-        for url in [
-            "grpc://localhost:50051",
-            "grpcs://example.com:443",
-            " GRPC://localhost:50051 ",
-        ] {
+        for url in ["grpc://localhost:50051", "grpcs://example.com:443", " GRPC://localhost:50051 "] {
             tab.set_url(url.to_owned());
             assert!(tab.is_grpc(), "{url}");
             assert!(!tab.is_sse() && !tab.is_websocket(), "{url}");
@@ -300,23 +239,17 @@ mod tests {
             tab.grpc.generation = 7;
         }
         // A stale generation is dropped, the live one lands.
-        send(
-            &mut state,
-            GrpcMsg::Discovered {
-                tab_id: tab_id.clone(),
-                generation: 6,
-                result: Ok(vec![greeter()]),
-            },
-        );
+        send(&mut state, GrpcMsg::Discovered {
+            tab_id: tab_id.clone(),
+            generation: 6,
+            result: Ok(vec![greeter()]),
+        });
         assert!(state.tabs.active_tab().grpc.services.is_empty());
-        send(
-            &mut state,
-            GrpcMsg::Discovered {
-                tab_id: tab_id.clone(),
-                generation: 7,
-                result: Ok(vec![greeter()]),
-            },
-        );
+        send(&mut state, GrpcMsg::Discovered {
+            tab_id: tab_id.clone(),
+            generation: 7,
+            result: Ok(vec![greeter()]),
+        });
         let grpc = &state.tabs.active_tab().grpc;
         assert!(!grpc.discovering && grpc.error.is_none());
         assert_eq!(grpc.services.len(), 1);
@@ -335,25 +268,19 @@ mod tests {
         tab.grpc.discovering = true;
         tab.grpc.generation = 2;
         let tab_id = tab.id.clone();
-        send(
-            &mut state,
-            GrpcMsg::Discovered {
-                tab_id,
-                generation: 2,
-                result: Err("Could not reach the gRPC server".into()),
-            },
-        );
+        send(&mut state, GrpcMsg::Discovered {
+            tab_id,
+            generation: 2,
+            result: Err("Could not reach the gRPC server".into()),
+        });
         let grpc = &state.tabs.active_tab().grpc;
         assert!(!grpc.discovering);
         assert!(grpc.services.is_empty() && grpc.selected_service.is_none());
-        assert_eq!(
-            grpc.error.as_deref(),
-            Some("Could not reach the gRPC server")
-        );
+        assert_eq!(grpc.error.as_deref(), Some("Could not reach the gRPC server"));
     }
 
     #[test]
-    fn picking_resolves_labels_and_calling_a_streaming_method_starts_a_call() {
+    fn picking_resolves_labels_and_calling_a_streaming_method_is_refused() {
         let (_dir, mut state) = state_with_tab("grpc://localhost:50051");
         {
             let tab = state.tabs.active_tab_mut();
@@ -362,26 +289,20 @@ mod tests {
             tab.grpc.selected_method = Some("SayHello".into());
         }
         // The picker sends the display label; the handler resolves it.
-        send(
-            &mut state,
-            GrpcMsg::MethodSelected("Chat (streaming)".into()),
-        );
-        assert_eq!(
-            state.tabs.active_tab().grpc.selected_method.as_deref(),
-            Some("Chat")
-        );
-        // Streaming (bidirectional Chat): the call starts; its task is
-        // dropped unpolled by the test harness, so no network happens.
+        send(&mut state, GrpcMsg::MethodSelected("Chat (streaming)".into()));
+        assert_eq!(state.tabs.active_tab().grpc.selected_method.as_deref(), Some("Chat"));
+        // Streaming: refused locally, no call in flight.
         send(&mut state, GrpcMsg::Call);
         let grpc = &state.tabs.active_tab().grpc;
-        assert!(grpc.calling, "a streaming method must start a call");
-        assert!(grpc.error.is_none(), "{:?}", grpc.error);
+        assert!(!grpc.calling, "a streaming method must not start a call");
+        assert!(
+            grpc.error.as_deref().is_some_and(|e| e.contains("streaming")),
+            "{:?}",
+            grpc.error
+        );
         // Back to the unary method: selection changes only.
         send(&mut state, GrpcMsg::MethodSelected("SayHello".into()));
-        assert_eq!(
-            state.tabs.active_tab().grpc.selected_method.as_deref(),
-            Some("SayHello")
-        );
+        assert_eq!(state.tabs.active_tab().grpc.selected_method.as_deref(), Some("SayHello"));
     }
 
     #[test]
@@ -390,13 +311,7 @@ mod tests {
         send(&mut state, GrpcMsg::Call);
         let grpc = &state.tabs.active_tab().grpc;
         assert!(!grpc.calling);
-        assert!(
-            grpc.error
-                .as_deref()
-                .is_some_and(|e| e.contains("Discover")),
-            "{:?}",
-            grpc.error
-        );
+        assert!(grpc.error.as_deref().is_some_and(|e| e.contains("Discover")), "{:?}", grpc.error);
     }
 
     #[test]
@@ -409,19 +324,13 @@ mod tests {
             tab.grpc.generation = 4;
         }
         send(&mut state, GrpcMsg::Cancel);
-        send(
-            &mut state,
-            GrpcMsg::Discovered {
-                tab_id,
-                generation: 4,
-                result: Ok(vec![greeter()]),
-            },
-        );
+        send(&mut state, GrpcMsg::Discovered {
+            tab_id,
+            generation: 4,
+            result: Ok(vec![greeter()]),
+        });
         let grpc = &state.tabs.active_tab().grpc;
-        assert!(
-            !grpc.discovering && grpc.services.is_empty(),
-            "a cancelled discover must not land"
-        );
+        assert!(!grpc.discovering && grpc.services.is_empty(), "a cancelled discover must not land");
     }
 
     #[test]
@@ -433,24 +342,18 @@ mod tests {
             tab.grpc.calling = true;
             tab.grpc.generation = 9;
         }
-        send(
-            &mut state,
-            GrpcMsg::CallFinished {
-                tab_id: tab_id.clone(),
-                generation: 8,
-                result: Ok("{\"stale\":true}".into()),
-            },
-        );
+        send(&mut state, GrpcMsg::CallFinished {
+            tab_id: tab_id.clone(),
+            generation: 8,
+            result: Ok("{\"stale\":true}".into()),
+        });
         assert!(state.tabs.active_tab().grpc.calling);
         assert!(state.tabs.active_tab().grpc.response_json.is_empty());
-        send(
-            &mut state,
-            GrpcMsg::CallFinished {
-                tab_id,
-                generation: 9,
-                result: Ok("{\"message\":\"hi\"}".into()),
-            },
-        );
+        send(&mut state, GrpcMsg::CallFinished {
+            tab_id,
+            generation: 9,
+            result: Ok("{\"message\":\"hi\"}".into()),
+        });
         let grpc = &state.tabs.active_tab().grpc;
         assert!(!grpc.calling);
         assert_eq!(grpc.response_json, "{\"message\":\"hi\"}");

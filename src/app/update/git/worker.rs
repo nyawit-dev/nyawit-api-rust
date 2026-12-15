@@ -92,7 +92,9 @@ fn refresh_inner(
                 };
                 if is_active {
                     view.warnings.extend(match (written, tree) {
-                        (Some(Ok(skipped)), Some(tree)) => describe(&skipped, &tree.collections),
+                        (Some(Ok(skipped)), Some(tree)) => {
+                            describe(&skipped, &tree.collections)
+                        }
                         (Some(Err(e)), _) => {
                             vec![format!("Couldn't update the working tree: {e}")]
                         }

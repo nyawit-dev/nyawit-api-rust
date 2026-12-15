@@ -83,24 +83,11 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ResizeFrame<'_, M> {
         self.content.as_widget().size()
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        self.content
-            .as_widget_mut()
-            .layout(&mut tree.children[0], renderer, limits)
+    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
+        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
-    fn operate(
-        &mut self,
-        tree: &mut Tree,
-        layout: Layout<'_>,
-        renderer: &iced::Renderer,
-        operation: &mut dyn Operation,
-    ) {
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -146,13 +133,10 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ResizeFrame<'_, M> {
     ) -> mouse::Interaction {
         match self.edge(layout, cursor) {
             Some(direction) => self::cursor(direction),
-            None => self.content.as_widget().mouse_interaction(
-                &tree.children[0],
-                layout,
-                cursor,
-                viewport,
-                renderer,
-            ),
+            None => self
+                .content
+                .as_widget()
+                .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer),
         }
     }
 
@@ -166,15 +150,9 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ResizeFrame<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
-        );
+        self.content
+            .as_widget()
+            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
     }
 
     fn overlay<'b>(
@@ -185,13 +163,9 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for ResizeFrame<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            viewport,
-            translation,
-        )
+        self.content
+            .as_widget_mut()
+            .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 
@@ -218,17 +192,8 @@ mod tests {
 
     #[test]
     fn diagonal_cursors_follow_the_corner() {
-        assert_eq!(
-            cursor(Direction::NorthEast),
-            mouse::Interaction::ResizingDiagonallyUp
-        );
-        assert_eq!(
-            cursor(Direction::SouthEast),
-            mouse::Interaction::ResizingDiagonallyDown
-        );
-        assert_eq!(
-            cursor(Direction::West),
-            mouse::Interaction::ResizingHorizontally
-        );
+        assert_eq!(cursor(Direction::NorthEast), mouse::Interaction::ResizingDiagonallyUp);
+        assert_eq!(cursor(Direction::SouthEast), mouse::Interaction::ResizingDiagonallyDown);
+        assert_eq!(cursor(Direction::West), mouse::Interaction::ResizingHorizontally);
     }
 }

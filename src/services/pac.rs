@@ -3,30 +3,44 @@
 //! names. Fetched and evaluated at the app layer, so `nyawit-http` (which
 //! only knows the environment proxies) stays PAC-free.
 //!
-//! # Evaluation: Boa JavaScript, with the subset evaluator as fallback
+//! # Evaluation: a documented subset, not a JavaScript engine
 //!
 //! A PAC file is JavaScript (`FindProxyForURL(url, host)` plus helper
-//! functions). The app's scripting engine (`nyawit-engine`, exposed as
+//! functions). The app's scripting engine (`rustman-engine`, exposed as
 //! `nyawit_script::Engine` / `nyawit_core::script::ScriptHost`) cannot run
 //! one: it has no function definitions, no `if`/`return`, no string return
 //! channel (its effects are `set_env`/`set_header`/`set_body`/`test`/`print`),
-//! and none of the PAC helper built-ins. So PAC scripts run on a real
-//! JavaScript engine, Boa ([`boa_engine`]), with the PAC helper functions
-//! registered natively and a loop-iteration limit as the sandbox bound.
-//! If Boa fails — a script error, the loop limit, anything — the small
-//! deterministic subset evaluator below gets the same script: it covers
-//! the PAC patterns corporate files actually use (`return` strings,
-//! `if`/`else` chains, `var` strings, `||`/`&&`/`!` conditions, and the
-//! `shExpMatch`/`isPlainHostName`/`dnsDomainIs`/`localHostOrDomainIs`/
-//! `isInNet`/`isResolvable` helpers). If both fail, the error is reported
-//! and the caller falls back to sending directly — visible in the status
-//! line, never a silent misroute.
+//! and none of the PAC helper built-ins. Rather than pretend otherwise, this
+//! module implements a small, deterministic evaluator for the PAC patterns
+//! corporate files actually use. Anything outside the subset is an error
+//! with a clear message, and the caller falls back to sending directly.
 //!
-//! Helpers registered in Boa: `shExpMatch`, `isPlainHostName`,
-//! `dnsDomainIs`, `localHostOrDomainIs`, `isInNet`/`isInSubnet`,
-//! `isResolvable`, `dnsResolve`, `myIpAddress`, plus no-op `alert` and
-//! identity `sortIPList`. Still not supported: SOCKS proxies in the
-//! result (an error, as before).
+//! Supported:
+//!
+//! - `FindProxyForURL(url, host)` (parameter names may differ; the first is
+//!   bound to the request URL, the second to its host).
+//! - `return "<string>";`, `return <name>;`, and string concatenation with
+//!   `+` over string literals, variables, and parentheses; the string
+//!   methods `toLowerCase()` / `toUpperCase()`.
+//! - `if (<cond>) return ...;`, braced blocks, `else`, and `else if` chains.
+//! - `var name = <string expr>;` and bare `name = <string expr>;`.
+//! - Conditions: `||`, `&&`, `!`, parentheses, `==` / `!=` between string
+//!   expressions, a bare name bound by a `var` assignment to `"true"` /
+//!   `"false"`, and the helpers below.
+//!   Untaken branches are skipped without evaluation, and `||` / `&&`
+//!   short-circuit, so an unsupported helper in a branch that never runs
+//!   does not fail the evaluation.
+//! - Helpers: `shExpMatch(text, pattern)`, `isPlainHostName(host)`,
+//!   `dnsDomainIs(host, domain)`, `localHostOrDomainIs(host, domain)`,
+//!   `isInNet(host, ip, mask)` and `isInNet(host, cidr)` (IPv4 and IPv6 CIDR),
+//!   and `isResolvable(host)`.
+//!
+//! Not supported (an error, never a silent misroute): user-defined helper
+//! functions, regular-expression literals, loops, `dnsResolve` /
+//! `myIpAddress` and other helpers not listed above, SOCKS proxies in the
+//! result, and any other JavaScript. A real PAC file that uses those will
+//! be reported as a PAC error and the request goes out directly — visible in
+//! the status line, not hidden.
 //!
 //! The PAC script is fetched fresh for every send (no caching): PAC files
 //! are small, and a cached copy silently going stale when the network or
@@ -81,17 +95,13 @@ static PENDING_PAC: std::sync::Mutex<Option<PendingPac>> = std::sync::Mutex::new
 
 /// Records `pending` for the tab whose re-issued send consumes it.
 pub(crate) fn store_pending(pending: PendingPac) {
-    let mut slot = PENDING_PAC
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = PENDING_PAC.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *slot = Some(pending);
 }
 
 /// Takes the pending outcome for `tab_id`, leaving another tab's in place.
 pub(crate) fn take_pending(tab_id: &str) -> Option<PendingPac> {
-    let mut slot = PENDING_PAC
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = PENDING_PAC.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.as_ref()
         .is_some_and(|pending| pending.tab_id == tab_id)
         .then(|| slot.take())
@@ -124,26 +134,17 @@ async fn fetch_pac_unbounded(client: &reqwest::Client, url: &str) -> Result<Stri
         .map_err(|e| format!("couldn't fetch the PAC script from {url}: {e}"))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!(
-            "couldn't fetch the PAC script from {url}: HTTP {status}"
-        ));
+        return Err(format!("couldn't fetch the PAC script from {url}: HTTP {status}"));
     }
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_PAC_BYTES as u64)
-    {
-        return Err(format!(
-            "the PAC script at {url} is larger than {MAX_PAC_BYTES} bytes"
-        ));
+    if response.content_length().is_some_and(|len| len > MAX_PAC_BYTES as u64) {
+        return Err(format!("the PAC script at {url} is larger than {MAX_PAC_BYTES} bytes"));
     }
     let script = response
         .text()
         .await
         .map_err(|e| format!("couldn't read the PAC script from {url}: {e}"))?;
     if script.len() > MAX_PAC_BYTES {
-        return Err(format!(
-            "the PAC script at {url} is larger than {MAX_PAC_BYTES} bytes"
-        ));
+        return Err(format!("the PAC script at {url} is larger than {MAX_PAC_BYTES} bytes"));
     }
     Ok(script)
 }
@@ -173,22 +174,16 @@ pub(crate) fn parse_pac_result(result: &str) -> Result<PacDecision, String> {
             continue;
         }
         let mut words = token.split_whitespace();
-        let Some(keyword) = words.next() else {
-            continue;
-        };
+        let Some(keyword) = words.next() else { continue };
         let upper = keyword.to_ascii_uppercase();
         match upper.as_str() {
             "DIRECT" => return Ok(PacDecision::Direct),
             "PROXY" => match words.next() {
                 Some(host_port) if valid_host_port(host_port) => {
-                    return Ok(PacDecision::Proxy {
-                        host_port: host_port.to_owned(),
-                    });
+                    return Ok(PacDecision::Proxy { host_port: host_port.to_owned() });
                 }
                 Some(host_port) => {
-                    last_error = Some(format!(
-                        "PAC returned an invalid PROXY endpoint '{host_port}'"
-                    ));
+                    last_error = Some(format!("PAC returned an invalid PROXY endpoint '{host_port}'"));
                 }
                 None => last_error = Some("PAC returned PROXY without a host:port".to_owned()),
             },
@@ -212,9 +207,7 @@ fn valid_host_port(value: &str) -> bool {
             !host[1..].is_empty() && port.parse::<u16>().is_ok_and(|port| port > 0)
         });
     }
-    let Some((host, port)) = value.rsplit_once(':') else {
-        return false;
-    };
+    let Some((host, port)) = value.rsplit_once(':') else { return false };
     !host.is_empty()
         && !host.contains(char::is_whitespace)
         && !host.contains('/')
@@ -227,10 +220,7 @@ fn valid_host_port(value: &str) -> bool {
 /// the environment proxies, except loopback hosts. The TLS/client-building
 /// logic lives in `nyawit-http` (`build_client_with_proxy`); this only
 /// translates the PAC decision into a reqwest proxy.
-pub(crate) fn build_pac_client(
-    options: &TlsOptions,
-    host_port: &str,
-) -> Result<reqwest::Client, String> {
+pub(crate) fn build_pac_client(options: &TlsOptions, host_port: &str) -> Result<reqwest::Client, String> {
     let proxy = reqwest::Proxy::all(format!("http://{host_port}"))
         .map_err(|e| format!("invalid PAC proxy '{host_port}': {e}"))?
         .no_proxy(reqwest::NoProxy::from_string(LOOPBACK));
@@ -239,239 +229,9 @@ pub(crate) fn build_pac_client(
 
 // ── The subset evaluator ─────────────────────────────────────────────────────
 
-/// Runs `script` for `url` and parses what `FindProxyForURL` returns:
-/// Boa JavaScript first (full language, PAC helpers registered), the
-/// subset evaluator below as fallback when Boa fails.
-pub(crate) fn evaluate_pac(script: &str, url: &str) -> Result<PacDecision, String> {
-    match evaluate_pac_js(script, url) {
-        Ok(decision) => Ok(decision),
-        Err(js_error) => evaluate_pac_subset(script, url).map_err(|_| js_error),
-    }
-}
-
-/// Loop iterations Boa may run before it errors out: PAC files decide in
-/// microseconds, so this is a sandbox bound, not a working limit.
-const PAC_LOOP_LIMIT: u64 = 1_000_000;
-
-/// Runs `script` on Boa for `url`. The script sees only the PAC helpers
-/// registered below — no host objects, no IO — and its loops are bounded
-/// by [`PAC_LOOP_LIMIT`].
-fn evaluate_pac_js(script: &str, url: &str) -> Result<PacDecision, String> {
-    use boa_engine::{Context, JsValue, Source, js_string};
-
-    let parsed = reqwest::Url::parse(url)
-        .map_err(|e| format!("PAC: couldn't parse the request URL '{url}': {e}"))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| format!("PAC: the request URL '{url}' has no host"))?
-        .to_owned();
-
-    let mut context = Context::default();
-    context
-        .runtime_limits_mut()
-        .set_loop_iteration_limit(PAC_LOOP_LIMIT);
-    register_pac_helpers(&mut context)?;
-    context
-        .eval(Source::from_bytes(script))
-        .map_err(|e| format!("PAC script failed to run: {e}"))?;
-
-    let found = context
-        .global_object()
-        .get(js_string!("FindProxyForURL"), &mut context)
-        .map_err(|e| format!("PAC script failed to run: {e}"))?;
-    let Some(function) = found.as_callable() else {
-        return Err("PAC script does not define FindProxyForURL".to_owned());
-    };
-    let result = function
-        .call(
-            &JsValue::undefined(),
-            &[
-                JsValue::from(boa_engine::js_string!(url)),
-                JsValue::from(boa_engine::js_string!(host.as_str())),
-            ],
-            &mut context,
-        )
-        .map_err(|e| format!("FindProxyForURL failed: {e}"))?;
-    if result.is_undefined() {
-        return Err(
-            "FindProxyForURL returned nothing (no return statement was reached)".to_owned(),
-        );
-    }
-    let text = result
-        .to_string(&mut context)
-        .map_err(|e| format!("FindProxyForURL failed: {e}"))?
-        .to_std_string_lossy();
-    parse_pac_result(&text)
-}
-
-fn register_pac_helpers(context: &mut boa_engine::Context) -> Result<(), String> {
-    use boa_engine::{Context, JsResult, JsValue, NativeFunction, js_string};
-    type PacFn = fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>;
-    let helpers: &[(&str, usize, PacFn)] = &[
-        ("shExpMatch", 2, pac_sh_exp_match),
-        ("isPlainHostName", 1, pac_is_plain_host_name),
-        ("dnsDomainIs", 2, pac_dns_domain_is),
-        ("localHostOrDomainIs", 2, pac_local_host_or_domain_is),
-        ("isInNet", 3, pac_is_in_net),
-        ("isInSubnet", 3, pac_is_in_net),
-        ("isResolvable", 1, pac_is_resolvable),
-        ("dnsResolve", 1, pac_dns_resolve),
-        ("myIpAddress", 0, pac_my_ip_address),
-        ("alert", 1, pac_alert),
-        ("sortIPList", 1, pac_sort_ip_list),
-    ];
-    for (name, arity, function) in helpers {
-        context
-            .register_global_builtin_callable(
-                js_string!(*name),
-                *arity,
-                NativeFunction::from_fn_ptr(*function),
-            )
-            .map_err(|e| format!("PAC helpers could not be registered: {e}"))?;
-    }
-    Ok(())
-}
-
-/// The `index`th argument as a string the way JavaScript would spell it
-/// (missing arguments and conversion failures read as empty).
-fn pac_arg(
-    args: &[boa_engine::JsValue],
-    index: usize,
-    context: &mut boa_engine::Context,
-) -> String {
-    args.get(index).map_or_else(String::new, |value| {
-        value
-            .to_string(context)
-            .map_or_else(|_| String::new(), |s| s.to_std_string_lossy())
-    })
-}
-
-fn pac_sh_exp_match(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    let text = pac_arg(args, 0, context);
-    let pattern = pac_arg(args, 1, context);
-    Ok(boa_engine::JsValue::from(sh_exp_match(&text, &pattern)))
-}
-
-fn pac_is_plain_host_name(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    Ok(boa_engine::JsValue::from(is_plain_host_name(&pac_arg(
-        args, 0, context,
-    ))))
-}
-
-fn pac_dns_domain_is(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    let host = pac_arg(args, 0, context);
-    let domain = pac_arg(args, 1, context);
-    Ok(boa_engine::JsValue::from(dns_domain_is(&host, &domain)))
-}
-
-fn pac_local_host_or_domain_is(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    let host = pac_arg(args, 0, context);
-    let domain = pac_arg(args, 1, context);
-    Ok(boa_engine::JsValue::from(local_host_or_domain_is(
-        &host, &domain,
-    )))
-}
-
-fn pac_is_in_net(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    let host = pac_arg(args, 0, context);
-    let pattern = pac_arg(args, 1, context);
-    let mask = pac_arg(args, 2, context);
-    let mask = (!mask.is_empty()).then_some(mask.as_str());
-    Ok(boa_engine::JsValue::from(is_in_net(&host, &pattern, mask)))
-}
-
-fn pac_is_resolvable(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    Ok(boa_engine::JsValue::from(is_resolvable(&pac_arg(
-        args, 0, context,
-    ))))
-}
-
-fn pac_dns_resolve(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    let host = pac_arg(args, 0, context);
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return Ok(boa_engine::JsValue::from(boa_engine::js_string!(
-            ip.to_string().as_str()
-        )));
-    }
-    let resolved = (host.as_str(), 0)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addrs| addrs.next())
-        .map_or_else(String::new, |addr| addr.ip().to_string());
-    Ok(boa_engine::JsValue::from(boa_engine::js_string!(
-        resolved.as_str()
-    )))
-}
-
-fn pac_my_ip_address(
-    _this: &boa_engine::JsValue,
-    _args: &[boa_engine::JsValue],
-    _context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    // The user's outbound-facing address, without sending anything: a
-    // UDP socket "connected" to a public resolver only picks a route.
-    let mine = std::net::UdpSocket::bind("0.0.0.0:0")
-        .ok()
-        .and_then(|socket| {
-            socket.connect("8.8.8.8:80").ok()?;
-            socket.local_addr().ok()
-        })
-        .map_or_else(|| "127.0.0.1".to_owned(), |addr| addr.ip().to_string());
-    Ok(boa_engine::JsValue::from(boa_engine::js_string!(
-        mine.as_str()
-    )))
-}
-
-fn pac_alert(
-    _this: &boa_engine::JsValue,
-    _args: &[boa_engine::JsValue],
-    _context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    Ok(boa_engine::JsValue::undefined())
-}
-
-fn pac_sort_ip_list(
-    _this: &boa_engine::JsValue,
-    args: &[boa_engine::JsValue],
-    _context: &mut boa_engine::Context,
-) -> boa_engine::JsResult<boa_engine::JsValue> {
-    Ok(args
-        .first()
-        .cloned()
-        .unwrap_or_else(boa_engine::JsValue::undefined))
-}
-
 /// Runs the supported subset of `script` for `url` (see the module docs) and
 /// parses what `FindProxyForURL` returns.
-fn evaluate_pac_subset(script: &str, url: &str) -> Result<PacDecision, String> {
+pub(crate) fn evaluate_pac(script: &str, url: &str) -> Result<PacDecision, String> {
     let parsed = reqwest::Url::parse(url)
         .map_err(|e| format!("PAC: couldn't parse the request URL '{url}': {e}"))?;
     let host = parsed
@@ -490,9 +250,7 @@ fn evaluate_pac_subset(script: &str, url: &str) -> Result<PacDecision, String> {
     let mut pos = 0;
     let returned = exec_block(&body, &mut pos, &mut env)?;
     let Some(result) = returned else {
-        return Err(
-            "PAC: FindProxyForURL returned nothing (no return statement was reached)".to_owned(),
-        );
+        return Err("PAC: FindProxyForURL returned nothing (no return statement was reached)".to_owned());
     };
     parse_pac_result(&result)
 }
@@ -543,11 +301,7 @@ fn dns_domain_is(host: &str, domain: &str) -> bool {
     if host.is_empty() || domain.is_empty() {
         return false;
     }
-    let suffix = if domain.starts_with('.') {
-        domain
-    } else {
-        format!(".{domain}")
-    };
+    let suffix = if domain.starts_with('.') { domain } else { format!(".{domain}") };
     host.len() > suffix.len() && host.ends_with(&suffix)
 }
 
@@ -574,9 +328,7 @@ fn host_ipv4(host: &str) -> Option<Ipv4Addr> {
 
 fn is_resolvable(host: &str) -> bool {
     host.parse::<std::net::IpAddr>().is_ok()
-        || (host, 0u16)
-            .to_socket_addrs()
-            .is_ok_and(|mut addrs| addrs.next().is_some())
+        || (host, 0u16).to_socket_addrs().is_ok_and(|mut addrs| addrs.next().is_some())
 }
 
 /// `isInNet(host, pattern, mask)` in its classic three-argument form, or
@@ -584,15 +336,10 @@ fn is_resolvable(host: &str) -> bool {
 /// dotted mask; IPv6 works with CIDR patterns.
 fn is_in_net(host: &str, pattern: &str, mask: Option<&str>) -> bool {
     if let Some((network, prefix)) = pattern.split_once('/') {
-        let Ok(bits) = prefix.parse::<u32>() else {
-            return false;
-        };
+        let Ok(bits) = prefix.parse::<u32>() else { return false };
         if let Ok(network6) = network.parse::<Ipv6Addr>() {
             return host.parse::<Ipv6Addr>().is_ok_and(|host6| {
-                bits <= 128
-                    && (bits == 0
-                        || (u128::from(host6) >> (128 - bits))
-                            == (u128::from(network6) >> (128 - bits)))
+                bits <= 128 && (bits == 0 || (u128::from(host6) >> (128 - bits)) == (u128::from(network6) >> (128 - bits)))
             });
         }
         if bits > 32 {
@@ -601,11 +348,7 @@ fn is_in_net(host: &str, pattern: &str, mask: Option<&str>) -> bool {
         let (Some(host4), Ok(network4)) = (host_ipv4(host), network.parse::<Ipv4Addr>()) else {
             return false;
         };
-        let mask = if bits == 0 {
-            0
-        } else {
-            u32::MAX << (32 - bits)
-        };
+        let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
         return u32::from(host4) & mask == u32::from(network4) & mask;
     }
     let (Some(host4), Ok(network4)) = (host_ipv4(host), pattern.parse::<Ipv4Addr>()) else {
@@ -613,9 +356,9 @@ fn is_in_net(host: &str, pattern: &str, mask: Option<&str>) -> bool {
     };
     match mask {
         None => host4 == network4,
-        Some(mask) => mask.parse::<Ipv4Addr>().is_ok_and(|mask| {
-            u32::from(host4) & u32::from(mask) == u32::from(network4) & u32::from(mask)
-        }),
+        Some(mask) => mask
+            .parse::<Ipv4Addr>()
+            .is_ok_and(|mask| u32::from(host4) & u32::from(mask) == u32::from(network4) & u32::from(mask)),
     }
 }
 
@@ -715,9 +458,7 @@ fn tokenize(script: &str) -> Result<Vec<Tok>, String> {
         }
         if c.is_ascii_alphabetic() || c == '_' || c == '$' {
             let start = i;
-            while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '$')
-            {
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '$') {
                 i += 1;
             }
             toks.push(Tok::Ident(chars[start..i].iter().collect::<String>()));
@@ -799,10 +540,7 @@ fn find_top_level_sym(toks: &[Tok], sym: &str) -> Option<usize> {
 /// PAC file that calls its own helper functions fails evaluation instead
 /// of running them.
 fn extract_find_proxy(toks: &[Tok]) -> Result<(Vec<String>, Vec<Tok>), String> {
-    let Some(idx) = toks
-        .iter()
-        .position(|tok| matches!(tok, Tok::Ident(value) if value == "FindProxyForURL"))
-    else {
+    let Some(idx) = toks.iter().position(|tok| matches!(tok, Tok::Ident(value) if value == "FindProxyForURL")) else {
         return Err("PAC: the script has no FindProxyForURL function".to_owned());
     };
     if !is_sym_at(toks, idx + 1, "(") {
@@ -842,8 +580,7 @@ fn eval_string_atom(toks: &[Tok], env: &HashMap<String, String>) -> Result<Strin
     }
     if let Some(dot) = find_top_level_sym(toks, ".")
         && let [Tok::Ident(method), Tok::Sym(open), .., Tok::Sym(close)] = &toks[dot + 1..]
-        && open.as_str() == "("
-        && close.as_str() == ")"
+        && open.as_str() == "(" && close.as_str() == ")"
     {
         let base = eval_string_expr(&toks[..dot], env)?;
         return match method.as_str() {
@@ -859,9 +596,7 @@ fn eval_string_atom(toks: &[Tok], env: &HashMap<String, String>) -> Result<Strin
             .get(name)
             .cloned()
             .ok_or_else(|| format!("PAC: unknown name '{name}' in a string expression")),
-        [Tok::Sym(open), inner @ .., Tok::Sym(close)]
-            if open.as_str() == "(" && close.as_str() == ")" =>
-        {
+        [Tok::Sym(open), inner @ .., Tok::Sym(close)] if open.as_str() == "(" && close.as_str() == ")" => {
             eval_string_expr(inner, env)
         }
         _ => Err(format!(
@@ -878,15 +613,8 @@ enum BoolExpr {
     Or(Box<BoolExpr>, Box<BoolExpr>),
     And(Box<BoolExpr>, Box<BoolExpr>),
     Not(Box<BoolExpr>),
-    Call {
-        name: String,
-        args: Vec<Vec<Tok>>,
-    },
-    Compare {
-        lhs: Vec<Tok>,
-        rhs: Vec<Tok>,
-        negated: bool,
-    },
+    Call { name: String, args: Vec<Vec<Tok>> },
+    Compare { lhs: Vec<Tok>, rhs: Vec<Tok>, negated: bool },
     Name(String),
 }
 
@@ -961,18 +689,12 @@ impl BoolParser<'_> {
             [Tok::Ident(name)] if name == "true" => Ok(BoolExpr::Literal(true)),
             [Tok::Ident(name)] if name == "false" => Ok(BoolExpr::Literal(false)),
             [Tok::Ident(name)] => Ok(BoolExpr::Name(name.clone())),
-            [
-                Tok::Ident(name),
-                Tok::Sym(open),
-                inner @ ..,
-                Tok::Sym(close),
-            ] if open.as_str() == "(" && close.as_str() == ")" => Ok(BoolExpr::Call {
-                name: name.clone(),
-                args: split_top_level(inner, ",")
-                    .iter()
-                    .map(|part| part.to_vec())
-                    .collect(),
-            }),
+            [Tok::Ident(name), Tok::Sym(open), inner @ .., Tok::Sym(close)] if open.as_str() == "(" && close.as_str() == ")" => {
+                Ok(BoolExpr::Call {
+                    name: name.clone(),
+                    args: split_top_level(inner, ",").iter().map(|part| part.to_vec()).collect(),
+                })
+            }
             _ => Err(format!(
                 "PAC: unsupported condition '{}'",
                 lhs.iter().map(tok_text).collect::<Vec<_>>().join(" ")
@@ -1036,9 +758,7 @@ fn eval_bool_expr(expr: &BoolExpr, env: &HashMap<String, String>) -> Result<bool
         BoolExpr::Name(name) => match env.get(name).map(String::as_str) {
             Some("true") => Ok(true),
             Some("false") => Ok(false),
-            Some(other) => Err(format!(
-                "PAC: '{name}' is a string ('{other}'), not a condition"
-            )),
+            Some(other) => Err(format!("PAC: '{name}' is a string ('{other}'), not a condition")),
             None => Err(format!("PAC: unknown name '{name}' in a condition")),
         },
         BoolExpr::Compare { lhs, rhs, negated } => {
@@ -1049,11 +769,7 @@ fn eval_bool_expr(expr: &BoolExpr, env: &HashMap<String, String>) -> Result<bool
     }
 }
 
-fn eval_pac_helper(
-    name: &str,
-    args: &[Vec<Tok>],
-    env: &HashMap<String, String>,
-) -> Result<bool, String> {
+fn eval_pac_helper(name: &str, args: &[Vec<Tok>], env: &HashMap<String, String>) -> Result<bool, String> {
     let mut values = Vec::with_capacity(args.len());
     for arg in args {
         values.push(eval_string_expr(arg, env)?);
@@ -1222,9 +938,7 @@ fn exec_statement(
 /// Advances past one statement without evaluating it (an untaken `if` /
 /// `else` branch), so unsupported constructs there cannot fail the run.
 fn skip_statement(toks: &[Tok], pos: &mut usize) -> Result<(), String> {
-    let Some(tok) = toks.get(*pos).cloned() else {
-        return Ok(());
-    };
+    let Some(tok) = toks.get(*pos).cloned() else { return Ok(()) };
     match &tok {
         Tok::Sym(value) if value == "{" => {
             *pos = find_matching(toks, *pos, "{", "}")? + 1;
@@ -1261,30 +975,18 @@ mod tests {
         assert_eq!(parse_pac_result(" direct "), Ok(PacDecision::Direct));
         assert_eq!(
             parse_pac_result("PROXY proxy.corp:8080"),
-            Ok(PacDecision::Proxy {
-                host_port: "proxy.corp:8080".into()
-            })
+            Ok(PacDecision::Proxy { host_port: "proxy.corp:8080".into() })
         );
         assert_eq!(
             parse_pac_result("PROXY proxy.corp:8080; DIRECT"),
-            Ok(PacDecision::Proxy {
-                host_port: "proxy.corp:8080".into()
-            })
+            Ok(PacDecision::Proxy { host_port: "proxy.corp:8080".into() })
         );
         assert_eq!(
             parse_pac_result("PROXY [2001:db8::1]:3128"),
-            Ok(PacDecision::Proxy {
-                host_port: "[2001:db8::1]:3128".into()
-            })
+            Ok(PacDecision::Proxy { host_port: "[2001:db8::1]:3128".into() })
         );
-        assert_eq!(
-            parse_pac_result("PROXY missing-port; DIRECT"),
-            Ok(PacDecision::Direct)
-        );
-        assert_eq!(
-            parse_pac_result("PROXY proxy.corp:99999; DIRECT"),
-            Ok(PacDecision::Direct)
-        );
+        assert_eq!(parse_pac_result("PROXY missing-port; DIRECT"), Ok(PacDecision::Direct));
+        assert_eq!(parse_pac_result("PROXY proxy.corp:99999; DIRECT"), Ok(PacDecision::Direct));
     }
 
     #[test]
@@ -1292,11 +994,7 @@ mod tests {
         let socks = parse_pac_result("SOCKS5 proxy.corp:1080; DIRECT").unwrap_err();
         assert!(socks.contains("does not support"), "{socks}");
         assert!(parse_pac_result("").is_err());
-        assert!(
-            parse_pac_result("MAYBE")
-                .unwrap_err()
-                .contains("unknown directive")
-        );
+        assert!(parse_pac_result("MAYBE").unwrap_err().contains("unknown directive"));
         assert!(parse_pac_result("PROXY").is_err());
     }
 
@@ -1339,8 +1037,7 @@ mod tests {
     fn a_typical_corp_pac_routes_by_host_pattern() {
         let script = r#"
             function FindProxyForURL(url, host) {
-                if (isPlainHostName(host)) return "DIRECT";
-                if (shExpMatch(host, "*.corp.example")) {
+                if (isPlainHostName(host) || shExpMatch(host, "*.corp.example")) {
                     return "PROXY proxy.corp.example:8080";
                 }
                 return "DIRECT";
@@ -1348,18 +1045,10 @@ mod tests {
         "#;
         assert_eq!(
             evaluate_pac(script, "http://api.corp.example/items").unwrap(),
-            PacDecision::Proxy {
-                host_port: "proxy.corp.example:8080".into()
-            }
+            PacDecision::Proxy { host_port: "proxy.corp.example:8080".into() }
         );
-        assert_eq!(
-            evaluate_pac(script, "http://intranet/").unwrap(),
-            PacDecision::Direct
-        );
-        assert_eq!(
-            evaluate_pac(script, "https://example.com/").unwrap(),
-            PacDecision::Direct
-        );
+        assert_eq!(evaluate_pac(script, "http://intranet/").unwrap(), PacDecision::Direct);
+        assert_eq!(evaluate_pac(script, "https://example.com/").unwrap(), PacDecision::Direct);
     }
 
     #[test]
@@ -1378,26 +1067,15 @@ mod tests {
         "#;
         assert_eq!(
             evaluate_pac(script, "http://10.4.5.6/").unwrap(),
-            PacDecision::Proxy {
-                host_port: "proxy.corp.example:8080".into()
-            }
+            PacDecision::Proxy { host_port: "proxy.corp.example:8080".into() }
         );
-        assert_eq!(
-            evaluate_pac(script, "http://blocked.corp.example/").unwrap(),
-            PacDecision::Direct
-        );
-        assert_eq!(
-            evaluate_pac(script, "http://8.8.8.8/").unwrap(),
-            PacDecision::Direct
-        );
+        assert_eq!(evaluate_pac(script, "http://blocked.corp.example/").unwrap(), PacDecision::Direct);
+        assert_eq!(evaluate_pac(script, "http://8.8.8.8/").unwrap(), PacDecision::Direct);
 
-        let concat =
-            r#"function FindProxyForURL(url, host) { return "PROXY " + "proxy.corp:3128"; }"#;
+        let concat = r#"function FindProxyForURL(url, host) { return "PROXY " + "proxy.corp:3128"; }"#;
         assert_eq!(
             evaluate_pac(concat, "http://example.com/").unwrap(),
-            PacDecision::Proxy {
-                host_port: "proxy.corp:3128".into()
-            }
+            PacDecision::Proxy { host_port: "proxy.corp:3128".into() }
         );
     }
 
@@ -1411,39 +1089,19 @@ mod tests {
             }
         "#;
         // dnsResolve is outside the subset, but this branch is not taken.
-        assert_eq!(
-            evaluate_pac(script, "http://intranet/").unwrap(),
-            PacDecision::Direct
-        );
-        // Taken (an IP-literal host, so dnsResolve needs no network), the
-        // registered helper answers and the branch routes via proxy.
-        assert_eq!(
-            evaluate_pac(script, "http://10.0.0.5/").unwrap(),
-            PacDecision::Proxy {
-                host_port: "proxy.corp:8080".into()
-            }
-        );
+        assert_eq!(evaluate_pac(script, "http://intranet/").unwrap(), PacDecision::Direct);
+        // Taken, it is a clear error instead of a guess.
+        let err = evaluate_pac(script, "http://api.example.com/").unwrap_err();
+        assert!(err.contains("unsupported PAC helper 'dnsResolve'"), "{err}");
     }
 
     #[test]
     fn missing_function_and_missing_return_are_errors() {
-        assert!(
-            evaluate_pac("var x = 1;", "http://example.com/")
-                .unwrap_err()
-                .contains("FindProxyForURL")
-        );
+        assert!(evaluate_pac("var x = 1;", "http://example.com/").unwrap_err().contains("FindProxyForURL"));
         let script = "function FindProxyForURL(url, host) { var p = \"PROXY x:1\"; }";
-        assert!(
-            evaluate_pac(script, "http://example.com/")
-                .unwrap_err()
-                .contains("returned nothing")
-        );
+        assert!(evaluate_pac(script, "http://example.com/").unwrap_err().contains("returned nothing"));
         let socks = "function FindProxyForURL(url, host) { return \"SOCKS proxy.corp:1080\"; }";
-        assert!(
-            evaluate_pac(socks, "http://example.com/")
-                .unwrap_err()
-                .contains("does not support")
-        );
+        assert!(evaluate_pac(socks, "http://example.com/").unwrap_err().contains("does not support"));
     }
 
     #[test]
@@ -1456,92 +1114,9 @@ mod tests {
         "#;
         assert_eq!(
             evaluate_pac(script, "https://api.corp.example/x").unwrap(),
-            PacDecision::Proxy {
-                host_port: "proxy.corp:8443".into()
-            }
+            PacDecision::Proxy { host_port: "proxy.corp:8443".into() }
         );
-        assert_eq!(
-            evaluate_pac(script, "http://api.corp.example/x").unwrap(),
-            PacDecision::Direct
-        );
-    }
-
-    #[test]
-    fn full_javascript_with_user_functions_loops_and_regex_runs() {
-        let script = r#"
-            function isInternal(host) {
-                const suffixes = [".corp.example", ".lan"];
-                for (let i = 0; i < suffixes.length; i++) {
-                    if (host.endsWith(suffixes[i])) return true;
-                }
-                return /special/.test(host);
-            }
-            function FindProxyForURL(url, host) {
-                if (isInternal(host) || isPlainHostName(host)) return "DIRECT";
-                return "PROXY proxy.example:3128";
-            }
-        "#;
-        assert_eq!(
-            evaluate_pac(script, "http://api.corp.example/").unwrap(),
-            PacDecision::Direct
-        );
-        assert_eq!(
-            evaluate_pac(script, "http://special.example.com/").unwrap(),
-            PacDecision::Direct
-        );
-        assert_eq!(
-            evaluate_pac(script, "http://example.com/").unwrap(),
-            PacDecision::Proxy {
-                host_port: "proxy.example:3128".into()
-            }
-        );
-    }
-
-    #[test]
-    fn dns_helpers_are_registered() {
-        let script = r#"
-            function FindProxyForURL(url, host) {
-                if (dnsResolve(host) === host && isInNet(host, "127.0.0.0", "255.0.0.0")) {
-                    return "DIRECT";
-                }
-                return "PROXY p:8080";
-            }
-        "#;
-        assert_eq!(
-            evaluate_pac(script, "http://127.0.0.1/").unwrap(),
-            PacDecision::Direct
-        );
-        assert_eq!(
-            evaluate_pac(script, "http://example.com/").unwrap(),
-            PacDecision::Proxy {
-                host_port: "p:8080".into()
-            }
-        );
-    }
-
-    #[test]
-    fn an_infinite_loop_is_bounded_by_the_iteration_limit() {
-        let script = r#"
-            function FindProxyForURL(url, host) {
-                while (true) {}
-                return "DIRECT";
-            }
-        "#;
-        assert!(evaluate_pac(script, "http://example.com/").is_err());
-    }
-
-    #[test]
-    fn the_subset_evaluator_still_runs_on_its_own() {
-        let script = r#"
-            function FindProxyForURL(url, host) {
-                if (!shExpMatch(host, "*.internal")) return "PROXY p:9000";
-                return "DIRECT";
-            }
-        "#;
-        assert_eq!(
-            evaluate_pac_subset(script, "http://api.internal/").unwrap(),
-            PacDecision::Direct
-        );
+        assert_eq!(evaluate_pac(script, "http://api.corp.example/x").unwrap(), PacDecision::Direct);
     }
 
     #[test]

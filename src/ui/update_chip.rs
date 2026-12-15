@@ -26,15 +26,7 @@ pub struct Chip<'a> {
 
 /// `None` while there is nothing worth showing.
 pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
-    let chip = |label, detail, hint, action, failed| {
-        Some(Chip {
-            label,
-            detail,
-            hint,
-            action,
-            failed,
-        })
-    };
+    let chip = |label, detail, hint, action, failed| Some(Chip { label, detail, hint, action, failed });
     match update {
         UpdateState::Available(info) => chip(
             "Update available",
@@ -51,24 +43,14 @@ pub fn describe(update: &UpdateState) -> Option<Chip<'_>> {
             Some(UpdateMsg::Restart),
             false,
         ),
-        UpdateState::Failed(err) => chip(
-            "Update failed",
-            None,
-            Some(err.as_str()),
-            Some(UpdateMsg::Dismiss),
-            true,
-        ),
+        UpdateState::Failed(err) => chip("Update failed", None, Some(err.as_str()), Some(UpdateMsg::Dismiss), true),
         UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate => None,
     }
 }
 
 pub fn chip<'a>(update: &'a UpdateState, t: &'a Tokens) -> Option<Element<'a, Message>> {
     let c = describe(update)?;
-    let accent = if c.failed {
-        t.status.error
-    } else {
-        t.accent_text
-    };
+    let accent = if c.failed { t.status.error } else { t.accent_text };
     let mut content = row![
         icons::update().size(TEXT_SM).color(accent),
         text(c.label).size(TEXT_CAPTION).color(t.text),
@@ -78,11 +60,7 @@ pub fn chip<'a>(update: &'a UpdateState, t: &'a Tokens) -> Option<Element<'a, Me
     if let Some(detail) = c.detail {
         content = content.push(text(detail).size(TEXT_CAPTION).color(t.text_muted));
     }
-    let tint = if c.failed {
-        t.error_soft
-    } else {
-        t.accent_soft
-    };
+    let tint = if c.failed { t.error_soft } else { t.accent_soft };
     let pill = button(content)
         .height(HEIGHT)
         .padding(Padding::from([0.0, SPACE_MD]))
@@ -109,11 +87,7 @@ mod tests {
 
     #[test]
     fn quiet_states_show_no_chip() {
-        for state in [
-            UpdateState::Idle,
-            UpdateState::Checking,
-            UpdateState::UpToDate,
-        ] {
+        for state in [UpdateState::Idle, UpdateState::Checking, UpdateState::UpToDate] {
             assert!(describe(&state).is_none(), "{state:?}");
         }
     }

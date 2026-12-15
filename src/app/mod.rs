@@ -202,9 +202,6 @@ pub struct AppState {
     pub keybinding_drafts: std::collections::BTreeMap<String, String>,
     /// Why the last chord text did not parse, shown under the list.
     pub keybinding_error: Option<String>,
-    /// Action id currently listening for a captured chord
-    /// (Settings → Shortcuts press-to-capture). Not persisted.
-    pub keybinding_capture: Option<String>,
 
     /// The session has changes not yet handed to the store.
     pub session_dirty: bool,
@@ -267,11 +264,7 @@ impl AppState {
     /// and text included).
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
         let typed = std::time::Duration::from_millis(self.default_timeout_ms);
-        if typed >= MIN_TIMEOUT {
-            typed
-        } else {
-            nyawit_core::run::SendOptions::default().timeout
-        }
+        if typed >= MIN_TIMEOUT { typed } else { nyawit_core::run::SendOptions::default().timeout }
     }
 
     /// Whether the typed timeout is being replaced by the stock one.
@@ -352,10 +345,7 @@ impl AppState {
                 tab.body_editor.has_keyboard_focus()
                     || tab.graphql_variables_editor.has_keyboard_focus()
                     || (tab.body_type == crate::domain::request::BodyType::FormData
-                        && tab
-                            .form_viewers
-                            .values()
-                            .any(|v| v.editor().has_keyboard_focus()))
+                        && tab.form_viewers.values().any(|v| v.editor().has_keyboard_focus()))
             }
             RequestTab::Scripts => {
                 tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()
@@ -383,14 +373,10 @@ impl AppState {
         } else {
             (&tab.undo, iced_code_editor::CodeEditor::can_undo)
         };
-        let spent =
-            |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
+        let spent = |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
         let body_editor_spent = tab.active_request_tab == crate::message::RequestTab::Body
             && (spent(&tab.body_editor) || spent(&tab.graphql_variables_editor));
-        !(body_editor_spent
-            && steps
-                .last()
-                .is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
+        !(body_editor_spent && steps.last().is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
     }
 }
 
@@ -488,12 +474,7 @@ pub(crate) fn settle(state: &mut AppState, task: iced::Task<crate::message::Mess
             ),
         None => Vec::new(),
     };
-    messages.extend(
-        state
-            .store
-            .as_ref()
-            .map_or_else(Default::default, store::Store::failed_so_far),
-    );
+    messages.extend(state.store.as_ref().map_or_else(Default::default, store::Store::failed_so_far));
     for message in messages {
         let next = crate::app::update::update(state, message);
         settle(state, next);

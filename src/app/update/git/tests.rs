@@ -588,10 +588,7 @@ fn deleting_a_repositorys_collection_leaves_its_jobs_working() {
     let (mut state, dir) = app("git-delete-owned");
     with_team_repo(&mut state, dir.path());
     let delete = crate::state::sidebar::DeleteTarget::Collection("col-auth".into());
-    send(
-        &mut state,
-        Message::Sidebar(SidebarMsg::DeleteAsked(delete)),
-    );
+    send(&mut state, Message::Sidebar(SidebarMsg::DeleteAsked(delete)));
     send(&mut state, Message::Sidebar(SidebarMsg::DeleteConfirmed));
     assert!(state.collections.is_empty());
 
@@ -600,10 +597,7 @@ fn deleting_a_repositorys_collection_leaves_its_jobs_working() {
     let read = store.now(move |s| Ok(jobs::read_collections(s.connection(), &ids)));
     assert!(read.is_ok(), "{:?}", read.err());
     let saved = repos::load(&state.data_dir);
-    assert!(
-        saved.iter().all(|r| r.collection_ids.is_empty()),
-        "{saved:?}"
-    );
+    assert!(saved.iter().all(|r| r.collection_ids.is_empty()), "{saved:?}");
 }
 
 // ── Commit identity (bug 12) ──────────────────────────────────────────────────
@@ -733,10 +727,7 @@ fn a_request_saved_during_a_pull_keeps_its_saved_version() {
     let in_db = crate::services::storage::get_requests(&state.db(), "col-auth").unwrap();
     assert_eq!(in_db[0].url, "https://saved.during.pull");
     let status = state.status_message.clone().unwrap();
-    assert!(
-        status.contains("Auth service changed while git ran"),
-        "{status}"
-    );
+    assert!(status.contains("Auth service changed while git ran"), "{status}");
 }
 
 #[test]
@@ -746,10 +737,7 @@ fn a_collection_deleted_during_a_pull_stays_deleted() {
     let pull = synced(&state, repos::LOCAL_ID, unchanged_upstream());
 
     let delete = crate::state::sidebar::DeleteTarget::Collection("col-auth".into());
-    send(
-        &mut state,
-        Message::Sidebar(SidebarMsg::DeleteAsked(delete)),
-    );
+    send(&mut state, Message::Sidebar(SidebarMsg::DeleteAsked(delete)));
     send(&mut state, Message::Sidebar(SidebarMsg::DeleteConfirmed));
     settle(&mut state, pull);
 
@@ -861,7 +849,9 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
         }
         let moved = ["req-post", "req-full", "req-patch"];
         let holds_moved = |requests: &[crate::domain::collection::SavedRequest]| {
-            moved.iter().all(|id| requests.iter().any(|r| r.id == *id))
+            moved
+                .iter()
+                .all(|id| requests.iter().any(|r| r.id == *id))
         };
         assert!(holds_moved(&state.requests["col-auth"]), "{order:?}");
         assert!(
@@ -870,7 +860,6 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
                 .any(|r| moved.contains(&r.id.as_str())),
             "{order:?}"
         );
-        crate::app::boot::persist_file_workspace(&state);
         drop(state);
 
         let back = crate::app::boot::load(dir.path().join("data"));

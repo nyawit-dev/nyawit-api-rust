@@ -20,5 +20,4 @@ pub use client::{
 };
 pub use nyawit_core::jwt::{make_jwt, make_jwt_at};
 pub use oauth::{TokenResponse, exchange_code, refresh, run_browser_flow};
-pub use response::cleanup_response_spool;
 pub use transport::ReqwestTransport;

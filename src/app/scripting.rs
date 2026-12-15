@@ -12,10 +12,7 @@ use super::AppState;
 /// would.
 pub(crate) fn save_env_changes(state: &AppState, env_id: Option<&str>, outcome: &ScriptsOutcome) {
     if outcome.env_changed
-        && let Some(env) = state
-            .environments
-            .iter()
-            .find(|e| Some(e.id.as_str()) == env_id)
+        && let Some(env) = state.environments.iter().find(|e| Some(e.id.as_str()) == env_id)
     {
         state.write(vec![Change::PutEnvironment(env.clone())]);
     }
@@ -36,11 +33,7 @@ mod tests {
         ScriptInput::pre_request(&tab.to_request(), env)
     }
 
-    fn test_host_input(
-        tab: &RequestTabState,
-        env: Option<&AppEnvironment>,
-        resp: &HttpResponse,
-    ) -> ScriptInput {
+    fn test_host_input(tab: &RequestTabState, env: Option<&AppEnvironment>, resp: &HttpResponse) -> ScriptInput {
         ScriptInput::test(&tab.to_request(), env, resp)
     }
 
@@ -79,7 +72,6 @@ mod tests {
             body_size: 2,
             wire_size: None,
             body_stored: true,
-            body_file: None,
             is_binary: false,
             binary_data: None,
             duration_ms: 5,
@@ -181,7 +173,6 @@ mod tests {
             body_size: 13,
             wire_size: None,
             body_stored: true,
-            body_file: None,
             is_binary: false,
             binary_data: None,
             duration_ms: 5,
@@ -209,7 +200,6 @@ mod tests {
             body_size: 11,
             wire_size: None,
             body_stored: true,
-            body_file: None,
             is_binary: false,
             binary_data: None,
             duration_ms: 5,
