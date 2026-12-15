@@ -1790,7 +1790,12 @@ impl TabManager {
             return;
         }
         if self.tabs.len() == 1 {
+            // The replacement inherits the closed tab's revealed flag: a
+            // user who already started working must not bounce back to
+            // the Start card when closing their last tab.
+            let revealed = self.tabs[0].revealed;
             self.tabs[0] = RequestTabState::new();
+            self.tabs[0].revealed = revealed;
             return;
         }
         self.tabs.remove(idx);

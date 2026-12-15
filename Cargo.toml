@@ -90,7 +90,9 @@ uuid = { version = "1", features = ["v4"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`, so the one audited site (setting WGPU_POWER_PREF
+# before any threads exist in src/main.rs) can allow it locally.
+unsafe_code = "deny"
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]

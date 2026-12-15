@@ -1,0 +1,44 @@
+name: Golden fixtures (bless)
+
+# Manual only: regenerates the golden fixtures on the Linux runner after
+# an intentional format change (see "Golden format tests" in
+# docs/DEVELOPMENT.md). Blessing is refused while the CI env var is set,
+# hence `env -u CI`. Download the artifact, review the diff against the
+# legacy copies, and commit the result.
+on:
+  workflow_dispatch:
+
+jobs:
+  bless:
+    name: Bless golden fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev \
+            libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake \
+            build-essential
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache build artefacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Bless goldens
+        shell: bash
+        run: >
+          env -u CI NYAWIT_BLESS=1
+          cargo test --bin nyawit golden_tests -- --nocapture
+
+      - name: Upload goldens
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-fixtures
+          path: tests/fixtures/golden/
+          if-no-files-found: error
+          retention-days: 30

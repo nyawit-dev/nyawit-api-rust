@@ -1589,7 +1589,8 @@ mod command_import_tests {
     /// so the state drops before its directory.
     fn app() -> (TempDir, AppState) {
         let dir = TempDir::new("request-import");
-        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.reveal_active();
         (dir, state)
     }
 
@@ -3045,6 +3046,9 @@ mod close_tab_tests {
     /// Tabs A, B and a modified C.
     fn three_tabs(dir: &TempDir) -> (AppState, Vec<String>) {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        // Reveal the startup placeholder first, or the first new_tab
+        // replaces it instead of adding a second tab.
+        state.tabs.reveal_active();
         state.tabs.new_tab();
         state.tabs.new_tab();
         state.tabs.tabs[2].modified = true;
@@ -3405,6 +3409,7 @@ mod tab_routing_tests {
         let dir = TempDir::new("import-clipboard-tab");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let read = handle(&mut state, RequestMsg::ImportFromClipboard);
+        state.tabs.reveal_active();
         state.tabs.new_tab();
         deliver(
             &mut state,
@@ -3419,6 +3424,7 @@ mod tab_routing_tests {
         let dir = TempDir::new("import-file-tab");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let origin = state.tabs.active_tab().id.clone();
+        state.tabs.reveal_active();
         state.tabs.new_tab();
         let ready = |tab_id: &str| RequestMsg::ImportFileReady {
             tab_id: tab_id.to_owned(),
@@ -3460,6 +3466,7 @@ mod tab_routing_tests {
         ];
         let dir = TempDir::new("paste-tab");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state.tabs.reveal_active();
         state.tabs.new_tab();
         for (edited, text) in editors {
             state.tabs.switch_to(0);

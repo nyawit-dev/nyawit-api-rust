@@ -15,14 +15,24 @@ pub use nyawit_http::sse::SseEvent;
 /// becomes `https://` (case-insensitively); anything else is unchanged, so
 /// a plain `http://` URL also works.
 pub fn http_url(url: &str) -> String {
-    let lower = url.trim_start().to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("sses://") {
-        format!("https://{rest}")
-    } else if let Some(rest) = lower.strip_prefix("sse://") {
-        format!("http://{rest}")
-    } else {
-        url.trim_start().to_owned()
+    let trimmed = url.trim_start();
+    for (sse_scheme, http_scheme) in [("sses://", "https://"), ("sse://", "http://")] {
+        if let Some(prefix) = trimmed.get(..sse_scheme.len())
+            && prefix.eq_ignore_ascii_case(sse_scheme)
+        {
+            let rest = &trimmed[sse_scheme.len()..];
+            // The scheme match is case-insensitive and the host is
+            // case-insensitive too, but the path is case-sensitive and
+            // must survive untouched.
+            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            return format!(
+                "{http_scheme}{}{}",
+                rest[..authority_end].to_ascii_lowercase(),
+                &rest[authority_end..]
+            );
+        }
     }
+    trimmed.to_owned()
 }
 
 /// Opens an event stream: a GET of `url` carrying `headers` (plus the SSE

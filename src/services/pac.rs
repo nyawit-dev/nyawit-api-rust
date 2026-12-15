@@ -1334,7 +1334,8 @@ mod tests {
     fn a_typical_corp_pac_routes_by_host_pattern() {
         let script = r#"
             function FindProxyForURL(url, host) {
-                if (isPlainHostName(host) || shExpMatch(host, "*.corp.example")) {
+                if (isPlainHostName(host)) return "DIRECT";
+                if (shExpMatch(host, "*.corp.example")) {
                     return "PROXY proxy.corp.example:8080";
                 }
                 return "DIRECT";
