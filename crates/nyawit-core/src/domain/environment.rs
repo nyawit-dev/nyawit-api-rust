@@ -48,7 +48,11 @@ pub fn global_environment(environments: &[AppEnvironment]) -> Option<&AppEnviron
 /// straight to `resolve`-style APIs that take an optional environment.
 ///
 fn extend_variables(variables: &mut HashMap<String, String>, layer: &HashMap<String, String>) {
-    variables.extend(layer.iter().map(|(name, value)| (name.clone(), value.clone())));
+    variables.extend(
+        layer
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
 }
 
 /// When the active environment *is* the global scope it is applied once,

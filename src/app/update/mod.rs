@@ -5,7 +5,6 @@ use crate::message::{LayoutMsg, Message};
 use super::AppState;
 
 mod app_msg;
-mod flow;
 mod git;
 mod grpc;
 mod import;
@@ -114,7 +113,6 @@ crate::message::SidebarMsg::ItemDragCancel |
 crate::message::SidebarMsg::ItemDragStray { pressed: true } |
 crate::message::SidebarMsg::ContextMenuOpened(_) |
 crate::message::SidebarMsg::ContextMenuClosed |
-crate::message::SidebarMsg::Mock(_) |
 crate::message::SidebarMsg::TreeScrolled(_)) |
 Message::Request(crate::message::RequestMsg::FormValueExpandToggled(_) |
 crate::message::RequestMsg::FormValuePagePrev(_) |
@@ -128,7 +126,6 @@ Message::Import(crate::message::ImportMsg::Url(crate::message::UrlMsg::UrlChange
 | crate::message::UrlMsg::HeaderNameChanged(_) |
 crate::message::UrlMsg::HeaderValueChanged(_))) | Message::WebSocket(_) |
 Message::Sse(_) | Message::Grpc(_) | Message::Workspace(_) | Message::Runner(_) |
-Message::Flow(_) |
 Message::Palette(crate::message::PaletteMsg::Open |
 crate::message::PaletteMsg::Close |
 crate::message::PaletteMsg::QueryChanged(_) |
@@ -169,7 +166,6 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Git(msg) => git::handle(state, msg),
         Message::Import(msg) => import::handle(state, msg),
         Message::Runner(msg) => runner::handle(state, msg),
-        Message::Flow(msg) => flow::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
         Message::Layout(msg) => handle_layout(state, msg),

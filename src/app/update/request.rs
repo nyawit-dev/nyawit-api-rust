@@ -380,6 +380,21 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
             return super::app_msg::focus_url_bar(state);
         }
+        RequestMsg::NewTabOf(kind) => {
+            state.tabs.new_tab_of(kind);
+            return super::app_msg::focus_url_bar(state);
+        }
+        RequestMsg::ProtocolChanged(kind) => {
+            if tab.ws.connected || tab.ws.connecting || tab.sse.connected || tab.sse.connecting {
+                // A live stream belongs to the old protocol; converting
+                // under it would leave the feed lying about its URL.
+                state.status_message =
+                    Some("Disconnect first — a tab can't change protocol while connected".to_owned());
+            } else if tab.kind() != kind {
+                tab.set_kind(kind);
+                tab.modified = true;
+            }
+        }
         RequestMsg::CloseTab(id) => {
             request_close(state, id);
             return Task::none();

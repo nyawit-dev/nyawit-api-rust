@@ -46,11 +46,11 @@ pub fn view<'a>(
     let sse = tab.is_sse();
     let grpc = tab.is_grpc();
     let lead: Element<'a, Message> = if ws {
-        ws_badge(t)
+        kind_badge(tab, open_menu == Some(MenuId::Method), t, "WS")
     } else if sse {
-        sse_badge(t)
+        kind_badge(tab, open_menu == Some(MenuId::Method), t, "SSE")
     } else if grpc {
-        grpc_badge(t)
+        kind_badge(tab, open_menu == Some(MenuId::Method), t, "gRPC")
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
@@ -197,7 +197,7 @@ fn method_trigger_style(t: &Tokens, status: iced::widget::button::Status, open: 
 }
 
 fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Message>> {
-    HttpMethod::all()
+    let mut entries: Vec<Entry<'a, Message>> = HttpMethod::all()
         .iter()
         .map(|m| {
             Item::new(m.as_str(), Message::Request(RequestMsg::MethodChanged(m.clone())))
@@ -205,40 +205,55 @@ fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Mes
                 .checked(&tab.method == m)
                 .into()
         })
+        .collect();
+    entries.push(Entry::Separator);
+    entries.extend(protocol_entries(tab));
+    entries
+}
+
+/// The protocol kinds, for switching this tab between HTTP, WebSocket,
+/// SSE and gRPC (the URL scheme is rewritten, the host stays).
+fn protocol_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
+    crate::message::RequestKind::ALL
+        .iter()
+        .map(|kind| {
+            Item::new(
+                kind.label(),
+                Message::Request(RequestMsg::ProtocolChanged(*kind)),
+            )
+            .checked(tab.kind() == *kind)
+            .into()
+        })
         .collect()
 }
 
-fn ws_badge(t: &Tokens) -> Element<'_, Message> {
-    container(text("WS").font(MONO).size(TEXT_SM).color(t.accent_text))
-        .center_y(Length::Fill)
-        .width(METHOD_WIDTH)
-        .padding(Padding {
-            left: SPACE_LG,
-            ..Padding::ZERO
-        })
-        .into()
-}
-
-fn grpc_badge(t: &Tokens) -> Element<'_, Message> {
-    container(text("gRPC").font(MONO).size(TEXT_SM).color(t.accent_text))
-        .center_y(Length::Fill)
-        .width(METHOD_WIDTH)
-        .padding(Padding {
-            left: SPACE_LG,
-            ..Padding::ZERO
-        })
-        .into()
-}
-
-fn sse_badge(t: &Tokens) -> Element<'_, Message> {
-    container(text("SSE").font(MONO).size(TEXT_SM).color(t.accent_text))
-        .center_y(Length::Fill)
-        .width(METHOD_WIDTH)
-        .padding(Padding {
-            left: SPACE_LG,
-            ..Padding::ZERO
-        })
-        .into()
+/// The `WS`/`SSE`/`gRPC` lead of a non-HTTP tab: a menu button, so the tab
+/// can be converted back to HTTP (or to another protocol) from here.
+fn kind_badge<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens, label: &'a str) -> Element<'a, Message> {
+    let trigger = iced::widget::button(
+        row![
+            text(label).font(MONO).size(TEXT_SM).color(t.accent_text),
+            Space::new().width(Length::Fill),
+            icons::chevron_down().size(TEXT_SM).color(t.text_muted),
+        ]
+        .align_y(Alignment::Center)
+        .height(Length::Fill),
+    )
+    .on_press(Message::App(AppMsg::MenuToggled(MenuId::Method)))
+    .width(METHOD_WIDTH)
+    .height(Length::Fill)
+    .padding(Padding {
+        left: SPACE_LG,
+        right: SPACE_MD,
+        ..Padding::ZERO
+    })
+    .style(move |_, status| method_trigger_style(t, status, open));
+    let panel = open.then(|| menu::panel(t, protocol_entries(tab), METHOD_WIDTH + SPACE_LG * 4.0));
+    row![
+        menu::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed)),
+        crate::ui::components::vsep(t, CONTROL_XL - 2.0),
+    ]
+    .into()
 }
 
 fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {

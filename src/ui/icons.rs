@@ -6,6 +6,16 @@ use iced::{
 /// The embedded icon font. The family name `lucide` is the one baked into the TTF.
 pub const ICON_FONT: iced::Font = iced::Font::with_name("lucide");
 
+/// The app logo, decoded once for the process. Building a fresh
+/// `image::Handle::from_bytes` on every frame made the title-bar logo (and
+/// the start/settings logos) flicker: each redraw handed the renderer a
+/// new handle to upload instead of the cached texture.
+pub fn logo_handle() -> iced::widget::image::Handle {
+    static LOGO_BYTES: &[u8] = include_bytes!("../../public/icon.png");
+    static HANDLE: std::sync::OnceLock<iced::widget::image::Handle> = std::sync::OnceLock::new();
+    HANDLE.get_or_init(|| iced::widget::image::Handle::from_bytes(LOGO_BYTES)).clone()
+}
+
 /// Default on-screen size for an icon glyph.
 const DEFAULT_SIZE: f32 = crate::ui::theme::ICON_LG;
 

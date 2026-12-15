@@ -17,14 +17,9 @@
 //! collections/<slug>-<id>/<folder>/folder.nyawit.yaml
 //! collections/<slug>-<id>/<folder>/<request>.nyawit.yaml
 //! environments/<slug>.nyawit.yaml
-//! flows/<slug>-<shortid>.nyawit.yaml     one saved flow
 //! .gitignore                            index cache + app database
 //! .nyawit/index.db                      rebuildable index (never committed)
 //! ```
-//! Flows need no secret stripping: a flow stores only request ids and
-//! extract rules (source paths plus the *names* of the variables values
-//! bind into at run time) — never credentials or extracted values, which
-//! live only in the local environment/database.
 //! Every write is atomic (temp file + rename in the same directory).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -34,7 +29,6 @@ use std::time::UNIX_EPOCH;
 
 use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
-use nyawit_core::domain::flow::Flow;
 use nyawit_core::domain::group::Group;
 use nyawit_core::secrets::{is_credential_name, is_secret_value, strip_secrets};
 use rusqlite::{Connection, params};
@@ -115,14 +109,6 @@ struct RequestFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct FlowFile {
-    nyawit: u32,
-    kind: String,
-    #[serde(flatten)]
-    flow: Flow,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 struct EnvironmentFile {
     nyawit: u32,
     kind: String,
@@ -152,7 +138,6 @@ pub struct FileWorkspaceData {
     pub groups: Vec<Group>,
     pub requests: Vec<SavedRequest>,
     pub environments: Vec<AppEnvironment>,
-    pub flows: Vec<Flow>,
 }
 
 /// A workspace folder plus its index cache.
@@ -345,10 +330,6 @@ impl FileWorkspace {
                         is_active: false,
                     });
                 }
-                "flow" => {
-                    let file: FlowFile = parse_file(&full)?;
-                    data.flows.push(file.flow);
-                }
                 _ => {}
             }
         }
@@ -378,7 +359,6 @@ impl FileWorkspace {
         data.groups.sort_by_key(|g| g.sort_order);
         data.requests.sort_by_key(|r| r.sort_order);
         data.environments.sort_by(|a, b| a.name.cmp(&b.name));
-        data.flows.sort_by_key(|f| f.created_at);
         Ok(data)
     }
 
@@ -393,22 +373,7 @@ impl FileWorkspace {
         requests: &[SavedRequest],
         environments: &[AppEnvironment],
     ) -> Result<usize> {
-        self.sync_from_with_flows(collections, groups, requests, environments, &[])
-    }
-
-    /// Like [`sync_from`](Self::sync_from), plus the workspace's flows: one
-    /// `flows/<slug>-<shortid>.nyawit.yaml` per flow, removed when the flow
-    /// is gone. Flows whose collection isn't in `collections` are skipped,
-    /// like requests without a parent.
-    pub fn sync_from_with_flows(
-        &mut self,
-        collections: &[Collection],
-        groups: &[Group],
-        requests: &[SavedRequest],
-        environments: &[AppEnvironment],
-        flows: &[Flow],
-    ) -> Result<usize> {
-        let desired = desired_files(collections, groups, requests, environments, flows)?;
+        let desired = desired_files(collections, groups, requests, environments)?;
         self.sync_desired(&desired)
     }
 
@@ -526,39 +491,6 @@ impl FileWorkspace {
     }
 }
 
-/// The workspace's flows straight from `root/flows/*.nyawit.yaml`, oldest
-/// first — no index, manifest or database touched, so a read-only boot (or
-/// one whose database couldn't open) can still list them. A missing flows
-/// folder reads as no flows; callers that must tell "no flows yet" from
-/// "all flows deleted" check for the folder themselves.
-pub fn load_flows_from_files(root: &Path) -> Result<Vec<Flow>> {
-    fn collect(dir: &Path, out: &mut Vec<Flow>) -> Result<()> {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return Ok(());
-        };
-        for entry in entries {
-            let entry = entry.map_err(|e| FileWorkspaceError::io("read", dir, e))?;
-            let path = entry.path();
-            if path.is_dir() {
-                collect(&path, out)?;
-            } else if path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().ends_with(".nyawit.yaml"))
-            {
-                let file: FlowFile = parse_file(&path)?;
-                if file.kind == "flow" {
-                    out.push(file.flow);
-                }
-            }
-        }
-        Ok(())
-    }
-    let mut flows = Vec::new();
-    collect(&root.join("flows"), &mut flows)?;
-    flows.sort_by_key(|f| f.created_at);
-    Ok(flows)
-}
-
 fn open_index(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).map_err(|e| index_err(&e))?;
     let version: i64 = conn
@@ -620,11 +552,11 @@ fn hash(text: &str) -> String {
     format!("{hash:016x}")
 }
 
-/// Every managed `*.nyawit.yaml` under collections/, environments/ and
-/// flows/, relative path -> (mtime millis, size).
+/// Every managed `*.nyawit.yaml` under collections/ and environments/,
+/// relative path -> (mtime millis, size).
 fn scan(root: &Path) -> Result<HashMap<String, (i64, i64)>> {
     let mut found = HashMap::new();
-    for dir in ["collections", "environments", "flows"] {
+    for dir in ["collections", "environments"] {
         scan_dir(root, &root.join(dir), &mut found)?;
     }
     Ok(found)
@@ -719,7 +651,6 @@ fn desired_files(
     groups: &[Group],
     requests: &[SavedRequest],
     environments: &[AppEnvironment],
-    flows: &[Flow],
 ) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     let group_by_id: HashMap<&str, &Group> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
@@ -815,31 +746,6 @@ fn desired_files(
     for environment in environments {
         let (path, content) = environment_file(environment)?;
         files.insert(path, content);
-    }
-    // Flows: no stripping (see the module docs) — only flows of collections
-    // in this workspace get a file, like parentless requests.
-    let mut flow_names: HashSet<String> = HashSet::new();
-    for flow in flows {
-        if !collections.iter().any(|c| c.id == flow.collection_id) {
-            continue;
-        }
-        let mut name = format!(
-            "flows/{}-{}.nyawit.yaml",
-            slug(&flow.name),
-            short_id(&flow.id)
-        );
-        if !flow_names.insert(name.clone()) {
-            name = format!("flows/{}-{}.nyawit.yaml", slug(&flow.name), flow.id);
-            flow_names.insert(name.clone());
-        }
-        files.insert(
-            name,
-            to_yaml(&FlowFile {
-                nyawit: FORMAT_VERSION,
-                kind: "flow".into(),
-                flow: flow.clone(),
-            })?,
-        );
     }
     Ok(files)
 }
@@ -1036,10 +942,16 @@ mod tests {
         ws.sync_from(&[with_vars], &[], &[], &[]).unwrap();
         let text = fs::read_to_string(&collection_file).unwrap();
         assert!(text.contains("base_url"), "{text}");
-        assert!(!text.contains("sekret-token"), "secrets never reach git: {text}");
+        assert!(
+            !text.contains("sekret-token"),
+            "secrets never reach git: {text}"
+        );
 
         let data = ws.load_all().unwrap();
-        assert_eq!(data.collections[0].variables["base_url"], "https://api.example");
+        assert_eq!(
+            data.collections[0].variables["base_url"],
+            "https://api.example"
+        );
         assert_eq!(data.collections[0].variables["api_token"], "");
     }
 
@@ -1071,87 +983,6 @@ mod tests {
         let ws = FileWorkspace::open(dir.path(), "Team").unwrap();
         assert_eq!(ws.entries().unwrap().len(), 3);
         assert_eq!(ws.load_all().unwrap().requests[0].name, "Create invoice v2");
-    }
-
-    fn flow() -> Flow {
-        use nyawit_core::domain::flow::{ExtractRule, ExtractSource};
-        let mut flow = Flow {
-            id: "flow-1".into(),
-            name: "Login flow".into(),
-            collection_id: "col-1".into(),
-            steps: Vec::new(),
-            created_at: 3,
-        };
-        flow.push_step("req-1".into());
-        flow.steps[0].extract.push(ExtractRule {
-            source: ExtractSource::BodyJsonPointer("data.token".into()),
-            var_name: "token".into(),
-        });
-        flow.steps[0].extract.push(ExtractRule {
-            source: ExtractSource::Status,
-            var_name: "code".into(),
-        });
-        flow
-    }
-
-    #[test]
-    fn flows_round_trip_and_deletion_removes_the_file() {
-        let dir = TempDir::new("file-workspace-flows");
-        let mut ws = FileWorkspace::open(dir.path(), "Team").unwrap();
-        let flow = flow();
-        let changed = ws
-            .sync_from_with_flows(&[collection()], &[], &[], &[], std::slice::from_ref(&flow))
-            .unwrap();
-        assert_eq!(changed, 2, "collection + flow");
-        let flow_file = dir.path().join("flows/login-flow-flow1.nyawit.yaml");
-        let text = fs::read_to_string(&flow_file).unwrap();
-        assert!(text.contains("kind: flow"), "{text}");
-        assert!(text.contains("var_name: token"), "{text}");
-        assert!(text.contains("req-1"), "{text}");
-
-        // Unchanged flows write nothing, like every other item.
-        assert_eq!(
-            ws.sync_from_with_flows(&[collection()], &[], &[], &[], std::slice::from_ref(&flow))
-                .unwrap(),
-            0
-        );
-        let data = ws.load_all().unwrap();
-        assert_eq!(data.flows, vec![flow]);
-
-        // Deleting the flow deletes its file (and prunes flows/).
-        ws.sync_from_with_flows(&[collection()], &[], &[], &[], &[])
-            .unwrap();
-        assert!(!flow_file.exists());
-        assert!(ws.load_all().unwrap().flows.is_empty());
-        assert_eq!(ws.entries().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn flows_of_an_unknown_collection_get_no_file() {
-        let dir = TempDir::new("file-workspace-flow-orphan");
-        let mut ws = FileWorkspace::open(dir.path(), "Team").unwrap();
-        let mut orphan = flow();
-        orphan.collection_id = "nope".into();
-        ws.sync_from_with_flows(&[collection()], &[], &[], &[], &[orphan])
-            .unwrap();
-        assert!(!dir.path().join("flows").exists());
-        assert!(ws.load_all().unwrap().flows.is_empty());
-    }
-
-    #[test]
-    fn flows_load_from_files_without_an_index_or_database() {
-        let dir = TempDir::new("file-workspace-flow-files-only");
-        {
-            let mut ws = FileWorkspace::open(dir.path(), "Team").unwrap();
-            ws.sync_from_with_flows(&[collection()], &[], &[], &[], &[flow()])
-                .unwrap();
-        }
-        // No index cache left: the files alone still yield the flows.
-        fs::remove_dir_all(dir.path().join(INDEX_DIR)).unwrap();
-        assert_eq!(load_flows_from_files(dir.path()).unwrap(), vec![flow()]);
-        // And a folder with no flows/ at all reads as none, not an error.
-        let bare = TempDir::new("file-workspace-flow-none");
-        assert!(load_flows_from_files(bare.path()).unwrap().is_empty());
     }
 
     #[test]

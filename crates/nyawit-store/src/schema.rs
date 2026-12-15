@@ -17,6 +17,7 @@ const MIGRATIONS: &[Migration] = &[
     collection_source,
     flows,
     collection_variables,
+    drop_flows,
 ];
 
 /// Opens (creating if needed) `nyawit.db` in `data_dir` and brings its
@@ -133,18 +134,16 @@ fn collection_source(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     add_column(tx, "collections", "source", "TEXT")
 }
 
-/// Saved flows: the whole flow as JSON in `data` (like requests), with the
-/// columns the list views filter and order by beside it.
-fn flows(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS flows (
-             id TEXT PRIMARY KEY,
-             collection_id TEXT NOT NULL,
-             created_at INTEGER NOT NULL DEFAULT 0,
-             data TEXT NOT NULL DEFAULT '{}'
-         );
-         CREATE INDEX IF NOT EXISTS flows_by_collection ON flows (collection_id, created_at);",
-    )
+/// The saved-flows table this step used to create. Kept as a no-op so the
+/// version numbering of the steps after it stays put; [`drop_flows`] removes
+/// the table from databases that already have it.
+fn flows(_tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    Ok(())
+}
+
+/// Flows were removed: drop their table (and its index) where it exists.
+fn drop_flows(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("DROP TABLE IF EXISTS flows;")
 }
 
 /// Per-collection variables, as JSON; `NULL` (like an empty map) for the

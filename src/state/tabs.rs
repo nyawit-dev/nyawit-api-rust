@@ -1114,6 +1114,54 @@ impl RequestTabState {
         u.starts_with("grpc://") || u.starts_with("grpcs://")
     }
 
+    /// The protocol this tab speaks, from its URL scheme (see
+    /// [`crate::message::RequestKind`]).
+    pub fn kind(&self) -> crate::message::RequestKind {
+        use crate::message::RequestKind;
+        if self.is_websocket() {
+            RequestKind::WebSocket
+        } else if self.is_sse() {
+            RequestKind::Sse
+        } else if self.is_grpc() {
+            RequestKind::Grpc
+        } else {
+            RequestKind::Http
+        }
+    }
+
+    /// Convert this tab to `kind` by rewriting the URL scheme, keeping the
+    /// host, port and path. A plain (non-TLS) scheme stays plain when
+    /// converting to HTTP (`ws://` becomes `http://`); an empty URL just
+    /// gains the kind's preset scheme. Live connections are the caller's
+    /// problem: converting never touches `ws`/`sse` runtime state.
+    pub fn set_kind(&mut self, kind: crate::message::RequestKind) {
+        use crate::message::RequestKind;
+        let url = self.url.trim();
+        let (scheme, rest) = match url.split_once("://") {
+            Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+            None => (String::new(), url),
+        };
+        let next = match kind {
+            RequestKind::Http if matches!(scheme.as_str(), "http" | "ws" | "sse" | "grpc") => {
+                format!("http://{rest}")
+            }
+            RequestKind::Http => {
+                if rest.is_empty() { String::new() } else { format!("https://{rest}") }
+            }
+            kind => {
+                let secure = scheme.ends_with('s');
+                let base = match kind {
+                    RequestKind::WebSocket => "wss",
+                    RequestKind::Sse => "sses",
+                    RequestKind::Grpc => "grpcs",
+                    RequestKind::Http => unreachable!(),
+                };
+                if secure { format!("{base}://{rest}") } else { format!("{}://{rest}", &base[..base.len() - 1]) }
+            }
+        };
+        self.set_url(next);
+    }
+
     pub fn from_saved(req: &SavedRequest) -> Self {
         let (url, params) = crate::domain::request::reconcile_url_params(&req.url, &req.params);
         Self {
@@ -1610,10 +1658,32 @@ impl TabManager {
 
     /// A new tab the user asked for, so it is revealed at once.
     pub fn new_tab(&mut self) {
+        self.new_tab_of(crate::message::RequestKind::Http);
+    }
+
+    /// A new tab preset for `kind`: titled for the protocol and opened on
+    /// its URL scheme, ready to type a host into.
+    pub fn new_tab_of(&mut self, kind: crate::message::RequestKind) {
+        // The untouched startup placeholder becomes the HTTP tab instead of
+        // sitting beside a duplicate (the `NewTab` handler does the same);
+        // a non-HTTP preset always gets its own tab.
+        if kind == crate::message::RequestKind::Http && self.shows_start() {
+            self.reveal_active();
+            return;
+        }
         let mut tab = RequestTabState::new();
+        kind.tab_title().clone_into(&mut tab.title);
+        if !kind.preset_url().is_empty() {
+            tab.set_url(kind.preset_url().to_owned());
+        }
         tab.revealed = true;
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
+        if self.shows_start() {
+            self.tabs[0] = tab;
+            self.active = 0;
+        } else {
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+        }
     }
 
     /// The workspace is a single untouched tab: show the Start card in
@@ -2173,6 +2243,53 @@ mod start_tests {
         assert!(!tabs.shows_start());
         assert_eq!(tabs.tabs.len(), 1, "replaces the startup placeholder instead of leaving two tabs");
         assert_eq!(tabs.active, 0);
+    }
+
+    #[test]
+    fn a_new_tab_of_a_kind_opens_on_its_scheme_with_its_title() {
+        use crate::message::RequestKind;
+        let mut tabs = TabManager::default();
+        tabs.new_tab_of(RequestKind::WebSocket);
+        assert_eq!(tabs.tabs.len(), 1, "replaces the startup placeholder");
+        assert!(!tabs.shows_start());
+        let tab = tabs.active_tab();
+        assert_eq!(tab.kind(), RequestKind::WebSocket);
+        assert_eq!(tab.url, "ws://");
+        assert_eq!(tab.title, "New WebSocket Request");
+
+        tabs.new_tab_of(RequestKind::Grpc);
+        assert_eq!(tabs.tabs.len(), 2);
+        assert_eq!(tabs.active_tab().url, "grpc://");
+        assert_eq!(tabs.active_tab().title, "New gRPC Request");
+
+        tabs.new_tab_of(RequestKind::Http);
+        assert_eq!(tabs.active_tab().kind(), RequestKind::Http);
+        assert_eq!(tabs.active_tab().url, "");
+        assert_eq!(tabs.active_tab().title, "New Request");
+    }
+
+    #[test]
+    fn converting_a_tab_rewrites_only_the_scheme() {
+        use crate::message::RequestKind;
+        let cases = [
+            ("https://x.io:8443/a?b=1", RequestKind::WebSocket, "wss://x.io:8443/a?b=1"),
+            ("http://x.io/a", RequestKind::WebSocket, "ws://x.io/a"),
+            ("ws://x.io/a", RequestKind::Http, "http://x.io/a"),
+            ("wss://x.io/a", RequestKind::Sse, "sses://x.io/a"),
+            ("sse://x.io/a", RequestKind::Grpc, "grpc://x.io/a"),
+            ("grpcs://x.io/a", RequestKind::Http, "https://x.io/a"),
+            ("x.io/a", RequestKind::WebSocket, "ws://x.io/a"),
+            ("", RequestKind::Sse, "sse://"),
+            ("", RequestKind::Http, ""),
+        ];
+        for (url, kind, want) in cases {
+            let mut tab = RequestTabState::new();
+            tab.set_url(url.to_owned());
+            tab.set_kind(kind);
+            assert_eq!(tab.url, want, "{url} -> {kind:?}");
+            assert_eq!(tab.kind(), kind, "{url} -> {kind:?}");
+            assert_eq!(tab.url_editor.text(), want, "the bar editor follows");
+        }
     }
 }
 

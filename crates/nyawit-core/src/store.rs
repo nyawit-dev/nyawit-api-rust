@@ -8,7 +8,6 @@ use serde::de::DeserializeOwned;
 
 use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::environment::AppEnvironment;
-use crate::domain::flow::Flow;
 use crate::domain::group::Group;
 use crate::domain::history::HistoryEntry;
 
@@ -78,11 +77,6 @@ pub enum Change {
         id: Option<String>,
     },
     DeleteEnvironment {
-        id: String,
-    },
-    /// Adds a flow, or replaces the one with its id.
-    PutFlow(Box<Flow>),
-    DeleteFlow {
         id: String,
     },
 }

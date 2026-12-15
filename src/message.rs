@@ -26,8 +26,6 @@ pub enum Message {
     ModifiersChanged(iced::keyboard::Modifiers),
     /// The collection runner dialog and its run.
     Runner(RunnerMsg),
-    /// Saved flows: the sidebar section, the editor dialog and flow runs.
-    Flow(FlowMsg),
 }
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -130,9 +128,6 @@ pub enum SidebarMsg {
     CollectionVarKeyChanged(String, String, String),
     CollectionVarValueChanged(String, String, String),
     CollectionVarRemoved(String, String),
-    /// The mock-server section at the foot of the Collections panel
-    /// (runtime only; see `state::mock`).
-    Mock(MockMsg),
 }
 
 /// The workspace switcher in the sidebar header and its dialogs.
@@ -324,6 +319,13 @@ pub enum RequestMsg {
     WsSend,
     // Tabs
     NewTab,
+    /// Open a new tab preset for `kind` (HTTP, WebSocket, SSE or gRPC), so
+    /// those protocols can be started without typing a `ws://`/`sse://`/
+    /// `grpc://` URL into an HTTP tab first.
+    NewTabOf(RequestKind),
+    /// Convert the active tab to `kind` by rewriting its URL scheme
+    /// (host, port and path are kept).
+    ProtocolChanged(RequestKind),
     /// By tab id: an index would point at another tab once an earlier
     /// close lands.
     CloseTab(String),
@@ -392,6 +394,55 @@ pub enum RequestMsg {
     OAuthTokenReceived(Result<nyawit_core::oauth::TokenResponse, String>),
 }
 
+/// The protocol a tab speaks. There is no persisted field for it: the tab's
+/// URL scheme carries it (`ws://`/`wss://`, `sse://`/`sses://`,
+/// `grpc://`/`grpcs://`, anything else is HTTP), and presets/converters in
+/// `state::tabs` rewrite that scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RequestKind {
+    #[default]
+    Http,
+    WebSocket,
+    Sse,
+    Grpc,
+}
+
+impl RequestKind {
+    /// Every kind a "new request" menu offers, HTTP first.
+    pub const ALL: [Self; 4] = [Self::Http, Self::WebSocket, Self::Sse, Self::Grpc];
+
+    /// The URL scheme a fresh tab of this kind opens on (empty for HTTP,
+    /// whose scheme is optional).
+    pub fn preset_url(self) -> &'static str {
+        match self {
+            Self::Http => "",
+            Self::WebSocket => "ws://",
+            Self::Sse => "sse://",
+            Self::Grpc => "grpc://",
+        }
+    }
+
+    /// The title a fresh tab of this kind opens with.
+    pub fn tab_title(self) -> &'static str {
+        match self {
+            Self::Http => "New Request",
+            Self::WebSocket => "New WebSocket Request",
+            Self::Sse => "New SSE Request",
+            Self::Grpc => "New gRPC Request",
+        }
+    }
+
+    /// The short label shown in menus (the full name for the palette).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Http => "HTTP",
+            Self::WebSocket => "WebSocket",
+            Self::Sse => "Server-Sent Events",
+            Self::Grpc => "gRPC",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub enum RequestTab {
     #[default]
@@ -457,6 +508,8 @@ pub enum KvField {
 pub enum MenuId {
     BodyType,
     Method,
+    /// The tab strip's "+" split button: pick a protocol for the new tab.
+    NewTabKind,
     UrlActions,
     Environment,
     OpenTabs,
@@ -752,8 +805,6 @@ pub enum ImportMsg {
     ExportIncludeSecretsToggled,
     ExportCollection(String),
     ExportCollectionJson(String),
-    /// Export dialog: Bruno `.bru` collection file.
-    ExportCollectionBruno(String),
     /// Export dialog: Bruno `OpenCollection` `.yml` file.
     ExportCollectionBrunoYaml(String),
     ExportAllCollections,
@@ -1008,90 +1059,3 @@ pub enum RunnerMsg {
     Closed,
 }
 
-// ── Flows ─────────────────────────────────────────────────────────────────────
-
-/// Messages for saved flows: the sidebar's Flows section, the flow editor
-/// dialog (steps and extracts), and running a flow through the runner
-/// dialog's slot.
-#[derive(Debug, Clone)]
-pub enum FlowMsg {
-    /// Flows read off the storage thread; also answers the first load
-    /// after boot. Err is worded for the status line.
-    Loaded(Result<Vec<crate::domain::flow::Flow>, String>),
-    /// (Re)read every flow off the storage thread — the Flows section
-    /// header asks, since flows are not part of the boot load.
-    LoadRequested,
-    /// Open the editor for the flow with this id.
-    Opened(String),
-    /// Open the editor for a new flow in the collection with this id.
-    NewRequested(String),
-    /// The flow name field changed. Applied and written through at once.
-    NameChanged(String),
-    /// Pick a request in the add-step list, by id.
-    StepRequestPicked(String),
-    /// Append the picked request as a step.
-    StepAdded,
-    /// Remove the step at this index.
-    StepRemoved(usize),
-    /// Move the step at this index one place earlier/later.
-    StepMovedUp(usize),
-    StepMovedDown(usize),
-    /// A step's extract draft source text / variable name changed.
-    ExtractSourceChanged(usize, String),
-    ExtractVarChanged(usize, String),
-    /// Turn the step's draft into an extract rule.
-    ExtractAdded(usize),
-    /// Remove extract rule `rule` of step `step`.
-    ExtractRemoved { step: usize, rule: usize },
-    /// Delete the flow with this id (sidebar row), at once.
-    DeleteRequested(String),
-    /// Run the dialog's flow from the first step.
-    RunRequested,
-    /// Stop the running flow after the step currently in flight.
-    RunCancelRequested,
-    /// A flow run finished, under the runner generation it started with.
-    RunFinished {
-        generation: u64,
-        result: Result<crate::services::runner::CollectionRun, String>,
-    },
-    /// Close the editor dialog.
-    Closed,
-}
-
-// ── Mock server ───────────────────────────────────────────────────────────────
-
-/// Messages for the mock-server section at the foot of the sidebar's
-/// Collections panel: editing the runtime-only rule drafts and starting
-/// or stopping the local mock server (`state::mock`).
-#[derive(Debug, Clone)]
-pub enum MockMsg {
-    /// Bind `127.0.0.1:0`, serve the current rules, and report the chosen
-    /// address back as [`Started`](Self::Started).
-    StartRequested,
-    /// Stop the running server (its handle is dropped).
-    StopRequested,
-    /// A start finished, under the generation it began with; a stale
-    /// generation (a workspace switch reset the section meanwhile) is
-    /// ignored. `Ok` carries the bound address.
-    Started {
-        generation: u64,
-        result: Result<std::net::SocketAddr, String>,
-    },
-    /// Open the editor on a fresh draft.
-    RuleAddRequested,
-    /// Open the editor on the rule at this index.
-    RuleEditRequested(usize),
-    /// Remove the rule at this index.
-    RuleDeleteRequested(usize),
-    /// The editor's path / method / status / content-type fields.
-    EditorPathChanged(String),
-    EditorMethodChanged(String),
-    EditorStatusChanged(String),
-    EditorContentTypeChanged(String),
-    /// A keystroke-level event in the editor's body `text_editor`.
-    EditorBodyEdited(iced::widget::text_editor::Action),
-    /// Validate the draft and add it (or replace the edited rule).
-    EditorSaveRequested,
-    /// Close the editor without saving.
-    EditorCancelRequested,
-}

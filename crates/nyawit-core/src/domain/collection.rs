@@ -252,7 +252,10 @@ mod tests {
             ("tenant".to_owned(), "acme".to_owned()),
         ]);
         let json = serde_json::to_string(&collection).unwrap();
-        assert!(json.contains(r#""variables":{"base_url":"https://api.example","tenant":"acme"}"#), "{json}");
+        assert!(
+            json.contains(r#""variables":{"base_url":"https://api.example","tenant":"acme"}"#),
+            "{json}"
+        );
         let back: Collection = serde_json::from_str(&json).unwrap();
         assert_eq!(back.variables, collection.variables);
         assert_eq!(back.id, collection.id);

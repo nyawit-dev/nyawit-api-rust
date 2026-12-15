@@ -6,7 +6,6 @@ mod auth;
 mod client;
 mod error;
 pub mod grpc;
-pub mod mock;
 pub mod oauth;
 mod redirect;
 mod request;

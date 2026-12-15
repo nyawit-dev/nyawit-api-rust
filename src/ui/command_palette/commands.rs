@@ -43,8 +43,17 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 22] = [
+pub static COMMANDS: [Command; 25] = [
     suggested(command("New Tab", Some("T"), icons::plus, || Message::Request(RequestMsg::NewTab))),
+    command("New WebSocket Request", None, icons::plus, || {
+        Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket))
+    }),
+    command("New SSE Request", None, icons::plus, || {
+        Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Sse))
+    }),
+    command("New gRPC Request", None, icons::plus, || {
+        Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc))
+    }),
     command("Send Request", Some("Enter"), icons::send, || Message::Request(RequestMsg::Send)),
     command("Save Request", Some("S"), icons::check, || Message::Request(RequestMsg::SaveRequest)),
     command("Close Tab", Some("W"), icons::close, || Message::Request(RequestMsg::CloseCurrentTab)),

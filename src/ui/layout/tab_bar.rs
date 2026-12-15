@@ -51,7 +51,7 @@ pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
     if is_named(tab) || url.is_empty() {
         return tab.title.as_str();
     }
-    for scheme in ["https://", "http://", "wss://", "ws://"] {
+    for scheme in ["https://", "http://", "wss://", "ws://", "sses://", "sse://", "grpcs://", "grpc://"] {
         // `get` rather than slicing: the URL is user text, and a byte index
         // can land inside a multi-byte character.
         if url.len() > scheme.len() && url.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)) {
@@ -68,7 +68,15 @@ fn is_named(tab: &RequestTabState) -> bool {
 }
 
 fn method_text(tab: &RequestTabState) -> &str {
-    if tab.is_websocket() { "WS" } else { tab.method.as_str() }
+    if tab.is_websocket() {
+        "WS"
+    } else if tab.is_sse() {
+        "SSE"
+    } else if tab.is_grpc() {
+        "gRPC"
+    } else {
+        tab.method.as_str()
+    }
 }
 
 /// A dot instead of the close button: edits not yet saved, or a request
@@ -136,7 +144,7 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                 tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, t));
             }
         }
-        tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(t));
+        tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(state, t));
         let scroller = scrollable(tabs)
             .id(TAB_STRIP_ID)
             .direction(scrollable::Direction::Horizontal(
@@ -311,13 +319,37 @@ fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
     })
 }
 
-fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
-    tooltip(
-        t,
-        icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium).on_press(Message::Request(RequestMsg::NewTab)),
-        t!("layout.new_request").to_string(),
-        Some(shortcut("T")),
-    )
+fn new_tab_button<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    let open = state.chrome.open_menu == Some(MenuId::NewTabKind);
+    let kinds = icon_button_toggled(t, icons::chevron_down(), IconSize::Medium, open)
+        .on_press(Message::App(AppMsg::MenuToggled(MenuId::NewTabKind)));
+    let panel = open.then(|| {
+        let entries: Vec<Entry<'a, Message>> = crate::message::RequestKind::ALL
+            .iter()
+            .map(|kind| {
+                Item::new(kind.tab_title(), Message::Request(RequestMsg::NewTabOf(*kind))).into()
+            })
+            .collect();
+        menu::panel(t, entries, 240.0)
+    });
+    row![
+        tooltip(
+            t,
+            icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium)
+                .on_press(Message::Request(RequestMsg::NewTab)),
+            t!("layout.new_request").to_string(),
+            Some(shortcut("T")),
+        ),
+        tooltip(
+            t,
+            menu::popover(kinds, panel, Align::Start, Message::App(AppMsg::MenuDismissed)),
+            "New request of another kind".to_owned(),
+            None,
+        ),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {

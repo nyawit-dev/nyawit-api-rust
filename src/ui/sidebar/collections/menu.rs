@@ -103,6 +103,15 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
             .icon(icons::file_plus())
             .shortcut(shortcut("T"))
             .into(),
+        Item::new("New WebSocket request", Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket)))
+            .icon(icons::file_plus())
+            .into(),
+        Item::new("New SSE request", Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Sse)))
+            .icon(icons::file_plus())
+            .into(),
+        Item::new("New gRPC request", Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc)))
+            .icon(icons::file_plus())
+            .into(),
         Item::new(t!("sidebar.collections.menu.new_collection").to_string(), Message::Sidebar(SidebarMsg::NewCollection))
             .icon(icons::folder_plus())
             .into(),

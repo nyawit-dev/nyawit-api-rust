@@ -53,9 +53,6 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             export_collection(state, &col_id, Format::Nyawit)
         }
         ImportMsg::ExportCollection(col_id) => export_collection(state, &col_id, Format::Postman),
-        ImportMsg::ExportCollectionBruno(col_id) => {
-            export_collection(state, &col_id, Format::Bruno)
-        }
         ImportMsg::ExportCollectionBrunoYaml(col_id) => {
             export_collection(state, &col_id, Format::BrunoYaml)
         }
@@ -169,14 +166,13 @@ fn fetch_source(
 enum Format {
     Postman,
     Nyawit,
-    Bruno,
     BrunoYaml,
     Project,
 }
 
 /// Closes the Export dialog and saves the collection in `format`, with
-/// secrets only when the dialog's switch was on. Bruno `.bru` is a folder
-/// tree, so it asks for a folder; the rest are single files.
+/// secrets only when the dialog's switch was on. The project format asks
+/// for a folder; the rest are single files.
 fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task<Message> {
     state.export_dialog_collection = None;
     let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
@@ -202,14 +198,6 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
             "Export Nyawit API Collection",
             crate::services::import::native_export(&imported, options),
         ),
-        Format::Bruno => save_bru_tree(
-            name,
-            crate::services::import::export_bru_with_environments(
-                &imported,
-                &state.environments,
-                options,
-            ),
-        ),
         Format::BrunoYaml => save_text(
             format!("{name}.yml"),
             "Export Bruno OpenCollection",
@@ -229,48 +217,11 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
     }
 }
 
-/// Ask for a folder and write the Bruno `.bru` tree under `<folder>/<name>/`.
-fn save_bru_tree(name: String, files: Vec<(String, String)>) -> Task<Message> {
-    Task::perform(
-        async move {
-            let folder = rfd::AsyncFileDialog::new()
-                .set_title("Export Bruno Collection — choose a folder")
-                .pick_folder()
-                .await?;
-            let root = folder.path().join(&name);
-            let written = tokio::task::spawn_blocking(move || {
-                for (relative, content) in &files {
-                    let path = root.join(relative);
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    write_atomically(&path, content.as_bytes())?;
-                }
-                std::io::Result::Ok(root)
-            })
-            .await
-            .map_err(std::io::Error::other)
-            .and_then(|r| r);
-            Some(
-                written
-                    .map(|path| path.display().to_string())
-                    .map_err(|e| format!("Bruno export: {e}")),
-            )
-        },
-        |outcome| match outcome {
-            Some(Ok(path)) => Message::Import(ImportMsg::ExportDone(path)),
-            Some(Err(e)) => Message::Import(ImportMsg::ExportFailed(e)),
-            None => Message::App(AppMsg::Noop),
-        },
-    )
-}
-
 /// Ask for a folder and write the Nyawit project tree directly under it.
 ///
 /// The picked folder may already exist and be empty or not: a file whose
 /// relative path matches one in `files` is overwritten (atomically, like
-/// every export here), and files matching nothing are left alone — the
-/// same contract as the Bruno tree export above.
+/// every export here), and files matching nothing are left alone.
 fn save_project_tree(files: Vec<(String, String)>) -> Task<Message> {
     Task::perform(
         async move {
@@ -327,8 +278,8 @@ fn write_tree(root: &std::path::Path, files: &[(String, String)]) -> std::io::Re
 }
 
 #[cfg(test)]
-/// The collection's name and its export as one string (the Bruno `.bru`
-/// tree concatenated), for tests and secret-stripping checks.
+/// The collection's name and its export as one string, for tests and
+/// secret-stripping checks.
 fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, String)> {
     let collection = state.collections.iter().find(|c| c.id == col_id)?;
     let imported = crate::app::tree::collection_from_state(state, collection);
@@ -342,15 +293,6 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
             options,
         ),
         Format::Nyawit => crate::services::import::native_export(&imported, options),
-        Format::Bruno => crate::services::import::export_bru_with_environments(
-            &imported,
-            &state.environments,
-            options,
-        )
-        .into_iter()
-        .map(|(path, content)| format!("{path}\n{content}"))
-        .collect::<Vec<_>>()
-        .join("\n"),
         Format::BrunoYaml => crate::services::import::export_yaml_with_environments(
             &imported,
             &state.environments,
@@ -373,7 +315,7 @@ fn pick_collection_file() -> Task<Message> {
     Task::perform(
         async {
             let file = rfd::AsyncFileDialog::new()
-                .add_filter("Bruno | JSON | YAML", &["bru", "json", "yml", "yaml"])
+                .add_filter("Bruno | JSON | YAML", &["json", "yml", "yaml"])
                 .set_title("Import a collection (Bruno, Postman, OpenAPI, HTTPie or Nyawit API)")
                 .pick_file()
                 .await?;
@@ -400,9 +342,9 @@ const PROJECT_MAX_FILES: usize = 2000;
 /// A single project file past this size is skipped, never read whole.
 const PROJECT_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 /// Extensions a project folder may contribute: the Nyawit native files
-/// (`.nyawit.json`, environments), Bruno/`.bru` and `OpenCollection` trees.
+/// (`.nyawit.json`, environments) and the `OpenCollection` YAML trees.
 /// Anything else (README, images, binaries) never reaches the importer.
-const PROJECT_EXTENSIONS: [&str; 5] = ["json", "yml", "yaml", "bru", "toml"];
+const PROJECT_EXTENSIONS: [&str; 4] = ["json", "yml", "yaml", "toml"];
 /// Directory names never descended into, whatever they hold.
 const PROJECT_SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
 
@@ -675,7 +617,6 @@ mod tests {
         for format in [
             super::Format::Postman,
             super::Format::Nyawit,
-            super::Format::Bruno,
             super::Format::BrunoYaml,
             super::Format::Project,
         ] {
@@ -691,7 +632,6 @@ mod tests {
         for format in [
             super::Format::Postman,
             super::Format::Nyawit,
-            super::Format::Bruno,
             super::Format::BrunoYaml,
             super::Format::Project,
         ] {
@@ -837,7 +777,7 @@ mod tests {
         };
         write("nyawit.collection.json", b"{}");
         write("requests/a.nyawit.json", b"{}");
-        write("requests/b.bru", b"bru!");
+        write("requests/b.yml", b"y: 1");
         write("environments/local.YML", b"x: y");
         write("environments/dev.toml", b"k=1");
         // Never descended into, whatever they hold.
@@ -859,7 +799,7 @@ mod tests {
                 "environments/dev.toml",
                 "environments/local.YML",
                 "requests/a.nyawit.json",
-                "requests/b.bru",
+                "requests/b.yml",
             ],
             "sorted walk, `/` separators, only project text files: {paths:?}"
         );

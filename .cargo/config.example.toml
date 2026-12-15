@@ -1,0 +1,23 @@
+# CONTOH konfigurasi lokal — TIDAK dipakai cargo apa adanya.
+# Salin menjadi .cargo/config.toml di mesinmu bila perlu; file itu
+# di-gitignore karena isinya path absolut per-mesin dan merusak
+# CI/mesin lain. Sesuaikan path di bawah dengan mesinmu.
+
+# Konfigurasi build untuk mesin tanpa Visual Studio Build Tools
+# (toolchain GNU/MinGW):
+#
+# 1. target-dir dipindah ke path tanpa spasi. Build script `winresource`
+#    memanggil windres tanpa mengutip path, sehingga path proyek yang
+#    mengandung spasi (mis. "D:\My Apps Project\...") membuat build
+#    gagal di GNU toolchain.
+# 2. CC/AR menunjuk compiler MinGW (w64devkit) untuk crate yang punya
+#    kode C (ring, rquickjs).
+#
+# Catatan: folder w64devkit juga sudah ditambahkan ke PATH user.
+
+[build]
+target-dir = "C:/path/tanpa-spasi/nyawit-dev/target"
+
+[env]
+CC = "gcc"
+AR = "ar"

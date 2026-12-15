@@ -18,7 +18,7 @@ use iced::{Alignment, Element, Length, Padding};
 use rust_i18n::t;
 
 use crate::app::AppState;
-use crate::message::{AppMsg, FlowMsg, ImportMsg, MenuId, Message, SidebarMsg};
+use crate::message::{AppMsg, ImportMsg, MenuId, Message, SidebarMsg};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
 use crate::ui::components::{hairline, menu::{self as menus, Align}, scroll};
 use crate::ui::icons;
@@ -42,118 +42,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         column![
             header(state, t),
             hairline(t),
-            body,
-            hairline(t),
-            flows_section(state, t),
-            hairline(t),
-            super::mock::section(state, t)
+            body
         ]
             .height(Length::Fill)
             .into(),
     )
-}
-
-/// The collection the Flows section lists and creates flows in: the
-/// active tab's saved collection, else the first collection.
-fn flow_collection(state: &AppState) -> Option<&crate::domain::collection::Collection> {
-    let saved_in = state
-        .tabs
-        .active_tab()
-        .saved_as
-        .as_ref()
-        .map(|(collection_id, _)| collection_id.as_str());
-    state
-        .collections
-        .iter()
-        .find(|c| Some(c.id.as_str()) == saved_in)
-        .or_else(|| state.collections.first())
-}
-
-/// Saved flows under the tree: the flows of [`flow_collection`], a New
-/// flow button, and a refresh (flows load off the storage thread when
-/// the Collections panel is selected, not at boot).
-fn flows_section<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let collection = flow_collection(state);
-    let new_flow = button_with_icon(
-        t,
-        icons::plus(),
-        t!("sidebar.flows.new_flow").to_string(),
-        Variant::Ghost,
-        Size::Compact,
-    )
-    .on_press_maybe(
-        collection.map(|c| Message::Flow(FlowMsg::NewRequested(c.id.clone()))),
-    );
-    let refresh = crate::ui::components::icon_button::icon_button(
-        t,
-        icons::refresh(),
-        crate::ui::components::icon_button::IconSize::Small,
-    )
-    .on_press(Message::Flow(FlowMsg::LoadRequested));
-    let mut section = column![
-        hrow![
-            text(t!("sidebar.flows.title").to_string()).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
-            Space::new().width(Length::Fill),
-            refresh,
-            new_flow,
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(SPACE_XS);
-    match collection {
-        None => {
-            section = section.push(
-                text(t!("sidebar.flows.create_collection_hint").to_string())
-                    .size(TEXT_SM)
-                    .color(t.text_muted),
-            );
-        }
-        Some(collection) => {
-            let flows: Vec<_> = state
-                .sidebar
-                .flows
-                .iter()
-                .filter(|f| f.collection_id == collection.id)
-                .collect();
-            if flows.is_empty() {
-                let hint = if state.sidebar.flows_loaded {
-                    t!("sidebar.flows.none_yet").to_string()
-                } else {
-                    t!("sidebar.flows.load_hint").to_string()
-                };
-                section = section.push(text(hint).size(TEXT_SM).color(t.text_muted));
-            } else {
-                section = section.push(
-                    text(format!("in {} — open a saved request to switch", collection.name))
-                        .size(TEXT_SM)
-                        .color(t.text_muted),
-                );
-                let mut list = column![].spacing(SPACE_XS);
-                for flow in flows {
-                    let open = button::button(
-                        t,
-                        flow.name.clone(),
-                        Variant::Ghost,
-                        Size::Compact,
-                    )
-                    .width(Length::Fill)
-                    .on_press(Message::Flow(FlowMsg::Opened(flow.id.clone())));
-                    let delete = crate::ui::components::icon_button::icon_button(
-                        t,
-                        icons::trash(),
-                        crate::ui::components::icon_button::IconSize::Small,
-                    )
-                    .on_press(Message::Flow(FlowMsg::DeleteRequested(flow.id.clone())));
-                    list = list.push(hrow![open, delete].spacing(SPACE_XS).align_y(Alignment::Center));
-                }
-                section = section.push(scroll::vertical(t, list).height(120.0));
-            }
-        }
-    }
-    container(section)
-        .padding([SPACE_MD, SPACE_LG])
-        .into()
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {

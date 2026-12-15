@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
 use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::history::{HistoryEntry, HistorySummary, OmittedPart};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DbError, atomically};

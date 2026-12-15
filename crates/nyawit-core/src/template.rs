@@ -108,8 +108,7 @@ fn random_u64() -> u64 {
 
 /// 16 random alphanumeric characters drawn from UUID bytes.
 fn random_string() -> String {
-    const ALPHABET: &[u8; 62] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     uuid::Uuid::new_v4()
         .into_bytes()
         .iter()
@@ -371,7 +370,10 @@ mod tests {
         let mut parts = out.split_whitespace();
         let seconds: i64 = parts.next().unwrap().parse().expect("seconds");
         let millis: i64 = parts.next().unwrap().parse().expect("millis");
-        assert!((before / 1_000..=after / 1_000).contains(&seconds), "{seconds}");
+        assert!(
+            (before / 1_000..=after / 1_000).contains(&seconds),
+            "{seconds}"
+        );
         assert!((before..=after).contains(&millis), "{millis}");
     }
 

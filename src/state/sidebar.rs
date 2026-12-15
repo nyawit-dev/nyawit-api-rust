@@ -4,9 +4,6 @@ use std::time::Instant;
 
 use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::environment::AppEnvironment;
-use crate::domain::flow::Flow;
-use crate::state::flow::FlowDialog;
-use crate::state::mock::MockState;
 use crate::domain::group::ImportedCollection;
 use crate::domain::request::KeyValue;
 use crate::message::SidebarPanel;
@@ -234,18 +231,6 @@ pub struct SidebarState {
     pub undo: Option<Undo>,
     /// Counts deletions, numbering each [`Undo`].
     pub deletions: u64,
-    /// Every saved flow in the workspace, oldest first. Loaded at boot
-    /// (see `app::boot::load_workspace`), not on first panel selection.
-    pub flows: Vec<Flow>,
-    /// Whether a flow load has happened for this workspace; boot and a
-    /// workspace switch both load, the panel selection's guarded load is
-    /// only a fallback for states built without boot.
-    pub flows_loaded: bool,
-    /// The open flow editor dialog, if any.
-    pub flow_dialog: Option<FlowDialog>,
-    /// Mock-server rules and editor (runtime only, never persisted; reset
-    /// on workspace switch — see `state::mock`).
-    pub mock: MockState,
 }
 
 impl SidebarState {
@@ -291,8 +276,7 @@ impl SidebarState {
 }
 
 /// The collection the variables editor targets: the active tab's saved
-/// collection (`saved_collection`), else the first collection — the same
-/// pick the Flows section makes.
+/// collection (`saved_collection`), else the first collection.
 pub fn variables_editor_collection<'a>(
     collections: &'a [Collection],
     saved_collection: Option<&str>,
@@ -342,10 +326,6 @@ impl Default for SidebarState {
             export_include_secrets: false,
             undo: None,
             deletions: 0,
-            flows: Vec::new(),
-            flows_loaded: false,
-            flow_dialog: None,
-            mock: MockState::default(),
         }
     }
 }

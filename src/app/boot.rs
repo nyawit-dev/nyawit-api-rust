@@ -77,9 +77,6 @@ pub(crate) struct LoadedWorkspace {
     pub groups: Vec<crate::domain::group::Group>,
     pub requests: HashMap<String, Vec<SavedRequest>>,
     pub environments: Vec<crate::domain::environment::AppEnvironment>,
-    /// Every saved flow, oldest first, already reconciled with the
-    /// workspace files when they exist.
-    pub flows: Vec<nyawit_core::domain::flow::Flow>,
     pub history: Vec<crate::domain::history::HistorySummary>,
     /// The session's tabs; `None` when it saved none, so the caller starts
     /// with a fresh tab.
@@ -125,41 +122,21 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
         requests: mut saved_requests,
         mut environments,
     } = workspace.unwrap_or_default();
-    // Flows aren't part of the `Workspace` snapshot: read them here so the
-    // sidebar's Flows section is filled at boot. A read failure only loses
-    // the section (the files below may still provide them).
-    let mut flows = db
-        .as_ref()
-        .map(|db| nyawit_store::get_all_flows(db.connection()))
-        .transpose()
-        .unwrap_or_else(|e| {
-            log::error!("couldn't load the flows: {e}");
-            None
-        })
-        .unwrap_or_default();
     // The workspace folder's YAML files are the source of truth (see
     // nyawit_store::file_workspace): when they exist they win over the
     // database cache, with secrets and the active environment merged back
     // from the database; when they don't, the database data is materialized
     // into files once, so the folder becomes committable to git.
-    if writable {
-        if let Err(e) = sync_file_workspace(
+    if writable
+        && let Err(e) = sync_file_workspace(
             dir,
             &mut collections,
             &mut groups,
             &mut saved_requests,
             &mut environments,
-            &mut flows,
-        ) {
-            log::error!("couldn't sync the workspace files in {}: {e}", dir.display());
-        }
-    } else if dir.join("flows").is_dir() {
-        // Read-only (or no database): the files still answer, without
-        // opening the index or writing anything.
-        match nyawit_store::file_workspace::load_flows_from_files(dir) {
-            Ok(from_files) => flows = from_files,
-            Err(e) => log::warn!("couldn't load the flow files in {}: {e}", dir.display()),
-        }
+        )
+    {
+        log::error!("couldn't sync the workspace files in {}: {e}", dir.display());
     }
     // Seed the global-scope environment (fixed id "global", the lowest
     // variable layer) once, so the scope is usable from the UI: new
@@ -176,7 +153,7 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
             .iter()
             .any(|e| e.id == nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID)
     {
-        seed_global_environment(dir, &mut db, &flows, &collections, &groups, &saved_requests, &mut environments);
+        seed_global_environment(dir, &mut db, &collections, &groups, &saved_requests, &mut environments);
     }
     let mut requests: HashMap<String, Vec<SavedRequest>> =
         collections.iter().map(|c| (c.id.clone(), Vec::new())).collect();
@@ -255,7 +232,6 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
         groups,
         requests,
         environments,
-        flows,
         history,
         tabs,
         session,
@@ -270,7 +246,6 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
 fn seed_global_environment(
     dir: &std::path::Path,
     db: &mut Option<SqliteStore>,
-    flows: &[nyawit_core::domain::flow::Flow],
     collections: &[crate::domain::collection::Collection],
     groups: &[crate::domain::group::Group],
     requests: &[SavedRequest],
@@ -300,7 +275,7 @@ fn seed_global_environment(
             if !crate::services::vcs::has_conflicts(dir) {
                 let written = nyawit_store::file_workspace::FileWorkspace::open(dir, "Workspace")
                     .and_then(|mut files| {
-                        files.sync_from_with_flows(collections, groups, requests, environments, flows)
+                        files.sync_from(collections, groups, requests, environments)
                     });
                 if let Err(e) = written {
                     log::warn!("couldn't write the seeded global environment to the workspace files in {}: {e}", dir.display());
@@ -322,32 +297,15 @@ fn sync_file_workspace(
     groups: &mut Vec<crate::domain::group::Group>,
     requests: &mut Vec<SavedRequest>,
     environments: &mut Vec<crate::domain::environment::AppEnvironment>,
-    flows: &mut Vec<nyawit_core::domain::flow::Flow>,
 ) -> Result<(), nyawit_store::file_workspace::FileWorkspaceError> {
     use nyawit_store::file_workspace::FileWorkspace;
     let existed = FileWorkspace::is_workspace(dir);
     let mut files = FileWorkspace::open(dir, "Workspace")?;
     if !existed {
-        files.sync_from_with_flows(collections, groups, requests, environments, flows)?;
+        files.sync_from(collections, groups, requests, environments)?;
         return Ok(());
     }
     let mut data = files.load_all()?;
-    // Flows joined the file format after the other items: a workspace whose
-    // files predate them has no flows/ folder, and its empty file list must
-    // not wipe the database flows. Materialize those into files instead
-    // (syncing the file-loaded data, so external edits still win); once the
-    // folder exists — even empty, all flows deleted — the files win.
-    let flows_in_files = dir.join("flows").is_dir();
-    if !flows_in_files {
-        flows.retain(|f| data.collections.iter().any(|c| c.id == f.collection_id));
-        files.sync_from_with_flows(
-            &data.collections,
-            &data.groups,
-            &data.requests,
-            &data.environments,
-            flows,
-        )?;
-    }
     // Files are the source of truth for everything else; only the values
     // stripped on write come back from the database, by id — the same merge
     // a pulled/restored git collection gets.
@@ -388,9 +346,6 @@ fn sync_file_workspace(
     *groups = data.groups;
     *requests = data.requests;
     *environments = data.environments;
-    if flows_in_files {
-        *flows = data.flows;
-    }
     Ok(())
 }
 
@@ -483,15 +438,7 @@ pub(crate) fn persist_file_workspace(state: &AppState) {
         &state.workspace_dir,
         state.workspaces.active().name.as_str(),
     )
-    .and_then(|mut files| {
-        files.sync_from_with_flows(
-            &state.collections,
-            &state.groups,
-            &requests,
-            &state.environments,
-            &state.sidebar.flows,
-        )
-    });
+    .and_then(|mut files| files.sync_from(&state.collections, &state.groups, &requests, &state.environments));
     if let Err(e) = result {
         log::error!(
             "couldn't write the workspace files in {}: {e}",
@@ -527,7 +474,6 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         groups,
         requests,
         environments,
-        flows,
         history,
         tabs,
         session,
@@ -620,11 +566,6 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
     if let Some(sess) = &session {
         crate::app::session::restore_settings(&mut state, sess);
     }
-    // Flows loaded at boot (database reconciled with the workspace files):
-    // the section is filled without selecting the panel or refreshing, and
-    // the guarded first-load stays off.
-    state.sidebar.flows = flows;
-    state.sidebar.flows_loaded = true;
     state
 }
 
@@ -1027,66 +968,5 @@ mod tests {
             Some("http://localhost:8080")
         );
     }
-
-    #[test]
-    fn flows_are_loaded_at_boot_from_the_database_the_files_and_read_only() {
-        use nyawit_core::domain::flow::{ExtractRule, ExtractSource, Flow};
-        use nyawit_core::store::Change;
-
-        let dir = TempDir::new("boot-flows");
-        let collection = crate::domain::collection::Collection::new("Shop".into());
-        let mut flow = Flow::new("Login flow".into(), collection.id.clone());
-        flow.id = "flow-boot".into();
-        flow.created_at = 5;
-        flow.push_step("req-1".into());
-        flow.steps[0].extract.push(ExtractRule {
-            source: ExtractSource::BodyJsonPointer("data.token".into()),
-            var_name: "token".into(),
-        });
-        {
-            let mut store = SqliteStore::open(dir.path()).unwrap();
-            store
-                .apply(&[
-                    Change::PutCollection(collection),
-                    Change::PutFlow(Box::new(flow.clone())),
-                ])
-                .unwrap();
-        }
-        let flow_file = dir.path().join("flows/login-flow-flowboot.nyawit.yaml");
-
-        // First boot: flows arrive with the snapshot, and a flow file is
-        // materialized beside the other items.
-        let first = load(dir.path().to_path_buf());
-        assert_eq!(first.sidebar.flows, vec![flow.clone()]);
-        assert!(first.sidebar.flows_loaded);
-        assert!(
-            flow_file.exists(),
-            "the flow was written to the workspace files"
-        );
-
-        // A second window opens read-only, but still lists the flows.
-        let second = load(dir.path().to_path_buf());
-        assert!(!second.store.as_ref().unwrap().writable());
-        assert_eq!(second.sidebar.flows, vec![flow.clone()]);
-        drop(second);
-        drop(first);
-
-        // A pre-flows workspace (no flows/ folder yet): the database flows
-        // survive and are materialized, not wiped by the empty file list.
-        std::fs::remove_dir_all(dir.path().join("flows")).unwrap();
-        let state = load(dir.path().to_path_buf());
-        assert_eq!(state.sidebar.flows, vec![flow.clone()]);
-        assert!(
-            flow_file.exists(),
-            "the flows were materialized into files"
-        );
-        drop(state);
-
-        // Without a database at all, the flow file alone still loads them.
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(dir.path().join(format!("nyawit.db{suffix}")));
-        }
-        let state = load(dir.path().to_path_buf());
-        assert_eq!(state.sidebar.flows, vec![flow]);
-    }
 }
+

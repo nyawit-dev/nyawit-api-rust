@@ -28,3 +28,6 @@ target
 /target
 
 scripts/uploads/
+# Per-machine Cargo config (absolute paths); the tracked template is
+# .cargo/config.example.toml — copy it to .cargo/config.toml locally.
+.cargo/config.toml

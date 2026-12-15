@@ -3,8 +3,9 @@
 A workspace is a plain folder of nested YAML files — Nyawit's own format,
 designed to be committed to git and shared with a team. One file per
 request, folder, collection and environment keeps diffs and merges small.
-Bruno `.bru` / `.yaml` / `.yml` import and export remain available as
-interchange formats; this is the native storage.
+Bruno OpenCollection `.yaml` / `.yml` import and export remain available
+as interchange formats; Bruno's former `.bru` DSL files are no longer
+read. This is the native storage.
 
 ## Layout
 

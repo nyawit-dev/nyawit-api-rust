@@ -22,7 +22,6 @@ use crate::ui::theme::{
 };
 
 mod collab;
-mod flow;
 mod locations;
 mod runner;
 mod source;
@@ -183,13 +182,6 @@ fn panel<'a>(
 }
 
 pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
-    // The flow editor also rides this slot (its handler sets
-    // `export_dialog_collection`) and wins while open: a flow run lands in
-    // `AppState::runner_dialog`, which the flow dialog reads, so the
-    // runner dialog itself must not draw underneath it.
-    if state.sidebar.flow_dialog.is_some() {
-        return flow::flow_dialog(state);
-    }
     // The runner dialog rides this modal slot for rendering: its state
     // lives in `AppState::runner_dialog` and `RunnerMsg::Opened` sets
     // `export_dialog_collection` to its collection id so this branch is
@@ -213,14 +205,6 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t!("dialog.export_postman_desc").to_string(),
             None,
             Message::Import(ImportMsg::ExportCollection(id.clone())),
-        ),
-        option(
-            t,
-            icons::export(),
-            "Bruno collection (.bru)",
-            t!("dialog.export_bruno_desc").to_string(),
-            None,
-            Message::Import(ImportMsg::ExportCollectionBruno(id.clone())),
         ),
         option(
             t,

@@ -11,8 +11,8 @@ mod parser;
 mod shell;
 
 pub use generator::export;
-pub use parser::{CurlForm, ParsedCurl, parse};
 pub use nyawit_core::domain::headers::Headers;
+pub use parser::{CurlForm, ParsedCurl, parse};
 
 pub(crate) use parser::looks_like_command;
 pub(crate) use shell::split as tokenize;

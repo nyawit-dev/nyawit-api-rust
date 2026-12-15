@@ -2,7 +2,6 @@ mod delete;
 mod environments;
 mod folder_dialog;
 mod history;
-mod mock;
 mod tree;
 
 use iced::Task;
@@ -47,36 +46,24 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::CollectionVarKeyChanged(..)
         | SidebarMsg::CollectionVarValueChanged(..)
         | SidebarMsg::CollectionVarRemoved(..) => environments::handle(state, msg),
-        SidebarMsg::Mock(msg) => return mock::handle(state, msg),
         tree_msg => return tree::handle(state, tree_msg),
     }
     Task::none()
 }
 
-/// Selecting the open panel again collapses the sidebar. Selecting
-/// Collections also triggers a flows load when boot didn't already do
-/// one, guarded by `flows_loaded`.
+/// Selecting the open panel again collapses the sidebar.
 fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
-    let load_flows = panel == SidebarPanel::Collections && !state.sidebar.flows_loaded;
-    if load_flows {
-        state.sidebar.flows_loaded = true;
-    }
-    let load = if load_flows {
-        super::flow::load_task(state)
-    } else {
-        Task::none()
-    };
     if state.sidebar.panel == panel && !state.sidebar.collapsed {
         state.sidebar.collapsed = true;
-        return load;
+        return Task::none();
     }
     let refresh_git = panel == SidebarPanel::Git;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
     if refresh_git {
-        Task::batch([load, Task::done(Message::Git(GitMsg::Refresh))])
+        Task::done(Message::Git(GitMsg::Refresh))
     } else {
-        load
+        Task::none()
     }
 }
 

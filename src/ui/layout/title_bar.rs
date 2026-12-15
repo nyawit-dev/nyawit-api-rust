@@ -30,8 +30,6 @@ const LOGO: f32 = 20.0;
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS: f32 = 72.0;
 
-static LOGO_PNG: &[u8] = include_bytes!("../../../public/icon.png");
-
 pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let bar = row![
         container(brand(t)).width(Length::Fill),
@@ -47,7 +45,7 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 }
 
 fn brand(t: &Tokens) -> Element<'_, Message> {
-    let logo = image(image::Handle::from_bytes(LOGO_PNG)).width(LOGO).height(LOGO);
+    let logo = image(icons::logo_handle()).width(LOGO).height(LOGO);
     #[cfg(target_os = "macos")]
     let lead: Element<'_, Message> = row![Space::new().width(TRAFFIC_LIGHTS), logo].into();
     #[cfg(not(target_os = "macos"))]

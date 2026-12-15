@@ -1,6 +1,6 @@
 # Nyawit API development notes
 
-This is the doc I keep for myself about how Nyawit API is built, what is solid, and what is still rough. Nyawit API is an [iced](https://iced.rs) API client in a Cargo workspace: the app in `src/` (about 34k lines) and library crates in `crates/` (about 22k), tests included, plus [rustman-engine](https://github.com/rust-man-org/rustman-engine) for scripting. The app's entry point is `src/main.rs`, which calls `app::run` in `src/app/mod.rs`.
+This is the doc I keep for myself about how Nyawit API is built, what is solid, and what is still rough. Nyawit API is an [iced](https://iced.rs) API client in a Cargo workspace: the app in `src/` (about 46k lines) and library crates in `crates/` (about 34k), tests included, plus [nyawit-engine](https://github.com/nyawit-dev/nyawit-engine) for scripting. The app's entry point is `src/main.rs`, which calls `app::run` in `src/app/mod.rs`.
 
 Where something is stubbed or half wired, I say so. The verified inventory of what is still open or only partly done lives in [PLAN-REMAINING-WORK.md](PLAN-REMAINING-WORK.md); the roadmap below is the implementation view.
 
@@ -77,7 +77,7 @@ There are two storage layers and they are not equals, plus a file-workspace mode
 
 2. **The git store (`nyawit-git`) sits on top of SQLite as a version layer.** It is a git repo with one pretty-printed `{collection_id}.json` per collection (the `Collection`, its requests and its folders) and a `global.json` with the global scripts. Commits are manual; there is no commit on save. The store is two way: restore reads a commit's collections back into SQLite and the live state, and clone, open folder, pull and branch switch read the working tree back through `load_collections_from`. Clone, fetch, pull and push run through your system git, so they reuse your SSH keys and logins. Branches, the working diff, the log and multiple repos are wired in the Source Control panel.
 
-   - Files are written atomically with secrets blanked by `nyawit_core::secrets::strip_collection_secrets`: bearer tokens, Basic passwords, API key values, JWT secrets, cookie values and credential header rows. A value that is only `{{variable}}` placeholders is kept. Query params are not touched.
+   - Files are written atomically with secrets blanked by `nyawit_core::secrets::strip_collection_secrets`: bearer tokens, Basic passwords, API key values, JWT secrets, cookie values and credential header rows. A value that is only `{{variable}}` placeholders is kept. Credential-named query params are blanked too, both as rows and in the URL's own query string.
    - Reading back runs `vcs::keep_local_secrets`, so a blank from git never replaces a value kept locally.
    - Collection ids are validated before they become file names. A file Nyawit API can't read as its own collection is never overwritten, deleted or treated as a removed collection.
    - Git jobs run one at a time (`app/update/git/jobs.rs`) and a stale result is dropped. System git runs with `GIT_TERMINAL_PROMPT=0` and is killed after 10 minutes, and credentials are removed from its error messages.
@@ -132,7 +132,7 @@ The other integration suites are `nyawit-store/tests/` (storage, workspace, data
 `.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64 and checks the `--no-default-features` build there; the release build keeps those extra architectures. Tests and lint now run on Linux, macOS and Windows in a matrix with `fail-fast: false` and `shell: bash` on every OS (Windows defaults to pwsh, and the lint job relies on bash for `$LIB_CRATES`). Tests run in both feature sets on all three OSes, and clippy covers both feature sets on the library crates. The lint policy:
 
 - Every crate in `crates/` must pass `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. `unsafe_code` is forbidden and `unreachable_pub` warns.
-- The app package doesn't opt into `[workspace.lints]` yet. Workspace-wide fmt and clippy run in CI as information only (`continue-on-error`) until it does.
+- The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`). CI enforces fmt + clippy on the library crates and runs workspace-wide fmt/clippy as information only (`continue-on-error`); the enforced gate for the app is `cargo clippy --workspace --all-targets -- -D warnings` run locally/in review.
 
 ## Decisions worth remembering
 
@@ -166,7 +166,7 @@ Streaming the rest of an oversized body to disk and viewing it in windows is not
 
 ### Release profile
 
-The release profile uses `opt-level = 'z'`, `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. With `panic = "abort"` there is no per-task isolation: a panic kills the whole process. So a fallible path returns an error instead of calling `.unwrap()`, and the parsers are fuzzed for panics.
+The release profile uses `opt-level = 3`, `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. With `panic = "abort"` there is no per-task isolation: a panic kills the whole process. So a fallible path returns an error instead of calling `.unwrap()`, and the parsers are fuzzed for panics.
 
 ### Not leaking the URL in errors
 
@@ -194,26 +194,26 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Feature | Status | Notes |
 |---|---|---|
 | HTTP methods | works | Full reqwest send path through `ReqwestTransport`. |
-| Environment variables (`{{var}}`) | works, single scope | Single-pass, non-recursive replace over the active environment only. Applied to the URL, params, headers, auth fields, form fields, the JSON, Text or GraphQL body (query and variables), and WebSocket URLs. Whitespace inside the braces is ignored; an unknown name stays as written. A variable may hold a bare host or a full URL (see "Scheme defaulting happens after substitution"). |
+| Environment variables (`{{var}}`) | works | Scopes merge global < collection < active environment. Dynamic values (`{{$guid}}`, `{{$uuid}}`, `{{$timestamp}}`, `{{$timestampMs}}`, `{{$randomInt}}`, `{{$randomString}}`) resolve per reference, and resolution is recursive with a depth cap (a cycle is left as written); `unresolved_tokens` can flag leftovers before a send. Applied to the URL, params, headers, auth fields, form fields, the JSON, Text or GraphQL body (query and variables), and WebSocket URLs. Whitespace inside the braces is ignored; an unknown name stays as written. A variable may hold a bare host or a full URL (see "Scheme defaulting happens after substitution"). |
 | Bodies | works | JSON and GraphQL imply `application/json`, Text implies `text/plain`, unless a header row or script sets `Content-Type`. A form goes out URL-encoded, or multipart once a field holds a file. |
 | File upload (multipart) | works | The file is read (devices, FIFOs and oversized files refused), stored base64 on the field, and sent as a part with a Content-Type guessed from its extension. Fully in memory, no streaming. |
 | Auth (Bearer, Basic, API key, Cookie, JWT HS256) | works | Values go through `substitute()`. The Auth tab's header replaces a header row with the same name. |
-| WebSocket | works | A `ws://` or `wss://` URL switches the panel to WebSocket mode. Events stream in over a subscription per connected tab; binary frames show as size and hex; the list keeps the newest 1,000 messages. The URL comes back with the session, but the connection doesn't. |
+| WebSocket | works | A `ws://` or `wss://` URL switches the panel to WebSocket mode; so do the tab strip's "+" kind menu, the sidebar New menu, the command palette ("New WebSocket Request"), and the protocol entries in the URL bar's method menu (likewise for SSE and gRPC). Events stream in over a subscription per connected tab; binary frames show as size and hex; the list keeps the newest 1,000 messages. The URL comes back with the session, but the connection doesn't. |
 | Import cURL | works | Shell splitting for bash, Windows cmd and PowerShell, option grammar and flag handling in `nyawit-formats` (`curl/`). Pasted into the URL bar, or Ctrl/Cmd+I from the clipboard. Unsupported options are reported as notes. Unit and fuzz tested. |
 | Import HTTPie | works | Detected from the URL bar like cURL. |
 | Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. JavaScript pre-request and test scripts are imported, with collection and folder scripts inherited by their requests as Postman runs them, and collection variables are imported as an environment named after the collection. Descriptions and saved response examples have nowhere to go and are reported as warnings. |
 | Import OpenAPI | works | JSON or YAML, both offered by the file picker. Security schemes map to auth (basic/bearer/apiKey/OAuth2/OpenID Connect). |
-| Open project folder | works | The import dialog and sidebar New menu open a whole project folder, detected as a Nyawit native project (`nyawit.collection.json` + `requests/*.nyawit.json` + `environments/*.yml|*.toml`), a Bruno project (`bruno.json`/`collection.bru` + nested `.bru`), or an OpenCollection tree (`opencollection.yml` + nested `.yml`). Bounded walk (2,000 files, 2 MiB each, text whitelist). |
+| Open project folder | works | The import dialog and sidebar New menu open a whole project folder, detected as a Nyawit native project (`nyawit.collection.json` + `requests/*.nyawit.json` + `environments/*.yml|*.toml`) or an OpenCollection tree (`opencollection.yml`, or a `bruno.json` manifest, + nested `.yml`). Bounded walk (2,000 files, 2 MiB each, text whitelist). |
 | Export Nyawit project | works | The export dialog writes a project folder in the same layout it imports: manifest, `requests/*.nyawit.json`, the OpenCollection YAML tree, `environments/` as both `.yml` and `.toml`, and a README. Secrets follow the "Include secrets" switch. |
 | Export cURL | works | Method, URL, headers, cookies, body, and every auth type, shell escaped, in a copyable dialog. `{{variables}}` filled in by default, or kept. A GET with a body stays a GET; a GraphQL body is exported compiled, with the Content-Type the app sends. |
 | Export Postman v2.1 | works, lossy | Folders, params (disabled ones too), headers, auth, and bodies. Cookie auth goes out as a `Cookie` header. Pre-request and test scripts are exported as `event` rows, and environments go out as the collection's `variable` list. Secrets are left out unless "Include secrets" is on. |
-| Import Bruno / OpenCollection | works, lossy | `crates/nyawit-formats/src/import/bruno.rs`: Bruno `.bru` request and environment files and OpenCollection `.yml`/`.yaml` (a bundled collection, a single request or an environment). Auth, params, headers, bodies, scripts and variables are imported; Bruno's post-response script and tests map to the test script. Docs, tags, non-default settings, unsupported auth schemes and file bodies are reported as warnings instead of being dropped silently. |
-| Export Bruno / OpenCollection | works, lossy | A `.bru` collection exports as a tree of `.bru` files (one per request, folder and environment, plus `bruno.json`); OpenCollection exports as one bundled YAML document. Scripts and auth are carried out, and the "Include secrets" switch applies to environment variables. |
+| Import Bruno / OpenCollection | works, lossy | `crates/nyawit-formats/src/import/bruno.rs`: OpenCollection `.yml`/`.yaml` (a bundled collection, a single request or an environment) — Bruno's current format; its former `.bru` DSL files are no longer read. Auth, params, headers, bodies, scripts and variables are imported; Bruno's post-response script and tests map to the test script. Docs, tags, non-default settings, unsupported auth schemes and file bodies are reported as warnings instead of being dropped silently. |
+| Export Bruno / OpenCollection | works, lossy | One bundled OpenCollection YAML document (`<name>.yml`). Scripts and auth are carried out, and the "Include secrets" switch applies to environment variables. |
 | Export Nyawit API JSON | works | Lossless; one collection or all of them. Same "Include secrets" switch. |
 | Git for collections | works | Source Control panel with manual commit, log, restore with a confirmation, branches with a safe checkout, working diff, multiple repos, and clone, fetch, pull and push through system git. Secrets stripped from commits and kept locally. SQLite stays the source of truth. |
 | Git identity | works | Settings → Git override, else the repo's resolved git config. No hardcoded fallback. |
 | Pre-request and test scripts | works | `nyawit_core::script::prepare` and `run_tests` run the global script, then the request's own, through the `nyawit-script` `Engine`, and apply the effects (`SetHeader`, `SetBody`, `SetEnv`, `Test`, `Log`). Variables are expanded after the pre-request scripts. Results and the Console show in the Tests tab. |
-| Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, and AES-256-GCM. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops, no user-defined functions, no regex. |
+| Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, AES-256-GCM, `sha256`/`sha256_b64`, `hmac_sha256`/`hmac_sha256_b64`, `regex_match`/`regex_find`, `json_get`, and the list/string helpers (`len`, `join`, `first`, `last`, `upper`, `lower`, `trim`, `replace`, `now_ms`, `now_s`) from engine v0.2.0. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops or user-defined functions, by design. |
 | Command line runner | works | `nyawit-cli run`; see the crate table. Not in the release archives yet. |
 | Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
@@ -223,36 +223,30 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 
 Roughly in order of how much it matters to users. The user-facing version, with the bigger features, is the [roadmap section on the site](https://nyawit-dev.github.io/nyawit-api-rust/#roadmap). This list is the implementation view plus internal work.
 
-### 1. Flows
+### 1. Finish the git story
 
-A saved flow is a named chain of requests that runs start to finish, carrying values out of one response into the next. It needs a `Flow` domain type (an ordered list of request ids plus the extract-and-bind steps between them), storage next to collections, a runner, and a panel to build and watch a run. `nyawit-cli run` already sends a collection in order through `Runner::run` with one environment carried across requests, so the runner can share that loop. `set_env` between steps is the cheap first version of extraction; a per-flow variable scope is the proper one.
+Most of this list is now covered by the file-workspace subsystem (`nyawit-store`'s `file_workspace.rs`, format in `docs/WORKSPACE-FORMAT.md`) and the in-app conflict resolver. Only the last item below is still genuinely open, and only in its inherent part.
 
-Browser capture is the harder half: open a browser from the app, record what it fires, and write it into a flow. Nyawit API has no embedded webview, so capture needs an external browser plus a proxy or a CDP-style hook. Unstarted and unscoped.
-
-### 2. Finish the git story
-
-Most of this list is now covered by the file-workspace subsystem (`nyawit-store`'s `file_workspace.rs`, format in `docs/WORKSPACE-FORMAT.md`) and the in-app conflict resolver. Only the first and last items below are still genuinely open.
-
-- **Still open — commit on save or delete, as an option.** Commits stay manual in both the SQLite-backed git store and a file workspace.
+- **Done — commit on save, as an option.** **Commit on save** in Settings → Git commits a workspace folder after autosave writes it (skipped while merge conflicts are unresolved). Commits stay manual by default in both the SQLite-backed git store and a file workspace.
 - **Done (file-workspace) — a `.gitignore` written at init**, keeping the index cache, `nyawit.db` and the local lock/log files out of the commit.
 - **Done (file-workspace) — one file per request** instead of one JSON file per collection, so reordering a request stops rewriting the whole file and two people editing different requests stop colliding.
 - **Done — conflict handling.** A conflicting pull no longer has to be resolved in a terminal: `nyawit-git`'s `vcs/conflicts.rs` detects conflicts from git index stages and leftover `<<<<<<<` markers, and the workspace menu's dialog (`dialogs/collab.rs`) shows ours and theirs side by side, writes and stages the side you pick, and refuses autosave, commit and push until conflicts are resolved. The app still reads the result back from the working tree.
 - **Done (file-workspace) — stable ordering** via `sort_order` in every request and folder file, so commits stop churning when nothing really changed.
-- **Still open — treat secrets in query params**, which stripping leaves alone because a credential can't be told from a param's name.
+- **Mostly done — treat secrets in query params.** Stripping now also blanks credential-named query params in rows and in the URL's own query string (`secrets.rs`). What remains is inherent: a secret under an innocent param name can't be told from a param.
 
-### 3. More import and export
+### 2. More import and export
 
 Map OpenAPI security schemes to auth. Then HAR import, and HAR or OpenAPI export. An in-app collection runner can reuse the CLI's loop.
 
-### 4. Variable scopes
+### 3. Variable scopes — done
 
-`AppEnvironment` is the only scope. Add collection and global stores merged with the active environment, dynamic values like `{{$guid}}` and `{{$timestamp}}`, and recursive, deterministic resolution. Flagging unresolved `{{tokens}}` before a send would help.
+Global (convention id `"global"`, auto-seeded at boot), collection (`variables` column, migration v6, edited in the Environments panel) and the active environment merge as global < collection < active. Dynamic values (`$guid`, `$uuid`, `$timestamp`, `$timestampMs`, `$randomInt`, `$randomString`) and recursive resolution (depth-capped; a cycle is left literal) live in `nyawit_core::template`, along with `unresolved_tokens` for flagging leftovers.
 
-### 5. Per-request timeout — done
+### 4. Per-request timeout — done
 
 `timeout_ms` lives on `SavedRequest` and the tab (with a field beside Send and round-trips through the session snapshot and undo), and `request_ops` puts it in `SendOptions` in place of the global when set. See the rough-edges note above.
 
-### 6. Grow the scripting engine — mostly done (v0.2.0)
+### 5. Grow the scripting engine — mostly done (v0.2.0)
 
 Done in [nyawit-engine](https://github.com/nyawit-dev/nyawit-engine) v0.2.0: `*`/`/`/`%` operators, standalone `sha256`/`sha256_b64` and `hmac_sha256`/`hmac_sha256_b64` built-ins, `regex_match`/`regex_find`, `json_get`, and list/string helpers (`len`, `join`, `first`, `last`, `upper`, `lower`, `trim`, `replace`, `now_ms`, `now_s`) — all documented in `docs/scripting.html`'s table and LLM prompt. Still open by design: loops and user-defined functions (the language's deliberate limits). The fork/rebrand/tag/bump flow itself is the pattern above; a built-in missing from the prompt still doesn't exist as far as generated scripts go.
 

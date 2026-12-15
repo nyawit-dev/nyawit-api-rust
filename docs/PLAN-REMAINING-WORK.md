@@ -1,5 +1,12 @@
 # Rencana kerja sisa — Nyawit API
 
+> **Catatan:** tabel inventaris di bawah adalah snapshot verifikasi per
+> commit `9709fe0`; log progres di bagian bawah dokumen ini yang lebih
+> baru dan yang berlaku. Sejak snapshot itu, batch-batch berikutnya
+> menyelesaikan sebagian besar item Fase 1–5, dan Flows, mock server,
+> serta import/export Bruno `.bru` kemudian **dihapus dari kode**
+> (lihat "Unreleased changes" di `readme.md`).
+
 Disusun 2026-12-15 dari review terverifikasi terhadap kode (commit `9709fe0`).
 Dokumen ini melengkapi `PLAN-IMPROVEMENT.md` dan `PLAN-BRUNO-RUSTMAN.md`
 untuk semua item yang **belum selesai / baru sebagian**. Status di bawah

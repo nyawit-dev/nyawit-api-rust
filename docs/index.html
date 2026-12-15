@@ -1489,27 +1489,6 @@
 
   <div class="rm-grid">
 
-    <!-- Flows -->
-    <div class="rm-group rm-lead">
-      <div class="rm-head"><div class="rm-dot rd-flow"></div><span>Flows</span></div>
-      <div class="rm-lead-items">
-        <div class="rm-item">
-          <div class="rm-item-top">
-            <div class="rm-item-t">Saved flows</div>
-            <span class="rm-chip ch-next">Next up</span>
-          </div>
-          <div class="rm-item-d">A named chain of requests that runs start to finish on demand, and runs again the same way whenever you want it to. Values pulled out of one response feed into the next request.</div>
-        </div>
-        <div class="rm-item">
-          <div class="rm-item-top">
-            <div class="rm-item-t">Browser capture into a flow</div>
-            <span class="rm-chip ch-exp">Exploring</span>
-          </div>
-          <div class="rm-item-d">A browser opened from inside Nyawit API that records the requests a real app fires while you click through it, and writes them into a flow.</div>
-        </div>
-      </div>
-    </div>
-
     <!-- Protocols and formats -->
     <div class="rm-group">
       <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Protocols and formats</span></div>
@@ -1530,15 +1509,16 @@
       <div class="rm-item">
         <div class="rm-item-top">
           <div class="rm-item-t">gRPC</div>
-          <span class="rm-chip ch-plan">Planned</span>
+          <span class="rm-chip ch-ship">Shipped in 0.4.0</span>
         </div>
+        <div class="rm-item-d">A gRPC panel with reflection discovery and dynamic unary calls. Streaming methods are listed, but calling one is refused for now.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
           <div class="rm-item-t">Collection runner</div>
-          <span class="rm-chip ch-ship">CLI in 0.4.0</span>
+          <span class="rm-chip ch-ship">Shipped in 0.4.0</span>
         </div>
-        <div class="rm-item-d"><code>nyawit-cli run</code> sends a whole collection in order and prints every result. A runner inside the app is still planned.</div>
+        <div class="rm-item-d"><code>nyawit-cli run</code> sends a whole collection in order and prints every result. The same runner is available inside the app, with HTML/JUnit reports.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
@@ -1568,22 +1548,24 @@
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t">Loops and array helpers</div>
-          <span class="rm-chip ch-plan">Planned</span>
+          <div class="rm-item-t">Loops and user functions</div>
+          <span class="rm-chip ch-plan">By design, no</span>
         </div>
+        <div class="rm-item-d">The language deliberately stays loop-free; the list/string helpers that shipped in engine v0.2.0 cover the common cases.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
           <div class="rm-item-t">Regex matching</div>
-          <span class="rm-chip ch-plan">Planned</span>
+          <span class="rm-chip ch-ship">Shipped in engine v0.2.0</span>
         </div>
+        <div class="rm-item-d"><code>regex_match</code> and <code>regex_find</code> built-ins (plus <code>json_get</code> and list/string helpers).</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
           <div class="rm-item-t">Hashing and HMAC builtins</div>
-          <span class="rm-chip ch-plan">Planned</span>
+          <span class="rm-chip ch-ship">Shipped in engine v0.2.0</span>
         </div>
-        <div class="rm-item-d">The engine has AES and base64 today. There is no standalone hash or HMAC function in it.</div>
+        <div class="rm-item-d">Standalone <code>sha256</code>/<code>sha256_b64</code> and <code>hmac_sha256</code>/<code>hmac_sha256_b64</code>, next to the existing AES and base64.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
@@ -1606,7 +1588,7 @@
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
       Download Latest Release
     </a><br>
-    <span class="dl-ver"><span id="dlVer">v0.4.0</span> · macOS · Windows · Linux · MIT License</span>
+    <span class="dl-ver"><span id="dlVer">v0.4.1</span> · macOS · Windows · Linux · MIT License</span>
     <div class="dl-plats">
       <a class="dl-plat" href="https://github.com/nyawit-dev/nyawit-api-rust/releases/latest" target="_blank" rel="noopener">
         <div class="dl-plat-name">macOS</div>

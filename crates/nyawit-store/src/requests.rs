@@ -1,5 +1,5 @@
-use rusqlite::{Connection, Row, params};
 use nyawit_core::domain::collection::SavedRequest;
+use rusqlite::{Connection, Row, params};
 
 use crate::error::DbError;
 use crate::rows::{decode, readable};

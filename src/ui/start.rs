@@ -15,7 +15,6 @@ use crate::ui::theme::{
     LINE_LG, LINE_MD, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
-const LOGO: &[u8] = include_bytes!("../../public/icon.png");
 pub const SAMPLE_URL: &str = "https://httpbin.org/json";
 const WIDTH: f32 = 480.0;
 const ROW: f32 = 52.0;
@@ -27,7 +26,7 @@ static KEYS: LazyLock<[String; 3]> = LazyLock::new(|| [shortcut("L"), shortcut("
 
 pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
-        image(image::Handle::from_bytes(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
+        image(icons::logo_handle()).width(CONTROL_LG).height(CONTROL_LG),
         column![
             text("Get started").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
             text("Everything stays on this machine. No account, no telemetry.")

@@ -1,8 +1,7 @@
-use rusqlite::{Connection, params};
 use nyawit_core::domain::collection::{Collection, CollectionSource};
+use rusqlite::{Connection, params};
 
 use crate::error::{DbError, atomically};
-use crate::flows;
 use crate::groups;
 use crate::rows::decode;
 
@@ -83,7 +82,6 @@ pub(crate) fn rename(conn: &Connection, id: &str, name: &str) -> Result<(), DbEr
 pub(crate) fn delete(conn: &Connection, id: &str) -> Result<(), DbError> {
     atomically(conn, || {
         conn.execute("DELETE FROM requests WHERE collection_id=?1", params![id])?;
-        flows::delete_in_collection(conn, id)?;
         let groups = groups::all(conn)?;
         let mut delete_group = conn.prepare_cached("DELETE FROM groups WHERE id=?1")?;
         for group in groups::descendants(&groups, id, true) {

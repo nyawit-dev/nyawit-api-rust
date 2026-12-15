@@ -1,5 +1,5 @@
-use rusqlite::{Connection, OptionalExtension, params};
 use nyawit_core::time::now_millis;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 

@@ -27,6 +27,10 @@ Nothing you do in it leaves your machine.
 - **Safer Git.** Tokens and passwords stay out of commits, and a branch switch, pull or restore no longer throws away your edits.
 - **`nyawit-cli run`**, a command line runner for collections.
 
+## Unreleased changes
+
+- **Removed: Flows, the mock server, and Bruno `.bru` files.** These were cut to keep the app focused; saved flows are dropped by a database migration on first launch. Bruno collections in the OpenCollection YAML format still import and export — convert `.bru` collections with Bruno itself first.
+
 ## Free, and staying that way
 
 Nyawit API is free and open source, and it will stay that way.
@@ -73,10 +77,10 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown. The viewer pages through the body, and search covers all of it.
 - **Network & TLS.** Send HTTP/1.1 only, ignore certificate errors (the status bar shows a **TLS checks off** chip while that is on), or force TLS 1.2 or 1.3.
 - **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.
-- **Auth.** Bearer, Basic, API key (header or query), Cookie, and JWT (HS256).
+- **Auth.** Bearer, Basic, API key (header or query), Cookie, JWT (HS256), and OAuth2 (authorization code + PKCE, with refresh-token storage and auto-renew).
 - **Bodies.** JSON, Text, GraphQL (query and variables), and forms. A form goes out URL-encoded, or as multipart once a field holds a file; the file gets a Content-Type guessed from its extension. A text body is sent as `text/plain` unless you set a `Content-Type`.
 - **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. The URL bar shows the expanded URL under the field.
-- **WebSocket.** Type a `ws://` or `wss://` URL and the panel switches to WebSocket mode. Binary frames show as size and hex, and the message list keeps the newest 1,000.
+- **WebSocket, SSE and gRPC.** Start one from the "+" menu on the tab strip, the sidebar New menu, or the command palette — or type a `ws://`, `sse://` or `grpc://` URL and the panel switches mode. The URL bar's protocol menu converts a tab between HTTP, WebSocket, SSE and gRPC. Binary frames show as size and hex, and the message list keeps the newest 1,000.
 - **Code editor.** Syntax highlighting and line numbers for the request body and the response, with full text selection.
 - **Scripting.** Pre-request and test scripts in a small language written in Rust. See [Scripting](#scripting).
 
@@ -165,16 +169,18 @@ target/release/nyawit-cli run api.postman_collection.json --var base_url=https:/
 - `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `nyawit-cli --help` lists everything.
 - A request fails when no response came back, its status is 400 or more, or a test failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
-The CLI isn't in the release archives yet; build it from source as above.
+Each release ships `nyawit-cli` next to the app downloads as `nyawit-cli-<arch>-<os>` archives.
 
 ## What works and what does not
 
 A few things are still missing.
 
-- **Environment variables use the active environment only.** There are no collection, global or dynamic (`{{$guid}}`) variables, and substitution is a single pass. A name the environment doesn't define, or any `{{var}}` with no environment active, goes out as written.
-- **Git commits are manual.** Nothing commits on save. Merge conflicts aren't resolved in the app: resolve them with git, and Nyawit API reads the result back.
-- **Query params are not treated as secrets.** Git commits and exports blank auth fields, cookies and credential headers, but a key typed into a query param stays in the file.
-- **No per-request timeout.** The one timeout in Settings → General applies to every request.
+- **Variable scopes merge, with the active environment winning.** Global < collection < active environment, plus dynamic values (`{{$guid}}`, `{{$timestamp}}`, `{{$randomInt}}`, `{{$randomString}}`) and recursive resolution (capped; a cycle is left as written). A name no scope defines, or any `{{var}}` with no environment active, goes out as written.
+- **Git commits are manual by default.** The optional **Commit on save** in Settings → Git commits a workspace folder after autosave. Merge conflicts can be resolved in the app's conflict dialog.
+- **Query-param secrets are stripped by name.** Git commits and exports blank auth fields, cookies, credential headers and query params whose name looks like a credential — a secret under an innocent param name stays in the file.
+- **Timeouts: global default, per-request override.** Settings → General sets the default (30 s); a request can carry its own timeout beside Send.
+- **gRPC streaming is not supported yet.** Reflection and dynamic unary calls work; streaming methods are listed but calling one is refused.
+- **Oversized responses are truncated.** Bodies past 10 MB keep their first 10 MB in the viewer; the rest is not streamed to disk.
 - **The CLI doesn't save what scripts change.** `set_env` in a `nyawit-cli` run lasts for that run only.
 
 ## Download

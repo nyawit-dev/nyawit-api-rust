@@ -14,7 +14,6 @@ mod data_dir;
 mod environments;
 mod error;
 pub mod file_workspace;
-mod flows;
 mod groups;
 mod history;
 mod requests;
@@ -30,7 +29,6 @@ use std::borrow::Cow;
 
 use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
-use nyawit_core::domain::flow::Flow;
 use nyawit_core::domain::group::Group;
 use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry, HistorySummary};
 use nyawit_core::store::StoreError;
@@ -212,31 +210,6 @@ pub fn create_request(conn: &Connection, req: &SavedRequest) -> Result<(), Strin
 /// Deletes a request.
 pub fn delete_request(conn: &Connection, id: &str) -> Result<(), String> {
     reported(requests::delete(conn, id))
-}
-
-/// A collection's flows, oldest first. Unreadable rows are skipped.
-pub fn get_flows(conn: &Connection, collection_id: &str) -> Result<Vec<Flow>, String> {
-    reported(flows::in_collection(conn, collection_id))
-}
-
-/// Every flow, oldest first. Unreadable rows are skipped.
-pub fn get_all_flows(conn: &Connection) -> Result<Vec<Flow>, String> {
-    reported(flows::all(conn))
-}
-
-/// The flow with `id`, or `None` when there is none or it doesn't decode.
-pub fn get_flow(conn: &Connection, id: &str) -> Result<Option<Flow>, String> {
-    reported(flows::get(conn, id))
-}
-
-/// Inserts a flow, or replaces the one with its id.
-pub fn create_flow(conn: &Connection, flow: &Flow) -> Result<(), String> {
-    reported(flows::upsert(conn, flow))
-}
-
-/// Deletes a flow.
-pub fn delete_flow(conn: &Connection, id: &str) -> Result<(), String> {
-    reported(flows::delete(conn, id))
 }
 
 /// Deletes every request in a collection.

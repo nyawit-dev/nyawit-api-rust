@@ -3,8 +3,7 @@
 use nyawit_core::text::head_capped;
 
 use super::{
-    ImportOutcome, asyncapi, bruno, har, httpie_export, insomnia, native_import, postman,
-    swagger,
+    ImportOutcome, asyncapi, bruno, har, httpie_export, insomnia, native_import, postman, swagger,
 };
 
 /// Bytes of a file the importers look at to recognise it.
@@ -341,8 +340,6 @@ mod tests {
             ),
             (native, "Nyawit API collection"),
             (httpie.to_owned(), "HTTPie export"),
-            (fixture("bruno-create-user.bru"), "Bruno collection"),
-            (fixture("bruno-environment.bru"), "Bruno collection"),
             (fixture("bruno-opencollection.yml"), "Bruno collection"),
             (fixture("insomnia-workspace.json"), "Insomnia workspace"),
             (fixture("har-sample.har"), "HAR file"),

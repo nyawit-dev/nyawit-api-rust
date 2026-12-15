@@ -362,10 +362,19 @@ mod tests {
 
     #[test]
     fn expires_at_is_now_plus_expires_in_and_unknown_stays_unknown() {
-        assert_eq!(expires_at_epoch_seconds(Some(3600), 1_700_000_000), Some(1_700_003_600));
-        assert_eq!(expires_at_epoch_seconds(Some(0), 1_700_000_000), Some(1_700_000_000));
+        assert_eq!(
+            expires_at_epoch_seconds(Some(3600), 1_700_000_000),
+            Some(1_700_003_600)
+        );
+        assert_eq!(
+            expires_at_epoch_seconds(Some(0), 1_700_000_000),
+            Some(1_700_000_000)
+        );
         assert_eq!(expires_at_epoch_seconds(None, 1_700_000_000), None);
-        assert_eq!(expires_at_epoch_seconds(Some(u64::MAX), 1_700_000_000), Some(u64::MAX));
+        assert_eq!(
+            expires_at_epoch_seconds(Some(u64::MAX), 1_700_000_000),
+            Some(u64::MAX)
+        );
     }
 
     #[test]
@@ -376,7 +385,10 @@ mod tests {
         assert!(refresh_due(false, Some(now), now), "expiry reached");
         assert!(refresh_due(false, Some(now - 1), now), "expiry passed");
         assert!(!refresh_due(false, Some(now + 3600), now));
-        assert!(!refresh_due(false, None, now), "unknown expiry is never due");
+        assert!(
+            !refresh_due(false, None, now),
+            "unknown expiry is never due"
+        );
     }
 
     #[test]

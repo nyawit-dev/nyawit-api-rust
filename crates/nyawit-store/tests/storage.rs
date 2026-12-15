@@ -1,6 +1,5 @@
 //! Write → read round trips through a real database file, one table at a time.
 
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::group::{Group, ImportedCollection};
 use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, OmittedContent, OmittedPart};
@@ -11,6 +10,7 @@ use nyawit_testkit::{
     COLLECTION_ID, TempDir, as_written, environments, form_fields, full_saved_request,
     history_entry, request_variants, sample_collection, second_collection,
 };
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use serde::{Deserialize, Serialize};
 
 /// A fresh database in its own temp dir. Bind as `let (_dir, conn)` so the

@@ -1207,11 +1207,7 @@
       <div class="rm-head"><div class="rm-dot rd-script"></div><span>Engine — apa adanya, tanpa UI</span></div>
       <div class="rm-item">
         <div class="rm-item-top"><div class="rm-item-t">gRPC unary</div></div>
-        <div class="rm-item-d">Engine gRPC dengan reflection dan panggilan unary dinamis sudah ada di kode. Belum ada UI dan belum ada streaming — jadi jangan mengira ini bisa diklik dari aplikasi.</div>
-      </div>
-      <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">Mock server</div></div>
-        <div class="rm-item-d">Engine mock server HTTP sudah ada di kode, tanpa UI khusus untuk menjalankannya.</div>
+        <div class="rm-item-d">Panel gRPC dengan discovery reflection dan panggilan unary dinamis sudah tersedia di aplikasi. Streaming belum didukung: method streaming terdaftar, tetapi pemanggilannya ditolak.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top"><div class="rm-item-t">SSE parser &amp; runner CLI</div></div>
@@ -1248,7 +1244,7 @@
     </div>
     <div class="mob-feat">
       <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div>
-      <div><div class="mob-feat-t">Runner baris perintah</div><div class="mob-feat-d"><code>nyawit-cli run</code> mengirim koleksi dari terminal atau CI dan keluar non-nol bila request gagal. Engine gRPC unary, mock server, dan SSE parser ada di kode tanpa UI.</div></div>
+      <div><div class="mob-feat-t">Runner baris perintah</div><div class="mob-feat-d"><code>nyawit-cli run</code> mengirim koleksi dari terminal atau CI dan keluar non-nol bila request gagal. Engine gRPC unary dan SSE parser ada di kode.</div></div>
     </div>
   </div>
 </section>
@@ -1298,26 +1294,6 @@
   <p style="font-size:.95rem;color:var(--dim);max-width:520px;line-height:1.75;margin-bottom:2rem">Ini ringkasan roadmap versi Inggris. Tidak ada di daftar ini yang merupakan janji atau tanggal.</p>
 
   <div class="rm-grid">
-    <div class="rm-group rm-lead">
-      <div class="rm-head"><div class="rm-dot rd-flow"></div><span>Flows</span></div>
-      <div class="rm-lead-items">
-        <div class="rm-item">
-          <div class="rm-item-top">
-            <div class="rm-item-t">Saved flows</div>
-            <span class="rm-chip ch-next">Berikutnya</span>
-          </div>
-          <div class="rm-item-d">Rantai request bernama yang berjalan dari awal sampai akhir sesuai permintaan, dan nilai dari satu respons mengalir ke request berikutnya.</div>
-        </div>
-        <div class="rm-item">
-          <div class="rm-item-top">
-            <div class="rm-item-t">Tangkap browser menjadi flow</div>
-            <span class="rm-chip ch-exp">Dijajaki</span>
-          </div>
-          <div class="rm-item-d">Browser dari dalam Nyawit API yang merekam request aplikasi nyata, lalu menulisnya menjadi flow.</div>
-        </div>
-      </div>
-    </div>
-
     <div class="rm-group">
       <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Protokol &amp; format</span></div>
       <div class="rm-item">
@@ -1326,7 +1302,7 @@
       </div>
       <div class="rm-item">
         <div class="rm-item-top"><div class="rm-item-t">gRPC</div><span class="rm-chip ch-plan">Engine unary tersedia</span></div>
-        <div class="rm-item-d">Reflection + panggilan unary dinamis sudah ada sebagai engine. UI dan streaming masih direncanakan.</div>
+        <div class="rm-item-d">Panel gRPC dengan reflection + panggilan unary dinamis sudah tersedia. Streaming belum didukung.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top"><div class="rm-item-t">Collection runner</div><span class="rm-chip ch-ship">CLI 0.4.0</span></div>
@@ -1345,8 +1321,8 @@
         <div class="rm-item-d">Uji substring dan keanggotaan di script pre-request dan test. Pada objek, menguji apakah sebuah kunci ada.</div>
       </div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">Loop &amp; helper array, regex, hashing</div><span class="rm-chip ch-plan">Direncanakan</span></div>
-        <div class="rm-item-d">Engine saat ini punya AES dan base64. Belum ada fungsi hash/HMAC mandiri, loop, atau pencocokan regex.</div>
+        <div class="rm-item-top"><div class="rm-item-t">Regex, hashing &amp; helper array/string</div><span class="rm-chip ch-ship">Rilis engine v0.2.0</span></div>
+        <div class="rm-item-d"><code>regex_match</code>/<code>regex_find</code>, <code>sha256</code>, HMAC, <code>json_get</code>, serta helper <code>len</code>/<code>join</code>/<code>first</code>/<code>last</code> dan string. Loop dan fungsi buatan pengguna sengaja tidak ada.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top"><div class="rm-item-t">Kode generasi selain cURL</div><span class="rm-chip ch-plan">Direncanakan</span></div>
@@ -1366,7 +1342,7 @@
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
       Unduh Rilis Terbaru
     </a><br>
-    <span class="dl-ver"><span id="dlVer">v0.4.0</span> · macOS · Windows · Linux · Lisensi MIT</span>
+    <span class="dl-ver"><span id="dlVer">v0.4.1</span> · macOS · Windows · Linux · Lisensi MIT</span>
     <div class="dl-plats">
       <a class="dl-plat" href="https://github.com/nyawit-dev/nyawit-api-rust/releases/latest" target="_blank" rel="noopener">
         <div class="dl-plat-name">macOS</div>

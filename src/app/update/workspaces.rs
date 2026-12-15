@@ -405,14 +405,6 @@ pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorksp
     sidebar.tree_scroll = 0.0;
     *sidebar.history_cache.borrow_mut() = Default::default();
     sidebar.folder_dialog = None;
-    // Flows loaded with the new workspace at boot (database reconciled
-    // with its files), replacing the old workspace's.
-    sidebar.flows = loaded.flows;
-    sidebar.flows_loaded = true;
-    sidebar.flow_dialog = None;
-    // Mock rules are runtime-only and never persisted: the old workspace's
-    // server stops and its rules go with it.
-    sidebar.mock.reset();
     sidebar.confirm_delete = None;
     sidebar.import_clash = None;
     sidebar.undo = None;

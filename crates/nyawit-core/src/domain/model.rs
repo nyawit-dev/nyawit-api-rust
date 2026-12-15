@@ -875,8 +875,14 @@ mod tests {
         // The borrowed (`SavedRequestRef`) serialization carries the new
         // fields too, and reads back through `SavedRequest`.
         let model_json = serde_json::to_string(&model).unwrap();
-        assert!(model_json.contains(r#""oauth_refresh_token":"rtok""#), "{model_json}");
-        assert!(model_json.contains(r#""oauth_expires_at":1800000000"#), "{model_json}");
+        assert!(
+            model_json.contains(r#""oauth_refresh_token":"rtok""#),
+            "{model_json}"
+        );
+        assert!(
+            model_json.contains(r#""oauth_expires_at":1800000000"#),
+            "{model_json}"
+        );
         let reparsed: SavedRequest = serde_json::from_str(&model_json).unwrap();
         assert_eq!(reparsed.oauth_refresh_token, "rtok");
         assert_eq!(reparsed.oauth_expires_at, Some(1_800_000_000));

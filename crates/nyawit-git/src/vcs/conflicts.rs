@@ -236,7 +236,7 @@ fn scan(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             }
             continue;
         }
-        let text_file = [".yaml", ".yml", ".json", ".md", ".txt", ".bru"]
+        let text_file = [".yaml", ".yml", ".json", ".md", ".txt"]
             .iter()
             .any(|ext| name.ends_with(ext));
         if !text_file {

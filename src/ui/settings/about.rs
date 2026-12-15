@@ -7,11 +7,11 @@ use crate::app::AppState;
 use crate::message::{AppMsg, Message};
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on};
+use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_LG, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_LG, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
-const LOGO: &[u8] = include_bytes!("../../../public/icon.png");
 const REPOSITORY: &str = "https://github.com/nyawit-dev/nyawit-api-rust";
 const ISSUES: &str = "https://github.com/nyawit-dev/nyawit-api-rust/issues";
 const UPSTREAM_REPOSITORY: &str = "https://github.com/rust-man-org/rustman";
@@ -22,7 +22,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     };
     let page = column![
         row![
-            image(image::Handle::from_bytes(LOGO)).width(CONTROL_LG).height(CONTROL_LG),
+            image(icons::logo_handle()).width(CONTROL_LG).height(CONTROL_LG),
             column![
                 text(format!("Nyawit API {}", env!("CARGO_PKG_VERSION"))).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
                 text(t!("settings.about.tagline").to_string())

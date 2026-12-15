@@ -1,6 +1,6 @@
 //! Whole project folders in and out: Nyawit API's native folder format
-//! (`nyawit.collection.json` plus `requests/*.nyawit.json`), a Bruno project
-//! (`.bru` tree), and an `OpenCollection` YAML tree.
+//! (`nyawit.collection.json` plus `requests/*.nyawit.json`) and a Bruno
+//! `OpenCollection` YAML tree (its former `.bru` tree is no longer read).
 //!
 //! The app walks the folder and hands the files over as `(relative path,
 //! text)` pairs in walk order; nothing here touches the filesystem. Import
@@ -26,18 +26,14 @@ use nyawit_core::secrets::{is_credential_name, is_secret_value};
 use super::{ExportOptions, ImportOutcome, bruno, yaml};
 
 /// Root marker files, in detection order.
-const MARKERS: [&str; 4] = [
-    "nyawit.collection.json",
-    "bruno.json",
-    "collection.bru",
-    "opencollection.yml",
-];
+const MARKERS: [&str; 3] = ["nyawit.collection.json", "opencollection.yml", "bruno.json"];
 
 /// Import a whole project folder given as `(path, text)` pairs in walk
-/// order. Detection, in order: a native `nyawit.collection.json`, a Bruno
-/// `bruno.json`/`collection.bru`, or an `OpenCollection` `opencollection.yml`.
-/// A file that doesn't parse is skipped with a warning; a folder from which
-/// no request at all imports is an error.
+/// order. Detection, in order: a native `nyawit.collection.json`, or a
+/// Bruno `OpenCollection` tree (an `opencollection.yml` root, or a
+/// `bruno.json` manifest beside YAML requests). A file that doesn't parse
+/// is skipped with a warning; a folder from which no request at all
+/// imports is an error.
 pub fn import_project(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     let files = relative_files(files);
     if files
@@ -47,13 +43,14 @@ pub fn import_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
         import_native(&files)
     } else if files
         .iter()
-        .any(|(path, _)| path == "bruno.json" || path == "collection.bru")
+        .any(|(path, _)| path == "opencollection.yml" || path == "bruno.json")
     {
-        import_bruno_project(&files)
-    } else if files.iter().any(|(path, _)| path == "opencollection.yml") {
         import_opencollection_project(&files)
     } else {
-        Err("no nyawit.collection.json, bruno.json/collection.bru, or opencollection.yml found in the folder".to_owned())
+        Err(
+            "no nyawit.collection.json, opencollection.yml, or bruno.json found in the folder"
+                .to_owned(),
+        )
     }
 }
 
@@ -250,7 +247,7 @@ fn insert_into(
 }
 
 /// Creates the group chain for `segments` if absent, so empty folders (ones
-/// holding only a `folder.bru`/`folder.yml`) survive the import too.
+/// holding only a `folder.yml`) survive the import too.
 fn ensure_groups(groups: &mut Vec<ImportedGroup>, collection_id: &str, segments: &[String]) {
     fn ensure_into(
         groups: &mut Vec<ImportedGroup>,
@@ -337,8 +334,8 @@ fn new_environment(name: String, variables: HashMap<String, String>) -> AppEnvir
     }
 }
 
-/// Variables declared beside requests (a `.bru` request's `vars`, a YAML
-/// request's defaults) merged into one environment named `name`.
+/// Variables declared beside requests (a YAML request's defaults) merged
+/// into one environment named `name`.
 fn merged_environment(
     into: &mut Vec<AppEnvironment>,
     name: &str,
@@ -748,181 +745,30 @@ fn url_and_params(url: &str, query: &[KeyValue]) -> (String, Vec<KeyValue>) {
     reconcile_url_params(&format!("{base}{fragment}"), query)
 }
 
-// ── Bruno project ─────────────────────────────────────────────────────────────
-
-#[allow(clippy::too_many_lines)]
-fn import_bruno_project(files: &[(String, String)]) -> Result<ImportOutcome, String> {
-    let name = bruno_project_name(files);
-    let collection = Collection::new(name);
-
-    let mut root_requests: Vec<SavedRequest> = Vec::new();
-    let mut root_groups: Vec<ImportedGroup> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
-    let mut request_variables: HashMap<String, String> = HashMap::new();
-
-    for (path, _) in files {
-        if basename(path) == "folder.bru" {
-            let segments = path_segments(parent_dir(path));
-            ensure_groups(&mut root_groups, &collection.id, &segments);
-        }
-    }
-
-    let defaults: Vec<&String> = files
-        .iter()
-        .map(|(path, _)| path)
-        .filter(|path| matches!(basename(path), "collection.bru" | "folder.bru"))
-        .collect();
-    let defaults_with_auth = files
-        .iter()
-        .filter(|(path, text)| {
-            matches!(basename(path), "collection.bru" | "folder.bru")
-                && declares_auth_or_headers(text)
-        })
-        .count();
-
-    for (path, text) in files {
-        if !path.ends_with(".bru") || path.starts_with("environments/") {
-            continue;
-        }
-        if matches!(basename(path), "collection.bru" | "folder.bru") {
-            continue;
-        }
-        match bruno::import_bru(text) {
-            Ok(outcome) => {
-                warnings.extend(outcome.warnings);
-                for env in &outcome.environments {
-                    for (key, value) in &env.variables {
-                        request_variables
-                            .entry(key.clone())
-                            .or_insert_with(|| value.clone());
-                    }
-                }
-                let mut items = Vec::new();
-                for imported in &outcome.collections {
-                    collect_tree(
-                        &imported.requests,
-                        &imported.groups,
-                        &path_segments(parent_dir(path)),
-                        &mut items,
-                    );
-                }
-                for (segments, mut request) in items {
-                    request.collection_id.clone_from(&collection.id);
-                    insert_request(
-                        &mut root_groups,
-                        &mut root_requests,
-                        &collection.id,
-                        &segments,
-                        request,
-                    );
-                }
-            }
-            Err(e) => warnings.push(format!("skipped {path}: {e}")),
-        }
-    }
-
-    let mut environments: Vec<AppEnvironment> = Vec::new();
-    for (path, text) in files {
-        if !path.starts_with("environments/") || !path.ends_with(".bru") {
-            continue;
-        }
-        match bruno::import_bru(text) {
-            Ok(outcome) => {
-                warnings.extend(outcome.warnings);
-                for mut env in outcome.environments {
-                    if env.name == "Imported from Bruno" {
-                        env.name = file_stem(path);
-                    }
-                    env.is_active = false;
-                    environments.push(env);
-                }
-            }
-            Err(e) => warnings.push(format!("skipped {path}: {e}")),
-        }
-    }
-    merged_environment(
-        &mut environments,
-        &collection.name.clone(),
-        request_variables,
-    );
-
-    if defaults_with_auth > 0 {
-        warnings.push(format!(
-            "{defaults_with_auth} of {} collection/folder defaults files (collection.bru/folder.bru) declare auth or headers, which weren't applied to the requests beside them",
-            defaults.len()
-        ));
-    }
-    if count_requests(&root_requests, &root_groups) == 0 {
-        return Err("the Bruno project folder holds no importable .bru requests".to_owned());
-    }
-    Ok(outcome(
-        collection,
-        root_requests,
-        root_groups,
-        environments,
-        warnings,
-    ))
-}
-
-fn bruno_project_name(files: &[(String, String)]) -> String {
-    for (path, text) in files {
-        if path == "bruno.json"
-            && let Ok(manifest) = serde_json::from_str::<Value>(text)
-        {
-            let name = field_text(&manifest, "name");
-            if !name.trim().is_empty() {
-                return name;
-            }
-        }
-    }
-    for (path, text) in files {
-        if path == "collection.bru" {
-            for line in text.lines() {
-                let line = line.trim();
-                if let Some(name) = line.strip_prefix("name:") {
-                    let name = name.trim();
-                    if !name.is_empty() {
-                        return name.to_owned();
-                    }
-                }
-            }
-        }
-    }
-    "Imported from Bruno".to_owned()
-}
-
-fn declares_auth_or_headers(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.trim();
-        ["auth", "headers"].iter().any(|block| {
-            line.strip_prefix(block).is_some_and(|rest| {
-                rest.starts_with(':') || rest.starts_with('{') || rest.starts_with(' ')
-            })
-        })
-    })
-}
-
 // ── OpenCollection tree ───────────────────────────────────────────────────────
 
 fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOutcome, String> {
-    let root_text = &files
+    // The name comes from the `opencollection.yml` root when there is one,
+    // else from a `bruno.json` manifest (Bruno's current folders), else a
+    // plain fallback.
+    let from_root = files
         .iter()
         .find(|(path, _)| path == "opencollection.yml")
-        .expect("detection found the root")
-        .1;
-    let name = yaml::to_json(root_text).map_or_else(
-        |_| "Imported from Bruno".to_owned(),
-        |root| {
+        .and_then(|(_, text)| yaml::to_json(text).ok())
+        .and_then(|root| {
             let name = root
                 .get("info")
                 .map_or_else(String::new, |info| field_text(info, "name"));
-            if name.trim().is_empty() {
-                "Imported from Bruno".to_owned()
-            } else {
-                name
-            }
-        },
-    );
+            (!name.trim().is_empty()).then_some(name)
+        });
+    let from_manifest = files
+        .iter()
+        .find(|(path, _)| path == "bruno.json")
+        .and_then(|(_, text)| serde_json::from_str::<Value>(text).ok())
+        .map_or_else(String::new, |manifest| field_text(&manifest, "name"));
+    let name = from_root
+        .or_else(|| (!from_manifest.trim().is_empty()).then_some(from_manifest))
+        .unwrap_or_else(|| "Imported from Bruno".to_owned());
     let collection = Collection::new(name);
 
     let mut root_requests: Vec<SavedRequest> = Vec::new();
@@ -1711,9 +1557,7 @@ mod tests {
     fn a_folder_without_a_marker_is_an_error() {
         let err = import_project(&[("readme.txt".into(), "hi".into())]).unwrap_err();
         assert!(
-            err.contains(
-                "no nyawit.collection.json, bruno.json/collection.bru, or opencollection.yml found"
-            ),
+            err.contains("no nyawit.collection.json, opencollection.yml, or bruno.json found"),
             "{err}"
         );
         let err =
@@ -1988,26 +1832,24 @@ nope = \"x\"
 
     #[test]
     fn bruno_project_imports_requests_folders_and_environments() {
+        // Bruno's current folders: a `bruno.json` manifest beside the
+        // `OpenCollection` YAML tree (no `.bru` files, no root document).
         let files = vec![
             (
                 "bruno.json".into(),
                 r#"{"version":"1","name":"Bruno Demo","type":"collection"}"#.into(),
             ),
             (
-                "collection.bru".into(),
-                "auth:bearer {\n  token: x\n}\n\nheaders {\n  X-A: 1\n}\n".into(),
+                "04-auth/folder.yml".into(),
+                "info:\n  name: 04-auth\n  type: folder\n\nrequest: {}\n".into(),
             ),
             (
-                "04-auth/folder.bru".into(),
-                "meta {\n  name: Auth\n  seq: 1\n}\n".into(),
+                "04-auth/login.yml".into(),
+                "info:\n  name: Login\n  type: http\n  seq: 1\n\nhttp:\n  method: POST\n  url: https://x.io/login\n  auth:\n    type: bearer\n    token: \"{{token}}\"\n  body:\n    type: json\n    data: |-\n      {\"u\": \"ada\"}\n".into(),
             ),
             (
-                "04-auth/login.bru".into(),
-                "meta {\n  name: Login\n  type: http\n  seq: 1\n}\n\npost {\n  url: https://x.io/login\n  body: json\n  auth: bearer\n}\n\nauth:bearer {\n  token: {{token}}\n}\n\nbody:json {\n  {\"u\": \"ada\"}\n}\n".into(),
-            ),
-            (
-                "environments/dev.bru".into(),
-                "vars {\n  baseUrl: https://dev.example\n}\n".into(),
+                "environments/dev.yml".into(),
+                "name: dev\nvariables:\n  - name: baseUrl\n    value: https://dev.example\n".into(),
             ),
         ];
         let outcome = import_project(&files).expect("imports");
@@ -2026,14 +1868,6 @@ nope = \"x\"
             .find(|env| env.name == "dev")
             .expect("dev environment");
         assert_eq!(env.variables["baseUrl"], "https://dev.example");
-        assert!(
-            outcome
-                .warnings
-                .iter()
-                .any(|w| w.contains("defaults files")),
-            "{:?}",
-            outcome.warnings
-        );
     }
 
     #[test]
