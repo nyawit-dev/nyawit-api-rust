@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "id": "00000000-0000-4000-8000-000000000003",
+  "name": "Create item",
+  "method": "POST",
+  "url": "{{baseUrl}}/api/items",
+  "headers": [
+    {
+      "key": "Content-Type",
+      "value": "application/json",
+      "enabled": true
+    }
+  ],
+  "query": [],
+  "body": {
+    "kind": "json",
+    "content": "{\n  \"name\": \"{{itemName}}\",\n  \"price\": 2500\n}"
+  },
+  "auth": {
+    "kind": "none"
+  },
+  "assertions": [],
+  "options": {
+    "timeout_ms": 30000,
+    "follow_redirects": true,
+    "verify_tls": true
+  },
+  "docs": "422 when name is empty. Copy the returned id into List items / Get item.",
+  "pre_request_script": "",
+  "post_response_script": "",
+  "folder": "02-crud"
+}

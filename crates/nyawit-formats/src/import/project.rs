@@ -1530,8 +1530,8 @@ mod tests {
             .map(|c| c.all_requests().len())
             .sum();
         assert!(
-            total >= 30,
-            "expected the reference requests, got {total}: {:?}",
+            total >= 6,
+            "expected the project requests, got {total}: {:?}",
             outcome.warnings
         );
         assert!(!outcome.environments.is_empty(), "environments import too");

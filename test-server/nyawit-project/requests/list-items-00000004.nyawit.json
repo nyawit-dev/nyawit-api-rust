@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "id": "00000000-0000-4000-8000-000000000004",
+  "name": "List items",
+  "method": "GET",
+  "url": "{{baseUrl}}/api/items",
+  "headers": [],
+  "query": [
+    {
+      "key": "limit",
+      "value": "10",
+      "enabled": true
+    },
+    {
+      "key": "offset",
+      "value": "0",
+      "enabled": true
+    }
+  ],
+  "body": {
+    "kind": "none"
+  },
+  "auth": {
+    "kind": "none"
+  },
+  "assertions": [],
+  "options": {
+    "timeout_ms": 30000,
+    "follow_redirects": true,
+    "verify_tls": true
+  },
+  "docs": "",
+  "pre_request_script": "",
+  "post_response_script": "",
+  "folder": "02-crud"
+}
