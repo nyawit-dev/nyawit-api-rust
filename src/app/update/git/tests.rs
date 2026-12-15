@@ -870,6 +870,7 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
                 .any(|r| moved.contains(&r.id.as_str())),
             "{order:?}"
         );
+        crate::app::boot::persist_file_workspace(&state);
         drop(state);
 
         let back = crate::app::boot::load(dir.path().join("data"));

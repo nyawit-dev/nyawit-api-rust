@@ -136,6 +136,7 @@ fn a_drag_across_collections_moves_and_persists() {
     assert_eq!(order(&state, "b"), vec!["r3", "r1"]);
     assert_ne!(active_request(&state), Some("r1"), "a drop is not a click");
 
+    crate::app::boot::persist_file_workspace(&state);
     drop(state);
     let reloaded = crate::app::boot::load(dir.path().to_path_buf());
     assert_eq!(order(&reloaded, "b"), vec!["r3", "r1"]);

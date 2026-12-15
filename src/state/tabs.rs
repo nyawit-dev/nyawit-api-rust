@@ -1790,12 +1790,7 @@ impl TabManager {
             return;
         }
         if self.tabs.len() == 1 {
-            // The replacement inherits the closed tab's revealed flag: a
-            // user who already started working must not bounce back to
-            // the Start card when closing their last tab.
-            let revealed = self.tabs[0].revealed;
             self.tabs[0] = RequestTabState::new();
-            self.tabs[0].revealed = revealed;
             return;
         }
         self.tabs.remove(idx);
@@ -2294,9 +2289,12 @@ mod start_tests {
         tabs.close_tab(0);
         assert!(tabs.shows_start(), "closing the last tab is a fresh start");
         tabs.new_tab();
-        assert!(!tabs.shows_start(), "two tabs");
-        tabs.close_tab(0);
         assert!(!tabs.shows_start(), "a requested new tab is revealed");
+        tabs.close_tab(0);
+        assert!(
+            tabs.shows_start(),
+            "closing the last tab returns to the start card"
+        );
     }
 
     #[test]

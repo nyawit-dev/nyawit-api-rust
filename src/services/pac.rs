@@ -292,6 +292,11 @@ fn evaluate_pac_js(script: &str, url: &str) -> Result<PacDecision, String> {
             &mut context,
         )
         .map_err(|e| format!("FindProxyForURL failed: {e}"))?;
+    if result.is_undefined() {
+        return Err(
+            "FindProxyForURL returned nothing (no return statement was reached)".to_owned(),
+        );
+    }
     let text = result
         .to_string(&mut context)
         .map_err(|e| format!("FindProxyForURL failed: {e}"))?
@@ -1410,9 +1415,14 @@ mod tests {
             evaluate_pac(script, "http://intranet/").unwrap(),
             PacDecision::Direct
         );
-        // Taken, it is a clear error instead of a guess.
-        let err = evaluate_pac(script, "http://api.example.com/").unwrap_err();
-        assert!(err.contains("unsupported PAC helper 'dnsResolve'"), "{err}");
+        // Taken (an IP-literal host, so dnsResolve needs no network), the
+        // registered helper answers and the branch routes via proxy.
+        assert_eq!(
+            evaluate_pac(script, "http://10.0.0.5/").unwrap(),
+            PacDecision::Proxy {
+                host_port: "proxy.corp:8080".into()
+            }
+        );
     }
 
     #[test]

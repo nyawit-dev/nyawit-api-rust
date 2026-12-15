@@ -384,7 +384,7 @@ mod tests {
         let (mut state, _dir) = app();
         let _ = send(
             &mut state,
-            SettingsMsg::KeybindingEdited("send_request".into(), "alt+enter".into()),
+            SettingsMsg::KeybindingEdited("zoom".into(), "alt+enter".into()),
         );
         let _ = send(
             &mut state,

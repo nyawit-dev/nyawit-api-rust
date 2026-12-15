@@ -351,6 +351,7 @@ mod tests {
             .iter()
             .any(|r| (r.key.as_str(), r.value.as_str()) == ("token", "fresh"));
         assert!(shown, "the rows show the new value");
+        crate::app::boot::persist_file_workspace(&state);
         drop(state);
         let stored = crate::app::boot::load(dir.path().to_path_buf());
         assert_eq!(env_vars(&stored, &id)["token"], "fresh");
@@ -418,6 +419,7 @@ mod tests {
             .clear();
 
         send(&mut state, SidebarMsg::EnvironmentSelected(second.clone()));
+        crate::app::boot::persist_file_workspace(&state);
         drop(state);
         let reloaded = crate::app::boot::load(dir.path().to_path_buf());
         let active: Vec<&str> = reloaded

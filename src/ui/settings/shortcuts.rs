@@ -630,7 +630,7 @@ mod tests {
             ("focus_url", "ALT+L"),        // canonicalized
             ("save_request", ""),          // disabled: kept
             ("command_palette", "ctrl+k"), // the stock chord: dropped
-            ("new_tab", "alt+t"),          // fixed action: dropped
+            ("zoom", "alt+t"),             // fixed action: dropped
             ("next_tab", "banana"),        // unusable: dropped
             ("nope", "ctrl+n"),            // unknown action: dropped
         ]
@@ -644,7 +644,7 @@ mod tests {
         );
         assert_eq!(normalized.get("save_request").map(String::as_str), Some(""));
         assert!(!normalized.contains_key("command_palette"));
-        assert!(!normalized.contains_key("new_tab"));
+        assert!(!normalized.contains_key("zoom"));
         assert!(!normalized.contains_key("next_tab"));
         assert!(!normalized.contains_key("nope"));
     }
