@@ -148,10 +148,7 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
     // sync, so point at the workspace menu instead of silently doing the
     // wrong thing.
     if repo == repos::WORKSPACE_ID
-        && matches!(
-            action,
-            GitMsg::SwitchBranch(_) | GitMsg::RestoreCommit(_)
-        )
+        && matches!(action, GitMsg::SwitchBranch(_) | GitMsg::RestoreCommit(_))
     {
         state.status_message = Some(
             "Branch switch and restore aren't available for the workspace folder here; \
@@ -255,16 +252,12 @@ fn commit(state: &mut AppState) -> Task<Message> {
         // The folder's YAML files are the commit content: sync them first,
         // and never commit over unresolved merge conflicts.
         if vcs::has_conflicts(&state.workspace_dir) {
-            state.status_message = Some(
-                "Resolve the merge conflicts before committing the workspace.".to_owned(),
-            );
+            state.status_message =
+                Some("Resolve the merge conflicts before committing the workspace.".to_owned());
             return Task::none();
         }
         crate::app::boot::persist_file_workspace(state);
-        return jobs::enqueue(
-            state,
-            GitJob::WorkspaceCommit { message, identity },
-        );
+        return jobs::enqueue(state, GitJob::WorkspaceCommit { message, identity });
     }
     jobs::enqueue(
         state,
@@ -408,7 +401,10 @@ fn remove_repo(state: &mut AppState, id: &str, keep_collections: bool) -> Task<M
     }
     let notes: Vec<String> = save_repos(state).into_iter().collect();
     state.status_message = Some(sync::with_notes(
-        format!("Removed {} from Nyawit API; its folder is untouched", repo.name),
+        format!(
+            "Removed {} from Nyawit API; its folder is untouched",
+            repo.name
+        ),
         &notes,
     ));
     if state.git_active_repo == id {

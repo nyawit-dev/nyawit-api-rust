@@ -8,7 +8,7 @@ use crate::{
     state::tabs::{RequestTabState, WsFrame, WsMessage},
     ui::{
         icons,
-        theme::{MONO, Palette, TEXT_SM, TEXT_CAPTION},
+        theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM},
         widgets::keyed_list::keyed_list,
     },
 };
@@ -48,10 +48,21 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let mut feed = column![].spacing(4).padding([8, 10]);
     let hidden = ws.messages.len().saturating_sub(FEED_SHOWN);
     if hidden > 0 {
-        feed = feed.push(text(format!("{hidden} earlier messages not shown")).size(TEXT_CAPTION).color(Palette::text_subtle()));
+        feed = feed.push(
+            text(format!("{hidden} earlier messages not shown"))
+                .size(TEXT_CAPTION)
+                .color(Palette::text_subtle()),
+        );
     }
     if !ws.messages.is_empty() {
-        feed = feed.push(keyed_list(ws.messages.newest(FEED_SHOWN).map(|(seq, msg)| (seq, message_bubble(msg)))).spacing(4));
+        feed = feed.push(
+            keyed_list(
+                ws.messages
+                    .newest(FEED_SHOWN)
+                    .map(|(seq, msg)| (seq, message_bubble(msg))),
+            )
+            .spacing(4),
+        );
     } else {
         feed = feed.push(
             container(
@@ -96,7 +107,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     column![
         status_bar,
-        crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), feed).height(Length::Fill),
+        crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), feed)
+            .height(Length::Fill),
         container(send_row).style(|_| container::Style {
             background: Some(Background::Color(Palette::background())),
             border: Border {
@@ -134,10 +146,16 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
 
     let bubble = container(
         column![
-            text(label).size(crate::ui::theme::TEXT_CAPTION).color(label_color),
+            text(label)
+                .size(crate::ui::theme::TEXT_CAPTION)
+                .color(label_color),
             text(msg.text.as_str())
                 .size(12)
-                .color(if msg.frame == WsFrame::Binary { Palette::text_muted() } else { Palette::text() })
+                .color(if msg.frame == WsFrame::Binary {
+                    Palette::text_muted()
+                } else {
+                    Palette::text()
+                })
                 .font(MONO),
         ]
         .spacing(2),

@@ -120,8 +120,11 @@ pub async fn run_collection(
     let mut outcomes = Vec::new();
     let mut cancelled = false;
     'outer: for collection in &collections {
-        let mut scoped =
-            merged_variables(&collection.collection.variables, global_env.as_ref(), env.as_ref());
+        let mut scoped = merged_variables(
+            &collection.collection.variables,
+            global_env.as_ref(),
+            env.as_ref(),
+        );
         for saved in collection.all_requests() {
             if cancel.is_cancelled() {
                 cancelled = true;
@@ -151,8 +154,7 @@ pub async fn run_collection(
             };
             // Write back only what the scripts changed in the merged view;
             // the lower layers' variables stay theirs.
-            if let (Some(scoped_now), Some(before), Some(active)) =
-                (&scoped, &before, env.as_mut())
+            if let (Some(scoped_now), Some(before), Some(active)) = (&scoped, &before, env.as_mut())
             {
                 for (name, value) in &scoped_now.variables {
                     if before.get(name) != Some(value) {
@@ -554,5 +556,4 @@ mod tests {
         // Not running any more: a second landing is dropped too.
         assert!(!reopened.finish_run(generation2, vec![], None));
     }
-
 }

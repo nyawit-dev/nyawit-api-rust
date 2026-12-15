@@ -176,7 +176,6 @@ jobs:
         run: cargo clippy $LIB_CRATES --all-targets --no-default-features -- -D warnings
 
       - name: rustfmt (workspace)
-        continue-on-error: true
         run: cargo fmt --all --check
 
       - name: clippy (workspace)

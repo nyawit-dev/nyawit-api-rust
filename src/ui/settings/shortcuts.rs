@@ -9,11 +9,11 @@ use rust_i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::Surface;
-use crate::ui::components::kbd::{KeyCap, kbd};
-use crate::ui::theme::{CONTROL_LG, RADIUS_SM, SPACE_MD, SPACE_XL, TEXT_MD, TEXT_SM, Tokens};
 use crate::ui::components::field;
+use crate::ui::components::kbd::{KeyCap, kbd};
+use crate::ui::components::tooltip::shortcut;
+use crate::ui::theme::{CONTROL_LG, RADIUS_SM, SPACE_MD, SPACE_XL, TEXT_MD, TEXT_SM, Tokens};
 
 use super::rule;
 
@@ -34,19 +34,110 @@ struct ShortcutDef {
 }
 
 const SHORTCUTS: [ShortcutDef; 13] = [
-    ShortcutDef { id: "send_request", label: "Send request", keys: "Enter", with_modifier: true, default_chord: "ctrl+enter", editable: false },
-    ShortcutDef { id: "new_tab", label: "New tab", keys: "T", with_modifier: true, default_chord: "ctrl+t", editable: false },
-    ShortcutDef { id: "close_tab", label: "Close tab", keys: "W", with_modifier: true, default_chord: "ctrl+w", editable: false },
-    ShortcutDef { id: "save_request", label: "Save request", keys: "S", with_modifier: true, default_chord: "ctrl+s", editable: true },
-    ShortcutDef { id: "command_palette", label: "Search or run a command", keys: "K", with_modifier: true, default_chord: "ctrl+k", editable: true },
-    ShortcutDef { id: "focus_url", label: "Focus the URL", keys: "L", with_modifier: true, default_chord: "ctrl+l", editable: true },
-    ShortcutDef { id: "find_in_response", label: "Find in the response", keys: "F", with_modifier: true, default_chord: "ctrl+f", editable: false },
-    ShortcutDef { id: "copy_as_curl", label: "Copy as cURL", keys: "E", with_modifier: true, default_chord: "ctrl+e", editable: false },
-    ShortcutDef { id: "import_curl", label: "Import cURL from the clipboard", keys: "I", with_modifier: true, default_chord: "ctrl+i", editable: false },
-    ShortcutDef { id: "next_tab", label: "Next tab", keys: "Tab", with_modifier: true, default_chord: "ctrl+tab", editable: true },
-    ShortcutDef { id: "switch_to_tab", label: "Switch to tab 1–9", keys: "Alt 1–9", with_modifier: false, default_chord: "alt+1", editable: false },
-    ShortcutDef { id: "zoom", label: "Zoom in, out, reset", keys: "= − 0", with_modifier: true, default_chord: "ctrl+=", editable: false },
-    ShortcutDef { id: "close_dialog", label: "Close a dialog or menu", keys: "Esc", with_modifier: false, default_chord: "escape", editable: false },
+    ShortcutDef {
+        id: "send_request",
+        label: "Send request",
+        keys: "Enter",
+        with_modifier: true,
+        default_chord: "ctrl+enter",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "new_tab",
+        label: "New tab",
+        keys: "T",
+        with_modifier: true,
+        default_chord: "ctrl+t",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "close_tab",
+        label: "Close tab",
+        keys: "W",
+        with_modifier: true,
+        default_chord: "ctrl+w",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "save_request",
+        label: "Save request",
+        keys: "S",
+        with_modifier: true,
+        default_chord: "ctrl+s",
+        editable: true,
+    },
+    ShortcutDef {
+        id: "command_palette",
+        label: "Search or run a command",
+        keys: "K",
+        with_modifier: true,
+        default_chord: "ctrl+k",
+        editable: true,
+    },
+    ShortcutDef {
+        id: "focus_url",
+        label: "Focus the URL",
+        keys: "L",
+        with_modifier: true,
+        default_chord: "ctrl+l",
+        editable: true,
+    },
+    ShortcutDef {
+        id: "find_in_response",
+        label: "Find in the response",
+        keys: "F",
+        with_modifier: true,
+        default_chord: "ctrl+f",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "copy_as_curl",
+        label: "Copy as cURL",
+        keys: "E",
+        with_modifier: true,
+        default_chord: "ctrl+e",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "import_curl",
+        label: "Import cURL from the clipboard",
+        keys: "I",
+        with_modifier: true,
+        default_chord: "ctrl+i",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "next_tab",
+        label: "Next tab",
+        keys: "Tab",
+        with_modifier: true,
+        default_chord: "ctrl+tab",
+        editable: true,
+    },
+    ShortcutDef {
+        id: "switch_to_tab",
+        label: "Switch to tab 1–9",
+        keys: "Alt 1–9",
+        with_modifier: false,
+        default_chord: "alt+1",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "zoom",
+        label: "Zoom in, out, reset",
+        keys: "= − 0",
+        with_modifier: true,
+        default_chord: "ctrl+=",
+        editable: false,
+    },
+    ShortcutDef {
+        id: "close_dialog",
+        label: "Close a dialog or menu",
+        keys: "Esc",
+        with_modifier: false,
+        default_chord: "escape",
+        editable: false,
+    },
 ];
 
 /// The key labels, with the platform modifier where it applies.
@@ -164,7 +255,11 @@ pub(crate) fn parse_chord(input: &str) -> Result<Option<String>, String> {
             "ctrl" | "control" | "cmd" | "command" | "super" | "meta" | "logo" | "win" => &mut ctrl,
             "alt" | "option" => &mut alt,
             "shift" => &mut shift,
-            other => return Err(format!("unknown modifier \"{other}\" (use ctrl, alt or shift)")),
+            other => {
+                return Err(format!(
+                    "unknown modifier \"{other}\" (use ctrl, alt or shift)"
+                ));
+            }
         };
         if *flag {
             return Err(format!("modifier \"{modifier}\" is repeated"));
@@ -314,9 +409,17 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             kbd(t, KeyCap::Text(keys), Surface::Raised)
         };
         list = list.push(
-            container(row![text(localized_label(def)).size(TEXT_MD).color(t.text).width(Length::Fill), control]
+            container(
+                row![
+                    text(localized_label(def))
+                        .size(TEXT_MD)
+                        .color(t.text)
+                        .width(Length::Fill),
+                    control
+                ]
                 .spacing(SPACE_MD)
-                .align_y(Alignment::Center))
+                .align_y(Alignment::Center),
+            )
             .height(CONTROL_LG)
             .align_y(Alignment::Center),
         );
@@ -326,11 +429,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         page = page.push(text(error.as_str()).size(TEXT_SM).color(t.status.error));
     }
     page = page.push(
-        text(
-            t!("settings.shortcuts.hint").to_string(),
-        )
-        .size(TEXT_SM)
-        .color(t.on_raised.text_muted),
+        text(t!("settings.shortcuts.hint").to_string())
+            .size(TEXT_SM)
+            .color(t.on_raised.text_muted),
     );
     if !state.keybindings.is_empty() {
         page = page.push(reset_all_button(t));
@@ -338,7 +439,11 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     page.into()
 }
 
-fn editable_control<'a>(state: &'a AppState, t: &'static Tokens, def: &'static ShortcutDef) -> Element<'a, Message> {
+fn editable_control<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    def: &'static ShortcutDef,
+) -> Element<'a, Message> {
     // A half-typed chord stays on screen as typed; until it parses, the
     // binding in force is unchanged. No draft yet: the chord in force (blank
     // when the action is disabled).
@@ -353,7 +458,12 @@ fn editable_control<'a>(state: &'a AppState, t: &'static Tokens, def: &'static S
         .padding([4.0, SPACE_MD])
         .width(170.0)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
-    let mut controls = row![container(input).height(CONTROL_LG).align_y(Alignment::Center)].spacing(SPACE_MD);
+    let mut controls = row![
+        container(input)
+            .height(CONTROL_LG)
+            .align_y(Alignment::Center)
+    ]
+    .spacing(SPACE_MD);
     if state.keybindings.contains_key(def.id) {
         controls = controls.push(small_button(
             t,
@@ -365,7 +475,11 @@ fn editable_control<'a>(state: &'a AppState, t: &'static Tokens, def: &'static S
 }
 
 fn reset_all_button<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    small_button(t, t!("settings.shortcuts.reset_all").to_string(), Message::Settings(SettingsMsg::KeybindingsReset))
+    small_button(
+        t,
+        t!("settings.shortcuts.reset_all").to_string(),
+        Message::Settings(SettingsMsg::KeybindingsReset),
+    )
 }
 
 fn small_button<'a>(t: &'static Tokens, label: String, message: Message) -> Element<'a, Message> {
@@ -376,11 +490,13 @@ fn small_button<'a>(t: &'static Tokens, label: String, message: Message) -> Elem
             use iced::widget::button::Status;
             let r = &t.on_raised;
             button::Style {
-                background: Some(Background::Color(if matches!(status, Status::Hovered | Status::Pressed) {
-                    r.hover
-                } else {
-                    t.raised
-                })),
+                background: Some(Background::Color(
+                    if matches!(status, Status::Hovered | Status::Pressed) {
+                        r.hover
+                    } else {
+                        t.raised
+                    },
+                )),
                 text_color: t.text,
                 border: Border {
                     color: r.border,
@@ -398,7 +514,9 @@ mod tests {
     use super::*;
 
     fn parsed(input: &str) -> String {
-        parse_chord(input).expect("a valid chord").expect("a non-empty chord")
+        parse_chord(input)
+            .expect("a valid chord")
+            .expect("a non-empty chord")
     }
 
     #[test]
@@ -416,7 +534,17 @@ mod tests {
 
     #[test]
     fn chords_reject_what_cannot_be_a_shortcut() {
-        for input in ["k", "tab", "ctrl+", "ctrl", "ctrl+ctrl+k", "ctrl+banana", "meta+alt", "ctrl+shift", "f13+ctrl"] {
+        for input in [
+            "k",
+            "tab",
+            "ctrl+",
+            "ctrl",
+            "ctrl+ctrl+k",
+            "ctrl+banana",
+            "meta+alt",
+            "ctrl+shift",
+            "f13+ctrl",
+        ] {
             assert!(parse_chord(input).is_err(), "{input:?} must not parse");
         }
         assert!(parse_chord("ctrl+banana").unwrap_err().contains("banana"));
@@ -424,7 +552,11 @@ mod tests {
 
     #[test]
     fn a_pressed_key_matches_its_canonical_chord() {
-        let cmd = if cfg!(target_os = "macos") { Modifiers::LOGO } else { Modifiers::CTRL };
+        let cmd = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
         assert_eq!(
             chord_from_key(&Key::Character("K".into()), cmd | Modifiers::SHIFT).as_deref(),
             Some("ctrl+shift+k")
@@ -433,12 +565,19 @@ mod tests {
             chord_from_key(&Key::Named(Named::Tab), cmd).as_deref(),
             Some("ctrl+tab")
         );
-        assert_eq!(chord_from_key(&Key::Character("ab".into()), cmd), None, "composition text is no chord");
+        assert_eq!(
+            chord_from_key(&Key::Character("ab".into()), cmd),
+            None,
+            "composition text is no chord"
+        );
     }
 
     #[test]
     fn shift_adds_before_the_key() {
-        assert_eq!(chord_with_shift("ctrl+tab").as_deref(), Some("ctrl+shift+tab"));
+        assert_eq!(
+            chord_with_shift("ctrl+tab").as_deref(),
+            Some("ctrl+shift+tab")
+        );
         assert_eq!(chord_with_shift("alt+l").as_deref(), Some("alt+shift+l"));
         assert_eq!(chord_with_shift("ctrl+shift+tab"), None);
     }
@@ -446,29 +585,42 @@ mod tests {
     #[test]
     fn effective_chords_fall_back_to_the_stock_binding() {
         let none: BTreeMap<String, String> = BTreeMap::new();
-        assert_eq!(effective_chord(&none, "save_request").as_deref(), Some("ctrl+s"));
+        assert_eq!(
+            effective_chord(&none, "save_request").as_deref(),
+            Some("ctrl+s")
+        );
         let mut bindings = BTreeMap::from([("save_request".to_owned(), "alt+s".to_owned())]);
-        assert_eq!(effective_chord(&bindings, "save_request").as_deref(), Some("alt+s"));
+        assert_eq!(
+            effective_chord(&bindings, "save_request").as_deref(),
+            Some("alt+s")
+        );
         bindings.insert("save_request".into(), String::new());
-        assert_eq!(effective_chord(&bindings, "save_request"), None, "empty disables");
+        assert_eq!(
+            effective_chord(&bindings, "save_request"),
+            None,
+            "empty disables"
+        );
         assert!(is_editable("next_tab") && !is_editable("send_request") && !is_editable("zoom"));
     }
 
     #[test]
     fn normalization_keeps_only_usable_overrides() {
         let raw: BTreeMap<String, String> = [
-            ("focus_url", "ALT+L"),          // canonicalized
-            ("save_request", ""),            // disabled: kept
-            ("command_palette", "ctrl+k"),   // the stock chord: dropped
-            ("new_tab", "alt+t"),            // fixed action: dropped
-            ("next_tab", "banana"),          // unusable: dropped
-            ("nope", "ctrl+n"),              // unknown action: dropped
+            ("focus_url", "ALT+L"),        // canonicalized
+            ("save_request", ""),          // disabled: kept
+            ("command_palette", "ctrl+k"), // the stock chord: dropped
+            ("new_tab", "alt+t"),          // fixed action: dropped
+            ("next_tab", "banana"),        // unusable: dropped
+            ("nope", "ctrl+n"),            // unknown action: dropped
         ]
         .into_iter()
         .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
         .collect();
         let normalized = normalize_keybindings(&raw);
-        assert_eq!(normalized.get("focus_url").map(String::as_str), Some("alt+l"));
+        assert_eq!(
+            normalized.get("focus_url").map(String::as_str),
+            Some("alt+l")
+        );
         assert_eq!(normalized.get("save_request").map(String::as_str), Some(""));
         assert!(!normalized.contains_key("command_palette"));
         assert!(!normalized.contains_key("new_tab"));

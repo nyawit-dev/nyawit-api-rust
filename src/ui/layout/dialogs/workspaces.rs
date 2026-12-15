@@ -32,7 +32,10 @@ pub(in crate::ui::layout) fn workspace_dialog(state: &AppState) -> Element<'_, M
                 .id(workspace_name_input_id())
                 .on_input(move |s| send(WorkspaceMsg::CreateNameChanged(s)))
                 .on_submit(send(WorkspaceMsg::CreateConfirmed));
-            let mut templates = column![translated_label(t, t!("dialog.start_from_label").to_string())];
+            let mut templates = column![translated_label(
+                t,
+                t!("dialog.start_from_label").to_string()
+            )];
             for tpl in nyawit_store::templates::TEMPLATES {
                 let selected = template == tpl.id;
                 let marker = if selected { "● " } else { "○ " };
@@ -106,7 +109,10 @@ pub(in crate::ui::layout) fn workspace_dialog(state: &AppState) -> Element<'_, M
                 .id(workspace_name_input_id())
                 .on_input(move |s| send(WorkspaceMsg::RenameNameChanged(s)))
                 .on_submit(send(WorkspaceMsg::RenameConfirmed));
-            let mut body = column![translated_label(t, t!("dialog.name_label").to_string()), field];
+            let mut body = column![
+                translated_label(t, t!("dialog.name_label").to_string()),
+                field
+            ];
             if let Some(error) = error {
                 body = body.push(note(error.clone(), t.on_raised.status.error));
             }
@@ -145,7 +151,11 @@ pub(in crate::ui::layout) fn workspace_dialog(state: &AppState) -> Element<'_, M
                 body: body.into(),
                 footer: vec![
                     cancel(t, t!("dialog.cancel").to_string(), close.clone()),
-                    danger(t, t!("dialog.delete_workspace").to_string(), send(WorkspaceMsg::DeleteConfirmed)),
+                    danger(
+                        t,
+                        t!("dialog.delete_workspace").to_string(),
+                        send(WorkspaceMsg::DeleteConfirmed),
+                    ),
                 ],
                 dismiss: close,
             }

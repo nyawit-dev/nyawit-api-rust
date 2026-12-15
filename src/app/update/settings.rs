@@ -29,7 +29,9 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::CommitOnSaveToggled => {
             state.commit_on_save = !state.commit_on_save;
         }
-        SettingsMsg::GlobalPreRequestScriptEdited(action) => state.global_pre_request_editor.perform(action),
+        SettingsMsg::GlobalPreRequestScriptEdited(action) => {
+            state.global_pre_request_editor.perform(action)
+        }
         SettingsMsg::GlobalTestScriptEdited(action) => state.global_test_editor.perform(action),
         SettingsMsg::TlsOptionToggled(option) => toggle_tls(state, option),
         SettingsMsg::TlsCaCertPathChanged(v) => {
@@ -62,7 +64,9 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.keybinding_error = None;
         }
         #[cfg(feature = "self-update")]
-        SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
+        SettingsMsg::AutoCheckUpdatesToggled => {
+            state.auto_check_updates = !state.auto_check_updates
+        }
         SettingsMsg::LocaleChanged(locale) => {
             // The live locale is rust-i18n's global one (see the `locale`
             // field on `AppSession`); the next autosave persists it.
@@ -122,7 +126,11 @@ fn path_from_input(v: &str) -> Option<std::path::PathBuf> {
 
 /// Selecting the active pin clears it; selecting another replaces it.
 fn toggled_pin(current: TlsPin, selected: TlsPin) -> TlsPin {
-    if current == selected { TlsPin::Any } else { selected }
+    if current == selected {
+        TlsPin::Any
+    } else {
+        selected
+    }
 }
 
 #[cfg(test)]
@@ -144,7 +152,10 @@ mod tests {
         let (mut state, _dir) = app();
         let _ = send(&mut state, SettingsMsg::PageSelected(Page::General));
         assert_eq!(state.settings_page, Some(Page::General));
-        assert!(state.any_visible_code_editor_focused(), "app undo stands down for the script editors");
+        assert!(
+            state.any_visible_code_editor_focused(),
+            "app undo stands down for the script editors"
+        );
         let _ = send(&mut state, SettingsMsg::PageSelected(Page::Appearance));
         assert!(!state.any_visible_code_editor_focused());
         let _ = send(&mut state, SettingsMsg::Closed);
@@ -163,16 +174,32 @@ mod tests {
     #[test]
     fn the_identity_is_kept_in_settings_and_never_written_to_git_config() {
         let (mut state, _dir) = app();
-        assert_eq!(send(&mut state, SettingsMsg::GitNameChanged("Ada".into())).units(), 0);
-        assert_eq!(send(&mut state, SettingsMsg::GitEmailChanged("ada@example.invalid".into())).units(), 0);
-        assert_eq!((state.git_user_name.as_str(), state.git_user_email.as_str()), ("Ada", "ada@example.invalid"));
+        assert_eq!(
+            send(&mut state, SettingsMsg::GitNameChanged("Ada".into())).units(),
+            0
+        );
+        assert_eq!(
+            send(
+                &mut state,
+                SettingsMsg::GitEmailChanged("ada@example.invalid".into())
+            )
+            .units(),
+            0
+        );
+        assert_eq!(
+            (state.git_user_name.as_str(), state.git_user_email.as_str()),
+            ("Ada", "ada@example.invalid")
+        );
     }
 
     #[test]
     fn commit_on_save_toggles_and_persists_in_the_session() {
         let (mut state, _dir) = app();
         assert!(!state.commit_on_save, "off by default");
-        assert_eq!(send(&mut state, SettingsMsg::CommitOnSaveToggled).units(), 0);
+        assert_eq!(
+            send(&mut state, SettingsMsg::CommitOnSaveToggled).units(),
+            0
+        );
         assert!(state.commit_on_save);
         assert!(crate::app::session::session_from_state(&state).commit_on_save);
         let _ = send(&mut state, SettingsMsg::CommitOnSaveToggled);
@@ -183,13 +210,22 @@ mod tests {
     #[test]
     fn the_tls_pem_paths_are_kept_and_a_blank_field_clears_them() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::TlsCaCertPathChanged(" certs/ca.pem ".into()));
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsCaCertPathChanged(" certs/ca.pem ".into()),
+        );
         assert_eq!(
             state.tls_options.ca_cert_path,
             Some(std::path::PathBuf::from("certs/ca.pem"))
         );
-        let _ = send(&mut state, SettingsMsg::TlsClientCertPathChanged("certs/client.pem".into()));
-        let _ = send(&mut state, SettingsMsg::TlsClientKeyPathChanged("certs/client.key".into()));
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsClientCertPathChanged("certs/client.pem".into()),
+        );
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsClientKeyPathChanged("certs/client.key".into()),
+        );
         assert_eq!(
             state.tls_options.client_cert_path,
             Some(std::path::PathBuf::from("certs/client.pem"))
@@ -199,25 +235,45 @@ mod tests {
             Some(std::path::PathBuf::from("certs/client.key"))
         );
         let _ = send(&mut state, SettingsMsg::TlsCaCertPathChanged("  ".into()));
-        assert_eq!(state.tls_options.ca_cert_path, None, "a blank field is no custom CA");
+        assert_eq!(
+            state.tls_options.ca_cert_path, None,
+            "a blank field is no custom CA"
+        );
     }
 
     #[test]
     fn a_typed_chord_applies_canonicalized_and_resets_to_stock() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("focus_url".into(), "Shift+Alt+L".into()));
-        assert_eq!(state.keybindings.get("focus_url").map(String::as_str), Some("alt+shift+l"));
-        assert_eq!(state.keybinding_drafts.get("focus_url").map(String::as_str), Some("alt+shift+l"));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("focus_url".into(), "Shift+Alt+L".into()),
+        );
+        assert_eq!(
+            state.keybindings.get("focus_url").map(String::as_str),
+            Some("alt+shift+l")
+        );
+        assert_eq!(
+            state.keybinding_drafts.get("focus_url").map(String::as_str),
+            Some("alt+shift+l")
+        );
         assert!(state.keybinding_error.is_none());
-        assert!(crate::app::session::session_from_state(&state)
-            .keybindings
-            .contains_key("focus_url"));
+        assert!(
+            crate::app::session::session_from_state(&state)
+                .keybindings
+                .contains_key("focus_url")
+        );
 
         // Typing back to the stock chord drops the override again.
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("focus_url".into(), "ctrl+l".into()));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("focus_url".into(), "ctrl+l".into()),
+        );
         assert!(!state.keybindings.contains_key("focus_url"));
 
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("focus_url".into(), "alt+l".into()));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("focus_url".into(), "alt+l".into()),
+        );
         let _ = send(&mut state, SettingsMsg::KeybindingReset("focus_url".into()));
         assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
     }
@@ -225,19 +281,42 @@ mod tests {
     #[test]
     fn a_half_typed_chord_keeps_the_old_binding_and_reports_why() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("save_request".into(), "alt+s".into()));
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("save_request".into(), "ctrl+".into()));
-        assert_eq!(state.keybinding_drafts.get("save_request").map(String::as_str), Some("ctrl+"));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("save_request".into(), "alt+s".into()),
+        );
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("save_request".into(), "ctrl+".into()),
+        );
+        assert_eq!(
+            state
+                .keybinding_drafts
+                .get("save_request")
+                .map(String::as_str),
+            Some("ctrl+")
+        );
         assert_eq!(
             state.keybindings.get("save_request").map(String::as_str),
             Some("alt+s"),
             "the binding in force is untouched until the text parses"
         );
-        assert!(state.keybinding_error.as_deref().is_some_and(|e| !e.is_empty()));
+        assert!(
+            state
+                .keybinding_error
+                .as_deref()
+                .is_some_and(|e| !e.is_empty())
+        );
 
         // Empty disables; reset-all brings the stock chord back.
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("save_request".into(), String::new()));
-        assert_eq!(state.keybindings.get("save_request").map(String::as_str), Some(""));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("save_request".into(), String::new()),
+        );
+        assert_eq!(
+            state.keybindings.get("save_request").map(String::as_str),
+            Some("")
+        );
         assert!(state.keybinding_error.is_none());
         let _ = send(&mut state, SettingsMsg::KeybindingsReset);
         assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
@@ -246,24 +325,38 @@ mod tests {
     #[test]
     fn fixed_actions_cannot_be_rebound_from_a_stray_message() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("send_request".into(), "alt+enter".into()));
-        let _ = send(&mut state, SettingsMsg::KeybindingEdited("nope".into(), "alt+n".into()));
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("send_request".into(), "alt+enter".into()),
+        );
+        let _ = send(
+            &mut state,
+            SettingsMsg::KeybindingEdited("nope".into(), "alt+n".into()),
+        );
         assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
     }
 
     #[test]
     fn the_pac_url_is_kept_trimmed_and_a_blank_field_turns_it_off() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::PacUrlChanged(" http://pac.corp/proxy.pac ".into()));
+        let _ = send(
+            &mut state,
+            SettingsMsg::PacUrlChanged(" http://pac.corp/proxy.pac ".into()),
+        );
         assert_eq!(state.pac_url.as_deref(), Some("http://pac.corp/proxy.pac"));
         assert_eq!(
-            crate::app::session::session_from_state(&state).pac_url.as_deref(),
+            crate::app::session::session_from_state(&state)
+                .pac_url
+                .as_deref(),
             Some("http://pac.corp/proxy.pac"),
             "and it is what the session saves"
         );
         let _ = send(&mut state, SettingsMsg::PacUrlChanged("  ".into()));
         assert_eq!(state.pac_url, None, "a blank field is no PAC");
-        assert_eq!(crate::app::session::session_from_state(&state).pac_url, None);
+        assert_eq!(
+            crate::app::session::session_from_state(&state).pac_url,
+            None
+        );
     }
 
     #[test]
@@ -286,8 +379,14 @@ mod tests {
     #[test]
     fn the_tls_version_pins_exclude_each_other() {
         let (mut state, _dir) = app();
-        let _ = send(&mut state, SettingsMsg::TlsOptionToggled(TlsOption::ForceTls12));
-        let _ = send(&mut state, SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13));
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsOptionToggled(TlsOption::ForceTls12),
+        );
+        let _ = send(
+            &mut state,
+            SettingsMsg::TlsOptionToggled(TlsOption::ForceTls13),
+        );
         assert_eq!(state.tls_options.pin, TlsPin::Tls13);
     }
 }

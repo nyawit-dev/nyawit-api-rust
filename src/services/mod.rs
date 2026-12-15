@@ -5,10 +5,10 @@ pub mod files;
 pub mod format;
 pub mod grpc;
 pub mod pac;
-pub mod sse;
 pub mod runner;
 pub mod source;
 pub mod spreadsheet;
+pub mod sse;
 
 pub use nyawit_formats::{curl, import};
 pub use nyawit_git::{repos, vcs};

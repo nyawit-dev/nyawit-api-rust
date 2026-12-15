@@ -92,9 +92,8 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                 return Task::none();
             };
             if resp.is_binary || resp.body_stored {
-                state.status_message = Some(
-                    "Only complete text responses can be opened in the browser.".to_owned(),
-                );
+                state.status_message =
+                    Some("Only complete text responses can be opened in the browser.".to_owned());
                 return Task::none();
             }
             let html = resp.body.clone();
@@ -220,9 +219,10 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             }
             let edit = tab.viewer_search.defer_query(&query);
             let tab_id = tab.id.clone();
-            return Task::perform(async { tokio::time::sleep(format::SEARCH_SETTLE).await }, move |()| {
-                Message::Response(ResponseMsg::SearchSettled { tab_id, edit })
-            });
+            return Task::perform(
+                async { tokio::time::sleep(format::SEARCH_SETTLE).await },
+                move |()| Message::Response(ResponseMsg::SearchSettled { tab_id, edit }),
+            );
         }
         ResponseMsg::SearchSettled { tab_id, edit } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id)
@@ -243,7 +243,9 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
         }
         ResponseMsg::CopyConsole => {
             state.status_message = Some("Copied!".to_owned());
-            return clipboard::write::<Message>(crate::state::console::full_text(&state.tabs.active_tab().script_logs));
+            return clipboard::write::<Message>(crate::state::console::full_text(
+                &state.tabs.active_tab().script_logs,
+            ));
         }
         ResponseMsg::ClearConsole => state.tabs.active_tab_mut().set_script_logs(Vec::new()),
     }
@@ -285,7 +287,10 @@ fn close_search(tab: &mut RequestTabState) -> Task<Message> {
 /// Rescan with `rescan`, refining in place: keep the current match while it
 /// still matches, else move to the next one after it (or after the cursor
 /// when there is none yet) — not back to the top.
-fn refine_search(tab: &mut RequestTabState, rescan: impl FnOnce(&mut BodySearch, &str)) -> Task<Message> {
+fn refine_search(
+    tab: &mut RequestTabState,
+    rescan: impl FnOnce(&mut BodySearch, &str),
+) -> Task<Message> {
     let anchor = search_anchor(tab);
     rescan(&mut tab.viewer_search, &tab.viewer_full);
     if tab.viewer_search.select_from(anchor).is_some() {
@@ -468,7 +473,13 @@ mod body_search_tests {
         send(state, ResponseMsg::SearchQueryChanged(query.into()));
         let tab = state.tabs.active_tab();
         if let Some(edit) = tab.viewer_search.unscanned {
-            send(state, ResponseMsg::SearchSettled { tab_id: tab.id.clone(), edit });
+            send(
+                state,
+                ResponseMsg::SearchSettled {
+                    tab_id: tab.id.clone(),
+                    edit,
+                },
+            );
         }
     }
 
@@ -484,11 +495,17 @@ mod body_search_tests {
     #[test]
     fn ctrl_f_in_the_viewer_opens_the_whole_body_find_bar() {
         let (mut state, _dir, _) = paged_state();
-        send(&mut state, ResponseMsg::ViewerEdited(EditorMessage::OpenSearch));
+        send(
+            &mut state,
+            ResponseMsg::ViewerEdited(EditorMessage::OpenSearch),
+        );
         assert!(state.tabs.active_tab().viewer_search.open);
 
         // Escape in the viewer closes it again.
-        send(&mut state, ResponseMsg::ViewerEdited(EditorMessage::CloseSearch));
+        send(
+            &mut state,
+            ResponseMsg::ViewerEdited(EditorMessage::CloseSearch),
+        );
         assert!(!state.tabs.active_tab().viewer_search.open);
     }
 
@@ -502,10 +519,15 @@ mod body_search_tests {
 
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.matches.len(), 2, "both pages searched");
-        let first_page = format::locate_in_pages(&body, &tab.viewer_page_starts, body.find("Needle").unwrap()).page;
+        let first_page =
+            format::locate_in_pages(&body, &tab.viewer_page_starts, body.find("Needle").unwrap())
+                .page;
         let last_page = tab.viewer_page_count() - 1;
         assert!(first_page > 0, "first match is not on the initial page");
-        assert_eq!(tab.viewer_page, first_page, "typing jumps to the first match");
+        assert_eq!(
+            tab.viewer_page, first_page,
+            "typing jumps to the first match"
+        );
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("1 / 2"));
         assert_eq!(selected_word(tab, 6), "Needle");
 
@@ -516,14 +538,20 @@ mod body_search_tests {
         assert_eq!(selected_word(tab, 6), "needle");
 
         // F3 in the viewer steps the same whole-body search, wrapping.
-        send(&mut state, ResponseMsg::ViewerEdited(EditorMessage::FindNext));
+        send(
+            &mut state,
+            ResponseMsg::ViewerEdited(EditorMessage::FindNext),
+        );
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_page, first_page, "next wraps to the first match");
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("1 / 2"));
 
         send(&mut state, ResponseMsg::SearchPrev);
         let tab = state.tabs.active_tab();
-        assert_eq!(tab.viewer_page, last_page, "previous wraps to the last match");
+        assert_eq!(
+            tab.viewer_page, last_page,
+            "previous wraps to the last match"
+        );
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("2 / 2"));
     }
 
@@ -553,7 +581,10 @@ mod body_search_tests {
         assert!(state.tabs.active_tab().viewer_search.current.is_some());
 
         let tab = state.tabs.active_tab_mut();
-        tab.set_viewer_content("{\"needle\": 1, \"other\": \"needle\", \"x\": \"NEEDLE\"}".to_owned(), true);
+        tab.set_viewer_content(
+            "{\"needle\": 1, \"other\": \"needle\", \"x\": \"NEEDLE\"}".to_owned(),
+            true,
+        );
         assert_eq!(tab.viewer_search.current, None);
         assert_eq!(tab.viewer_search.counter().as_deref(), Some("3 results"));
         assert_eq!(tab.viewer_page, 0);
@@ -566,7 +597,10 @@ mod body_search_tests {
             ResponseMsg::SearchOpen,
             ResponseMsg::SearchClose,
             ResponseMsg::SearchQueryChanged("x".into()),
-            ResponseMsg::SearchSettled { tab_id: "t".into(), edit: 1 },
+            ResponseMsg::SearchSettled {
+                tab_id: "t".into(),
+                edit: 1,
+            },
             ResponseMsg::SearchToggleCase,
             ResponseMsg::SearchNext,
             ResponseMsg::SearchPrev,
@@ -584,7 +618,12 @@ mod body_search_tests {
         assert!(state.tabs.active_tab().viewer_full.len() > format::SEARCH_AS_YOU_TYPE_BYTES);
         send(&mut state, ResponseMsg::SearchOpen);
         send(&mut state, ResponseMsg::SearchQueryChanged("n".into()));
-        let first = state.tabs.active_tab().viewer_search.unscanned.expect("deferred");
+        let first = state
+            .tabs
+            .active_tab()
+            .viewer_search
+            .unscanned
+            .expect("deferred");
         send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
         let tab_id = state.tabs.active_tab().id.clone();
 
@@ -593,24 +632,50 @@ mod body_search_tests {
         assert!(search.matches.is_empty(), "nothing scanned yet");
         assert_eq!(search.counter(), None, "no stale count while typing");
 
-        send(&mut state, ResponseMsg::SearchSettled { tab_id: tab_id.clone(), edit: first });
-        assert!(state.tabs.active_tab().viewer_search.matches.is_empty(), "a superseded edit is not scanned");
+        send(
+            &mut state,
+            ResponseMsg::SearchSettled {
+                tab_id: tab_id.clone(),
+                edit: first,
+            },
+        );
+        assert!(
+            state.tabs.active_tab().viewer_search.matches.is_empty(),
+            "a superseded edit is not scanned"
+        );
 
         send(&mut state, ResponseMsg::SearchNext);
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.matches.len(), 2);
-        assert_eq!(tab.viewer_search.counter().as_deref(), Some("1 / 2"), "Enter lands on the first match");
+        assert_eq!(
+            tab.viewer_search.counter().as_deref(),
+            Some("1 / 2"),
+            "Enter lands on the first match"
+        );
         assert_eq!(selected_word(tab, 6), "Needle");
 
         assert_eq!(state.tabs.active_tab().viewer_search.unscanned, None);
-        send(&mut state, ResponseMsg::SearchSettled { tab_id, edit: first + 1 });
-        assert_eq!(state.tabs.active_tab().viewer_search.counter().as_deref(), Some("1 / 2"), "a late settle changes nothing");
+        send(
+            &mut state,
+            ResponseMsg::SearchSettled {
+                tab_id,
+                edit: first + 1,
+            },
+        );
+        assert_eq!(
+            state.tabs.active_tab().viewer_search.counter().as_deref(),
+            Some("1 / 2"),
+            "a late settle changes nothing"
+        );
     }
 
     #[test]
     fn a_small_body_is_searched_as_you_type() {
         let (mut state, _dir, _) = paged_state();
-        state.tabs.active_tab_mut().set_viewer_content("{\"needle\": 1}".to_owned(), true);
+        state
+            .tabs
+            .active_tab_mut()
+            .set_viewer_content("{\"needle\": 1}".to_owned(), true);
         send(&mut state, ResponseMsg::SearchOpen);
         send(&mut state, ResponseMsg::SearchQueryChanged("needle".into()));
         let search = &state.tabs.active_tab().viewer_search;
@@ -640,7 +705,10 @@ mod body_search_tests {
     #[test]
     fn line_shortcuts_leave_the_response_as_received() {
         let (mut state, _dir, _) = paged_state();
-        state.tabs.active_tab_mut().set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}".to_owned(), true);
+        state
+            .tabs
+            .active_tab_mut()
+            .set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}".to_owned(), true);
         let shown = state.tabs.active_tab().response_editor.content();
         for msg in [
             EditorMessage::MoveLineDown,
@@ -649,9 +717,19 @@ mod body_search_tests {
             EditorMessage::DuplicateLineUp,
             EditorMessage::ToggleComment,
         ] {
-            send(&mut state, ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Down, false)));
+            send(
+                &mut state,
+                ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(
+                    iced_code_editor::ArrowDirection::Down,
+                    false,
+                )),
+            );
             send(&mut state, ResponseMsg::ViewerEdited(msg.clone()));
-            assert_eq!(state.tabs.active_tab().response_editor.content(), shown, "{msg:?}");
+            assert_eq!(
+                state.tabs.active_tab().response_editor.content(),
+                shown,
+                "{msg:?}"
+            );
         }
     }
 }
@@ -668,15 +746,26 @@ mod console_tests {
     fn the_console_selects_but_never_edits_and_clear_empties_it() {
         let dir = TempDir::new("console");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        let logs = vec![ScriptLog { source: ScriptSource::Test, text: "hi".into() }];
+        let logs = vec![ScriptLog {
+            source: ScriptSource::Test,
+            text: "hi".into(),
+        }];
         state.tabs.active_tab_mut().set_script_logs(logs.clone());
 
-        for action in [Action::SelectAll, Action::Edit(Edit::Insert('x')), Action::Edit(Edit::Delete)] {
+        for action in [
+            Action::SelectAll,
+            Action::Edit(Edit::Insert('x')),
+            Action::Edit(Edit::Delete),
+        ] {
             let _ = handle(&mut state, ResponseMsg::ConsoleEdited(action));
         }
         let tab = state.tabs.active_tab();
         assert_eq!(tab.console_editor.text(), "[test] hi");
-        assert_eq!(tab.console_editor.selection().as_deref(), Some("[test] hi"), "Ctrl+A still selects");
+        assert_eq!(
+            tab.console_editor.selection().as_deref(),
+            Some("[test] hi"),
+            "Ctrl+A still selects"
+        );
         assert_eq!(tab.script_logs, logs);
 
         let _ = handle(&mut state, ResponseMsg::ClearConsole);

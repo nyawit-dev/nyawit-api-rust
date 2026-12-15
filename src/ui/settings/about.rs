@@ -18,13 +18,19 @@ const UPSTREAM_REPOSITORY: &str = "https://github.com/rust-man-org/rustman";
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let link = |label: String, url: String| {
-        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular).on_press(Message::App(AppMsg::OpenUrl(url)))
+        button_on(t, Surface::Raised, label, Variant::Secondary, Size::Regular)
+            .on_press(Message::App(AppMsg::OpenUrl(url)))
     };
     let page = column![
         row![
-            image(icons::logo_handle()).width(CONTROL_LG).height(CONTROL_LG),
+            image(icons::logo_handle())
+                .width(CONTROL_LG)
+                .height(CONTROL_LG),
             column![
-                text(format!("Nyawit API {}", env!("CARGO_PKG_VERSION"))).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+                text(format!("Nyawit API {}", env!("CARGO_PKG_VERSION")))
+                    .size(TEXT_LG)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
                 text(t!("settings.about.tagline").to_string())
                     .size(TEXT_SM)
                     .color(t.on_raised.text_muted),
@@ -34,10 +40,22 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .spacing(SPACE_LG)
         .align_y(Alignment::Center),
         row![
-            link(t!("settings.about.source_github").to_string(), REPOSITORY.to_owned()),
-            link(t!("settings.about.report_bug").to_string(), ISSUES.to_owned()),
-            link(t!("settings.about.open_log_folder").to_string(), state.data_dir.to_string_lossy().into_owned()),
-            link(t!("settings.about.upstream_rustman").to_string(), UPSTREAM_REPOSITORY.to_owned()),
+            link(
+                t!("settings.about.source_github").to_string(),
+                REPOSITORY.to_owned()
+            ),
+            link(
+                t!("settings.about.report_bug").to_string(),
+                ISSUES.to_owned()
+            ),
+            link(
+                t!("settings.about.open_log_folder").to_string(),
+                state.data_dir.to_string_lossy().into_owned()
+            ),
+            link(
+                t!("settings.about.upstream_rustman").to_string(),
+                UPSTREAM_REPOSITORY.to_owned()
+            ),
         ]
         .spacing(SPACE_MD),
         text(t!("settings.about.built_with").to_string())
@@ -59,7 +77,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     use crate::app::UpdateState;
     use crate::message::{SettingsMsg, UpdateMsg};
-    let busy = matches!(state.update, UpdateState::Checking | UpdateState::Installing);
+    let busy = matches!(
+        state.update,
+        UpdateState::Checking | UpdateState::Installing
+    );
     let status = match &state.update {
         UpdateState::Idle => t!("settings.about.update_not_checked").to_string(),
         UpdateState::Checking => t!("settings.about.update_checking").to_string(),
@@ -69,8 +90,14 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
         UpdateState::UpToDate => t!("settings.about.update_up_to_date").to_string(),
         UpdateState::Failed(_) => t!("settings.about.update_failed").to_string(),
     };
-    let check = button_on(t, Surface::Raised, t!("settings.about.check_updates").to_string(), Variant::Secondary, Size::Regular)
-        .on_press_maybe((!busy).then_some(Message::Update(UpdateMsg::Check)));
+    let check = button_on(
+        t,
+        Surface::Raised,
+        t!("settings.about.check_updates").to_string(),
+        Variant::Secondary,
+        Size::Regular,
+    )
+    .on_press_maybe((!busy).then_some(Message::Update(UpdateMsg::Check)));
     super::rows(
         t,
         vec![
@@ -79,7 +106,11 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
                 t,
                 t!("settings.about.check_on_launch").to_string(),
                 t!("settings.about.check_on_launch_desc").to_string(),
-                super::switch(t, state.auto_check_updates, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled)),
+                super::switch(
+                    t,
+                    state.auto_check_updates,
+                    Message::Settings(SettingsMsg::AutoCheckUpdatesToggled),
+                ),
             ),
         ],
     )

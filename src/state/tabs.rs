@@ -49,7 +49,11 @@ impl WsMessage {
     /// A text frame, cut to the preview length.
     pub fn text(text: &str, frame: WsFrame) -> Self {
         let head = nyawit_core::text::head_capped(text, PREVIEW_BYTES);
-        let text = if head.len() < text.len() { format!("{head}…") } else { head.to_owned() };
+        let text = if head.len() < text.len() {
+            format!("{head}…")
+        } else {
+            head.to_owned()
+        };
         WsMessage { text, frame }
     }
 
@@ -63,7 +67,10 @@ impl WsMessage {
         if data.len() > HEX_PREVIEW_BYTES {
             text.push_str(" …");
         }
-        WsMessage { text, frame: WsFrame::Binary }
+        WsMessage {
+            text,
+            frame: WsFrame::Binary,
+        }
     }
 }
 
@@ -489,7 +496,11 @@ impl EditSnapshot {
 
     /// About how much text it holds.
     fn bytes(&self) -> usize {
-        let rows = |rows: &[KeyValue]| rows.iter().map(|r| r.key.len() + r.value.len()).sum::<usize>();
+        let rows = |rows: &[KeyValue]| {
+            rows.iter()
+                .map(|r| r.key.len() + r.value.len())
+                .sum::<usize>()
+        };
         let fields = [
             &self.url,
             &self.bearer_token,
@@ -508,8 +519,15 @@ impl EditSnapshot {
                 .map(|f| f.key.len() + f.value.len() + f.file_data.as_ref().map_or(0, String::len))
                 .sum()
         });
-        let body = self.body.as_ref().map_or(0, |b| b.text.len() + b.graphql_variables.len());
-        fields.iter().map(|f| f.len()).sum::<usize>() + rows(&self.params) + rows(&self.headers) + form + body
+        let body = self
+            .body
+            .as_ref()
+            .map_or(0, |b| b.text.len() + b.graphql_variables.len());
+        fields.iter().map(|f| f.len()).sum::<usize>()
+            + rows(&self.params)
+            + rows(&self.headers)
+            + form
+            + body
     }
 }
 
@@ -605,12 +623,19 @@ impl RequestTabState {
     /// opening a request rebuilds them from its URL under fresh ids.
     pub fn matches_saved(&self, saved: Option<&SavedRequest>) -> bool {
         fn rows(rows: &[KeyValue]) -> Vec<(&str, &str, bool)> {
-            rows.iter().map(|r| (r.key.as_str(), r.value.as_str(), r.enabled)).collect()
+            rows.iter()
+                .map(|r| (r.key.as_str(), r.value.as_str(), r.enabled))
+                .collect()
         }
-        let saved = saved.cloned().unwrap_or_else(|| SavedRequest::new_in(String::new(), String::new()));
-        let (opened_url, opened_params) = crate::domain::request::reconcile_url_params(&saved.url, &saved.params);
+        let saved = saved
+            .cloned()
+            .unwrap_or_else(|| SavedRequest::new_in(String::new(), String::new()));
+        let (opened_url, opened_params) =
+            crate::domain::request::reconcile_url_params(&saved.url, &saved.params);
         let query = (self.url.as_str(), rows(&self.params));
-        if query != (saved.url.as_str(), rows(&saved.params)) && query != (opened_url.as_str(), rows(&opened_params)) {
+        if query != (saved.url.as_str(), rows(&saved.params))
+            && query != (opened_url.as_str(), rows(&opened_params))
+        {
             return false;
         }
         if self.jwt_algo != saved.jwt_algo {
@@ -630,13 +655,24 @@ impl RequestTabState {
 
     /// Never saved, no URL, no edits, no response.
     pub fn is_pristine(&self) -> bool {
-        self.saved_as.is_none() && self.url.trim().is_empty() && !self.modified && self.response.is_none()
+        self.saved_as.is_none()
+            && self.url.trim().is_empty()
+            && !self.modified
+            && self.response.is_none()
     }
 
     /// Show `resp` and derive what the header and failure card say.
     pub fn set_response(&mut self, resp: HttpResponse, timeout_ms: u64) {
-        let elapsed = self.sent.as_ref().map_or_else(Default::default, |s| s.started.elapsed());
-        self.response_view = Some(ResponseView::of(&resp, self.sent.as_ref(), elapsed, timeout_ms));
+        let elapsed = self
+            .sent
+            .as_ref()
+            .map_or_else(Default::default, |s| s.started.elapsed());
+        self.response_view = Some(ResponseView::of(
+            &resp,
+            self.sent.as_ref(),
+            elapsed,
+            timeout_ms,
+        ));
         self.failure_details_open = false;
         self.response = Some(resp);
     }
@@ -783,7 +819,9 @@ impl RequestTabState {
         let timeout_ms = replace(&mut self.timeout_ms, s.timeout_ms);
         self.timeout_input = timeout_text(self.timeout_ms);
         let body_type = replace(&mut self.body_type, s.body_type);
-        let form_fields = s.form_fields.map(|form| replace(&mut self.form_fields, form));
+        let form_fields = s
+            .form_fields
+            .map(|form| replace(&mut self.form_fields, form));
         if form_fields.is_some() {
             self.resync_form_viewers();
         }
@@ -839,13 +877,14 @@ impl RequestTabState {
     /// Shows restored form rows in the expanded editors still open on them.
     fn resync_form_viewers(&mut self) {
         let fields = &self.form_fields;
-        self.form_viewers.retain(|id, viewer| match fields.iter().find(|f| &f.id == id) {
-            Some(field) => {
-                viewer.show_page(&field.value, viewer.page());
-                true
-            }
-            None => false,
-        });
+        self.form_viewers
+            .retain(|id, viewer| match fields.iter().find(|f| &f.id == id) {
+                Some(field) => {
+                    viewer.show_page(&field.value, viewer.page());
+                    true
+                }
+                None => false,
+            });
     }
 
     /// Push the current state, with what `keeps` asks for, onto the undo
@@ -858,7 +897,10 @@ impl RequestTabState {
     /// then need steps of their own, or undoing an import would take them
     /// along.
     pub fn history_restores_body(&self) -> bool {
-        self.undo.iter().chain(&self.redo).any(EditSnapshot::keeps_body)
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .any(EditSnapshot::keeps_body)
     }
 
     /// Undoes (or, `forward`, redoes) the newest step that still changes
@@ -866,14 +908,22 @@ impl RequestTabState {
     /// holds. Returns whether one was taken.
     pub fn step_history(&mut self, forward: bool) -> bool {
         loop {
-            let Some(step) = (if forward { self.redo.pop() } else { self.undo.pop() }) else {
+            let Some(step) = (if forward {
+                self.redo.pop()
+            } else {
+                self.undo.pop()
+            }) else {
                 return false;
             };
             if self.edit_snapshot(step.keeps()) == step {
                 continue;
             }
             let replaced = self.restore_edit(step);
-            if forward { self.undo.push(replaced) } else { self.redo.push(replaced) }
+            if forward {
+                self.undo.push(replaced)
+            } else {
+                self.redo.push(replaced)
+            }
             self.last_edit = None;
             return true;
         }
@@ -885,7 +935,9 @@ impl RequestTabState {
         self.undo.push(checkpoint);
         let mut held: usize = self.undo.iter().map(EditSnapshot::bytes).sum();
         let mut dropped = 0;
-        while self.undo.len() - dropped > 1 && (self.undo.len() - dropped > UNDO_ENTRIES || held > UNDO_BYTES) {
+        while self.undo.len() - dropped > 1
+            && (self.undo.len() - dropped > UNDO_ENTRIES || held > UNDO_BYTES)
+        {
             held -= self.undo[dropped].bytes();
             dropped += 1;
         }
@@ -907,7 +959,8 @@ impl RequestTabState {
     }
 
     fn rebuild_console(&mut self) {
-        self.console_editor = text_editor::Content::with_text(&super::console::shown_text(&self.script_logs));
+        self.console_editor =
+            text_editor::Content::with_text(&super::console::shown_text(&self.script_logs));
     }
 
     pub fn set_viewer_content(&mut self, text: String, is_json: bool) {
@@ -1146,7 +1199,11 @@ impl RequestTabState {
                 format!("http://{rest}")
             }
             RequestKind::Http => {
-                if rest.is_empty() { String::new() } else { format!("https://{rest}") }
+                if rest.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://{rest}")
+                }
             }
             kind => {
                 let secure = scheme.ends_with('s');
@@ -1156,7 +1213,11 @@ impl RequestTabState {
                     RequestKind::Grpc => "grpcs",
                     RequestKind::Http => unreachable!(),
                 };
-                if secure { format!("{base}://{rest}") } else { format!("{}://{rest}", &base[..base.len() - 1]) }
+                if secure {
+                    format!("{base}://{rest}")
+                } else {
+                    format!("{}://{rest}", &base[..base.len() - 1])
+                }
             }
         };
         self.set_url(next);
@@ -1623,7 +1684,10 @@ pub fn make_code_editor(content: &str, syntax: &str) -> CodeEditor {
         number_size: crate::ui::theme::GUTTER_NUMBER_SIZE,
         number_right_padding: crate::ui::theme::GUTTER_NUMBER_PADDING,
     });
-    ed.set_content_padding(crate::ui::theme::EDITOR_PADDING, crate::ui::theme::EDITOR_PADDING);
+    ed.set_content_padding(
+        crate::ui::theme::EDITOR_PADDING,
+        crate::ui::theme::EDITOR_PADDING,
+    );
     ed
 }
 
@@ -2211,7 +2275,11 @@ mod start_tests {
         }
         let held: usize = tab.undo.iter().map(EditSnapshot::bytes).sum();
         assert!(held <= UNDO_BYTES, "{held} bytes held");
-        assert_eq!(tab.undo.len(), UNDO_BYTES / tab.undo[0].bytes(), "as many as fit");
+        assert_eq!(
+            tab.undo.len(),
+            UNDO_BYTES / tab.undo[0].bytes(),
+            "as many as fit"
+        );
         for _ in 0..UNDO_ENTRIES + 10 {
             tab.checkpoint(Keeps::Fields);
         }
@@ -2241,7 +2309,11 @@ mod start_tests {
         let req: SavedRequest = RequestTabState::new().to_request().into();
         tabs.open_request(&req);
         assert!(!tabs.shows_start());
-        assert_eq!(tabs.tabs.len(), 1, "replaces the startup placeholder instead of leaving two tabs");
+        assert_eq!(
+            tabs.tabs.len(),
+            1,
+            "replaces the startup placeholder instead of leaving two tabs"
+        );
         assert_eq!(tabs.active, 0);
     }
 
@@ -2272,7 +2344,11 @@ mod start_tests {
     fn converting_a_tab_rewrites_only_the_scheme() {
         use crate::message::RequestKind;
         let cases = [
-            ("https://x.io:8443/a?b=1", RequestKind::WebSocket, "wss://x.io:8443/a?b=1"),
+            (
+                "https://x.io:8443/a?b=1",
+                RequestKind::WebSocket,
+                "wss://x.io:8443/a?b=1",
+            ),
             ("http://x.io/a", RequestKind::WebSocket, "ws://x.io/a"),
             ("ws://x.io/a", RequestKind::Http, "http://x.io/a"),
             ("wss://x.io/a", RequestKind::Sse, "sses://x.io/a"),
@@ -2340,8 +2416,14 @@ mod session_round_trip_tests {
 
         let snap: TabSnapshot = (&tab).into();
         let encoded = serde_json::to_string(&snap).unwrap();
-        assert!(encoded.contains(r#""oauth_refresh_token":"rtok""#), "{encoded}");
-        assert!(encoded.contains(r#""oauth_expires_at":1800000000"#), "{encoded}");
+        assert!(
+            encoded.contains(r#""oauth_refresh_token":"rtok""#),
+            "{encoded}"
+        );
+        assert!(
+            encoded.contains(r#""oauth_expires_at":1800000000"#),
+            "{encoded}"
+        );
 
         let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.oauth_refresh_token, "rtok");

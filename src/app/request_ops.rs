@@ -12,14 +12,13 @@ use crate::{
     domain::collection::SavedRequest,
     jobs::JobKind,
     message::{AppMsg, FormatTarget, Message},
-    services::http::{HttpResult, ReqwestTransport},
     services::format,
+    services::http::{HttpResult, ReqwestTransport},
     state::tabs::RequestTabState,
 };
 
-
-use super::scripting::{self, Engine};
 use super::AppState;
+use super::scripting::{self, Engine};
 
 pub(crate) fn format_body(
     tab: &mut RequestTabState,
@@ -68,13 +67,26 @@ fn unresolved_variables_warning(model: &Request, env: Option<&AppEnvironment>) -
     let mut texts: Vec<&str> = vec![model.url.as_str(), model.body.text.as_str()];
     texts.push(model.body.graphql_variables.as_str());
     texts.extend(
-        model.params.iter().filter(|p| p.enabled).flat_map(|p| [p.key.as_str(), p.value.as_str()]),
+        model
+            .params
+            .iter()
+            .filter(|p| p.enabled)
+            .flat_map(|p| [p.key.as_str(), p.value.as_str()]),
     );
     texts.extend(
-        model.headers.iter().filter(|h| h.enabled).flat_map(|h| [h.key.as_str(), h.value.as_str()]),
+        model
+            .headers
+            .iter()
+            .filter(|h| h.enabled)
+            .flat_map(|h| [h.key.as_str(), h.value.as_str()]),
     );
     texts.extend(
-        model.body.form.iter().filter(|f| f.enabled).flat_map(|f| [f.key.as_str(), f.value.as_str()]),
+        model
+            .body
+            .form
+            .iter()
+            .filter(|f| f.enabled)
+            .flat_map(|f| [f.key.as_str(), f.value.as_str()]),
     );
     let auth_texts: Vec<&str> = match model.auth.effective() {
         Auth::None => Vec::new(),
@@ -90,8 +102,14 @@ fn unresolved_variables_warning(model: &Request, env: Option<&AppEnvironment>) -
     if unresolved.is_empty() {
         return None;
     }
-    let names: Vec<String> = unresolved.iter().map(|name| format!("{{{{{name}}}}}")).collect();
-    Some(format!("Unresolved variables ({}); sending anyway", names.join(", ")))
+    let names: Vec<String> = unresolved
+        .iter()
+        .map(|name| format!("{{{{{name}}}}}"))
+        .collect();
+    Some(format!(
+        "Unresolved variables ({}); sending anyway",
+        names.join(", ")
+    ))
 }
 
 /// An `OAuth2` refresh outcome computed for a send that has not gone out
@@ -116,13 +134,17 @@ static PENDING_OAUTH_REFRESH: std::sync::Mutex<Option<PendingOAuthRefresh>> =
     std::sync::Mutex::new(None);
 
 fn store_pending_oauth_refresh(pending: PendingOAuthRefresh) {
-    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = PENDING_OAUTH_REFRESH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     *slot = Some(pending);
 }
 
 /// Takes the pending outcome for `tab_id`, leaving another tab's in place.
 fn take_pending_oauth_refresh(tab_id: &str) -> Option<PendingOAuthRefresh> {
-    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut slot = PENDING_OAUTH_REFRESH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.as_ref()
         .is_some_and(|pending| pending.tab_id == tab_id)
         .then(|| slot.take())
@@ -138,9 +160,7 @@ fn now_epoch_seconds() -> u64 {
 /// known expiry has passed, and a refresh token, token URL and client id
 /// are all present. The client secret is sent only when one is set, as in
 /// the browser flow. Anything else is not due and goes out as typed.
-fn oauth_refresh_params(
-    tab: &RequestTabState,
-) -> Option<(String, String, String, Option<String>)> {
+fn oauth_refresh_params(tab: &RequestTabState) -> Option<(String, String, String, Option<String>)> {
     use crate::domain::request::AuthType;
 
     if tab.auth_type != AuthType::OAuth2 {
@@ -198,7 +218,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // was resolving, so this re-issued send drops instead of firing.
     let pac_pending = crate::services::pac::take_pending(&state.tabs.active_tab().id);
     if let Some(pending) = &pac_pending
-        && !state.tabs.active_tab().jobs.is_current(JobKind::Request, pending.generation)
+        && !state
+            .tabs
+            .active_tab()
+            .jobs
+            .is_current(JobKind::Request, pending.generation)
     {
         return Task::none();
     }
@@ -217,7 +241,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // empty token or `expires_in: 0` would otherwise loop forever.
     let oauth_pending = take_pending_oauth_refresh(&state.tabs.active_tab().id);
     if let Some(pending) = &oauth_pending
-        && !state.tabs.active_tab().jobs.is_current(JobKind::Request, pending.generation)
+        && !state
+            .tabs
+            .active_tab()
+            .jobs
+            .is_current(JobKind::Request, pending.generation)
     {
         return Task::none();
     }
@@ -226,8 +254,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         let tab = state.tabs.active_tab_mut();
         match apply_oauth_refresh(tab, pending.outcome, now_epoch_seconds()) {
             Ok(()) => state.status_message = Some("OAuth2 token refreshed.".to_owned()),
-            Err(error) => state.status_message =
-                Some(format!("OAuth2 token refresh failed ({error}); sending anyway")),
+            Err(error) => {
+                state.status_message = Some(format!(
+                    "OAuth2 token refresh failed ({error}); sending anyway"
+                ))
+            }
         }
     }
     // OAuth2 auto-renew, phase one: the tab's access token is due and a
@@ -276,9 +307,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
                     |message| message,
                 );
             }
-            Err(error) => state.status_message = Some(format!(
-                "OAuth2 token refresh failed (couldn't set up the HTTP client: {error}); sending anyway"
-            )),
+            Err(error) => {
+                state.status_message = Some(format!(
+                    "OAuth2 token refresh failed (couldn't set up the HTTP client: {error}); sending anyway"
+                ))
+            }
         }
     }
     let global_script = state.global_pre_request_editor.text();
@@ -307,8 +340,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         .iter()
         .find(|c| c.id == model.collection_id.as_str())
         .map_or_else(Default::default, |c| c.variables.clone());
-    let scoped_env =
-        merged_variables(&collection_variables, global_env.as_ref(), active_env.as_ref());
+    let scoped_env = merged_variables(
+        &collection_variables,
+        global_env.as_ref(),
+        active_env.as_ref(),
+    );
     if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
         state.status_message = Some(warning);
     }
@@ -365,8 +401,9 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             match crate::services::pac::build_pac_client(&state.tls_options, host_port) {
                 Ok(pac_client) => pac_client,
                 Err(error) => {
-                    state.status_message =
-                        Some(format!("Couldn't build the PAC proxy client ({error}); sending directly"));
+                    state.status_message = Some(format!(
+                        "Couldn't build the PAC proxy client ({error}); sending directly"
+                    ));
                     client
                 }
             }
@@ -384,7 +421,8 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // zero never reaches here (the field treats it as unset).
     let timeout = model
         .timeout_ms
-        .filter(|ms| *ms > 0).map_or_else(|| state.request_timeout(), Duration::from_millis);
+        .filter(|ms| *ms > 0)
+        .map_or_else(|| state.request_timeout(), Duration::from_millis);
     let runner = Runner::new(ReqwestTransport::new(client), send_options(timeout));
 
     Task::perform(
@@ -398,14 +436,20 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             }
         },
         move |outcome| match outcome {
-            Some(result) => Message::App(AppMsg::HttpResponse { generation, result: Box::new(result) }),
+            Some(result) => Message::App(AppMsg::HttpResponse {
+                generation,
+                result: Box::new(result),
+            }),
             None => Message::App(AppMsg::Noop),
         },
     )
 }
 
 fn send_options(timeout: Duration) -> SendOptions {
-    SendOptions { timeout, ..SendOptions::default() }
+    SendOptions {
+        timeout,
+        ..SendOptions::default()
+    }
 }
 
 /// Where a saved request lives.
@@ -418,12 +462,15 @@ pub(crate) struct Placement {
 impl Placement {
     /// After the last request directly in `group_id`, or in the collection's
     /// root without one.
-    pub(crate) fn last_in(state: &AppState, collection_id: String, group_id: Option<String>) -> Self {
+    pub(crate) fn last_in(
+        state: &AppState,
+        collection_id: String,
+        group_id: Option<String>,
+    ) -> Self {
         let parent = group_id.as_deref().unwrap_or(&collection_id);
-        let sort_order = state
-            .requests
-            .get(&collection_id)
-            .map_or(0, |reqs| crate::app::tree::next_request_order(reqs, parent, group_id.is_none()));
+        let sort_order = state.requests.get(&collection_id).map_or(0, |reqs| {
+            crate::app::tree::next_request_order(reqs, parent, group_id.is_none())
+        });
         Self {
             collection_id,
             group_id,
@@ -436,13 +483,28 @@ impl Placement {
 /// place still exists. A request missing from a live collection goes back
 /// to its root.
 pub(crate) fn current_placement(state: &AppState, tab_id: &str) -> Option<(String, Placement)> {
-    let (collection_id, request_id) = state.tabs.tabs.iter().find(|t| t.id == tab_id)?.saved_as.clone()?;
+    let (collection_id, request_id) = state
+        .tabs
+        .tabs
+        .iter()
+        .find(|t| t.id == tab_id)?
+        .saved_as
+        .clone()?;
     if !state.collections.iter().any(|c| c.id == collection_id) {
         return None;
     }
-    let existing = state.requests.get(&collection_id).and_then(|reqs| reqs.iter().find(|r| r.id == request_id));
+    let existing = state
+        .requests
+        .get(&collection_id)
+        .and_then(|reqs| reqs.iter().find(|r| r.id == request_id));
     let placement = match existing {
-        Some(r) if r.group_id.as_ref().is_some_and(|g| !state.groups.iter().any(|x| &x.id == g)) => return None,
+        Some(r)
+            if r.group_id
+                .as_ref()
+                .is_some_and(|g| !state.groups.iter().any(|x| &x.id == g)) =>
+        {
+            return None;
+        }
         Some(r) => Placement {
             collection_id,
             group_id: r.group_id.clone(),
@@ -455,7 +517,12 @@ pub(crate) fn current_placement(state: &AppState, tab_id: &str) -> Option<(Strin
 
 /// Writes tab `tab_id` as request `request_id` at `placement`, binds the
 /// tab to it and reveals it in the tree.
-pub(crate) fn save_request(state: &mut AppState, tab_id: &str, request_id: String, placement: Placement) -> Task<Message> {
+pub(crate) fn save_request(
+    state: &mut AppState,
+    tab_id: &str,
+    request_id: String,
+    placement: Placement,
+) -> Task<Message> {
     let Some(tab) = state.tabs.get_mut(tab_id) else {
         return Task::none();
     };
@@ -479,10 +546,19 @@ pub(crate) fn save_request(state: &mut AppState, tab_id: &str, request_id: Strin
                 move |error| Message::App(AppMsg::RequestSaveFailed { tab_id, error }),
             );
         }
-        Some(_) => state.status_message = Some("Couldn't save the request: this window is read-only".to_owned()),
-        None => state.status_message = Some("Couldn't save the request: the database isn't open".to_owned()),
+        Some(_) => {
+            state.status_message =
+                Some("Couldn't save the request: this window is read-only".to_owned())
+        }
+        None => {
+            state.status_message =
+                Some("Couldn't save the request: the database isn't open".to_owned())
+        }
     }
-    let bucket = state.requests.entry(placement.collection_id.clone()).or_default();
+    let bucket = state
+        .requests
+        .entry(placement.collection_id.clone())
+        .or_default();
     match bucket.iter_mut().find(|r| r.id == request_id) {
         Some(existing) => *existing = req,
         None => bucket.push(req),
@@ -493,7 +569,10 @@ pub(crate) fn save_request(state: &mut AppState, tab_id: &str, request_id: Strin
 
 fn reveal(state: &mut AppState, placement: &Placement) {
     let Some(mut current) = placement.group_id.clone() else {
-        state.sidebar.expanded.insert(placement.collection_id.clone());
+        state
+            .sidebar
+            .expanded
+            .insert(placement.collection_id.clone());
         return;
     };
     for _ in 0..=state.groups.len() {
@@ -527,7 +606,8 @@ mod tests {
             variables: [("token".to_owned(), "old".to_owned())].into(),
             is_active: true,
         }];
-        let (url, server) = serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        let (url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
         let tab = state.tabs.active_tab_mut();
         tab.url = url;
         tab.method = HttpMethod::Post;
@@ -539,8 +619,10 @@ mod tests {
             value: "{{token}}".into(),
             enabled: true,
         }];
-        tab.pre_request_editor = make_code_editor("set_env(\"token\", \"new\")\nset_body(\"sent\")", "txt");
-        tab.test_editor = make_code_editor("test(\"saw the sent body\", body() == \"sent\")", "txt");
+        tab.pre_request_editor =
+            make_code_editor("set_env(\"token\", \"new\")\nset_body(\"sent\")", "txt");
+        tab.test_editor =
+            make_code_editor("test(\"saw the sent body\", body() == \"sent\")", "txt");
 
         let task = send_request(&mut state);
         crate::app::settle(&mut state, task);
@@ -548,11 +630,25 @@ mod tests {
         let tab = state.tabs.active_tab();
         assert_eq!(tab.response.as_ref().and_then(|r| r.error.clone()), None);
         let wire = server.join().unwrap();
-        assert!(wire.to_ascii_lowercase().contains("x-token: new"), "set_env then {{{{token}}}}: {wire}");
-        assert!(wire.ends_with("\r\n\r\nsent"), "set_body is what goes out: {wire}");
+        assert!(
+            wire.to_ascii_lowercase().contains("x-token: new"),
+            "set_env then {{{{token}}}}: {wire}"
+        );
+        assert!(
+            wire.ends_with("\r\n\r\nsent"),
+            "set_body is what goes out: {wire}"
+        );
         assert_eq!(tab.script_error, None);
-        let results: Vec<_> = tab.test_results.iter().map(|t| (t.name.as_str(), t.passed)).collect();
-        assert_eq!(results, [("saw the sent body", true)], "body() in a test is the body sent");
+        let results: Vec<_> = tab
+            .test_results
+            .iter()
+            .map(|t| (t.name.as_str(), t.passed))
+            .collect();
+        assert_eq!(
+            results,
+            [("saw the sent body", true)],
+            "body() in a test is the body sent"
+        );
     }
 
     #[test]
@@ -560,20 +656,37 @@ mod tests {
         use nyawit_core::script::{ScriptLog, ScriptSource};
         let dir = TempDir::new("send-script-fails");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.global_pre_request_editor = iced::widget::text_editor::Content::with_text("print(\"this send\")");
+        state.global_pre_request_editor =
+            iced::widget::text_editor::Content::with_text("print(\"this send\")");
         let tab = state.tabs.active_tab_mut();
         tab.url = "http://127.0.0.1:9".into();
         tab.pre_request_editor = make_code_editor("set_env(", "txt");
-        tab.set_script_logs(vec![ScriptLog { source: ScriptSource::Test, text: "last send".into() }]);
-        tab.test_results = vec![crate::state::tabs::TestResult { name: "old".into(), passed: true }];
+        tab.set_script_logs(vec![ScriptLog {
+            source: ScriptSource::Test,
+            text: "last send".into(),
+        }]);
+        tab.test_results = vec![crate::state::tabs::TestResult {
+            name: "old".into(),
+            passed: true,
+        }];
 
         let _ = send_request(&mut state);
 
         let tab = state.tabs.active_tab();
-        assert_eq!(tab.script_logs, [ScriptLog { source: ScriptSource::GlobalPreRequest, text: "this send".into() }]);
+        assert_eq!(
+            tab.script_logs,
+            [ScriptLog {
+                source: ScriptSource::GlobalPreRequest,
+                text: "this send".into()
+            }]
+        );
         assert_eq!(tab.console_editor.text(), "[global pre] this send");
         assert!(tab.test_results.is_empty());
-        assert!(tab.script_error.as_deref().is_some_and(|e| e.starts_with("Pre-request script error")));
+        assert!(
+            tab.script_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("Pre-request script error"))
+        );
     }
 
     #[test]
@@ -581,8 +694,10 @@ mod tests {
         let dir = TempDir::new("pac-direct");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let script = "function FindProxyForURL(url, host) { return \"DIRECT\"; }";
-        let pac_response =
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}", script.len());
+        let pac_response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}",
+            script.len()
+        );
         let (pac_url, pac_server) = serve_once(pac_response.into_bytes());
         let (target_url, server) =
             serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
@@ -592,10 +707,24 @@ mod tests {
         let task = send_request(&mut state);
         crate::app::settle(&mut state, task);
 
-        assert!(pac_server.join().unwrap().starts_with("GET /proxy.pac"), "the PAC script was fetched first");
+        assert!(
+            pac_server.join().unwrap().starts_with("GET /proxy.pac"),
+            "the PAC script was fetched first"
+        );
         let wire = server.join().unwrap();
-        assert!(wire.starts_with("GET /thing"), "DIRECT then sends origin-form: {wire}");
-        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+        assert!(
+            wire.starts_with("GET /thing"),
+            "DIRECT then sends origin-form: {wire}"
+        );
+        assert_eq!(
+            state
+                .tabs
+                .active_tab()
+                .response
+                .as_ref()
+                .and_then(|r| r.error.clone()),
+            None
+        );
     }
 
     #[test]
@@ -611,10 +740,24 @@ mod tests {
         crate::app::settle(&mut state, task);
 
         let wire = server.join().unwrap();
-        assert!(wire.starts_with("GET /thing"), "the send went out anyway: {wire}");
-        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
         assert!(
-            state.status_message.as_deref().is_some_and(|m| m.contains("PAC check failed")),
+            wire.starts_with("GET /thing"),
+            "the send went out anyway: {wire}"
+        );
+        assert_eq!(
+            state
+                .tabs
+                .active_tab()
+                .response
+                .as_ref()
+                .and_then(|r| r.error.clone()),
+            None
+        );
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("PAC check failed")),
             "the status line says why PAC was skipped: {:?}",
             state.status_message
         );
@@ -657,20 +800,50 @@ mod tests {
         let tab = state.tabs.active_tab_mut();
         tab.url = "{{base_url}}/thing".into();
         tab.headers = vec![
-            KeyValue { id: "h1".into(), key: "X-Token".into(), value: "{{token}}".into(), enabled: true },
-            KeyValue { id: "h2".into(), key: "X-Missing".into(), value: "{{missing}}".into(), enabled: true },
+            KeyValue {
+                id: "h1".into(),
+                key: "X-Token".into(),
+                value: "{{token}}".into(),
+                enabled: true,
+            },
+            KeyValue {
+                id: "h2".into(),
+                key: "X-Missing".into(),
+                value: "{{missing}}".into(),
+                enabled: true,
+            },
         ];
 
         let task = send_request(&mut state);
         crate::app::settle(&mut state, task);
 
         let wire = server.join().unwrap();
-        assert!(wire.starts_with("GET /thing"), "the collection variable carried the URL: {wire}");
-        assert!(wire.to_ascii_lowercase().contains("x-token: from-global"), "the global scope filled the token: {wire}");
-        assert!(wire.to_ascii_lowercase().contains("x-missing: {{missing}}"), "unresolved stays literal: {wire}");
-        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
         assert!(
-            state.status_message.as_deref().is_some_and(|m| m.contains("Unresolved variables ({{missing}}); sending anyway")),
+            wire.starts_with("GET /thing"),
+            "the collection variable carried the URL: {wire}"
+        );
+        assert!(
+            wire.to_ascii_lowercase().contains("x-token: from-global"),
+            "the global scope filled the token: {wire}"
+        );
+        assert!(
+            wire.to_ascii_lowercase().contains("x-missing: {{missing}}"),
+            "unresolved stays literal: {wire}"
+        );
+        assert_eq!(
+            state
+                .tabs
+                .active_tab()
+                .response
+                .as_ref()
+                .and_then(|r| r.error.clone()),
+            None
+        );
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("Unresolved variables ({{missing}}); sending anyway")),
             "one warning, still sent: {:?}",
             state.status_message
         );
@@ -802,21 +975,37 @@ mod tests {
         crate::app::settle(&mut state, task);
 
         let token_wire = token_server.join().unwrap();
-        assert!(token_wire.starts_with("POST / HTTP/1.1"), "the refresh traded first: {token_wire}");
+        assert!(
+            token_wire.starts_with("POST / HTTP/1.1"),
+            "the refresh traded first: {token_wire}"
+        );
         assert!(
             token_wire.contains("grant_type=refresh_token&refresh_token=rtold&client_id=cid"),
             "the stored refresh token was sent: {token_wire}"
         );
         let wire = server.join().unwrap();
         assert!(
-            wire.to_ascii_lowercase().contains("authorization: bearer newtok"),
+            wire.to_ascii_lowercase()
+                .contains("authorization: bearer newtok"),
             "the refreshed token went out: {wire}"
         );
-        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+        assert_eq!(
+            state
+                .tabs
+                .active_tab()
+                .response
+                .as_ref()
+                .and_then(|r| r.error.clone()),
+            None
+        );
         let tab = state.tabs.active_tab();
         assert_eq!(tab.oauth_access_token, "newtok");
         assert_eq!(tab.oauth_refresh_token, "rtnew", "the rotation was stored");
-        assert!(tab.oauth_expires_at.is_some_and(|exp| exp > 1_700_000_000), "expiry counted from now: {:?}", tab.oauth_expires_at);
+        assert!(
+            tab.oauth_expires_at.is_some_and(|exp| exp > 1_700_000_000),
+            "expiry counted from now: {:?}",
+            tab.oauth_expires_at
+        );
         assert!(tab.modified, "refreshed tokens mark the tab modified");
     }
 
@@ -826,8 +1015,9 @@ mod tests {
 
         let dir = TempDir::new("oauth-refresh-fails");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        let (token_url, token_server) =
-            serve_once(&b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..]);
+        let (token_url, token_server) = serve_once(
+            &b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..],
+        );
         let (target_url, server) =
             serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
         let tab = state.tabs.active_tab_mut();
@@ -845,13 +1035,29 @@ mod tests {
         let _ = token_server.join().unwrap();
         let wire = server.join().unwrap();
         assert!(
-            wire.to_ascii_lowercase().contains("authorization: bearer oldtok"),
+            wire.to_ascii_lowercase()
+                .contains("authorization: bearer oldtok"),
             "the send went out with the old token anyway: {wire}"
         );
-        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
-        assert_eq!(state.tabs.active_tab().oauth_access_token, "oldtok", "nothing was overwritten");
+        assert_eq!(
+            state
+                .tabs
+                .active_tab()
+                .response
+                .as_ref()
+                .and_then(|r| r.error.clone()),
+            None
+        );
+        assert_eq!(
+            state.tabs.active_tab().oauth_access_token,
+            "oldtok",
+            "nothing was overwritten"
+        );
         assert!(
-            state.status_message.as_deref().is_some_and(|m| m.contains("OAuth2 token refresh failed")),
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("OAuth2 token refresh failed")),
             "the status line says why: {:?}",
             state.status_message
         );
@@ -870,7 +1076,11 @@ mod tests {
             sort_order: 0,
         };
         state.groups = vec![group("a", "b"), group("b", "a")];
-        let placement = Placement { collection_id: "c".into(), group_id: Some("a".into()), sort_order: 0 };
+        let placement = Placement {
+            collection_id: "c".into(),
+            group_id: Some("a".into()),
+            sort_order: 0,
+        };
 
         reveal(&mut state, &placement);
 

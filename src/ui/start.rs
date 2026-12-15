@@ -11,8 +11,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{Surface, card, tooltip::shortcut};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_LG, HAIRLINE, ICON_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
-    LINE_LG, LINE_MD, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
+    SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
 pub const SAMPLE_URL: &str = "https://httpbin.org/json";
@@ -22,13 +22,20 @@ const ROW: f32 = 52.0;
 const LIFT: f32 = 64.0;
 
 /// Shortcut labels on the card: focus the URL, import cURL, the palette.
-static KEYS: LazyLock<[String; 3]> = LazyLock::new(|| [shortcut("L"), shortcut("I"), shortcut("K")]);
+static KEYS: LazyLock<[String; 3]> =
+    LazyLock::new(|| [shortcut("L"), shortcut("I"), shortcut("K")]);
 
 pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
-        image(icons::logo_handle()).width(CONTROL_LG).height(CONTROL_LG),
+        image(icons::logo_handle())
+            .width(CONTROL_LG)
+            .height(CONTROL_LG),
         column![
-            text("Get started").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
+            text("Get started")
+                .size(TEXT_XL)
+                .line_height(line(LINE_LG))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
             text("Everything stays on this machine. No account, no telemetry.")
                 .size(TEXT_MD)
                 .line_height(line(LINE_MD))
@@ -66,19 +73,27 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::play(),
             "Try a sample request",
-            text(format!("GET {SAMPLE_URL}")).size(TEXT_SM).font(MONO).color(t.text_muted).into(),
+            text(format!("GET {SAMPLE_URL}"))
+                .size(TEXT_SM)
+                .font(MONO)
+                .color(t.text_muted)
+                .into(),
             None,
             Message::Import(ImportMsg::SampleRequested),
         ),
     ];
     let foot = column![
-        container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| container::Style {
-            background: Some(Background::Color(t.border)),
-            ..Default::default()
+        container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(t.border)),
+                ..Default::default()
+            }
         }),
         row![
             kbd(t, KeyCap::Text(&KEYS[2]), Surface::Canvas),
-            text("searches requests and runs any command").size(TEXT_SM).color(t.text_muted),
+            text("searches requests and runs any command")
+                .size(TEXT_SM)
+                .color(t.text_muted),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
@@ -140,7 +155,15 @@ fn action<'a>(
         });
     let mut content = row![
         tile,
-        column![text(title).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text), detail].width(Length::Fill),
+        column![
+            text(title)
+                .size(TEXT_MD)
+                .line_height(line(LINE_MD))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            detail
+        ]
+        .width(Length::Fill),
     ]
     .spacing(SPACE_LG)
     .align_y(Alignment::Center);

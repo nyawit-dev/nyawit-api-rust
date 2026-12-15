@@ -59,7 +59,12 @@ impl<'a> Dialog<'a> {
             row![
                 self.title,
                 Space::new().width(Length::Fill),
-                tooltip::tooltip(t, close, t!("dialog.close").to_string(), Some("Esc".to_owned()))
+                tooltip::tooltip(
+                    t,
+                    close,
+                    t!("dialog.close").to_string(),
+                    Some("Esc".to_owned())
+                )
             ]
             .align_y(Alignment::Center)
         ];
@@ -140,7 +145,11 @@ fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message
     .into()
 }
 
-fn cancel<'a>(t: &'a Tokens, label: impl text::IntoFragment<'a>, message: Message) -> Element<'a, Message> {
+fn cancel<'a>(
+    t: &'a Tokens,
+    label: impl text::IntoFragment<'a>,
+    message: Message,
+) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Secondary, Size::Large)
         .on_press(message)
         .into()
@@ -158,7 +167,11 @@ fn confirm<'a>(
 }
 
 /// The confirming action of a destructive dialog.
-fn danger<'a>(t: &'a Tokens, label: impl text::IntoFragment<'a>, message: Message) -> Element<'a, Message> {
+fn danger<'a>(
+    t: &'a Tokens,
+    label: impl text::IntoFragment<'a>,
+    message: Message,
+) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Danger, Size::Large)
         .on_press(message)
         .into()
@@ -318,12 +331,13 @@ pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         width: NARROW,
         title: title(t, t!("dialog.discard_title").to_string()),
         subtitle: None,
-        body: paragraph(
-            t,
-            t!("dialog.discard_body").to_string(),
-        ),
+        body: paragraph(t, t!("dialog.discard_body").to_string()),
         footer: vec![
-            cancel(t, t!("dialog.cancel").to_string(), Message::Request(RequestMsg::CancelCloseTab)),
+            cancel(
+                t,
+                t!("dialog.cancel").to_string(),
+                Message::Request(RequestMsg::CancelCloseTab),
+            ),
             danger(
                 t,
                 t!("dialog.discard_changes").to_string(),
@@ -347,8 +361,16 @@ pub(super) fn delete_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         subtitle: None,
         body: paragraph(t, t!("dialog.delete_body").to_string()),
         footer: vec![
-            cancel(t, t!("dialog.cancel").to_string(), side(SidebarMsg::DeleteCancelled)),
-            danger(t, t!("dialog.delete").to_string(), side(SidebarMsg::DeleteConfirmed)),
+            cancel(
+                t,
+                t!("dialog.cancel").to_string(),
+                side(SidebarMsg::DeleteCancelled),
+            ),
+            danger(
+                t,
+                t!("dialog.delete").to_string(),
+                side(SidebarMsg::DeleteConfirmed),
+            ),
         ],
         dismiss: side(SidebarMsg::DeleteCancelled),
     }
@@ -370,7 +392,9 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
         Size::Large,
     )
     .on_press(answer(ClashChoice::Copy));
-    let (heading, body, mut footer): (String, String, Vec<Element<'_, Message>>) = match &pending.clash {
+    let (heading, body, mut footer): (String, String, Vec<Element<'_, Message>>) = match &pending
+        .clash
+    {
         Clash::Replaces { name, requests } => (
             format!("Replace '{name}'?"),
             format!(
@@ -385,7 +409,10 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
             Vec::new(),
         ),
     };
-    footer.insert(0, cancel(t, t!("dialog.skip").to_string(), answer(ClashChoice::Skip)));
+    footer.insert(
+        0,
+        cancel(t, t!("dialog.skip").to_string(), answer(ClashChoice::Skip)),
+    );
     footer.push(match &pending.clash {
         Clash::Replaces { name, .. } => button_on(
             t,
@@ -396,7 +423,11 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
         )
         .on_press(answer(ClashChoice::Replace))
         .into(),
-        Clash::SharesIds => confirm(t, t!("dialog.import_as_copy").to_string(), answer(ClashChoice::Copy)),
+        Clash::SharesIds => confirm(
+            t,
+            t!("dialog.import_as_copy").to_string(),
+            answer(ClashChoice::Copy),
+        ),
     });
     Dialog {
         width: WIDE,
@@ -423,13 +454,18 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         width: NARROW,
         title: heading.into(),
         subtitle: None,
-        body: paragraph(
-            t,
-            t!("dialog.restore_body").to_string(),
-        ),
+        body: paragraph(t, t!("dialog.restore_body").to_string()),
         footer: vec![
-            cancel(t, t!("dialog.cancel").to_string(), Message::Git(GitMsg::CancelRestore)),
-            danger(t, t!("dialog.restore").to_string(), Message::Git(GitMsg::RestoreCommit(id))),
+            cancel(
+                t,
+                t!("dialog.cancel").to_string(),
+                Message::Git(GitMsg::CancelRestore),
+            ),
+            danger(
+                t,
+                t!("dialog.restore").to_string(),
+                Message::Git(GitMsg::RestoreCommit(id)),
+            ),
         ],
         dismiss: Message::Git(GitMsg::CancelRestore),
     }
@@ -476,15 +512,25 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         .push(panel(t, shown))
         .push(Space::new().height(SPACE_XL))
         .push(keep);
-    let copy = button_with_icon(t, icons::copy(), t!("dialog.copy").to_string(), Variant::Primary, Size::Large)
-        .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
+    let copy = button_with_icon(
+        t,
+        icons::copy(),
+        t!("dialog.copy").to_string(),
+        Variant::Primary,
+        Size::Large,
+    )
+    .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
     Dialog {
         width: WIDE,
         title: title(t, t!("dialog.copy_as_curl").to_string()),
         subtitle: None,
         body: body.into(),
         footer: vec![
-            cancel(t, t!("dialog.close").to_string(), Message::Request(RequestMsg::CloseCurlModal)),
+            cancel(
+                t,
+                t!("dialog.close").to_string(),
+                Message::Request(RequestMsg::CloseCurlModal),
+            ),
             copy.into(),
         ],
         dismiss: Message::Request(RequestMsg::CloseCurlModal),
@@ -547,10 +593,7 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     Dialog {
         width: MEDIUM,
         title: title(t, t!("dialog.import_title").to_string()),
-        subtitle: Some(paragraph(
-            t,
-            t!("dialog.import_subtitle").to_string(),
-        )),
+        subtitle: Some(paragraph(t, t!("dialog.import_subtitle").to_string())),
         body,
         footer,
         dismiss: close,

@@ -132,7 +132,7 @@ The other integration suites are `nyawit-store/tests/` (storage, workspace, data
 `.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64 and checks the `--no-default-features` build there; the release build keeps those extra architectures. Tests and lint now run on Linux, macOS and Windows in a matrix with `fail-fast: false` and `shell: bash` on every OS (Windows defaults to pwsh, and the lint job relies on bash for `$LIB_CRATES`). Tests run in both feature sets on all three OSes, and clippy covers both feature sets on the library crates. The lint policy:
 
 - Every crate in `crates/` must pass `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. `unsafe_code` is forbidden and `unreachable_pub` warns.
-- The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`). CI enforces fmt + clippy on the library crates and runs workspace-wide fmt/clippy as information only (`continue-on-error`); the enforced gate for the app is `cargo clippy --workspace --all-targets -- -D warnings` run locally/in review.
+- The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`). Every crate, the app included, must pass `cargo fmt --check` (CI enforces it workspace-wide with the pinned 1.95.0 toolchain). Clippy `-D warnings` is enforced on the library crates in CI; workspace-wide clippy still runs as information only (`continue-on-error`), with `cargo clippy --workspace --all-targets -- -D warnings` as the local gate for the app.
 
 ## Decisions worth remembering
 

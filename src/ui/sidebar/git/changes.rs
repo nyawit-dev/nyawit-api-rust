@@ -27,7 +27,11 @@ const DIFF_HEIGHT: f32 = 160.0;
 const SHORT_HASH: usize = 7;
 
 /// What a changed file holds, by name: collection files are named by id.
-pub fn change_label(path: &str, collections: &[Collection], removed: &HashMap<String, String>) -> String {
+pub fn change_label(
+    path: &str,
+    collections: &[Collection],
+    removed: &HashMap<String, String>,
+) -> String {
     if path == GLOBAL_SCRIPTS_FILE {
         return "Global scripts".to_owned();
     }
@@ -41,9 +45,16 @@ pub fn change_label(path: &str, collections: &[Collection], removed: &HashMap<St
 }
 
 pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let changes = state.git_status.as_ref().map_or(&[][..], |s| s.changes.as_slice());
+    let changes = state
+        .git_status
+        .as_ref()
+        .map_or(&[][..], |s| s.changes.as_slice());
     let toggle = (!changes.is_empty()).then(|| {
-        let label = if state.git_diff.is_some() { "Hide diff" } else { "Diff" };
+        let label = if state.git_diff.is_some() {
+            "Hide diff"
+        } else {
+            "Diff"
+        };
         button(t, label, Variant::Ghost, Size::Compact)
             .on_press(Message::Git(GitMsg::ToggleDiff))
             .into()
@@ -54,13 +65,20 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
     }
     let budget = state.sidebar_width - SPACE_LG - SPACE_MD - CONTROL_SM;
     for change in changes.iter().take(CHANGES_SHOWN) {
-        let label = change_label(&change.path, &state.collections, &state.sidebar.git_removed_names);
+        let label = change_label(
+            &change.path,
+            &state.collections,
+            &state.sidebar.git_removed_names,
+        );
         let label = Measured::new(label, TEXT_MD, Face::Regular);
         let fitted = label.fitted(budget);
         list = list.push(
             container(
-                row![badge(t, &change.state), label.view(fitted.as_deref(), t.text, t)]
-                    .align_y(Alignment::Center),
+                row![
+                    badge(t, &change.state),
+                    label.view(fitted.as_deref(), t.text, t)
+                ]
+                .align_y(Alignment::Center),
             )
             .height(ROW_HEIGHT)
             .padding([0.0, SPACE_LG])
@@ -81,12 +99,20 @@ fn badge(t: &'static Tokens, change: &str) -> Element<'static, Message> {
         "renamed" => ("R", t.accent_text),
         _ => ("M", t.status.warning),
     };
-    text(letter).size(TEXT_CAPTION).font(MONO).color(color).width(CONTROL_SM).into()
+    text(letter)
+        .size(TEXT_CAPTION)
+        .font(MONO)
+        .color(color)
+        .width(CONTROL_SM)
+        .into()
 }
 
 fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
-    let body = scroll::both(t, container(text(diff).size(TEXT_CAPTION).font(MONO).color(t.text_muted)).padding(SPACE_MD))
-        .height(DIFF_HEIGHT);
+    let body = scroll::both(
+        t,
+        container(text(diff).size(TEXT_CAPTION).font(MONO).color(t.text_muted)).padding(SPACE_MD),
+    )
+    .height(DIFF_HEIGHT);
     container(container(body).style(move |_| container::Style {
         background: Some(Background::Color(t.surface)),
         border: Border {
@@ -123,7 +149,14 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
         shown += 1;
     }
     if shown == 0 {
-        list = list.push(note(t, if query.is_empty() { "No commits yet" } else { "No matching commits" }));
+        list = list.push(note(
+            t,
+            if query.is_empty() {
+                "No commits yet"
+            } else {
+                "No matching commits"
+            },
+        ));
     }
     list.into()
 }
@@ -158,8 +191,9 @@ fn commit_row<'a>(
         ..Padding::ZERO
     })
     .align_y(Alignment::Center);
-    let restore = icon_button(t, icons::rotate_ccw(), IconSize::Small)
-        .on_press_maybe((!state.git.jobs.is_busy()).then(|| Message::Git(GitMsg::AskRestore(commit.id.clone()))));
+    let restore = icon_button(t, icons::rotate_ccw(), IconSize::Small).on_press_maybe(
+        (!state.git.jobs.is_busy()).then(|| Message::Git(GitMsg::AskRestore(commit.id.clone()))),
+    );
     let actions = container(tooltip::tooltip(t, restore, "Restore this commit", None))
         .width(Length::Fill)
         .height(ROW_HEIGHT)
@@ -225,7 +259,10 @@ mod tests {
         let removed = HashMap::from([("c2".to_owned(), "Old API".to_owned())]);
         assert_eq!(change_label("c1.json", &collections, &removed), "Acme API");
         assert_eq!(change_label("c2.json", &collections, &removed), "Old API");
-        assert_eq!(change_label("global.json", &collections, &removed), "Global scripts");
+        assert_eq!(
+            change_label("global.json", &collections, &removed),
+            "Global scripts"
+        );
         assert_eq!(change_label("notes.md", &collections, &removed), "notes.md");
     }
 

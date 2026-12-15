@@ -45,7 +45,8 @@ const CONTENT_TYPE_SUGGESTIONS: &[&str] = &[
     "application/x-ndjson",
 ];
 
-const HELP: &str = "No custom headers. Content-Type comes from the body type, and auth headers from the Auth tab.";
+const HELP: &str =
+    "No custom headers. Content-Type comes from the body type, and auth headers from the Auth tab.";
 /// Width of the suggestions menu.
 const MENU_WIDTH: f32 = 320.0;
 
@@ -58,7 +59,11 @@ const ACTIONS: Actions<Message> = Actions {
     paste: Message::pasted,
 };
 
-pub fn view<'a>(tab: &'a RequestTabState, open_menu: Option<MenuId>, t: &'a Tokens) -> Element<'a, Message> {
+pub fn view<'a>(
+    tab: &'a RequestTabState,
+    open_menu: Option<MenuId>,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     if let Some(content) = &tab.headers_bulk {
         return bulk::bulk_panel(
             content,
@@ -66,33 +71,53 @@ pub fn view<'a>(tab: &'a RequestTabState, open_menu: Option<MenuId>, t: &'a Toke
             Message::Request(RequestMsg::HeadersBulkToggle),
         );
     }
-    let rows = tab
-        .headers
-        .iter()
-        .enumerate()
-        .map(|(i, h)| Row {
-            id: h.id.as_str(),
-            enabled: h.enabled,
-            key: h.key.as_str(),
-            value: h.value.as_str(),
-            suffix: h
-                .key
-                .eq_ignore_ascii_case("content-type")
-                .then(|| suggestions(i, &h.id, open_menu == Some(MenuId::HeaderSuggestions(i)), t)),
-        })
-        .collect();
+    let rows =
+        tab.headers
+            .iter()
+            .enumerate()
+            .map(|(i, h)| Row {
+                id: h.id.as_str(),
+                enabled: h.enabled,
+                key: h.key.as_str(),
+                value: h.value.as_str(),
+                suffix: h.key.eq_ignore_ascii_case("content-type").then(|| {
+                    suggestions(i, &h.id, open_menu == Some(MenuId::HeaderSuggestions(i)), t)
+                }),
+            })
+            .collect();
     scroll::vertical(t, kv_table(t, rows, ACTIONS, "Add header", Some(HELP))).into()
 }
 
 fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'a, Message> {
-    let trigger = icon_button_toggled(t, icons::chevron_down().size(TEXT_SM), IconSize::Small, open)
-        .on_press(Message::App(AppMsg::MenuToggled(MenuId::HeaderSuggestions(row))));
+    let trigger = icon_button_toggled(
+        t,
+        icons::chevron_down().size(TEXT_SM),
+        IconSize::Small,
+        open,
+    )
+    .on_press(Message::App(AppMsg::MenuToggled(
+        MenuId::HeaderSuggestions(row),
+    )));
     let panel = open.then(|| {
         let entries: Vec<Entry<'_, Message>> = CONTENT_TYPE_SUGGESTIONS
             .iter()
-            .map(|s| Item::new(*s, Message::Request(RequestMsg::HeaderValueChanged(id.to_owned(), (*s).to_owned()))).into())
+            .map(|s| {
+                Item::new(
+                    *s,
+                    Message::Request(RequestMsg::HeaderValueChanged(
+                        id.to_owned(),
+                        (*s).to_owned(),
+                    )),
+                )
+                .into()
+            })
             .collect();
         menu::panel(t, entries, MENU_WIDTH)
     });
-    menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed))
+    menu::popover(
+        trigger,
+        panel,
+        Align::End,
+        Message::App(AppMsg::MenuDismissed),
+    )
 }

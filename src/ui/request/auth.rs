@@ -94,128 +94,138 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let fields: Element<Message> = match &tab.auth_type {
-        AuthType::Bearer => column![
-            labeled_input("Token", "Paste a token", &tab.bearer_token, |s| {
-                Message::Request(RequestMsg::BearerTokenChanged(s))
-            }),
-            hint("Sent as  Authorization: Bearer <token>"),
-        ]
-        .spacing(6)
-        .into(),
-
-        AuthType::Basic => {
-            let (eye_icon, eye_tip) = if tab.show_basic_pass {
-                (eye_closed(), "Hide password")
-            } else {
-                (eye(), "Show password")
-            };
-
-            column![
-                labeled_input("Username", "Username", &tab.basic_user, |s| {
-                    Message::Request(RequestMsg::BasicUserChanged(s))
+    let fields: Element<Message> =
+        match &tab.auth_type {
+            AuthType::Bearer => column![
+                labeled_input("Token", "Paste a token", &tab.bearer_token, |s| {
+                    Message::Request(RequestMsg::BearerTokenChanged(s))
                 }),
-                row![
-                    labeled_input_secure(
-                        "Password",
-                        "Password",
-                        &tab.basic_pass,
-                        !tab.show_basic_pass,
-                        |s| { Message::Request(RequestMsg::BasicPassChanged(s)) }
-                    ),
-                    tip(
-                        button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
-                            .on_press_maybe((!tab.basic_pass.is_empty()).then_some(
-                                Message::Request(RequestMsg::ToggleBasicPassVisibility)
-                            ))
-                            .style(styles::ghost_button)
-                            .padding(6),
-                        eye_tip,
-                    ),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                hint("Sent as  Authorization: Basic base64(username:password)"),
+                hint("Sent as  Authorization: Bearer <token>"),
             ]
             .spacing(6)
-            .into()
-        }
+            .into(),
 
-        AuthType::ApiKey => column![
-            labeled_input("Key", "e.g. X-API-Key", &tab.api_key_name, |s| {
-                Message::Request(RequestMsg::ApiKeyNameChanged(s))
-            }),
-            labeled_input("Value", "Paste the key", &tab.api_key_value, |s| {
-                Message::Request(RequestMsg::ApiKeyValueChanged(s))
-            }),
-            row![
-                field_label("Add to"),
-                pick_list(
-                    KEY_LOCATIONS,
-                    choice(KEY_LOCATIONS, tab.api_key_location.as_str()),
-                    |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
-                        c.id.to_owned()
-                    ))
-                )
-                .text_size(TEXT_SM)
-                .padding([5, 10])
-                .style(styles::pick_list)
-                .width(180),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(6)
-        .into(),
+            AuthType::Basic => {
+                let (eye_icon, eye_tip) = if tab.show_basic_pass {
+                    (eye_closed(), "Hide password")
+                } else {
+                    (eye(), "Show password")
+                };
 
-        AuthType::Cookie => column![
-            labeled_input(
-                "Cookie",
-                "name=value; other=value",
-                &tab.cookie_string,
-                |s| { Message::Request(RequestMsg::CookieStringChanged(s)) }
-            ),
-            hint("Sent as the Cookie header on every request from this tab"),
-        ]
-        .spacing(6)
-        .into(),
+                column![
+                    labeled_input("Username", "Username", &tab.basic_user, |s| {
+                        Message::Request(RequestMsg::BasicUserChanged(s))
+                    }),
+                    row![
+                        labeled_input_secure(
+                            "Password",
+                            "Password",
+                            &tab.basic_pass,
+                            !tab.show_basic_pass,
+                            |s| { Message::Request(RequestMsg::BasicPassChanged(s)) }
+                        ),
+                        tip(
+                            button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
+                                .on_press_maybe((!tab.basic_pass.is_empty()).then_some(
+                                    Message::Request(RequestMsg::ToggleBasicPassVisibility)
+                                ))
+                                .style(styles::ghost_button)
+                                .padding(6),
+                            eye_tip,
+                        ),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    hint("Sent as  Authorization: Basic base64(username:password)"),
+                ]
+                .spacing(6)
+                .into()
+            }
 
-        AuthType::JwtUser => column![
-            labeled_input("Subject", "sub claim, e.g. user-42", &tab.jwt_subject, |s| {
-                Message::Request(RequestMsg::JwtSubjectChanged(s))
-            }),
-            labeled_input("Secret", "HMAC signing secret", &tab.jwt_secret, |s| {
-                Message::Request(RequestMsg::JwtSecretChanged(s))
-            }),
-            row![
-                field_label("Algorithm"),
-                pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
-                    Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
-                })
-                .text_size(TEXT_SM)
-                .padding([5, 10])
-                .style(styles::pick_list)
-                .width(120),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            hint("A fresh token is signed for every request (exp = now + 1h)"),
-        ]
-        .spacing(6)
-        .into(),
-
-        AuthType::OAuth2 => {
-            let can_get_token = !tab.oauth_auth_url.trim().is_empty()
-                && !tab.oauth_token_url.trim().is_empty()
-                && !tab.oauth_client_id.trim().is_empty()
-                && !tab.oauth_in_flight;
-            column![
-                labeled_input("Auth URL", "https://provider.example/authorize", &tab.oauth_auth_url, |s| {
-                    Message::Request(RequestMsg::OAuthAuthUrlChanged(s))
+            AuthType::ApiKey => column![
+                labeled_input("Key", "e.g. X-API-Key", &tab.api_key_name, |s| {
+                    Message::Request(RequestMsg::ApiKeyNameChanged(s))
                 }),
-                labeled_input("Token URL", "https://provider.example/token", &tab.oauth_token_url, |s| {
-                    Message::Request(RequestMsg::OAuthTokenUrlChanged(s))
+                labeled_input("Value", "Paste the key", &tab.api_key_value, |s| {
+                    Message::Request(RequestMsg::ApiKeyValueChanged(s))
                 }),
+                row![
+                    field_label("Add to"),
+                    pick_list(
+                        KEY_LOCATIONS,
+                        choice(KEY_LOCATIONS, tab.api_key_location.as_str()),
+                        |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
+                            c.id.to_owned()
+                        ))
+                    )
+                    .text_size(TEXT_SM)
+                    .padding([5, 10])
+                    .style(styles::pick_list)
+                    .width(180),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(6)
+            .into(),
+
+            AuthType::Cookie => column![
+                labeled_input(
+                    "Cookie",
+                    "name=value; other=value",
+                    &tab.cookie_string,
+                    |s| { Message::Request(RequestMsg::CookieStringChanged(s)) }
+                ),
+                hint("Sent as the Cookie header on every request from this tab"),
+            ]
+            .spacing(6)
+            .into(),
+
+            AuthType::JwtUser => column![
+                labeled_input(
+                    "Subject",
+                    "sub claim, e.g. user-42",
+                    &tab.jwt_subject,
+                    |s| { Message::Request(RequestMsg::JwtSubjectChanged(s)) }
+                ),
+                labeled_input("Secret", "HMAC signing secret", &tab.jwt_secret, |s| {
+                    Message::Request(RequestMsg::JwtSecretChanged(s))
+                }),
+                row![
+                    field_label("Algorithm"),
+                    pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
+                        Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
+                    })
+                    .text_size(TEXT_SM)
+                    .padding([5, 10])
+                    .style(styles::pick_list)
+                    .width(120),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                hint("A fresh token is signed for every request (exp = now + 1h)"),
+            ]
+            .spacing(6)
+            .into(),
+
+            AuthType::OAuth2 => {
+                let can_get_token = !tab.oauth_auth_url.trim().is_empty()
+                    && !tab.oauth_token_url.trim().is_empty()
+                    && !tab.oauth_client_id.trim().is_empty()
+                    && !tab.oauth_in_flight;
+                column![
+                labeled_input(
+                    "Auth URL",
+                    "https://provider.example/authorize",
+                    &tab.oauth_auth_url,
+                    |s| { Message::Request(RequestMsg::OAuthAuthUrlChanged(s)) }
+                ),
+                labeled_input(
+                    "Token URL",
+                    "https://provider.example/token",
+                    &tab.oauth_token_url,
+                    |s| { Message::Request(RequestMsg::OAuthTokenUrlChanged(s)) }
+                ),
                 labeled_input("Client ID", "Client ID", &tab.oauth_client_id, |s| {
                     Message::Request(RequestMsg::OAuthClientIdChanged(s))
                 }),
@@ -239,21 +249,25 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 row![
                     Space::new().width(LABEL_WIDTH),
                     button(text("Get token in browser").size(TEXT_SM))
-                        .on_press_maybe(can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken)))
+                        .on_press_maybe(
+                            can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken))
+                        )
                         .style(styles::ghost_button)
                         .padding([5, 10]),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
-                hint("The token from the browser flow is saved in this request's Access Token field"),
+                hint(
+                    "The token from the browser flow is saved in this request's Access Token field"
+                ),
                 hint("Sent as  Authorization: Bearer <access token> when one is set"),
             ]
             .spacing(6)
             .into()
-        }
+            }
 
-        AuthType::None => no_auth(),
-    };
+            AuthType::None => no_auth(),
+        };
 
     let col = column![type_picker, fields].spacing(10);
 

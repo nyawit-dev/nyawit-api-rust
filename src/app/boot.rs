@@ -11,7 +11,11 @@ use crate::{
     domain::collection::SavedRequest,
     message::Message,
     services::storage,
-    state::{session::AppSession, sidebar::SidebarState, tabs::{RequestTabState, TabManager}},
+    state::{
+        session::AppSession,
+        sidebar::SidebarState,
+        tabs::{RequestTabState, TabManager},
+    },
 };
 
 use super::AppState;
@@ -31,10 +35,13 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
     let state = load(data_dir());
 
     #[cfg(feature = "self-update")]
-    let update_task = Task::perform(crate::services::update::check(env!("CARGO_PKG_VERSION")), |res| match res {
-        Ok(opt) => Message::Update(crate::message::UpdateMsg::Checked(Ok(opt))),
-        Err(e) => Message::Update(crate::message::UpdateMsg::Checked(Err(e))),
-    });
+    let update_task = Task::perform(
+        crate::services::update::check(env!("CARGO_PKG_VERSION")),
+        |res| match res {
+            Ok(opt) => Message::Update(crate::message::UpdateMsg::Checked(Ok(opt))),
+            Err(e) => Message::Update(crate::message::UpdateMsg::Checked(Err(e))),
+        },
+    );
 
     // No network at boot unless opted in; the manual Check in Settings runs
     // its own task. Without `self-update` the package manager delivers updates.
@@ -103,18 +110,31 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
         ),
         Err(e) => {
             log::error!("couldn't open the database in {}: {e}", dir.display());
-            (None, Some(format!("Couldn't open the database, so nothing is being saved: {e}")), None, None)
+            (
+                None,
+                Some(format!(
+                    "Couldn't open the database, so nothing is being saved: {e}"
+                )),
+                None,
+                None,
+            )
         }
     };
 
     // Read before the store thread starts, in one snapshot: the first frame
     // waits on it either way. A workspace that didn't load opens read-only,
     // so saving can't overwrite what is still on disk.
-    let workspace = db.as_ref().map(nyawit_core::store::WorkspaceStore::load_workspace).transpose().unwrap_or_else(|e| {
-        log::error!("couldn't load the workspace: {e}");
-        storage_error = Some(format!("Couldn't load your collections, so nothing is being saved: {e}"));
-        None
-    });
+    let workspace = db
+        .as_ref()
+        .map(nyawit_core::store::WorkspaceStore::load_workspace)
+        .transpose()
+        .unwrap_or_else(|e| {
+            log::error!("couldn't load the workspace: {e}");
+            storage_error = Some(format!(
+                "Couldn't load your collections, so nothing is being saved: {e}"
+            ));
+            None
+        });
     let writable = may_write && db.is_some() && storage_error.is_none();
     let Workspace {
         mut collections,
@@ -136,7 +156,10 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
             &mut environments,
         )
     {
-        log::error!("couldn't sync the workspace files in {}: {e}", dir.display());
+        log::error!(
+            "couldn't sync the workspace files in {}: {e}",
+            dir.display()
+        );
     }
     // Seed the global-scope environment (fixed id "global", the lowest
     // variable layer) once, so the scope is usable from the UI: new
@@ -153,10 +176,19 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
             .iter()
             .any(|e| e.id == nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID)
     {
-        seed_global_environment(dir, &mut db, &collections, &groups, &saved_requests, &mut environments);
+        seed_global_environment(
+            dir,
+            &mut db,
+            &collections,
+            &groups,
+            &saved_requests,
+            &mut environments,
+        );
     }
-    let mut requests: HashMap<String, Vec<SavedRequest>> =
-        collections.iter().map(|c| (c.id.clone(), Vec::new())).collect();
+    let mut requests: HashMap<String, Vec<SavedRequest>> = collections
+        .iter()
+        .map(|c| (c.id.clone(), Vec::new()))
+        .collect();
     for request in saved_requests {
         if let Some(bucket) = requests.get_mut(&request.collection_id) {
             bucket.push(request);
@@ -166,7 +198,9 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
     let mut status_message = None;
     let history = db
         .as_ref()
-        .map(|db| storage::history_summaries(db.connection(), crate::state::sidebar::HISTORY_LISTED))
+        .map(|db| {
+            storage::history_summaries(db.connection(), crate::state::sidebar::HISTORY_LISTED)
+        })
         .transpose()
         .unwrap_or_else(|e| {
             log::error!("couldn't load the history: {e}");
@@ -176,7 +210,11 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
         .unwrap_or_default();
     let skipped = storage::take_skipped_rows();
     if skipped > 0 {
-        let items = if skipped == 1 { "1 saved item" } else { &format!("{skipped} saved items") };
+        let items = if skipped == 1 {
+            "1 saved item"
+        } else {
+            &format!("{skipped} saved items")
+        };
         status_message = Some(format!("{items} couldn't be read; see the log."));
     }
 
@@ -184,7 +222,10 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
     if let Some(conn) = db.as_ref().map(SqliteStore::connection) {
         match storage::load_session(conn) {
             Ok(saved) => {
-                let stored = storage::session_array_len(conn, "$.tabs").ok().flatten().unwrap_or(0);
+                let stored = storage::session_array_len(conn, "$.tabs")
+                    .ok()
+                    .flatten()
+                    .unwrap_or(0);
                 let restored = saved.as_ref().map_or(0, |s| s.tabs.len());
                 if writable && stored > restored {
                     status_message = Some(keep_session_with_dropped_tabs(conn, stored - restored));
@@ -196,7 +237,11 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
     }
     let store = db.and_then(|db| {
         Store::spawn(db, writable)
-            .map_err(|e| storage_error = Some(format!("Couldn't start saving, so nothing is being saved: {e}")))
+            .map_err(|e| {
+                storage_error = Some(format!(
+                    "Couldn't start saving, so nothing is being saved: {e}"
+                ))
+            })
             .ok()
     });
 
@@ -213,7 +258,10 @@ pub(crate) fn load_workspace(dir: &std::path::Path, may_write: bool) -> LoadedWo
             .collect();
         if !restored.is_empty() {
             let active = sess.active_tab.min(restored.len() - 1);
-            tabs = Some(TabManager { tabs: restored, active });
+            tabs = Some(TabManager {
+                tabs: restored,
+                active,
+            });
         }
         if let Some(env_id) = &sess.active_env_id {
             for env in &mut environments {
@@ -260,9 +308,10 @@ fn seed_global_environment(
         variables: std::collections::HashMap::new(),
         is_active: false,
     };
-    match db.as_mut().map(|db| {
-        db.apply(&[nyawit_core::store::Change::PutEnvironment(global.clone())])
-    }) {
+    match db
+        .as_mut()
+        .map(|db| db.apply(&[nyawit_core::store::Change::PutEnvironment(global.clone())]))
+    {
         Some(Ok(())) => {
             let at = environments
                 .iter()
@@ -278,12 +327,21 @@ fn seed_global_environment(
                         files.sync_from(collections, groups, requests, environments)
                     });
                 if let Err(e) = written {
-                    log::warn!("couldn't write the seeded global environment to the workspace files in {}: {e}", dir.display());
+                    log::warn!(
+                        "couldn't write the seeded global environment to the workspace files in {}: {e}",
+                        dir.display()
+                    );
                 }
             }
         }
-        Some(Err(e)) => log::warn!("couldn't seed the global environment in {}: {e}", dir.display()),
-        None => log::warn!("couldn't seed the global environment in {}: no database", dir.display()),
+        Some(Err(e)) => log::warn!(
+            "couldn't seed the global environment in {}: {e}",
+            dir.display()
+        ),
+        None => log::warn!(
+            "couldn't seed the global environment in {}: no database",
+            dir.display()
+        ),
     }
 }
 
@@ -438,7 +496,14 @@ pub(crate) fn persist_file_workspace(state: &AppState) {
         &state.workspace_dir,
         state.workspaces.active().name.as_str(),
     )
-    .and_then(|mut files| files.sync_from(&state.collections, &state.groups, &requests, &state.environments));
+    .and_then(|mut files| {
+        files.sync_from(
+            &state.collections,
+            &state.groups,
+            &requests,
+            &state.environments,
+        )
+    });
     if let Err(e) = result {
         log::error!(
             "couldn't write the workspace files in {}: {e}",
@@ -453,16 +518,22 @@ pub(crate) fn persist_file_workspace(state: &AppState) {
 /// from `init` so tests can boot against a scratch dir. Data saved before
 /// workspaces existed becomes the `Default` workspace in place.
 pub(crate) fn load(data_dir: PathBuf) -> AppState {
-    let (workspaces, registry_error) = match nyawit_store::WorkspaceRegistry::load_or_create(&data_dir) {
-        Ok(registry) => (registry, None),
-        Err(e) => {
-            log::error!("couldn't load the workspace registry in {}: {e}", data_dir.display());
-            (
-                nyawit_store::WorkspaceRegistry::fallback(&data_dir),
-                Some(format!("Couldn't load your workspaces, so nothing is being saved: {e}")),
-            )
-        }
-    };
+    let (workspaces, registry_error) =
+        match nyawit_store::WorkspaceRegistry::load_or_create(&data_dir) {
+            Ok(registry) => (registry, None),
+            Err(e) => {
+                log::error!(
+                    "couldn't load the workspace registry in {}: {e}",
+                    data_dir.display()
+                );
+                (
+                    nyawit_store::WorkspaceRegistry::fallback(&data_dir),
+                    Some(format!(
+                        "Couldn't load your workspaces, so nothing is being saved: {e}"
+                    )),
+                )
+            }
+        };
     let workspace_dir = workspaces.active_dir();
     let loaded = load_workspace(&workspace_dir, registry_error.is_none());
     let LoadedWorkspace {
@@ -545,7 +616,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         theme_idx: 0,
         panel_split: crate::state::session::default_panel_split(),
         sidebar_width: crate::state::session::default_sidebar_width(),
-        horizontal_layout: crate::app::WINDOW_SIZE.width >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH,
+        horizontal_layout: crate::app::WINDOW_SIZE.width
+            >= crate::ui::theme::SIDE_BY_SIDE_MIN_WIDTH,
         ui_scale: crate::state::session::default_ui_scale(),
         #[cfg(feature = "self-update")]
         update: crate::app::UpdateState::Idle,
@@ -569,15 +641,22 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
     state
 }
 
-
 /// Backs up a saved session some of whose tabs this version can't read,
 /// before the first autosave replaces it without them.
 fn keep_session_with_dropped_tabs(conn: &storage::Connection, dropped: usize) -> String {
-    let tabs = if dropped == 1 { "1 tab" } else { &format!("{dropped} tabs") };
+    let tabs = if dropped == 1 {
+        "1 tab"
+    } else {
+        &format!("{dropped} tabs")
+    };
     match storage::back_up_session(conn) {
-        Ok(Some(key)) => format!("{tabs} couldn't be restored. The saved session was kept as {key}."),
+        Ok(Some(key)) => {
+            format!("{tabs} couldn't be restored. The saved session was kept as {key}.")
+        }
         Ok(None) => format!("{tabs} couldn't be restored."),
-        Err(backup) => format!("{tabs} couldn't be restored, and backing up the saved session failed: {backup}."),
+        Err(backup) => format!(
+            "{tabs} couldn't be restored, and backing up the saved session failed: {backup}."
+        ),
     }
 }
 
@@ -626,7 +705,9 @@ mod tests {
         crate::app::session::persist_session(&mut state);
         let kept: String = state
             .db()
-            .query_row("SELECT data FROM session WHERE key = ?1", [&key], |r| r.get(0))
+            .query_row("SELECT data FROM session WHERE key = ?1", [&key], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(kept, unreadable);
     }
@@ -641,13 +722,22 @@ mod tests {
         let error = second.storage_error.clone().unwrap_or_default();
         assert!(error.contains("already open in another window"), "{error}");
         assert!(!second.store.as_ref().unwrap().writable());
-        second.write(vec![nyawit_core::store::Change::PutEnvironment(crate::test_support::environments()[0].clone())]);
+        second.write(vec![nyawit_core::store::Change::PutEnvironment(
+            crate::test_support::environments()[0].clone(),
+        )]);
         // The first window seeds the global environment at boot, so the
         // store holds exactly that one environment — and nothing the
         // read-only second window tried to write.
         let stored = storage::get_environments(&first.db()).unwrap();
-        assert_eq!(stored.len(), 1, "the second window can't overwrite the first one's data");
-        assert_eq!(stored[0].id, nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID);
+        assert_eq!(
+            stored.len(),
+            1,
+            "the second window can't overwrite the first one's data"
+        );
+        assert_eq!(
+            stored[0].id,
+            nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID
+        );
     }
 
     #[test]
@@ -662,9 +752,17 @@ mod tests {
         };
 
         let first = load(dir.path().to_path_buf());
-        assert_eq!(globals(&first), 1, "a fresh workspace boots with the global scope");
-        let seeded = nyawit_core::domain::environment::global_environment(&first.environments).unwrap();
-        assert_eq!(seeded.name, nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_NAME);
+        assert_eq!(
+            globals(&first),
+            1,
+            "a fresh workspace boots with the global scope"
+        );
+        let seeded =
+            nyawit_core::domain::environment::global_environment(&first.environments).unwrap();
+        assert_eq!(
+            seeded.name,
+            nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_NAME
+        );
         assert!(!seeded.is_active && seeded.variables.is_empty());
         drop(first);
 
@@ -672,7 +770,11 @@ mod tests {
         // workspace files: the second boot loads the seeded copy (files
         // win there) instead of seeding again.
         let second = load(dir.path().to_path_buf());
-        assert_eq!(globals(&second), 1, "booting again doesn't duplicate the seed");
+        assert_eq!(
+            globals(&second),
+            1,
+            "booting again doesn't duplicate the seed"
+        );
         let stored = storage::get_environments(&second.db()).unwrap();
         assert_eq!(
             stored
@@ -688,7 +790,10 @@ mod tests {
     fn a_session_that_loses_a_tab_on_load_is_backed_up_first() {
         let dir = TempDir::new("boot-dropped-tab");
         let mut saved = serde_json::to_value(crate::test_support::full_session()).unwrap();
-        saved["tabs"].as_array_mut().unwrap().push(serde_json::json!({"id": "broken", "method": "NOT_A_METHOD"}));
+        saved["tabs"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": "broken", "method": "NOT_A_METHOD"}));
         let conn = storage::open(dir.path()).unwrap();
         nyawit_store::save_session(&conn, &saved).unwrap();
         drop(conn);
@@ -697,7 +802,12 @@ mod tests {
 
         assert_eq!(state.tabs.tabs.len(), 2, "the readable tabs are restored");
         let status = state.status_message.clone().unwrap_or_default();
-        assert!(status.starts_with("1 tab couldn't be restored. The saved session was kept as session_unreadable_"), "{status}");
+        assert!(
+            status.starts_with(
+                "1 tab couldn't be restored. The saved session was kept as session_unreadable_"
+            ),
+            "{status}"
+        );
     }
 
     #[test]
@@ -713,32 +823,53 @@ mod tests {
         let dir = TempDir::new("boot-bad-workspace");
         storage::open(dir.path())
             .unwrap()
-            .execute("INSERT INTO collections (id, name, created_at) VALUES ('c', 'C', 'not a time')", [])
+            .execute(
+                "INSERT INTO collections (id, name, created_at) VALUES ('c', 'C', 'not a time')",
+                [],
+            )
             .unwrap();
 
         let state = load(dir.path().to_path_buf());
 
         let error = state.storage_error.clone().unwrap_or_default();
-        assert!(error.starts_with("Couldn't load your collections, so nothing is being saved"), "{error}");
-        assert!(!state.store.as_ref().unwrap().writable(), "an empty sidebar can't be saved over the data");
+        assert!(
+            error.starts_with("Couldn't load your collections, so nothing is being saved"),
+            "{error}"
+        );
+        assert!(
+            !state.store.as_ref().unwrap().writable(),
+            "an empty sidebar can't be saved over the data"
+        );
     }
 
     #[test]
     fn history_that_fails_to_load_and_skipped_rows_are_reported() {
         let dir = TempDir::new("boot-bad-history");
-        storage::open(dir.path()).unwrap().execute("DROP TABLE history", []).unwrap();
+        storage::open(dir.path())
+            .unwrap()
+            .execute("DROP TABLE history", [])
+            .unwrap();
         let state = load(dir.path().to_path_buf());
         let status = state.status_message.clone().unwrap_or_default();
-        assert!(status.starts_with("Your history couldn't be loaded"), "{status}");
+        assert!(
+            status.starts_with("Your history couldn't be loaded"),
+            "{status}"
+        );
         assert_eq!(state.storage_error, None);
 
         let dir = TempDir::new("boot-skipped-rows");
         storage::open(dir.path())
             .unwrap()
-            .execute("INSERT INTO requests (id, collection_id, data) VALUES ('bad', 'c', '{not json')", [])
+            .execute(
+                "INSERT INTO requests (id, collection_id, data) VALUES ('bad', 'c', '{not json')",
+                [],
+            )
             .unwrap();
         let state = load(dir.path().to_path_buf());
-        assert_eq!(state.status_message.as_deref(), Some("1 saved item couldn't be read; see the log."));
+        assert_eq!(
+            state.status_message.as_deref(),
+            Some("1 saved item couldn't be read; see the log.")
+        );
     }
 
     #[test]
@@ -748,14 +879,33 @@ mod tests {
         std::fs::write(&blocked, b"").unwrap();
         let mut state = load(blocked);
         assert!(state.store.is_none());
-        assert!(state.storage_error.as_deref().is_some_and(|e| e.contains("nothing is being saved")));
+        assert!(
+            state
+                .storage_error
+                .as_deref()
+                .is_some_and(|e| e.contains("nothing is being saved"))
+        );
 
-        state.tabs.active_tab_mut().set_url("https://example.com".to_owned());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("https://example.com".to_owned());
         state.tabs.active_tab_mut().modified = true;
-        let _ = crate::app::update::update(&mut state, crate::message::Message::Request(crate::message::RequestMsg::SaveRequest));
-        let _ = crate::app::update::update(&mut state, crate::message::Message::SaveDialog(crate::message::SaveDialogMsg::Confirm));
+        let _ = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Request(crate::message::RequestMsg::SaveRequest),
+        );
+        let _ = crate::app::update::update(
+            &mut state,
+            crate::message::Message::SaveDialog(crate::message::SaveDialogMsg::Confirm),
+        );
         assert!(state.tabs.active_tab().modified, "still unsaved");
-        assert!(state.status_message.as_deref().is_some_and(|m| m.starts_with("Couldn't save")));
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with("Couldn't save"))
+        );
     }
 
     #[test]
@@ -773,14 +923,30 @@ mod tests {
         crate::app::session::persist_session(&mut state);
         crate::app::settle(&mut state, Task::none());
         assert!(state.session_dirty, "autosave tries again");
-        assert!(state.storage_error.as_deref().is_some_and(|m| m.starts_with("Couldn't save")));
+        assert!(
+            state
+                .storage_error
+                .as_deref()
+                .is_some_and(|m| m.starts_with("Couldn't save"))
+        );
 
         state.tabs.active_tab_mut().modified = true;
-        let _ = crate::app::update::update(&mut state, crate::message::Message::Request(crate::message::RequestMsg::SaveRequest));
-        let task = crate::app::update::update(&mut state, crate::message::Message::SaveDialog(crate::message::SaveDialogMsg::Confirm));
+        let _ = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Request(crate::message::RequestMsg::SaveRequest),
+        );
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::SaveDialog(crate::message::SaveDialogMsg::Confirm),
+        );
         crate::app::settle(&mut state, task);
         assert!(state.tabs.active_tab().modified);
-        assert!(state.status_message.as_deref().is_some_and(|m| m.starts_with("Couldn't save the request")));
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with("Couldn't save the request"))
+        );
     }
 
     /// The text of every YAML file a workspace folder holds, for asserting
@@ -884,7 +1050,10 @@ mod tests {
         ] {
             assert!(!files.contains(secret), "{secret} was written to a file");
         }
-        assert!(files.contains("keep-me"), "non-secret values reach the files");
+        assert!(
+            files.contains("keep-me"),
+            "non-secret values reach the files"
+        );
 
         // Change only a non-secret field in the database: the next open must
         // still show the file's value, not this one.
@@ -969,4 +1138,3 @@ mod tests {
         );
     }
 }
-

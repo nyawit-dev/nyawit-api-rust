@@ -125,7 +125,16 @@ fn run(state: &mut AppState) -> Task<Message> {
     };
     Task::perform(
         async move {
-            runner::run_collection(client, vec![imported], &global, env, global_env, timeout, cancel).await
+            runner::run_collection(
+                client,
+                vec![imported],
+                &global,
+                env,
+                global_env,
+                timeout,
+                cancel,
+            )
+            .await
         },
         move |run| {
             Message::Runner(RunnerMsg::Finished {
@@ -138,7 +147,10 @@ fn run(state: &mut AppState) -> Task<Message> {
 
 /// Writes the environment a run's scripts left behind back where a single
 /// send's would go, when it actually changed.
-fn persist_env(state: &mut AppState, env: Option<nyawit_core::domain::environment::AppEnvironment>) {
+fn persist_env(
+    state: &mut AppState,
+    env: Option<nyawit_core::domain::environment::AppEnvironment>,
+) {
     let Some(env) = env else { return };
     let changed = state
         .environments
@@ -204,7 +216,13 @@ fn export_report(state: &AppState, kind: ReportKind) -> Task<Message> {
 fn report_stem(name: &str) -> String {
     let stem: String = name
         .chars()
-        .map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' { ch } else { '-' })
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
         .collect();
     let stem = stem.trim_matches('-');
     if stem.is_empty() {
@@ -237,7 +255,11 @@ mod tests {
         let _ = handle(&mut state, RunnerMsg::Opened(id.clone()));
         assert!(state.runner_dialog.is_some());
         assert_eq!(
-            state.runner_dialog.as_ref().expect("the dialog is open").collection_name,
+            state
+                .runner_dialog
+                .as_ref()
+                .expect("the dialog is open")
+                .collection_name,
             "Empty"
         );
         assert_eq!(state.export_dialog_collection.as_deref(), Some(id.as_str()));

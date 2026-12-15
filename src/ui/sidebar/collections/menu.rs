@@ -3,7 +3,8 @@ use iced::Element;
 use rust_i18n::t;
 
 use crate::message::{
-    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, RunnerMsg, SidebarMsg, WorkspaceMsg,
+    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, RunnerMsg, SidebarMsg,
+    WorkspaceMsg,
 };
 use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
@@ -39,19 +40,28 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 RenameTarget::Group { id: id.clone() }
             };
             entries.push(rename(target));
-            if let RowKind::Collection { refreshable: true, .. } = row.kind {
+            if let RowKind::Collection {
+                refreshable: true, ..
+            } = row.kind
+            {
                 entries.push(refresh(id.clone()));
             }
             if parent_is_collection {
                 entries.push(
-                    Item::new(t!("sidebar.collections.menu.run_collection").to_string(), Message::Runner(RunnerMsg::Opened(id.clone())))
-                        .icon(icons::play())
-                        .into(),
+                    Item::new(
+                        t!("sidebar.collections.menu.run_collection").to_string(),
+                        Message::Runner(RunnerMsg::Opened(id.clone())),
+                    )
+                    .icon(icons::play())
+                    .into(),
                 );
                 entries.push(
-                    Item::new(t!("sidebar.action.export").to_string(), Message::Import(ImportMsg::OpenExportDialog(id.clone())))
-                        .icon(icons::export())
-                        .into(),
+                    Item::new(
+                        t!("sidebar.action.export").to_string(),
+                        Message::Import(ImportMsg::OpenExportDialog(id.clone())),
+                    )
+                    .icon(icons::export())
+                    .into(),
                 );
             }
             entries.push(Entry::Separator);
@@ -99,25 +109,43 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
 pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
     let entries = vec![
-        Item::new(t!("sidebar.collections.menu.new_request").to_string(), Message::Request(RequestMsg::NewTab))
-            .icon(icons::file_plus())
-            .shortcut(shortcut("T"))
-            .into(),
-        Item::new("New WebSocket request", Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket)))
-            .icon(icons::file_plus())
-            .into(),
-        Item::new("New SSE request", Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Sse)))
-            .icon(icons::file_plus())
-            .into(),
-        Item::new("New gRPC request", Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc)))
-            .icon(icons::file_plus())
-            .into(),
-        Item::new(t!("sidebar.collections.menu.new_collection").to_string(), Message::Sidebar(SidebarMsg::NewCollection))
-            .icon(icons::folder_plus())
-            .into(),
-        Item::new(t!("sidebar.collections.menu.new_folder").to_string(), Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
-            .icon(icons::folder())
-            .into(),
+        Item::new(
+            t!("sidebar.collections.menu.new_request").to_string(),
+            Message::Request(RequestMsg::NewTab),
+        )
+        .icon(icons::file_plus())
+        .shortcut(shortcut("T"))
+        .into(),
+        Item::new(
+            "New WebSocket request",
+            Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket)),
+        )
+        .icon(icons::file_plus())
+        .into(),
+        Item::new(
+            "New SSE request",
+            Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Sse)),
+        )
+        .icon(icons::file_plus())
+        .into(),
+        Item::new(
+            "New gRPC request",
+            Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc)),
+        )
+        .icon(icons::file_plus())
+        .into(),
+        Item::new(
+            t!("sidebar.collections.menu.new_collection").to_string(),
+            Message::Sidebar(SidebarMsg::NewCollection),
+        )
+        .icon(icons::folder_plus())
+        .into(),
+        Item::new(
+            t!("sidebar.collections.menu.new_folder").to_string(),
+            Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)),
+        )
+        .icon(icons::folder())
+        .into(),
         Entry::Separator,
         Item::new(
             t!("sidebar.collections.menu.import_curl").to_string(),
@@ -132,9 +160,12 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
         )
         .icon(icons::folder())
         .into(),
-        Item::new(t!("sidebar.action.export").to_string(), Message::Import(ImportMsg::ExportAllCollections))
-            .icon(icons::export())
-            .into(),
+        Item::new(
+            t!("sidebar.action.export").to_string(),
+            Message::Import(ImportMsg::ExportAllCollections),
+        )
+        .icon(icons::export())
+        .into(),
     ];
     menu::panel(t, entries, NEW_MENU_WIDTH)
 }
@@ -170,13 +201,19 @@ pub fn refresh_message(collection_id: String) -> Message {
 }
 
 fn refresh(collection_id: String) -> Entry<'static, Message> {
-    Item::new(t!("sidebar.action.refresh_from_source").to_string(), refresh_message(collection_id))
-        .icon(icons::refresh())
-        .into()
+    Item::new(
+        t!("sidebar.action.refresh_from_source").to_string(),
+        refresh_message(collection_id),
+    )
+    .icon(icons::refresh())
+    .into()
 }
 
 fn rename(target: RenameTarget) -> Entry<'static, Message> {
-    Item::new(t!("sidebar.action.rename").to_string(), Message::Sidebar(SidebarMsg::RenameStarted(target)))
-        .icon(icons::edit())
-        .into()
+    Item::new(
+        t!("sidebar.action.rename").to_string(),
+        Message::Sidebar(SidebarMsg::RenameStarted(target)),
+    )
+    .icon(icons::edit())
+    .into()
 }
