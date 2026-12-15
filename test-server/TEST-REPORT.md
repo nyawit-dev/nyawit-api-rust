@@ -38,6 +38,32 @@ in this environment (see below).
 | i18n EN/ID (324 keys) | UNIT (parity test) | ✅ keys at parity; dynamic format strings remain EN (by design) |
 | GUI app launch | LIVE (binary launch smoke) | ✅ starts, stays alive, closes cleanly |
 
+## Live GUI test (2026-12-15, binary built 13:56 the same day)
+
+The running app was screenshot-verified and driven by synthetic keyboard
+input against this test server (`Ctrl+L` to focus the URL, replaced with
+`http://127.0.0.1:4567/api/hello?name=GuiTest`, `Ctrl+Enter` to send). The
+response rendered correctly (pretty JSON, syntax highlighting, header/param
+counts). Two layout defects were found in the screenshots and fixed:
+
+1. **Timeout field clipped at the window's right edge** — the URL bar row
+   (URL field + Send + timeout + actions + env chip) overflowed the request
+   pane at common splits; only a sliver of the timeout field showed.
+   **Fixed:** the timeout field now sits on its own row under the bar,
+   beside the expanded-URL preview (`src/ui/request/url_bar.rs`).
+2. **Response empty-state text hugged the pane's right/bottom edges**
+   instead of centering ("No response yet" was clipped at the edge).
+   **Fixed:** the centering container and its column now take explicit
+   `Length::Fill` width/height (`src/ui/response/states.rs`).
+
+Verified after the fix by `cargo check` + clippy; visual re-verification
+needs a rebuildable binary (see blocker below) or the CI build.
+
+Also observed (not fixed, needs a fresh-launch check): the restored window
+geometry (1280×800 at 128,128) overflows smaller displays such as
+1366×768 — if that position comes from the saved session rather than the
+first-launch default, clamping to the work area on boot is the fix.
+
 ## Environment blocker found
 
 The **app binary and its test binary cannot be linked locally** with the

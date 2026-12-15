@@ -69,7 +69,6 @@ pub fn view<'a>(
         send_or_cancel(tab, t)
     });
     if !ws && !sse && !grpc {
-        bar = bar.push(timeout_field(tab, t));
         bar = bar.push(actions_menu(open_menu == Some(MenuId::UrlActions), t));
     }
     // The environment chip sits a step further out than the other controls.
@@ -78,7 +77,24 @@ pub fn view<'a>(
             .padding(Padding { left: SPACE_MD, ..Padding::ZERO }),
     );
     let mut outer = column![bar];
-    if let Some(preview) = expanded_url(tab, env, ws || sse || grpc, t) {
+    // The per-request timeout sits on its own row under the bar, beside the
+    // expanded-URL preview: on the bar itself it (plus the actions menu and
+    // env chip) pushed the row past the pane edge at narrow splits, where
+    // the URL editor's intrinsic width leaves no room to shrink into.
+    if !ws && !sse && !grpc {
+        let mut sub_row = row![timeout_field(tab, t)].spacing(SPACE_MD).align_y(Alignment::Center);
+        if let Some(preview) = expanded_url(tab, env, false, t) {
+            sub_row = sub_row.push(preview);
+        }
+        outer = outer.push(
+            container(sub_row).padding(Padding {
+                top: 0.0,
+                right: SPACE_LG,
+                bottom: SPACE_MD,
+                left: SPACE_LG,
+            }),
+        );
+    } else if let Some(preview) = expanded_url(tab, env, ws || sse || grpc, t) {
         outer = outer.push(preview);
     }
     if sse {

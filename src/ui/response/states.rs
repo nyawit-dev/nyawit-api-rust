@@ -51,7 +51,9 @@ pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
         .trailing(text(format::seconds(started.elapsed().as_millis())).size(TEXT_SM).color(t.text_muted))
         .progress(Some(started));
     let waiting = tab.sent.as_ref().map_or_else(|| t!("response.states.waiting_fallback").to_string(), |s| s.waiting.clone());
-    column![bar, centered(prompt(t, waiting, t!("response.states.press").to_string(), "Esc", t!("response.states.to_cancel").to_string()))].into()
+    column![bar, centered(prompt(t, waiting, t!("response.states.press").to_string(), "Esc", t!("response.states.to_cancel").to_string()))]
+        .height(Length::Fill)
+        .into()
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {
@@ -59,6 +61,7 @@ pub fn empty(t: &Tokens) -> Element<'_, Message> {
         TabBar::new(t).tab(Tab::caption(caption())),
         centered(prompt(t, t!("response.states.empty_title").to_string(), t!("response.states.press").to_string(), SEND_KEYS, t!("response.states.to_send").to_string())),
     ]
+    .height(Length::Fill)
     .into()
 }
 
@@ -76,7 +79,9 @@ pub fn failed<'a>(tab: &'a RequestTabState, failure: &'a Failure, status: &'a st
         .spacing(SPACE_MD)
         .align_y(Alignment::Center),
     );
-    column![bar, centered(failure_card(tab, failure, t))].into()
+    column![bar, centered(failure_card(tab, failure, t))]
+        .height(Length::Fill)
+        .into()
 }
 
 fn prompt<'a>(t: &'a Tokens, title: impl iced::widget::text::IntoFragment<'a>, before: impl iced::widget::text::IntoFragment<'a>, keys: &'a str, after: impl iced::widget::text::IntoFragment<'a>) -> Element<'a, Message> {
@@ -96,6 +101,10 @@ fn prompt<'a>(t: &'a Tokens, title: impl iced::widget::text::IntoFragment<'a>, b
 }
 
 fn centered<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    // Fill both axes explicitly: a fit-sized container inside the pane's
+    // column ended up hugging the pane's right/bottom edges instead of
+    // centering (the column takes its width from the tab bar, and a
+    // fit-width container then aligns by the column's own alignment).
     container(content)
         .padding(Padding {
             top: SPACE_2XL,
@@ -103,7 +112,10 @@ fn centered<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message
             bottom: OPTICAL_LIFT,
             left: SPACE_2XL,
         })
-        .center(Length::Fill)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
         .into()
 }
 
