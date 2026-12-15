@@ -1,6 +1,6 @@
 //! The flow editor dialog: name, ordered steps with extract rules, the
 //! collection's requests to add as steps, and the last run's results
-//! (landed in the runner dialog's slot by `app::update::flow`).
+//! (landed in `AppState::runner_dialog` by `app::update::flow`).
 //!
 //! Every edit writes through to the store at once, so there is no Save
 //! button: closing never loses a change.
@@ -34,7 +34,7 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
         return Space::new().into();
     };
     let send = Message::Flow;
-    let snapshot = runner::dialog_snapshot();
+    let snapshot = state.runner_dialog.as_ref();
     let collection_id = dialog.flow.collection_id.clone();
     let requests: Vec<&SavedRequest> = state
         .requests
@@ -68,9 +68,12 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
         );
     body = body.push(row![Space::new().width(Length::Fill), add_step].align_y(Alignment::Center));
 
-    if snapshot.running {
+    let running = snapshot.is_some_and(|d| d.running);
+    if running {
         body = body.push(paragraph(t, "Running…"));
-    } else if !snapshot.outcomes.is_empty() {
+    } else if let Some(snapshot) = snapshot
+        && !snapshot.outcomes.is_empty()
+    {
         body = body
             .push(Space::new().height(SPACE_MD))
             .push(label(t, "Last run"))
@@ -83,7 +86,7 @@ pub(super) fn flow_dialog(state: &AppState) -> Element<'_, Message> {
         }
     }
 
-    let footer = if snapshot.running {
+    let footer = if running {
         vec![
             cancel(t, "Cancel run", send(FlowMsg::RunCancelRequested)),
             cancel(t, "Close", send(FlowMsg::Closed)),
@@ -324,22 +327,34 @@ mod tests {
         let _ = super::flow_dialog(&state);
 
         // A finished run's outcomes and warnings render.
-        let (generation, _) = crate::services::runner::begin_run();
-        crate::services::runner::finish_run(
-            generation,
-            vec![crate::services::runner::RunOutcome {
-                name: "Login".into(),
-                method: "GET".into(),
-                url: "https://x.io/login".into(),
-                status: 200,
-                duration_ms: 3,
-                error: None,
-                tests: Vec::new(),
-                warnings: vec!["extract body:nope → token: body has no 'nope'".into()],
-                passed: true,
-            }],
-            None,
-        );
+        state.runner_dialog = Some(crate::services::runner::RunnerDialogState::new(
+            collection_id.clone(),
+            "F".into(),
+        ));
+        let (generation, _) = state
+            .runner_dialog
+            .as_mut()
+            .expect("the dialog is open")
+            .begin_run();
+        state
+            .runner_dialog
+            .as_mut()
+            .expect("the dialog is open")
+            .finish_run(
+                generation,
+                vec![crate::services::runner::RunOutcome {
+                    name: "Login".into(),
+                    method: "GET".into(),
+                    url: "https://x.io/login".into(),
+                    status: 200,
+                    duration_ms: 3,
+                    error: None,
+                    tests: Vec::new(),
+                    warnings: vec!["extract body:nope → token: body has no 'nope'".into()],
+                    passed: true,
+                }],
+                None,
+            );
         let _ = super::flow_dialog(&state);
     }
 }

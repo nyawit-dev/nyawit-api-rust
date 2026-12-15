@@ -48,8 +48,8 @@ pub fn is_credential_name(name: &str) -> bool {
 
 /// Blanks every credential [`is_secret_value`] flags in `request`: the
 /// bearer token, Basic password, API key value, JWT secret, Cookie auth
-/// string and the OAuth2 client secret and access token whichever auth is
-/// active, every cookie row's value, the value of
+/// string and the OAuth2 client secret, access token and refresh token
+/// whichever auth is active, every cookie row's value, the value of
 /// each header row and each query param row [`is_credential_name`] flags,
 /// the password in the URL's `user:password@`, and the value of each
 /// credential-named pair in the URL's own query string. Names, enabled
@@ -65,6 +65,7 @@ pub fn strip_secrets(request: &mut SavedRequest) {
         &mut request.cookie_string,
         &mut request.oauth_client_secret,
         &mut request.oauth_access_token,
+        &mut request.oauth_refresh_token,
     ];
     let cookies = request.cookies.iter_mut().map(|row| &mut row.value);
     let headers = request
@@ -234,6 +235,8 @@ mod tests {
         request.cookie_string = "sid=abc".into();
         request.oauth_client_secret = "csecret".into();
         request.oauth_access_token = "atok".into();
+        request.oauth_refresh_token = "rtok".into();
+        request.oauth_expires_at = Some(1_800_000_000);
         request.oauth_client_id = "cid".into();
 
         strip_secrets(&mut request);
@@ -245,6 +248,9 @@ mod tests {
         assert_eq!(request.cookie_string, "");
         assert_eq!(request.oauth_client_secret, "");
         assert_eq!(request.oauth_access_token, "");
+        assert_eq!(request.oauth_refresh_token, "");
+        // The expiry instant is metadata, not a credential: it stays.
+        assert_eq!(request.oauth_expires_at, Some(1_800_000_000));
         assert_eq!(request.oauth_client_id, "cid");
         assert_eq!(
             (
@@ -261,11 +267,13 @@ mod tests {
         let mut request = SavedRequest::new_in("c".into(), "r".into());
         request.oauth_client_secret = "{{client_secret}}".into();
         request.oauth_access_token = "{{access_token}}".into();
+        request.oauth_refresh_token = "{{refresh_token}}".into();
 
         strip_secrets(&mut request);
 
         assert_eq!(request.oauth_client_secret, "{{client_secret}}");
         assert_eq!(request.oauth_access_token, "{{access_token}}");
+        assert_eq!(request.oauth_refresh_token, "{{refresh_token}}");
     }
 
     #[test]

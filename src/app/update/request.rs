@@ -591,10 +591,18 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.oauth_in_flight = false;
             match result {
             Ok(token) => {
-                // Only the access token is kept for now: the tab has no
-                // refresh-token field yet, so `token.refresh_token` (when
-                // the provider sent one) is intentionally dropped.
                 tab.oauth_access_token = token.access_token;
+                // Keep the refresh token for auto-renew at send time; a
+                // flow that returns none leaves any stored one in place.
+                if let Some(refresh_token) = token.refresh_token {
+                    tab.oauth_refresh_token = refresh_token;
+                }
+                // `None` when the provider stated no lifetime, which also
+                // clears a stale expiry from the token this one replaces.
+                let now_epoch_seconds =
+                    u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default();
+                tab.oauth_expires_at =
+                    nyawit_core::oauth::expires_at_epoch_seconds(token.expires_in, now_epoch_seconds);
                 tab.modified = true;
                 state.status_message =
                     Some("OAuth2 access token received and saved to this request.".to_owned());

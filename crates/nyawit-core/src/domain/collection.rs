@@ -152,6 +152,17 @@ pub struct SavedRequest {
     /// stripped like `oauth_client_secret`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_access_token: String,
+    /// The OAuth2 refresh token traded for a fresh access token when the
+    /// current one is missing or expired. A credential: stripped like
+    /// `oauth_client_secret`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_refresh_token: String,
+    /// When the access token expires, in seconds since the Unix epoch.
+    /// `None` (the default) means the provider never said, so the token is
+    /// not treated as expired. Not a credential: kept by
+    /// [`crate::secrets::strip_secrets`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_expires_at: Option<u64>,
 }
 
 impl SavedRequest {
@@ -213,6 +224,8 @@ impl SavedRequest {
             oauth_client_secret: String::new(),
             oauth_scopes: String::new(),
             oauth_access_token: String::new(),
+            oauth_refresh_token: String::new(),
+            oauth_expires_at: None,
         }
     }
 }

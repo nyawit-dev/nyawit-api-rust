@@ -849,6 +849,8 @@ mod tests {
             oauth_client_secret: String::new(),
             oauth_scopes: String::new(),
             oauth_access_token: String::new(),
+            oauth_refresh_token: String::new(),
+            oauth_expires_at: None,
         }
     }
 

@@ -2,6 +2,8 @@ use iced::border::Radius;
 use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, SettingsMsg};
 use crate::ui::components::menu::{self, Align, Item};
@@ -33,21 +35,21 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         THEMES
             .iter()
             .enumerate()
-            .map(|(i, spec)| theme_card(t, i, spec.name, i == state.theme_idx))
+            .map(|(i, spec)| theme_card(t, i, spec.name.to_owned(), i == state.theme_idx))
             .collect(),
     );
     let layouts = grid(vec![
-        layout_card(t, "Left / Right", true, state.horizontal_layout),
-        layout_card(t, "Top / Bottom", false, !state.horizontal_layout),
+        layout_card(t, t!("settings.appearance.layout_left_right").to_string(), true, state.horizontal_layout),
+        layout_card(t, t!("settings.appearance.layout_top_bottom").to_string(), false, !state.horizontal_layout),
     ]);
     column![
-        section(t, "Theme", "Each theme is a full token set, so method and status colors stay readable in all nine.", themes),
+        section(t, t!("settings.appearance.theme").to_string(), t!("settings.appearance.theme_desc").to_string(), themes),
         Space::new().height(SPACE_2XL),
-        section(t, "Layout", "Where the response goes. Side by side is the default from 1280 px wide.", layouts),
+        section(t, t!("settings.appearance.layout").to_string(), t!("settings.appearance.layout_desc").to_string(), layouts),
         Space::new().height(SPACE_2XL),
         rule(t),
         Space::new().height(SPACE_XL),
-        setting_row(t, "Interface zoom", "Ctrl = and Ctrl − to change, Ctrl 0 to reset", zoom(state, t)),
+        setting_row(t, t!("settings.appearance.zoom").to_string(), t!("settings.appearance.zoom_desc").to_string(), zoom(state, t)),
     ]
     .into()
 }
@@ -73,7 +75,7 @@ fn grid<'a>(cards: Vec<Element<'a, Message>>) -> Element<'a, Message> {
 }
 
 /// A selectable card: a preview on top, its name and a check below.
-fn card<'a>(t: &'static Tokens, preview: Element<'a, Message>, name: &'static str, on: bool, message: Message) -> Element<'a, Message> {
+fn card<'a>(t: &'static Tokens, preview: Element<'a, Message>, name: String, on: bool, message: Message) -> Element<'a, Message> {
     let mut label = row![text(name).size(TEXT_SM).color(t.text), Space::new().width(Length::Fill)].align_y(Alignment::Center);
     if on {
         label = label.push(icons::check().size(ICON_SM).color(t.accent_text));
@@ -140,7 +142,7 @@ fn preview_frame<'a>(fill: Color, line: Color, content: impl Into<Element<'a, Me
         .into()
 }
 
-fn theme_card<'a>(t: &'static Tokens, index: usize, name: &'static str, on: bool) -> Element<'a, Message> {
+fn theme_card<'a>(t: &'static Tokens, index: usize, name: String, on: bool) -> Element<'a, Message> {
     let p = Tokens::for_theme(index);
     let bar = |width: f32, color: Color| -> Element<'a, Message> {
         container(Space::new().width(width).height(BAR))
@@ -201,7 +203,7 @@ fn theme_card<'a>(t: &'static Tokens, index: usize, name: &'static str, on: bool
     card(t, preview.into(), name, on, Message::Settings(SettingsMsg::ThemeChanged(index)))
 }
 
-fn layout_card<'a>(t: &'static Tokens, name: &'static str, horizontal: bool, on: bool) -> Element<'a, Message> {
+fn layout_card<'a>(t: &'static Tokens, name: String, horizontal: bool, on: bool) -> Element<'a, Message> {
     let pane = || -> Element<'a, Message> {
         container(Space::new().width(Length::Fill).height(Length::Fill))
             .style(move |_| container::Style {

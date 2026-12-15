@@ -291,6 +291,10 @@ fn keep_request_secrets(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.cookie_string, &mine.cookie_string);
     keep(&mut theirs.oauth_client_secret, &mine.oauth_client_secret);
     keep(&mut theirs.oauth_access_token, &mine.oauth_access_token);
+    keep(&mut theirs.oauth_refresh_token, &mine.oauth_refresh_token);
+    if theirs.oauth_expires_at.is_none() {
+        theirs.oauth_expires_at = mine.oauth_expires_at;
+    }
     keep_rows(&mut theirs.headers, &mine.headers, &stripped.headers);
     keep_rows(&mut theirs.cookies, &mine.cookies, &stripped.cookies);
     keep_rows(&mut theirs.params, &mine.params, &stripped.params);
@@ -443,6 +447,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         palette_results: Default::default(),
         settings_page: None,
         export_dialog_collection: None,
+        runner_dialog: None,
         save_dialog: None,
         git_log: Vec::new(),
         git_status: None,

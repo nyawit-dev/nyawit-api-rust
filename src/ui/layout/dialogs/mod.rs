@@ -4,6 +4,8 @@
 use iced::widget::{Space, Text, column, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{ClashChoice, GitMsg, ImportMsg, Message, RequestMsg, SidebarMsg, UrlMsg};
 use crate::state::sidebar::Clash;
@@ -58,7 +60,7 @@ impl<'a> Dialog<'a> {
             row![
                 self.title,
                 Space::new().width(Length::Fill),
-                tooltip::tooltip(t, close, "Close", Some("Esc".to_owned()))
+                tooltip::tooltip(t, close, t!("dialog.close").to_string(), Some("Esc".to_owned()))
             ]
             .align_y(Alignment::Center)
         ];
@@ -150,7 +152,7 @@ fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message
     .into()
 }
 
-fn cancel<'a>(t: &'a Tokens, label: &'static str, message: Message) -> Element<'a, Message> {
+fn cancel<'a>(t: &'a Tokens, label: impl text::IntoFragment<'a>, message: Message) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Secondary, Size::Large)
         .on_press(message)
         .into()
@@ -159,7 +161,7 @@ fn cancel<'a>(t: &'a Tokens, label: &'static str, message: Message) -> Element<'
 /// The primary action; disabled while `message` is `None`.
 fn confirm<'a>(
     t: &'a Tokens,
-    label: &'static str,
+    label: impl text::IntoFragment<'a>,
     message: impl Into<Option<Message>>,
 ) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Primary, Size::Large)
@@ -168,7 +170,7 @@ fn confirm<'a>(
 }
 
 /// The confirming action of a destructive dialog.
-fn danger<'a>(t: &'a Tokens, label: &'static str, message: Message) -> Element<'a, Message> {
+fn danger<'a>(t: &'a Tokens, label: impl text::IntoFragment<'a>, message: Message) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Danger, Size::Large)
         .on_press(message)
         .into()
@@ -194,17 +196,17 @@ fn panel<'a>(
 pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     // The flow editor also rides this slot (its handler sets
     // `export_dialog_collection`) and wins while open: a flow run lands in
-    // the runner dialog's slot, which the flow dialog reads, so the
+    // `AppState::runner_dialog`, which the flow dialog reads, so the
     // runner dialog itself must not draw underneath it.
     if state.sidebar.flow_dialog.is_some() {
         return flow::flow_dialog(state);
     }
-    // The runner dialog rides this modal slot: `RunnerMsg::Opened` sets
-    // `export_dialog_collection` to its collection id and the runner's slot
-    // in `services::runner` holds the rest, so no new `AppState` field or
-    // layout branch is needed. When it is open it wins over the export
-    // choices below, which a runner dialog never sits under.
-    if crate::services::runner::dialog_open() {
+    // The runner dialog rides this modal slot for rendering: its state
+    // lives in `AppState::runner_dialog` and `RunnerMsg::Opened` sets
+    // `export_dialog_collection` to its collection id so this branch is
+    // reached. When it is open it wins over the export choices below,
+    // which a runner dialog never sits under.
+    if state.runner_dialog.is_some() {
         return runner::runner_dialog(state);
     }
     let t = state.tokens();
@@ -219,7 +221,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::export(),
             "Postman collection v2.1",
-            "For Postman and compatible tools",
+            t!("dialog.export_postman_desc").to_string(),
             None,
             Message::Import(ImportMsg::ExportCollection(id.clone())),
         ),
@@ -227,7 +229,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::export(),
             "Bruno collection (.bru)",
-            "For Bruno; folders, environments and scripts included",
+            t!("dialog.export_bruno_desc").to_string(),
             None,
             Message::Import(ImportMsg::ExportCollectionBruno(id.clone())),
         ),
@@ -235,7 +237,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::export(),
             "Bruno OpenCollection (.yml)",
-            "Bruno YAML format",
+            t!("dialog.export_bruno_yaml_desc").to_string(),
             None,
             Message::Import(ImportMsg::ExportCollectionBrunoYaml(id.clone())),
         ),
@@ -243,15 +245,15 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             icons::braces(),
             "Nyawit API JSON",
-            "Lossless; imports back into Nyawit API",
+            t!("dialog.export_nyawit_desc").to_string(),
             None,
             Message::Import(ImportMsg::ExportCollectionJson(id)),
         ),
         Space::new().height(SPACE_XL),
         crate::ui::settings::setting_row(
             t,
-            "Include secrets",
-            "Passwords, tokens, API keys, cookies and credential headers are left out unless this is on. {{variables}} are always kept.",
+            t!("dialog.include_secrets").to_string(),
+            t!("dialog.include_secrets_desc").to_string(),
             crate::ui::settings::switch(
                 t,
                 state.sidebar.export_include_secrets,
@@ -262,11 +264,11 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     Dialog {
         width: MEDIUM,
         title: title(t, format!("Export “{name}”")),
-        subtitle: Some(paragraph(t, "Choose a format.")),
+        subtitle: Some(paragraph(t, t!("dialog.export_subtitle").to_string())),
         body: body.into(),
         footer: vec![cancel(
             t,
-            "Cancel",
+            t!("dialog.cancel").to_string(),
             Message::Import(ImportMsg::CloseExportDialog),
         )],
         dismiss: Message::Import(ImportMsg::CloseExportDialog),
@@ -278,8 +280,8 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
 fn option<'a>(
     t: &'a Tokens,
     icon: Text<'a>,
-    title: &'static str,
-    detail: &'static str,
+    title: impl text::IntoFragment<'a>,
+    detail: impl text::IntoFragment<'a>,
     keys: Option<&'a str>,
     on_press: Message,
 ) -> Element<'a, Message> {
@@ -333,17 +335,17 @@ pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     Dialog {
         width: NARROW,
-        title: title(t, "Discard unsaved changes?"),
+        title: title(t, t!("dialog.discard_title").to_string()),
         subtitle: None,
         body: paragraph(
             t,
-            "This tab has edits that haven't been saved. Closing it loses them.",
+            t!("dialog.discard_body").to_string(),
         ),
         footer: vec![
-            cancel(t, "Cancel", Message::Request(RequestMsg::CancelCloseTab)),
+            cancel(t, t!("dialog.cancel").to_string(), Message::Request(RequestMsg::CancelCloseTab)),
             danger(
                 t,
-                "Discard changes",
+                t!("dialog.discard_changes").to_string(),
                 Message::Request(RequestMsg::ConfirmCloseTab),
             ),
         ],
@@ -362,10 +364,10 @@ pub(super) fn delete_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         width: NARROW,
         title: title(t, pending.question()),
         subtitle: None,
-        body: paragraph(t, "This can't be undone."),
+        body: paragraph(t, t!("dialog.delete_body").to_string()),
         footer: vec![
-            cancel(t, "Cancel", side(SidebarMsg::DeleteCancelled)),
-            danger(t, "Delete", side(SidebarMsg::DeleteConfirmed)),
+            cancel(t, t!("dialog.cancel").to_string(), side(SidebarMsg::DeleteCancelled)),
+            danger(t, t!("dialog.delete").to_string(), side(SidebarMsg::DeleteConfirmed)),
         ],
         dismiss: side(SidebarMsg::DeleteCancelled),
     }
@@ -382,7 +384,7 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
     let copy = button_on(
         t,
         Surface::Raised,
-        "Import as a copy",
+        t!("dialog.import_as_copy").to_string(),
         Variant::Secondary,
         Size::Large,
     )
@@ -398,11 +400,11 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
         ),
         Clash::SharesIds => (
             format!("Import '{incoming}' as a copy?"),
-            "Some of its folders or requests have the same ids as ones in other collections. A copy gets new ids, so nothing here is overwritten.".to_owned(),
+            t!("dialog.import_clash_copy_body").to_string(),
             Vec::new(),
         ),
     };
-    footer.insert(0, cancel(t, "Skip", answer(ClashChoice::Skip)));
+    footer.insert(0, cancel(t, t!("dialog.skip").to_string(), answer(ClashChoice::Skip)));
     footer.push(match &pending.clash {
         Clash::Replaces { name, .. } => button_on(
             t,
@@ -413,7 +415,7 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
         )
         .on_press(answer(ClashChoice::Replace))
         .into(),
-        Clash::SharesIds => confirm(t, "Import as a copy", answer(ClashChoice::Copy)),
+        Clash::SharesIds => confirm(t, t!("dialog.import_as_copy").to_string(), answer(ClashChoice::Copy)),
     });
     Dialog {
         width: WIDE,
@@ -431,7 +433,7 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let id = state.git_restore_confirm.clone().unwrap_or_default();
     let short: String = id.chars().take(7).collect();
     let heading = row![
-        title(t, "Restore commit "),
+        title(t, t!("dialog.restore_commit_prefix").to_string()),
         text(short).size(TEXT_XL).font(MONO).color(t.accent_text),
         title(t, "?"),
     ]
@@ -442,12 +444,11 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
         subtitle: None,
         body: paragraph(
             t,
-            "Your collections go back to this commit. Uncommitted changes, including edits open in tabs, are \
-             overwritten, and collections added since are removed.",
+            t!("dialog.restore_body").to_string(),
         ),
         footer: vec![
-            cancel(t, "Cancel", Message::Git(GitMsg::CancelRestore)),
-            danger(t, "Restore", Message::Git(GitMsg::RestoreCommit(id))),
+            cancel(t, t!("dialog.cancel").to_string(), Message::Git(GitMsg::CancelRestore)),
+            danger(t, t!("dialog.restore").to_string(), Message::Git(GitMsg::RestoreCommit(id))),
         ],
         dismiss: Message::Git(GitMsg::CancelRestore),
     }
@@ -482,8 +483,8 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
     .height(COMMAND_HEIGHT);
     let keep = crate::ui::settings::setting_row(
         t,
-        "Keep {{variables}}",
-        "Share the template without your environment's values.",
+        t!("dialog.keep_variables").to_string(),
+        t!("dialog.keep_variables_desc").to_string(),
         crate::ui::settings::switch(
             t,
             state.chrome.curl_keep_variables,
@@ -494,15 +495,15 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         .push(panel(t, shown))
         .push(Space::new().height(SPACE_XL))
         .push(keep);
-    let copy = button_with_icon(t, icons::copy(), "Copy", Variant::Primary, Size::Large)
+    let copy = button_with_icon(t, icons::copy(), t!("dialog.copy").to_string(), Variant::Primary, Size::Large)
         .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
     Dialog {
         width: WIDE,
-        title: title(t, "Copy as cURL"),
+        title: title(t, t!("dialog.copy_as_curl").to_string()),
         subtitle: None,
         body: body.into(),
         footer: vec![
-            cancel(t, "Close", Message::Request(RequestMsg::CloseCurlModal)),
+            cancel(t, t!("dialog.close").to_string(), Message::Request(RequestMsg::CloseCurlModal)),
             copy.into(),
         ],
         dismiss: Message::Request(RequestMsg::CloseCurlModal),
@@ -513,9 +514,9 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
 pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let close = Message::Request(RequestMsg::CloseImportDialog);
-    let mut footer = vec![cancel(t, "Cancel", close.clone())];
+    let mut footer = vec![cancel(t, t!("dialog.cancel").to_string(), close.clone())];
     let body: Element<'_, Message> = if state.importing {
-        container(paragraph(t, "Reading the command…"))
+        container(paragraph(t, t!("dialog.import_reading").to_string()))
             .height(OPTION_ROW)
             .center_y(OPTION_ROW)
             .into()
@@ -523,29 +524,29 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
         let form = &state.url_import;
         let fetch = (!form.url.trim().is_empty() && !form.fetching)
             .then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
-        footer.push(confirm(t, "Import URL", fetch));
+        footer.push(confirm(t, t!("dialog.import_url").to_string(), fetch));
         column![
             option(
                 t,
                 icons::clipboard_paste(),
-                "Paste from the clipboard",
-                "A cURL or HTTPie command",
+                t!("dialog.import_paste_title").to_string(),
+                t!("dialog.import_paste_desc").to_string(),
                 Some(&IMPORT_KEY),
                 Message::Request(RequestMsg::ImportFromClipboard),
             ),
             option(
                 t,
                 icons::curl(),
-                "Choose a command file…",
-                "A file holding one cURL or HTTPie command",
+                t!("dialog.import_file_title").to_string(),
+                t!("dialog.import_file_desc").to_string(),
                 None,
                 Message::Request(RequestMsg::ImportFromFile),
             ),
             option(
                 t,
                 icons::file_input(),
-                "Import a collection…",
-                "Bruno, Postman, OpenAPI, HTTPie or a Nyawit API export",
+                t!("dialog.import_collection_title").to_string(),
+                t!("dialog.import_collection_desc").to_string(),
                 None,
                 Message::Import(ImportMsg::ImportCollectionFile),
             ),
@@ -556,10 +557,10 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     };
     Dialog {
         width: MEDIUM,
-        title: title(t, "Import"),
+        title: title(t, t!("dialog.import_title").to_string()),
         subtitle: Some(paragraph(
             t,
-            "Bring in a request from the command line, or a whole collection from a file or a URL.",
+            t!("dialog.import_subtitle").to_string(),
         )),
         body,
         footer,

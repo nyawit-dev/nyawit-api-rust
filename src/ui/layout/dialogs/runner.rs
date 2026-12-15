@@ -20,10 +20,9 @@ const RESULT_WIDTH: f32 = 52.0;
 
 pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
-    let snapshot = runner::dialog_snapshot();
-    if snapshot.collection_id.is_none() {
+    let Some(snapshot) = &state.runner_dialog else {
         return Space::new().into();
-    }
+    };
     let send = |msg| Message::Runner(msg);
     let close = send(RunnerMsg::Closed);
 
@@ -211,17 +210,25 @@ mod tests {
         // Closed: nothing to draw.
         let _ = super::runner_dialog(&state);
 
-        runner::open_dialog("c".into(), "Shop".into());
+        state.runner_dialog = Some(runner::RunnerDialogState::new("c".into(), "Shop".into()));
         let _ = super::runner_dialog(&state);
 
-        let (generation, _) = runner::begin_run();
+        let (generation, _) = state
+            .runner_dialog
+            .as_mut()
+            .expect("the dialog is open")
+            .begin_run();
         let _ = super::runner_dialog(&state);
 
-        runner::finish_run(
-            generation,
-            vec![outcome(true), outcome(false)],
-            Some("Run cancelled".into()),
-        );
+        state
+            .runner_dialog
+            .as_mut()
+            .expect("the dialog is open")
+            .finish_run(
+                generation,
+                vec![outcome(true), outcome(false)],
+                Some("Run cancelled".into()),
+            );
         assert_eq!(
             crate::app::update::update(&mut state, crate::message::Message::Runner(RunnerMsg::RunRequested))
                 .units(),
@@ -229,6 +236,6 @@ mod tests {
             "running again starts exactly one task"
         );
         let _ = super::runner_dialog(&state);
-        runner::close_dialog();
+        state.runner_dialog = None;
     }
 }

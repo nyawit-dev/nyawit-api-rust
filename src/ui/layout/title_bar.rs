@@ -5,6 +5,8 @@
 use iced::widget::{Space, button, container, image, mouse_area, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, PaletteMsg, SettingsMsg, SidebarMsg, WindowMsg};
 use crate::ui::components::icon_button::{IconSize, icon_button};
@@ -63,7 +65,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
     let field = button(
         row![
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text("Search or run command").size(TEXT_SM),
+            text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]
@@ -80,7 +82,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
         ..Padding::ZERO
     })
     .style(move |_, status| search_style(t, status));
-    tooltip(t, field, "Command palette", None)
+    tooltip(t, field, t!("layout.command_palette").to_string(), None)
 }
 
 #[cfg(target_os = "macos")]
@@ -113,14 +115,14 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             t,
             icon_button(t, icons::panel_left(), IconSize::Medium)
                 .on_press(Message::Sidebar(SidebarMsg::ToggleCollapsed)),
-            "Toggle sidebar",
+            t!("layout.toggle_sidebar").to_string(),
             None,
         ),
         tooltip(
             t,
             icon_button(t, layout_icon, IconSize::Medium)
                 .on_press(Message::Settings(SettingsMsg::LayoutDirectionToggled)),
-            "Split direction",
+            t!("layout.split_direction").to_string(),
             None,
         ),
     ]

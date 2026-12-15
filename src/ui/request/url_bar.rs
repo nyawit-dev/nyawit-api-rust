@@ -174,10 +174,11 @@ fn ws_badge(t: &Tokens) -> Element<'_, Message> {
 fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let hero = |label, variant| crate::ui::components::button::fixed(t, label, variant, Size::Hero, Size::Hero.min_width());
     if tab.is_loading {
+        let cancel = t!("request.cancel").to_string();
         return tooltip(
             t,
-            hero("Cancel".to_owned(), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
-            "Cancel",
+            hero(cancel.clone(), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
+            cancel,
             Some("Esc".to_owned()),
         );
     }
@@ -204,11 +205,11 @@ fn timeout_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
 
 fn ws_action<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let (label, variant, msg) = if tab.ws.connected {
-        ("Disconnect", Variant::Secondary, Some(RequestMsg::WsDisconnect))
+        (t!("request.disconnect").to_string(), Variant::Secondary, Some(RequestMsg::WsDisconnect))
     } else if tab.ws.connecting {
-        ("Connecting…", Variant::Primary, None)
+        ("Connecting…".to_owned(), Variant::Primary, None)
     } else {
-        ("Connect", Variant::Primary, Some(RequestMsg::WsConnect))
+        (t!("request.connect").to_string(), Variant::Primary, Some(RequestMsg::WsConnect))
     };
     button(t, label, variant, Size::Hero)
         .on_press_maybe(msg.map(Message::Request))

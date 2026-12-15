@@ -3,6 +3,8 @@ use iced::{
     widget::{Space, Text, button, column, container, mouse_area, row},
 };
 
+use rust_i18n::t;
+
 use crate::{
     app::AppState,
     message::{LayoutMsg, Message, RequestMsg, RequestTab, SidebarMsg, SidebarPanel, WindowMsg},
@@ -114,18 +116,18 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     .into()
 }
 
-type RailIcon = (SidebarPanel, fn() -> Text<'static>, &'static str);
+type RailIcon = (SidebarPanel, fn() -> Text<'static>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let top_icons: [RailIcon; 4] = [
-        (SidebarPanel::Collections, icons::collections, "Collections"),
-        (SidebarPanel::History, icons::history, "History"),
+        (SidebarPanel::Collections, icons::collections, t!("sidebar.collections").to_string()),
+        (SidebarPanel::History, icons::history, t!("sidebar.history").to_string()),
         (
             SidebarPanel::Environments,
             icons::environments,
-            "Environments",
+            t!("sidebar.environments").to_string(),
         ),
-        (SidebarPanel::Git, icons::git_branch, "Source Control"),
+        (SidebarPanel::Git, icons::git_branch, t!("sidebar.source_control").to_string()),
     ];
 
     let mut top_col = column![].spacing(crate::ui::theme::SPACE_XS);
@@ -145,7 +147,7 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
                 icons::settings(),
                 Message::Settings(crate::message::SettingsMsg::PageSelected(crate::ui::settings::Page::General)),
                 settings_active,
-                "Settings"
+                t!("settings.heading").to_string()
             ),
         ]
         .height(Length::Fill)
@@ -195,9 +197,9 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
     let btn = tip_at(
         btn,
         if collapsed {
-            "Expand sidebar"
+            t!("layout.expand_sidebar").to_string()
         } else {
-            "Collapse sidebar"
+            t!("layout.collapse_sidebar").to_string()
         },
         iced::widget::tooltip::Position::Right,
     );
@@ -214,7 +216,7 @@ fn icon_btn(
     icon: Text<'static>,
     on_press: Message,
     active: bool,
-    label: &'static str,
+    label: String,
 ) -> Element<'static, Message> {
     let btn = button(
         container(icon.size(ICON_LG).color(if active {

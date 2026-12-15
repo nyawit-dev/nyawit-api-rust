@@ -165,6 +165,14 @@ pub struct RequestTabState {
     pub oauth_client_secret: String,
     pub oauth_scopes: String,
     pub oauth_access_token: String,
+    /// Traded for a fresh access token when the current one is missing or
+    /// expired (see `app::request_ops::send_request`). Mirrors
+    /// `SavedRequest::oauth_refresh_token`.
+    pub oauth_refresh_token: String,
+    /// When `oauth_access_token` expires, in seconds since the Unix epoch;
+    /// `None` when the provider never said. Mirrors
+    /// `SavedRequest::oauth_expires_at`.
+    pub oauth_expires_at: Option<u64>,
     /// A browser OAuth2 flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
@@ -317,6 +325,8 @@ pub struct EditSnapshot {
     oauth_client_secret: String,
     oauth_scopes: String,
     oauth_access_token: String,
+    oauth_refresh_token: String,
+    oauth_expires_at: Option<u64>,
     timeout_ms: Option<u64>,
     body_type: BodyType,
     form_fields: Option<Vec<FormField>>,
@@ -351,6 +361,7 @@ impl EditSnapshot {
             &self.jwt_secret,
             &self.jwt_subject,
             &self.jwt_algo,
+            &self.oauth_refresh_token,
         ];
         let form = self.form_fields.as_ref().map_or(0, |form| {
             form.iter()
@@ -436,6 +447,8 @@ impl RequestTabState {
                     client_secret: self.oauth_client_secret.clone(),
                     scopes: self.oauth_scopes.clone(),
                     access_token: self.oauth_access_token.clone(),
+                    refresh_token: self.oauth_refresh_token.clone(),
+                    expires_at: self.oauth_expires_at,
                 },
             },
             script_cookies: self.cookies.clone(),
@@ -527,6 +540,8 @@ impl RequestTabState {
             oauth_client_secret: String::new(),
             oauth_scopes: String::new(),
             oauth_access_token: String::new(),
+            oauth_refresh_token: String::new(),
+            oauth_expires_at: None,
             oauth_in_flight: false,
             pre_request_editor: make_code_editor(text.pre_request_script, "txt"),
             test_editor: make_code_editor(text.test_script, "txt"),
@@ -604,6 +619,8 @@ impl RequestTabState {
             oauth_client_secret: self.oauth_client_secret.clone(),
             oauth_scopes: self.oauth_scopes.clone(),
             oauth_access_token: self.oauth_access_token.clone(),
+            oauth_refresh_token: self.oauth_refresh_token.clone(),
+            oauth_expires_at: self.oauth_expires_at,
             timeout_ms: self.timeout_ms,
             body_type: self.body_type.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
@@ -654,6 +671,8 @@ impl RequestTabState {
             oauth_client_secret: replace(&mut self.oauth_client_secret, s.oauth_client_secret),
             oauth_scopes: replace(&mut self.oauth_scopes, s.oauth_scopes),
             oauth_access_token: replace(&mut self.oauth_access_token, s.oauth_access_token),
+            oauth_refresh_token: replace(&mut self.oauth_refresh_token, s.oauth_refresh_token),
+            oauth_expires_at: replace(&mut self.oauth_expires_at, s.oauth_expires_at),
             timeout_ms,
             body_type,
             form_fields,
@@ -962,6 +981,8 @@ impl RequestTabState {
             oauth_client_secret: req.oauth_client_secret.clone(),
             oauth_scopes: req.oauth_scopes.clone(),
             oauth_access_token: req.oauth_access_token.clone(),
+            oauth_refresh_token: req.oauth_refresh_token.clone(),
+            oauth_expires_at: req.oauth_expires_at,
             timeout_ms: req.timeout_ms,
             timeout_input: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
@@ -1043,6 +1064,8 @@ impl RequestTabState {
             oauth_client_secret: snap.oauth_client_secret,
             oauth_scopes: snap.oauth_scopes,
             oauth_access_token: snap.oauth_access_token,
+            oauth_refresh_token: snap.oauth_refresh_token,
+            oauth_expires_at: snap.oauth_expires_at,
             timeout_ms: snap.timeout_ms,
             timeout_input: timeout_text(snap.timeout_ms),
             saved_as: snap.saved_as,
@@ -1549,6 +1572,10 @@ pub struct TabSnapshot {
     pub oauth_scopes: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_access_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_refresh_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_expires_at: Option<u64>,
     pub pre_request_script: String,
     pub test_script: String,
     pub saved_as: Option<(String, String)>,
@@ -1602,6 +1629,8 @@ impl From<&RequestTabState> for TabSnapshot {
             oauth_client_secret: t.oauth_client_secret.clone(),
             oauth_scopes: t.oauth_scopes.clone(),
             oauth_access_token: t.oauth_access_token.clone(),
+            oauth_refresh_token: t.oauth_refresh_token.clone(),
+            oauth_expires_at: t.oauth_expires_at,
             pre_request_script: t.pre_request_editor.content(),
             test_script: t.test_editor.content(),
             saved_as: t.saved_as.clone(),
@@ -2021,5 +2050,48 @@ mod session_round_trip_tests {
     fn crlf_body_survives_session_round_trip() {
         let raw = "{\r\n  \"a\": 1\r\n}";
         assert_eq!(restore(raw), raw);
+    }
+
+    #[test]
+    fn oauth_refresh_and_expiry_survive_the_session_round_trip() {
+        let mut tab = RequestTabState::new();
+        tab.oauth_access_token = "atok".into();
+        tab.oauth_refresh_token = "rtok".into();
+        tab.oauth_expires_at = Some(1_800_000_000);
+
+        let snap: TabSnapshot = (&tab).into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        assert!(encoded.contains(r#""oauth_refresh_token":"rtok""#), "{encoded}");
+        assert!(encoded.contains(r#""oauth_expires_at":1800000000"#), "{encoded}");
+
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.oauth_refresh_token, "rtok");
+        assert_eq!(decoded.oauth_expires_at, Some(1_800_000_000));
+
+        let restored = RequestTabState::from_snapshot(decoded);
+        assert_eq!(restored.oauth_access_token, "atok");
+        assert_eq!(restored.oauth_refresh_token, "rtok");
+        assert_eq!(restored.oauth_expires_at, Some(1_800_000_000));
+
+        // And back out through the model the tab sends and saves.
+        let model = restored.to_request();
+        assert_eq!(model.auth.oauth2.refresh_token, "rtok");
+        assert_eq!(model.auth.oauth2.expires_at, Some(1_800_000_000));
+    }
+
+    #[test]
+    fn oauth_refresh_and_expiry_are_absent_from_a_blank_tabs_snapshot() {
+        let tab = RequestTabState::new();
+        let snap: TabSnapshot = (&tab).into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        assert!(!encoded.contains("oauth_refresh_token"), "{encoded}");
+        assert!(!encoded.contains("oauth_expires_at"), "{encoded}");
+
+        // A pre-field snapshot reads back as empty/unknown.
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        value.as_object_mut().unwrap().remove("oauth_refresh_token");
+        let decoded: TabSnapshot = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.oauth_refresh_token, "");
+        assert_eq!(decoded.oauth_expires_at, None);
     }
 }

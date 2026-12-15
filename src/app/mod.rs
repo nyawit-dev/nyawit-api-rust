@@ -118,6 +118,10 @@ pub struct AppState {
     /// The open Settings page; `None` when Settings is closed.
     pub settings_page: Option<crate::ui::settings::Page>,
     pub export_dialog_collection: Option<String>,
+    /// The open runner dialog (collection or flow run), if any. Its
+    /// rendering rides `export_dialog_collection`'s modal slot, but the
+    /// run state itself lives here.
+    pub runner_dialog: Option<crate::services::runner::RunnerDialogState>,
     pub save_dialog: Option<crate::state::sidebar::SaveDialog>,
     pub git_log: Vec<crate::services::vcs::CommitInfo>,
     pub git_status: Option<crate::services::vcs::RepoStatus>,
@@ -242,6 +246,7 @@ impl AppState {
             || self.close_confirm_tab.is_some()
             || self.git_restore_confirm.is_some()
             || self.export_dialog_collection.is_some()
+            || self.runner_dialog.is_some()
             || self.save_dialog.is_some()
             || self.sidebar.folder_dialog.is_some()
             || self.sidebar.confirm_delete.is_some()
@@ -473,5 +478,29 @@ pub(crate) fn settle(state: &mut AppState, task: iced::Task<crate::message::Mess
     for message in messages {
         let next = crate::app::update::update(state, message);
         settle(state, next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_runner_dialog_counts_as_a_modal_on_its_own() {
+        let dir = crate::test_support::TempDir::new("modal-runner");
+        let mut state = scratch_state(dir.path().to_path_buf());
+        assert!(!state.modal_open(), "nothing is up");
+
+        state.runner_dialog = Some(crate::services::runner::RunnerDialogState::new(
+            "c".into(),
+            "Shop".into(),
+        ));
+        assert!(
+            state.modal_open(),
+            "the runner dialog covers the window even before the export slot is set"
+        );
+
+        state.runner_dialog = None;
+        assert!(!state.modal_open(), "closing it hands the keyboard back");
     }
 }

@@ -7,6 +7,8 @@ use std::hash::{Hash, Hasher};
 use iced::widget::{Space, button, column, container, hover, mouse_area, row, scrollable, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, gradient};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, PaletteMsg, RequestMsg};
 use crate::state::tabs::{RequestTabState, StripLabel, TabManager};
@@ -285,7 +287,7 @@ fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
             style.border.radius = RADIUS_XS.into();
             style
         });
-    tooltip(t, x, "Close", Some(shortcut("W")))
+    tooltip(t, x, t!("layout.close").to_string(), Some(shortcut("W")))
 }
 
 /// The active tab is a canvas-colored card with side borders whose bottom
@@ -313,7 +315,7 @@ fn new_tab_button(t: &Tokens) -> Element<'_, Message> {
     tooltip(
         t,
         icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium).on_press(Message::Request(RequestMsg::NewTab)),
-        "New request",
+        t!("layout.new_request").to_string(),
         Some(shortcut("T")),
     )
 }
@@ -346,7 +348,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "All open tabs",
+        t!("layout.all_open_tabs").to_string(),
         None,
     )
 }
@@ -354,12 +356,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
 fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     let open = Message::Palette(PaletteMsg::Open);
     if collapsed {
-        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), "Search or run command", Some(shortcut("K")));
+        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), t!("layout.search_command").to_string(), Some(shortcut("K")));
     }
     let field = button(
         row![
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
-            text("Search or run command").size(TEXT_SM),
+            text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
             kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
         ]

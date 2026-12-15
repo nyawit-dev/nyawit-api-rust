@@ -5,6 +5,8 @@ use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::tooltip::shortcut;
@@ -63,6 +65,27 @@ static KEYS: LazyLock<Vec<String>> = LazyLock::new(|| {
 
 fn def(id: &str) -> Option<&'static ShortcutDef> {
     SHORTCUTS.iter().find(|d| d.id == id)
+}
+
+/// The localized label for a stock action; `label` in the table stays as
+/// the English fallback for any id without a translation key.
+fn localized_label(d: &ShortcutDef) -> String {
+    match d.id {
+        "send_request" => t!("settings.shortcuts.send_request").to_string(),
+        "new_tab" => t!("settings.shortcuts.new_tab").to_string(),
+        "close_tab" => t!("settings.shortcuts.close_tab").to_string(),
+        "save_request" => t!("settings.shortcuts.save_request").to_string(),
+        "command_palette" => t!("settings.shortcuts.command_palette").to_string(),
+        "focus_url" => t!("settings.shortcuts.focus_url").to_string(),
+        "find_in_response" => t!("settings.shortcuts.find_in_response").to_string(),
+        "copy_as_curl" => t!("settings.shortcuts.copy_as_curl").to_string(),
+        "import_curl" => t!("settings.shortcuts.import_curl").to_string(),
+        "next_tab" => t!("settings.shortcuts.next_tab").to_string(),
+        "switch_to_tab" => t!("settings.shortcuts.switch_to_tab").to_string(),
+        "zoom" => t!("settings.shortcuts.zoom").to_string(),
+        "close_dialog" => t!("settings.shortcuts.close_dialog").to_string(),
+        _ => d.label.to_owned(),
+    }
 }
 
 /// Whether `id` is one of the actions the user may rebind.
@@ -291,7 +314,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             kbd(t, KeyCap::Text(keys), Surface::Raised)
         };
         list = list.push(
-            container(row![text(def.label).size(TEXT_MD).color(t.text).width(Length::Fill), control]
+            container(row![text(localized_label(def)).size(TEXT_MD).color(t.text).width(Length::Fill), control]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Center))
             .height(CONTROL_LG)
@@ -304,12 +327,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     }
     page = page.push(
         text(
-            "Only some shortcuts can be changed — these are the ones that work \
-             everywhere in the window. Type a chord such as ctrl+shift+p (ctrl is \
-             Ctrl, or Cmd on macOS); leave the field empty to disable a shortcut, \
-             and Reset brings the stock chord back. Next tab also answers to its \
-             chord with Shift added. Sending (Ctrl+Enter), new/close tab, find, \
-             zoom and Alt+1–9 stay as they are.",
+            t!("settings.shortcuts.hint").to_string(),
         )
         .size(TEXT_SM)
         .color(t.on_raised.text_muted),
@@ -339,7 +357,7 @@ fn editable_control<'a>(state: &'a AppState, t: &'static Tokens, def: &'static S
     if state.keybindings.contains_key(def.id) {
         controls = controls.push(small_button(
             t,
-            "Reset",
+            t!("settings.shortcuts.reset").to_string(),
             Message::Settings(SettingsMsg::KeybindingReset(def.id.to_owned())),
         ));
     }
@@ -347,10 +365,10 @@ fn editable_control<'a>(state: &'a AppState, t: &'static Tokens, def: &'static S
 }
 
 fn reset_all_button<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    small_button(t, "Reset all shortcuts", Message::Settings(SettingsMsg::KeybindingsReset))
+    small_button(t, t!("settings.shortcuts.reset_all").to_string(), Message::Settings(SettingsMsg::KeybindingsReset))
 }
 
-fn small_button<'a>(t: &'static Tokens, label: &'static str, message: Message) -> Element<'a, Message> {
+fn small_button<'a>(t: &'static Tokens, label: String, message: Message) -> Element<'a, Message> {
     button(text(label).size(TEXT_SM).color(t.text))
         .on_press(message)
         .padding([4.0, SPACE_MD])

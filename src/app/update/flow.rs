@@ -6,9 +6,9 @@
 //! workspace switch resets the guard, and every edit in
 //! the dialog writes straight through with `Change::PutFlow`, the way
 //! renames apply per keystroke. The dialog rides the runner/export modal
-//! slot like the runner dialog does, and a flow run lands in the runner
-//! dialog's slot (`services::runner`), which the flow dialog reads its
-//! results from while it is open.
+//! slot like the runner dialog does, and a flow run lands in
+//! `AppState::runner_dialog`, which the flow dialog reads its results
+//! from while it is open.
 
 use std::collections::HashMap;
 
@@ -152,7 +152,9 @@ pub(super) fn handle(state: &mut AppState, msg: FlowMsg) -> Task<Message> {
         }
         FlowMsg::RunRequested => run(state),
         FlowMsg::RunCancelRequested => {
-            runner::request_cancel();
+            if let Some(dialog) = &state.runner_dialog {
+                dialog.request_cancel();
+            }
             Task::none()
         }
         FlowMsg::RunFinished { generation, result } => {
@@ -162,22 +164,27 @@ pub(super) fn handle(state: &mut AppState, msg: FlowMsg) -> Task<Message> {
                     let note = run.cancelled.then_some(
                         "Run cancelled — showing the steps that finished.".to_owned(),
                     );
-                    runner::finish_run(generation, run.outcomes, note);
+                    if let Some(dialog) = &mut state.runner_dialog {
+                        dialog.finish_run(generation, run.outcomes, note);
+                    }
                 }
                 Err(error) => {
-                    runner::finish_run(generation, Vec::new(), Some(error));
+                    if let Some(dialog) = &mut state.runner_dialog {
+                        dialog.finish_run(generation, Vec::new(), Some(error));
+                    }
                 }
             }
             Task::none()
         }
         FlowMsg::Closed => {
-            let snapshot = runner::dialog_snapshot();
-            if snapshot.running {
-                runner::request_cancel();
+            if let Some(dialog) = &state.runner_dialog
+                && dialog.running
+            {
+                dialog.request_cancel();
             }
-            runner::close_dialog();
+            let snapshot = state.runner_dialog.take();
             // Clearing the slot: ours holds the flow's collection id (set
-            // on open, and by the runner slot on a run).
+            // on open, and by the runner dialog on a run).
             let flow_collection = state
                 .sidebar
                 .flow_dialog
@@ -188,8 +195,8 @@ pub(super) fn handle(state: &mut AppState, msg: FlowMsg) -> Task<Message> {
             {
                 state.export_dialog_collection = None;
             } else if flow_collection.is_none()
-                && state.export_dialog_collection.as_deref() == snapshot.collection_id.as_deref()
-                && snapshot.collection_id.is_some()
+                && let Some(snapshot) = &snapshot
+                && state.export_dialog_collection.as_deref() == Some(snapshot.collection_id.as_str())
             {
                 state.export_dialog_collection = None;
             }
@@ -200,7 +207,7 @@ pub(super) fn handle(state: &mut AppState, msg: FlowMsg) -> Task<Message> {
 
 fn open_dialog(state: &mut AppState, dialog: FlowDialog) {
     // A stale runner result must not show inside this dialog.
-    runner::close_dialog();
+    state.runner_dialog = None;
     state.export_dialog_collection = Some(dialog.flow.collection_id.clone());
     state.sidebar.context_menu = None;
     state.sidebar.flow_dialog = Some(dialog);
@@ -306,12 +313,11 @@ fn add_extract(state: &mut AppState, index: usize) {
     persist_dialog(state);
 }
 
-/// Starts the dialog's flow in the runner dialog's slot, from the saved
-/// requests (never from a tab), with the active environment cloned in so
-/// scripts' and extracts' changes carry between steps.
+/// Starts the dialog's flow into `AppState::runner_dialog`, from the
+/// saved requests (never from a tab), with the active environment cloned
+/// in so scripts' and extracts' changes carry between steps.
 fn run(state: &mut AppState) -> Task<Message> {
-    let snapshot = runner::dialog_snapshot();
-    if snapshot.running {
+    if state.runner_dialog.as_ref().is_some_and(|d| d.running) {
         return Task::none();
     }
     let Some(dialog) = state.sidebar.flow_dialog.clone() else {
@@ -320,9 +326,13 @@ fn run(state: &mut AppState) -> Task<Message> {
     persist_dialog(state);
     let flow = dialog.flow;
     let Some(saved) = state.requests.get(&flow.collection_id) else {
-        runner::open_dialog(flow.collection_id.clone(), flow.name.clone());
-        let (generation, _) = runner::begin_run();
-        runner::finish_run(
+        state.runner_dialog = Some(runner::RunnerDialogState::new(
+            flow.collection_id.clone(),
+            flow.name.clone(),
+        ));
+        let dialog = state.runner_dialog.as_mut().expect("just set");
+        let (generation, _) = dialog.begin_run();
+        dialog.finish_run(
             generation,
             Vec::new(),
             Some("This flow's collection has no requests.".to_owned()),
@@ -337,18 +347,27 @@ fn run(state: &mut AppState) -> Task<Message> {
     };
     let env = state.active_env().cloned();
     let timeout = state.request_timeout();
-    // The run lands in the runner slot; the flow dialog reads it from
+    // The run lands in `runner_dialog`; the flow dialog reads it from
     // there while open (see `ui::layout::dialogs`).
-    runner::open_dialog(flow.collection_id.clone(), flow.name.clone());
-    let (generation, cancel) = runner::begin_run();
+    state.runner_dialog = Some(runner::RunnerDialogState::new(
+        flow.collection_id.clone(),
+        flow.name.clone(),
+    ));
+    let (generation, cancel) = state
+        .runner_dialog
+        .as_mut()
+        .expect("just set")
+        .begin_run();
     let client = match state.http() {
         Ok(client) => client.clone(),
         Err(error) => {
-            runner::finish_run(
-                generation,
-                Vec::new(),
-                Some(format!("Couldn't set up the HTTP client: {error}")),
-            );
+            if let Some(dialog) = &mut state.runner_dialog {
+                dialog.finish_run(
+                    generation,
+                    Vec::new(),
+                    Some(format!("Couldn't set up the HTTP client: {error}")),
+                );
+            }
             return Task::none();
         }
     };
@@ -487,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn running_a_flow_starts_one_task_in_the_runner_slot() {
+    fn running_a_flow_starts_one_task_in_the_runner_dialog() {
         let (_dir, mut state) = state_with_request();
         let collection_id = state.collections[0].id.clone();
         let _ = handle(&mut state, FlowMsg::NewRequested(collection_id.clone()));
@@ -497,9 +516,9 @@ mod tests {
 
         let task = handle(&mut state, FlowMsg::RunRequested);
         assert_eq!(task.units(), 1, "the run is exactly one task");
-        assert!(runner::dialog_snapshot().running);
+        assert!(state.runner_dialog.as_ref().is_some_and(|d| d.running));
         let _ = handle(&mut state, FlowMsg::Closed);
-        assert!(!runner::dialog_snapshot().running);
+        assert!(state.runner_dialog.is_none());
     }
 
     #[test]

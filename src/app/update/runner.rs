@@ -9,7 +9,7 @@ use nyawit_core::store::Change;
 
 use crate::app::AppState;
 use crate::message::{AppMsg, Message, RunnerMsg};
-use crate::services::runner::{self, ReportKind};
+use crate::services::runner::{self, ReportKind, RunnerDialogState};
 
 pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
     match msg {
@@ -17,16 +17,22 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
                 return Task::none();
             };
-            runner::open_dialog(collection_id.clone(), collection.name.clone());
-            // The runner dialog rides the export dialog's modal slot (see
-            // `ui::layout::dialogs`): this field is what shows a modal.
+            state.runner_dialog = Some(RunnerDialogState::new(
+                collection_id.clone(),
+                collection.name.clone(),
+            ));
+            // The runner dialog rides the export dialog's modal slot for
+            // rendering (see `ui::layout::dialogs`): this field is what
+            // shows a modal there.
             state.export_dialog_collection = Some(collection_id);
             state.sidebar.context_menu = None;
             Task::none()
         }
         RunnerMsg::RunRequested => run(state),
         RunnerMsg::CancelRequested => {
-            runner::request_cancel();
+            if let Some(dialog) = &state.runner_dialog {
+                dialog.request_cancel();
+            }
             Task::none()
         }
         RunnerMsg::Finished { generation, result } => {
@@ -36,10 +42,14 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                     let note = run
                         .cancelled
                         .then(|| "Run cancelled — showing the requests that finished.".to_owned());
-                    runner::finish_run(generation, run.outcomes, note);
+                    if let Some(dialog) = &mut state.runner_dialog {
+                        dialog.finish_run(generation, run.outcomes, note);
+                    }
                 }
                 Err(error) => {
-                    runner::finish_run(generation, Vec::new(), Some(error));
+                    if let Some(dialog) = &mut state.runner_dialog {
+                        dialog.finish_run(generation, Vec::new(), Some(error));
+                    }
                 }
             }
             Task::none()
@@ -54,14 +64,17 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             Task::none()
         }
         RunnerMsg::Closed => {
-            let snapshot = runner::dialog_snapshot();
-            if snapshot.running {
-                runner::request_cancel();
+            if let Some(dialog) = &state.runner_dialog
+                && dialog.running
+            {
+                dialog.request_cancel();
             }
-            runner::close_dialog();
+            let closed = state.runner_dialog.take();
             // Only clear the modal slot when it is ours — it carries the
             // runner's collection id while the dialog shows.
-            if state.export_dialog_collection == snapshot.collection_id {
+            if let Some(closed) = &closed
+                && state.export_dialog_collection.as_deref() == Some(closed.collection_id.as_str())
+            {
                 state.export_dialog_collection = None;
             }
             Task::none()
@@ -73,11 +86,13 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
 /// (never from a tab), with the active environment cloned in so the scripts'
 /// changes carry from request to request and land back in it at the end.
 fn run(state: &mut AppState) -> Task<Message> {
-    let snapshot = runner::dialog_snapshot();
-    if snapshot.running || snapshot.collection_id.is_none() {
+    let Some(dialog) = &state.runner_dialog else {
+        return Task::none();
+    };
+    if dialog.running {
         return Task::none();
     }
-    let collection_id = snapshot.collection_id.clone().expect("checked above");
+    let collection_id = dialog.collection_id.clone();
     let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
         return Task::none();
     };
@@ -90,15 +105,21 @@ fn run(state: &mut AppState) -> Task<Message> {
     let global_env =
         nyawit_core::domain::environment::global_environment(&state.environments).cloned();
     let timeout = state.request_timeout();
-    let (generation, cancel) = runner::begin_run();
+    let (generation, cancel) = state
+        .runner_dialog
+        .as_mut()
+        .expect("checked above")
+        .begin_run();
     let client = match state.http() {
         Ok(client) => client.clone(),
         Err(error) => {
-            runner::finish_run(
-                generation,
-                Vec::new(),
-                Some(format!("Couldn't set up the HTTP client: {error}")),
-            );
+            if let Some(dialog) = &mut state.runner_dialog {
+                dialog.finish_run(
+                    generation,
+                    Vec::new(),
+                    Some(format!("Couldn't set up the HTTP client: {error}")),
+                );
+            }
             return Task::none();
         }
     };
@@ -134,18 +155,20 @@ fn persist_env(state: &mut AppState, env: Option<nyawit_core::domain::environmen
 
 /// Asks where to save the finished run's report and writes it there.
 /// Cancelling the dialog is silent; a failed write is reported.
-fn export_report(_state: &AppState, kind: ReportKind) -> Task<Message> {
-    let snapshot = runner::dialog_snapshot();
-    if snapshot.outcomes.is_empty() {
+fn export_report(state: &AppState, kind: ReportKind) -> Task<Message> {
+    let Some(dialog) = &state.runner_dialog else {
+        return Task::none();
+    };
+    if dialog.outcomes.is_empty() {
         return Task::none();
     }
     let content = match kind {
-        ReportKind::Html => runner::write_html_report(&snapshot.outcomes),
-        ReportKind::Junit => runner::write_junit_report(&snapshot.outcomes),
+        ReportKind::Html => runner::write_html_report(&dialog.outcomes),
+        ReportKind::Junit => runner::write_junit_report(&dialog.outcomes),
     };
     let file_name = format!(
         "{}-report.{}",
-        report_stem(&snapshot.collection_name),
+        report_stem(&dialog.collection_name),
         kind.extension()
     );
     Task::perform(
@@ -212,13 +235,18 @@ mod tests {
         state.collections.push(collection);
 
         let _ = handle(&mut state, RunnerMsg::Opened(id.clone()));
-        assert!(runner::dialog_open());
-        assert_eq!(runner::dialog_snapshot().collection_name, "Empty");
+        assert!(state.runner_dialog.is_some());
+        assert_eq!(
+            state.runner_dialog.as_ref().expect("the dialog is open").collection_name,
+            "Empty"
+        );
         assert_eq!(state.export_dialog_collection.as_deref(), Some(id.as_str()));
+        assert!(state.modal_open());
 
         // Closing while nothing runs clears the modal slot again.
         let _ = handle(&mut state, RunnerMsg::Closed);
-        assert!(!runner::dialog_open());
+        assert!(state.runner_dialog.is_none());
         assert_eq!(state.export_dialog_collection, None);
+        assert!(!state.modal_open());
     }
 }

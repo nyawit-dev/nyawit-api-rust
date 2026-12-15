@@ -1,6 +1,8 @@
 use iced::Element;
 use iced::widget::text_input;
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::{Surface, field};
@@ -27,20 +29,20 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         vec![
             setting_row(
                 t,
-                "Name",
-                "Leave empty to use your git config. If set, every commit Nyawit API makes uses it.",
+                t!("settings.git.name").to_string(),
+                t!("settings.git.name_desc").to_string(),
                 input(fallback.map_or("Your Name", |id| id.name.as_str()), &state.git_user_name, SettingsMsg::GitNameChanged),
             ),
             setting_row(
                 t,
-                "Email",
-                "Goes with the name. Nyawit API never changes your git config.",
+                t!("settings.git.email").to_string(),
+                t!("settings.git.email_desc").to_string(),
                 input(fallback.map_or("you@example.com", |id| id.email.as_str()), &state.git_user_email, SettingsMsg::GitEmailChanged),
             ),
             setting_row(
                 t,
-                "Commit on save",
-                "Commit the workspace folder automatically after an autosave writes it, as the Settings identity above. Needs a git repository in the folder, and is skipped while it has merge conflicts.",
+                t!("settings.git.commit_on_save").to_string(),
+                t!("settings.git.commit_on_save_desc").to_string(),
                 switch(t, state.commit_on_save, Message::Settings(SettingsMsg::CommitOnSaveToggled)),
             ),
         ],

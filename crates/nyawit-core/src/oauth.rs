@@ -160,6 +160,26 @@ impl StoredToken {
     }
 }
 
+/// When an access token issued at `now_epoch_seconds` with the endpoint's
+/// `expires_in` (seconds) expires, in seconds since the Unix epoch;
+/// `None` when the endpoint said no lifetime. Saturates instead of
+/// overflowing, so a huge `expires_in` simply means "expires far away".
+pub fn expires_at_epoch_seconds(expires_in: Option<u64>, now_epoch_seconds: u64) -> Option<u64> {
+    expires_in.map(|secs| now_epoch_seconds.saturating_add(secs))
+}
+
+/// Whether a stored access token is due for a refresh at
+/// `now_epoch_seconds`: it is missing, or its known expiry (`expires_at`,
+/// seconds since the Unix epoch) has been reached. A token with no known
+/// expiry and a present value is never due.
+pub fn refresh_due(
+    access_token_is_empty: bool,
+    expires_at: Option<u64>,
+    now_epoch_seconds: u64,
+) -> bool {
+    access_token_is_empty || expires_at.is_some_and(|expires_at| now_epoch_seconds >= expires_at)
+}
+
 /// Where token sets are kept, keyed by token endpoint and client.
 pub trait TokenStore {
     /// The token set for (`token_url`, `client_id`), if any is stored.
@@ -332,6 +352,25 @@ mod tests {
         assert_eq!(stored.access_token, "atok");
         assert_eq!(stored.refresh_token.as_deref(), Some("rtok"));
         assert!(!stored.is_expired(Duration::ZERO));
+    }
+
+    #[test]
+    fn expires_at_is_now_plus_expires_in_and_unknown_stays_unknown() {
+        assert_eq!(expires_at_epoch_seconds(Some(3600), 1_700_000_000), Some(1_700_003_600));
+        assert_eq!(expires_at_epoch_seconds(Some(0), 1_700_000_000), Some(1_700_000_000));
+        assert_eq!(expires_at_epoch_seconds(None, 1_700_000_000), None);
+        assert_eq!(expires_at_epoch_seconds(Some(u64::MAX), 1_700_000_000), Some(u64::MAX));
+    }
+
+    #[test]
+    fn refresh_is_due_when_missing_or_expired_only() {
+        let now = 1_700_000_000;
+        assert!(refresh_due(true, None, now), "an empty access token is due");
+        assert!(refresh_due(true, Some(now + 3600), now));
+        assert!(refresh_due(false, Some(now), now), "expiry reached");
+        assert!(refresh_due(false, Some(now - 1), now), "expiry passed");
+        assert!(!refresh_due(false, Some(now + 3600), now));
+        assert!(!refresh_due(false, None, now), "unknown expiry is never due");
     }
 
     #[test]

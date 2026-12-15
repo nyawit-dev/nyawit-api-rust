@@ -216,6 +216,20 @@ impl Frames {
         note(scenario, &format!("{label}: view+layout {} ms, draw {} ms{render}", ms(frame.layout), ms(frame.draw)));
         frame
     }
+
+    /// One frame's pixels (RGBA, `VIS_W` x `VIS_H`), for the visual
+    /// regression harness: the same draw + `renderer.screenshot` path as
+    /// `frame`, minus the timing and the `RM_BENCH_RENDER` gate.
+    fn screenshot_frame(&mut self, state: &AppState) -> Vec<u8> {
+        let theme = crate::ui::theme::Palette::iced_theme();
+        let style = Style {
+            text_color: state.tokens().text,
+        };
+        let mut ui = UserInterface::build(crate::ui::layout::view(state), VIEWPORT, self.cache.take().unwrap_or_default(), &mut self.renderer);
+        ui.draw(&mut self.renderer, &theme, &style, mouse::Cursor::Unavailable);
+        self.cache = Some(ui.into_cache());
+        self.renderer.screenshot(Size::new(VIS_W, VIS_H), 1.0, Color::BLACK)
+    }
 }
 
 /// The messages `task` produces, as the runtime would deliver them.
@@ -740,4 +754,216 @@ fn postman_collection() -> String {
         "item": folders
     })
     .to_string()
+}
+
+// ── Visual regression ─────────────────────────────────────────────────────────
+
+/// Window size the visual baselines are shot at. Fixed on purpose: a resize
+/// changes layout, so it must fail loudly (size mismatch against the
+/// baseline) rather than drift a pixel at a time.
+const VIS_W: u32 = 1280;
+const VIS_H: u32 = 800;
+/// A pixel counts as different when any RGBA channel moves by more than
+/// this: anti-aliasing shimmer stays under it, real color/layout changes do
+/// not.
+const VIS_CHANNEL_TOL: u8 = 16;
+/// A shot fails when more than this share of its pixels differs.
+const VIS_MAX_DIFF_PCT: f64 = 0.5;
+const VIS_BLESS_ENV: &str = "NYAWIT_VISUAL_BLESS";
+
+fn visual_bless() -> bool {
+    let bless = std::env::var_os(VIS_BLESS_ENV).is_some_and(|v| v == "1");
+    assert!(
+        !(bless && std::env::var_os("CI").is_some()),
+        "{VIS_BLESS_ENV} is refused in CI: bless locally and commit the reviewed baseline"
+    );
+    bless
+}
+
+fn visual_fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/visual")
+}
+
+/// `(differing pixels, differing share %, mean |channel diff|)` between two
+/// RGBA buffers of the same length. A pixel differs when any channel moves
+/// by more than [`VIS_CHANNEL_TOL`].
+fn visual_diff(actual: &[u8], baseline: &[u8]) -> (usize, f64, f64) {
+    let pixels = actual.len() / 4;
+    let mut differing = 0usize;
+    let mut total = 0u64;
+    for (a, b) in actual.chunks_exact(4).zip(baseline.chunks_exact(4)) {
+        let mut differs = false;
+        for i in 0..4 {
+            let diff = a[i].abs_diff(b[i]);
+            total += u64::from(diff);
+            differs |= diff > VIS_CHANNEL_TOL;
+        }
+        if differs {
+            differing += 1;
+        }
+    }
+    if pixels == 0 {
+        return (0, 0.0, 0.0);
+    }
+    let pct = differing as f64 * 100.0 / pixels as f64;
+    let mean = total as f64 / (pixels * 4) as f64;
+    (differing, pct, mean)
+}
+
+fn load_baseline(path: &Path) -> Result<image::DynamicImage, String> {
+    let reader = image::ImageReader::open(path).map_err(|e| e.to_string())?;
+    reader.decode().map_err(|e| e.to_string())
+}
+
+#[test]
+fn visual_diff_counts_pixels_over_tolerance() {
+    // Pixel 1 moves by 10 (under the tolerance), pixel 2 by 50 (over it).
+    let actual = [0u8, 0, 0, 255, 100, 100, 100, 255];
+    let baseline = [10u8, 0, 0, 255, 150, 100, 100, 255];
+    let (differing, pct, mean) = visual_diff(&actual, &baseline);
+    assert_eq!(differing, 1);
+    assert!((pct - 50.0).abs() < f64::EPSILON, "pct {pct}");
+    assert!((mean - 7.5).abs() < f64::EPSILON, "mean {mean}");
+}
+
+/// Screenshot-compare the app at a fixed window size for the default theme
+/// and one other dark theme (the first dark `THEMES` entry after the
+/// default), against PNG baselines in `tests/fixtures/visual/`.
+///
+/// Ignored by default, like the benchmarks in this module. Compare:
+///
+/// `cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1`
+///
+/// Bless (write/overwrite the baselines) with `NYAWIT_VISUAL_BLESS=1` on
+/// the same command; blessing is refused when `CI` is set, mirroring
+/// `NYAWIT_BLESS` for the golden tests. A missing baseline fails with the
+/// bless instructions (no panic); an empty/short screenshot skips that case
+/// with a `VISUAL SKIP` note instead of failing it.
+///
+/// Baselines are bound to the fonts, OS, iced version and rasterizer that
+/// produced them (here: the bundled fonts on tiny-skia). Pixel-identical
+/// output across machines is not promised, so only bless on the same kind
+/// of machine that will run the comparison — the CI runner — and review
+/// the PNG diff before committing it. A shot fails when more than
+/// [`VIS_MAX_DIFF_PCT`]% of pixels move any channel by more than
+/// [`VIS_CHANNEL_TOL`].
+#[test]
+#[ignore = "visual regression: opt-in screenshot compare against tests/fixtures/visual baselines"]
+fn visual_regression() {
+    let bless = visual_bless();
+    load_fonts();
+    let renderer = match iced::futures::executor::block_on(<iced::Renderer as Headless>::new(UI_FONT, Pixels(16.0), Some("tiny-skia"))) {
+        Some(renderer) => renderer,
+        None => {
+            eprintln!("VISUAL SKIP no software renderer (tiny-skia headless unavailable on this machine)");
+            return;
+        }
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    // A fresh, empty profile: the shot shows the new-request window, with no
+    // dependence on a real profile (`NYAWIT_BENCH_DATA`) or on wall-clock
+    // content.
+    let scratch = Scratch::fresh("visual");
+    let mut state = super::load(scratch.path());
+    let original_idx = state.theme_idx;
+    let default_idx = 0usize;
+    let mut cases: Vec<(usize, &str)> = vec![(default_idx, "default")];
+    match crate::ui::theme::THEMES.iter().enumerate().find(|(i, spec)| *i != default_idx && spec.dark) {
+        Some((idx, _)) => cases.push((idx, "dark")),
+        None => eprintln!("VISUAL SKIP no second dark theme in THEMES"),
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut compared = 0usize;
+    let mut blessed = 0usize;
+    let mut skipped = 0usize;
+    for (idx, kind) in cases {
+        state.theme_idx = idx;
+        crate::ui::theme::Palette::set_theme_idx(idx);
+        // One settle frame (first-frame wrap/cache effects), then the shot.
+        let _ = frames.screenshot_frame(&state);
+        let pixels = frames.screenshot_frame(&state);
+
+        let slug: String = crate::ui::theme::THEMES[idx]
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .collect();
+        let name = format!("{slug}-{kind}.png");
+        let expected = (VIS_W * VIS_H * 4) as usize;
+        if pixels.len() != expected {
+            skipped += 1;
+            eprintln!(
+                "VISUAL SKIP {name}: screenshot returned {} bytes, expected {expected} ({VIS_W}x{VIS_H} RGBA); \
+                 the renderer returned no usable frame, so this case is skipped, not failed",
+                pixels.len()
+            );
+            continue;
+        }
+
+        let dir = visual_fixture_dir();
+        let path = dir.join(&name);
+        if bless {
+            let written = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| image::save_buffer(&path, &pixels, VIS_W, VIS_H, image::ColorType::Rgba8).map_err(|e| e.to_string()));
+            match written {
+                Ok(()) => {
+                    blessed += 1;
+                    eprintln!("VISUAL BLESSED {name} -> {}", path.display());
+                }
+                Err(e) => failures.push(format!("blessing {name} failed: {e} (path {})", path.display())),
+            }
+            continue;
+        }
+
+        if !path.exists() {
+            failures.push(format!(
+                "baseline missing: {} — run with {VIS_BLESS_ENV}=1 to create it \
+                 (on the same OS/fonts/iced version that will compare against it), then review and commit the PNG",
+                path.display()
+            ));
+            continue;
+        }
+        let baseline_img = match load_baseline(&path) {
+            Ok(img) => img,
+            Err(e) => {
+                failures.push(format!(
+                    "baseline {name} is unreadable ({e}) at {}; re-bless with {VIS_BLESS_ENV}=1 if the change is intentional",
+                    path.display()
+                ));
+                continue;
+            }
+        };
+        let (bw, bh) = (baseline_img.width(), baseline_img.height());
+        if bw != VIS_W || bh != VIS_H {
+            failures.push(format!(
+                "size mismatch for {name}: baseline is {bw}x{bh}, this shot is {VIS_W}x{VIS_H}; \
+                 re-bless with {VIS_BLESS_ENV}=1 if the window size change is intentional"
+            ));
+            continue;
+        }
+        let baseline = baseline_img.to_rgba8();
+        let (differing, pct, mean) = visual_diff(&pixels, baseline.as_raw());
+        compared += 1;
+        if pct > VIS_MAX_DIFF_PCT {
+            failures.push(format!(
+                "visual diff {name}: {differing} pixels differ ({pct:.3}%, tolerance {VIS_MAX_DIFF_PCT}%, \
+                 per-channel >{VIS_CHANNEL_TOL}, mean |channel diff| {mean:.2}) against {}; \
+                 inspect the change, or re-bless with {VIS_BLESS_ENV}=1 if it is intentional",
+                path.display()
+            ));
+        } else {
+            eprintln!("VISUAL OK {name}: {differing} pixels differ ({pct:.3}%, mean |channel diff| {mean:.2})");
+        }
+    }
+
+    state.theme_idx = original_idx;
+    crate::ui::theme::Palette::set_theme_idx(original_idx);
+    eprintln!("VISUAL summary: compared {compared}, blessed {blessed}, skipped {skipped}, failed {}", failures.len());
+    assert!(failures.is_empty(), "visual regression failures:\n{}", failures.join("\n"));
 }

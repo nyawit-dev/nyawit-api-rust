@@ -209,6 +209,13 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   global otomatis belum — follow-up). i18n infra selesai (rust-i18n 3.1.5,
   locale en/id untuk subset Settings/sidebar/Send; sisa UI hardcoded EN).
   Docs Indonesia subset selesai (`docs/index.id.html`).
+- 2026-12-15 (batch F): runner dialog state pindah ke `AppState.runner_dialog`
+  (+ `modal_open`); OAuth2 refresh-token storage + auto-renew dua-fase saat
+  send selesai (merge-back di boot.rs + vcs secrets termasuk); i18n
+  diperluas ke 138 kunci (seluruh halaman Settings, title/tab bar, dialog
+  umum, Cancel/Connect url_bar — format placeholder rumit tetap EN);
+  visual regression harness selesai (ignored test + bless mode, tanpa
+  baseline ter-commit — bless pertama di mesin CI adalah follow-up).
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

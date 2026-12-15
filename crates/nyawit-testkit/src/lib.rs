@@ -251,6 +251,8 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         oauth_client_secret: String::new(),
         oauth_scopes: String::new(),
         oauth_access_token: String::new(),
+        oauth_refresh_token: String::new(),
+        oauth_expires_at: None,
     }
 }
 
@@ -328,6 +330,8 @@ pub fn full_saved_request() -> SavedRequest {
         oauth_client_secret: String::new(),
         oauth_scopes: String::new(),
         oauth_access_token: String::new(),
+        oauth_refresh_token: String::new(),
+        oauth_expires_at: None,
     }
 }
 

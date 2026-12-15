@@ -111,6 +111,12 @@ A golden test that fails means a saved file changed shape. Fix the code, unless 
 
 Never bless to make a refactor pass.
 
+### Visual regression tests
+
+`visual_regression` in `src/app/boot/bench.rs` is an opt-in screenshot comparison, ignored by default like the benchmarks beside it: `cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1`. It renders the app headlessly (tiny-skia, the same `renderer.screenshot` path as the benchmarks) at a fixed 1280×800 for the default theme and one other dark theme, and compares the RGBA pixels with the baselines in `tests/fixtures/visual/`. A pixel counts as different when any channel moves by more than 16 (anti-aliasing shimmer stays under that); a shot fails when more than 0.5% of pixels differ. A missing baseline fails with the bless instructions rather than a panic, and an empty or short screenshot skips that case with a `VISUAL SKIP` note.
+
+Baselines are bound to the fonts, OS, iced version and rasterizer that produced them — pixel-identical output across machines is not promised. Bless only on the same kind of machine that will run the comparison (the CI runner OS), and review the PNG diff before committing: `NYAWIT_VISUAL_BLESS=1 cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1` (refused when `CI` is set). Never bless to make a refactor pass.
+
 ### Fuzz and property tests
 
 `crates/nyawit-formats/tests/fuzz_curl.rs`, `fuzz_import.rs` and `fuzz_html.rs`, and `crates/nyawit-core/tests/fuzz_template.rs`, drive the parsers with a seeded generator, so every run is deterministic. They check three properties: no input panics (release builds abort on panic), large inputs parse in linear time, and a request exported as cURL imports back as the same request. `NYAWIT_FUZZ_CASES` scales the case counts up for long runs; the defaults keep each test under two seconds in a debug build. rustman-engine has its own fuzz tests in its repo.

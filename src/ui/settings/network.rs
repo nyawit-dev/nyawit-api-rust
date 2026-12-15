@@ -1,6 +1,8 @@
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg, TlsOption};
 use crate::services::http::TlsPin;
@@ -44,46 +46,46 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t,
             vec![
                 toggle(
-                    "Send HTTP/1.1 only",
-                    "Try this first. Some servers close the connection when offered HTTP/2 instead of declining it.",
+                    t!("settings.network.http1_only").to_string(),
+                    t!("settings.network.http1_only_desc").to_string(),
                     tls.http1_only,
                     TlsOption::Http1Only,
                 ),
                 toggle(
-                    "Ignore certificate errors",
-                    "Accept self-signed, internal-CA and mismatched certificates on every request, like curl -k, until you turn this off. The status bar warns while it's on.",
+                    t!("settings.network.ignore_cert_errors").to_string(),
+                    t!("settings.network.ignore_cert_errors_desc").to_string(),
                     tls.accept_invalid_certs,
                     TlsOption::AcceptInvalidCerts,
                 ),
-                toggle("Force TLS 1.2", "Pin the handshake to TLS 1.2, for servers that fail on 1.3.", tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
-                toggle("Force TLS 1.3", "Pin the handshake to TLS 1.3.", tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
+                toggle(t!("settings.network.force_tls12").to_string(), t!("settings.network.force_tls12_desc").to_string(), tls.pin == TlsPin::Tls12, TlsOption::ForceTls12),
+                toggle(t!("settings.network.force_tls13").to_string(), t!("settings.network.force_tls13_desc").to_string(), tls.pin == TlsPin::Tls13, TlsOption::ForceTls13),
                 setting_row(
                     t,
-                    "CA certificate (PEM)",
-                    "Path to a PEM file with an extra root CA to trust, for internal PKIs. Leave empty to trust only the system store.",
+                    t!("settings.network.ca_cert").to_string(),
+                    t!("settings.network.ca_cert_desc").to_string(),
                     path_input("/path/to/ca.pem", shown(&tls.ca_cert_path), SettingsMsg::TlsCaCertPathChanged),
                 ),
                 setting_row(
                     t,
-                    "Client certificate (PEM)",
-                    "Path to a PEM client certificate presented to servers that ask for one (mTLS). Needs the client key too.",
+                    t!("settings.network.client_cert").to_string(),
+                    t!("settings.network.client_cert_desc").to_string(),
                     path_input("/path/to/client.pem", shown(&tls.client_cert_path), SettingsMsg::TlsClientCertPathChanged),
                 ),
                 setting_row(
                     t,
-                    "Client key (PEM)",
-                    "Path to the PEM private key for the client certificate. Needs the certificate too.",
+                    t!("settings.network.client_key").to_string(),
+                    t!("settings.network.client_key_desc").to_string(),
                     path_input("/path/to/client.key", shown(&tls.client_key_path), SettingsMsg::TlsClientKeyPathChanged),
                 ),
                 setting_row(
                     t,
-                    "PAC proxy URL",
-                    "Proxy Auto-Config (PAC) script fetched before each send to pick a proxy per request, e.g. http://proxy.corp/proxy.pac. Leave empty for no PAC: the HTTP_PROXY environment proxies apply alone. Only a subset of PAC JavaScript is evaluated; an unsupported script is reported in the status line and the request goes out directly.",
+                    t!("settings.network.pac_proxy_url").to_string(),
+                    t!("settings.network.pac_proxy_url_desc").to_string(),
                     path_input("http://proxy.corp/proxy.pac", &state.pac_url_input, SettingsMsg::PacUrlChanged),
                 ),
             ],
         ),
-        text("Changes apply to the next request; open connections are dropped.").size(TEXT_SM).color(t.on_raised.text_muted),
+        text(t!("settings.network.changes_apply").to_string()).size(TEXT_SM).color(t.on_raised.text_muted),
     ]
     .spacing(SPACE_XL)
     .into()
@@ -98,7 +100,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
     }
     let content = row![
         icons::shield_alert().size(TEXT_SM).color(t.status.error),
-        text("TLS checks off").size(TEXT_CAPTION).color(t.text),
+        text(t!("settings.network.tls_checks_off").to_string()).size(TEXT_CAPTION).color(t.text),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
@@ -115,7 +117,7 @@ pub fn tls_chip<'a>(state: &AppState, t: &'a Tokens) -> Option<Element<'a, Messa
             },
             ..Default::default()
         });
-    let tip = "Certificates aren't checked on any request. Click to change it in Network & TLS.";
+    let tip = t!("settings.network.tls_checks_off_tip").to_string();
     Some(container(tooltip(t, pill, tip, None)).padding(Padding { left: SPACE_XS, ..Padding::ZERO }).into())
 }
 

@@ -94,6 +94,99 @@ fn unresolved_variables_warning(model: &Request, env: Option<&AppEnvironment>) -
     Some(format!("Unresolved variables ({}); sending anyway", names.join(", ")))
 }
 
+/// An OAuth2 refresh outcome computed for a send that has not gone out
+/// yet, handed back to the UI thread through
+/// [`store_pending_oauth_refresh`] / [`take_pending_oauth_refresh`] so this
+/// send can store the fresh tokens on the tab before the pre-request
+/// scripts run — the same handshake PAC uses (see `services::pac`), with
+/// the slot kept here because the refresh belongs to the send, and no new
+/// message variant needed: the re-issued `RequestMsg::Send` is the signal.
+struct PendingOAuthRefresh {
+    tab_id: String,
+    /// `JobManager` generation of the refresh that produced this, so an
+    /// abort issued while it ran drops the re-issued send instead of
+    /// firing it.
+    generation: u64,
+    outcome: Result<nyawit_http::oauth::TokenResponse, String>,
+}
+
+/// Where the in-flight refresh outcome waits; a single slot is enough
+/// because only the active tab's send refreshes, and storing overwrites.
+static PENDING_OAUTH_REFRESH: std::sync::Mutex<Option<PendingOAuthRefresh>> =
+    std::sync::Mutex::new(None);
+
+fn store_pending_oauth_refresh(pending: PendingOAuthRefresh) {
+    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = Some(pending);
+}
+
+/// Takes the pending outcome for `tab_id`, leaving another tab's in place.
+fn take_pending_oauth_refresh(tab_id: &str) -> Option<PendingOAuthRefresh> {
+    let mut slot = PENDING_OAUTH_REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref()
+        .is_some_and(|pending| pending.tab_id == tab_id)
+        .then(|| slot.take())
+        .flatten()
+}
+
+fn now_epoch_seconds() -> u64 {
+    u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default()
+}
+
+/// The refresh call's arguments when `tab`'s OAuth2 access token is due
+/// for one: the tab's auth is OAuth2, its access token is empty or its
+/// known expiry has passed, and a refresh token, token URL and client id
+/// are all present. The client secret is sent only when one is set, as in
+/// the browser flow. Anything else is not due and goes out as typed.
+fn oauth_refresh_params(
+    tab: &RequestTabState,
+) -> Option<(String, String, String, Option<String>)> {
+    use crate::domain::request::AuthType;
+
+    if tab.auth_type != AuthType::OAuth2 {
+        return None;
+    }
+    let token_url = tab.oauth_token_url.trim().to_owned();
+    let refresh_token = tab.oauth_refresh_token.trim().to_owned();
+    let client_id = tab.oauth_client_id.trim().to_owned();
+    if token_url.is_empty() || refresh_token.is_empty() || client_id.is_empty() {
+        return None;
+    }
+    if !nyawit_core::oauth::refresh_due(
+        tab.oauth_access_token.trim().is_empty(),
+        tab.oauth_expires_at,
+        now_epoch_seconds(),
+    ) {
+        return None;
+    }
+    let client_secret =
+        (!tab.oauth_client_secret.is_empty()).then(|| tab.oauth_client_secret.clone());
+    Some((token_url, refresh_token, client_id, client_secret))
+}
+
+/// Stores a refresh `outcome` on `tab`, expiry counted from
+/// `now_epoch_seconds`: the new access token, a rotated refresh token when
+/// the provider sent one (an absent or empty one keeps the stored token),
+/// and the new expiry — `None` when the provider stated no lifetime,
+/// which also clears the replaced token's stale expiry. Marks the tab
+/// modified. A failed refresh changes nothing and returns its error, so
+/// the caller can warn and still send with the old tokens.
+fn apply_oauth_refresh(
+    tab: &mut RequestTabState,
+    outcome: Result<nyawit_http::oauth::TokenResponse, String>,
+    now_epoch_seconds: u64,
+) -> Result<(), String> {
+    let token = outcome?;
+    tab.oauth_access_token = token.access_token;
+    if let Some(refresh_token) = token.refresh_token.filter(|value| !value.is_empty()) {
+        tab.oauth_refresh_token = refresh_token;
+    }
+    tab.oauth_expires_at =
+        nyawit_core::oauth::expires_at_epoch_seconds(token.expires_in, now_epoch_seconds);
+    tab.modified = true;
+    Ok(())
+}
+
 /// Sends the active tab the way [`Runner::run`] does, split where the app
 /// has to touch its state: the pre-request scripts run here, the send runs
 /// as a task, and the test scripts run when its result arrives.
@@ -108,6 +201,85 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         && !state.tabs.active_tab().jobs.is_current(JobKind::Request, pending.generation)
     {
         return Task::none();
+    }
+    // OAuth2 auto-renew, phase two: a refresh ran on a background task
+    // (phase one below) and re-issued this send. Store its outcome on the
+    // tab now, before the pre-request scripts prepare the request, so the
+    // scripts see — and shape — the request carrying the fresh token.
+    // Because phase one returned before `prepare` below, the scripts run
+    // exactly once for a refreshed send: in this pass, after the tokens
+    // land. (The PAC re-issue further down still re-runs them, as it
+    // always has; that is PAC's documented behaviour, not this one's.)
+    // A stale generation means the send was aborted while the refresh
+    // ran, so this re-issued send drops instead of firing. A refresh that
+    // just landed — success or failure — is never attempted again within
+    // the same send (`oauth_consumed`): a provider answering with an
+    // empty token or `expires_in: 0` would otherwise loop forever.
+    let oauth_pending = take_pending_oauth_refresh(&state.tabs.active_tab().id);
+    if let Some(pending) = &oauth_pending
+        && !state.tabs.active_tab().jobs.is_current(JobKind::Request, pending.generation)
+    {
+        return Task::none();
+    }
+    let oauth_consumed = oauth_pending.is_some();
+    if let Some(pending) = oauth_pending {
+        let tab = state.tabs.active_tab_mut();
+        match apply_oauth_refresh(tab, pending.outcome, now_epoch_seconds()) {
+            Ok(()) => state.status_message = Some("OAuth2 token refreshed.".to_owned()),
+            Err(error) => state.status_message =
+                Some(format!("OAuth2 token refresh failed ({error}); sending anyway")),
+        }
+    }
+    // OAuth2 auto-renew, phase one: the tab's access token is due and a
+    // refresh is configured. Trade the refresh token on a task, park the
+    // outcome, and re-issue this send — exactly PAC's shape (see the PAC
+    // phase one below), except that it happens before `prepare`, so no
+    // script runs for a send that is only refreshing. The refresh never
+    // blocks the send: building the client failing here only warns, phase
+    // two warns on a failed refresh, and either way the request goes out
+    // with whatever token the tab holds. Cancellable like the send it
+    // precedes: an abort lands as `Noop` and parks nothing.
+    if !oauth_consumed
+        && let Some((token_url, refresh_token, client_id, client_secret)) =
+            oauth_refresh_params(state.tabs.active_tab())
+    {
+        match state.http() {
+            Ok(client) => {
+                let client = client.clone();
+                let tab = state.tabs.active_tab_mut();
+                tab.is_loading = true;
+                tab.response = None;
+                let (generation, cancel) = tab.jobs.start(JobKind::Request);
+                let tab_id = tab.id.clone();
+                state.status_message = Some("Refreshing OAuth2 token…".to_owned());
+                return Task::perform(
+                    async move {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => Message::App(AppMsg::Noop),
+                            outcome = nyawit_http::oauth::refresh(
+                                &client,
+                                &token_url,
+                                &refresh_token,
+                                &client_id,
+                                client_secret.as_deref(),
+                            ) => {
+                                store_pending_oauth_refresh(PendingOAuthRefresh {
+                                    tab_id,
+                                    generation,
+                                    outcome,
+                                });
+                                Message::Request(crate::message::RequestMsg::Send)
+                            }
+                        }
+                    },
+                    |message| message,
+                );
+            }
+            Err(error) => state.status_message = Some(format!(
+                "OAuth2 token refresh failed (couldn't set up the HTTP client: {error}); sending anyway"
+            )),
+        }
     }
     let global_script = state.global_pre_request_editor.text();
     let mut model = state.tabs.active_tab().to_request();
@@ -503,6 +675,187 @@ mod tests {
         assert!(
             state.status_message.as_deref().is_some_and(|m| m.contains("Unresolved variables ({{missing}}); sending anyway")),
             "one warning, still sent: {:?}",
+            state.status_message
+        );
+    }
+
+    #[test]
+    fn a_refresh_is_due_only_for_oauth2_with_an_empty_or_expired_token_and_full_settings() {
+        use crate::domain::request::AuthType;
+
+        let due_tab = || {
+            let mut tab = RequestTabState::new();
+            tab.auth_type = AuthType::OAuth2;
+            tab.oauth_token_url = "https://idp.example/token".into();
+            tab.oauth_client_id = "cid".into();
+            tab.oauth_refresh_token = "rtok".into();
+            tab
+        };
+
+        // Empty access token: due, and the secret rides along when set.
+        let mut tab = due_tab();
+        assert_eq!(
+            oauth_refresh_params(&tab),
+            Some((
+                "https://idp.example/token".into(),
+                "rtok".into(),
+                "cid".into(),
+                None,
+            ))
+        );
+        tab.oauth_client_secret = "csecret".into();
+        assert_eq!(
+            oauth_refresh_params(&tab).map(|params| params.3),
+            Some(Some("csecret".to_owned()))
+        );
+
+        // Expired token: due; live token: not due; unknown expiry: not due.
+        tab.oauth_access_token = "atok".into();
+        tab.oauth_expires_at = Some(1);
+        assert!(oauth_refresh_params(&tab).is_some(), "expiry in the past");
+        tab.oauth_expires_at = Some(u64::MAX);
+        assert!(oauth_refresh_params(&tab).is_none(), "expiry far ahead");
+        tab.oauth_expires_at = None;
+        assert!(oauth_refresh_params(&tab).is_none(), "no known expiry");
+
+        // Every setting must be present, and the scheme must be OAuth2.
+        tab.oauth_access_token.clear();
+        tab.oauth_refresh_token.clear();
+        assert!(oauth_refresh_params(&tab).is_none(), "no refresh token");
+        let mut tab = due_tab();
+        tab.oauth_token_url.clear();
+        assert!(oauth_refresh_params(&tab).is_none(), "no token URL");
+        let mut tab = due_tab();
+        tab.oauth_client_id = "  ".into();
+        assert!(oauth_refresh_params(&tab).is_none(), "blank client id");
+        let mut tab = due_tab();
+        tab.auth_type = AuthType::Bearer;
+        assert!(oauth_refresh_params(&tab).is_none(), "not OAuth2");
+    }
+
+    #[test]
+    fn a_refresh_outcome_lands_on_the_tab_and_a_failure_changes_nothing() {
+        use nyawit_http::oauth::TokenResponse;
+
+        let mut tab = RequestTabState::new();
+        tab.oauth_access_token = "old".into();
+        tab.oauth_refresh_token = "rtok".into();
+        tab.oauth_expires_at = Some(1);
+        let now = 1_700_000_000;
+
+        // Rotated refresh token and a lifetime: everything is replaced.
+        let outcome = Ok(TokenResponse {
+            access_token: "new".into(),
+            refresh_token: Some("rtok2".into()),
+            expires_in: Some(3600),
+            token_type: Some("Bearer".into()),
+            scope: None,
+        });
+        apply_oauth_refresh(&mut tab, outcome, now).unwrap();
+        assert_eq!(tab.oauth_access_token, "new");
+        assert_eq!(tab.oauth_refresh_token, "rtok2", "the rotation is kept");
+        assert_eq!(tab.oauth_expires_at, Some(now + 3600));
+        assert!(tab.modified);
+
+        // No rotation and no lifetime: the stored refresh token stays and
+        // the replaced token's expiry does not.
+        tab.modified = false;
+        let outcome = Ok(TokenResponse {
+            access_token: "newer".into(),
+            refresh_token: None,
+            expires_in: None,
+            token_type: None,
+            scope: None,
+        });
+        apply_oauth_refresh(&mut tab, outcome, now).unwrap();
+        assert_eq!(tab.oauth_access_token, "newer");
+        assert_eq!(tab.oauth_refresh_token, "rtok2");
+        assert_eq!(tab.oauth_expires_at, None);
+
+        // Failure: the error comes back and every stored value stays.
+        let error = apply_oauth_refresh(&mut tab, Err("nope".into()), now).unwrap_err();
+        assert_eq!(error, "nope");
+        assert_eq!(tab.oauth_access_token, "newer");
+        assert_eq!(tab.oauth_refresh_token, "rtok2");
+    }
+
+    #[test]
+    fn an_expired_oauth2_token_is_refreshed_before_the_send_and_the_new_token_goes_out() {
+        use crate::domain::request::AuthType;
+
+        let dir = TempDir::new("oauth-refresh");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let token_body = r#"{"access_token":"newtok","refresh_token":"rtnew","expires_in":3600}"#;
+        let token_response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{token_body}",
+            token_body.len()
+        );
+        let (token_url, token_server) = serve_once(token_response.into_bytes());
+        let (target_url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        let tab = state.tabs.active_tab_mut();
+        tab.url = format!("{target_url}/thing");
+        tab.auth_type = AuthType::OAuth2;
+        tab.oauth_token_url = token_url;
+        tab.oauth_client_id = "cid".into();
+        tab.oauth_refresh_token = "rtold".into();
+        tab.oauth_expires_at = Some(1); // long expired
+
+        let task = send_request(&mut state);
+        crate::app::settle(&mut state, task);
+
+        let token_wire = token_server.join().unwrap();
+        assert!(token_wire.starts_with("POST / HTTP/1.1"), "the refresh traded first: {token_wire}");
+        assert!(
+            token_wire.contains("grant_type=refresh_token&refresh_token=rtold&client_id=cid"),
+            "the stored refresh token was sent: {token_wire}"
+        );
+        let wire = server.join().unwrap();
+        assert!(
+            wire.to_ascii_lowercase().contains("authorization: bearer newtok"),
+            "the refreshed token went out: {wire}"
+        );
+        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.oauth_access_token, "newtok");
+        assert_eq!(tab.oauth_refresh_token, "rtnew", "the rotation was stored");
+        assert!(tab.oauth_expires_at.is_some_and(|exp| exp > 1_700_000_000), "expiry counted from now: {:?}", tab.oauth_expires_at);
+        assert!(tab.modified, "refreshed tokens mark the tab modified");
+    }
+
+    #[test]
+    fn a_failed_oauth2_refresh_warns_and_still_sends_with_the_old_token() {
+        use crate::domain::request::AuthType;
+
+        let dir = TempDir::new("oauth-refresh-fails");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let (token_url, token_server) =
+            serve_once(&b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"[..]);
+        let (target_url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        let tab = state.tabs.active_tab_mut();
+        tab.url = format!("{target_url}/thing");
+        tab.auth_type = AuthType::OAuth2;
+        tab.oauth_token_url = token_url;
+        tab.oauth_client_id = "cid".into();
+        tab.oauth_access_token = "oldtok".into();
+        tab.oauth_refresh_token = "rtold".into();
+        tab.oauth_expires_at = Some(1);
+
+        let task = send_request(&mut state);
+        crate::app::settle(&mut state, task);
+
+        let _ = token_server.join().unwrap();
+        let wire = server.join().unwrap();
+        assert!(
+            wire.to_ascii_lowercase().contains("authorization: bearer oldtok"),
+            "the send went out with the old token anyway: {wire}"
+        );
+        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+        assert_eq!(state.tabs.active_tab().oauth_access_token, "oldtok", "nothing was overwritten");
+        assert!(
+            state.status_message.as_deref().is_some_and(|m| m.contains("OAuth2 token refresh failed")),
+            "the status line says why: {:?}",
             state.status_message
         );
     }

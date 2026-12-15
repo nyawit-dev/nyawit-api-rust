@@ -5,12 +5,13 @@
 //! The report writers are adapted from `nyawit-cli`'s `report.rs`, which is
 //! a binary crate and cannot be imported here; the CLI is unchanged.
 //!
-//! The dialog's transient state lives in a thread-local slot rather than in
-//! `AppState`: the dialog reuses the export dialog's modal slot (see
-//! `ui::layout::dialogs`), so it needs no new field there. One generation
-//! number guards the slot — opening, closing or starting a run moves it on,
-//! and a task that finishes late (a cancelled run, a closed dialog, a newer
-//! run) cannot overwrite the dialog that replaced it.
+//! The dialog's transient state ([`RunnerDialogState`]) lives in
+//! `AppState::runner_dialog`: the dialog rides the export dialog's modal
+//! slot for rendering (see `ui::layout::dialogs`), but its run state is
+//! plain app state. One generation number guards it — starting a run moves
+//! it on, and a task that finishes late (a cancelled run, a closed dialog,
+//! a newer run) cannot overwrite the dialog that replaced it: closing drops
+//! the state, and a reopened dialog draws a fresh generation.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -463,120 +464,89 @@ pub fn write_junit_report(outcomes: &[RunOutcome]) -> String {
     out
 }
 
-// ── The dialog's slot ─────────────────────────────────────────────────────────
+// ── The dialog's state ────────────────────────────────────────────────────────
 
-/// What the runner dialog shows, copied out of the slot for one frame.
-#[derive(Debug, Clone, Default)]
-pub struct DialogSnapshot {
-    pub collection_id: Option<String>,
+/// Hands out generation numbers no earlier dialog or run has drawn, so a
+/// task finishing late cannot land in a reopened dialog that happens to
+/// count from the same small numbers. A counter only — every other piece
+/// of dialog state lives in [`RunnerDialogState`] itself.
+static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the runner dialog shows, held in `AppState::runner_dialog` while it
+/// is open (collection runs and flow runs alike: the flow dialog reads its
+/// last run's outcomes from here). Dropping it (closing the dialog) drops
+/// the cancel token with it, so a run still finishing lands on a stale
+/// generation — or on no dialog at all — and is dropped.
+#[derive(Debug, Clone)]
+pub struct RunnerDialogState {
+    pub collection_id: String,
     pub collection_name: String,
+    pub generation: u64,
     pub running: bool,
     pub outcomes: Vec<RunOutcome>,
     /// Why the last run could not finish (or was stopped), if it could not.
     pub note: Option<String>,
-}
-
-#[derive(Debug)]
-struct DialogSlot {
-    snapshot: DialogSnapshot,
-    generation: u64,
     cancel: Option<CancellationToken>,
 }
 
-thread_local! {
-    /// The dialog lives on the UI thread (iced runs `update` and `view`
-    /// there), so a thread-local slot needs no locking — and each test gets
-    /// a fresh one instead of racing the others over shared state.
-    static SLOT: std::cell::RefCell<DialogSlot> = std::cell::RefCell::new(DialogSlot {
-        snapshot: DialogSnapshot {
-            collection_id: None,
-            collection_name: String::new(),
-            running: false,
-            outcomes: Vec::new(),
-            note: None,
-        },
-        generation: 0,
-        cancel: None,
-    });
-}
-
-fn with_slot<R>(f: impl FnOnce(&mut DialogSlot) -> R) -> R {
-    SLOT.with(|slot| f(&mut slot.borrow_mut()))
-}
-
-/// Whether the runner dialog is open.
-pub fn dialog_open() -> bool {
-    with_slot(|slot| slot.snapshot.collection_id.is_some())
-}
-
-/// The dialog's current state.
-pub fn dialog_snapshot() -> DialogSnapshot {
-    with_slot(|slot| slot.snapshot.clone())
-}
-
-/// Opens the dialog on a collection, clearing any earlier run.
-pub fn open_dialog(collection_id: String, collection_name: String) {
-    with_slot(|slot| {
-        slot.generation = slot.generation.wrapping_add(1);
-        slot.cancel = None;
-        slot.snapshot = DialogSnapshot {
-            collection_id: Some(collection_id),
+impl RunnerDialogState {
+    /// Opens the dialog on a collection, clearing any earlier run.
+    pub fn new(collection_id: String, collection_name: String) -> Self {
+        RunnerDialogState {
+            collection_id,
             collection_name,
+            generation: next_generation(),
             running: false,
             outcomes: Vec::new(),
             note: None,
-        };
-    });
-}
+            cancel: None,
+        }
+    }
 
-/// Closes the dialog; a run still finishing lands on a stale generation and
-/// is dropped.
-pub fn close_dialog() {
-    with_slot(|slot| {
-        slot.generation = slot.generation.wrapping_add(1);
-        slot.cancel = None;
-        slot.snapshot = DialogSnapshot::default();
-    });
-}
-
-/// Marks a run started and returns its generation and cancel token. The
-/// generation is what [`finish_run`] checks, so only the latest run lands.
-pub fn begin_run() -> (u64, CancellationToken) {
-    with_slot(|slot| {
-        slot.generation = slot.generation.wrapping_add(1);
+    /// Marks a run started and returns its generation and cancel token.
+    /// The generation is what [`Self::finish_run`] checks, so only the
+    /// latest run lands.
+    pub fn begin_run(&mut self) -> (u64, CancellationToken) {
+        self.generation = next_generation();
         let cancel = CancellationToken::new();
-        slot.cancel = Some(cancel.clone());
-        slot.snapshot.running = true;
-        slot.snapshot.outcomes.clear();
-        slot.snapshot.note = None;
-        (slot.generation, cancel)
-    })
-}
+        self.cancel = Some(cancel.clone());
+        self.running = true;
+        self.outcomes.clear();
+        self.note = None;
+        (self.generation, cancel)
+    }
 
-/// Asks the running collection to stop after its current request. The run
-/// still finishes through [`finish_run`] with the outcomes gathered so far.
-pub fn request_cancel() {
-    with_slot(|slot| {
-        if let Some(cancel) = &slot.cancel {
+    /// Asks the running collection to stop after its current request. The
+    /// run still finishes through [`Self::finish_run`] with the outcomes
+    /// gathered so far.
+    pub fn request_cancel(&self) {
+        if let Some(cancel) = &self.cancel {
             cancel.cancel();
         }
-    });
-}
+    }
 
-/// Lands a finished run in the dialog. Returns `false` when `generation` is
-/// stale (the dialog closed, or a newer run started), leaving the dialog as
-/// it is.
-pub fn finish_run(generation: u64, outcomes: Vec<RunOutcome>, note: Option<String>) -> bool {
-    with_slot(|slot| {
-        if slot.generation != generation {
+    /// Lands a finished run in the dialog. Returns `false` when
+    /// `generation` is stale (a newer run started), leaving the dialog as
+    /// it is.
+    pub fn finish_run(
+        &mut self,
+        generation: u64,
+        outcomes: Vec<RunOutcome>,
+        note: Option<String>,
+    ) -> bool {
+        if self.generation != generation || !self.running {
             return false;
         }
-        slot.cancel = None;
-        slot.snapshot.running = false;
-        slot.snapshot.outcomes = outcomes;
-        slot.snapshot.note = note;
+        self.cancel = None;
+        self.running = false;
+        self.outcomes = outcomes;
+        self.note = note;
         true
-    })
+    }
 }
 
 #[cfg(test)]
@@ -673,20 +643,24 @@ mod tests {
 
     #[test]
     fn a_stale_generation_cannot_land_in_the_dialog() {
-        open_dialog("c1".into(), "One".into());
-        let (generation, cancel) = begin_run();
-        close_dialog();
-        assert!(!dialog_open());
-        assert!(!finish_run(generation, vec![outcome(200, None, &[])], None));
-        assert!(dialog_snapshot().outcomes.is_empty());
+        let mut dialog = RunnerDialogState::new("c1".into(), "One".into());
+        let (generation, cancel) = dialog.begin_run();
+        // Closing drops this state; a reopened dialog is a fresh one, and
+        // the closed run's generation must not land in it even once it has
+        // a run of its own going.
+        let mut reopened = RunnerDialogState::new("c2".into(), "Two".into());
+        let (generation2, _) = reopened.begin_run();
+        assert_ne!(generation, generation2);
+        assert!(!reopened.finish_run(generation, vec![outcome(200, None, &[])], None));
+        assert!(reopened.outcomes.is_empty());
+        assert!(reopened.running);
 
-        open_dialog("c2".into(), "Two".into());
-        let (generation, _) = begin_run();
         cancel.cancel();
-        assert!(finish_run(generation, vec![outcome(200, None, &[])], None));
-        assert_eq!(dialog_snapshot().outcomes.len(), 1);
-        assert!(!dialog_snapshot().running);
-        close_dialog();
+        assert!(reopened.finish_run(generation2, vec![outcome(200, None, &[])], None));
+        assert_eq!(reopened.outcomes.len(), 1);
+        assert!(!reopened.running);
+        // Not running any more: a second landing is dropped too.
+        assert!(!reopened.finish_run(generation2, vec![], None));
     }
 
     /// Drives a future that never waits on I/O (the missing-request and

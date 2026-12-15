@@ -177,6 +177,12 @@ pub struct OAuth2Auth {
     pub client_secret: String,
     pub scopes: String,
     pub access_token: String,
+    /// Traded at `token_url` for a fresh access token when the current one
+    /// is missing or expired; see [`SavedRequest::oauth_refresh_token`].
+    pub refresh_token: String,
+    /// When `access_token` expires, in seconds since the Unix epoch;
+    /// `None` when unknown.
+    pub expires_at: Option<u64>,
 }
 
 /// The auth that is sent, over borrowed (`&str`) or resolved (`String`) text.
@@ -480,6 +486,8 @@ impl From<SavedRequest> for Request {
                     client_secret: r.oauth_client_secret,
                     scopes: r.oauth_scopes,
                     access_token: r.oauth_access_token,
+                    refresh_token: r.oauth_refresh_token,
+                    expires_at: r.oauth_expires_at,
                 },
             },
             script_cookies: r.cookies,
@@ -538,6 +546,8 @@ impl From<Request> for SavedRequest {
             oauth_client_secret: oauth2.client_secret,
             oauth_scopes: oauth2.scopes,
             oauth_access_token: oauth2.access_token,
+            oauth_refresh_token: oauth2.refresh_token,
+            oauth_expires_at: oauth2.expires_at,
         }
     }
 }
@@ -588,6 +598,10 @@ struct SavedRequestRef<'a> {
     oauth_scopes: &'a str,
     #[serde(skip_serializing_if = "str_ref_is_empty")]
     oauth_access_token: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_refresh_token: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oauth_expires_at: Option<u64>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -633,6 +647,8 @@ impl Serialize for Request {
             oauth_client_secret: &auth.oauth2.client_secret,
             oauth_scopes: &auth.oauth2.scopes,
             oauth_access_token: &auth.oauth2.access_token,
+            oauth_refresh_token: &auth.oauth2.refresh_token,
+            oauth_expires_at: auth.oauth2.expires_at,
         }
         .serialize(serializer)
     }
@@ -669,6 +685,8 @@ mod tests {
                 client_secret: "csecret".into(),
                 scopes: "read write".into(),
                 access_token: "atok".into(),
+                refresh_token: "rtok".into(),
+                expires_at: Some(1_800_000_000),
             },
         }
     }
@@ -804,6 +822,8 @@ mod tests {
         saved.oauth_client_secret = "csecret".into();
         saved.oauth_scopes = "read write".into();
         saved.oauth_access_token = "atok".into();
+        saved.oauth_refresh_token = "rtok".into();
+        saved.oauth_expires_at = Some(1_800_000_000);
 
         let json = serde_json::to_string(&saved).unwrap();
         for key in [
@@ -813,6 +833,8 @@ mod tests {
             "oauth_client_secret",
             "oauth_scopes",
             "oauth_access_token",
+            "oauth_refresh_token",
+            "oauth_expires_at",
         ] {
             assert!(json.contains(key), "{key} in {json}");
         }
@@ -825,6 +847,8 @@ mod tests {
         assert_eq!(back.oauth_client_secret, "csecret");
         assert_eq!(back.oauth_scopes, "read write");
         assert_eq!(back.oauth_access_token, "atok");
+        assert_eq!(back.oauth_refresh_token, "rtok");
+        assert_eq!(back.oauth_expires_at, Some(1_800_000_000));
 
         let model = Request::from(back.clone());
         assert_eq!(model.auth.active, AuthKind::OAuth2);
@@ -837,6 +861,8 @@ mod tests {
                 client_secret: "csecret".into(),
                 scopes: "read write".into(),
                 access_token: "atok".into(),
+                refresh_token: "rtok".into(),
+                expires_at: Some(1_800_000_000),
             }
         );
         assert_eq!(
@@ -846,6 +872,15 @@ mod tests {
             }
         );
 
+        // The borrowed (`SavedRequestRef`) serialization carries the new
+        // fields too, and reads back through `SavedRequest`.
+        let model_json = serde_json::to_string(&model).unwrap();
+        assert!(model_json.contains(r#""oauth_refresh_token":"rtok""#), "{model_json}");
+        assert!(model_json.contains(r#""oauth_expires_at":1800000000"#), "{model_json}");
+        let reparsed: SavedRequest = serde_json::from_str(&model_json).unwrap();
+        assert_eq!(reparsed.oauth_refresh_token, "rtok");
+        assert_eq!(reparsed.oauth_expires_at, Some(1_800_000_000));
+
         let resaved = SavedRequest::from(model);
         assert_eq!(resaved.oauth_token_url, saved.oauth_token_url);
         assert_eq!(resaved.oauth_auth_url, saved.oauth_auth_url);
@@ -853,6 +888,8 @@ mod tests {
         assert_eq!(resaved.oauth_client_secret, saved.oauth_client_secret);
         assert_eq!(resaved.oauth_scopes, saved.oauth_scopes);
         assert_eq!(resaved.oauth_access_token, saved.oauth_access_token);
+        assert_eq!(resaved.oauth_refresh_token, saved.oauth_refresh_token);
+        assert_eq!(resaved.oauth_expires_at, saved.oauth_expires_at);
         assert_eq!(resaved.timeout_ms, back.timeout_ms);
     }
 
