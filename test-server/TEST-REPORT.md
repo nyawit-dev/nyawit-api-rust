@@ -19,7 +19,7 @@ in this environment (see below).
 | OAuth2 auto-renew on send | UNIT | ✅ (two-phase, scripts run once) |
 | Environment variables + recursion + dynamic `{{$guid}}`/`{{$timestamp}}` | LIVE (CLI) | ✅ recursive `inner_host`, distinct GUIDs |
 | Variable scopes (global < collection < active) | UNIT + LIVE (header from global would need the app; CLI merges file vars) | ✅ merge precedence unit-tested |
-| Pre/post scripts incl. new engine builtins (sha256, HMAC, regex, json_get, len/join, upper/trim, now_ms, `* / %`) | LIVE (CLI) | ✅ all assertions passed against the nwawit-engine v0.2.0 code path |
+| Pre/post scripts incl. new engine builtins (sha256, HMAC, regex, json_get, len/join, upper/trim, now_ms, `* / %`) | LIVE (CLI) | ✅ all assertions passed against the nyawit-engine v0.2.0 code path |
 | Collection runner + HTML/JUnit reports | LIVE (CLI) | ✅ exit 0, reports generated correctly |
 | Flows (step chain + extract-and-bind) | UNIT | ✅ extract evaluation, persistence, YAML round-trip |
 | SSE | LIVE server + UNIT app subscription | ✅ ready/tick events proven; app panel needs GUI pass |
