@@ -1,11 +1,15 @@
 //! Environments: one row each, the active one marked like a selection, and
-//! the open one's variables as a two-column table.
+//! the open one's variables as a two-column table. The environment with
+//! the fixed global id is badged "Global": it is the lowest variable
+//! scope, under each collection's variables and the active environment.
 
 use iced::widget::{Space, column, container, hover, row, stack, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
-use crate::domain::environment::AppEnvironment;
+use crate::domain::environment::{AppEnvironment, is_global_environment};
 use crate::domain::request::KeyValue;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed};
@@ -54,7 +58,7 @@ fn header<'a>(t: &'static Tokens) -> Element<'a, Message> {
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         row![
-            text("Environments").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.environments").to_string()).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             new,
         ]
@@ -89,6 +93,13 @@ fn environment_row<'a>(state: &'a AppState, t: &'static Tokens, env: &'a AppEnvi
     .align_y(Alignment::Center);
     if env.is_active {
         content = content.push(text("Active").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
+    }
+    if is_global_environment(env) {
+        // The fixed-id environment is the global scope: its variables
+        // apply under every collection's and the active environment's.
+        content = content.push(
+            text("Global").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted),
+        );
     }
     let active = env.is_active;
     let fill = active.then_some(t.accent_soft);

@@ -295,6 +295,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
         name: "Synthetic".to_owned(),
         created_at: 1,
         source: None,
+        variables: std::collections::BTreeMap::new(),
     };
     conn.execute_batch("BEGIN").unwrap();
     storage::create_collection(&conn, &col).unwrap();

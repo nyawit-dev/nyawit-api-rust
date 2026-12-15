@@ -196,6 +196,7 @@ mod tests {
                 name: "ok".into(),
                 passed,
             }],
+            warnings: Vec::new(),
             passed,
         }
     }

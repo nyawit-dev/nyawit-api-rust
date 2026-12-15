@@ -6,6 +6,8 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, RequestMsg, SidebarMsg};
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
@@ -35,7 +37,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
         .on_press_maybe((!state.history.is_empty()).then_some(Message::Sidebar(SidebarMsg::ClearHistory)));
     container(
         row![
-            text("History").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.history").to_string()).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             tooltip::tooltip(t, clear, "Delete all history entries", None),
         ]

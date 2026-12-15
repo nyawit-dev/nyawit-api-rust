@@ -421,6 +421,7 @@ mod tests {
             name: id.into(),
             created_at: 0,
             source: None,
+            variables: std::collections::BTreeMap::new(),
         }
     }
 

@@ -5,6 +5,7 @@ use crate::message::{LayoutMsg, Message};
 use super::AppState;
 
 mod app_msg;
+mod flow;
 mod git;
 mod import;
 mod palette;
@@ -160,6 +161,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         // environment its scripts changed explicitly.
         | Message::Workspace(_)
         | Message::Runner(_)
+        // Flow edits write through to the store at once and are not part
+        // of the persisted session, like the runner dialog.
+        | Message::Flow(_)
         | Message::Palette(
             crate::message::PaletteMsg::Open
                 | crate::message::PaletteMsg::Close
@@ -201,6 +205,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Git(msg) => git::handle(state, msg),
         Message::Import(msg) => import::handle(state, msg),
         Message::Runner(msg) => runner::handle(state, msg),
+        Message::Flow(msg) => flow::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
         Message::Layout(msg) => handle_layout(state, msg),

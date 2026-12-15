@@ -468,6 +468,7 @@ mod drop_tests {
             name: id.to_owned(),
             created_at: 0,
             source: None,
+            variables: std::collections::BTreeMap::new(),
         }
     }
 

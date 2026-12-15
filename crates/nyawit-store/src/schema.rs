@@ -15,6 +15,8 @@ const MIGRATIONS: &[Migration] = &[
     request_placement,
     history_by_time,
     collection_source,
+    flows,
+    collection_variables,
 ];
 
 /// Opens (creating if needed) `nyawit.db` in `data_dir` and brings its
@@ -129,6 +131,26 @@ fn history_by_time(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 /// Where a collection was imported from, as JSON; `NULL` for the rest.
 fn collection_source(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     add_column(tx, "collections", "source", "TEXT")
+}
+
+/// Saved flows: the whole flow as JSON in `data` (like requests), with the
+/// columns the list views filter and order by beside it.
+fn flows(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS flows (
+             id TEXT PRIMARY KEY,
+             collection_id TEXT NOT NULL,
+             created_at INTEGER NOT NULL DEFAULT 0,
+             data TEXT NOT NULL DEFAULT '{}'
+         );
+         CREATE INDEX IF NOT EXISTS flows_by_collection ON flows (collection_id, created_at);",
+    )
+}
+
+/// Per-collection variables, as JSON; `NULL` (like an empty map) for the
+/// collections that have none.
+fn collection_variables(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    add_column(tx, "collections", "variables", "TEXT")
 }
 
 /// Adds a column unless it is already there, which it is in databases that

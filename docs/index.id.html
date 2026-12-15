@@ -1,0 +1,1438 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nyawit API, klien API native yang dibangun dengan Rust</title>
+  <meta name="description" content="Klien API native gratis dan open source yang dibangun dengan Rust dan iced. Tanpa webview, tanpa cloud, tanpa akun, tanpa telemetri." />
+  <meta property="og:title" content="Nyawit API, klien API native yang dibangun dengan Rust" />
+  <meta property="og:description" content="Klien API gratis dan open source yang dibangun dengan Rust dan iced. Native, offline-first, tanpa daftar." />
+  <meta property="og:type" content="website" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,400;0,14..32,500;0,14..32,600;0,14..32,700;0,14..32,800;0,14..32,900;1,14..32,400&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:     #08080f;
+      --bg1:    #0c0c18;
+      --bg2:    #10101e;
+      --bg3:    #161628;
+      --border: #1e1e36;
+      --bord2:  #252540;
+      --text:   #e8e8f2;
+      --dim:    #9090b0;
+      --muted:  #52527a;
+      --accent: #f97316;
+      --adim:   rgba(249,115,22,0.10);
+      --alow:   rgba(249,115,22,0.05);
+      --green:  #34d399;
+      --blue:   #60a5fa;
+      --purple: #a78bfa;
+      --red:    #f87171;
+      --yellow: #fbbf24;
+      --r:  12px;
+      --rs: 8px;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* ── NAV ── */
+    nav {
+      position: sticky; top: 0; z-index: 200;
+      display: flex; align-items: center; gap: 0.25rem;
+      padding: 0 2rem; height: 52px;
+      background: rgba(8,8,15,0.8);
+      backdrop-filter: blur(16px) saturate(160%);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .logo {
+      display: flex; align-items: center; gap: 0.45rem;
+      font-weight: 800; font-size: 0.88rem;
+      letter-spacing: 0.08em; color: var(--text);
+      margin-right: 0.75rem;
+    }
+    .logo-mark {
+      width: 24px; height: 24px; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; flex-shrink: 0;
+    }
+    .logo-mark img { width: 24px; height: 24px; display: block; }
+    .logo-ver {
+      font-size: 0.65rem; font-weight: 500;
+      color: var(--muted); letter-spacing: 0.02em;
+      border: 1px solid var(--border); border-radius: 4px;
+      padding: 0.1rem 0.4rem; margin-left: 0.25rem;
+    }
+
+    .nav-sp { flex: 1; }
+
+    .nav-a {
+      padding: 0.35rem 0.75rem; font-size: 0.82rem; font-weight: 500;
+      color: var(--dim); border-radius: var(--rs);
+      transition: color .15s, background .15s;
+    }
+    .nav-a:hover { color: var(--text); background: var(--bg3); text-decoration: none; }
+
+    .nav-gh {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      padding: 0.35rem 0.9rem; font-size: 0.82rem; font-weight: 600;
+      color: var(--dim); border: 1px solid var(--bord2);
+      border-radius: var(--rs); transition: all .15s;
+    }
+    .nav-gh:hover { color: var(--text); border-color: var(--dim); background: var(--bg3); text-decoration: none; }
+
+    .nav-dl {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      padding: 0.375rem 1rem; font-size: 0.82rem; font-weight: 700;
+      color: #fff; background: var(--accent); border-radius: var(--rs);
+      transition: background .15s, box-shadow .15s;
+      box-shadow: 0 0 16px rgba(249,115,22,0.25);
+    }
+    .nav-dl:hover { background: #ea6c10; text-decoration: none; box-shadow: 0 0 24px rgba(249,115,22,0.38); }
+
+    /* ── HERO ── */
+    .hero {
+      max-width: 860px; margin: 0 auto;
+      padding: 6rem 2rem 4.5rem;
+    }
+
+    .hero-kicker {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      font-size: 0.78rem; font-weight: 600; color: var(--muted);
+      margin-bottom: 1.75rem;
+    }
+    .hero-kicker span { color: var(--accent); }
+
+    .hero h1 {
+      font-size: clamp(2.75rem, 7vw, 4.5rem);
+      font-weight: 900; letter-spacing: -0.04em;
+      line-height: 1.06; color: var(--text);
+      margin-bottom: 1.5rem;
+    }
+    .hero h1 em { font-style: italic; color: var(--dim); font-weight: 400; }
+
+    .hero p {
+      font-size: 1.05rem; color: var(--dim);
+      max-width: 500px; line-height: 1.75;
+      margin-bottom: 2.25rem;
+    }
+
+    .hero-cta {
+      display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+    }
+
+    .btn-dl {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      padding: 0.7rem 1.75rem; font-size: 0.95rem; font-weight: 700;
+      color: #fff; background: var(--accent); border-radius: var(--rs);
+      box-shadow: 0 4px 24px rgba(249,115,22,0.28);
+      transition: all .2s;
+    }
+    .btn-dl:hover { background: #ea6c10; transform: translateY(-1px); text-decoration: none;
+      box-shadow: 0 8px 32px rgba(249,115,22,0.38); }
+
+    .btn-gh {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      padding: 0.7rem 1.4rem; font-size: 0.95rem; font-weight: 600;
+      color: var(--dim); border: 1px solid var(--bord2);
+      border-radius: var(--rs); transition: all .2s;
+    }
+    .btn-gh:hover { color: var(--text); border-color: var(--dim); background: var(--bg3); text-decoration: none; }
+
+    /* ── APP FRAME: a mock of the app in its Violet theme ── */
+    .frame-section {
+      max-width: 1140px; margin: 0 auto;
+      padding: 0 2rem 7rem; position: relative;
+    }
+
+    .frame-halo {
+      position: absolute; bottom: 5rem; left: 50%; transform: translateX(-50%);
+      width: 70%; height: 160px;
+      background: radial-gradient(ellipse, rgba(138,122,255,0.12) 0%, transparent 70%);
+      filter: blur(16px); pointer-events: none;
+    }
+
+    .app-frame {
+      --af-canvas: #151722; --af-surface: #1d202e;
+      --af-border: #25283a; --af-border-strong: #3e435a;
+      --af-text: #f3f4fb; --af-muted: #9ba2b8; --af-subtle: #686f88;
+      --af-accent: #8a7aff; --af-accent-soft: #1e1b3d; --af-accent-fill: #6e62cc;
+      --af-get: #22c57a; --af-post: #fc941c; --af-put: #818cf8; --af-delete: #f87171;
+      --af-success: #22c57a;
+      --af-str: #a5d6a7; --af-num: #f5a97f; --af-lit: #7dc4e4;
+      border-radius: 14px;
+      border: 1px solid var(--af-border-strong);
+      overflow: hidden;
+      background: var(--af-canvas); color: var(--af-text);
+      font-size: 12px; line-height: 18px;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.03) inset,
+                  0 60px 120px rgba(0,0,0,0.75);
+    }
+    .app-frame svg {
+      width: 14px; height: 14px; flex-shrink: 0;
+      fill: none; stroke: currentColor; stroke-width: 1.8;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    .af-ib {
+      width: 26px; height: 26px; border-radius: 6px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      color: var(--af-muted);
+    }
+    .af-m { font-family: "JetBrains Mono", monospace; font-size: 10.5px; flex-shrink: 0; }
+    .af-get { color: var(--af-get); } .af-post { color: var(--af-post); }
+    .af-put { color: var(--af-put); } .af-del { color: var(--af-delete); }
+
+    /* Title bar: window controls, the command search, layout buttons */
+    .af-title {
+      height: 36px; display: grid; grid-template-columns: 1fr minmax(180px, 280px) 1fr;
+      align-items: center; padding: 0 8px 0 12px; border-bottom: 1px solid var(--af-border);
+    }
+    .af-brand { display: flex; align-items: center; gap: 0.75rem; font-weight: 500; }
+    .af-lights { display: flex; gap: 6px; }
+    .tl { width: 11px; height: 11px; border-radius: 50%; }
+    .tl-r { background: #ff5f57; } .tl-y { background: #febc2e; } .tl-g { background: #28c840; }
+    .af-search {
+      height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 3px 0 8px;
+      background: var(--af-surface); border: 1px solid var(--af-border); border-radius: 6px;
+      color: var(--af-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden;
+    }
+    .af-kbd {
+      margin-left: auto; height: 18px; padding: 0 5px; display: inline-flex; align-items: center;
+      border: 1px solid var(--af-border); border-radius: 4px; background: var(--af-canvas);
+      font-size: 10.5px; color: var(--af-muted);
+    }
+    .af-tright { display: flex; justify-content: flex-end; gap: 4px; }
+
+    .af-body { display: grid; grid-template-columns: 44px 210px minmax(0, 1fr); height: 396px; }
+
+    /* Rail */
+    .af-rail {
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding: 8px 0; border-right: 1px solid var(--af-border);
+    }
+    .af-rail .af-ib { width: 30px; height: 30px; }
+    .af-rail .on { background: var(--af-accent-soft); color: var(--af-accent); }
+    .af-rail .af-sp { flex: 1; }
+
+    /* Sidebar tree: method column, selected row with an accent edge */
+    .af-side { min-width: 0; overflow: hidden; border-right: 1px solid var(--af-border); }
+    .af-side-head {
+      height: 36px; display: flex; align-items: center; padding: 0 8px 0 12px;
+      border-bottom: 1px solid var(--af-border);
+    }
+    .af-side-head b { flex: 1; font-size: 13px; font-weight: 500; }
+    .af-new {
+      height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 10px;
+      background: var(--af-surface); border: 1px solid var(--af-border-strong); border-radius: 6px;
+      font-size: 11.5px;
+    }
+    .af-new svg { width: 12px; height: 12px; color: var(--af-muted); }
+    .af-tree { padding: 4px 0; }
+    .af-row { height: 26px; display: flex; align-items: center; position: relative; white-space: nowrap; }
+    .af-row .af-name { overflow: hidden; text-overflow: ellipsis; }
+    .af-row.col .af-name { font-weight: 500; }
+    .af-row svg { width: 12px; height: 12px; margin-right: 6px; color: var(--af-muted); }
+    .af-row .af-m { width: 40px; }
+    .af-row.sel { background: var(--af-accent-soft); }
+    .af-row.sel::before {
+      content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+      background: var(--af-accent);
+    }
+
+    .af-main { display: flex; flex-direction: column; min-width: 0; }
+
+    /* Open tabs: the active one opens into the page below it */
+    .af-tabs {
+      height: 36px; flex: none; display: flex; align-items: stretch;
+      border-bottom: 1px solid var(--af-border); overflow: hidden;
+    }
+    .af-dtab {
+      display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 170px;
+      padding: 0 8px 0 12px; margin-bottom: -1px; font-size: 11.5px; color: var(--af-muted);
+      border: 1px solid transparent; border-top: 0; white-space: nowrap;
+    }
+    .af-dtab:first-child { border-left: 0; }
+    .af-dtab.on {
+      color: var(--af-text); background: var(--af-canvas);
+      border-color: var(--af-border); border-bottom-color: var(--af-canvas);
+    }
+    .af-dtab .af-t { overflow: hidden; text-overflow: ellipsis; }
+    .af-dtab svg { width: 12px; height: 12px; color: var(--af-muted); }
+    .af-udot { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--af-muted); flex-shrink: 0; }
+    .af-add { align-self: center; margin-left: 4px; }
+
+    /* URL row: one field with the method inside it */
+    .af-urlrow { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+    .af-field {
+      flex: 1; min-width: 0; height: 32px; display: flex; align-items: center;
+      background: var(--af-surface); border: 1px solid var(--af-border); border-radius: 6px;
+    }
+    .af-mdd {
+      width: 76px; height: 100%; flex: none; display: flex; align-items: center;
+      justify-content: space-between; padding: 0 8px 0 10px;
+      border-right: 1px solid var(--af-border); color: var(--af-muted);
+    }
+    .af-mdd .af-m { font-size: 11.5px; }
+    .af-mdd svg { width: 12px; height: 12px; }
+    .af-url {
+      flex: 1; min-width: 0; padding: 0 10px;
+      font-family: "JetBrains Mono", monospace; font-size: 12px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .af-url .af-var { color: var(--af-accent); }
+    .af-send {
+      height: 32px; padding: 0 18px; flex: none; display: inline-flex; align-items: center;
+      border-radius: 6px; background: var(--af-accent-fill); color: #fff;
+      font-size: 12px; font-weight: 500;
+    }
+    .af-env {
+      height: 32px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 10px;
+      border: 1px solid var(--af-border); border-radius: 6px; font-size: 11.5px;
+    }
+    .af-env svg { width: 12px; height: 12px; color: var(--af-muted); }
+    .af-edot { width: 6px; height: 6px; border-radius: 50%; background: var(--af-success); }
+
+    /* Request and response panes, each with an underline-tab bar */
+    .af-panes { flex: 1; display: flex; min-height: 0; }
+    .af-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .af-req { width: 42%; flex: none; border-right: 1px solid var(--af-border); }
+    .af-res { flex: 1; }
+    .af-ptabs {
+      height: 32px; flex: none; display: flex; align-items: stretch; gap: 14px;
+      padding: 0 10px 0 12px; border-bottom: 1px solid var(--af-border);
+      white-space: nowrap; overflow: hidden;
+    }
+    .af-ptab { display: flex; align-items: center; gap: 5px; position: relative; font-size: 11.5px; color: var(--af-muted); }
+    .af-ptab.on { color: var(--af-text); }
+    .af-ptab.on::after {
+      content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+      background: var(--af-accent);
+    }
+    .af-n { font-size: 10.5px; color: var(--af-muted); }
+    .af-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .af-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; color: var(--af-success); }
+    .af-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .af-meta { font-size: 11.5px; color: var(--af-muted); font-variant-numeric: tabular-nums; }
+
+    .af-kv-row {
+      height: 30px; display: grid; grid-template-columns: 30px 38% minmax(0, 1fr);
+      border-bottom: 1px solid var(--af-border);
+      font-family: "JetBrains Mono", monospace; font-size: 11.5px;
+    }
+    .af-kv-row > span {
+      display: flex; align-items: center; min-width: 0; padding: 0 8px;
+      overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    }
+    .af-kv-row .af-v { border-left: 1px solid var(--af-border); }
+    .af-kv-row .af-var { color: var(--af-accent); }
+    .af-kv-row.ph > span { color: var(--af-muted); font-family: "Inter", system-ui, sans-serif; }
+    .af-cb {
+      width: 13px; height: 13px; border-radius: 4px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--af-accent-fill); color: #fff;
+    }
+    .af-cb svg { width: 9px; height: 9px; stroke-width: 3; }
+
+    .af-code {
+      flex: 1; min-height: 0; overflow: hidden; padding: 8px 0;
+      font-family: "JetBrains Mono", monospace; font-size: 11.5px; line-height: 19px; white-space: pre;
+    }
+    .af-ln { display: flex; }
+    .af-ln i { width: 40px; flex: none; padding-right: 14px; text-align: right; font-style: normal; color: var(--af-subtle); }
+    .af-k { color: var(--af-accent); } .af-s { color: var(--af-str); } .af-nu { color: var(--af-num); }
+    .af-l { color: var(--af-lit); } .af-p { color: var(--af-muted); }
+
+    .af-statusbar {
+      height: 26px; display: flex; align-items: center; gap: 14px; padding: 0 12px;
+      border-top: 1px solid var(--af-border); font-size: 11px; color: var(--af-muted);
+    }
+    .af-sb { display: inline-flex; align-items: center; gap: 6px; }
+    .af-sb svg { width: 12px; height: 12px; }
+    .af-statusbar .af-sp { flex: 1; }
+
+    /* Method colors for the feature cards below */
+    .mg { color: #34d399; font-weight: 800; font-size: 0.6rem; }
+    .mp { color: #f97316; font-weight: 800; font-size: 0.6rem; }
+    .md { color: #f87171; font-weight: 800; font-size: 0.6rem; }
+
+    @media (max-width: 1040px) {
+      .af-body { grid-template-columns: 44px minmax(0, 1fr); }
+      .af-side { display: none; }
+    }
+    @media (max-width: 900px) {
+      .af-body { height: auto; }
+      .af-env { display: none; }
+      .af-panes { flex-direction: column; }
+      .af-req { width: auto; border-right: none; border-bottom: 1px solid var(--af-border); }
+      .af-res { height: 240px; flex: none; }
+    }
+
+    @media (max-width: 680px) {
+      .frame-section { padding-left: 0; padding-right: 0; padding-bottom: 4rem; }
+      .app-frame { border-radius: 0; border-left: none; border-right: none; }
+      .af-rail, .af-tright { display: none; }
+      .af-body { grid-template-columns: minmax(0, 1fr); }
+    }
+    /* ── BENTO GRID ── */
+    .bento-section { max-width: 1140px; margin: 0 auto; padding: 0 2rem 7rem; }
+
+    .sec-label {
+      font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em;
+      text-transform: uppercase; color: var(--accent);
+      display: flex; align-items: center; gap: 0.5rem;
+      margin-bottom: 1.25rem;
+    }
+    .sec-label::before, .sec-label::after {
+      content: ''; flex: 0 0 18px; height: 1px;
+      background: rgba(249,115,22,0.4);
+    }
+
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      grid-template-rows: 200px 180px 180px;
+      gap: 10px;
+    }
+
+    @media (max-width: 900px) {
+      .bento {
+        grid-template-columns: repeat(2, 1fr);
+        grid-template-rows: auto;
+      }
+      /* Reset ALL explicit row/column placements — auto-placement takes over */
+      .b-a { grid-column: span 2; grid-row: auto; min-height: 340px; }
+      .b-g { grid-column: span 2; grid-row: auto; }
+      .b-b, .b-c, .b-d, .b-e, .b-f, .b-h { grid-column: span 1; grid-row: auto; }
+    }
+    @media (max-width: 540px) {
+      .bento { grid-template-columns: 1fr; }
+      .b-a  { grid-column: 1; grid-row: auto; min-height: 280px; }
+      .b-b, .b-c, .b-d, .b-e, .b-f, .b-g, .b-h { grid-column: 1; grid-row: auto; }
+    }
+
+    .bcard {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      padding: 1.5rem;
+      overflow: hidden; position: relative;
+      display: flex; flex-direction: column;
+      transition: border-color .2s, background .2s;
+    }
+    .bcard:hover { border-color: var(--bord2); background: var(--bg3); }
+
+    .bcard-label {
+      font-size: 0.65rem; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 0.5rem;
+    }
+    .bcard-title {
+      font-size: 0.95rem; font-weight: 700; color: var(--text);
+      letter-spacing: -0.01em; margin-bottom: 0.35rem;
+    }
+    .bcard-desc {
+      font-size: 0.78rem; color: var(--dim); line-height: 1.6;
+    }
+    .bcard-desc code {
+      font-family: "JetBrains Mono", monospace; font-size: 0.8em;
+      background: rgba(255,255,255,0.06); padding: 0.1em 0.3em;
+      border-radius: 4px; color: var(--accent);
+    }
+
+    /* Card positions */
+    .b-a { grid-column: 1 / 3; grid-row: 1 / 3; }
+    .b-b { grid-column: 3;     grid-row: 1; }
+    .b-c { grid-column: 4;     grid-row: 1; }
+    .b-d { grid-column: 3;     grid-row: 2; }
+    .b-e { grid-column: 4;     grid-row: 2; }
+    .b-f { grid-column: 1;     grid-row: 3; }
+    .b-g { grid-column: 2 / 4; grid-row: 3; }
+    .b-h { grid-column: 4;     grid-row: 3; }
+
+    /* ─ Card A: HTTP Engine animation ─ */
+    .b-a { padding: 1.5rem 1.5rem 0; }
+    .b-a .bcard-desc { margin-bottom: 1.25rem; }
+
+    .http-demo {
+      flex: 1; border-radius: 8px 8px 0 0;
+      background: var(--bg); border: 1px solid var(--border); border-bottom: none;
+      padding: 0.85rem 1rem; overflow: hidden;
+      font-family: "JetBrains Mono", monospace; font-size: 0.68rem; line-height: 1.8;
+    }
+
+    .hline { opacity: 0; transform: translateX(-6px); }
+    .hline.req { color: var(--dim); }
+    .hline.resp-ok { color: var(--green); font-weight: 600; }
+    .hline.resp-data { color: var(--dim); }
+    .hline .hkey { color: var(--blue); }
+    .hline .hval { color: var(--green); }
+    .hline .hacc { color: var(--accent); }
+    .hline .hms { color: var(--accent); font-weight: 600; }
+    .hsep { border: none; border-top: 1px solid var(--border); margin: 0.4rem 0; opacity: 0; }
+
+    @keyframes slide-in {
+      from { opacity: 0; transform: translateX(-6px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+
+    /* HTTP demo — each line gets its own looping keyframe so the whole thing cycles */
+    @keyframes hl1 { 0%{opacity:0;transform:translateX(-6px)} 5%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl2 { 0%,9%{opacity:0;transform:translateX(-6px)} 14%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl3 { 0%,15%{opacity:0;transform:translateX(-6px)} 20%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl4 { 0%,21%{opacity:0;transform:translateX(-6px)} 26%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl-sep { 0%,27%{opacity:0} 30%{opacity:1} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl6 { 0%,34%{opacity:0;transform:translateX(-6px)} 39%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl7 { 0%,41%{opacity:0;transform:translateX(-6px)} 46%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+    @keyframes hl8 { 0%,48%{opacity:0;transform:translateX(-6px)} 53%{opacity:1;transform:none} 76%{opacity:1} 88%{opacity:0} 100%{opacity:0} }
+
+    .hline:nth-child(1) { animation: hl1     7s ease-in-out infinite; }
+    .hline:nth-child(2) { animation: hl2     7s ease-in-out infinite; }
+    .hline:nth-child(3) { animation: hl3     7s ease-in-out infinite; }
+    .hline:nth-child(4) { animation: hl4     7s ease-in-out infinite; }
+    .hsep               { animation: hl-sep  7s ease-in-out infinite; }
+    .hline:nth-child(6) { animation: hl6     7s ease-in-out infinite; }
+    .hline:nth-child(7) { animation: hl7     7s ease-in-out infinite; }
+    .hline:nth-child(8) { animation: hl8     7s ease-in-out infinite; }
+
+    /* ─ Card B: No telemetry ─ */
+    .privacy-icon {
+      margin-top: auto; font-size: 2rem; line-height: 1;
+      filter: grayscale(0.2);
+    }
+    .privacy-stat {
+      margin-top: 0.5rem;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.7rem; color: var(--muted);
+    }
+
+    /* ─ Card C: Install size ─ */
+    .size-display {
+      margin-top: auto;
+      font-size: 2.4rem; font-weight: 900; letter-spacing: -0.04em;
+      color: var(--accent); line-height: 1;
+    }
+    .size-sub { font-size: 0.72rem; color: var(--muted); margin-top: 0.25rem; }
+
+    .size-bar { margin-top: 0.75rem; }
+    .size-bar-row {
+      display: flex; align-items: center; gap: 0.4rem;
+      font-family: "JetBrains Mono", monospace; font-size: 0.62rem;
+      color: var(--muted); margin-bottom: 0.25rem;
+    }
+    .size-bar-track {
+      flex: 1; height: 4px; border-radius: 2px;
+      background: var(--bg3); overflow: hidden;
+    }
+    .size-bar-fill {
+      height: 100%; border-radius: 2px;
+      animation: grow-bar 2s 0.5s cubic-bezier(0.4,0,0.2,1) forwards;
+      transform-origin: left; transform: scaleX(0);
+    }
+    @keyframes grow-bar { to { transform: scaleX(1); } }
+    .fill-us  { background: var(--accent);  width: 3%;   }
+    .fill-pm  { background: var(--red);     width: 100%; animation-delay: 0.7s; }
+    .fill-br  { background: var(--yellow);  width: 30%;  animation-delay: 0.9s; }
+
+    /* ─ Card D: Monaco Editor ─ */
+    .editor-mock {
+      margin-top: auto;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 0.65rem 0.75rem;
+      font-family: "JetBrains Mono", monospace; font-size: 0.68rem;
+      line-height: 1.7; overflow: hidden;
+    }
+    .editor-mock .ek { color: #c084fc; }
+    .editor-mock .es { color: #86efac; }
+    .editor-mock .en { color: #fb923c; }
+    .cursor {
+      display: inline-block; width: 2px; height: 0.85em;
+      background: var(--accent); vertical-align: text-bottom;
+      animation: blink 1s step-end infinite;
+    }
+    @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+
+    /* ─ Card E: Test Runner ─ */
+    .test-results {
+      margin-top: auto; display: flex; flex-direction: column; gap: 0.35rem;
+    }
+    .test-row {
+      display: flex; align-items: center; gap: 0.5rem;
+      font-family: "JetBrains Mono", monospace; font-size: 0.67rem;
+      opacity: 0; transform: translateX(-4px);
+    }
+    .test-row.pass { color: var(--text); }
+    .test-row.fail { color: var(--red); }
+    .test-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .tdot-pass { background: var(--green); }
+    .tdot-fail { background: var(--red); }
+    .test-ms { margin-left: auto; color: var(--muted); font-size: 0.6rem; }
+
+    .test-row:nth-child(1) { animation: slide-in .3s 0.4s forwards; }
+    .test-row:nth-child(2) { animation: slide-in .3s 0.9s forwards; }
+    .test-row:nth-child(3) { animation: slide-in .3s 1.4s forwards; }
+
+    .test-summary {
+      margin-top: 0.6rem; padding-top: 0.5rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.65rem; color: var(--muted);
+      display: flex; gap: 0.75rem;
+      opacity: 0; animation: slide-in .3s 2s forwards;
+    }
+    .ts-pass { color: var(--green); font-weight: 600; }
+    .ts-time { margin-left: auto; }
+
+    /* ─ Card F: Themes ─ */
+    .theme-dots {
+      display: flex; gap: 0.5rem; margin-top: auto; flex-wrap: wrap;
+    }
+    .tdot {
+      width: 28px; height: 28px; border-radius: 50%;
+      border: 2px solid transparent;
+      transition: transform .2s, border-color .2s;
+      cursor: default;
+    }
+    .tdot:hover { transform: scale(1.15); }
+    .tdot.active { border-color: rgba(255,255,255,0.3); }
+    .td-flame   { background: #f97316; animation: theme-pulse 3s 0s    infinite; }
+    .td-violet  { background: #8b5cf6; animation: theme-pulse 3s 0.5s  infinite; }
+    .td-cobalt  { background: #3b82f6; animation: theme-pulse 3s 1s    infinite; }
+    .td-emerald { background: #10b981; animation: theme-pulse 3s 1.5s  infinite; }
+    .td-rose    { background: #f43f5e; animation: theme-pulse 3s 2s    infinite; }
+    .td-midnight{ background: #6366f1; animation: theme-pulse 3s 2.5s  infinite; }
+
+    @keyframes theme-pulse {
+      0%,80%,100% { transform: scale(1); box-shadow: none; }
+      40% { transform: scale(1.12); box-shadow: 0 0 12px currentColor; }
+    }
+
+    /* ─ Card G: Layout toggle ─ */
+    .layout-demo {
+      flex: 1; margin-top: 0.75rem;
+      display: flex; align-items: center; justify-content: center; gap: 1rem;
+    }
+    .layout-frame {
+      border: 1px solid var(--bord2); border-radius: 6px;
+      overflow: hidden; background: var(--bg);
+      width: 120px; height: 80px;
+      flex-shrink: 0;
+    }
+    .lf-v {
+      display: grid; grid-template-rows: 1fr 1fr; height: 100%;
+    }
+    .lf-h {
+      display: grid; grid-template-columns: 1fr 1fr; height: 100%;
+    }
+    .lf-pane {
+      background: var(--bg2); border: 1px solid var(--border);
+    }
+    .lf-pane:first-child { background: var(--bg3); }
+    .layout-arrow {
+      font-size: 1rem; color: var(--muted);
+      animation: arrow-blink 2s ease-in-out infinite;
+    }
+    @keyframes arrow-blink { 0%,100% { opacity: 0.3; } 50% { opacity: 1; } }
+
+    /* ─ Card H: Collections ─ */
+    .coll-mini {
+      margin-top: auto;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; overflow: hidden;
+      font-size: 0.65rem; font-family: "JetBrains Mono", monospace;
+    }
+    .cm-row {
+      display: flex; align-items: center; gap: 0.35rem;
+      padding: 0.28rem 0.6rem; border-bottom: 1px solid var(--border);
+      color: var(--muted); opacity: 0;
+    }
+    .cm-row:last-child { border-bottom: none; }
+    .cm-row.cmsel { background: rgba(249,115,22,0.05); color: var(--text); }
+    .cm-row:nth-child(1) { animation: slide-in .25s 0.1s forwards; }
+    .cm-row:nth-child(2) { animation: slide-in .25s 0.3s forwards; }
+    .cm-row:nth-child(3) { animation: slide-in .25s 0.5s forwards; }
+    .cm-row:nth-child(4) { animation: slide-in .25s 0.7s forwards; }
+    .cm-row:nth-child(5) { animation: slide-in .25s 0.9s forwards; }
+
+    /* ── SCRIPTS ── */
+    .scripts-section { max-width: 1140px; margin: 0 auto; padding: 0 2rem 7rem; }
+    .scripts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 700px) { .scripts-grid { grid-template-columns: 1fr; } }
+
+    .script-card {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: var(--r); overflow: hidden;
+      transition: border-color .2s;
+    }
+    .script-card:hover { border-color: var(--bord2); }
+
+    .sc-head {
+      display: flex; align-items: center; gap: 0.5rem;
+      padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--border);
+      background: var(--bg3);
+    }
+    .scdot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .sd-pre  { background: var(--yellow); box-shadow: 0 0 6px rgba(251,191,36,.35); }
+    .sd-test { background: var(--green);  box-shadow: 0 0 6px rgba(52,211,153,.35); }
+    .sc-head span { font-size: 0.73rem; font-weight: 600; color: var(--dim); }
+
+    .script-card pre {
+      padding: 1.1rem 1rem; font-family: "JetBrains Mono", monospace;
+      font-size: 0.73rem; line-height: 1.75; color: #c8c8d8;
+      overflow-x: auto; tab-size: 2;
+    }
+    .pc { color: #5a5a7a; font-style: italic; }
+    .pk { color: #c084fc; }
+    .pf { color: #60a5fa; }
+    .ps { color: #86efac; }
+    .pn { color: #fb923c; }
+
+    /* ── COMPARE ── */
+    .compare-section { max-width: 980px; margin: 0 auto; padding: 0 2rem 7rem; }
+
+    .cmp-table {
+      width: 100%; border-collapse: separate; border-spacing: 0;
+      border: 1px solid var(--bord2); border-radius: var(--r);
+      overflow: hidden; font-size: 0.83rem;
+      min-width: 560px;
+    }
+    .cmp-table thead tr { background: var(--bg3); }
+    .cmp-table th {
+      padding: 0.9rem 1.1rem; font-size: 0.7rem; font-weight: 700;
+      color: var(--muted); text-align: left;
+      border-bottom: 1px solid var(--bord2);
+      letter-spacing: 0.05em; text-transform: uppercase;
+    }
+    .cmp-table th.cu { color: var(--accent); background: var(--alow); }
+    .cmp-table td {
+      padding: 0.75rem 1.1rem; border-bottom: 1px solid var(--border);
+      color: var(--dim); vertical-align: middle;
+    }
+    .cmp-table tr:last-child td { border-bottom: none; }
+    .cmp-table td.fname { color: var(--text); font-weight: 500; font-size: 0.8rem; }
+    .cmp-table td.cu { background: var(--alow); }
+    .cmp-table tbody tr:hover td { background: rgba(255,255,255,0.013); }
+    .cmp-table tbody tr:hover td.cu { background: rgba(249,115,22,0.045); }
+
+    .cv { color: var(--green); font-size: 0.82rem; font-weight: 600; }
+    .cx { color: var(--muted); font-size: 0.82rem; }
+    .cp { color: var(--yellow); font-size: 0.75rem; font-weight: 600; }
+    .table-note { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 1rem; }
+
+    /* ── ROADMAP ── */
+    .roadmap-section { max-width: 980px; margin: 0 auto; padding: 0 2rem 7rem; }
+
+    .rm-grid {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 12px; align-items: start;
+    }
+
+    .rm-group {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: var(--r); overflow: hidden;
+      transition: border-color .2s;
+    }
+    .rm-group:hover { border-color: var(--bord2); }
+
+    .rm-head {
+      display: flex; align-items: center; gap: 0.5rem;
+      padding: 0.65rem 0.95rem;
+      background: var(--bg3); border-bottom: 1px solid var(--border);
+    }
+    .rm-head span { font-size: 0.73rem; font-weight: 600; color: var(--dim); }
+    .rm-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .rd-flow   { background: var(--accent); box-shadow: 0 0 6px rgba(249,115,22,.40); }
+    .rd-proto  { background: var(--blue);   box-shadow: 0 0 6px rgba(96,165,250,.35); }
+    .rd-script { background: var(--purple); box-shadow: 0 0 6px rgba(167,139,250,.35); }
+
+    .rm-item { padding: 0.8rem 0.95rem; border-bottom: 1px solid var(--border); }
+    .rm-item:last-child { border-bottom: none; }
+    .rm-item-top {
+      display: flex; align-items: baseline; gap: 0.55rem; flex-wrap: wrap;
+    }
+    .rm-item-t {
+      font-size: 0.85rem; font-weight: 700; color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .rm-item-t a { color: var(--text); }
+    .rm-item-t a:hover { color: var(--accent); text-decoration: none; }
+    .rm-item-t code {
+      font-family: "JetBrains Mono", monospace; font-size: 0.85em;
+      background: rgba(255,255,255,0.06); padding: 0.1em 0.3em;
+      border-radius: 4px; color: var(--accent);
+    }
+    .rm-item-d {
+      font-size: 0.78rem; color: var(--dim);
+      line-height: 1.6; margin-top: 0.3rem;
+    }
+
+    .rm-chip {
+      flex-shrink: 0; padding: 0.12rem 0.45rem; border-radius: 4px;
+      font-size: 0.6rem; font-weight: 700; letter-spacing: 0.04em;
+      text-transform: uppercase; white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .ch-ship { background: rgba(52,211,153,0.12);  color: var(--green);  border-color: rgba(52,211,153,0.22); }
+    .ch-next { background: var(--adim);             color: var(--accent); border-color: rgba(249,115,22,0.22); }
+    .ch-plan { background: rgba(96,165,250,0.10);  color: var(--blue);   border-color: rgba(96,165,250,0.20); }
+    .ch-exp  { background: rgba(167,139,250,0.10); color: var(--purple); border-color: rgba(167,139,250,0.20); }
+
+    /* Flows carries the section: full width, accent framed */
+    .rm-lead {
+      grid-column: 1 / -1;
+      border-color: rgba(249,115,22,0.28);
+      position: relative;
+    }
+    .rm-lead::before {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 0%, rgba(249,115,22,0.06) 0%, transparent 65%);
+    }
+    .rm-lead .rm-head { background: var(--adim); border-bottom-color: rgba(249,115,22,0.18); }
+    .rm-lead .rm-head span { color: var(--text); }
+    .rm-lead-items { display: grid; grid-template-columns: 1fr 1fr; position: relative; }
+    .rm-lead-items .rm-item { border-bottom: none; border-right: 1px solid var(--border); }
+    .rm-lead-items .rm-item:last-child { border-right: none; }
+    .rm-lead .rm-item-t { font-size: 0.95rem; }
+    .rm-lead .rm-item-d { font-size: 0.8rem; }
+
+    @media (max-width: 700px) {
+      .rm-grid { grid-template-columns: 1fr; }
+      .rm-lead-items { grid-template-columns: 1fr; }
+      .rm-lead-items .rm-item { border-right: none; border-bottom: 1px solid var(--border); }
+      .rm-lead-items .rm-item:last-child { border-bottom: none; }
+    }
+
+    /* ── DOWNLOAD ── */
+    .dl-section { max-width: 820px; margin: 0 auto; padding: 0 2rem 7rem; }
+
+    .dl-top {
+      border: 1px solid var(--bord2); border-radius: 16px;
+      padding: 2.5rem; text-align: center; margin-bottom: 1rem;
+      background: var(--bg2); position: relative; overflow: hidden;
+    }
+    .dl-top::before {
+      content: ''; position: absolute; inset: 0;
+      background: radial-gradient(ellipse at 50% 0%, rgba(249,115,22,0.07) 0%, transparent 60%);
+      pointer-events: none;
+    }
+    .dl-top::after {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(249,115,22,0.5), transparent);
+    }
+
+    .dl-top h2 {
+      font-size: 2rem; font-weight: 800; letter-spacing: -0.03em; margin-bottom: 0.5rem;
+    }
+    .dl-top p { font-size: 0.9rem; color: var(--dim); margin-bottom: 1.75rem; }
+
+    .dl-btn {
+      display: inline-flex; align-items: center; gap: 0.6rem;
+      padding: 0.85rem 2.25rem; font-size: 1rem; font-weight: 700;
+      color: #fff; background: var(--accent); border-radius: var(--rs);
+      box-shadow: 0 4px 28px rgba(249,115,22,0.32);
+      transition: all .2s; margin-bottom: 0.75rem;
+    }
+    .dl-btn:hover { background: #ea6c10; transform: translateY(-1px); text-decoration: none;
+      box-shadow: 0 8px 36px rgba(249,115,22,0.42); }
+    .dl-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2.5; }
+    .dl-ver { font-size: 0.74rem; color: var(--muted); display: block; }
+
+    .dl-plats {
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      gap: 0.75rem; margin-top: 1.5rem;
+    }
+    @media (max-width: 540px) { .dl-plats { grid-template-columns: 1fr; } }
+
+    .dl-plat {
+      display: flex; flex-direction: column; align-items: center; gap: 0.35rem;
+      padding: 1.25rem 0.75rem; background: var(--bg3);
+      border: 1px solid var(--border); border-radius: var(--rs);
+      text-decoration: none; transition: all .2s; cursor: pointer;
+    }
+    .dl-plat:hover { border-color: rgba(249,115,22,0.35); transform: translateY(-2px); text-decoration: none; }
+    .dl-plat-ico { font-size: 1.4rem; }
+    .dl-plat-name { font-size: 0.85rem; font-weight: 700; color: var(--text); }
+    .dl-plat-fmt { font-family: "JetBrains Mono", monospace; font-size: 0.62rem; color: var(--muted); text-align: center; line-height: 1.6; }
+    .dl-plat-cta { font-size: 0.7rem; font-weight: 600; color: var(--accent); }
+
+    .src-block {
+      background: var(--bg2); border: 1px solid var(--bord2);
+      border-radius: var(--r); overflow: hidden;
+    }
+    .src-top {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--border);
+      background: var(--bg3);
+    }
+    .src-top span {
+      font-size: 0.7rem; font-weight: 700; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .src-block pre {
+      padding: 1.1rem; font-family: "JetBrains Mono", monospace;
+      font-size: 0.77rem; line-height: 1.8; color: #c8c8d8; overflow-x: auto;
+    }
+    .pc2 { color: var(--muted); font-style: italic; }
+    .pcmd { color: var(--accent); }
+
+    .req-note {
+      font-size: 0.75rem; color: var(--muted); text-align: center;
+      margin-top: 0.9rem; line-height: 1.7;
+    }
+
+    /* ── FOOTER ── */
+    footer {
+      border-top: 1px solid var(--border); padding: 1.75rem 2rem;
+      text-align: center; font-size: 0.78rem; color: var(--muted);
+    }
+    footer a { color: var(--muted); }
+    footer a:hover { color: var(--dim); text-decoration: none; }
+
+    /* ── RESPONSIVE ── */
+    .nav-links { display: flex; align-items: center; gap: 0.1rem; }
+    .cmp-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: var(--r); }
+    .script-card pre { overflow-x: auto; }
+
+    /* Mobile feature list — hidden on desktop */
+    .mob-features { display: none; }
+
+    /* Mobile compare stats — hidden on desktop */
+    .mob-compare { display: none; }
+
+    @media (max-width: 680px) {
+      /* NAV */
+      nav { padding: 0 1rem; gap: 0.2rem; }
+      .nav-links { display: none; }
+      .nav-gh { display: none; }
+      .logo-ver { display: none; }
+
+      /* HERO */
+      .hero { padding: 3rem 1.25rem 2.5rem; }
+      .hero p { font-size: 0.92rem; }
+      .hero-cta { flex-direction: column; align-items: stretch; }
+      .btn-dl, .btn-gh { justify-content: center; padding: 0.75rem 1.25rem; }
+
+      /* Hide desktop-heavy sections, show mobile alternates */
+      .frame-section { display: none; }
+      .bento { display: none; }
+      .mob-features { display: flex; flex-direction: column; gap: 0; }
+      .cmp-table { display: none; }
+      .mob-compare { display: grid; }
+
+      /* Section spacing */
+      .bento-section, .scripts-section, .compare-section, .roadmap-section, .dl-section
+        { padding-left: 1.25rem; padding-right: 1.25rem; padding-bottom: 3.5rem; }
+
+      /* Scripts */
+      .scripts-grid { grid-template-columns: 1fr; }
+      .script-card pre { font-size: 0.68rem; }
+
+      /* Download */
+      .dl-top { padding: 1.75rem 1.25rem; }
+      .dl-top h2 { font-size: 1.5rem; }
+      .dl-top p { font-size: 0.85rem; }
+      .dl-plats { grid-template-columns: 1fr; gap: 0.5rem; }
+      .dl-plat { flex-direction: row; justify-content: flex-start; gap: 1rem; padding: 0.9rem 1rem; }
+      .dl-btn { width: 100%; justify-content: center; }
+      .src-block pre { font-size: 0.7rem; }
+      .table-note { display: none; }
+    }
+
+    @media (max-width: 380px) {
+      .hero h1 { font-size: 2rem; }
+      .nav-dl { padding: 0.3rem 0.65rem; font-size: 0.78rem; }
+    }
+
+    /* ── MOBILE FEATURE LIST ── */
+    .mob-feat {
+      display: flex; align-items: flex-start; gap: 1rem;
+      padding: 1.1rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .mob-feat:last-child { border-bottom: none; }
+    .mob-feat-ic {
+      width: 36px; height: 36px; border-radius: 9px;
+      background: var(--adim); border: 1px solid rgba(249,115,22,0.15);
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .mob-feat-ic svg { width: 16px; height: 16px; stroke: var(--accent); fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .mob-feat-t { font-size: 0.88rem; font-weight: 700; color: var(--text); margin-bottom: 0.2rem; }
+    .mob-feat-d { font-size: 0.78rem; color: var(--dim); line-height: 1.55; }
+    .mob-feat-d code { font-family: "JetBrains Mono", monospace; font-size: 0.82em; background: var(--bg3); padding: 0.1em 0.3em; border-radius: 3px; color: var(--accent); }
+
+    /* ── MOBILE COMPARE ── */
+    .mob-compare {
+      grid-template-columns: 1fr 1fr;
+      gap: 0.6rem; margin-bottom: 1.5rem;
+    }
+    .mob-stat {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: var(--rs); padding: 1rem;
+    }
+    .mob-stat-v {
+      font-size: 1.25rem; font-weight: 900; letter-spacing: -0.03em;
+      color: var(--accent); margin-bottom: 0.2rem;
+    }
+    .mob-stat-l { font-size: 0.7rem; color: var(--muted); line-height: 1.4; }
+    .mob-why {
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: var(--r); padding: 1.1rem 1.25rem;
+      grid-column: span 2;
+    }
+    .mob-why-title { font-size: 0.78rem; font-weight: 700; color: var(--text); margin-bottom: 0.65rem; }
+    .mob-why-row {
+      display: flex; align-items: center; gap: 0.6rem;
+      font-size: 0.76rem; color: var(--dim); padding: 0.3rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .mob-why-row:last-child { border-bottom: none; }
+    .mob-why-row .cv { color: var(--green); font-weight: 700; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+<!-- NAV -->
+<nav>
+  <a href="#" class="logo">
+    <div class="logo-mark"><img src="nyawit-logo.png" alt="Nyawit API" /></div>
+    NYAWIT API
+    <span class="logo-ver" id="logoVer">v0.4.0</span>
+  </a>
+  <div class="nav-sp"></div>
+  <div class="nav-links">
+    <a href="#features" class="nav-a">Fitur</a>
+    <a href="#quickstart" class="nav-a">Mulai Cepat</a>
+    <a href="#roadmap" class="nav-a">Roadmap</a>
+    <a href="scripting.html" class="nav-a">Docs</a>
+    <a href="index.html" class="nav-a">English</a>
+  </div>
+  <a href="https://github.com/nyawit-dev/nyawit-api-rust" class="nav-gh" target="_blank" rel="noopener">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+    GitHub
+  </a>
+  <a href="#download" class="nav-dl">Unduh</a>
+</nav>
+
+<!-- Pemberitahuan versi parsial -->
+<div style="max-width:860px;margin:0 auto;padding:1.25rem 2rem 0">
+  <p style="border:1px solid rgba(249,115,22,0.35);background:rgba(249,115,22,0.06);border-radius:8px;padding:0.85rem 1.1rem;font-size:0.85rem;color:var(--dim);line-height:1.7">
+    <strong style="color:var(--accent)">Versi Indonesia parsial/ringkas.</strong>
+    Halaman ini hanya menerjemahkan bagian utama: hero, fitur utama, mulai cepat, dan roadmap ringkas.
+    Bagian lain (detail rilis 0.4.0, scripting, dan perbandingan) sengaja tidak diterjemahkan di sini.
+    Untuk versi lengkap, buka <a href="index.html">versi Inggris lengkap</a>.
+  </p>
+</div>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-kicker">Dibangun dengan Rust dan iced &nbsp;·&nbsp; <span>Lisensi MIT</span></div>
+  <h1>Berhenti membayar klien API-mu. <em>Serius.</em></h1>
+  <p>Saya ingin klien API yang menjaga data saya tetap di mesin saya dan tidak meminta saya login, jadi saya menulis Nyawit API dalam Rust. Ini gratis dan open source. Versi 0.4.0 adalah perombakan UI.</p>
+  <div class="hero-cta">
+    <a href="#download" class="btn-dl">
+      Unduh Gratis
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+    </a>
+    <a href="https://github.com/nyawit-dev/nyawit-api-rust" class="btn-gh" target="_blank" rel="noopener">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+      Lihat Sumber
+    </a>
+    <a href="scripting.html" class="btn-gh">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+      Dokumentasi
+    </a>
+  </div>
+</section>
+
+<!-- FITUR UTAMA -->
+<section class="bento-section" id="features">
+  <div class="sec-label">Fitur Utama</div>
+  <div class="bento">
+
+    <div class="bcard b-a">
+      <div class="bcard-label">Inti</div>
+      <div class="bcard-title">Engine HTTP Rust native</div>
+      <div class="bcard-desc">Request berjalan melalui <code>reqwest</code>, bukan browser, jadi tidak ada batasan CORS. Respons terkompresi didekode, dan Anda melihat header serta ukurannya apa adanya dari jaringan.</div>
+      <div class="http-demo">
+        <div class="hline req"><span class="hacc">&rarr;</span> POST /auth/login HTTP/1.1</div>
+        <div class="hline req"><span class="hkey">Authorization:</span> <span class="hval">Bearer ey••••••</span></div>
+        <div class="hline req"><span class="hkey">Content-Type:</span> <span class="hval">application/json</span></div>
+        <div class="hline req"><span class="hkey">X-Tenant:</span> <span class="hval">acme</span></div>
+        <hr class="hsep"/>
+        <div class="hline resp-ok">&larr; HTTP/1.1 200 OK &nbsp;<span class="hms">48ms</span></div>
+        <div class="hline resp-data"><span class="hkey">"token":</span> <span class="hval">"eyJhbGci..."</span></div>
+        <div class="hline resp-data"><span class="hkey">"role":</span> <span class="hval">"admin"</span></div>
+      </div>
+    </div>
+
+    <div class="bcard b-b">
+      <div class="bcard-label">Privasi</div>
+      <div class="bcard-title">Nol telemetri</div>
+      <div class="bcard-desc">Koleksi, riwayat, dan environment tetap di mesin Anda. Tanpa analitik, tanpa laporan crash, dan tanpa panggilan jaringan yang tidak Anda mulai sendiri.</div>
+      <div class="privacy-icon">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+      </div>
+      <div class="privacy-stat">0 byte terkirim ke kami. Selamanya.</div>
+    </div>
+
+    <div class="bcard b-c">
+      <div class="bcard-label">Ringan</div>
+      <div class="bcard-title">Ukuran instalasi</div>
+      <div class="size-display">~30<span style="font-size:1.2rem;color:var(--dim)">MB</span></div>
+      <div class="size-bar">
+        <div class="size-bar-row">
+          <span style="color:var(--accent);width:68px">Nyawit API</span>
+          <div class="size-bar-track"><div class="size-bar-fill fill-us"></div></div>
+          <span>~30 MB</span>
+        </div>
+        <div class="size-bar-row">
+          <span style="color:var(--red);width:68px">Postman</span>
+          <div class="size-bar-track"><div class="size-bar-fill fill-pm"></div></div>
+          <span>350 MB</span>
+        </div>
+        <div class="size-bar-row">
+          <span style="color:var(--yellow);width:68px">Bruno</span>
+          <div class="size-bar-track"><div class="size-bar-fill fill-br"></div></div>
+          <span>100 MB</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bcard b-d">
+      <div class="bcard-label">Editor</div>
+      <div class="bcard-title">Editor kode bawaan</div>
+      <div class="editor-mock">
+        <span class="ek">const</span> body = {<br>
+        &nbsp;&nbsp;<span class="ek">email</span>: <span class="es">"user@x.com"</span>,<br>
+        &nbsp;&nbsp;<span class="ek">role</span>: <span class="es">"admin"<span class="cursor"></span></span><br>
+        }
+      </div>
+    </div>
+
+    <div class="bcard b-e">
+      <div class="bcard-label">Kontrol versi</div>
+      <div class="bcard-title">Git untuk koleksi</div>
+      <div class="test-results">
+        <div class="test-row pass">
+          <div class="test-dot tdot-pass"></div>
+          commit, branch, restore
+          <span class="test-ms">lokal</span>
+        </div>
+        <div class="test-row pass">
+          <div class="test-dot tdot-pass"></div>
+          clone / pull / push
+          <span class="test-ms">remote</span>
+        </div>
+        <div class="test-row pass">
+          <div class="test-dot tdot-pass"></div>
+          rahasia tidak masuk commit
+          <span class="test-ms">aman</span>
+        </div>
+        <div class="test-summary">
+          <span class="ts-pass">git Anda, kunci Anda</span>
+          <span class="ts-time">SQLite tetap sumber kebenaran lokal</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bcard b-f">
+      <div class="bcard-label">Tema</div>
+      <div class="bcard-title">Delapan tema</div>
+      <div class="bcard-desc">Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized, dan Light, dipilih dari kartu pratinjau di Pengaturan.</div>
+      <div class="theme-dots">
+        <div class="tdot td-flame active"></div>
+        <div class="tdot td-violet"></div>
+        <div class="tdot td-cobalt"></div>
+        <div class="tdot td-emerald"></div>
+        <div class="tdot td-rose"></div>
+        <div class="tdot td-midnight"></div>
+      </div>
+    </div>
+
+    <div class="bcard b-g">
+      <div class="bcard-label">Kecepatan</div>
+      <div class="bcard-title">Palet perintah</div>
+      <div class="bcard-desc">Ctrl/Cmd+K mencari tab terbuka, request tersimpan, riwayat, dan perintah, dikelompokkan per kategori.</div>
+      <div class="coll-mini" style="margin-top:.7rem">
+        <div class="cm-row" style="color:var(--accent)">⌘K  cari request, tab, riwayat…</div>
+        <div class="cm-row cmsel">Kirim Request</div>
+        <div class="cm-row">Tab Baru</div>
+        <div class="cm-row">Impor cURL dari Clipboard</div>
+      </div>
+    </div>
+
+    <div class="bcard b-h">
+      <div class="bcard-label">Organisasi</div>
+      <div class="bcard-title">Koleksi &amp; workspace YAML</div>
+      <div class="bcard-desc">Workspace file berupa folder <code>*.nyawit.yaml</code> yang bisa di-commit ke Git.</div>
+      <div class="coll-mini">
+        <div class="cm-row"><span class="mp" style="font-size:.58rem">POST</span> /login</div>
+        <div class="cm-row cmsel"><span class="mg" style="font-size:.58rem">GET</span> /me</div>
+        <div class="cm-row"><span class="mp" style="font-size:.58rem">POST</span> /refresh</div>
+        <div class="cm-row"><span class="mg" style="font-size:.58rem">GET</span> /users</div>
+        <div class="cm-row"><span class="md" style="font-size:.58rem">DEL</span> /users/:id</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="rm-grid" style="margin-top:12px">
+    <div class="rm-group">
+      <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Format, autentikasi &amp; proxy</span></div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Impor &amp; ekspor</div></div>
+        <div class="rm-item-d">Impor koleksi Bruno/OpenCollection, Postman, Insomnia, OpenAPI, dan AsyncAPI. Workspace YAML (<code>*.nyawit.yaml</code>) adalah format file native-nya.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">OAuth2</div></div>
+        <div class="rm-item-d">Alur authorization code + PKCE, dengan tombol &ldquo;Get token&rdquo; di UI. Selain itu ada Bearer, Basic, API key, Cookie, dan JWT.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Proxy PAC (subset)</div></div>
+        <div class="rm-item-d">Evaluator PAC subset yang deterministik di engine proxy — bukan mesin JavaScript penuh.</div>
+      </div>
+    </div>
+    <div class="rm-group">
+      <div class="rm-head"><div class="rm-dot rd-script"></div><span>Engine — apa adanya, tanpa UI</span></div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">gRPC unary</div></div>
+        <div class="rm-item-d">Engine gRPC dengan reflection dan panggilan unary dinamis sudah ada di kode. Belum ada UI dan belum ada streaming — jadi jangan mengira ini bisa diklik dari aplikasi.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Mock server</div></div>
+        <div class="rm-item-d">Engine mock server HTTP sudah ada di kode, tanpa UI khusus untuk menjalankannya.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">SSE parser &amp; runner CLI</div></div>
+        <div class="rm-item-d">Parser Server-Sent Events (<code>text/event-stream</code>) ada di engine HTTP. Runner berjalan lewat <code>nyawit-cli run</code> dari terminal/CI (keluar dengan status 1 bila ada yang gagal) dan juga dari dalam aplikasi lewat dialog <em>Run collection</em> dengan laporan HTML/JUnit.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Daftar fitur mobile (tersembunyi di desktop) -->
+  <div class="mob-features">
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg></div>
+      <div><div class="mob-feat-t">HTTP Rust native</div><div class="mob-feat-d">Request melalui reqwest, bukan browser, jadi tidak ada batasan CORS. Respons terkompresi didekode.</div></div>
+    </div>
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></div>
+      <div><div class="mob-feat-t">Nol telemetri</div><div class="mob-feat-d">Data Anda tetap di mesin Anda. Tanpa analitik, dan tanpa panggilan jaringan yang tidak Anda mulai.</div></div>
+    </div>
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+      <div><div class="mob-feat-t">Git untuk koleksi</div><div class="mob-feat-d">Commit, branch, dan restore. Clone, pull, dan push memakai git sistem Anda. Token dan kata sandi tidak masuk commit.</div></div>
+    </div>
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div>
+      <div><div class="mob-feat-t">WebSocket</div><div class="mob-feat-d">Ketik URL ws atau wss dan panel beralih ke mode WebSocket. Kirim dan terima pada feed langsung.</div></div>
+    </div>
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></div>
+      <div><div class="mob-feat-t">Koleksi &amp; workspace YAML</div><div class="mob-feat-d">Folder, drag and drop, dan workspace file <code>*.nyawit.yaml</code>. Riwayat tersimpan di SQLite lokal.</div></div>
+    </div>
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+      <div><div class="mob-feat-t">Semua jenis auth</div><div class="mob-feat-d">Bearer, Basic, API key, Cookie, JWT, dan OAuth2, dengan <code>{{variabel}}</code> di setiap field.</div></div>
+    </div>
+    <div class="mob-feat">
+      <div class="mob-feat-ic"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div>
+      <div><div class="mob-feat-t">Runner baris perintah</div><div class="mob-feat-d"><code>nyawit-cli run</code> mengirim koleksi dari terminal atau CI dan keluar non-nol bila request gagal. Engine gRPC unary, mock server, dan SSE parser ada di kode tanpa UI.</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- MULAI CEPAT -->
+<section class="scripts-section" id="quickstart">
+  <div class="sec-label">Mulai Cepat</div>
+  <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">Mulai dalam beberapa langkah</h2>
+  <p style="font-size:.95rem;color:var(--dim);max-width:560px;line-height:1.75;margin-bottom:2rem">Unduh aplikasinya, buat request pertama Anda, lalu simpan koleksi sebagai folder YAML bila ingin ikut version control. Tidak perlu akun dan tidak ada telemetri.</p>
+  <div class="scripts-grid">
+    <div class="script-card">
+      <div class="sc-head"><div class="scdot sd-pre"></div><span>1. Unduh &amp; pasang</span></div>
+      <pre><span class="pc">// macOS (.dmg universal), Windows (.zip),
+// Linux (.tar.gz) — lihat bagian Unduh di bawah
+// untuk tautan rilis terbaru.</span></pre>
+    </div>
+    <div class="script-card">
+      <div class="sc-head"><div class="scdot sd-test"></div><span>2. Request pertama Anda</span></div>
+      <pre><span class="pc">// Buat koleksi, tambah request, isi URL-nya:</span>
+<span class="pf">GET</span> {{base_url}}/users/me
+<span class="pc">// lalu tekan Send. Tambahkan header, auth,
+// body, dan environment seperlunya.</span></pre>
+    </div>
+  </div>
+  <div class="src-block" style="margin-top:12px">
+    <div class="src-top">
+      <span>3. Runner CLI &amp; bangun dari sumber</span>
+      <a href="https://github.com/nyawit-dev/nyawit-api-rust/blob/master/docs/DEVELOPMENT.md" style="font-size:.72rem;color:var(--accent);font-weight:600" target="_blank" rel="noopener">docs/DEVELOPMENT.md →</a>
+    </div>
+    <pre><span class="pc2"># Kirim satu koleksi dari terminal / CI (status keluar 1 bila gagal)</span>
+<span class="pcmd">nyawit-cli run</span> koleksi-kamu.postman_collection.json --var base_url=https://staging.example.com
+
+<span class="pc2"># Atau bangun sendiri (butuh Rust 1.88+, compiler C, dan CMake)</span>
+<span class="pcmd">git clone</span> https://github.com/nyawit-dev/nyawit-api-rust
+<span class="pcmd">cd</span> nyawit-api-rust
+<span class="pcmd">cargo build --release</span></pre>
+  </div>
+  <p class="req-note">
+    Detail lengkapnya ada di <a href="https://github.com/nyawit-dev/nyawit-api-rust/blob/master/docs/DEVELOPMENT.md" target="_blank" rel="noopener">docs/DEVELOPMENT.md</a> dan format workspace dijelaskan di <a href="WORKSPACE-FORMAT.md">WORKSPACE-FORMAT.md</a>.
+  </p>
+</section>
+
+<!-- ROADMAP RINGKAS -->
+<section class="roadmap-section" id="roadmap">
+  <div class="sec-label">Roadmap</div>
+  <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">Yang akan datang berikutnya</h2>
+  <p style="font-size:.95rem;color:var(--dim);max-width:520px;line-height:1.75;margin-bottom:2rem">Ini ringkasan roadmap versi Inggris. Tidak ada di daftar ini yang merupakan janji atau tanggal.</p>
+
+  <div class="rm-grid">
+    <div class="rm-group rm-lead">
+      <div class="rm-head"><div class="rm-dot rd-flow"></div><span>Flows</span></div>
+      <div class="rm-lead-items">
+        <div class="rm-item">
+          <div class="rm-item-top">
+            <div class="rm-item-t">Saved flows</div>
+            <span class="rm-chip ch-next">Berikutnya</span>
+          </div>
+          <div class="rm-item-d">Rantai request bernama yang berjalan dari awal sampai akhir sesuai permintaan, dan nilai dari satu respons mengalir ke request berikutnya.</div>
+        </div>
+        <div class="rm-item">
+          <div class="rm-item-top">
+            <div class="rm-item-t">Tangkap browser menjadi flow</div>
+            <span class="rm-chip ch-exp">Dijajaki</span>
+          </div>
+          <div class="rm-item-d">Browser dari dalam Nyawit API yang merekam request aplikasi nyata, lalu menulisnya menjadi flow.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rm-group">
+      <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Protokol &amp; format</span></div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">GraphQL</div><span class="rm-chip ch-ship">Rilis 0.3.15</span></div>
+        <div class="rm-item-d">Jenis body GraphQL dengan pane Query dan Variables. Kesadaran skema GraphQL (autocomplete &amp; validasi) masih direncanakan.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">gRPC</div><span class="rm-chip ch-plan">Engine unary tersedia</span></div>
+        <div class="rm-item-d">Reflection + panggilan unary dinamis sudah ada sebagai engine. UI dan streaming masih direncanakan.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Collection runner</div><span class="rm-chip ch-ship">CLI 0.4.0</span></div>
+        <div class="rm-item-d"><code>nyawit-cli run</code> mengirim seluruh koleksi secara berurutan dan mencetak setiap hasil. Runner yang sama juga tersedia di dalam aplikasi (menu <em>Run collection</em> pada koleksi) dengan ekspor laporan HTML/JUnit.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Impor OpenAPI YAML</div><span class="rm-chip ch-ship">Rilis 0.3.15</span></div>
+        <div class="rm-item-d">Pemilih file impor menerima spesifikasi Swagger/OpenAPI <code>.yaml</code>/<code>.yml</code>, bukan hanya <code>.json</code>.</div>
+      </div>
+    </div>
+
+    <div class="rm-group">
+      <div class="rm-head"><div class="rm-dot rd-script"></div><span>Engine scripting</span></div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t"><a href="scripting.html#builtins"><code>contains</code></a></div><span class="rm-chip ch-ship">Rilis 0.3.13</span></div>
+        <div class="rm-item-d">Uji substring dan keanggotaan di script pre-request dan test. Pada objek, menguji apakah sebuah kunci ada.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Loop &amp; helper array, regex, hashing</div><span class="rm-chip ch-plan">Direncanakan</span></div>
+        <div class="rm-item-d">Engine saat ini punya AES dan base64. Belum ada fungsi hash/HMAC mandiri, loop, atau pencocokan regex.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top"><div class="rm-item-t">Kode generasi selain cURL</div><span class="rm-chip ch-plan">Direncanakan</span></div>
+        <div class="rm-item-d">Ekspor request sebagai kode untuk bahasa dan klien lain. Ekspor cURL sudah berfungsi hari ini.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- UNDUH -->
+<section class="dl-section" id="download">
+  <div class="sec-label" style="justify-content:center">Unduh</div>
+  <div class="dl-top">
+    <h2>Dapatkan Nyawit API</h2>
+    <p>Gratis, open source, sekitar 30 MB. Tanpa daftar dan tanpa telemetri.</p>
+    <a class="dl-btn" href="https://github.com/nyawit-dev/nyawit-api-rust/releases/latest" target="_blank" rel="noopener">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+      Unduh Rilis Terbaru
+    </a><br>
+    <span class="dl-ver"><span id="dlVer">v0.4.0</span> · macOS · Windows · Linux · Lisensi MIT</span>
+    <div class="dl-plats">
+      <a class="dl-plat" href="https://github.com/nyawit-dev/nyawit-api-rust/releases/latest" target="_blank" rel="noopener">
+        <div class="dl-plat-name">macOS</div>
+        <div class="dl-plat-fmt">Universal .dmg<br>Apple Silicon + Intel</div>
+        <div class="dl-plat-cta">Unduh →</div>
+      </a>
+      <a class="dl-plat" href="https://github.com/nyawit-dev/nyawit-api-rust/releases/latest" target="_blank" rel="noopener">
+        <div class="dl-plat-name">Windows</div>
+        <div class="dl-plat-fmt">x86_64 dan arm64 .zip</div>
+        <div class="dl-plat-cta">Unduh →</div>
+      </a>
+      <a class="dl-plat" href="https://github.com/nyawit-dev/nyawit-api-rust/releases/latest" target="_blank" rel="noopener">
+        <div class="dl-plat-name">Linux</div>
+        <div class="dl-plat-fmt">x86_64 dan arm64 .tar.gz</div>
+        <div class="dl-plat-cta">Unduh →</div>
+      </a>
+    </div>
+  </div>
+
+  <div class="src-block">
+    <div class="src-top">
+      <span>Bangun dari sumber</span>
+      <a href="https://github.com/nyawit-dev/nyawit-api-rust" style="font-size:.72rem;color:var(--accent);font-weight:600" target="_blank" rel="noopener">Lihat di GitHub →</a>
+    </div>
+    <pre><span class="pc2"># Butuh Rust 1.88+, compiler C, dan CMake</span>
+<span class="pcmd">git clone</span> https://github.com/nyawit-dev/nyawit-api-rust
+<span class="pcmd">cd</span> nyawit-api-rust
+<span class="pcmd">cargo build --release</span></pre>
+  </div>
+  <p class="req-note">
+    Butuh <a href="https://www.rust-lang.org/tools/install" target="_blank" rel="noopener">toolchain Rust</a> (1.88 atau lebih baru), ditambah compiler C dan CMake untuk libgit2, OpenSSL, dan SQLite yang di-vendor. <code style="font-family:'JetBrains Mono',monospace">cargo build --release -p nyawit-cli</code> membangun runner baris perintah. Panduan lengkapnya ada di <a href="https://github.com/nyawit-dev/nyawit-api-rust/blob/master/docs/DEVELOPMENT.md" target="_blank" rel="noopener">docs/DEVELOPMENT.md</a>.
+  </p>
+</section>
+
+<footer>
+  <p>
+    Versi Indonesia parsial/ringkas — <a href="index.html">versi Inggris lengkap</a>
+    &nbsp;·&nbsp;
+    Dibuat oleh <a href="https://github.com/nyawit-dev" target="_blank" rel="noopener">Nyawit Dev</a>
+    &nbsp;·&nbsp;
+    Fork dari <a href="https://github.com/rust-man-org/rustman" target="_blank" rel="noopener">Rustman</a> oleh <a href="https://github.com/animeshchaudhri" target="_blank" rel="noopener">Animesh Chaudhri</a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/nyawit-dev/nyawit-api-rust" target="_blank" rel="noopener">GitHub</a>
+    &nbsp;·&nbsp;
+    Lisensi MIT
+    &nbsp;·&nbsp;
+    <a href="https://github.com/nyawit-dev/nyawit-api-rust/issues" target="_blank" rel="noopener">Laporkan bug</a>
+  </p>
+</footer>
+<script>
+  // Pull the live version straight from Cargo.toml on GitHub, so this page
+  // never drifts out of sync with an actual release the way a hand-edited
+  // badge does. Falls back to the hardcoded text already in the markup
+  // (kept roughly current) if the fetch fails for any reason.
+  fetch("https://raw.githubusercontent.com/nyawit-dev/nyawit-api-rust/master/Cargo.toml")
+    .then((res) => (res.ok ? res.text() : Promise.reject(res.status)))
+    .then((text) => {
+      const match = text.match(/^version\s*=\s*"([^"]+)"/m);
+      if (!match) return;
+      const label = "v" + match[1];
+      const logoVer = document.getElementById("logoVer");
+      const dlVer = document.getElementById("dlVer");
+      if (logoVer) logoVer.textContent = label;
+      if (dlVer) dlVer.textContent = label;
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>

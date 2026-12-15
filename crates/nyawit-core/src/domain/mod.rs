@@ -3,6 +3,7 @@
 
 pub mod collection;
 pub mod environment;
+pub mod flow;
 pub mod group;
 pub mod headers;
 pub mod history;

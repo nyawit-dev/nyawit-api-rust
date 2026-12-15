@@ -15,7 +15,8 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_core::domain::environment::{AppEnvironment, merged_variables};
+use nyawit_core::domain::flow::{Flow, eval_extracts};
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::{Request, Scripts};
 use nyawit_core::run::{Run, Runner, SendOptions};
@@ -38,6 +39,9 @@ pub struct RunOutcome {
     /// Why nothing came back, or why a script didn't run to the end.
     pub error: Option<String>,
     pub tests: Vec<TestOutcome>,
+    /// Extract rules of a flow step that couldn't be evaluated. Warnings
+    /// only: a failed extract never fails its step or stops the flow.
+    pub warnings: Vec<String>,
     /// No error, a status under 400, and every test passed.
     pub passed: bool,
 }
@@ -76,6 +80,7 @@ impl RunOutcome {
                 && tests.iter().all(|t| t.passed),
             error,
             tests,
+            warnings: Vec::new(),
         }
     }
 }
@@ -97,11 +102,21 @@ pub struct CollectionRun {
 /// carries over to the next request. A request's own typed timeout wins
 /// over `timeout`, as on a single send. Stopping `cancel` ends the run
 /// between requests, keeping the outcomes gathered so far.
+///
+/// Each collection resolves with its own merged scope — `global_env` (the
+/// global-scope environment, if stored), then the collection's variables,
+/// then `env`, the active environment — rebuilt per collection from the
+/// active environment as the scripts have left it so far. Scripts run
+/// against that merged view and carry over within the collection; what
+/// they set is written back into `env` alone (the value the run returns),
+/// never the global or collection layers, so persisting the result cannot
+/// leak another scope's variables into the active environment.
 pub async fn run_collection(
     client: reqwest::Client,
     collections: Vec<ImportedCollection>,
     global: &Scripts,
     env: Option<AppEnvironment>,
+    global_env: Option<AppEnvironment>,
     timeout: Duration,
     cancel: CancellationToken,
 ) -> CollectionRun {
@@ -109,6 +124,8 @@ pub async fn run_collection(
     let mut outcomes = Vec::new();
     let mut cancelled = false;
     'outer: for collection in &collections {
+        let mut scoped =
+            merged_variables(&collection.collection.variables, global_env.as_ref(), env.as_ref());
         for saved in collection.all_requests() {
             if cancel.is_cancelled() {
                 cancelled = true;
@@ -127,17 +144,130 @@ pub async fn run_collection(
                     ..SendOptions::default()
                 },
             );
+            let before = scoped.as_ref().map(|e| e.variables.clone());
             let run = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                run = runner.run(&Engine, global, request, env.as_mut()) => Some(run),
+                run = runner.run(&Engine, global, request, scoped.as_mut()) => Some(run),
             };
             let Some(run) = run else {
                 cancelled = true;
                 break 'outer;
             };
+            // Write back only what the scripts changed in the merged view;
+            // the lower layers' variables stay theirs.
+            if let (Some(scoped_now), Some(before), Some(active)) =
+                (&scoped, &before, env.as_mut())
+            {
+                for (name, value) in &scoped_now.variables {
+                    if before.get(name) != Some(value) {
+                        active.variables.insert(name.clone(), value.clone());
+                    }
+                }
+            }
             outcomes.push(RunOutcome::from_run(&saved.name, run));
         }
+    }
+    CollectionRun {
+        outcomes,
+        env,
+        cancelled,
+    }
+}
+
+/// Sends `flow`'s steps in order through [`Runner::run`], like
+/// [`run_collection`], then evaluates each step's extract rules against
+/// its response and binds the values into the environment the next step
+/// sends with — after that step's scripts ran, so an extract wins over a
+/// test script's `set_env` for the same name. With no active environment
+/// the binds land in a scratch one that lives for the run only. A step
+/// whose request is gone, and every failed extract, becomes a warning on
+/// that step's outcome and the flow carries on. Stopping `cancel` ends
+/// the run between (or during) requests, keeping outcomes so far.
+pub async fn run_flow(
+    client: reqwest::Client,
+    flow: &Flow,
+    requests_by_id: &std::collections::HashMap<String, nyawit_core::domain::collection::SavedRequest>,
+    global: &Scripts,
+    env: Option<AppEnvironment>,
+    timeout: Duration,
+    cancel: CancellationToken,
+) -> CollectionRun {
+    let mut env = env;
+    let mut outcomes = Vec::new();
+    let mut cancelled = false;
+    for step in &flow.steps {
+        if cancel.is_cancelled() {
+            cancelled = true;
+            break;
+        }
+        let Some(saved) = requests_by_id.get(&step.request_id) else {
+            outcomes.push(RunOutcome {
+                name: format!("(missing request {})", step.request_id),
+                method: String::new(),
+                url: String::new(),
+                status: 0,
+                duration_ms: 0,
+                error: Some("this request is no longer in the collection".to_owned()),
+                tests: Vec::new(),
+                warnings: Vec::new(),
+                passed: false,
+            });
+            continue;
+        };
+        let request = Request::from(saved.clone());
+        let per_request = request
+            .timeout_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or(timeout);
+        let runner = Runner::new(
+            ReqwestTransport::new(client.clone()),
+            SendOptions {
+                timeout: per_request,
+                ..SendOptions::default()
+            },
+        );
+        let run = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => None,
+            run = runner.run(&Engine, global, request, env.as_mut()) => Some(run),
+        };
+        let Some(run) = run else {
+            cancelled = true;
+            break;
+        };
+        let response = run.response.clone();
+        let mut outcome = RunOutcome::from_run(&saved.name, run);
+        match &response {
+            Some(response) => {
+                let (bound, warnings) = eval_extracts(response, &step.extract);
+                outcome.warnings.extend(warnings);
+                if !bound.is_empty() {
+                    // No active environment: binds go to a scratch one, so
+                    // later steps still expand {{variables}} from them.
+                    let env = env.get_or_insert_with(|| AppEnvironment {
+                        id: String::new(),
+                        name: "Flow".to_owned(),
+                        variables: Default::default(),
+                        is_active: false,
+                    });
+                    for (name, value) in bound {
+                        env.variables.insert(name, value);
+                    }
+                }
+            }
+            None => {
+                for rule in &step.extract {
+                    outcome.warnings.push(format!(
+                        "extract {} → {}: no response came back",
+                        rule.describe(),
+                        rule.var_name
+                    ));
+                }
+            }
+        }
+        outcomes.push(outcome);
     }
     CollectionRun {
         outcomes,
@@ -471,6 +601,7 @@ mod tests {
             passed: error.is_none() && status > 0 && status < 400 && tests.iter().all(|t| t.passed),
             error,
             tests,
+            warnings: Vec::new(),
         }
     }
 
@@ -556,5 +687,55 @@ mod tests {
         assert_eq!(dialog_snapshot().outcomes.len(), 1);
         assert!(!dialog_snapshot().running);
         close_dialog();
+    }
+
+    /// Drives a future that never waits on I/O (the missing-request and
+    /// empty-flow paths send nothing).
+    fn block_on<F: Future>(future: F) -> F::Output {
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+        let mut future = pin!(future);
+        let mut cx = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+                return out;
+            }
+        }
+    }
+
+    #[test]
+    fn a_flow_step_whose_request_is_gone_warns_and_the_flow_carries_on() {
+        use nyawit_core::domain::flow::Flow;
+        let mut flow = Flow::new("F".into(), "c".into());
+        flow.push_step("gone".into());
+        flow.push_step("also-gone".into());
+        let run = block_on(run_flow(
+            reqwest::Client::new(),
+            &flow,
+            &Default::default(),
+            &Scripts::default(),
+            None,
+            Duration::from_secs(1),
+            CancellationToken::new(),
+        ));
+        assert_eq!(run.outcomes.len(), 2);
+        assert!(run.outcomes.iter().all(|o| !o.passed && o.error.is_some()));
+        assert!(!run.cancelled);
+    }
+
+    #[test]
+    fn an_empty_flow_runs_nothing() {
+        use nyawit_core::domain::flow::Flow;
+        let flow = Flow::new("F".into(), "c".into());
+        let run = block_on(run_flow(
+            reqwest::Client::new(),
+            &flow,
+            &Default::default(),
+            &Scripts::default(),
+            None,
+            Duration::from_secs(1),
+            CancellationToken::new(),
+        ));
+        assert!(run.outcomes.is_empty() && !run.cancelled);
     }
 }

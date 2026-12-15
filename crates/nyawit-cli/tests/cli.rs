@@ -80,6 +80,7 @@ fn collection() -> (Collection, Vec<SavedRequest>) {
         name: "Shop".into(),
         created_at: 0,
         source: None,
+        variables: std::collections::BTreeMap::new(),
     };
     let requests = vec![
         request(&collection, "Healthy", "/ok", 0),

@@ -5,6 +5,8 @@
 use iced::widget::{Space, column, container, row, text, text_editor, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, SidebarMsg, SidebarPanel};
@@ -174,16 +176,17 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
     if tab.is_loading {
         return tooltip(
             t,
-            hero("Cancel", Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
+            hero("Cancel".to_owned(), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
             "Cancel",
             Some("Esc".to_owned()),
         );
     }
     let ready = !tab.url.trim().is_empty();
+    let send = t!("request.send").to_string();
     tooltip(
         t,
-        hero("Send", Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
-        "Send",
+        hero(send.clone(), Variant::Primary).on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
+        send,
         Some(shortcut("Enter")),
     )
 }

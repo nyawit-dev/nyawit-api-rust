@@ -4,6 +4,8 @@ use std::time::Instant;
 
 use crate::domain::collection::SavedRequest;
 use crate::domain::environment::AppEnvironment;
+use crate::domain::flow::Flow;
+use crate::state::flow::FlowDialog;
 use crate::domain::group::ImportedCollection;
 use crate::domain::request::KeyValue;
 use crate::message::SidebarPanel;
@@ -227,6 +229,15 @@ pub struct SidebarState {
     pub undo: Option<Undo>,
     /// Counts deletions, numbering each [`Undo`].
     pub deletions: u64,
+    /// Every saved flow in the workspace, oldest first. Loaded off the
+    /// storage thread on the first update after boot (see
+    /// `app::update::flow`), not at boot: the boot path is untouched.
+    pub flows: Vec<Flow>,
+    /// Whether a flow load has been requested for this workspace; reset
+    /// when the workspace switches.
+    pub flows_loaded: bool,
+    /// The open flow editor dialog, if any.
+    pub flow_dialog: Option<FlowDialog>,
 }
 
 impl SidebarState {
@@ -289,6 +300,9 @@ impl Default for SidebarState {
             export_include_secrets: false,
             undo: None,
             deletions: 0,
+            flows: Vec::new(),
+            flows_loaded: false,
+            flow_dialog: None,
         }
     }
 }

@@ -661,6 +661,14 @@ fn desired_files(
         if let Some(source) = &mut clean.source {
             nyawit_core::secrets::strip_source_secrets(source);
         }
+        // Collection variables ride along in the collection file (the
+        // struct is flattened), but credential values stay out of git,
+        // exactly as environment files treat them.
+        for (name, value) in &mut clean.variables {
+            if is_credential_name(name) && is_secret_value(value) {
+                value.clear();
+            }
+        }
         files.insert(
             format!("{dir}/collection.nyawit.yaml"),
             to_yaml(&CollectionFile {
@@ -791,6 +799,7 @@ mod tests {
             name: "Payments API".into(),
             created_at: 7,
             source: None,
+            variables: BTreeMap::new(),
         }
     }
 
@@ -902,6 +911,34 @@ mod tests {
         );
         assert_eq!(ws.search("create").unwrap().len(), 1);
         assert_eq!(ws.entries().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn collection_variables_round_trip_and_absent_when_empty() {
+        let dir = TempDir::new("file-workspace-collection-vars");
+        let mut ws = FileWorkspace::open(dir.path(), "Team").unwrap();
+        let collection_file = dir
+            .path()
+            .join("collections/payments-api-col1/collection.nyawit.yaml");
+
+        // Empty: the field does not appear at all, as in older files.
+        ws.sync_from(&[collection()], &[], &[], &[]).unwrap();
+        let text = fs::read_to_string(&collection_file).unwrap();
+        assert!(!text.contains("variables"), "{text}");
+
+        let mut with_vars = collection();
+        with_vars.variables = BTreeMap::from([
+            ("base_url".to_owned(), "https://api.example".to_owned()),
+            ("api_token".to_owned(), "sekret-token".to_owned()),
+        ]);
+        ws.sync_from(&[with_vars], &[], &[], &[]).unwrap();
+        let text = fs::read_to_string(&collection_file).unwrap();
+        assert!(text.contains("base_url"), "{text}");
+        assert!(!text.contains("sekret-token"), "secrets never reach git: {text}");
+
+        let data = ws.load_all().unwrap();
+        assert_eq!(data.collections[0].variables["base_url"], "https://api.example");
+        assert_eq!(data.collections[0].variables["api_token"], "");
     }
 
     #[test]

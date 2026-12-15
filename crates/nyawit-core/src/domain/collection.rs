@@ -19,6 +19,13 @@ pub struct Collection {
     /// fetched again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CollectionSource>,
+    /// Collection-scope `{{variables}}`: the middle layer when a request
+    /// is resolved, under the active environment and over the global
+    /// scope (see [`super::environment::merged_variables`]). Empty — and
+    /// absent from the file — for collections that define none, so files
+    /// written before this field existed stay byte-identical.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, String>,
 }
 
 /// The document a collection was imported from, and what the last fetch of
@@ -74,6 +81,7 @@ impl Collection {
             name,
             created_at: crate::time::now_millis(),
             source: None,
+            variables: BTreeMap::new(),
         }
     }
 }
@@ -211,7 +219,31 @@ impl SavedRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::is_valid_collection_id;
+    use std::collections::BTreeMap;
+
+    use super::{Collection, is_valid_collection_id};
+
+    #[test]
+    fn variables_are_absent_from_the_file_when_empty_and_round_trip_when_set() {
+        // A file written before `variables` existed reads as empty…
+        let old: Collection =
+            serde_json::from_str(r#"{"id":"c1","name":"API","created_at":7}"#).unwrap();
+        assert!(old.variables.is_empty());
+        // …and serializes back without the field, byte for byte as before.
+        let json = serde_json::to_string(&old).unwrap();
+        assert_eq!(json, r#"{"id":"c1","name":"API","created_at":7}"#);
+
+        let mut collection = Collection::new("API".into());
+        collection.variables = BTreeMap::from([
+            ("base_url".to_owned(), "https://api.example".to_owned()),
+            ("tenant".to_owned(), "acme".to_owned()),
+        ]);
+        let json = serde_json::to_string(&collection).unwrap();
+        assert!(json.contains(r#""variables":{"base_url":"https://api.example","tenant":"acme"}"#), "{json}");
+        let back: Collection = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.variables, collection.variables);
+        assert_eq!(back.id, collection.id);
+    }
 
     #[test]
     fn collection_ids_are_safe_file_names() {

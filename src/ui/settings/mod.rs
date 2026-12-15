@@ -1,4 +1,8 @@
 //! The Settings dialog: a left nav of pages and the selected page.
+//!
+//! Localization here is partial (see `main.rs`): the dialog heading, the
+//! page titles and the General page go through rust-i18n; the other
+//! pages still show hardcoded English.
 
 mod about;
 mod appearance;
@@ -16,6 +20,8 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
+use rust_i18n::t;
+
 use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG,
     SPACE_MD, SPACE_XL, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
@@ -48,14 +54,14 @@ impl Page {
         Page::About,
     ];
 
-    fn title(self) -> &'static str {
+    fn title(self) -> String {
         match self {
-            Page::General => "General",
-            Page::Appearance => "Appearance",
-            Page::Network => "Network & TLS",
-            Page::Git => "Git",
-            Page::Shortcuts => "Shortcuts",
-            Page::About => "About",
+            Page::General => t!("settings.page.general").to_string(),
+            Page::Appearance => t!("settings.page.appearance").to_string(),
+            Page::Network => t!("settings.page.network").to_string(),
+            Page::Git => t!("settings.page.git").to_string(),
+            Page::Shortcuts => t!("settings.page.shortcuts").to_string(),
+            Page::About => t!("settings.page.about").to_string(),
         }
     }
 
@@ -95,7 +101,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
     let mut items = column![
-        container(text("Settings").size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text)).padding(Padding {
+        container(text(t!("settings.heading").to_string()).size(TEXT_XL).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text)).padding(Padding {
             left: SPACE_MD,
             bottom: SPACE_LG,
             ..Padding::ZERO
@@ -150,7 +156,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
     let head = row![
         text(page.title()).size(TEXT_LG).line_height(line(LINE_LG)).font(UI_FONT_MEDIUM).color(t.text),
         Space::new().width(Length::Fill),
-        tooltip::tooltip(t, close, "Close", Some("Esc".to_owned())),
+        tooltip::tooltip(t, close, t!("settings.close").to_string(), Some("Esc".to_owned())),
     ]
     .align_y(Alignment::Center);
     let content = match page {
@@ -190,7 +196,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
 }
 
 /// A titled section: a 13 px title, a muted description and its content.
-fn section<'a>(t: &'static Tokens, title: &'static str, description: &'static str, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+fn section<'a>(t: &'static Tokens, title: impl iced::widget::text::IntoFragment<'a>, description: impl iced::widget::text::IntoFragment<'a>, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     column![
         body_text(t, title).font(UI_FONT_MEDIUM),
         hint(t, description),
@@ -201,17 +207,17 @@ fn section<'a>(t: &'static Tokens, title: &'static str, description: &'static st
 }
 
 /// 13/20 body text.
-fn body_text<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
+fn body_text<'a>(t: &'static Tokens, s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(s).size(TEXT_MD).line_height(line(LINE_MD)).color(t.text)
 }
 
 /// 12/18 muted text under a label.
-fn hint<'a>(t: &'static Tokens, s: &'a str) -> iced::widget::Text<'a> {
+fn hint<'a>(t: &'static Tokens, s: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(s).size(TEXT_SM).line_height(line(LINE_SM)).color(t.on_raised.text_muted)
 }
 
 /// A setting with its label and hint on the left and its control on the right.
-pub(crate) fn setting_row<'a>(t: &'static Tokens, label: &'static str, description: &'static str, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn setting_row<'a>(t: &'static Tokens, label: impl iced::widget::text::IntoFragment<'a>, description: impl iced::widget::text::IntoFragment<'a>, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     row![
         column![body_text(t, label), hint(t, description)].width(Length::Fill),
         control.into(),

@@ -209,6 +209,7 @@ mod tests {
             name: "c".into(),
             created_at: 0,
             source: None,
+            variables: Default::default(),
         };
         let tree = ImportedCollection::from_parts(collection, &groups, &requests);
 

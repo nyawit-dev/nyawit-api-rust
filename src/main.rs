@@ -1,4 +1,14 @@
+//! Nyawit API binary crate.
+//!
+//! Translations (`locales/en.yml`, `locales/id.yml`) are compiled in by
+//! rust-i18n. Coverage is deliberately partial: only the surfaces that
+//! call `rust_i18n::t!` are localized (Settings navigation + General page,
+//! the main sidebar panel titles, and the Send button). Everything else
+//! still shows the hardcoded English strings in `src/ui/**`.
+
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+rust_i18n::i18n!("locales", fallback = "en");
 
 mod app;
 mod consts;
@@ -16,6 +26,8 @@ mod golden_tests;
 mod test_support;
 
 fn main() -> iced::Result {
+    // English until `restore_settings` applies a saved locale at boot.
+    rust_i18n::set_locale("en");
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
     app::run()

@@ -24,6 +24,8 @@ pub enum Message {
     ModifiersChanged(iced::keyboard::Modifiers),
     /// The collection runner dialog and its run.
     Runner(RunnerMsg),
+    /// Saved flows: the sidebar section, the editor dialog and flow runs.
+    Flow(FlowMsg),
 }
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -859,6 +861,10 @@ pub enum SettingsMsg {
     PacUrlChanged(String),
     #[cfg(feature = "self-update")]
     AutoCheckUpdatesToggled,
+    /// Settings → General: the interface language, `"en"` or `"id"`
+    /// (anything else falls back to English; see
+    /// `state::session::normalize_locale`).
+    LocaleChanged(String),
 }
 
 /// The individual TLS/connection settings, for `SettingsMsg::TlsOptionToggled`.
@@ -915,5 +921,55 @@ pub enum RunnerMsg {
     /// Result of `ExportReport`; `Ok` carries the written path.
     ReportSaved(Result<String, String>),
     /// Close the dialog, stopping any run still going.
+    Closed,
+}
+
+// ── Flows ─────────────────────────────────────────────────────────────────────
+
+/// Messages for saved flows: the sidebar's Flows section, the flow editor
+/// dialog (steps and extracts), and running a flow through the runner
+/// dialog's slot.
+#[derive(Debug, Clone)]
+pub enum FlowMsg {
+    /// Flows read off the storage thread; also answers the first load
+    /// after boot. Err is worded for the status line.
+    Loaded(Result<Vec<crate::domain::flow::Flow>, String>),
+    /// (Re)read every flow off the storage thread — the Flows section
+    /// header asks, since flows are not part of the boot load.
+    LoadRequested,
+    /// Open the editor for the flow with this id.
+    Opened(String),
+    /// Open the editor for a new flow in the collection with this id.
+    NewRequested(String),
+    /// The flow name field changed. Applied and written through at once.
+    NameChanged(String),
+    /// Pick a request in the add-step list, by id.
+    StepRequestPicked(String),
+    /// Append the picked request as a step.
+    StepAdded,
+    /// Remove the step at this index.
+    StepRemoved(usize),
+    /// Move the step at this index one place earlier/later.
+    StepMovedUp(usize),
+    StepMovedDown(usize),
+    /// A step's extract draft source text / variable name changed.
+    ExtractSourceChanged(usize, String),
+    ExtractVarChanged(usize, String),
+    /// Turn the step's draft into an extract rule.
+    ExtractAdded(usize),
+    /// Remove extract rule `rule` of step `step`.
+    ExtractRemoved { step: usize, rule: usize },
+    /// Delete the flow with this id (sidebar row), at once.
+    DeleteRequested(String),
+    /// Run the dialog's flow from the first step.
+    RunRequested,
+    /// Stop the running flow after the step currently in flight.
+    RunCancelRequested,
+    /// A flow run finished, under the runner generation it started with.
+    RunFinished {
+        generation: u64,
+        result: Result<crate::services::runner::CollectionRun, String>,
+    },
+    /// Close the editor dialog.
     Closed,
 }

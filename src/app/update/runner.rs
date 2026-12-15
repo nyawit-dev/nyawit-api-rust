@@ -87,6 +87,8 @@ fn run(state: &mut AppState) -> Task<Message> {
         test: state.global_test_editor.text(),
     };
     let env = state.active_env().cloned();
+    let global_env =
+        nyawit_core::domain::environment::global_environment(&state.environments).cloned();
     let timeout = state.request_timeout();
     let (generation, cancel) = runner::begin_run();
     let client = match state.http() {
@@ -102,7 +104,7 @@ fn run(state: &mut AppState) -> Task<Message> {
     };
     Task::perform(
         async move {
-            runner::run_collection(client, vec![imported], &global, env, timeout, cancel).await
+            runner::run_collection(client, vec![imported], &global, env, global_env, timeout, cancel).await
         },
         move |run| {
             Message::Runner(RunnerMsg::Finished {

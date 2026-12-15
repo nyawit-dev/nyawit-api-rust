@@ -46,19 +46,30 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     Task::none()
 }
 
-/// Selecting the open panel again collapses the sidebar.
+/// Selecting the open panel again collapses the sidebar. Selecting
+/// Collections also triggers the one flows load (flows aren't loaded at
+/// boot; see `update::flow`), guarded by `flows_loaded`.
 fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
+    let load_flows = panel == SidebarPanel::Collections && !state.sidebar.flows_loaded;
+    if load_flows {
+        state.sidebar.flows_loaded = true;
+    }
+    let load = if load_flows {
+        super::flow::load_task(state)
+    } else {
+        Task::none()
+    };
     if state.sidebar.panel == panel && !state.sidebar.collapsed {
         state.sidebar.collapsed = true;
-        return Task::none();
+        return load;
     }
     let refresh_git = panel == SidebarPanel::Git;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
     if refresh_git {
-        Task::done(Message::Git(GitMsg::Refresh))
+        Task::batch([load, Task::done(Message::Git(GitMsg::Refresh))])
     } else {
-        Task::none()
+        load
     }
 }
 

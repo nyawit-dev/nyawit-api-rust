@@ -63,6 +63,11 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
+        SettingsMsg::LocaleChanged(locale) => {
+            // The live locale is rust-i18n's global one (see the `locale`
+            // field on `AppSession`); the next autosave persists it.
+            rust_i18n::set_locale(&crate::state::session::normalize_locale(&locale));
+        }
     }
     Task::none()
 }
@@ -259,6 +264,23 @@ mod tests {
         let _ = send(&mut state, SettingsMsg::PacUrlChanged("  ".into()));
         assert_eq!(state.pac_url, None, "a blank field is no PAC");
         assert_eq!(crate::app::session::session_from_state(&state).pac_url, None);
+    }
+
+    #[test]
+    fn the_locale_switches_live_and_is_what_the_session_saves() {
+        let (mut state, _dir) = app();
+        let _ = send(&mut state, SettingsMsg::LocaleChanged("id".into()));
+        assert_eq!(&*rust_i18n::locale(), "id");
+        assert_eq!(crate::app::session::session_from_state(&state).locale, "id");
+
+        // An unknown locale falls back to English rather than stranding
+        // the UI in a language it has no strings for.
+        let _ = send(&mut state, SettingsMsg::LocaleChanged("fr".into()));
+        assert_eq!(&*rust_i18n::locale(), "en");
+        assert_eq!(crate::app::session::session_from_state(&state).locale, "en");
+
+        let _ = send(&mut state, SettingsMsg::LocaleChanged("en".into()));
+        assert_eq!(&*rust_i18n::locale(), "en", "left as the tests found it");
     }
 
     #[test]

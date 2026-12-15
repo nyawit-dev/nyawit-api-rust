@@ -66,12 +66,14 @@ fn collections_round_trip_in_creation_order() {
         name: "Newer".into(),
         created_at: 20,
         source: None,
+        variables: std::collections::BTreeMap::new(),
     };
     let older = Collection {
         id: "a".into(),
         name: "Older".into(),
         created_at: 10,
         source: None,
+        variables: std::collections::BTreeMap::new(),
     };
     create_collection(&conn, &newer).unwrap();
     create_collection(&conn, &older).unwrap();

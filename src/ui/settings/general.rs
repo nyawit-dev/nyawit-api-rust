@@ -1,8 +1,11 @@
-use iced::widget::{column, container, text, text_editor, text_input};
+use iced::widget::{column, container, row, text, text_editor, text_input};
 use iced::{Background, Border, Element, Length};
+
+use rust_i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg, WindowMsg};
+use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::{Surface, field};
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_MD, SPACE_XL, SPACE_XS,
@@ -22,10 +25,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .width(TIMEOUT_FIELD)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let scripts = column![
-        script(t, "Pre-request", text_editor(&state.global_pre_request_editor).on_action(|a| {
+        script(t, t!("settings.general.pre_request_script").to_string(), text_editor(&state.global_pre_request_editor).on_action(|a| {
             Message::Settings(SettingsMsg::GlobalPreRequestScriptEdited(a))
         })),
-        script(t, "Test", text_editor(&state.global_test_editor).on_action(|a| {
+        script(t, t!("settings.general.test_script").to_string(), text_editor(&state.global_test_editor).on_action(|a| {
             Message::Settings(SettingsMsg::GlobalTestScriptEdited(a))
         })),
     ]
@@ -36,17 +39,23 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             vec![
                 setting_row(
                     t,
-                    "Use system title bar",
-                    "Use your desktop's window frame instead of Nyawit API's title bar.",
+                    t!("settings.general.language").to_string(),
+                    t!("settings.general.language_desc").to_string(),
+                    language(t),
+                ),
+                setting_row(
+                    t,
+                    t!("settings.general.system_title_bar").to_string(),
+                    t!("settings.general.system_title_bar_desc").to_string(),
                     switch(t, state.window_prefs.system_title_bar, Message::Window(WindowMsg::SystemTitleBarToggled)),
                 ),
                 setting_row(
                     t,
-                    "Request timeout (ms)",
+                    t!("settings.general.timeout").to_string(),
                     if state.timeout_overridden() {
-                        "Under 1000 or not a number, so requests use 30000."
+                        t!("settings.general.timeout_desc_overridden").to_string()
                     } else {
-                        "Applied to every request. Under 1000 falls back to 30000."
+                        t!("settings.general.timeout_desc").to_string()
                     },
                     container(timeout).height(CONTROL_MD).center_y(CONTROL_MD),
                 ),
@@ -54,8 +63,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ),
         section(
             t,
-            "Global scripts",
-            "Run before every request's own pre-request and test scripts, for setup you'd otherwise repeat.",
+            t!("settings.general.global_scripts").to_string(),
+            t!("settings.general.global_scripts_desc").to_string(),
             scripts,
         ),
     ]
@@ -63,9 +72,29 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     .into()
 }
 
+/// English / Indonesia, the current one filled. Two buttons rather than
+/// a menu: there is no menu id to spare for this, and with two choices a
+/// menu would only hide the alternative. The live locale is rust-i18n's
+/// global one (see `AppSession::locale`).
+fn language<'a>(t: &'static Tokens) -> Element<'a, Message> {
+    let current = crate::state::session::normalize_locale(&*rust_i18n::locale());
+    row![
+        language_button(t, "en", t!("settings.general.language_english").to_string(), current == "en"),
+        language_button(t, "id", t!("settings.general.language_indonesian").to_string(), current == "id"),
+    ]
+    .spacing(SPACE_MD)
+    .into()
+}
+
+fn language_button<'a>(t: &'static Tokens, locale: &'static str, label: String, on: bool) -> Element<'a, Message> {
+    button(t, label, if on { Variant::Primary } else { Variant::Ghost }, Size::Regular)
+        .on_press(Message::Settings(SettingsMsg::LocaleChanged(locale.to_owned())))
+        .into()
+}
+
 fn script<'a>(
     t: &'static Tokens,
-    label: &'static str,
+    label: impl iced::widget::text::IntoFragment<'a>,
     editor: text_editor::TextEditor<'a, iced::advanced::text::highlighter::PlainText, Message>,
 ) -> Element<'a, Message> {
     let editor = editor

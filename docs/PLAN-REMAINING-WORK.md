@@ -200,6 +200,15 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   (tanpa UI); dynamic template values (`{{$guid}}`, `{{$timestamp}}`,
   `{{$randomInt}}`, `{{$randomString}}`) + resolusi rekursif (batas 10,
   siklus = literal) + `unresolved_tokens` selesai.
+- 2026-12-15 (batch E): Flows v1 selesai (domain + migrasi v5 flows +
+  Change::PutFlow/DeleteFlow + eksekusi extract-and-bind + UI sidebar/dialog
+  minimal; flows belum masuk file-workspace YAML/git dan belum dimuat saat
+  boot — follow-up tercatat di laporan E1). Variable scopes selesai
+  (collection variables + global env konvensi id `"global"` + merge
+  global<collection<active; kolom DB `variables` migrasi v6; seeding env
+  global otomatis belum — follow-up). i18n infra selesai (rust-i18n 3.1.5,
+  locale en/id untuk subset Settings/sidebar/Send; sisa UI hardcoded EN).
+  Docs Indonesia subset selesai (`docs/index.id.html`).
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

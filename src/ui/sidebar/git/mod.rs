@@ -8,6 +8,8 @@ mod repos;
 use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{GitMsg, Message};
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
@@ -57,7 +59,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(Message::Git(GitMsg::Refresh));
     container(
         row![
-            text("Source control").size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.source_control").to_string()).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             status,
             tooltip::tooltip(t, refresh, "Refresh", None),

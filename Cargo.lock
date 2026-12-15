@@ -3456,6 +3456,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "rust-i18n",
  "serde",
  "serde_json",
  "tokio",

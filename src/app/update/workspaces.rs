@@ -406,6 +406,11 @@ pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorksp
     sidebar.tree_scroll = 0.0;
     *sidebar.history_cache.borrow_mut() = Default::default();
     sidebar.folder_dialog = None;
+    // Flows belong to the old workspace's database; the next Collections
+    // selection (or the Flows header) reloads the new one's.
+    sidebar.flows.clear();
+    sidebar.flows_loaded = false;
+    sidebar.flow_dialog = None;
     sidebar.confirm_delete = None;
     sidebar.import_clash = None;
     sidebar.undo = None;

@@ -441,6 +441,7 @@ pub fn sample_collection() -> ImportedCollection {
             name: "Storefront API".into(),
             created_at: 1_785_000_000_000,
             source: None,
+            variables: std::collections::BTreeMap::new(),
         },
         requests: vec![root_first, root_second],
         groups: vec![
@@ -484,6 +485,7 @@ pub fn second_collection() -> ImportedCollection {
             name: "Auth service".into(),
             created_at: 1_785_000_100_000,
             source: None,
+            variables: std::collections::BTreeMap::new(),
         },
         requests: vec![req],
         groups: Vec::new(),

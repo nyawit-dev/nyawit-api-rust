@@ -52,6 +52,7 @@ log = "0.4"
 prost = "0.13"
 prost-reflect = { version = "0.15", features = ["serde"] }
 prost-types = "0.13"
+rust-i18n = "3"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "query",
@@ -163,6 +164,7 @@ nyawit-http.workspace = true
 nyawit-store.workspace = true
 
 # Serialisation
+rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

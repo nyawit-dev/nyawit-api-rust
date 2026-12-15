@@ -1,9 +1,12 @@
 use std::time::Duration;
 
 use iced::Task;
+use nyawit_core::domain::environment::{AppEnvironment, global_environment, merged_variables};
+use nyawit_core::domain::model::{Auth, Request};
 use nyawit_core::run::{Runner, SendOptions};
 use nyawit_core::script::prepare;
 use nyawit_core::store::{Change, WorkspaceStore};
+use nyawit_core::template::unresolved_tokens;
 
 use crate::{
     domain::collection::SavedRequest,
@@ -56,6 +59,41 @@ fn fail_before_sending(state: &mut AppState, error: String) {
     });
 }
 
+/// A status-line warning for the `{{variables}}` in what `model` sends
+/// that `env` does not define — the same texts resolution expands
+/// (enabled rows only, the active auth scheme, the body as sent), so the
+/// warning names what would really go out literally. Dynamic tokens are
+/// defined by definition. The send still goes out; this only says so.
+fn unresolved_variables_warning(model: &Request, env: Option<&AppEnvironment>) -> Option<String> {
+    let mut texts: Vec<&str> = vec![model.url.as_str(), model.body.text.as_str()];
+    texts.push(model.body.graphql_variables.as_str());
+    texts.extend(
+        model.params.iter().filter(|p| p.enabled).flat_map(|p| [p.key.as_str(), p.value.as_str()]),
+    );
+    texts.extend(
+        model.headers.iter().filter(|h| h.enabled).flat_map(|h| [h.key.as_str(), h.value.as_str()]),
+    );
+    texts.extend(
+        model.body.form.iter().filter(|f| f.enabled).flat_map(|f| [f.key.as_str(), f.value.as_str()]),
+    );
+    let auth_texts: Vec<&str> = match model.auth.effective() {
+        Auth::None => Vec::new(),
+        Auth::Basic { user, pass } => vec![user, pass],
+        Auth::Bearer { token } => vec![token],
+        Auth::ApiKey { name, value, .. } => vec![name, value],
+        Auth::Cookie { cookies } => vec![cookies],
+        Auth::Jwt { secret, subject } => vec![secret, subject],
+        Auth::OAuth2 { access_token } => vec![access_token],
+    };
+    texts.extend(auth_texts);
+    let unresolved = unresolved_tokens(&texts, env);
+    if unresolved.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = unresolved.iter().map(|name| format!("{{{{{name}}}}}")).collect();
+    Some(format!("Unresolved variables ({}); sending anyway", names.join(", ")))
+}
+
 /// Sends the active tab the way [`Runner::run`] does, split where the app
 /// has to touch its state: the pre-request scripts run here, the send runs
 /// as a task, and the test scripts run when its result arrives.
@@ -86,6 +124,23 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         return Task::none();
     }
     let active_env = state.active_env().cloned();
+    // Resolution layers, lowest first: the global scope, this request's
+    // collection variables, then the active environment as the pre-request
+    // scripts left it. The scripts themselves ran against the active
+    // environment alone above, so what they wrote is still saved there;
+    // the merged view is only what gets resolved and sent.
+    let global_env = global_environment(&state.environments).cloned();
+    let collection_variables = state
+        .collections
+        .iter()
+        .find(|c| c.id == model.collection_id.as_str())
+        .map(|c| c.variables.clone())
+        .unwrap_or_default();
+    let scoped_env =
+        merged_variables(&collection_variables, global_env.as_ref(), active_env.as_ref());
+    if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
+        state.status_message = Some(warning);
+    }
     let client = match state.http() {
         Ok(client) => client.clone(),
         Err(e) => {
@@ -106,7 +161,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     if pac_outcome.is_none()
         && let Some(pac_url) = state.pac_url.clone()
     {
-        let resolved_url = model.resolve(active_env.as_ref()).full_url();
+        let resolved_url = model.resolve(scoped_env.as_ref()).full_url();
         let tab = state.tabs.active_tab_mut();
         tab.is_loading = true;
         tab.response = None;
@@ -168,7 +223,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                execution = runner.execute(model.resolve(active_env.as_ref())) => {
+                execution = runner.execute(model.resolve(scoped_env.as_ref())) => {
                     Some(HttpResult { tab_id, env_id, request: model, response: execution.into() })
                 }
             }
@@ -392,6 +447,62 @@ mod tests {
         assert!(
             state.status_message.as_deref().is_some_and(|m| m.contains("PAC check failed")),
             "the status line says why PAC was skipped: {:?}",
+            state.status_message
+        );
+    }
+
+    #[test]
+    fn a_send_resolves_collection_and_global_variables_and_warns_on_the_rest() {
+        use std::collections::BTreeMap;
+
+        use crate::domain::collection::Collection;
+
+        let dir = TempDir::new("send-scoped-vars");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let (url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        // The tab's request names no collection on the wire (`to_request`
+        // leaves it empty until saved), so the collection it resolves
+        // against is the one with that id here.
+        state.collections = vec![Collection {
+            id: String::new(),
+            name: "c".into(),
+            created_at: 0,
+            source: None,
+            variables: BTreeMap::from([("base_url".to_owned(), url)]),
+        }];
+        state.environments = vec![
+            AppEnvironment {
+                id: "global".into(),
+                name: "Global".into(),
+                variables: [("token".to_owned(), "from-global".to_owned())].into(),
+                is_active: false,
+            },
+            AppEnvironment {
+                id: "env".into(),
+                name: "env".into(),
+                variables: std::collections::HashMap::new(),
+                is_active: true,
+            },
+        ];
+        let tab = state.tabs.active_tab_mut();
+        tab.url = "{{base_url}}/thing".into();
+        tab.headers = vec![
+            KeyValue { id: "h1".into(), key: "X-Token".into(), value: "{{token}}".into(), enabled: true },
+            KeyValue { id: "h2".into(), key: "X-Missing".into(), value: "{{missing}}".into(), enabled: true },
+        ];
+
+        let task = send_request(&mut state);
+        crate::app::settle(&mut state, task);
+
+        let wire = server.join().unwrap();
+        assert!(wire.starts_with("GET /thing"), "the collection variable carried the URL: {wire}");
+        assert!(wire.to_ascii_lowercase().contains("x-token: from-global"), "the global scope filled the token: {wire}");
+        assert!(wire.to_ascii_lowercase().contains("x-missing: {{missing}}"), "unresolved stays literal: {wire}");
+        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+        assert!(
+            state.status_message.as_deref().is_some_and(|m| m.contains("Unresolved variables ({{missing}}); sending anyway")),
+            "one warning, still sent: {:?}",
             state.status_message
         );
     }

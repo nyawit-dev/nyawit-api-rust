@@ -167,6 +167,7 @@ mod tests {
                 name: format!("Collection {c}"),
                 created_at: 0,
                 source: None,
+                variables: std::collections::BTreeMap::new(),
             });
             for r in 0..count / 10 {
                 let mut request = SavedRequest::new_in(cid.clone(), format!("Request {r} of {c}"));

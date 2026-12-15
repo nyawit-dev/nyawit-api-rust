@@ -26,6 +26,7 @@ fn workspace(state: &mut AppState) -> (String, String) {
         name: "Acme API".into(),
         created_at: 0,
         source: None,
+        variables: std::collections::BTreeMap::new(),
     };
     storage::create_collection(db, &acme).unwrap();
     let users = Group::new("acme".into(), true, "Users".into(), 0);

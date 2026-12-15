@@ -168,10 +168,19 @@ pub fn strip_source_secrets(source: &mut CollectionSource) {
 }
 
 /// [`strip_secrets`] for every request in `collection`, folders included,
-/// and [`strip_source_secrets`] for its source.
+/// [`strip_source_secrets`] for its source, and a blank for every
+/// collection variable whose name flags a credential and whose value is
+/// no `{{variable}}` reference — the same rule the file workspace applies
+/// to environment variables. Names stay, so a shared `{}` variable can be
+/// filled in again where it is kept.
 pub fn strip_collection_secrets(collection: &mut ImportedCollection) {
     if let Some(source) = &mut collection.collection.source {
         strip_source_secrets(source);
+    }
+    for (name, value) in &mut collection.collection.variables {
+        if is_credential_name(name) && is_secret_value(value) {
+            value.clear();
+        }
     }
     collection.requests.iter_mut().for_each(strip_secrets);
     collection.groups.iter_mut().for_each(strip_group_secrets);
@@ -294,6 +303,29 @@ mod tests {
             ]
         );
         assert_eq!(source.url, "https://{{host}}/openapi.json");
+    }
+
+    #[test]
+    fn a_collections_credential_variables_are_blanked_but_references_stay() {
+        let mut collection = ImportedCollection {
+            collection: crate::domain::collection::Collection::new("c".into()),
+            requests: Vec::new(),
+            groups: Vec::new(),
+        };
+        collection.collection.variables = [
+            ("base_url".to_owned(), "https://api.example".to_owned()),
+            ("api_token".to_owned(), "sekret".to_owned()),
+            ("session_token".to_owned(), "{{vault_token}}".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+
+        strip_collection_secrets(&mut collection);
+
+        let variables = &collection.collection.variables;
+        assert_eq!(variables["base_url"], "https://api.example");
+        assert_eq!(variables["api_token"], "");
+        assert_eq!(variables["session_token"], "{{vault_token}}");
     }
 
     #[test]
