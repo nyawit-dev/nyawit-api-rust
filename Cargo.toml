@@ -39,12 +39,19 @@ rustman-engine = { git = "https://github.com/rust-man-org/rustman-engine", tag =
 # survive and the size cap applies to the decoded body.
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
 base64 = "0.23"
+bytes = "1"
 dirs = "6"
 flate2 = "1"
 futures-util = "0.3"
 git2 = { version = "0.21", features = ["vendored-libgit2", "vendored-openssl"] }
 hmac = "0.13"
 log = "0.4"
+# gRPC client (reflection + dynamic unary calls; see nyawit-http::grpc).
+# The 0.13 line keeps the prost codec inside tonic itself; 0.14 splits it
+# into a separate tonic-prost crate.
+prost = "0.13"
+prost-reflect = { version = "0.15", features = ["serde"] }
+prost-types = "0.13"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "query",
@@ -67,8 +74,17 @@ tar = "0.4"
 thiserror = "2"
 # Members pick the runtime features they use.
 tokio = { version = "1", default-features = false }
+tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7"
+tonic = { version = "0.13", default-features = false, features = [
+    "channel",
+    "codegen",
+    "prost",
+    "tls-aws-lc",
+    "tls-native-roots",
+] }
+tonic-reflection = { version = "0.13", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
 

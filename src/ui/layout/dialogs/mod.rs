@@ -21,6 +21,7 @@ use crate::ui::theme::{
 
 mod collab;
 mod locations;
+mod runner;
 mod source;
 mod workspaces;
 
@@ -190,6 +191,14 @@ fn panel<'a>(
 }
 
 pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
+    // The runner dialog rides this modal slot: `RunnerMsg::Opened` sets
+    // `export_dialog_collection` to its collection id and the runner's slot
+    // in `services::runner` holds the rest, so no new `AppState` field or
+    // layout branch is needed. When it is open it wins over the export
+    // choices below, which a runner dialog never sits under.
+    if crate::services::runner::dialog_open() {
+        return runner::runner_dialog(state);
+    }
     let t = state.tokens();
     let id = state.export_dialog_collection.clone().unwrap_or_default();
     let name = state

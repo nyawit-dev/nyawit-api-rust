@@ -10,6 +10,7 @@ mod import;
 mod palette;
 mod request;
 mod response;
+mod runner;
 mod save_dialog;
 mod settings;
 mod sidebar;
@@ -154,8 +155,11 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         // only changes something once a pick is confirmed.
         | Message::WebSocket(_)
         // Workspace dialogs and switches persist through the registry and
-        // an explicit session save on switch, never the autosave.
+        // an explicit session save on switch, never the autosave. The
+        // runner dialog is likewise transient; a finished run writes the
+        // environment its scripts changed explicitly.
         | Message::Workspace(_)
+        | Message::Runner(_)
         | Message::Palette(
             crate::message::PaletteMsg::Open
                 | crate::message::PaletteMsg::Close
@@ -196,6 +200,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::SaveDialog(msg) => save_dialog::handle(state, msg),
         Message::Git(msg) => git::handle(state, msg),
         Message::Import(msg) => import::handle(state, msg),
+        Message::Runner(msg) => runner::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
         Message::Layout(msg) => handle_layout(state, msg),

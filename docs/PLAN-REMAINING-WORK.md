@@ -193,6 +193,13 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   `app_shortcuts` (focus URL, command palette, save, next tab) via field
   chord editable + persist session; capture tekan-tombol dan rebind aksi
   subscription masih follow-up.
+- 2026-12-15 (batch D): in-app collection runner selesai (dialog + export
+  HTML/JUnit; status di thread-local slot — pindah ke AppState field =
+  follow-up); gRPC selesai untuk reflection + unary dynamic (tonic 0.13/
+  prost-reflect; streaming/UI follow-up); mock server engine selesai
+  (tanpa UI); dynamic template values (`{{$guid}}`, `{{$timestamp}}`,
+  `{{$randomInt}}`, `{{$randomString}}`) + resolusi rekursif (batas 10,
+  siklus = literal) + `unresolved_tokens` selesai.
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

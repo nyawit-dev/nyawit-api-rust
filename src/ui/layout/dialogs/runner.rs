@@ -1,0 +1,233 @@
+//! The collection runner dialog: run a collection's saved requests in
+//! order, see how each went, and save the HTML or JUnit report.
+
+use iced::widget::{Space, column, container, row, text};
+use iced::{Alignment, Color, Element, Length};
+
+use crate::app::AppState;
+use crate::message::{Message, RunnerMsg};
+use crate::services::runner::{self, ReportKind, RunOutcome};
+use crate::ui::components::scroll;
+use crate::ui::theme::{MONO, SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
+
+use super::{Dialog, WIDE, cancel, confirm, note, paragraph, panel, title};
+
+const TABLE_HEIGHT: f32 = 280.0;
+const METHOD_WIDTH: f32 = 64.0;
+const STATUS_WIDTH: f32 = 56.0;
+const DURATION_WIDTH: f32 = 80.0;
+const RESULT_WIDTH: f32 = 52.0;
+
+pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
+    let snapshot = runner::dialog_snapshot();
+    if snapshot.collection_id.is_none() {
+        return Space::new().into();
+    }
+    let send = |msg| Message::Runner(msg);
+    let close = send(RunnerMsg::Closed);
+
+    let mut body = column![paragraph(
+        t,
+        "Requests run in order, with their pre-request and test scripts; \
+         environment changes carry over from one request to the next.",
+    )]
+    .spacing(SPACE_MD);
+    if snapshot.running {
+        body = body.push(paragraph(t, "Running…"));
+    }
+    if let Some(text_note) = snapshot.note.clone() {
+        body = body.push(note(text_note, t.on_raised.status.error));
+    }
+    if !snapshot.outcomes.is_empty() {
+        let noun = if snapshot.outcomes.len() == 1 {
+            "request"
+        } else {
+            "requests"
+        };
+        body = body
+            .push(paragraph(
+                t,
+                format!(
+                    "{} {}, {} failed",
+                    snapshot.outcomes.len(),
+                    noun,
+                    runner::failure_count(&snapshot.outcomes)
+                ),
+            ))
+            .push(panel(t, scroll::both(t, table(t, &snapshot.outcomes)).height(TABLE_HEIGHT)));
+    } else if !snapshot.running {
+        body = body.push(paragraph(t, "No requests have run yet."));
+    }
+
+    let footer = if snapshot.running {
+        vec![
+            cancel(t, "Cancel run", send(RunnerMsg::CancelRequested)),
+            cancel(t, "Close", close.clone()),
+        ]
+    } else {
+        let mut footer = vec![cancel(t, "Close", close.clone())];
+        if !snapshot.outcomes.is_empty() {
+            footer.push(cancel(t, "Export HTML…", send(RunnerMsg::ExportReport(ReportKind::Html))));
+            footer.push(cancel(
+                t,
+                "Export JUnit…",
+                send(RunnerMsg::ExportReport(ReportKind::Junit)),
+            ));
+        }
+        footer.push(confirm(
+            t,
+            if snapshot.outcomes.is_empty() {
+                "Run collection"
+            } else {
+                "Run again"
+            },
+            send(RunnerMsg::RunRequested),
+        ));
+        footer
+    };
+
+    Dialog {
+        width: WIDE,
+        title: title(t, format!("Run “{}”", snapshot.collection_name)),
+        subtitle: None,
+        body: body.into(),
+        footer,
+        dismiss: close,
+    }
+    .view(t)
+}
+
+/// The results table: a muted header row, then one row per request.
+fn table<'a>(t: &'a Tokens, outcomes: &[RunOutcome]) -> Element<'a, Message> {
+    let mut rows = column![
+        row![
+            cell(t, "Name", Length::FillPortion(2), t.on_raised.text_muted),
+            cell(t, "Method", Length::Fixed(METHOD_WIDTH), t.on_raised.text_muted),
+            cell(t, "URL", Length::FillPortion(3), t.on_raised.text_muted),
+            cell(t, "Status", Length::Fixed(STATUS_WIDTH), t.on_raised.text_muted),
+            cell(t, "Duration", Length::Fixed(DURATION_WIDTH), t.on_raised.text_muted),
+            cell(t, "Result", Length::Fixed(RESULT_WIDTH), t.on_raised.text_muted),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center)
+    ]
+    .spacing(SPACE_XS);
+    for outcome in outcomes {
+        rows = rows.push(outcome_row(t, outcome));
+    }
+    container(rows).padding([SPACE_MD, SPACE_MD]).into()
+}
+
+fn outcome_row<'a>(t: &'a Tokens, outcome: &RunOutcome) -> Element<'a, Message> {
+    let status = if outcome.status == 0 {
+        "—".to_owned()
+    } else {
+        outcome.status.to_string()
+    };
+    let duration = format!("{} ms", outcome.duration_ms);
+    let (result, result_color) = if outcome.passed {
+        ("PASS", t.status.success)
+    } else {
+        ("FAIL", t.on_raised.status.error)
+    };
+    let failed_tests: Vec<&str> = outcome
+        .tests
+        .iter()
+        .filter(|test| !test.passed)
+        .map(|test| test.name.as_str())
+        .collect();
+    let mut row = row![
+        cell(t, outcome.name.as_str(), Length::FillPortion(2), t.text),
+        cell(t, outcome.method.as_str(), Length::Fixed(METHOD_WIDTH), t.text),
+        cell(t, outcome.url.as_str(), Length::FillPortion(3), t.on_raised.text_muted),
+        cell(t, status.as_str(), Length::Fixed(STATUS_WIDTH), t.text),
+        cell(t, duration.as_str(), Length::Fixed(DURATION_WIDTH), t.on_raised.text_muted),
+        cell(t, result, Length::Fixed(RESULT_WIDTH), result_color),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    if let Some(error) = &outcome.error {
+        row = row.push(cell(t, error.as_str(), Length::Fill, t.on_raised.status.error));
+    } else if !failed_tests.is_empty() {
+        row = row.push(cell(
+            t,
+            format!("failed: {}", failed_tests.join(", ")).as_str(),
+            Length::Fill,
+            t.on_raised.status.error,
+        ));
+    }
+    row.into()
+}
+
+/// One table cell: mono small text on one line, so a long URL scrolls sideways
+/// instead of stretching the row.
+fn cell<'a>(
+    _t: &'a Tokens,
+    value: &str,
+    width: Length,
+    color: Color,
+) -> Element<'a, Message> {
+    container(
+        text(value.to_owned())
+            .font(MONO)
+            .size(TEXT_SM)
+            .color(color)
+            .wrapping(iced_core::text::Wrapping::None),
+    )
+    .width(width)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::message::RunnerMsg;
+    use crate::services::runner::{self, RunOutcome, TestOutcome};
+
+    fn outcome(passed: bool) -> RunOutcome {
+        RunOutcome {
+            name: "List items".into(),
+            method: "GET".into(),
+            url: "https://x.io/items?a&b".into(),
+            status: 200,
+            duration_ms: 12,
+            error: None,
+            tests: vec![TestOutcome {
+                name: "ok".into(),
+                passed,
+            }],
+            passed,
+        }
+    }
+
+    #[test]
+    fn the_runner_dialog_renders_idle_running_and_finished() {
+        let dir = crate::test_support::TempDir::new("runner-view");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut collection = crate::domain::collection::Collection::new("Shop".into());
+        collection.id = "c".into();
+        state.collections.push(collection);
+        // Closed: nothing to draw.
+        let _ = super::runner_dialog(&state);
+
+        runner::open_dialog("c".into(), "Shop".into());
+        let _ = super::runner_dialog(&state);
+
+        let (generation, _) = runner::begin_run();
+        let _ = super::runner_dialog(&state);
+
+        runner::finish_run(
+            generation,
+            vec![outcome(true), outcome(false)],
+            Some("Run cancelled".into()),
+        );
+        assert_eq!(
+            crate::app::update::update(&mut state, crate::message::Message::Runner(RunnerMsg::RunRequested))
+                .units(),
+            1,
+            "running again starts exactly one task"
+        );
+        let _ = super::runner_dialog(&state);
+        runner::close_dialog();
+    }
+}

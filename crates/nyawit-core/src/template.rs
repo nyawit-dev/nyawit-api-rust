@@ -5,27 +5,142 @@ use std::ops::Range;
 
 use crate::domain::environment::AppEnvironment;
 
-/// `text` with every `{{name}}` that `env` defines replaced by its value.
+/// Maximum nesting of environment-variable expansions in [`substitute`]:
+/// a placeholder met while expanding a value at this depth stays literal.
+const MAX_RESOLUTION_DEPTH: usize = 10;
+
+/// `text` with every `{{name}}` replaced by its value.
+///
 /// Whitespace inside the braces is ignored; unknown names and unclosed
 /// braces stay literal. As in Postman, a name holds no braces, so a stray
 /// `{{` can't swallow the placeholder after it, and `{{{a}}}` is `{`, `a`'s
 /// value, then `}`.
+///
+/// Resolution is recursive: a value that itself holds `{{other}}` is
+/// expanded again, up to 10 nested environment expansions. A reference
+/// that would revisit a variable already being
+/// expanded on the same branch (a cycle such as `a` = `{{b}}`, `b` = `{{a}}`,
+/// or a self-reference) stays literal exactly as written, so cycles stop
+/// instead of looping, and a chain deeper than the limit stops at the
+/// first placeholder past it. Only variables on the current branch count
+/// as a cycle: sibling references to the same variable each expand.
+///
+/// Dynamic names take precedence over an environment variable of the same
+/// name, are case-sensitive, and are evaluated fresh at every reference —
+/// two `{{$guid}}` in one text, or two references to a variable holding
+/// `{{$guid}}`, get different values:
+///
+/// - `$guid` / `$uuid`: a new random UUID v4.
+/// - `$timestamp`: seconds since the Unix epoch (0 before it).
+/// - `$timestampMs`: milliseconds since the Unix epoch.
+/// - `$randomInt`: a random integer in `0..=1_000_000` (inclusive), drawn
+///   from UUID bytes modulo 1_000_001.
+/// - `$randomString`: 16 random `[A-Za-z0-9]` characters, from UUID bytes.
+///
+/// Dynamic names expand even with `env` `None`; every other name stays
+/// literal then, as an undefined variable does with an environment.
 pub fn substitute(text: &str, env: Option<&AppEnvironment>) -> String {
-    let Some(env) = env else {
-        return text.to_owned();
-    };
+    expand(text, env, 0, &mut Vec::new())
+}
+
+/// One expansion pass over `text` at nesting `depth`, where `active` holds
+/// the variable names being expanded on the current branch.
+fn expand(
+    text: &str,
+    env: Option<&AppEnvironment>,
+    depth: usize,
+    active: &mut Vec<String>,
+) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((span, name)) = next_placeholder(rest) {
         out.push_str(&rest[..span.start]);
-        match env.variables.get(name) {
-            Some(value) => out.push_str(value),
-            None => out.push_str(&rest[span.clone()]),
+        if let Some(dynamic) = dynamic_value(name) {
+            out.push_str(&dynamic);
+        } else if depth < MAX_RESOLUTION_DEPTH
+            && !active.iter().any(|seen| seen.as_str() == name)
+            && let Some(value) = env.and_then(|env| env.variables.get(name))
+        {
+            active.push(name.to_owned());
+            let expanded = expand(value, env, depth + 1, active);
+            active.pop();
+            out.push_str(&expanded);
+        } else {
+            out.push_str(&rest[span.clone()]);
         }
         rest = &rest[span.end..];
     }
     out.push_str(rest);
     out
+}
+
+/// The value of a dynamic token such as `$guid`, generated per reference,
+/// or `None` when `name` is not one of them.
+fn dynamic_value(name: &str) -> Option<String> {
+    Some(match name {
+        "$guid" | "$uuid" => uuid::Uuid::new_v4().to_string(),
+        "$timestamp" => (crate::time::now_millis() / 1_000).to_string(),
+        "$timestampMs" => crate::time::now_millis().to_string(),
+        "$randomInt" => (random_u64() % 1_000_001).to_string(),
+        "$randomString" => random_string(),
+        _ => return None,
+    })
+}
+
+/// Whether `name` is a dynamic token [`dynamic_value`] generates.
+fn is_dynamic_token(name: &str) -> bool {
+    matches!(
+        name,
+        "$guid" | "$uuid" | "$timestamp" | "$timestampMs" | "$randomInt" | "$randomString"
+    )
+}
+
+/// Randomness from the `uuid` crate's v4 generator (OS entropy), the same
+/// source the rest of the crate draws on; no extra dependency.
+fn random_u64() -> u64 {
+    let bytes = uuid::Uuid::new_v4().into_bytes();
+    let mut value = 0_u64;
+    for byte in &bytes[..8] {
+        value = (value << 8) | u64::from(*byte);
+    }
+    value
+}
+
+/// 16 random alphanumeric characters drawn from UUID bytes.
+fn random_string() -> String {
+    const ALPHABET: &[u8; 62] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    uuid::Uuid::new_v4()
+        .into_bytes()
+        .iter()
+        .map(|byte| ALPHABET[usize::from(*byte) % ALPHABET.len()] as char)
+        .collect()
+}
+
+/// The `{{name}}` tokens in `texts` that [`substitute`] would leave
+/// unresolved: neither a dynamic token nor a name `env` defines (with no
+/// environment, every non-dynamic token counts). Names are trimmed,
+/// de-duplicated, and returned in order of first appearance; empty names
+/// (`{{}}`) are not tokens and are skipped. Whether a defined variable's
+/// own value references something undefined is not followed — only the
+/// tokens in `texts` themselves are reported. For a UI warning before a
+/// request is sent.
+pub fn unresolved_tokens(texts: &[&str], env: Option<&AppEnvironment>) -> Vec<String> {
+    let mut unresolved: Vec<String> = Vec::new();
+    for text in texts {
+        let mut rest = *text;
+        while let Some((span, name)) = next_placeholder(rest) {
+            if !name.is_empty()
+                && !is_dynamic_token(name)
+                && !env.is_some_and(|env| env.variables.contains_key(name))
+                && !unresolved.iter().any(|seen| seen.as_str() == name)
+            {
+                unresolved.push(name.to_owned());
+            }
+            rest = &rest[span.end..];
+        }
+    }
+    unresolved
 }
 
 /// Whether `text` is only `{{name}}` placeholders, at least one, and
@@ -70,9 +185,9 @@ fn next_placeholder(text: &str) -> Option<(Range<usize>, &str)> {
     None
 }
 
-/// The URL as sent: variables expanded first, then `http://` (localhost,
-/// loopback and private addresses) or `https://` added when no scheme is
-/// left.
+/// The URL as sent: variables (recursively, and dynamic tokens) expanded
+/// first, then `http://` (localhost, loopback and private addresses) or
+/// `https://` added when no scheme is left.
 ///
 /// Expansion has to come first because a variable may carry the scheme
 /// itself (`{{base}}/x` with `base = https://api.example.com`).
@@ -234,5 +349,152 @@ mod tests {
                 "{public}"
             );
         }
+    }
+
+    #[test]
+    fn dynamic_guid_differs_per_reference_and_is_uuid_v4() {
+        let out = substitute("{{$guid}} {{ $uuid }}", None);
+        let mut parts = out.split_whitespace();
+        let (first, second) = (parts.next().unwrap(), parts.next().unwrap());
+        assert_ne!(first, second);
+        for part in [first, second] {
+            let parsed = uuid::Uuid::parse_str(part).unwrap_or_else(|_| panic!("{part}"));
+            assert_eq!(parsed.get_version(), Some(uuid::Version::Random), "{part}");
+        }
+    }
+
+    #[test]
+    fn dynamic_timestamps_are_now() {
+        let before = crate::time::now_millis();
+        let out = substitute("{{$timestamp}} {{$timestampMs}}", None);
+        let after = crate::time::now_millis();
+        let mut parts = out.split_whitespace();
+        let seconds: i64 = parts.next().unwrap().parse().expect("seconds");
+        let millis: i64 = parts.next().unwrap().parse().expect("millis");
+        assert!((before / 1_000..=after / 1_000).contains(&seconds), "{seconds}");
+        assert!((before..=after).contains(&millis), "{millis}");
+    }
+
+    #[test]
+    fn dynamic_random_int_and_string_in_documented_ranges() {
+        for _ in 0..100 {
+            let value: i64 = substitute("{{$randomInt}}", None).parse().expect("int");
+            assert!((0..=1_000_000).contains(&value), "{value}");
+        }
+        let out = substitute("{{$randomString}} {{$randomString}}", None);
+        let mut parts = out.split_whitespace();
+        let (first, second) = (parts.next().unwrap(), parts.next().unwrap());
+        assert_ne!(first, second);
+        for part in [first, second] {
+            assert_eq!(part.len(), 16, "{part}");
+            assert!(part.bytes().all(|b| b.is_ascii_alphanumeric()), "{part}");
+        }
+    }
+
+    #[test]
+    fn dynamic_names_win_over_env_and_are_case_sensitive() {
+        let e = env(&[("$guid", "fixed"), ("$GUID", "upper")]);
+        let out = substitute("{{$guid}}", Some(&e));
+        assert_ne!(out, "fixed");
+        assert!(uuid::Uuid::parse_str(&out).is_ok(), "{out}");
+        assert_eq!(substitute("{{$GUID}}", Some(&e)), "upper");
+    }
+
+    #[test]
+    fn environment_names_stay_literal_without_an_environment() {
+        assert_eq!(substitute("{{a}}", None), "{{a}}");
+        assert_eq!(substitute("{{a}}", Some(&env(&[]))), "{{a}}");
+        assert!(!substitute("{{$timestamp}}", None).contains('$'));
+    }
+
+    #[test]
+    fn recursive_values_expand_to_the_end_of_the_chain() {
+        let e = env(&[
+            ("a", "{{b}}"),
+            ("b", "x{{c}}y"),
+            ("c", "{{d}}"),
+            ("d", "final"),
+            ("dangling", "{{missing}}"),
+        ]);
+        assert_eq!(substitute(">{{a}}<", Some(&e)), ">xfinaly<");
+        assert_eq!(substitute("{{dangling}}", Some(&e)), "{{missing}}");
+        assert_eq!(substitute("{{unknown}}", Some(&e)), "{{unknown}}");
+        // A variable referenced twice on one branch is not a cycle.
+        let siblings = env(&[("a", "{{b}}{{b}}"), ("b", "1")]);
+        assert_eq!(substitute("{{a}} {{a}}", Some(&siblings)), "11 11");
+    }
+
+    #[test]
+    fn cycles_stop_and_stay_literal_as_written() {
+        let e = env(&[("a", "{{b}}"), ("b", "{{a}}"), ("self", "{{self}}")]);
+        assert_eq!(substitute("{{a}}", Some(&e)), "{{a}}");
+        assert_eq!(substitute("{{b}}", Some(&e)), "{{b}}");
+        assert_eq!(substitute("{{self}}", Some(&e)), "{{self}}");
+    }
+
+    #[test]
+    fn chains_deeper_than_the_limit_stop_at_the_limit() {
+        let mut variables = std::collections::HashMap::new();
+        for i in 0..12 {
+            let next = "{{".to_owned() + &format!("v{}", i + 1) + "}}";
+            variables.insert(format!("v{i}"), next);
+        }
+        variables.insert("v12".to_owned(), "end".to_owned());
+        let deep = AppEnvironment {
+            id: "test".to_owned(),
+            name: "test".to_owned(),
+            variables,
+            is_active: true,
+        };
+        // v0..v9 expand (10 nested expansions); v10 is past the limit.
+        assert_eq!(substitute("{{v0}}", Some(&deep)), "{{v10}}");
+    }
+
+    #[test]
+    fn dynamic_tokens_inside_env_values_evaluate_per_reference() {
+        let e = env(&[("id", "{{$guid}}"), ("at", "{{$timestampMs}}")]);
+        let out = substitute("{{id}} {{id}}", Some(&e));
+        let mut parts = out.split_whitespace();
+        let (first, second) = (parts.next().unwrap(), parts.next().unwrap());
+        assert_ne!(first, second);
+        assert!(uuid::Uuid::parse_str(first).is_ok(), "{first}");
+        assert!(uuid::Uuid::parse_str(second).is_ok(), "{second}");
+
+        let before = crate::time::now_millis();
+        let millis: i64 = substitute("{{at}}", Some(&e)).parse().expect("millis");
+        let after = crate::time::now_millis();
+        assert!((before..=after).contains(&millis), "{millis}");
+    }
+
+    #[test]
+    fn recursive_url_variables_expand_before_scheme_defaulting() {
+        let e = env(&[("base", "{{host}}/api"), ("host", "example.com")]);
+        assert_eq!(
+            resolve_url("{{base}}/x", Some(&e)),
+            "https://example.com/api/x"
+        );
+    }
+
+    #[test]
+    fn unresolved_tokens_distinguish_known_unknown_and_dynamic() {
+        let e = env(&[("known", "1"), ("ref", "{{missing}}")]);
+        assert_eq!(
+            unresolved_tokens(
+                &[
+                    "{{known}} {{missing}} {{$guid}} {{missing}} {{ $timestamp }}",
+                    "{{other}} {{}} {{known}}",
+                ],
+                Some(&e),
+            ),
+            ["missing", "other"]
+        );
+        // A defined variable is resolved, even if its value points onwards.
+        assert!(unresolved_tokens(&["{{ref}}"], Some(&e)).is_empty());
+        assert_eq!(
+            unresolved_tokens(&["{{known}} {{$randomInt}} {{known}}"], None),
+            ["known"]
+        );
+        assert!(unresolved_tokens(&["no placeholders"], Some(&e)).is_empty());
+        assert!(unresolved_tokens(&[], Some(&e)).is_empty());
     }
 }

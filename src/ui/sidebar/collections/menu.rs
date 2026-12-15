@@ -1,7 +1,7 @@
 use iced::Element;
 
 use crate::message::{
-    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, SidebarMsg, WorkspaceMsg,
+    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, RunnerMsg, SidebarMsg, WorkspaceMsg,
 };
 use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
@@ -41,6 +41,11 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 entries.push(refresh(id.clone()));
             }
             if parent_is_collection {
+                entries.push(
+                    Item::new("Run collection", Message::Runner(RunnerMsg::Opened(id.clone())))
+                        .icon(icons::play())
+                        .into(),
+                );
                 entries.push(
                     Item::new("Export…", Message::Import(ImportMsg::OpenExportDialog(id.clone())))
                         .icon(icons::export())

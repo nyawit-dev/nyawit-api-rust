@@ -21,7 +21,7 @@ mod session;
 mod store;
 mod subscription;
 pub(crate) mod tree;
-mod update;
+pub(crate) mod update;
 
 pub(crate) use boot::data_dir;
 

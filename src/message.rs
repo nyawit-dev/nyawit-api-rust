@@ -22,6 +22,8 @@ pub enum Message {
     /// `text_editor` (URL bar, bulk editors, global scripts) can extend the
     /// selection — iced's editor reports clicks without modifiers.
     ModifiersChanged(iced::keyboard::Modifiers),
+    /// The collection runner dialog and its run.
+    Runner(RunnerMsg),
 }
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -888,4 +890,30 @@ pub enum UpdateMsg {
     Dismiss,
     /// Relaunch into the updated binary.
     Restart,
+}
+
+// ── Collection runner ─────────────────────────────────────────────────────────
+
+/// Messages for the in-app collection runner dialog: open it on a collection,
+/// run its saved requests in order, and save the HTML/JUnit report.
+#[derive(Debug, Clone)]
+pub enum RunnerMsg {
+    /// Open the runner dialog on the collection with this id.
+    Opened(String),
+    /// Send the open dialog's collection from the beginning.
+    RunRequested,
+    /// Stop the run after the request currently in flight.
+    CancelRequested,
+    /// A run finished, under the generation it started with; `Err` when it
+    /// could not start at all.
+    Finished {
+        generation: u64,
+        result: Result<crate::services::runner::CollectionRun, String>,
+    },
+    /// Save the finished run's report of this kind.
+    ExportReport(crate::services::runner::ReportKind),
+    /// Result of `ExportReport`; `Ok` carries the written path.
+    ReportSaved(Result<String, String>),
+    /// Close the dialog, stopping any run still going.
+    Closed,
 }
