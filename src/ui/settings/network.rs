@@ -75,6 +75,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     "Path to the PEM private key for the client certificate. Needs the certificate too.",
                     path_input("/path/to/client.key", shown(&tls.client_key_path), SettingsMsg::TlsClientKeyPathChanged),
                 ),
+                setting_row(
+                    t,
+                    "PAC proxy URL",
+                    "Proxy Auto-Config (PAC) script fetched before each send to pick a proxy per request, e.g. http://proxy.corp/proxy.pac. Leave empty for no PAC: the HTTP_PROXY environment proxies apply alone. Only a subset of PAC JavaScript is evaluated; an unsupported script is reported in the status line and the request goes out directly.",
+                    path_input("http://proxy.corp/proxy.pac", &state.pac_url_input, SettingsMsg::PacUrlChanged),
+                ),
             ],
         ),
         text("Changes apply to the next request; open connections are dropped.").size(TEXT_SM).color(t.on_raised.text_muted),

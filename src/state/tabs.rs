@@ -165,6 +165,9 @@ pub struct RequestTabState {
     pub oauth_client_secret: String,
     pub oauth_scopes: String,
     pub oauth_access_token: String,
+    /// A browser OAuth2 flow started from this tab is still running.
+    /// Runtime-only (never persisted): clicks while it runs are ignored.
+    pub oauth_in_flight: bool,
     pub pre_request_editor: CodeEditor,
     pub test_editor: CodeEditor,
     pub active_request_tab: crate::message::RequestTab,
@@ -524,6 +527,7 @@ impl RequestTabState {
             oauth_client_secret: String::new(),
             oauth_scopes: String::new(),
             oauth_access_token: String::new(),
+            oauth_in_flight: false,
             pre_request_editor: make_code_editor(text.pre_request_script, "txt"),
             test_editor: make_code_editor(text.test_script, "txt"),
             active_request_tab: crate::message::RequestTab::Params,

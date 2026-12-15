@@ -142,7 +142,87 @@ fn walk_history(state: &mut AppState, forward: bool) {
     }
 }
 
+/// Starts the browser OAuth2 flow for the active tab. Runs before the tab
+/// is borrowed for `apply`'s match, because it needs `state.http()` (a
+/// whole-state borrow) while the arm below only has the tab.
+fn oauth_get_token(state: &mut AppState) -> Task<Message> {
+    use crate::domain::request::AuthType;
+    let (auth_url, token_url, client_id, scopes, client_secret, tab_id, in_flight, is_oauth2) = {
+        let tab = state.tabs.active_tab_mut();
+        (
+            tab.oauth_auth_url.trim().to_owned(),
+            tab.oauth_token_url.trim().to_owned(),
+            tab.oauth_client_id.trim().to_owned(),
+            tab.oauth_scopes.trim().to_owned(),
+            (!tab.oauth_client_secret.is_empty()).then(|| tab.oauth_client_secret.clone()),
+            tab.id.clone(),
+            tab.oauth_in_flight,
+            tab.auth_type == AuthType::OAuth2,
+        )
+    };
+    if !is_oauth2 {
+        state.status_message =
+            Some("Get token is only available with OAuth 2.0 auth selected.".to_owned());
+        return Task::none();
+    }
+    if in_flight {
+        state.status_message =
+            Some("An OAuth2 sign-in is already running for this tab.".to_owned());
+        return Task::none();
+    }
+    let mut missing: Vec<&str> = Vec::new();
+    if auth_url.is_empty() {
+        missing.push("Auth URL");
+    }
+    if token_url.is_empty() {
+        missing.push("Token URL");
+    }
+    if client_id.is_empty() {
+        missing.push("Client ID");
+    }
+    if !missing.is_empty() {
+        state.status_message = Some(format!(
+            "Can't get an OAuth2 token yet: {} {} missing.",
+            missing.join(", "),
+            if missing.len() == 1 { "is" } else { "are" },
+        ));
+        return Task::none();
+    }
+    let client = match state.http() {
+        Ok(client) => client.clone(),
+        Err(err) => {
+            state.status_message = Some(format!("Couldn't set up the HTTP client: {err}"));
+            return Task::none();
+        }
+    };
+    state.tabs.active_tab_mut().oauth_in_flight = true;
+    state.status_message =
+        Some("Opening the browser for OAuth2 sign-in…".to_owned());
+    Task::perform(
+        async move {
+            nyawit_http::oauth::run_browser_flow(
+                &client,
+                &auth_url,
+                &token_url,
+                &client_id,
+                client_secret.as_deref(),
+                &scopes,
+            )
+            .await
+        },
+        move |result| {
+            Message::Request(RequestMsg::ForTab(
+                tab_id.clone(),
+                Box::new(RequestMsg::OAuthTokenReceived(result)),
+            ))
+        },
+    )
+}
+
 fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
+    if matches!(msg, RequestMsg::OAuthGetToken) {
+        return oauth_get_token(state);
+    }
     let (tab, msg) = match msg {
         RequestMsg::ForTab(tab_id, msg) => {
             let Some(tab) = state.tabs.get_mut(&tab_id) else { return Task::none() };
@@ -500,6 +580,29 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::OAuthAccessTokenChanged(v) => {
             tab.oauth_access_token = v;
             tab.modified = true;
+        }
+        RequestMsg::OAuthGetToken => {
+            // Plain (unwrapped) OAuthGetToken is handled before the tab
+            // borrow in `apply` (see `oauth_get_token`); reaching here means
+            // it arrived ForTab-wrapped, which the UI never sends.
+            let _ = tab;
+        }
+        RequestMsg::OAuthTokenReceived(result) => {
+            tab.oauth_in_flight = false;
+            match result {
+            Ok(token) => {
+                // Only the access token is kept for now: the tab has no
+                // refresh-token field yet, so `token.refresh_token` (when
+                // the provider sent one) is intentionally dropped.
+                tab.oauth_access_token = token.access_token;
+                tab.modified = true;
+                state.status_message =
+                    Some("OAuth2 access token received and saved to this request.".to_owned());
+            }
+            Err(err) => {
+                state.status_message = Some(format!("OAuth2 sign-in failed: {err}"));
+            }
+            }
         }
         RequestMsg::FormFieldTypeToggled(id) => {
             use crate::domain::request::FormFieldType;
@@ -937,6 +1040,7 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::OAuthClientSecretChanged(v) => field(&tab.oauth_client_secret, v, K::OAuthClientSecret),
         M::OAuthScopesChanged(v) => field(&tab.oauth_scopes, v, K::OAuthScopes),
         M::OAuthAccessTokenChanged(v) => field(&tab.oauth_access_token, v, K::OAuthAccessToken),
+        M::OAuthTokenReceived(Ok(token)) => picked(tab.oauth_access_token != token.access_token, Keeps::Fields),
         M::JwtSubjectChanged(v) => field(&tab.jwt_subject, v, K::JwtSubject),
         M::JwtAlgoChanged(v) => picked(tab.jwt_algo != *v, Keeps::Fields),
         M::AuthTypeChanged(v) => picked(v.parse::<AuthType>().is_ok_and(|a| a != tab.auth_type), Keeps::Fields),

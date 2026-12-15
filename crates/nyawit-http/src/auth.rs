@@ -1,5 +1,5 @@
-use reqwest::header::{HeaderName, HeaderValue};
 use nyawit_core::domain::model::Auth;
+use reqwest::header::{HeaderName, HeaderValue};
 
 use crate::error::SendError;
 
@@ -92,9 +92,7 @@ mod tests {
         assert!(auth_header(&req.resolve(None).auth).unwrap().is_none());
         req.oauth_access_token = "{{token}}".to_owned();
         let env = env_with(&[("token", "abc")]);
-        let (name, value) = auth_header(&req.resolve(Some(&env)).auth)
-            .unwrap()
-            .unwrap();
+        let (name, value) = auth_header(&req.resolve(Some(&env)).auth).unwrap().unwrap();
         assert_eq!(
             (name.as_str(), value.to_str().unwrap()),
             ("authorization", "Bearer abc")

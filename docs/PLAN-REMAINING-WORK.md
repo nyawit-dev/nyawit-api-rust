@@ -184,6 +184,15 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   OAuth2 dan auth panel mengeditnya, tombol "Get token" browser-flow di UI
   masih follow-up). Ekspor OAuth2: Postman `oauth2`, Bruno/OpenCollection
   bearer, OpenAPI `oauth2` authorizationCode flow.
+- 2026-12-15 (batch C): UI browser-flow OAuth2 selesai (tombol Get token,
+  guard in-flight; refresh-token storage masih follow-up). PAC selesai:
+  subset evaluator deterministik di `services/pac.rs` (bukan JS engine),
+  fetch per-send, client proxy per-send via `nyawit-http`
+  `build_client_with_proxy` baru; `pac_url` field AppState proper.
+  Customizable shortcuts selesai untuk subset 4 aksi di
+  `app_shortcuts` (focus URL, command palette, save, next tab) via field
+  chord editable + persist session; capture tekan-tombol dan rebind aksi
+  subscription masih follow-up.
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

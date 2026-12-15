@@ -215,12 +215,14 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         tls_ca_cert_path: state.tls_options.ca_cert_path.clone(),
         tls_client_cert_path: state.tls_options.client_cert_path.clone(),
         tls_client_key_path: state.tls_options.client_key_path.clone(),
+        pac_url: state.pac_url.clone(),
         // Package-manager builds have no update check, so the persisted
         // preference is always false there.
         #[cfg(feature = "self-update")]
         auto_check_updates: state.auto_check_updates,
         #[cfg(not(feature = "self-update"))]
         auto_check_updates: false,
+        keybindings: crate::ui::settings::shortcuts::normalize_keybindings(&state.keybindings),
     }
 }
 
@@ -282,6 +284,11 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     {
         state.auto_check_updates = sess.auto_check_updates;
     }
+    state.pac_url = sess.pac_url.clone();
+    state.pac_url_input = sess.pac_url.clone().unwrap_or_default();
+    state.keybindings = crate::ui::settings::shortcuts::normalize_keybindings(&sess.keybindings);
+    state.keybinding_drafts.clear();
+    state.keybinding_error = None;
 }
 
 fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
@@ -344,6 +351,14 @@ mod round_trip_tests {
         send(&mut state, Message::Settings(SettingsMsg::CommitOnSaveToggled));
         send(
             &mut state,
+            Message::Settings(SettingsMsg::KeybindingEdited("focus_url".into(), "Alt+L".into())),
+        );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::KeybindingEdited("save_request".into(), String::new())),
+        );
+        send(
+            &mut state,
             Message::Settings(SettingsMsg::TlsOptionToggled(TlsOption::AcceptInvalidCerts)),
         );
         send(
@@ -365,6 +380,10 @@ mod round_trip_tests {
         send(
             &mut state,
             Message::Settings(SettingsMsg::TlsClientKeyPathChanged("certs/client.key".into())),
+        );
+        send(
+            &mut state,
+            Message::Settings(SettingsMsg::PacUrlChanged("http://pac.corp/proxy.pac".into())),
         );
         #[cfg(feature = "self-update")]
         send(&mut state, Message::Settings(SettingsMsg::AutoCheckUpdatesToggled));
@@ -396,6 +415,16 @@ mod round_trip_tests {
         assert_eq!(restored.default_timeout_text, "4500");
         assert_eq!(restored.git_user_name, "Ada Lovelace");
         assert!(restored.commit_on_save, "commit-on-save survives a restart");
+        assert_eq!(
+            restored.keybindings.get("focus_url").map(String::as_str),
+            Some("alt+l"),
+            "a rebound shortcut survives a restart, canonicalized"
+        );
+        assert_eq!(
+            restored.keybindings.get("save_request").map(String::as_str),
+            Some(""),
+            "a disabled shortcut survives a restart"
+        );
         assert!(restored.tls_options.accept_invalid_certs);
         assert!(restored.tls_options.http1_only);
         assert_eq!(restored.tls_options.pin, TlsPin::Tls13);
@@ -410,6 +439,11 @@ mod round_trip_tests {
         assert_eq!(
             restored.tls_options.client_key_path,
             Some(std::path::PathBuf::from("certs/client.key"))
+        );
+        assert_eq!(
+            restored.pac_url.as_deref(),
+            Some("http://pac.corp/proxy.pac"),
+            "the PAC URL survives a restart"
         );
         #[cfg(feature = "self-update")]
         assert!(restored.auto_check_updates);

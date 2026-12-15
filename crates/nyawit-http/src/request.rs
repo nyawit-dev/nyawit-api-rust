@@ -1,13 +1,13 @@
 use base64::{Engine as _, engine::general_purpose};
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
-use reqwest::multipart::{Form, Part};
-use reqwest::{Client, Method, RequestBuilder};
 use nyawit_core::domain::headers::Headers;
 use nyawit_core::domain::model::Auth;
 use nyawit_core::domain::request::{HttpMethod, graphql_body};
 use nyawit_core::domain::resolved::{
     FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
 };
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::multipart::{Form, Part};
+use reqwest::{Client, Method, RequestBuilder};
 
 use crate::auth::auth_header;
 use crate::error::SendError;

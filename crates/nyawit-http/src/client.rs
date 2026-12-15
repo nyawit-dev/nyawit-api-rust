@@ -48,6 +48,26 @@ pub enum TlsPin {
 /// TLS settings live on the client because it owns the connection pool, so
 /// changing them means building a new one.
 pub fn try_build_client(options: &TlsOptions) -> Result<Client, String> {
+    build_client(options, None)
+}
+
+/// A client like [`try_build_client`]'s but sending everything through
+/// `proxy` instead of the environment proxies. The proxy carries its own
+/// no-proxy list; the caller decides what bypasses it.
+pub fn try_build_client_with_proxy(options: &TlsOptions, proxy: Proxy) -> Result<Client, String> {
+    build_client(options, Some(proxy))
+}
+
+/// [`try_build_client_with_proxy`]'s fallback-friendly form, mirroring
+/// [`build_client_with`]: the proxy is kept, only the TLS settings fall back.
+pub fn build_client_with_proxy(options: &TlsOptions, proxy: Proxy) -> Result<Client, String> {
+    try_build_client_with_proxy(options, proxy.clone()).or_else(|err| {
+        log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
+        try_build_client_with_proxy(&TlsOptions::default(), proxy)
+    })
+}
+
+fn build_client(options: &TlsOptions, proxy: Option<Proxy>) -> Result<Client, String> {
     // Bodies are decoded in `response::read`, behind the size cap.
     // Redirects are followed in `transport`, which strips what they mustn't
     // carry to another host.
@@ -84,8 +104,16 @@ pub fn try_build_client(options: &TlsOptions) -> Result<Client, String> {
     if let Some(identity) = client_identity(&options)? {
         builder = builder.identity(identity);
     }
-    for proxy in env_proxies() {
-        builder = builder.proxy(proxy);
+    match proxy {
+        // An explicit proxy (PAC) replaces the environment ones entirely.
+        Some(proxy) => {
+            builder = builder.no_proxy().proxy(proxy);
+        }
+        None => {
+            for proxy in env_proxies() {
+                builder = builder.proxy(proxy);
+            }
+        }
     }
     builder.build().map_err(|e| e.to_string())
 }

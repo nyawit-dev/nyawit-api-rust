@@ -150,6 +150,12 @@ pub struct AppState {
     /// Settings → Git: commit the workspace folder after an autosave that
     /// rewrote its files. Persisted in the session.
     pub commit_on_save: bool,
+    /// Settings → Network: PAC script URL fetched before each send to pick
+    /// a proxy per request (`None` = PAC off, environment proxies alone).
+    /// Persisted in the session; `pac_url_input` is the field's verbatim
+    /// text, like `default_timeout_text`.
+    pub pac_url: Option<String>,
+    pub pac_url_input: String,
     pub git_history_search: String,
     pub theme_idx: usize,
     /// Split ratio: request panel FillPortion (1-99). Response = 100 - panel_split.
@@ -184,6 +190,14 @@ pub struct AppState {
     /// (self-signed certs, HTTP/2-hostile servers, TLS-version pinning).
     /// See `services::http::TlsOptions` and issue #40.
     pub tls_options: crate::services::http::TlsOptions,
+    /// Shortcut chords changed from the stock ones, by action id; an empty
+    /// chord disables its action. Persisted in the session.
+    pub keybindings: std::collections::BTreeMap<String, String>,
+    /// Half-typed chord text per action id (Settings → Shortcuts). Not
+    /// persisted: the binding in force only changes once the text parses.
+    pub keybinding_drafts: std::collections::BTreeMap<String, String>,
+    /// Why the last chord text did not parse, shown under the list.
+    pub keybinding_error: Option<String>,
 
     /// The session has changes not yet handed to the store.
     pub session_dirty: bool,

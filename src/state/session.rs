@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -92,10 +93,21 @@ pub struct AppSession {
     /// Private key for the mTLS client certificate, as a PEM file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_client_key_path: Option<PathBuf>,
+    /// PAC script URL (Settings → Network & TLS). `None` (the default, and
+    /// every session saved before this existed) means no PAC: requests use
+    /// the environment proxies alone. The live value is held by
+    /// `services::pac` — see there for why it isn't on `AppState`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pac_url: Option<String>,
     /// Check GitHub releases on launch (issue #57). Off by default: old
     /// sessions that predate the setting get the new quiet behavior too.
     #[serde(default)]
     pub auto_check_updates: bool,
+    /// Shortcut chords changed from the stock ones, by action id
+    /// (Settings → Shortcuts). Absent is the stock chords alone; an empty
+    /// chord disables its action. Normalized on restore.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keybindings: BTreeMap<String, String>,
 }
 
 fn default_timeout_ms() -> u64 {
@@ -167,6 +179,31 @@ mod tests {
         assert_eq!(session.default_timeout_ms, 30_000);
         assert_eq!(session.git_user_name, None);
         assert!(!session.commit_on_save, "commit-on-save is opt-in");
+    }
+
+    #[test]
+    fn keybindings_are_skipped_at_their_default_and_round_trip() {
+        let json = serde_json::to_value(AppSession::default()).unwrap();
+        assert!(json.get("keybindings").is_none(), "stock chords add nothing to the saved session");
+        let custom = AppSession {
+            keybindings: BTreeMap::from([
+                ("focus_url".to_owned(), "alt+l".to_owned()),
+                ("save_request".to_owned(), String::new()),
+            ]),
+            ..AppSession::default()
+        };
+        let restored: AppSession = serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        assert_eq!(restored.keybindings, custom.keybindings);
+    }
+
+    #[test]
+    fn pac_url_is_skipped_at_its_default() {
+        let json = serde_json::to_value(AppSession::default()).unwrap();
+        assert!(json.get("pac_url").is_none(), "the default adds nothing to the saved session");
+        let on = AppSession { pac_url: Some("http://pac.corp/proxy.pac".into()), ..AppSession::default() };
+        assert_eq!(serde_json::to_value(on).unwrap()["pac_url"], "http://pac.corp/proxy.pac");
+        let back: AppSession = serde_json::from_str(r#"{"tabs": []}"#).unwrap();
+        assert_eq!(back.pac_url, None, "sessions from before PAC get no PAC");
     }
 
     #[test]

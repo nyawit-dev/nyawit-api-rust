@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder, ZstdDecoder};
 use futures_util::TryStreamExt;
-use reqwest::header::{CONTENT_ENCODING, HeaderMap};
 use nyawit_core::domain::headers::Headers;
 use nyawit_core::run::{BodySize, Response};
+use reqwest::header::{CONTENT_ENCODING, HeaderMap};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::io::StreamReader;
 

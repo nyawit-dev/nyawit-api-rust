@@ -204,37 +204,53 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .spacing(6)
         .into(),
 
-        AuthType::OAuth2 => column![
-            labeled_input("Auth URL", "https://provider.example/authorize", &tab.oauth_auth_url, |s| {
-                Message::Request(RequestMsg::OAuthAuthUrlChanged(s))
-            }),
-            labeled_input("Token URL", "https://provider.example/token", &tab.oauth_token_url, |s| {
-                Message::Request(RequestMsg::OAuthTokenUrlChanged(s))
-            }),
-            labeled_input("Client ID", "Client ID", &tab.oauth_client_id, |s| {
-                Message::Request(RequestMsg::OAuthClientIdChanged(s))
-            }),
-            labeled_input_secure(
-                "Client Secret",
-                "Client secret",
-                &tab.oauth_client_secret,
-                true,
-                |s| { Message::Request(RequestMsg::OAuthClientSecretChanged(s)) },
-            ),
-            labeled_input("Scopes", "read write", &tab.oauth_scopes, |s| {
-                Message::Request(RequestMsg::OAuthScopesChanged(s))
-            }),
-            labeled_input_secure(
-                "Access Token",
-                "Paste the access token",
-                &tab.oauth_access_token,
-                true,
-                |s| { Message::Request(RequestMsg::OAuthAccessTokenChanged(s)) },
-            ),
-            hint("Sent as  Authorization: Bearer <access token> when one is set"),
-        ]
-        .spacing(6)
-        .into(),
+        AuthType::OAuth2 => {
+            let can_get_token = !tab.oauth_auth_url.trim().is_empty()
+                && !tab.oauth_token_url.trim().is_empty()
+                && !tab.oauth_client_id.trim().is_empty()
+                && !tab.oauth_in_flight;
+            column![
+                labeled_input("Auth URL", "https://provider.example/authorize", &tab.oauth_auth_url, |s| {
+                    Message::Request(RequestMsg::OAuthAuthUrlChanged(s))
+                }),
+                labeled_input("Token URL", "https://provider.example/token", &tab.oauth_token_url, |s| {
+                    Message::Request(RequestMsg::OAuthTokenUrlChanged(s))
+                }),
+                labeled_input("Client ID", "Client ID", &tab.oauth_client_id, |s| {
+                    Message::Request(RequestMsg::OAuthClientIdChanged(s))
+                }),
+                labeled_input_secure(
+                    "Client Secret",
+                    "Client secret",
+                    &tab.oauth_client_secret,
+                    true,
+                    |s| { Message::Request(RequestMsg::OAuthClientSecretChanged(s)) },
+                ),
+                labeled_input("Scopes", "read write", &tab.oauth_scopes, |s| {
+                    Message::Request(RequestMsg::OAuthScopesChanged(s))
+                }),
+                labeled_input_secure(
+                    "Access Token",
+                    "Paste the access token",
+                    &tab.oauth_access_token,
+                    true,
+                    |s| { Message::Request(RequestMsg::OAuthAccessTokenChanged(s)) },
+                ),
+                row![
+                    Space::new().width(LABEL_WIDTH),
+                    button(text("Get token in browser").size(TEXT_SM))
+                        .on_press_maybe(can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken)))
+                        .style(styles::ghost_button)
+                        .padding([5, 10]),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                hint("The token from the browser flow is saved in this request's Access Token field"),
+                hint("Sent as  Authorization: Bearer <access token> when one is set"),
+            ]
+            .spacing(6)
+            .into()
+        }
 
         AuthType::None => no_auth(),
     };

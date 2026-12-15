@@ -44,6 +44,23 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.tls_options.client_key_path = path_from_input(&v);
             state.invalidate_http_client();
         }
+        // The normal client is untouched: a PAC proxy client is built per
+        // send from the decision for that request (see `services::pac`).
+        SettingsMsg::PacUrlChanged(v) => {
+            state.pac_url = crate::services::pac::normalize_pac_url(&v);
+            state.pac_url_input = v;
+        }
+        SettingsMsg::KeybindingEdited(id, text) => edit_keybinding(state, &id, text),
+        SettingsMsg::KeybindingReset(id) => {
+            state.keybindings.remove(&id);
+            state.keybinding_drafts.remove(&id);
+            state.keybinding_error = None;
+        }
+        SettingsMsg::KeybindingsReset => {
+            state.keybindings.clear();
+            state.keybinding_drafts.clear();
+            state.keybinding_error = None;
+        }
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
     }
@@ -60,6 +77,34 @@ fn toggle_tls(state: &mut AppState, option: TlsOption) {
     }
     // The client owns its TLS config and pool, so a change needs a new one.
     state.invalidate_http_client();
+}
+
+/// One chord field's text. The text itself is kept as the draft either way;
+/// the binding only moves once it parses (or is cleared, disabling the
+/// action), so a half-typed chord never fires half-way. A canonical chord
+/// that merely restates the stock one drops the override instead.
+fn edit_keybinding(state: &mut AppState, id: &str, text: String) {
+    use crate::ui::settings::shortcuts;
+    if !shortcuts::is_editable(id) {
+        return;
+    }
+    state.keybinding_drafts.insert(id.to_owned(), text.clone());
+    match shortcuts::parse_chord(&text) {
+        Ok(None) => {
+            state.keybindings.insert(id.to_owned(), String::new());
+            state.keybinding_error = None;
+        }
+        Ok(Some(canonical)) => {
+            if Some(canonical.as_str()) == shortcuts::default_chord(id) {
+                state.keybindings.remove(id);
+            } else {
+                state.keybindings.insert(id.to_owned(), canonical.clone());
+            }
+            state.keybinding_drafts.insert(id.to_owned(), canonical);
+            state.keybinding_error = None;
+        }
+        Err(error) => state.keybinding_error = Some(error),
+    }
 }
 
 /// A typed PEM path, or `None` when the field is blank: an empty field
@@ -150,6 +195,70 @@ mod tests {
         );
         let _ = send(&mut state, SettingsMsg::TlsCaCertPathChanged("  ".into()));
         assert_eq!(state.tls_options.ca_cert_path, None, "a blank field is no custom CA");
+    }
+
+    #[test]
+    fn a_typed_chord_applies_canonicalized_and_resets_to_stock() {
+        let (mut state, _dir) = app();
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("focus_url".into(), "Shift+Alt+L".into()));
+        assert_eq!(state.keybindings.get("focus_url").map(String::as_str), Some("alt+shift+l"));
+        assert_eq!(state.keybinding_drafts.get("focus_url").map(String::as_str), Some("alt+shift+l"));
+        assert!(state.keybinding_error.is_none());
+        assert!(crate::app::session::session_from_state(&state)
+            .keybindings
+            .contains_key("focus_url"));
+
+        // Typing back to the stock chord drops the override again.
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("focus_url".into(), "ctrl+l".into()));
+        assert!(!state.keybindings.contains_key("focus_url"));
+
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("focus_url".into(), "alt+l".into()));
+        let _ = send(&mut state, SettingsMsg::KeybindingReset("focus_url".into()));
+        assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
+    }
+
+    #[test]
+    fn a_half_typed_chord_keeps_the_old_binding_and_reports_why() {
+        let (mut state, _dir) = app();
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("save_request".into(), "alt+s".into()));
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("save_request".into(), "ctrl+".into()));
+        assert_eq!(state.keybinding_drafts.get("save_request").map(String::as_str), Some("ctrl+"));
+        assert_eq!(
+            state.keybindings.get("save_request").map(String::as_str),
+            Some("alt+s"),
+            "the binding in force is untouched until the text parses"
+        );
+        assert!(state.keybinding_error.as_deref().is_some_and(|e| !e.is_empty()));
+
+        // Empty disables; reset-all brings the stock chord back.
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("save_request".into(), String::new()));
+        assert_eq!(state.keybindings.get("save_request").map(String::as_str), Some(""));
+        assert!(state.keybinding_error.is_none());
+        let _ = send(&mut state, SettingsMsg::KeybindingsReset);
+        assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
+    }
+
+    #[test]
+    fn fixed_actions_cannot_be_rebound_from_a_stray_message() {
+        let (mut state, _dir) = app();
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("send_request".into(), "alt+enter".into()));
+        let _ = send(&mut state, SettingsMsg::KeybindingEdited("nope".into(), "alt+n".into()));
+        assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
+    }
+
+    #[test]
+    fn the_pac_url_is_kept_trimmed_and_a_blank_field_turns_it_off() {
+        let (mut state, _dir) = app();
+        let _ = send(&mut state, SettingsMsg::PacUrlChanged(" http://pac.corp/proxy.pac ".into()));
+        assert_eq!(state.pac_url.as_deref(), Some("http://pac.corp/proxy.pac"));
+        assert_eq!(
+            crate::app::session::session_from_state(&state).pac_url.as_deref(),
+            Some("http://pac.corp/proxy.pac"),
+            "and it is what the session saves"
+        );
+        let _ = send(&mut state, SettingsMsg::PacUrlChanged("  ".into()));
+        assert_eq!(state.pac_url, None, "a blank field is no PAC");
+        assert_eq!(crate::app::session::session_from_state(&state).pac_url, None);
     }
 
     #[test]

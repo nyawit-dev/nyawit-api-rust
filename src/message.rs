@@ -366,6 +366,13 @@ pub enum RequestMsg {
     /// task sends back (a Ctrl+V clipboard read) can arrive after a tab
     /// switch. Dropped once that tab is closed.
     ForTab(String, Box<RequestMsg>),
+    /// Run the OAuth2 browser flow for the active tab. Appended last so
+    /// other in-flight additions keep their positions.
+    OAuthGetToken,
+    /// Result of the OAuth2 browser flow (`OAuthGetToken`), or why it
+    /// failed. Delivered wrapped in `ForTab` for the tab that asked, so a
+    /// tab switch while the browser is open cannot land the token elsewhere.
+    OAuthTokenReceived(Result<nyawit_core::oauth::TokenResponse, String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -838,6 +845,16 @@ pub enum SettingsMsg {
     TlsClientCertPathChanged(String),
     /// The mTLS client key PEM path, typed (empty clears it).
     TlsClientKeyPathChanged(String),
+    /// A shortcut chord being typed for an editable action id (empty =
+    /// disable it). The half-typed text is kept as a draft; the binding in
+    /// force only changes once the text parses.
+    KeybindingEdited(String, String),
+    /// One action back to its stock chord.
+    KeybindingReset(String),
+    /// Every editable action back to its stock chord.
+    KeybindingsReset,
+    /// The PAC script URL, typed (empty turns PAC off).
+    PacUrlChanged(String),
     #[cfg(feature = "self-update")]
     AutoCheckUpdatesToggled,
 }

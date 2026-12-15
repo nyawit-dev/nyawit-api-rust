@@ -467,6 +467,8 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         git_user_name: String::new(),
         git_user_email: String::new(),
         commit_on_save: false,
+        pac_url: None,
+        pac_url_input: String::new(),
         // Defaults for a first launch; `restore_settings` below overwrites
         // every one of them from a saved session.
         theme_idx: 0,
@@ -483,6 +485,9 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         global_pre_request_editor: iced::widget::text_editor::Content::new(),
         global_test_editor: iced::widget::text_editor::Content::new(),
         tls_options: crate::services::http::TlsOptions::default(),
+        keybindings: std::collections::BTreeMap::new(),
+        keybinding_drafts: std::collections::BTreeMap::new(),
+        keybinding_error: None,
         session_dirty: false,
         session_changed_at: std::time::Instant::now(),
         keyboard_modifiers: iced::keyboard::Modifiers::default(),

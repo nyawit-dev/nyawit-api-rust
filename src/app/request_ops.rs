@@ -60,6 +60,17 @@ fn fail_before_sending(state: &mut AppState, error: String) {
 /// has to touch its state: the pre-request scripts run here, the send runs
 /// as a task, and the test scripts run when its result arrives.
 pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
+    // Phase two of a PAC lookup (see the phase-one branch below): the fetch
+    // finished on a background task and re-issued this send. Consume its
+    // outcome now, on the UI thread, where the status line and the client
+    // choice live. A stale generation means the send was aborted while PAC
+    // was resolving, so this re-issued send drops instead of firing.
+    let pac_pending = crate::services::pac::take_pending(&state.tabs.active_tab().id);
+    if let Some(pending) = &pac_pending
+        && !state.tabs.active_tab().jobs.is_current(JobKind::Request, pending.generation)
+    {
+        return Task::none();
+    }
     let global_script = state.global_pre_request_editor.text();
     let mut model = state.tabs.active_tab().to_request();
     let env = state.environments.iter_mut().find(|e| e.is_active);
@@ -81,6 +92,60 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             fail_before_sending(state, format!("Couldn't set up the HTTP client: {e}"));
             return Task::none();
         }
+    };
+
+    // PAC, phase one: with a PAC URL configured and no outcome yet, fetch
+    // and evaluate it on a task, park the outcome (see `services::pac`), and
+    // re-issue this send; the entry above then consumes it and falls
+    // through to the real send below. The pre-request scripts therefore run
+    // twice for a PAC send — their log replaces the first run's and their
+    // environment writes are the same values again, so nothing observable
+    // doubles. The fetch is cancellable like the send it precedes: an abort
+    // lands as `Noop` and parks nothing.
+    let pac_outcome = pac_pending.map(|pending| pending.outcome);
+    if pac_outcome.is_none()
+        && let Some(pac_url) = state.pac_url.clone()
+    {
+        let resolved_url = model.resolve(active_env.as_ref()).full_url();
+        let tab = state.tabs.active_tab_mut();
+        tab.is_loading = true;
+        tab.response = None;
+        let (generation, cancel) = tab.jobs.start(JobKind::Request);
+        let tab_id = tab.id.clone();
+        let fetch_client = client.clone();
+        return Task::perform(
+            async move {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Message::App(AppMsg::Noop),
+                    outcome = crate::services::pac::resolve_pac(&fetch_client, &pac_url, &resolved_url) => {
+                        crate::services::pac::store_pending(crate::services::pac::PendingPac { tab_id, generation, outcome });
+                        Message::Request(crate::message::RequestMsg::Send)
+                    }
+                }
+            },
+            |message| message,
+        );
+    }
+    // Phase two's verdict: a PAC failure never blocks the send — it warns
+    // here and the request goes out on the normal client, exactly as if PAC
+    // had said DIRECT. A PROXY verdict gets a client built for this send
+    // alone (same TLS options, PAC proxy instead of the environment ones).
+    if let Some(Err(error)) = &pac_outcome {
+        state.status_message = Some(format!("PAC check failed ({error}); sending directly"));
+    }
+    let client = match &pac_outcome {
+        Some(Ok(crate::services::pac::PacDecision::Proxy { host_port })) => {
+            match crate::services::pac::build_pac_client(&state.tls_options, host_port) {
+                Ok(pac_client) => pac_client,
+                Err(error) => {
+                    state.status_message =
+                        Some(format!("Couldn't build the PAC proxy client ({error}); sending directly"));
+                    client
+                }
+            }
+        }
+        _ => client,
     };
 
     let tab = state.tabs.active_tab_mut();
@@ -285,6 +350,50 @@ mod tests {
         assert_eq!(tab.console_editor.text(), "[global pre] this send");
         assert!(tab.test_results.is_empty());
         assert!(tab.script_error.as_deref().is_some_and(|e| e.starts_with("Pre-request script error")));
+    }
+
+    #[test]
+    fn a_pac_direct_decision_fetches_the_script_then_sends_normally() {
+        let dir = TempDir::new("pac-direct");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let script = "function FindProxyForURL(url, host) { return \"DIRECT\"; }";
+        let pac_response =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}", script.len());
+        let (pac_url, pac_server) = serve_once(pac_response.into_bytes());
+        let (target_url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        state.pac_url = Some(format!("{pac_url}/proxy.pac"));
+        state.tabs.active_tab_mut().url = format!("{target_url}/thing");
+
+        let task = send_request(&mut state);
+        crate::app::settle(&mut state, task);
+
+        assert!(pac_server.join().unwrap().starts_with("GET /proxy.pac"), "the PAC script was fetched first");
+        let wire = server.join().unwrap();
+        assert!(wire.starts_with("GET /thing"), "DIRECT then sends origin-form: {wire}");
+        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+    }
+
+    #[test]
+    fn a_failed_pac_fetch_warns_and_still_sends_directly() {
+        let dir = TempDir::new("pac-fetch-fails");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let (target_url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        state.pac_url = Some("http://127.0.0.1:9/proxy.pac".into());
+        state.tabs.active_tab_mut().url = format!("{target_url}/thing");
+
+        let task = send_request(&mut state);
+        crate::app::settle(&mut state, task);
+
+        let wire = server.join().unwrap();
+        assert!(wire.starts_with("GET /thing"), "the send went out anyway: {wire}");
+        assert_eq!(state.tabs.active_tab().response.as_ref().and_then(|r| r.error.clone()), None);
+        assert!(
+            state.status_message.as_deref().is_some_and(|m| m.contains("PAC check failed")),
+            "the status line says why PAC was skipped: {:?}",
+            state.status_message
+        );
     }
 
     #[test]

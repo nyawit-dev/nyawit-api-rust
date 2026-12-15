@@ -26,6 +26,7 @@ pub(crate) use tab_bar::{reveal_active_tab, sync_strip_labels};
 use style::{canvas_style, icon_btn_style};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
+    set_active_keybindings(&state.keybindings);
     let t = state.tokens();
     let custom_frame = !state.window_prefs.system_title_bar;
     // A press anywhere also closes an open collection row menu; the nested
@@ -295,37 +296,85 @@ static UNTRACKED_INPUTS: [iced::widget::Id; 3] = [
     iced::widget::Id::new(response::console::CONSOLE_ID),
 ];
 
+thread_local! {
+    /// The keybindings `app_shortcuts` sees. `KeyGuard`'s shortcut map is a
+    /// plain `fn` pointer (see `ui::widgets::key_guard::ShortcutMap`), so it
+    /// cannot capture `AppState`; the view refreshes this mirror every
+    /// frame, on the UI thread that also dispatches keys. Empty means the
+    /// stock chords alone — exactly the behaviour before rebinding existed.
+    static ACTIVE_KEYBINDINGS: std::cell::RefCell<std::collections::BTreeMap<String, String>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+fn set_active_keybindings(bindings: &std::collections::BTreeMap<String, String>) {
+    ACTIVE_KEYBINDINGS.with(|active| *active.borrow_mut() = bindings.clone());
+}
+
+fn active_keybindings() -> std::collections::BTreeMap<String, String> {
+    ACTIVE_KEYBINDINGS.with(|active| active.borrow().clone())
+}
+
 /// Shortcuts every API client has that the global key listener lacks:
 /// Ctrl+L focuses the URL (browser muscle memory), Ctrl+K opens the palette
 /// (Postman/Insomnia/Bruno all use it), Ctrl+Tab / Ctrl+PageDown cycle tabs.
+///
+/// The four actions Settings → Shortcuts can rebind are matched against the
+/// chord in force for their id; with no saved override that is the stock
+/// chord, checked as an exact canonical chord — the former
+/// `command && !alt && !shift` guards spell out the same thing. Ctrl+Tab's
+/// PageDown/PageUp aliases and Ctrl+/ (comment toggle, not in the list)
+/// stay hard-coded; a rebound or disabled "next tab" replaces its aliases
+/// along with its chord. Handling in `app::subscription` and in the key
+/// guard itself (Ctrl+Enter) is untouched.
 fn app_shortcuts(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Option<Message> {
-    use iced::keyboard::{Key, key::Named};
+    app_shortcuts_with(&active_keybindings(), key, modifiers)
+}
+
+fn app_shortcuts_with(
+    bindings: &std::collections::BTreeMap<String, String>,
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
     use crate::message::{AppMsg, PaletteMsg};
-    if !modifiers.command() || modifiers.alt() {
-        return None;
-    }
-    match key.as_ref() {
-        Key::Character(c) if c.eq_ignore_ascii_case("l") && !modifiers.shift() => {
-            Some(Message::App(AppMsg::FocusUrlBar))
-        }
-        Key::Character(c) if c.eq_ignore_ascii_case("k") && !modifiers.shift() => {
-            Some(Message::Palette(PaletteMsg::Open))
-        }
+    use crate::ui::settings::shortcuts::{chord_from_key, chord_with_shift, effective_chord};
+    if let Some(pressed) = chord_from_key(key, modifiers) {
+        let bound = |id: &str| effective_chord(bindings, id).is_some_and(|chord| chord == pressed);
         // Taken here, ahead of the fields, so a text input never types the
-        // "s" and the code editors' own Ctrl+S and Ctrl+/ never also run.
-        Key::Character(c) if c.eq_ignore_ascii_case("s") && !modifiers.shift() => {
-            Some(Message::Request(RequestMsg::SaveRequest))
+        // rebound letter and a code editor's own binding never also runs.
+        if bound("focus_url") {
+            return Some(Message::App(AppMsg::FocusUrlBar));
         }
-        Key::Character("/") => Some(Message::Request(RequestMsg::CommentToggle)),
-        Key::Named(Named::Tab) => Some(Message::App(AppMsg::CycleTab(if modifiers.shift() {
-            -1
-        } else {
-            1
-        }))),
-        Key::Named(Named::PageDown) => Some(Message::App(AppMsg::CycleTab(1))),
-        Key::Named(Named::PageUp) => Some(Message::App(AppMsg::CycleTab(-1))),
-        _ => None,
+        if bound("command_palette") {
+            return Some(Message::Palette(PaletteMsg::Open));
+        }
+        if bound("save_request") {
+            return Some(Message::Request(RequestMsg::SaveRequest));
+        }
+        if let Some(chord) = effective_chord(bindings, "next_tab") {
+            if chord == pressed {
+                return Some(Message::App(AppMsg::CycleTab(1)));
+            }
+            if chord_with_shift(&chord).is_some_and(|shifted| shifted == pressed) {
+                return Some(Message::App(AppMsg::CycleTab(-1)));
+            }
+        }
     }
+    use iced::keyboard::{Key, key::Named};
+    if modifiers.command() && !modifiers.alt() {
+        match key.as_ref() {
+            Key::Character("/") => return Some(Message::Request(RequestMsg::CommentToggle)),
+            // The PageDown/PageUp aliases only stand while "next tab" keeps
+            // its stock chord; a rebound or disabled chord replaces them.
+            Key::Named(Named::PageDown) if !bindings.contains_key("next_tab") => {
+                return Some(Message::App(AppMsg::CycleTab(1)));
+            }
+            Key::Named(Named::PageUp) if !bindings.contains_key("next_tab") => {
+                return Some(Message::App(AppMsg::CycleTab(-1)));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn custom_frame(state: &AppState) -> bool {
@@ -393,10 +442,18 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
 
 /// While a request runs, a bare Escape cancels it.
 fn loading_shortcuts(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Option<Message> {
+    loading_shortcuts_with(&active_keybindings(), key, modifiers)
+}
+
+fn loading_shortcuts_with(
+    bindings: &std::collections::BTreeMap<String, String>,
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
     use iced::keyboard::{Key, key::Named};
     match key.as_ref() {
         Key::Named(Named::Escape) if modifiers.is_empty() => Some(Message::Request(RequestMsg::Abort)),
-        _ => app_shortcuts(key, modifiers),
+        _ => app_shortcuts_with(bindings, key, modifiers),
     }
 }
 
@@ -501,6 +558,80 @@ mod shortcut_tests {
         assert!(matches!(
             app_shortcuts(&Key::Character("k".into()), cmd()),
             Some(Message::Palette(crate::message::PaletteMsg::Open))
+        ));
+    }
+
+    fn bindings(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs.iter().map(|(id, chord)| (id.to_string(), chord.to_string())).collect()
+    }
+
+    #[test]
+    fn with_no_bindings_the_stock_chords_and_page_aliases_run() {
+        let stock = bindings(&[]);
+        assert!(matches!(
+            app_shortcuts_with(&stock, &Key::Character("l".into()), cmd()),
+            Some(Message::App(crate::message::AppMsg::FocusUrlBar))
+        ));
+        assert!(matches!(
+            app_shortcuts_with(&stock, &Key::Named(Named::PageDown), cmd()),
+            Some(Message::App(crate::message::AppMsg::CycleTab(1)))
+        ));
+        assert!(matches!(
+            app_shortcuts_with(&stock, &Key::Named(Named::PageUp), cmd()),
+            Some(Message::App(crate::message::AppMsg::CycleTab(-1)))
+        ));
+        assert!(matches!(
+            app_shortcuts_with(&stock, &Key::Character("/".into()), cmd()),
+            Some(Message::Request(RequestMsg::CommentToggle))
+        ));
+    }
+
+    #[test]
+    fn a_rebound_chord_replaces_the_stock_one() {
+        let rebound = bindings(&[("focus_url", "alt+l")]);
+        assert!(matches!(
+            app_shortcuts_with(&rebound, &Key::Character("l".into()), Modifiers::ALT),
+            Some(Message::App(crate::message::AppMsg::FocusUrlBar))
+        ));
+        assert!(app_shortcuts_with(&rebound, &Key::Character("l".into()), cmd()).is_none(), "the stock chord is gone");
+    }
+
+    #[test]
+    fn a_disabled_action_answers_to_no_chord() {
+        let disabled = bindings(&[("save_request", "")]);
+        assert!(app_shortcuts_with(&disabled, &Key::Character("s".into()), cmd()).is_none());
+        // Other actions are unaffected.
+        assert!(matches!(
+            app_shortcuts_with(&disabled, &Key::Character("k".into()), cmd()),
+            Some(Message::Palette(crate::message::PaletteMsg::Open))
+        ));
+    }
+
+    #[test]
+    fn a_rebound_next_tab_replaces_its_chord_aliases_and_shift_meaning() {
+        let rebound = bindings(&[("next_tab", "alt+tab")]);
+        assert!(matches!(
+            app_shortcuts_with(&rebound, &Key::Named(Named::Tab), Modifiers::ALT),
+            Some(Message::App(crate::message::AppMsg::CycleTab(1)))
+        ));
+        assert!(matches!(
+            app_shortcuts_with(&rebound, &Key::Named(Named::Tab), Modifiers::ALT | Modifiers::SHIFT),
+            Some(Message::App(crate::message::AppMsg::CycleTab(-1)))
+        ));
+        assert!(app_shortcuts_with(&rebound, &Key::Named(Named::Tab), cmd()).is_none());
+        assert!(app_shortcuts_with(&rebound, &Key::Named(Named::PageDown), cmd()).is_none(), "the aliases went with the chord");
+    }
+
+    #[test]
+    fn loading_keeps_escape_abort_ahead_of_a_rebound_chord() {
+        let rebound = bindings(&[("command_palette", "alt+k")]);
+        assert!(matches!(
+            loading_shortcuts_with(&rebound, &Key::Character("k".into()), Modifiers::ALT),
+            Some(Message::Palette(crate::message::PaletteMsg::Open))
+        ));
+        assert!(matches!(
+            loading_shortcuts_with(&rebound, &Key::Named(Named::Escape), Modifiers::empty()),
+            Some(Message::Request(RequestMsg::Abort))
         ));
     }
 }

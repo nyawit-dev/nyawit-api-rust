@@ -5,7 +5,7 @@ mod appearance;
 mod general;
 mod git;
 pub mod network;
-mod shortcuts;
+pub(crate) mod shortcuts;
 
 use iced::widget::{Space, Text, column, container, row, text, toggler};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
@@ -158,7 +158,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         Page::Appearance => appearance::view(state, t),
         Page::Network => network::view(state, t),
         Page::Git => git::view(state, t),
-        Page::Shortcuts => shortcuts::view(t),
+        Page::Shortcuts => shortcuts::view(state, t),
         Page::About => about::view(state, t),
     };
     let divider = container(Space::new().width(HAIRLINE).height(Length::Fill)).style(move |_| container::Style {

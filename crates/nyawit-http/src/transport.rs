@@ -1,9 +1,9 @@
 use std::time::Instant;
 
-use reqwest::Client;
 use nyawit_core::domain::resolved::ResolvedRequest;
 use nyawit_core::domain::response::Redirect;
 use nyawit_core::run::{HttpTransport, Response, SendOptions, TransportError};
+use reqwest::Client;
 
 use crate::error::SendError;
 use crate::request::Built;
