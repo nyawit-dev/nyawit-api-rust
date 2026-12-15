@@ -405,10 +405,10 @@ pub(super) fn apply(state: &mut AppState, loaded: crate::app::boot::LoadedWorksp
     sidebar.tree_scroll = 0.0;
     *sidebar.history_cache.borrow_mut() = Default::default();
     sidebar.folder_dialog = None;
-    // Flows belong to the old workspace's database; the next Collections
-    // selection (or the Flows header) reloads the new one's.
-    sidebar.flows.clear();
-    sidebar.flows_loaded = false;
+    // Flows loaded with the new workspace at boot (database reconciled
+    // with its files), replacing the old workspace's.
+    sidebar.flows = loaded.flows;
+    sidebar.flows_loaded = true;
     sidebar.flow_dialog = None;
     sidebar.confirm_delete = None;
     sidebar.import_clash = None;
@@ -891,7 +891,8 @@ mod tests {
         assert_eq!(state.collections[0].name, "Items API");
         let requests: usize = state.requests.values().map(Vec::len).sum();
         assert_eq!(requests, 5);
-        assert_eq!(state.environments.len(), 2);
+        // The template's two environments plus the seeded global scope.
+        assert_eq!(state.environments.len(), 3);
         assert!(
             state.environments.iter().any(|e| e.is_active),
             "an environment starts active"

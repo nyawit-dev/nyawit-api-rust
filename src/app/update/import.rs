@@ -124,7 +124,9 @@ fn add(state: &mut AppState, outcome: ImportOutcome) {
         if state.environments.iter().any(|e| e.name == env.name) {
             continue;
         }
-        env.is_active = state.environments.is_empty();
+        // The seeded global environment is always present but inactive, so
+        // "no environment yet" means none active, not an empty list.
+        env.is_active = !state.environments.iter().any(|e| e.is_active);
         state.write(vec![Change::PutEnvironment(env.clone())]);
         state.environments.push(env);
     }
@@ -758,13 +760,15 @@ mod tests {
                 crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
             );
         }
-        let [env] = state.environments.as_slice() else {
-            panic!("{:?}", state.environments)
-        };
-        assert_eq!(
-            (env.name.as_str(), env.is_active),
-            ("Shop", true),
-            "the only environment is the active one"
+        // The only user environment besides the seeded global one.
+        let env = state
+            .environments
+            .iter()
+            .find(|e| e.name == "Shop")
+            .expect("the imported environment");
+        assert!(
+            env.is_active,
+            "the imported environment is the active one (global stays inactive)"
         );
         assert_eq!(
             env.variables.get("base").map(String::as_str),
@@ -772,8 +776,13 @@ mod tests {
         );
         let _ = state.db();
         let reloaded = crate::app::boot::load(dir.path().to_path_buf());
-        assert_eq!(reloaded.environments.len(), 1, "saved, and not added twice");
-        assert!(reloaded.environments[0].is_active);
+        assert_eq!(
+            reloaded.environments.len(),
+            2,
+            "saved, and not added twice (imported + seeded global)"
+        );
+        let env = reloaded.environments.iter().find(|e| e.name == "Shop").unwrap();
+        assert!(env.is_active);
     }
 
     #[test]

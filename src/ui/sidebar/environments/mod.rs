@@ -12,7 +12,7 @@ use crate::app::AppState;
 use crate::domain::environment::{AppEnvironment, is_global_environment};
 use crate::domain::request::KeyValue;
 use crate::message::{Message, SidebarMsg};
-use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed};
+use crate::state::sidebar::{RenameTarget, rename_input_id, shadowed, variables_editor_collection};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
@@ -38,8 +38,8 @@ const MENU_WIDTH: f32 = 200.0;
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
-    let body: Element<'_, Message> = if state.environments.is_empty() {
-        empty_state(t)
+    let env_body: Element<'_, Message> = if state.environments.is_empty() {
+        container(empty_state(t)).height(Length::Fill).into()
     } else {
         let mut list = column![].padding([SPACE_XS, 0.0]);
         for env in &state.environments {
@@ -50,11 +50,161 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         }
         scroll::vertical(t, list).height(Length::Fill).into()
     };
+    // The collection-variables editor rides below the environment list:
+    // same panel, same draft-row pattern, scoped to one collection.
+    let body = column![env_body, hairline(t), collection_section(state, t)];
     super::undo::layer(state, column![header(t), hairline(t), body].height(Length::Fill).into())
 }
 
+/// The collection-variables editor: the collection of the active tab (else
+/// the first), toggled open like an environment row. Its variables are the
+/// middle scope — over the global environment, under the active one — so
+/// the hint says where they sit.
+fn collection_section<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let saved_in = state
+        .tabs
+        .active_tab()
+        .saved_as
+        .as_ref()
+        .map(|(collection_id, _)| collection_id.as_str());
+    let collection = variables_editor_collection(&state.collections, saved_in);
+    let mut section = column![].spacing(SPACE_XS);
+    match collection {
+        None => {
+            section = section.push(
+                text(t!("sidebar.environments.collection_title").to_string()).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
+            );
+            section = section.push(
+                text(t!("sidebar.environments.collection_create_hint").to_string())
+                    .size(TEXT_SM)
+                    .color(t.text_muted),
+            );
+        }
+        Some(collection) => {
+            let open = state.sidebar.coll_editing.as_deref() == Some(collection.id.as_str());
+            let chevron = if open { icons::chevron_down() } else { icons::chevron_right() };
+            let toggle = iced::widget::button(
+                row![
+                    text(t!("sidebar.environments.collection_title").to_string()).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
+                    text(collection.name.as_str()).size(TEXT_SM).color(t.text_muted).width(Length::Fill),
+                    chevron.size(ICON_SM).color(t.text_muted),
+                ]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::Sidebar(SidebarMsg::CollectionVarToggleEdit(collection.id.clone())))
+            .width(Length::Fill)
+            .padding([SPACE_XS, SPACE_XS])
+            .style(move |_, status| button::style(t, Variant::Ghost, status));
+            section = section.push(toggle);
+            if open {
+                section = section.push(collection_variables(state, t, collection));
+            }
+        }
+    }
+    container(section).padding([SPACE_MD, SPACE_LG]).into()
+}
+
+fn collection_variables<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    collection: &'a crate::domain::collection::Collection,
+) -> Element<'a, Message> {
+    let rows = &state.sidebar.coll_edit_rows;
+    let mut table = column![
+        text(format!(
+            "in {} — over Global, under the active environment",
+            collection.name
+        ))
+        .size(TEXT_SM)
+        .line_height(line(LINE_SM))
+        .color(t.text_muted),
+    ]
+    .spacing(SPACE_XS);
+    if rows.is_empty() {
+        table = table.push(
+            text(t!("sidebar.environments.no_variables_yet").to_string())
+                .size(TEXT_SM)
+                .line_height(line(LINE_SM))
+                .color(t.text_muted),
+        );
+    } else {
+        let columns = row![
+            text(t!("sidebar.environments.variable").to_string()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
+            text(t!("sidebar.environments.value").to_string()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
+        ]
+        .spacing(SPACE_MD);
+        let mut list = column![
+            container(columns)
+                .height(CONTROL_SM)
+                .align_y(Alignment::End)
+                .padding(Padding { right: ACTIONS, bottom: SPACE_XS, ..Padding::ZERO }),
+        ];
+        for (index, variable) in rows.iter().enumerate() {
+            list = list.push(collection_variable_row(t, &collection.id, variable, shadowed(rows, index)));
+        }
+        table = table.push(scroll::vertical(t, list).height(168.0));
+    }
+    let add = iced::widget::button(
+        row![icons::plus().size(ICON_SM), text(t!("sidebar.environments.add_variable").to_string()).size(TEXT_SM)]
+            .spacing(SPACE_XS + 2.0)
+            .align_y(Alignment::Center),
+    )
+    .on_press(Message::Sidebar(SidebarMsg::CollectionVarAdded(collection.id.clone())))
+    .padding([0.0, SPACE_XS])
+    .height(CONTROL_SM)
+    .style(move |_, status| button::style(t, Variant::Ghost, status));
+    table.push(add).into()
+}
+
+/// One collection variable, like [`variable_row`] but writing to the
+/// collection's variables instead of an environment's.
+fn collection_variable_row<'a>(
+    t: &'static Tokens,
+    collection_id: &'a str,
+    variable: &'a KeyValue,
+    duplicate: bool,
+) -> Element<'a, Message> {
+    let id = variable.id.as_str();
+    let cell = |placeholder: String, value: &'a str| {
+        text_input(&placeholder, value)
+            .size(TEXT_SM)
+            .font(MONO)
+            .padding([SPACE_XS, SPACE_XS + 2.0])
+            .style(move |_, status| field::cell(t, status))
+    };
+    let key_cell = cell(t!("sidebar.environments.name_placeholder").to_string(), &variable.key)
+        .style(move |_, status| iced::widget::text_input::Style {
+            value: if duplicate { t.status.error } else { t.text },
+            ..field::cell(t, status)
+        })
+        .on_input(move |k| Message::Sidebar(SidebarMsg::CollectionVarKeyChanged(collection_id.to_owned(), id.to_owned(), k)))
+        .width(Length::FillPortion(KEY_PORTION));
+    let value_cell = cell(t!("sidebar.environments.value_placeholder").to_string(), &variable.value)
+        .on_input(move |v| Message::Sidebar(SidebarMsg::CollectionVarValueChanged(collection_id.to_owned(), id.to_owned(), v)))
+        .width(Length::FillPortion(VALUE_PORTION));
+    let base = container(row![key_cell, value_cell].spacing(SPACE_MD).align_y(Alignment::Center))
+        .height(ROW_HEIGHT)
+        .align_y(Alignment::Center)
+        .padding(Padding { right: ACTIONS, ..Padding::ZERO });
+    let remove = icon_button(t, icons::close(), IconSize::Small)
+        .on_press(Message::Sidebar(SidebarMsg::CollectionVarRemoved(collection_id.to_owned(), id.to_owned())));
+    let actions = container(remove)
+        .width(Length::Fill)
+        .height(ROW_HEIGHT)
+        .align_x(Alignment::End)
+        .align_y(Alignment::Center)
+        .padding(Padding { right: SPACE_XS, ..Padding::ZERO });
+    let actions: Element<'a, Message> = if duplicate {
+        tooltip::tooltip(t, actions, t!("sidebar.environments.duplicate_hint").to_string(), None)
+    } else {
+        actions.into()
+    };
+    hover(base, actions)
+}
+
 fn header<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let new = button_with_icon(t, icons::plus(), "New", Variant::Secondary, Size::Regular)
+    let new = button_with_icon(t, icons::plus(), t!("sidebar.action.new").to_string(), Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         row![
@@ -92,13 +242,13 @@ fn environment_row<'a>(state: &'a AppState, t: &'static Tokens, env: &'a AppEnvi
     ]
     .align_y(Alignment::Center);
     if env.is_active {
-        content = content.push(text("Active").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
+        content = content.push(text(t!("sidebar.environments.active").to_string()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.accent_text));
     }
     if is_global_environment(env) {
         // The fixed-id environment is the global scope: its variables
         // apply under every collection's and the active environment's.
         content = content.push(
-            text("Global").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted),
+            text(t!("sidebar.environments.global").to_string()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted),
         );
     }
     let active = env.is_active;
@@ -151,16 +301,16 @@ fn environment_menu(t: &'static Tokens, env: &AppEnvironment) -> Vec<Entry<'stat
     let side = Message::Sidebar;
     let mut entries = Vec::new();
     if !env.is_active {
-        entries.push(Item::new("Use this environment", side(SidebarMsg::EnvironmentSelected(env.id.clone()))).icon(icons::check()).into());
+        entries.push(Item::new(t!("sidebar.environments.use_this").to_string(), side(SidebarMsg::EnvironmentSelected(env.id.clone()))).icon(icons::check()).into());
     }
     entries.push(
-        Item::new("Rename", side(SidebarMsg::RenameStarted(RenameTarget::Environment { id: env.id.clone() })))
+        Item::new(t!("sidebar.action.rename").to_string(), side(SidebarMsg::RenameStarted(RenameTarget::Environment { id: env.id.clone() })))
             .icon(icons::edit())
             .into(),
     );
     entries.push(Entry::Separator);
     entries.push(
-        Item::new("Delete", side(SidebarMsg::EnvironmentDeleted(env.id.clone())))
+        Item::new(t!("sidebar.action.delete").to_string(), side(SidebarMsg::EnvironmentDeleted(env.id.clone())))
             .icon(icons::trash())
             .styled(t.on_raised.status.error, UI_FONT)
             .into(),
@@ -178,7 +328,8 @@ fn accent_bar<'a>(t: &'static Tokens) -> Element<'a, Message> {
 }
 
 fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
-    let input = text_input("Name", name)
+    let name_placeholder = t!("sidebar.rename.placeholder").to_string();
+    let input = text_input(&name_placeholder, name)
         .id(rename_input_id())
         .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
         .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
@@ -201,8 +352,8 @@ fn rename_row<'a>(t: &'static Tokens, name: &'a str) -> Element<'a, Message> {
 /// borderless until focused, a remove button on hover, and an add row.
 fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> Element<'a, Message> {
     let columns = row![
-        text("Variable").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
-        text("Value").size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
+        text(t!("sidebar.environments.variable").to_string()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(KEY_PORTION)),
+        text(t!("sidebar.environments.value").to_string()).size(TEXT_CAPTION).font(UI_FONT_MEDIUM).color(t.text_muted).width(Length::FillPortion(VALUE_PORTION)),
     ]
     .spacing(SPACE_MD);
     let mut table = column![container(columns).height(CONTROL_SM).align_y(Alignment::End).padding(Padding {
@@ -215,7 +366,7 @@ fn variables<'a>(t: &'static Tokens, env_id: &'a str, rows: &'a [KeyValue]) -> E
         table = table.push(variable_row(t, env_id, variable, shadowed(rows, index)));
     }
     let add = iced::widget::button(
-        row![icons::plus().size(ICON_SM), text("Add variable").size(TEXT_SM)]
+        row![icons::plus().size(ICON_SM), text(t!("sidebar.environments.add_variable").to_string()).size(TEXT_SM)]
             .spacing(SPACE_XS + 2.0)
             .align_y(Alignment::Center),
     )
@@ -246,21 +397,21 @@ fn variable_row<'a>(
     duplicate: bool,
 ) -> Element<'a, Message> {
     let id = variable.id.as_str();
-    let cell = |placeholder: &'static str, value: &'a str| {
-        text_input(placeholder, value)
+    let cell = |placeholder: String, value: &'a str| {
+        text_input(&placeholder, value)
             .size(TEXT_SM)
             .font(MONO)
             .padding([SPACE_XS, SPACE_XS + 2.0])
             .style(move |_, status| field::cell(t, status))
     };
-    let key_cell = cell("name", &variable.key)
+    let key_cell = cell(t!("sidebar.environments.name_placeholder").to_string(), &variable.key)
         .style(move |_, status| iced::widget::text_input::Style {
             value: if duplicate { t.status.error } else { t.text },
             ..field::cell(t, status)
         })
         .on_input(move |k| Message::Sidebar(SidebarMsg::EnvironmentVarKeyChanged(env_id.to_owned(), id.to_owned(), k)))
         .width(Length::FillPortion(KEY_PORTION));
-    let value_cell = cell("value", &variable.value)
+    let value_cell = cell(t!("sidebar.environments.value_placeholder").to_string(), &variable.value)
         .on_input(move |v| Message::Sidebar(SidebarMsg::EnvironmentVarValueChanged(env_id.to_owned(), id.to_owned(), v)))
         .width(Length::FillPortion(VALUE_PORTION));
     let base = container(row![key_cell, value_cell].spacing(SPACE_MD).align_y(Alignment::Center))
@@ -286,7 +437,7 @@ fn variable_row<'a>(
     // fields instead would rebuild them, and drop the focus of the one being
     // typed in, as the name turns into a duplicate.
     let actions: Element<'a, Message> = if duplicate {
-        tooltip::tooltip(t, actions, "Duplicate name: only the first row's value is used", None)
+        tooltip::tooltip(t, actions, t!("sidebar.environments.duplicate_hint").to_string(), None)
     } else {
         actions.into()
     };
@@ -294,12 +445,12 @@ fn variable_row<'a>(
 }
 
 fn empty_state<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let create = button_with_icon(t, icons::plus(), "Create an environment", Variant::Secondary, Size::Regular)
+    let create = button_with_icon(t, icons::plus(), t!("sidebar.environments.create").to_string(), Variant::Secondary, Size::Regular)
         .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated));
     container(
         column![
-            text("No environments yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Environments hold variables such as base_url. Use them as {{base_url}} in URLs, params, headers and bodies.")
+            text(t!("sidebar.environments.empty_title").to_string()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.environments.empty_body").to_string())
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

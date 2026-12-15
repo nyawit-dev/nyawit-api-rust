@@ -3,6 +3,8 @@
 
 use std::collections::HashSet;
 
+use rust_i18n::t;
+
 use crate::domain::history::HistorySummary;
 use crate::ui::sidebar::history::split_url;
 
@@ -20,12 +22,12 @@ pub enum Group {
 }
 
 impl Group {
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Group::Tabs => "Tabs",
-            Group::Requests => "Requests",
-            Group::History => "History",
-            Group::Commands => "Commands",
+            Group::Tabs => t!("palette.group.tabs").to_string(),
+            Group::Requests => t!("palette.group.requests").to_string(),
+            Group::History => t!("palette.group.history").to_string(),
+            Group::Commands => t!("palette.group.commands").to_string(),
         }
     }
 

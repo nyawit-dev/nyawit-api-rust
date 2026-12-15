@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 use iced::widget::{Space, container, hover, row, stack, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::tree::{DropZones, NodeKind, drop_zones};
 use crate::domain::request::HttpMethod;
 use crate::message::{Message, SidebarMsg};
@@ -239,7 +241,7 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
     let mut buttons = row![].align_y(Alignment::Center);
     if let RowKind::Collection { refreshable: true, .. } = item.kind {
         let refresh = icon_button(t, icons::refresh(), IconSize::Small).on_press(refresh_message(item.id.clone()));
-        buttons = buttons.push(tooltip(t, refresh, "Refresh from source", None));
+        buttons = buttons.push(tooltip(t, refresh, t!("sidebar.action.refresh_from_source").to_string(), None));
     }
     container(buttons.push(more))
         .width(Length::Fill)
@@ -256,7 +258,8 @@ fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static
 fn rename_row(cx: &Context<'_>, row: &Row) -> Element<'static, Message> {
     let t = cx.t;
     let indent = SPACE_MD + row.depth as f32 * INDENT;
-    let input = text_input("Name", &row.name)
+    let name_placeholder = t!("sidebar.rename.placeholder").to_string();
+    let input = text_input(&name_placeholder, &row.name)
         .id(rename_input_id())
         .on_input(|name| Message::Sidebar(SidebarMsg::RenameEdited(name)))
         .on_submit(Message::Sidebar(SidebarMsg::RenameFinished))
@@ -285,7 +288,7 @@ fn empty_row(
 ) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_SM),
-        text("Add a request").size(TEXT_MD),
+        text(t!("sidebar.collections.add_request").to_string()).size(TEXT_MD),
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);

@@ -1,6 +1,6 @@
 [package]
 name = "nyawit-script"
-description = "Nyawit API's pre-request and test scripts, run by rustman-engine"
+description = "Nyawit API's pre-request and test scripts, run by nyawit-engine"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 nyawit-core.workspace = true
-rustman-engine.workspace = true
+nyawit-engine.workspace = true
 
 [lints]
 workspace = true

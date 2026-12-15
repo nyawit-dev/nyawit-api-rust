@@ -1190,6 +1190,7 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer 0.10.4",
  "crypto-common 0.1.7",
+ "subtle",
 ]
 
 [[package]]
@@ -2067,6 +2068,15 @@ name = "hexf-parse"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
+]
 
 [[package]]
 name = "hmac"
@@ -3489,11 +3499,24 @@ name = "nyawit-core"
 version = "0.4.1"
 dependencies = [
  "base64 0.23.0",
- "hmac",
+ "hmac 0.13.0",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "uuid",
+]
+
+[[package]]
+name = "nyawit-engine"
+version = "0.2.0"
+source = "git+https://github.com/nyawit-dev/nyawit-engine?tag=v0.2.0#ad083bbc6b8e8ede0dfbc92ed75bbde3addc0909"
+dependencies = [
+ "aes-gcm",
+ "base64 0.23.0",
+ "hmac 0.12.1",
+ "regex",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3554,7 +3577,7 @@ name = "nyawit-script"
 version = "0.4.1"
 dependencies = [
  "nyawit-core",
- "rustman-engine",
+ "nyawit-engine",
 ]
 
 [[package]]
@@ -5073,17 +5096,6 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
-]
-
-[[package]]
-name = "rustman-engine"
-version = "0.1.1"
-source = "git+https://github.com/rust-man-org/rustman-engine?tag=v0.1.1#2f481d70fe34afeff3ecde3c7a855b4e13b57698"
-dependencies = [
- "aes-gcm",
- "base64 0.23.0",
- "serde_json",
- "sha2 0.10.9",
 ]
 
 [[package]]

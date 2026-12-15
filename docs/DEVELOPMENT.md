@@ -23,7 +23,7 @@ The root package is the `nyawit` app (iced). Everything below the UI lives in li
 | `nyawit-core` | The domain model, pure helpers and ports, no I/O. `domain::{collection, group, request, model, resolved, headers, ids, response, environment, history}`: `model::Request` keeps every auth scheme's and body kind's settings, and `effective()` is what is sent; `resolved::ResolvedRequest` is a request with its variables expanded, the one input to transports and exporters. `run` (`Runner`, the `HttpTransport` and `Clock` ports, `Response`, `SendOptions`), `script` (the `ScriptHost` port; `prepare` runs the pre-request scripts and `run_tests` the test scripts), `store` (`Workspace`, `Change`, and the `WorkspaceStore`/`HistoryStore`/`SessionStore` ports), `secrets` (which saved values are credentials, and `strip_secrets`), `template` (`substitute`, `resolve_url`), `text`, `url`, `time`, `jwt`. | serde, serde_json, uuid, base64, hmac, sha2 |
 | `nyawit-formats` | Import and export. `curl` (shell → options → parser, and `export` from a `ResolvedRequest`), `import` (`FormatRegistry` ranking HTTPie, Postman, Bruno/OpenCollection, OpenAPI/Swagger and the native format by how sure each is; `import_collection` returns the collections with their warnings; `classify_pasted_command`; `ExportOptions` with `include_secrets`), `import::postman` and `import::bruno` (two-way converters that read and write scripts, variables, auth and bodies), and `html` (readable text from HTML responses). Fixtures live in `crates/nyawit-formats/tests/fixtures/`. | core, serde_json, serde_yaml |
 | `nyawit-http` | The transport. `ReqwestTransport` implements `HttpTransport`; it decodes gzip, deflate, br and zstd itself, so the size cap applies to the decoded body and the response keeps its wire headers and wire size. `TlsOptions` with `TlsPin`, `build_client_with`, `make_jwt`, and `websocket` (tokio-tungstenite). | core, reqwest, async-compression, tokio |
-| `nyawit-script` | `Engine`, the one `ScriptHost`, over `rustman-engine`. The app and the CLI share it. | core, rustman-engine |
+| `nyawit-script` | `Engine`, the one `ScriptHost`, over `nyawit-engine`. The app and the CLI share it. | core, nyawit-engine |
 | `nyawit-store` | SQLite persistence (rusqlite). `SqliteStore` implements the core storage ports, and `StoreThread` runs one on its own thread, jobs in order. Also free functions over a `Connection`, the interface the app still uses: collections, groups, requests, environments, history (with `history_summaries` that never read requests, and bodies over 10 MiB left out), and the session blob, generic over its type. Numbered migrations tracked in `PRAGMA user_version`; multi-statement writes run in a savepoint. `data_dir` holds the lock that lets one process write a data directory. It also owns the file-workspace subsystem: `file_workspace.rs` (a folder of `*.nyawit.yaml` files as the source of truth, a `.nyawit/index.db` FTS5 cache and the generated `.gitignore`) and `templates.rs` (the built-in workspace templates). The on-disk format is pinned in `docs/WORKSPACE-FORMAT.md`. | core, rusqlite, tokio (sync) |
 | `nyawit-git` | `vcs` (the git working tree with one JSON file per collection, via git2 and your system git: history, branches, remotes, identity, and keeping local secrets on read-back) and `repos` (the `git_repos.json` registry). Writes are atomic. | core, git2 |
 | `nyawit-update` | The in-app self-update: `check` and `install` against the GitHub releases, verified against the release's `SHA256SUMS`, and `restart`. The app depends on it only with the `self-update` feature. | reqwest, self-replace, sha2, flate2/tar (zip on Windows) |
@@ -138,18 +138,18 @@ The other integration suites are `nyawit-store/tests/` (storage, workspace, data
 
 ### The editor fork and the engine live in their own repos
 
-Two dependencies are separate repos under [rust-man-org](https://github.com/rust-man-org), used as Cargo dependencies pinned by tag. Contributors clone only this repo; cargo fetches both on the first build.
+Two dependencies are separate repos, used as Cargo dependencies pinned by tag. Contributors clone only this repo; cargo fetches both on the first build.
 
 - **[iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman)** is a fork of [LuDog71's widget](https://github.com/LuDog71FR/iced-code-editor). It carries Nyawit API's patches (text buffer and canvas performance, cursor, selection and theme fixes) and a trimmed iced feature set without `highlighter`, so `two-face` and its embedded syntax and theme assets aren't built. The editor highlights with syntect on pure Rust `fancy-regex`, so there is no oniguruma C dependency. Its `locales/` dir is load bearing for its i18n. Nyawit API declares the crates.io dependency and redirects it with `[patch.crates-io] iced-code-editor = { git = ..., tag = "v0.3.13" }`, so every build compiles the fork, never the registry version.
-- **[rustman-engine](https://github.com/rust-man-org/rustman-engine)** is the scripting language, a git dependency pinned to `tag = "v0.1.1"`.
+- **[nyawit-engine](https://github.com/nyawit-dev/nyawit-engine)** is the scripting language: Nyawit Dev's fork of `rustman-engine` (MIT, by Animesh Chaudhri), extended with `*`/`/`/`%` operators and hash/HMAC, regex, string, JSON-path and collection helper built-ins (v0.2.0). It is a git dependency pinned to `tag = "v0.2.0"`; keep `upstream` (rust-man-org) reachable in the fork for syncs.
 
-A build only moves when a tag in `Cargo.toml` moves. To bump either: push the change to its repo, tag it, update the tag here, and build once so `Cargo.lock` records the new commit (`cargo update -p rustman-engine`, or `-p iced-code-editor`, refreshes just that entry).
+A build only moves when a tag in `Cargo.toml` moves. To bump either: push the change to its repo, tag it, update the tag here, and build once so `Cargo.lock` records the new commit (`cargo update -p nyawit-engine`, or `-p iced-code-editor`, refreshes just that entry).
 
 For local work against a checkout, override the pin instead of editing the dependency: swap the `iced-code-editor` entry in `[patch.crates-io]` to `{ path = "../rust-man-org/iced-code-editor-rustman" }`, and add:
 
 ```toml
-[patch."https://github.com/rust-man-org/rustman-engine"]
-rustman-engine = { path = "../rust-man-org/rustman-engine" }
+[patch."https://github.com/nyawit-dev/nyawit-engine"]
+nyawit-engine = { path = "../rust-man-org/nyawit-engine" }
 ```
 
 Things to watch. A newer upstream editor has to be re-forked and re-tagged by hand; `cargo update` never bumps it. No test pins the fork's API, so a re-fork that changes the `Style` fields or the `Message` type could break `ui/theme.rs` and the editor message wiring. The engine evolves with the app: a new built-in is a commit there, a new tag, and a tag bump here. Keep both as plain Cargo dependencies, with no submodules and no committed sibling path deps, or clone-and-build breaks for contributors.
@@ -252,10 +252,10 @@ Map OpenAPI security schemes to auth. Then HAR import, and HAR or OpenAPI export
 
 `timeout_ms` lives on `SavedRequest` and the tab (with a field beside Send and round-trips through the session snapshot and undo), and `request_ops` puts it in `SendOptions` in place of the global when set. See the rough-edges note above.
 
-### 6. Grow the scripting engine
+### 6. Grow the scripting engine — mostly done (v0.2.0)
 
-The additions scripts keep needing: loops and list helpers (there is no way to walk a JSON array), regex, arithmetic beyond `+` and `-`, and standalone hash and HMAC built-ins. Each one is a change in [rustman-engine](https://github.com/rust-man-org/rustman-engine), a new tag there, a tag bump here, a row in the built-ins table, and a line in the LLM prompt on `docs/scripting.html`. The prompt is what an LLM gets as context, so a built-in missing from it doesn't exist as far as generated scripts go.
+Done in [nyawit-engine](https://github.com/nyawit-dev/nyawit-engine) v0.2.0: `*`/`/`/`%` operators, standalone `sha256`/`sha256_b64` and `hmac_sha256`/`hmac_sha256_b64` built-ins, `regex_match`/`regex_find`, `json_get`, and list/string helpers (`len`, `join`, `first`, `last`, `upper`, `lower`, `trim`, `replace`, `now_ms`, `now_s`) — all documented in `docs/scripting.html`'s table and LLM prompt. Still open by design: loops and user-defined functions (the language's deliberate limits). The fork/rebrand/tag/bump flow itself is the pattern above; a built-in missing from the prompt still doesn't exist as far as generated scripts go.
 
 ### Hygiene
 
-Put the app package on `[workspace.lints]` so CI's fmt and clippy can enforce it like the library crates, and defer the startup work listed under rough edges.
+The app package is on `[workspace.lints]` (with crate-level allows for `unreachable_pub` and the structural lints documented in `src/main.rs`). Still open: deferring the startup work listed under rough edges.

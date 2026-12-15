@@ -1,7 +1,7 @@
-//! `rustman-engine` as a [`ScriptHost`], for the app and the CLI alike.
+//! `nyawit-engine` as a [`ScriptHost`], for the app and the CLI alike.
 
 use nyawit_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
-use rustman_engine::{HostInput, ResponseInput};
+use nyawit_engine::{HostInput, ResponseInput};
 
 /// Runs scripts in Nyawit API's scripting language.
 #[derive(Debug, Clone, Copy, Default)]
@@ -21,18 +21,18 @@ impl ScriptHost for Engine {
             }),
         };
         let outcome =
-            rustman_engine::run(source, input).map_err(|e| ScriptError::new(e.to_string()))?;
+            nyawit_engine::run(source, input).map_err(|e| ScriptError::new(e.to_string()))?;
         Ok(outcome.effects.into_iter().map(effect).collect())
     }
 }
 
-fn effect(effect: rustman_engine::Effect) -> Effect {
+fn effect(effect: nyawit_engine::Effect) -> Effect {
     match effect {
-        rustman_engine::Effect::SetEnv(name, value) => Effect::SetEnv { name, value },
-        rustman_engine::Effect::SetHeader(name, value) => Effect::SetHeader { name, value },
-        rustman_engine::Effect::SetBody(body) => Effect::SetBody(body),
-        rustman_engine::Effect::Test { name, passed } => Effect::Test { name, passed },
-        rustman_engine::Effect::Log(text) => Effect::Log(text),
+        nyawit_engine::Effect::SetEnv(name, value) => Effect::SetEnv { name, value },
+        nyawit_engine::Effect::SetHeader(name, value) => Effect::SetHeader { name, value },
+        nyawit_engine::Effect::SetBody(body) => Effect::SetBody(body),
+        nyawit_engine::Effect::Test { name, passed } => Effect::Test { name, passed },
+        nyawit_engine::Effect::Log(text) => Effect::Log(text),
     }
 }
 

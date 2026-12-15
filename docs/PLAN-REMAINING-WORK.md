@@ -226,6 +226,17 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
   Open/Export di app; terverifikasi terhadap folder referensi nyata
   (import ≥30 request + round-trip). Warning sweep + unit test menyeluruh
   menyusul sebagai langkah penutup setelah semua feature rampung.
+- 2026-12-15 (batch I): Flows termuat saat boot + file-workspace YAML
+  (`flows/*.nyawit.yaml`, `ExtractSource` kini string `body:`/`header:`/
+  `status` dengan fallback baca bentuk lama); env global ter-seed otomatis
+  saat boot writable + editor collection variables di panel Environments;
+  i18n diperluas ke 218 kunci (panel request/response, menu sidebar,
+  command palette). **Engine di-fork** ke `nyawit-dev/nyawit-engine`
+  (rebrand dari rustman-engine, upstream tetap remote `upstream`), custom
+  v0.2.0: operator `*`/`/`/`%`, builtins sha256/HMAC, regex, `json_get`,
+  `len`/`join`/`first`/`last`, string helpers, `now_ms`/`now_s` — repo ini
+  kini depend ke fork tersebut (tag `v0.2.0`); clone lokal untuk
+  pengembangan ada di `../rust-man-org/nyawit-engine`.
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

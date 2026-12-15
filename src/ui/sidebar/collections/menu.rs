@@ -1,5 +1,7 @@
 use iced::Element;
 
+use rust_i18n::t;
+
 use crate::message::{
     FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, RunnerMsg, SidebarMsg, WorkspaceMsg,
 };
@@ -20,7 +22,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     let id = row.id.clone();
     let mut entries: Vec<Entry<'static, Message>> = Vec::new();
     let delete = |msg: SidebarMsg| -> Entry<'static, Message> {
-        Item::new("Delete", side(msg))
+        Item::new(t!("sidebar.action.delete").to_string(), side(msg))
             .icon(icons::trash())
             .styled(t.on_raised.status.error, UI_FONT)
             .into()
@@ -42,12 +44,12 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             }
             if parent_is_collection {
                 entries.push(
-                    Item::new("Run collection", Message::Runner(RunnerMsg::Opened(id.clone())))
+                    Item::new(t!("sidebar.collections.menu.run_collection").to_string(), Message::Runner(RunnerMsg::Opened(id.clone())))
                         .icon(icons::play())
                         .into(),
                 );
                 entries.push(
-                    Item::new("Export…", Message::Import(ImportMsg::OpenExportDialog(id.clone())))
+                    Item::new(t!("sidebar.action.export").to_string(), Message::Import(ImportMsg::OpenExportDialog(id.clone())))
                         .icon(icons::export())
                         .into(),
                 );
@@ -62,7 +64,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::Request { collection_id, .. } => {
             entries.push(
                 Item::new(
-                    "Duplicate",
+                    t!("sidebar.action.duplicate").to_string(),
                     side(SidebarMsg::CloneRequest {
                         id: id.clone(),
                         collection_id: collection_id.clone(),
@@ -77,7 +79,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             }));
             entries.push(
                 Item::new(
-                    "Git history & blame…",
+                    t!("sidebar.collections.menu.git_history").to_string(),
                     Message::Workspace(WorkspaceMsg::RequestHistoryOpened(id.clone())),
                 )
                 .icon(icons::history())
@@ -97,31 +99,31 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
 pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
     let entries = vec![
-        Item::new("New request", Message::Request(RequestMsg::NewTab))
+        Item::new(t!("sidebar.collections.menu.new_request").to_string(), Message::Request(RequestMsg::NewTab))
             .icon(icons::file_plus())
             .shortcut(shortcut("T"))
             .into(),
-        Item::new("New collection", Message::Sidebar(SidebarMsg::NewCollection))
+        Item::new(t!("sidebar.collections.menu.new_collection").to_string(), Message::Sidebar(SidebarMsg::NewCollection))
             .icon(icons::folder_plus())
             .into(),
-        Item::new("New folder", Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
+        Item::new(t!("sidebar.collections.menu.new_folder").to_string(), Message::Sidebar(SidebarMsg::FolderDialog(FolderDialogMsg::Opened)))
             .icon(icons::folder())
             .into(),
         Entry::Separator,
         Item::new(
-            "Import cURL / Postman / OpenAPI…",
+            t!("sidebar.collections.menu.import_curl").to_string(),
             Message::Request(RequestMsg::OpenImportDialog),
         )
         .icon(icons::import())
         .shortcut(shortcut("I"))
         .into(),
         Item::new(
-            "Open project folder…",
+            t!("sidebar.collections.menu.open_project_folder").to_string(),
             Message::Import(ImportMsg::ImportCollectionFolder),
         )
         .icon(icons::folder())
         .into(),
-        Item::new("Export…", Message::Import(ImportMsg::ExportAllCollections))
+        Item::new(t!("sidebar.action.export").to_string(), Message::Import(ImportMsg::ExportAllCollections))
             .icon(icons::export())
             .into(),
     ];
@@ -130,7 +132,7 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
 
 fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
     Item::new(
-        "New request",
+        t!("sidebar.collections.menu.new_request").to_string(),
         Message::Sidebar(SidebarMsg::NewRequestIn {
             parent_id,
             parent_is_collection,
@@ -142,7 +144,7 @@ fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, 
 
 fn new_folder(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
     Item::new(
-        "New folder",
+        t!("sidebar.collections.menu.new_folder").to_string(),
         Message::Sidebar(SidebarMsg::NewGroupIn {
             parent_id,
             parent_is_collection,
@@ -159,13 +161,13 @@ pub fn refresh_message(collection_id: String) -> Message {
 }
 
 fn refresh(collection_id: String) -> Entry<'static, Message> {
-    Item::new("Refresh from source", refresh_message(collection_id))
+    Item::new(t!("sidebar.action.refresh_from_source").to_string(), refresh_message(collection_id))
         .icon(icons::refresh())
         .into()
 }
 
 fn rename(target: RenameTarget) -> Entry<'static, Message> {
-    Item::new("Rename", Message::Sidebar(SidebarMsg::RenameStarted(target)))
+    Item::new(t!("sidebar.action.rename").to_string(), Message::Sidebar(SidebarMsg::RenameStarted(target)))
         .icon(icons::edit())
         .into()
 }

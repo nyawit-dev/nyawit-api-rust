@@ -7,7 +7,61 @@
 //! `set_env` already changed). A rule that can't be evaluated is a
 //! warning, never a reason to stop the flow.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
+impl Serialize for ExtractSource {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let text = match self {
+            Self::BodyJsonPointer(path) => format!("body:{path}"),
+            Self::Header(name) => format!("header:{name}"),
+            Self::Status => "status".to_owned(),
+        };
+        serializer.serialize_str(&text)
+    }
+}
+
+impl<'de> Deserialize<'de> for ExtractSource {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SourceVisitor;
+        impl<'de> de::Visitor<'de> for SourceVisitor {
+            type Value = ExtractSource;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("`body:<path>`, `header:<name>` or `status`")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                if value == "status" {
+                    return Ok(ExtractSource::Status);
+                }
+                if let Some(path) = value.strip_prefix("body:") {
+                    return Ok(ExtractSource::BodyJsonPointer(path.to_owned()));
+                }
+                if let Some(name) = value.strip_prefix("header:") {
+                    return Ok(ExtractSource::Header(name.to_owned()));
+                }
+                Err(E::custom(format!("unknown extract source {value:?}")))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                // The pre-string stored form: {"BodyJsonPointer": "a.b"} etc.
+                let Some(key) = map.next_key::<String>()? else {
+                    return Err(de::Error::custom("empty extract source"));
+                };
+                match key.as_str() {
+                    "BodyJsonPointer" => Ok(ExtractSource::BodyJsonPointer(map.next_value()?)),
+                    "Header" => Ok(ExtractSource::Header(map.next_value()?)),
+                    "Status" => {
+                        let _ = map.next_value::<de::IgnoredAny>()?;
+                        Ok(ExtractSource::Status)
+                    }
+                    other => Err(de::Error::custom(format!("unknown extract source {other:?}"))),
+                }
+            }
+        }
+        deserializer.deserialize_any(SourceVisitor)
+    }
+}
 
 use super::response::HttpResponse;
 
@@ -40,7 +94,15 @@ pub struct ExtractRule {
 }
 
 /// Where an [`ExtractRule`] reads from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Serialized as one string (`body:<path>`, `header:<name>`, `status`):
+/// `serde_yaml` cannot deserialize the derived externally-tagged form when
+/// the surrounding struct is flattened into a workspace file, and the
+/// string form is what a hand-edited flow file should read like anyway.
+/// Deserialization also accepts the derived map form
+/// (`{BodyJsonPointer: ...}` etc.) so flows stored before this change
+/// (in the database's JSON column) still load.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractSource {
     /// A dot path into the JSON body, e.g. `data.token` or `items.0.id`.
     ///

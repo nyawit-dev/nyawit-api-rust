@@ -250,7 +250,7 @@
     <div class="docs-kicker">Docs · Scripting</div>
     <h1>Nyawit API scripting language</h1>
     <p class="docs-lede">
-      Pre-request and test scripts run on <strong>rustman-engine</strong>, a small interpreted
+      Pre-request and test scripts run on <strong>nyawit-engine</strong>, a small interpreted
       language written in Rust for Nyawit API. It is not JavaScript: there is no <code>pm.*</code> API,
       no Node builtins and no <code>require</code>/<code>import</code>. The language is small so an
       LLM can write a correct script from a plain-English request. This page lists everything it
@@ -448,6 +448,19 @@
         <tr><td>json_stringify(value)</td><td>(any) → string</td><td>Real JSON, with quoted keys and strings: the inverse of <code>json_parse</code>.</td></tr>
         <tr><td>aes_encrypt(text, key)</td><td>(string, string) → string</td><td>AES-256-GCM, keyed by the SHA-256 hash of <code>key</code>, so any string works. Returns <code>base64(nonce || ciphertext)</code>, with a new random nonce each call.</td></tr>
         <tr><td>aes_decrypt(text, key)</td><td>(string, string) → string</td><td>Reverses <code>aes_encrypt</code>. <code>null</code> if the key is wrong or the input is malformed.</td></tr>
+        <tr><td>sha256(s)</td><td>(string) → string</td><td>Lowercase hex SHA-256 of <code>s</code>.</td></tr>
+        <tr><td>sha256_b64(s)</td><td>(string) → string</td><td>Base64url-without-padding SHA-256 of <code>s</code> (the JWT/PKCE form).</td></tr>
+        <tr><td>hmac_sha256(key, msg)</td><td>(string, string) → string</td><td>Lowercase hex HMAC-SHA256 of <code>msg</code> under <code>key</code>.</td></tr>
+        <tr><td>hmac_sha256_b64(key, msg)</td><td>(string, string) → string</td><td>Base64url-without-padding HMAC-SHA256 (the JWT signature form).</td></tr>
+        <tr><td>regex_match(pattern, text)</td><td>(string, string) → bool</td><td>Whether the <code>regex</code>-crate pattern matches anywhere in <code>text</code>. An invalid pattern is a runtime error. Matching is linear-time, so no pattern can hang the host.</td></tr>
+        <tr><td>regex_find(pattern, text)</td><td>(string, string) → string</td><td>The first match of <code>pattern</code> in <code>text</code>, or <code>null</code> when there is none or the pattern is invalid.</td></tr>
+        <tr><td>json_get(value, "a.b.0")</td><td>(any, string) → any</td><td>Dot-path lookup into a JSON value: numeric segments index arrays, names read object fields. Missing steps are <code>null</code>.</td></tr>
+        <tr><td>len(x)</td><td>(any) → number</td><td>Character count of a string, length of a list, or field count of an object. Other types are a runtime error.</td></tr>
+        <tr><td>join(array, sep)</td><td>(array, string) → string</td><td>Elements joined by <code>sep</code>, each in its text form.</td></tr>
+        <tr><td>first(array) / last(array)</td><td>(array) → any</td><td>First/last element, or <code>null</code> for an empty array.</td></tr>
+        <tr><td>upper(s) / lower(s) / trim(s)</td><td>(string) → string</td><td>Case conversion and whitespace trim.</td></tr>
+        <tr><td>replace(s, from, to)</td><td>(string, string, string) → string</td><td>Every occurrence of <code>from</code> replaced by <code>to</code>. An empty <code>from</code> leaves <code>s</code> unchanged.</td></tr>
+        <tr><td>now_ms() / now_s()</td><td>() → number</td><td>Current Unix time in milliseconds / seconds.</td></tr>
       </table>
     </div>
     <p>
@@ -588,12 +601,12 @@
 
     <h2 id="missing">What this language does not have</h2>
     <p>
-      No loops, no user-defined functions, no <code>else if</code>, no <code>*</code>,
-      <code>/</code> or <code>%</code>, no <code>[ ]</code> indexing, no list or object literals
-      (build a constant one with <code>json_parse</code>), no <code>try</code>/<code>catch</code>
-      (an error ends the script), no string slicing, no case conversion and no regex:
-      <code>contains</code> is the only pattern matching. A task that needs one of these doesn't fit
-      in a script.
+      No loops, no user-defined functions, no <code>else if</code>, no <code>[ ]</code> indexing,
+      no list or object literals (build a constant one with <code>json_parse</code>), no
+      <code>try</code>/<code>catch</code> (an error ends the script) and no string slicing.
+      Pattern matching is <code>contains</code> for plain text and the
+      <code>regex_match</code>/<code>regex_find</code> built-ins for patterns. A task that
+      needs one of the missing pieces doesn't fit in a script.
     </p>
 
     <h2 id="ai">Prompt for an LLM</h2>
@@ -616,8 +629,9 @@ strings" (\n \t \" \\ escapes), true, false, null. No list or object literals:
 build a constant one with json_parse("[...]").
 
 OPERATORS, low to high precedence: || , &amp;&amp; , == != , &lt; &gt; &lt;= &gt;= (numbers only) ,
-+ - (numbers add; + with a non-number joins text) , ! (prefix not) ,
-.field / .method() / call(...). No * / %. No [ ] indexing.
++ - (numbers add; + with a non-number joins text) , * / % (numbers only, bind
+tighter than + -; dividing or taking the remainder by zero is an error) ,
+! (prefix not) , .field / .method() / call(...). No [ ] indexing.
 == compares lists and objects by content. Different types are never equal.
 
 NAMES: a name never bound with `let` is null. A missing field, or a field of a
@@ -657,6 +671,16 @@ BUILT-IN FUNCTIONS:
                                            string, SHA-256 derived,
                                            base64(nonce||ciphertext); decrypt
                                            gives null on failure)
+  sha256(s) -&gt; hex string; sha256_b64(s) -&gt; base64url string
+  hmac_sha256(key, msg) -&gt; hex; hmac_sha256_b64(key, msg) -&gt; base64url
+  regex_match(pattern, text) -&gt; bool       (invalid pattern is an error)
+  regex_find(pattern, text) -&gt; string      (null when there is no match)
+  json_get(value, "a.b.0") -&gt; value        (dot path; missing step is null)
+  len(x) -&gt; number                         (string chars / list / object)
+  join(array, sep) -&gt; string; first(array) / last(array) -&gt; value (null if empty)
+  upper(s) / lower(s) / trim(s) -&gt; string
+  replace(s, from, to) -&gt; string           (empty "from" leaves s unchanged)
+  now_ms() / now_s() -&gt; number             (Unix time in ms / s)
 
 RESPONSE (test scripts only; null in a pre-request script):
   response.status (number; 0 if no response came back), response.json() (null
@@ -694,7 +718,7 @@ My request: &lt;describe what you want the script to do&gt;</pre>
     &nbsp;·&nbsp;
     <a href="https://github.com/nyawit-dev/nyawit-api-rust" target="_blank" rel="noopener">GitHub</a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/rust-man-org/rustman-engine" target="_blank" rel="noopener">Engine source</a>
+    <a href="https://github.com/nyawit-dev/nyawit-engine" target="_blank" rel="noopener">Engine source</a>
   </p>
 </footer>
 

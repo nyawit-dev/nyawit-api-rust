@@ -31,9 +31,9 @@ nyawit-update = { path = "crates/nyawit-update" }
 # The pre-request/test scripting language: its own repo under rust-man-org.
 # Bump the tag to pick up engine changes. For local engine work, point the
 # override at a checkout instead:
-#   [patch."https://github.com/rust-man-org/rustman-engine"]
-#   rustman-engine = { path = "../rust-man-org/rustman-engine" }
-rustman-engine = { git = "https://github.com/rust-man-org/rustman-engine", tag = "v0.1.1" }
+#   [patch."https://github.com/nyawit-dev/nyawit-engine"]
+#   nyawit-engine = { path = "../rust-man-org/nyawit-engine" }
+nyawit-engine = { git = "https://github.com/nyawit-dev/nyawit-engine", tag = "v0.2.0" }
 
 # nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.
@@ -190,7 +190,7 @@ rfd = "0.17"
 # readable text instead of embedding a native web engine.
 calamine = "0.36"
 
-# Pre-request and test scripts, through rustman-engine.
+# Pre-request and test scripts, through nyawit-engine.
 nyawit-script.workspace = true
 
 [dev-dependencies]

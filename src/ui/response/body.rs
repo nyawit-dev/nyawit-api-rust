@@ -1,5 +1,7 @@
 use std::fmt::Write as _;
 
+use rust_i18n::t;
+
 use iced::{
     Alignment, Background, Border, Element, Length,
     widget::{Space, button, column, container, row, text, text_input},
@@ -26,11 +28,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         // there is nothing to build a preview from. Say that plainly rather
         // than falling through to a preview that can never appear.
         if resp.body_stored && resp.binary_data.is_none() {
-            return binary_view_with_note(
-                resp,
-                "This download is too large to preview in the app. \
-                 The response completed successfully — only the in-app preview is skipped.",
-            );
+            let note = t!("response.body.too_large_note").to_string();
+            return binary_view_with_note(resp, &note);
         }
         return match &tab.response_preview {
             ResponsePreview::Spreadsheet(Ok(sheet)) => spreadsheet_view(sheet),
@@ -52,7 +51,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
 fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
     let body: Element<Message> = if tab.viewer_processing {
-        container(text("Parsing…").size(TEXT_SM).color(Palette::text_subtle()))
+        container(text(t!("response.body.parsing").to_string()).size(TEXT_SM).color(Palette::text_subtle()))
             .padding([8, 12])
             .width(Length::Fill)
             .height(Length::Fill)
@@ -127,7 +126,8 @@ pub const SEARCH_INPUT_ID: &str = "response-body-search";
 fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message> {
     let has_matches = !search.matches.is_empty();
 
-    let input = text_input("Find in body", &search.query)
+    let find_placeholder = t!("response.body.find_placeholder").to_string();
+    let input = text_input(&find_placeholder, &search.query)
         .id(SEARCH_INPUT_ID)
         .on_input(|q| Message::Response(ResponseMsg::SearchQueryChanged(q)))
         // Fallback only: `FindKeys` handles Enter itself so it can tell
@@ -164,13 +164,13 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
                 style
             }),
         if case_on {
-            "Match case: on"
+            t!("response.body.match_case_on").to_string()
         } else {
-            "Match case: off"
+            t!("response.body.match_case_off").to_string()
         },
     );
 
-    let step_button = |icon: text::Text<'static>, msg: ResponseMsg, label: &str| {
+    let step_button = |icon: text::Text<'static>, msg: ResponseMsg, label: String| {
         let btn = button(icon.size(11))
             .padding([4, 6])
             .style(crate::ui::styles::ghost_button);
@@ -179,7 +179,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
         } else {
             btn
         };
-        crate::ui::styles::tip(btn, label.to_owned())
+        crate::ui::styles::tip(btn, label)
     };
 
     let bar = row![
@@ -194,19 +194,19 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
         step_button(
             icons::arrow_up(),
             ResponseMsg::SearchPrev,
-            "Previous match (Shift+Enter)"
+            t!("response.body.previous_match").to_string()
         ),
         step_button(
             icons::arrow_down(),
             ResponseMsg::SearchNext,
-            "Next match (Enter)"
+            t!("response.body.next_match").to_string()
         ),
         crate::ui::styles::tip(
             button(icons::close().size(11))
                 .on_press(Message::Response(ResponseMsg::SearchClose))
                 .padding([4, 6])
                 .style(crate::ui::styles::ghost_button),
-            "Close (Esc)",
+            t!("response.body.close_search").to_string(),
         ),
     ]
     .spacing(6)
@@ -372,7 +372,7 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
     container(
         column![
             row![
-                text("HTML shown as readable text. Open or save the response for the full source.")
+                text(t!("response.body.html_note").to_string())
                     .size(TEXT_CAPTION)
                     .color(Palette::text_subtle()),
                 Space::new().width(Length::Fill),
@@ -395,7 +395,7 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
 /// Compact "Save" action matching the toolbar's Copy button. Writes the
 /// response body — HTML source, JSON, text — to a file chosen by the user.
 fn save_text_button() -> Element<'static, Message> {
-    text_action_button("Save", Message::Response(ResponseMsg::SaveBody))
+    text_action_button(t!("response.body.save").to_string(), Message::Response(ResponseMsg::SaveBody))
 }
 
 /// Renders the HTML body in the system browser via a temp file, so a page
@@ -403,13 +403,13 @@ fn save_text_button() -> Element<'static, Message> {
 /// app.
 fn open_in_browser_button() -> Element<'static, Message> {
     text_action_button(
-        "Open in browser",
+        t!("response.body.open_in_browser").to_string(),
         Message::Response(ResponseMsg::OpenBodyInBrowser),
     )
 }
 
 /// Compact text action matching the toolbar's Copy button style.
-fn text_action_button(label: &'static str, msg: Message) -> Element<'static, Message> {
+fn text_action_button(label: String, msg: Message) -> Element<'static, Message> {
     button(text(label).size(TEXT_SM).color(Palette::text_muted()))
         .on_press(msg)
         .style(|_t, status| {
@@ -448,14 +448,12 @@ fn binary_view(resp: &HttpResponse) -> Element<'static, Message> {
         name.eq_ignore_ascii_case("content-type")
             && value.to_ascii_lowercase().contains("pdf")
     });
-    binary_view_with_note(
-        resp,
-        if is_pdf {
-            "PDFs aren't rendered in the app — save the response and open it in your PDF viewer."
-        } else {
-            "This response isn't valid text, so it can't be shown in the editor. Save it to open it with the right app."
-        },
-    )
+    let note = if is_pdf {
+        t!("response.body.pdf_note").to_string()
+    } else {
+        t!("response.body.binary_note").to_string()
+    };
+    binary_view_with_note(resp, &note)
 }
 
 fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Message> {
@@ -473,7 +471,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     };
 
     let mut content = column![
-        text("Binary response")
+        text(t!("response.body.binary_title").to_string())
             .size(TEXT_LG)
             .color(Palette::text())
             .font(crate::ui::theme::UI_FONT_MEDIUM),
@@ -494,7 +492,7 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     // note above says so.
     if resp.binary_data.is_some() {
         content = content.push(Space::new().height(14)).push(
-            button(text("Save response…").size(TEXT_SM).color(Palette::text()))
+            button(text(t!("response.body.save_response").to_string()).size(TEXT_SM).color(Palette::text()))
                 .on_press(Message::Response(ResponseMsg::SaveBody))
                 .style(|_t, status| {
                     let hovered = matches!(status, iced::widget::button::Status::Hovered);

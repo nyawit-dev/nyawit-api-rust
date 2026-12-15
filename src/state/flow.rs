@@ -1,7 +1,7 @@
 //! The flow dialog's transient state, kept with the sidebar's (see
 //! `state::sidebar::SidebarState`): flows themselves live in the store and
-//! are mirrored in `SidebarState::flows`, loaded off the storage thread
-//! rather than at boot.
+//! the workspace files, and are mirrored in `SidebarState::flows`, loaded
+//! at boot (`app::boot`).
 
 use crate::domain::flow::Flow;
 

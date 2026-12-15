@@ -121,6 +121,14 @@ pub enum SidebarMsg {
     EnvironmentVarValueChanged(String, String, String),
     EnvironmentVarRemoved(String, String),
     ToggleCollapsed,
+    /// Collection variables editor (Environments panel): open/close the
+    /// editor for the collection with this id.
+    CollectionVarToggleEdit(String),
+    CollectionVarAdded(String),
+    /// Collection id, row id, then the new text.
+    CollectionVarKeyChanged(String, String, String),
+    CollectionVarValueChanged(String, String, String),
+    CollectionVarRemoved(String, String),
 }
 
 /// The workspace switcher in the sidebar header and its dialogs.

@@ -1,9 +1,9 @@
 //! Saved flows: the sidebar's Flows section and the editor dialog.
 //!
-//! Flows are not part of the boot load (the boot path is untouched): they
-//! are read off the storage thread when the Collections panel is selected
-//! or the Flows header is clicked ([`load_task`]), and again after a
-//! workspace switch resets the guard, and every edit in
+//! Flows load at boot (`app::boot::load_workspace`, reconciled with the
+//! workspace's flow files); [`load_task`] remains the Flows header's
+//! manual refresh and the fallback first load for states built without
+//! boot, and every edit in
 //! the dialog writes straight through with `Change::PutFlow`, the way
 //! renames apply per keystroke. The dialog rides the runner/export modal
 //! slot like the runner dialog does, and a flow run lands in
@@ -23,17 +23,30 @@ use crate::message::{FlowMsg, Message};
 use crate::services::runner;
 use crate::state::flow::FlowDialog;
 
-/// Reads every flow off the storage thread. Called when the Collections
-/// panel is selected (guarded by `SidebarState::flows_loaded`, reset on
-/// a workspace switch) and from the Flows header's refresh.
+/// Reads every flow: the workspace's flow files when it has a `flows/`
+/// folder (the files are the source of truth, and may hold flows the
+/// database cache never saw), otherwise the database. Called from the
+/// Flows header's refresh and as the fallback first load when the
+/// Collections panel is selected in a state boot didn't fill.
 pub(super) fn load_task(state: &AppState) -> Task<Message> {
     let Some(store) = &state.store else {
         return Task::none();
     };
+    let dir = state.workspace_dir.clone();
+    let read = store.read(|store| {
+        nyawit_store::get_all_flows(store.connection())
+            .map_err(nyawit_core::store::StoreError::new)
+    });
     Task::perform(
-        store.read(|store| {
-            nyawit_store::get_all_flows(store.connection()).map_err(nyawit_core::store::StoreError::new)
-        }),
+        async move {
+            let from_db = read.await?;
+            if dir.join("flows").is_dir() {
+                nyawit_store::file_workspace::load_flows_from_files(&dir)
+                    .map_err(|e| e.to_string())
+            } else {
+                Ok(from_db)
+            }
+        },
         |result| Message::Flow(FlowMsg::Loaded(result)),
     )
 }

@@ -69,7 +69,7 @@ fn flows_section<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message>
     let new_flow = button_with_icon(
         t,
         icons::plus(),
-        "New flow",
+        t!("sidebar.flows.new_flow").to_string(),
         Variant::Ghost,
         Size::Compact,
     )
@@ -84,7 +84,7 @@ fn flows_section<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message>
     .on_press(Message::Flow(FlowMsg::LoadRequested));
     let mut section = column![
         hrow![
-            text("Flows").size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.flows.title").to_string()).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
             Space::new().width(Length::Fill),
             refresh,
             new_flow,
@@ -96,7 +96,7 @@ fn flows_section<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message>
     match collection {
         None => {
             section = section.push(
-                text("Create a collection to hold flows.")
+                text(t!("sidebar.flows.create_collection_hint").to_string())
                     .size(TEXT_SM)
                     .color(t.text_muted),
             );
@@ -110,9 +110,9 @@ fn flows_section<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message>
                 .collect();
             if flows.is_empty() {
                 let hint = if state.sidebar.flows_loaded {
-                    "No flows in this collection yet."
+                    t!("sidebar.flows.none_yet").to_string()
                 } else {
-                    "Flows load from storage — click refresh."
+                    t!("sidebar.flows.load_hint").to_string()
                 };
                 section = section.push(text(hint).size(TEXT_SM).color(t.text_muted));
             } else {
@@ -151,7 +151,7 @@ fn flows_section<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message>
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let open = state.chrome.open_menu == Some(MenuId::SidebarNew);
     let label = hrow![
-        text("New").size(TEXT_SM).font(UI_FONT_MEDIUM),
+        text(t!("sidebar.action.new").to_string()).size(TEXT_SM).font(UI_FONT_MEDIUM),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
     ]
     .spacing(SPACE_XS)
@@ -250,17 +250,17 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
     let create = button_with_icon(
         t,
         icons::folder_plus(),
-        "Create a collection",
+        t!("sidebar.collections.create").to_string(),
         Variant::Secondary,
         Size::Regular,
     )
     .on_press(Message::Sidebar(SidebarMsg::NewCollection));
-    let import = button_with_icon(t, icons::import(), "Import", Variant::Ghost, Size::Regular)
+    let import = button_with_icon(t, icons::import(), t!("sidebar.action.import").to_string(), Variant::Ghost, Size::Regular)
         .on_press(Message::Import(ImportMsg::ImportCollectionFile));
     container(
         column![
-            text("No collections yet").size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
-            text("Collections group related requests. Save a request into one, or import from Postman or OpenAPI.")
+            text(t!("sidebar.collections.empty_title").to_string()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.collections.empty_body").to_string())
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
                 .color(t.text_muted),

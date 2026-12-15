@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use crate::domain::collection::SavedRequest;
+use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::environment::AppEnvironment;
 use crate::domain::flow::Flow;
 use crate::state::flow::FlowDialog;
@@ -210,6 +210,10 @@ pub struct SidebarState {
     pub last_press: Option<(String, Instant)>,
     pub env_editing: Option<String>,
     pub env_edit_rows: Vec<KeyValue>,
+    /// The collection whose variables editor is open in the Environments
+    /// panel, if any, and its draft rows (mirrors the env editor above).
+    pub coll_editing: Option<String>,
+    pub coll_edit_rows: Vec<KeyValue>,
     pub collapsed: bool,
     /// Collection names for files a pending commit deletes, from the last commit.
     pub git_removed_names: HashMap<String, String>,
@@ -229,12 +233,12 @@ pub struct SidebarState {
     pub undo: Option<Undo>,
     /// Counts deletions, numbering each [`Undo`].
     pub deletions: u64,
-    /// Every saved flow in the workspace, oldest first. Loaded off the
-    /// storage thread on the first update after boot (see
-    /// `app::update::flow`), not at boot: the boot path is untouched.
+    /// Every saved flow in the workspace, oldest first. Loaded at boot
+    /// (see `app::boot::load_workspace`), not on first panel selection.
     pub flows: Vec<Flow>,
-    /// Whether a flow load has been requested for this workspace; reset
-    /// when the workspace switches.
+    /// Whether a flow load has happened for this workspace; boot and a
+    /// workspace switch both load, the panel selection's guarded load is
+    /// only a fallback for states built without boot.
     pub flows_loaded: bool,
     /// The open flow editor dialog, if any.
     pub flow_dialog: Option<FlowDialog>,
@@ -261,6 +265,38 @@ impl SidebarState {
         let added = variable_rows(env.variables.iter().filter(|(key, _)| !seen.contains(key.as_str())));
         self.env_edit_rows.extend(added);
     }
+
+    /// [`Self::sync_env_rows`] for the open collection-variables editor:
+    /// first rows take the collection's stored values, keys gone from the
+    /// collection lose their rows, and new keys get one.
+    pub fn sync_coll_rows(&mut self, collections: &[Collection]) {
+        let Some(collection) = self.coll_editing.as_ref().and_then(|id| collections.iter().find(|c| &c.id == id)) else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        self.coll_edit_rows.retain_mut(|row| {
+            let key = row.key.trim();
+            if key.is_empty() || !seen.insert(key.to_owned()) {
+                return true;
+            }
+            collection.variables.get(key).inspect(|stored| row.value.clone_from(stored)).is_some()
+        });
+        let added = variable_rows(collection.variables.iter().filter(|(key, _)| !seen.contains(key.as_str())));
+        self.coll_edit_rows.extend(added);
+    }
+}
+
+/// The collection the variables editor targets: the active tab's saved
+/// collection (`saved_collection`), else the first collection — the same
+/// pick the Flows section makes.
+pub fn variables_editor_collection<'a>(
+    collections: &'a [Collection],
+    saved_collection: Option<&str>,
+) -> Option<&'a Collection> {
+    collections
+        .iter()
+        .find(|c| Some(c.id.as_str()) == saved_collection)
+        .or_else(|| collections.first())
 }
 
 /// Editor rows for `variables`, sorted by name.
@@ -289,6 +325,8 @@ impl Default for SidebarState {
             last_press: None,
             env_editing: None,
             env_edit_rows: Vec::new(),
+            coll_editing: None,
+            coll_edit_rows: Vec::new(),
             collapsed: false,
             git_removed_names: HashMap::new(),
             tree_cache: RefCell::default(),

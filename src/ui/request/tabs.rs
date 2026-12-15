@@ -1,8 +1,12 @@
 //! The request pane's tab bar. On the Body tab its end holds the Format
 //! action and the body-type menu, so the body starts right under the bar.
 
+use std::sync::OnceLock;
+
 use iced::widget::{row, text};
 use iced::{Alignment, Element};
+
+use rust_i18n::t;
 
 use crate::domain::request::BodyType;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
@@ -15,13 +19,60 @@ use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
 
-const TABS: [(RequestTab, &str); 5] = [
-    (RequestTab::Params, "Params"),
-    (RequestTab::Headers, "Headers"),
-    (RequestTab::Body, "Body"),
-    (RequestTab::Auth, "Auth"),
-    (RequestTab::Scripts, "Scripts"),
+const TABS: [RequestTab; 5] = [
+    RequestTab::Params,
+    RequestTab::Headers,
+    RequestTab::Body,
+    RequestTab::Auth,
+    RequestTab::Scripts,
 ];
+
+/// `Tab::new` borrows its label for `'static`, but `t!` returns an owned
+/// string, so each locale's label is leaked once into these cells.
+static TAB_LABELS_EN: [OnceLock<&'static str>; 5] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+static TAB_LABELS_ID: [OnceLock<&'static str>; 5] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
+fn tab_label(kind: &RequestTab) -> &'static str {
+    // Only the five TABS kinds are ever labelled here; the Settings and
+    // WebSocket variants exist for other surfaces and keep English names.
+    let index = match kind {
+        RequestTab::Params => 0,
+        RequestTab::Headers => 1,
+        RequestTab::Body => 2,
+        RequestTab::Auth => 3,
+        RequestTab::Scripts => 4,
+        RequestTab::Settings => return "Settings",
+        RequestTab::WebSocket => return "WebSocket",
+    };
+    let indonesian = crate::state::session::normalize_locale(&rust_i18n::locale()) == "id";
+    let cells = if indonesian { &TAB_LABELS_ID } else { &TAB_LABELS_EN };
+    cells[index].get_or_init(|| {
+        Box::leak(
+            match kind {
+                RequestTab::Params => t!("request.tab.params").to_string(),
+                RequestTab::Headers => t!("request.tab.headers").to_string(),
+                RequestTab::Body => t!("request.tab.body").to_string(),
+                RequestTab::Auth => t!("request.tab.auth").to_string(),
+                RequestTab::Scripts => t!("request.tab.scripts").to_string(),
+                // Unreachable: the index match above returns for these.
+                RequestTab::Settings | RequestTab::WebSocket => unreachable!(),
+            }
+            .into_boxed_str(),
+        )
+    })
+}
 
 const BODY_TYPES: [(BodyType, &str); 5] = [
     (BodyType::None, "None"),
@@ -35,9 +86,9 @@ const BODY_TYPES: [(BodyType, &str); 5] = [
 const BODY_MENU_WIDTH: f32 = 200.0;
 
 pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, open_menu: Option<MenuId>) -> Element<'a, Message> {
-    let bar = TABS.iter().fold(TabBar::new(t), |bar, (kind, label)| {
+    let bar = TABS.iter().fold(TabBar::new(t), |bar, kind| {
         bar.tab(
-            Tab::new(label, Message::Request(RequestMsg::TabSelected(kind.clone())))
+            Tab::new(tab_label(kind), Message::Request(RequestMsg::TabSelected(kind.clone())))
                 .active(&tab.active_request_tab == kind)
                 .count(count(tab, kind)),
         )
@@ -62,7 +113,11 @@ fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
 }
 
 fn bulk_toggle(t: &Tokens, bulk: bool, msg: RequestMsg) -> Element<'_, Message> {
-    let label = if bulk { "Table view" } else { "Bulk edit" };
+    let label = if bulk {
+        t!("request.tab.table_view").to_string()
+    } else {
+        t!("request.tab.bulk_edit").to_string()
+    };
     button(t, label, Variant::Ghost, Size::Compact)
         .on_press(Message::Request(msg))
         .into()
@@ -89,7 +144,7 @@ fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> El
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Body type",
+        t!("request.body_type.label").to_string(),
         None,
     )
 }
@@ -97,8 +152,8 @@ fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> El
 fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     let mut entries: Vec<Entry<'a, Message>> = BODY_TYPES
         .iter()
-        .map(|(kind, label)| {
-            Item::new(*label, Message::Request(RequestMsg::BodyTypeChanged(kind.clone())))
+        .map(|(kind, _label)| {
+            Item::new(body_type_label(kind), Message::Request(RequestMsg::BodyTypeChanged(kind.clone())))
                 .checked(&tab.body_type == kind)
                 .into()
         })
@@ -106,7 +161,7 @@ fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     if matches!(tab.body_type, BodyType::Json | BodyType::Text) {
         entries.push(Entry::Separator);
         entries.push(
-            Item::new("Indent with tabs", Message::Request(RequestMsg::ToggleBodyIndentStyle))
+            Item::new(t!("request.body_type.indent_tabs").to_string(), Message::Request(RequestMsg::ToggleBodyIndentStyle))
                 .checked(tab.body_indent_tabs)
                 .into(),
         );
@@ -114,11 +169,14 @@ fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     entries
 }
 
-pub fn body_type_label(kind: &BodyType) -> &'static str {
-    BODY_TYPES
-        .iter()
-        .find(|(k, _)| k == kind)
-        .map_or("None", |(_, label)| label)
+pub fn body_type_label(kind: &BodyType) -> String {
+    match kind {
+        BodyType::None => t!("request.body_type.none").to_string(),
+        BodyType::Json => "JSON".to_owned(),
+        BodyType::Text => t!("request.body_type.text").to_string(),
+        BodyType::FormData => t!("request.body_type.form").to_string(),
+        BodyType::GraphQL => "GraphQL".to_owned(),
+    }
 }
 
 #[cfg(test)]

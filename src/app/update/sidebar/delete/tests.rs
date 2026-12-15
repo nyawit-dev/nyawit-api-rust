@@ -175,12 +175,19 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
         state.environments.push(env);
     }
     let _ = send(&mut state, SidebarMsg::EnvironmentDeleted("dev".into()));
-    assert_eq!(state.environments.len(), 1);
+    // Plus the seeded global environment, present since boot.
+    assert_eq!(state.environments.len(), 2);
     let _ = send(&mut state, SidebarMsg::UndoDelete);
-    let ids: Vec<&str> = state.environments.iter().map(|e| e.id.as_str()).collect();
+    let ids: Vec<&str> = state
+        .environments
+        .iter()
+        .filter(|e| e.id != "global")
+        .map(|e| e.id.as_str())
+        .collect();
     assert_eq!(ids, ["dev", "prod"]);
-    assert_eq!(state.environments[0].variables["token"], "dev-secret");
-    assert!(state.environments[1].is_active);
+    let dev = state.environments.iter().find(|e| e.id == "dev").unwrap();
+    assert_eq!(dev.variables["token"], "dev-secret");
+    assert!(state.environments.iter().find(|e| e.id == "prod").unwrap().is_active);
     let stored = storage::get_environments(&state.db()).unwrap();
     assert!(stored.iter().any(|e| e.id == "dev" && e.variables["token"] == "dev-secret"));
 }

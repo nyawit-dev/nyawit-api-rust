@@ -1,22 +1,63 @@
 //! The response pane's tab bar.
 
+use std::sync::OnceLock;
+
+use rust_i18n::t;
+
 use crate::message::{Message, ResponseMsg, ResponseTab};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::theme::Tokens;
 
-const TABS: [(ResponseTab, &str); 4] = [
-    (ResponseTab::Body, "Body"),
-    (ResponseTab::Headers, "Headers"),
-    (ResponseTab::Cookies, "Cookies"),
-    (ResponseTab::Tests, "Tests"),
+const TABS: [ResponseTab; 4] = [
+    ResponseTab::Body,
+    ResponseTab::Headers,
+    ResponseTab::Cookies,
+    ResponseTab::Tests,
 ];
+
+/// `Tab::new` borrows its label for `'static`, but `t!` returns an owned
+/// string, so each locale's label is leaked once into these cells.
+static TAB_LABELS_EN: [OnceLock<&'static str>; 4] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+static TAB_LABELS_ID: [OnceLock<&'static str>; 4] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
+fn tab_label(kind: &ResponseTab) -> &'static str {
+    let index = match kind {
+        ResponseTab::Body => 0,
+        ResponseTab::Headers => 1,
+        ResponseTab::Cookies => 2,
+        ResponseTab::Tests => 3,
+    };
+    let indonesian = crate::state::session::normalize_locale(&rust_i18n::locale()) == "id";
+    let cells = if indonesian { &TAB_LABELS_ID } else { &TAB_LABELS_EN };
+    cells[index].get_or_init(|| {
+        Box::leak(
+            match kind {
+                ResponseTab::Body => t!("response.tab.body").to_string(),
+                ResponseTab::Headers => t!("response.tab.headers").to_string(),
+                ResponseTab::Cookies => t!("response.tab.cookies").to_string(),
+                ResponseTab::Tests => t!("response.tab.tests").to_string(),
+            }
+            .into_boxed_str(),
+        )
+    })
+}
 
 /// The bar with the pane's tabs; `trailing` goes at its end.
 pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
-    TABS.iter().fold(TabBar::new(t), |bar, (kind, label)| {
+    TABS.iter().fold(TabBar::new(t), |bar, kind| {
         bar.tab(
-            Tab::new(label, Message::Response(ResponseMsg::TabSelected(kind.clone())))
+            Tab::new(tab_label(kind), Message::Response(ResponseMsg::TabSelected(kind.clone())))
                 .active(&tab.active_response_tab == kind)
                 .count(count(tab, kind))
                 .dot(tests_dot(tab, kind, t)),

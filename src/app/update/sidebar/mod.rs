@@ -40,15 +40,20 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)
         | SidebarMsg::EnvironmentVarValueChanged(..)
-        | SidebarMsg::EnvironmentVarRemoved(..) => environments::handle(state, msg),
+        | SidebarMsg::EnvironmentVarRemoved(..)
+        | SidebarMsg::CollectionVarToggleEdit(_)
+        | SidebarMsg::CollectionVarAdded(_)
+        | SidebarMsg::CollectionVarKeyChanged(..)
+        | SidebarMsg::CollectionVarValueChanged(..)
+        | SidebarMsg::CollectionVarRemoved(..) => environments::handle(state, msg),
         tree_msg => return tree::handle(state, tree_msg),
     }
     Task::none()
 }
 
 /// Selecting the open panel again collapses the sidebar. Selecting
-/// Collections also triggers the one flows load (flows aren't loaded at
-/// boot; see `update::flow`), guarded by `flows_loaded`.
+/// Collections also triggers a flows load when boot didn't already do
+/// one, guarded by `flows_loaded`.
 fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     let load_flows = panel == SidebarPanel::Collections && !state.sidebar.flows_loaded;
     if load_flows {

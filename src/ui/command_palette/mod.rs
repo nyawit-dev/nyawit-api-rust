@@ -7,6 +7,8 @@ pub mod search;
 use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
+use rust_i18n::t;
+
 use crate::app::AppState;
 use crate::message::{Message, PaletteMsg};
 use crate::ui::components::Surface;
@@ -154,7 +156,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let muted = t.on_raised.text_muted;
-    let field = text_input("Search requests, tabs, history and commands", &state.palette_query)
+    let search_placeholder = t!("palette.search_placeholder").to_string();
+    let field = text_input(&search_placeholder, &state.palette_query)
         .id(SEARCH_ID)
         .on_input(|q| Message::Palette(PaletteMsg::QueryChanged(q)))
         .on_submit(Message::Palette(PaletteMsg::Confirm))
@@ -194,7 +197,7 @@ fn rule<'a>(t: &'static Tokens) -> Element<'a, Message> {
 
 fn list<'a>(t: &'static Tokens, hits: &'a [Hit], selected: usize) -> Element<'a, Message> {
     if hits.is_empty() {
-        return container(text("No matches").size(TEXT_SM).color(t.on_raised.text_muted))
+        return container(text(t!("palette.no_matches").to_string()).size(TEXT_SM).color(t.on_raised.text_muted))
             .padding([SPACE_XL, SPACE_XL])
             .into();
     }

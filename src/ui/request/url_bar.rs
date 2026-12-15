@@ -90,7 +90,7 @@ pub fn view<'a>(
 fn url_field<'a>(lead: Element<'a, Message>, tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let editor = text_editor(&tab.url_editor)
         .id(URL_EDITOR_ID)
-        .placeholder("Enter a URL, or paste a cURL command")
+        .placeholder(t!("request.url_placeholder").to_string())
         .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
         .font(MONO)
         .size(TEXT_MD)
@@ -292,8 +292,8 @@ fn env_menu<'a>(
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let (dot, name) = match env {
-        Some(e) => (t.status.success, e.name.as_str()),
-        None => (t.text_subtle, "No environment"),
+        Some(e) => (t.status.success, e.name.clone()),
+        None => (t.text_subtle, t!("request.env.none").to_string()),
     };
     let trigger = iced::widget::button(
         row![
@@ -317,7 +317,7 @@ fn env_menu<'a>(
     tooltip(
         t,
         menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
-        "Environment",
+        t!("request.env.label").to_string(),
         None,
     )
 }
@@ -347,10 +347,10 @@ fn env_entries<'a>(active: Option<&AppEnvironment>, environments: &'a [AppEnviro
                 .into()
         })
         .collect();
-    entries.push(Item::new("No environment", select("")).checked(active.is_none()).into());
+    entries.push(Item::new(t!("request.env.none").to_string(), select("")).checked(active.is_none()).into());
     entries.push(Entry::Separator);
     entries.push(
-        Item::new("Manage environments…", Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
+        Item::new(t!("request.env.manage").to_string(), Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)))
             .icon(icons::environments())
             .into(),
     );
