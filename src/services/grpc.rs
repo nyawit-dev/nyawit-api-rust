@@ -28,8 +28,7 @@ pub fn endpoint_and_tls(url: &str) -> (String, bool) {
     }
 }
 
-/// Whether a method streams in either direction (listed by discovery, but
-/// not callable yet — the engine refuses those too).
+/// Whether a method streams in either direction.
 pub fn is_streaming(method: &GrpcMethod) -> bool {
     method.client_streaming || method.server_streaming
 }
@@ -60,6 +59,59 @@ pub async fn call(
     metadata: Vec<(String, String)>,
 ) -> Result<String, String> {
     nyawit_http::grpc::call_unary(endpoint, tls, service, method, request_json, metadata).await
+}
+
+/// Splits the request editor text into request messages for a streaming
+/// call. A server-streaming method takes the whole editor as its single
+/// message. A client-streaming (or bidirectional) one takes either a JSON
+/// array of message objects or one JSON object per line; blank lines are
+/// skipped. Each returned string is validated JSON.
+pub fn split_stream_requests(text: &str, client_streaming: bool) -> Result<Vec<String>, String> {
+    if !client_streaming {
+        return Ok(vec![text.to_owned()]);
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(trimmed)
+        && !items.is_empty()
+    {
+        return Ok(items.into_iter().map(|item| item.to_string()).collect());
+    }
+    let mut out = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        serde_json::from_str::<serde_json::Value>(line)
+            .map_err(|e| format!("request line {} is not valid JSON: {e}", index + 1))?;
+        out.push(line.to_owned());
+    }
+    Ok(out)
+}
+
+/// Calls the streaming `service`/`method` with one JSON object per
+/// request message and collects the response messages as JSON strings.
+pub async fn call_streaming(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    request_jsons: Vec<String>,
+    metadata: Vec<(String, String)>,
+) -> Result<Vec<String>, String> {
+    nyawit_http::grpc::call_streaming(
+        endpoint,
+        tls,
+        service,
+        method,
+        &request_jsons,
+        metadata,
+        nyawit_http::grpc::MAX_STREAM_MESSAGES,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -98,6 +150,28 @@ mod tests {
             endpoint_and_tls("https://example.com"),
             ("https://example.com".to_owned(), false)
         );
+    }
+
+    #[test]
+    fn stream_requests_split_lines_or_a_json_array() {
+        // Server-streaming: the whole editor is the one message.
+        assert_eq!(
+            split_stream_requests("{\"a\":1}", false).unwrap(),
+            ["{\"a\":1}"]
+        );
+        // Client-streaming: one object per line, blanks skipped.
+        assert_eq!(
+            split_stream_requests("{\"a\":1}\n\n{\"b\":2}\n", true).unwrap(),
+            ["{\"a\":1}", "{\"b\":2}"]
+        );
+        // …or one JSON array of objects.
+        assert_eq!(
+            split_stream_requests("[{\"a\":1}, {\"b\":2}]", true).unwrap(),
+            ["{\"a\":1}", "{\"b\":2}"]
+        );
+        assert!(split_stream_requests("  ", true).unwrap().is_empty());
+        let error = split_stream_requests("{\"a\":1}\nnot json", true).unwrap_err();
+        assert!(error.contains("line 2"), "{error}");
     }
 
     #[test]

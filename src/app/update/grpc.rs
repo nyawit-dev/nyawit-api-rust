@@ -111,9 +111,10 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     }
 }
 
-/// Starts the selected unary call: snapshots the endpoint, request JSON
-/// and metadata (the tab's enabled header rows, `{{variables}}` expanded,
-/// keys lowercased as gRPC metadata requires), then performs the call.
+/// Starts the selected call, unary or streaming: snapshots the endpoint,
+/// request JSON (split into messages for streaming methods) and metadata
+/// (the tab's enabled header rows, `{{variables}}` expanded, keys
+/// lowercased as gRPC metadata requires), then performs the call.
 fn call(state: &mut AppState) -> Task<Message> {
     let env = state.active_env().cloned();
     let tab = state.tabs.active_tab_mut();
@@ -127,17 +128,21 @@ fn call(state: &mut AppState) -> Task<Message> {
         tab.grpc.error = Some("Discover a server first, then pick a service and method".to_owned());
         return Task::none();
     };
-    if let Some(info) = tab
-        .grpc
-        .selected_method_info()
-        .filter(|m| grpc_service::is_streaming(m))
-    {
-        tab.grpc.error = Some(format!(
-            "'{}' is a streaming method — streaming calls are not supported yet",
-            info.name
-        ));
-        return Task::none();
-    }
+    let info = tab.grpc.selected_method_info().cloned();
+    let streaming = info.as_ref().is_some_and(grpc_service::is_streaming);
+    let client_streaming = info.as_ref().is_some_and(|m| m.client_streaming);
+    let request_json = tab.grpc.request_editor.content();
+    let stream_requests = if streaming {
+        match grpc_service::split_stream_requests(&request_json, client_streaming) {
+            Ok(requests) => requests,
+            Err(error) => {
+                tab.grpc.error = Some(error);
+                return Task::none();
+            }
+        }
+    } else {
+        Vec::new()
+    };
     // Prefer the endpoint captured at Discover; fall back to the current
     // URL when a call somehow precedes one.
     if tab.grpc.endpoint.is_empty() {
@@ -161,16 +166,30 @@ fn call(state: &mut AppState) -> Task<Message> {
         .collect();
     let endpoint = tab.grpc.endpoint.clone();
     let tls = tab.grpc.tls;
-    let request_json = tab.grpc.request_editor.content();
     tab.grpc.generation += 1;
     let generation = tab.grpc.generation;
     tab.grpc.calling = true;
     tab.grpc.error = None;
     tab.grpc.response_json.clear();
     let tab_id = tab.id.clone();
+    // A streaming call collects its messages as one JSON array of
+    // message objects, which the response pane pretty-prints as-is.
     Task::perform(
         async move {
-            grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata).await
+            if streaming {
+                grpc_service::call_streaming(
+                    endpoint,
+                    tls,
+                    &service,
+                    &method,
+                    stream_requests,
+                    metadata,
+                )
+                .await
+                .and_then(|messages| serde_json::to_string(&messages).map_err(|e| e.to_string()))
+            } else {
+                grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata).await
+            }
         },
         move |result| {
             Message::Grpc(GrpcMsg::CallFinished {
@@ -334,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn picking_resolves_labels_and_calling_a_streaming_method_is_refused() {
+    fn picking_resolves_labels_and_calling_a_streaming_method_starts_a_call() {
         let (_dir, mut state) = state_with_tab("grpc://localhost:50051");
         {
             let tab = state.tabs.active_tab_mut();
@@ -351,17 +370,12 @@ mod tests {
             state.tabs.active_tab().grpc.selected_method.as_deref(),
             Some("Chat")
         );
-        // Streaming: refused locally, no call in flight.
+        // Streaming (bidirectional Chat): the call starts; its task is
+        // dropped unpolled by the test harness, so no network happens.
         send(&mut state, GrpcMsg::Call);
         let grpc = &state.tabs.active_tab().grpc;
-        assert!(!grpc.calling, "a streaming method must not start a call");
-        assert!(
-            grpc.error
-                .as_deref()
-                .is_some_and(|e| e.contains("streaming")),
-            "{:?}",
-            grpc.error
-        );
+        assert!(grpc.calling, "a streaming method must start a call");
+        assert!(grpc.error.is_none(), "{:?}", grpc.error);
         // Back to the unary method: selection changes only.
         send(&mut state, GrpcMsg::MethodSelected("SayHello".into()));
         assert_eq!(

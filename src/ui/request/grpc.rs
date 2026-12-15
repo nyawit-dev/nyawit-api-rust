@@ -21,7 +21,8 @@ const RESPONSE_PREVIEW_BYTES: usize = 64 * 1024;
 /// The gRPC panel of a tab in gRPC mode, under the URL bar like the SSE
 /// feed: the endpoint (from the tab URL, read-only), Discover, service and
 /// method pickers, a JSON request editor, Call, and the response. Streaming
-/// methods are listed (marked) but Call refuses them with an explanation.
+/// methods take one JSON message per line (or a JSON array) and collect
+/// their replies into a JSON array in the response pane.
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let grpc = &tab.grpc;
     let tokens = Palette::tokens();
@@ -102,34 +103,39 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     // ── Selected method note ───────────────────────────────────────────────
     let mut note = row![].spacing(8);
     if let Some(method) = grpc.selected_method_info() {
-        if grpc_service::is_streaming(method) {
-            note = note.push(
-                text("Streaming method — calls are not supported yet.")
-                    .size(TEXT_CAPTION)
-                    .color(Palette::error()),
-            );
+        let directional = if grpc_service::is_streaming(method) {
+            " (streaming)"
         } else {
-            note = note.push(
-                text(format!("{} → {}", method.input_type, method.output_type))
-                    .size(TEXT_CAPTION)
-                    .font(MONO)
-                    .color(Palette::text_subtle()),
-            );
-        }
+            ""
+        };
+        note = note.push(
+            text(format!(
+                "{} → {}{directional}",
+                method.input_type, method.output_type
+            ))
+            .size(TEXT_CAPTION)
+            .font(MONO)
+            .color(Palette::text_subtle()),
+        );
     }
 
     // ── Request editor + Call ──────────────────────────────────────────────
-    let request_label = text("Request JSON")
-        .size(TEXT_SM)
-        .color(Palette::text_muted());
+    let client_streaming = grpc
+        .selected_method_info()
+        .is_some_and(|m| m.client_streaming);
+    let request_label = text(if client_streaming {
+        "Request JSON (one message per line)"
+    } else {
+        "Request JSON"
+    })
+    .size(TEXT_SM)
+    .color(Palette::text_muted());
     let editor: Element<Message> = grpc
         .request_editor
         .view()
         .map(|m| Message::Grpc(GrpcMsg::RequestEdited(m)));
     let has_selection = grpc.selected_service.is_some() && grpc.selected_method.is_some();
     let call_label = if grpc.calling { "Calling…" } else { "Call" };
-    // A selected streaming method stays callable-looking on purpose: Call
-    // refuses it with an explanation rather than silently doing nothing.
     let call_btn = button(tokens, call_label, Variant::Primary, Size::Hero)
         .on_press_maybe((has_selection && !busy).then_some(Message::Grpc(GrpcMsg::Call)));
 

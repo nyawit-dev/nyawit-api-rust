@@ -179,7 +179,7 @@ A few things are still missing.
 - **Git commits are manual by default.** The optional **Commit on save** in Settings → Git commits a workspace folder after autosave. Merge conflicts can be resolved in the app's conflict dialog.
 - **Query-param secrets are stripped by name.** Git commits and exports blank auth fields, cookies, credential headers and query params whose name looks like a credential — a secret under an innocent param name stays in the file.
 - **Timeouts: global default, per-request override.** Settings → General sets the default (30 s); a request can carry its own timeout beside Send.
-- **gRPC streaming is not supported yet.** Reflection and dynamic unary calls work; streaming methods are listed but calling one is refused.
+- **gRPC streaming calls are collected whole.** Reflection and dynamic unary calls stream their replies into the pane (capped at 1,000 messages); a bidirectional call half-closes after its request messages are sent, so interactive send-while-receiving sessions are not supported.
 - **Oversized responses are truncated.** Bodies past 10 MB keep their first 10 MB in the viewer; the rest is not streamed to disk.
 - **The CLI doesn't save what scripts change.** `set_env` in a `nyawit-cli` run lasts for that run only.
 
