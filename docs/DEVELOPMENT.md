@@ -117,6 +117,8 @@ Never bless to make a refactor pass.
 
 Baselines are bound to the fonts, OS, iced version and rasterizer that produced them — pixel-identical output across machines is not promised. Bless only on the same kind of machine that will run the comparison (the CI runner OS), and review the PNG diff before committing: `NYAWIT_VISUAL_BLESS=1 cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1` (refused when `CI` is set). Never bless to make a refactor pass.
 
+No baselines are committed yet. To produce the first set, run the **Visual baselines (bless)** workflow from the Actions tab (manual dispatch, Linux runner): it blesses with `env -u CI` and uploads `tests/fixtures/visual/` as the `visual-baselines` artifact. Download it, review the PNGs, and commit them; after that, run the ignored test above on a schedule (or before UI-touching releases) to compare.
+
 ### Fuzz and property tests
 
 `crates/nyawit-formats/tests/fuzz_curl.rs`, `fuzz_import.rs` and `fuzz_html.rs`, and `crates/nyawit-core/tests/fuzz_template.rs`, drive the parsers with a seeded generator, so every run is deterministic. They check three properties: no input panics (release builds abort on panic), large inputs parse in linear time, and a request exported as cURL imports back as the same request. `NYAWIT_FUZZ_CASES` scales the case counts up for long runs; the defaults keep each test under two seconds in a debug build. rustman-engine has its own fuzz tests in its repo.

@@ -1,0 +1,46 @@
+name: Visual baselines (bless)
+
+# Manual only: generates the PNG baselines for the visual regression test
+# on the same kind of machine that runs the comparison (Linux runner),
+# because baselines are bound to fonts/OS/rasterizer. Download the
+# artifact, review the PNGs, and commit them under tests/fixtures/visual/.
+# Blessing is refused while the CI env var is set (see visual_bless() in
+# src/app/boot/bench.rs), hence `env -u CI` below.
+on:
+  workflow_dispatch:
+
+jobs:
+  bless:
+    name: Bless visual baselines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev \
+            libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake \
+            build-essential
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache build artefacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Bless baselines
+        shell: bash
+        run: >
+          env -u CI NYAWIT_VISUAL_BLESS=1
+          cargo test --bin nyawit app::boot::bench::visual_regression
+          -- --ignored --nocapture --test-threads=1
+
+      - name: Upload baselines
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: tests/fixtures/visual/
+          if-no-files-found: error
+          retention-days: 30
