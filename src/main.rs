@@ -44,7 +44,9 @@ fn main() -> iced::Result {
     rust_i18n::set_locale("en");
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
-    app::run()
+    let result = app::run();
+    nyawit_http::cleanup_response_spool();
+    result
 }
 
 /// Default to the integrated GPU on Linux unless the user says otherwise.

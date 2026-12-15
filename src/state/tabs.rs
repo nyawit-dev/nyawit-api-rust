@@ -663,6 +663,16 @@ impl RequestTabState {
 
     /// Show `resp` and derive what the header and failure card say.
     pub fn set_response(&mut self, resp: HttpResponse, timeout_ms: u64) {
+        // The replaced response's spool file goes with it; the new
+        // response's spool (if any) is cleaned up the same way when it
+        // is replaced, and any remainder at process exit.
+        if let Some(path) = self
+            .response
+            .as_ref()
+            .and_then(|old| old.body_file.as_ref())
+        {
+            let _ = std::fs::remove_file(path);
+        }
         let elapsed = self
             .sent
             .as_ref()

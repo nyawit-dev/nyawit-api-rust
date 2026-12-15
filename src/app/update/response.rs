@@ -42,23 +42,27 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                 return Task::none();
             };
             // Binary bodies keep their bytes separately; text bodies are
-            // their own bytes. Either way, only save when the full body is
-            // still in memory — oversized downloads are truncated or dropped
-            // and saving those would silently write partial data.
-            let data = if resp.is_binary {
+            // their own bytes. An oversized body may instead be spooled
+            // whole on disk, and then the file is copied. Only a body past
+            // the spool cap has nothing complete to save, and saving that
+            // would silently write partial data.
+            let spool = resp.body_file.clone();
+            let data = if spool.is_some() {
+                None
+            } else if resp.is_binary {
                 resp.binary_data.clone()
             } else if resp.body_stored {
                 None
             } else {
                 Some(resp.body.as_bytes().to_vec())
             };
-            let Some(bytes) = data else {
+            if spool.is_none() && data.is_none() {
                 state.status_message = Some(
                     "This response was too large to keep in memory, so it can't be saved here."
                         .to_owned(),
                 );
                 return Task::none();
-            };
+            }
             let file_name = suggested_file_name(resp);
 
             return Task::perform(
@@ -68,7 +72,13 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                         .set_title("Save response body")
                         .save_file()
                         .await?;
-                    match tokio::fs::write(file.path(), &bytes).await {
+                    let written = match &spool {
+                        Some(spool) => tokio::fs::copy(spool, file.path()).await.map(|_| ()),
+                        None => {
+                            tokio::fs::write(file.path(), data.as_deref().unwrap_or_default()).await
+                        }
+                    };
+                    match written {
                         Ok(()) => Some(Ok(file.path().to_string_lossy().to_string())),
                         Err(e) => Some(Err(e.to_string())),
                     }

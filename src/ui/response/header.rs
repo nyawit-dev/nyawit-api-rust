@@ -79,7 +79,7 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
             keys,
         )
     };
-    let savable = !resp.body_stored || resp.binary_data.is_some();
+    let savable = !resp.body_stored || resp.binary_data.is_some() || resp.body_file.is_some();
     row![
         action(
             icons::search(),

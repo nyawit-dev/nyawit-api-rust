@@ -160,11 +160,11 @@ Things to watch. A newer upstream editor has to be re-forked and re-tagged by ha
 
 A multi-megabyte response must not crash the UI, exhaust memory or freeze the editor.
 
-- `ReqwestTransport` streams the body, decoding as it goes, and stops just past `SendOptions::body_limit` (10 MB) of decoded bytes, so a small compressed body that inflates to gigabytes is never held whole. A text body keeps that first 10 MB and `body_stored` is set, so the viewer can say the rest was cut off. A binary body past the limit keeps no bytes, and the viewer says the preview was skipped.
-- Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body, and search covers the whole body held.
+- `ReqwestTransport` streams the body, decoding as it goes, keeping at most `SendOptions::body_limit` (10 MB) of decoded bytes in memory, so a small compressed body that inflates to gigabytes is never held whole. Past the limit the decoded bytes are spooled whole to a temp file (`Response::body_file`, capped at 64 MB decoded in `nyawit-http`'s `BodySink`; past the cap reading stops and the spool is discarded). A text body keeps that first 10 MB in the viewer with `body_stored` set; a binary body past the limit keeps no preview bytes. Test scripts still see only the in-memory prefix, and history never persists the spool path (`#[serde(skip)]`).
+- Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body held, and search covers the whole body held. Save copies the spool file when one exists, so the complete oversized body is retrievable whole; the spool file is deleted when the tab's response is replaced and at process exit (`cleanup_response_spool`).
 - The spreadsheet preview reads the first 200 rows and 26 columns of the first sheet.
 
-Streaming the rest of an oversized body to disk and viewing it in windows is not started.
+Viewing an oversized body in windows read from the spool (instead of the in-memory prefix) is not started.
 
 ### Release profile
 

@@ -94,6 +94,9 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
     if resp.body_stored && beyond > 0 {
         let _ = write!(note, " (+{} past the preview limit)", human_bytes(beyond));
     }
+    if resp.body_file.is_some() {
+        note.push_str(" · full body on disk — Save writes it whole");
+    }
     let page = tab.viewer_page;
     let step = |icon: text::Text<'a>, enabled: bool, msg: ResponseMsg| {
         button(icon.size(11).color(Palette::text_muted()))
@@ -502,10 +505,10 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     .align_x(Alignment::Center);
 
     // Binary bodies (PDFs included) have no inline renderer: offer to save
-    // the bytes so they can be opened externally. Only offered while the
-    // full body is still in memory; oversized downloads are dropped and the
-    // note above says so.
-    if resp.binary_data.is_some() {
+    // the bytes so they can be opened externally. Offered while the full
+    // body is in memory or spooled on disk; only a body past the spool
+    // cap has nothing complete to save.
+    if resp.binary_data.is_some() || resp.body_file.is_some() {
         content = content.push(Space::new().height(14)).push(
             button(
                 text(t!("response.body.save_response").to_string())

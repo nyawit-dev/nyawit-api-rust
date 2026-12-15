@@ -182,7 +182,7 @@ pub async fn call_streaming(
     max_messages: usize,
 ) -> Result<Vec<String>, String> {
     let (mut grpc, method_desc, path) = prepare_call(&endpoint, tls, service, method).await?;
-    let mut encode = |index: usize, json: &str| {
+    let encode = |index: usize, json: &str| {
         json_to_dynamic(&method_desc.input(), json)
             .map_err(|e| format!("request message {}: {e}", index + 1))
     };
