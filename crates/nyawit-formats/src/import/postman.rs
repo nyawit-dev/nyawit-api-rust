@@ -1486,6 +1486,16 @@ fn export_auth(req: &SavedRequest) -> Value {
                 setting("headerPrefix", "Bearer"),
             ],
         }),
+        AuthType::OAuth2 => json!({
+            "type": "oauth2",
+            "oauth2": [
+                setting("accessToken", &req.oauth_access_token),
+                setting("addTokenTo", "header"),
+                setting("clientId", &req.oauth_client_id),
+                setting("clientSecret", &req.oauth_client_secret),
+                setting("callbackUrl", &req.oauth_auth_url),
+            ],
+        }),
     }
 }
 
@@ -2222,6 +2232,11 @@ mod import_export_tests {
                 r.jwt_algo.as_str(),
             ],
             AuthType::Cookie => vec![r.cookie_string.as_str()],
+            AuthType::OAuth2 => vec![
+                r.oauth_access_token.as_str(),
+                r.oauth_client_id.as_str(),
+                r.oauth_client_secret.as_str(),
+            ],
         };
         (r.auth_type.clone(), settings)
     }

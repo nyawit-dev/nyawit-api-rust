@@ -6,7 +6,7 @@ use crate::message::{Message, SettingsMsg};
 use crate::ui::components::{Surface, field};
 use crate::ui::theme::{SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
 
-use super::{rows, setting_row};
+use super::{rows, setting_row, switch};
 
 const FIELD_WIDTH: f32 = 260.0;
 
@@ -36,6 +36,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 "Email",
                 "Goes with the name. Nyawit API never changes your git config.",
                 input(fallback.map_or("you@example.com", |id| id.email.as_str()), &state.git_user_email, SettingsMsg::GitEmailChanged),
+            ),
+            setting_row(
+                t,
+                "Commit on save",
+                "Commit the workspace folder automatically after an autosave writes it, as the Settings identity above. Needs a git repository in the folder, and is skipped while it has merge conflicts.",
+                switch(t, state.commit_on_save, Message::Settings(SettingsMsg::CommitOnSaveToggled)),
             ),
         ],
     )

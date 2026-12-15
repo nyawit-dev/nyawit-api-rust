@@ -1,3 +1,7 @@
+use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use nyawit_core::store::SessionStore;
@@ -12,6 +16,14 @@ use super::AppState;
 /// saved once, as it ends.
 pub(crate) const AUTOSAVE_PAUSE: Duration = Duration::from_millis(1500);
 
+thread_local! {
+    /// Background commit-on-save threads not yet joined, so leaving the
+    /// app (and tests) can wait for the commit they started instead of
+    /// racing it.
+    static COMMIT_JOBS: RefCell<Vec<std::thread::JoinHandle<()>>> =
+        RefCell::new(Vec::new());
+}
+
 /// Hands the session to the storage thread, which serializes and writes it
 /// off the UI thread. The dirty flag, which keeps the autosave subscription
 /// running (see `subscription`), clears now and is set again if the write
@@ -21,8 +33,17 @@ pub(crate) const AUTOSAVE_PAUSE: Duration = Duration::from_millis(1500);
 pub(crate) fn persist_session(state: &mut AppState) {
     state.session_dirty = false;
     // The workspace folder's YAML files are the source of truth; autosave
-    // keeps them in step, writing only the files that changed.
+    // keeps them in step, writing only the files that changed. With
+    // commit-on-save on, snapshot those files first: only an autosave
+    // that actually rewrote one earns a commit, at the autosave's own
+    // debounced rhythm rather than per keystroke.
+    let before = state.commit_on_save.then(|| workspace_snapshot(&state.workspace_dir));
     super::boot::persist_file_workspace(state);
+    if let Some(before) = before
+        && workspace_snapshot(&state.workspace_dir) != before
+    {
+        schedule_commit_on_save(state);
+    }
     let Some(store) = state.store.as_ref().filter(|store| store.writable()) else {
         return;
     };
@@ -46,6 +67,121 @@ pub(crate) fn save_before_exit(state: &mut AppState) {
         && let Err(e) = store.flush()
     {
         log::error!("the last save didn't land: {e}");
+    }
+    // A commit-on-save started by that last save lands before the process
+    // goes, instead of being cut off mid-commit.
+    join_commit_on_save_jobs();
+}
+
+/// (path, content hash) of every workspace YAML file, `.git` excluded, so
+/// an autosave can tell whether writing the workspace changed anything
+/// committable. Only taken when commit-on-save is on.
+fn workspace_snapshot(root: &Path) -> Vec<(PathBuf, u64)> {
+    fn collect(dir: &Path, out: &mut Vec<(PathBuf, u64)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if entry.file_name().to_string_lossy() != ".git" {
+                    collect(&path, out);
+                }
+            } else if path.to_string_lossy().ends_with(".yaml")
+                || path.to_string_lossy().ends_with(".yml")
+            {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                if let Ok(bytes) = std::fs::read(&path) {
+                    bytes.hash(&mut hasher);
+                }
+                out.push((path, hasher.finish()));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(root, &mut files);
+    files.sort();
+    files
+}
+
+/// Starts the background commit for an autosave that rewrote workspace
+/// files. Runs on its own thread (the `Task::perform` paths in the git
+/// handlers cannot be reached from here without changing every
+/// `persist_session` caller), serialized with any commit already running
+/// so two of them never race on the index. A conflicted workspace is
+/// never committed over, and a folder that is not a git repository yet
+/// is left to the manual Git init.
+fn schedule_commit_on_save(state: &AppState) {
+    let dir = state.workspace_dir.clone();
+    if crate::services::vcs::has_conflicts(&dir) {
+        log::debug!("commit-on-save skipped: the workspace has merge conflicts");
+        return;
+    }
+    if !matches!(
+        crate::services::vcs::probe(&dir),
+        crate::services::vcs::Folder::Repository
+    ) {
+        log::debug!("commit-on-save skipped: {} is not a git repository", dir.display());
+        return;
+    }
+    let identity = workspace_commit_identity(state);
+    let message = format!(
+        "Autosave {}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+    );
+    let Ok(job) = std::thread::Builder::new()
+        .name("commit-on-save".into())
+        .spawn(move || commit_on_save_blocking(&dir, &identity, &message))
+    else {
+        log::warn!("commit-on-save couldn't start its background thread");
+        return;
+    };
+    COMMIT_JOBS.with(|jobs| jobs.borrow_mut().push(job));
+}
+
+/// The blocking half of commit-on-save: one automatic commit of the
+/// workspace folder as it stands, with the same identity fallback the
+/// manual workspace commit uses. Re-checks for conflicts when it runs,
+/// in case one landed after the autosave that scheduled it.
+fn commit_on_save_blocking(
+    dir: &Path,
+    identity: &crate::services::vcs::GitIdentity,
+    message: &str,
+) {
+    static COMMIT_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = COMMIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::services::vcs::has_conflicts(dir) {
+        log::debug!("commit-on-save skipped: the workspace has merge conflicts");
+        return;
+    }
+    match crate::services::vcs::commit(dir, identity, message) {
+        Ok(id) => log::info!("commit-on-save committed ({:.8})", id),
+        Err(e) => log::warn!("commit-on-save failed: {e}"),
+    }
+}
+
+/// Waits for every background commit-on-save started so far.
+pub(crate) fn join_commit_on_save_jobs() {
+    let jobs: Vec<_> = COMMIT_JOBS.with(|jobs| jobs.borrow_mut().drain(..).collect());
+    for job in jobs {
+        let _ = job.join();
+    }
+}
+
+/// Who a workspace commit is made as: the Settings → Git identity, or the
+/// same stand-ins the manual workspace commit falls back to.
+fn workspace_commit_identity(state: &AppState) -> crate::services::vcs::GitIdentity {
+    crate::services::vcs::GitIdentity {
+        name: if state.git_user_name.trim().is_empty() {
+            "Nyawit API".to_owned()
+        } else {
+            state.git_user_name.clone()
+        },
+        email: if state.git_user_email.trim().is_empty() {
+            "nyawit@localhost".to_owned()
+        } else {
+            state.git_user_email.clone()
+        },
     }
 }
 
@@ -71,6 +207,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         global_test_script: state.global_test_editor.text(),
         git_user_name: Some(state.git_user_name.clone()),
         git_user_email: Some(state.git_user_email.clone()),
+        commit_on_save: state.commit_on_save,
         tls_accept_invalid_certs: state.tls_options.accept_invalid_certs,
         tls_http1_only: state.tls_options.http1_only,
         tls_force_tls12: state.tls_options.pin == TlsPin::Tls12,
@@ -127,6 +264,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     if let Some(email) = &sess.git_user_email {
         state.git_user_email = email.clone();
     }
+    state.commit_on_save = sess.commit_on_save;
     state.tls_options = crate::services::http::TlsOptions {
         accept_invalid_certs: sess.tls_accept_invalid_certs,
         http1_only: sess.tls_http1_only,
@@ -203,6 +341,7 @@ mod round_trip_tests {
             &mut state,
             Message::Settings(SettingsMsg::GitNameChanged("Ada Lovelace".into())),
         );
+        send(&mut state, Message::Settings(SettingsMsg::CommitOnSaveToggled));
         send(
             &mut state,
             Message::Settings(SettingsMsg::TlsOptionToggled(TlsOption::AcceptInvalidCerts)),
@@ -256,6 +395,7 @@ mod round_trip_tests {
         assert_eq!(restored.default_timeout_ms, 4500);
         assert_eq!(restored.default_timeout_text, "4500");
         assert_eq!(restored.git_user_name, "Ada Lovelace");
+        assert!(restored.commit_on_save, "commit-on-save survives a restart");
         assert!(restored.tls_options.accept_invalid_certs);
         assert!(restored.tls_options.http1_only);
         assert_eq!(restored.tls_options.pin, TlsPin::Tls13);
@@ -430,6 +570,30 @@ mod autosave_tests {
 
         assert_eq!(saved_timeout(&state), Some(3500), "the burst's last state");
         assert!(!state.session_dirty);
+    }
+
+    #[test]
+    fn commit_on_save_commits_the_workspace_after_an_autosave_write() {
+        let dir = TempDir::new("commit-on-save");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        crate::services::vcs::init(&state.workspace_dir).unwrap();
+        state.commit_on_save = true;
+        // Force the autosave to (re)write a workspace file: the manifest
+        // the file workspace recreates when it is missing.
+        let _ = std::fs::remove_file(state.workspace_dir.join("workspace.nyawit.yaml"));
+
+        persist_session(&mut state);
+        join_commit_on_save_jobs();
+
+        let log = crate::services::vcs::full_log(&state.workspace_dir, 1);
+        assert_eq!(log.len(), 1, "the autosave's files were committed: {log:?}");
+        assert!(log[0].message.starts_with("Autosave "), "{}", log[0].message);
+
+        // An autosave that writes nothing new adds no commit.
+        persist_session(&mut state);
+        join_commit_on_save_jobs();
+        assert_eq!(crate::services::vcs::full_log(&state.workspace_dir, 5).len(), 1);
+
     }
 
     #[test]

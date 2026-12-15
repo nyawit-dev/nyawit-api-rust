@@ -1,0 +1,362 @@
+//! OAuth2 helpers that need no I/O: `PKCE` pairs, the authorization URL,
+//! the token-endpoint response shape and an in-memory token store. The
+//! HTTP side (exchanging codes, the loopback browser flow) lives in
+//! `nyawit-http`'s `oauth` module.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use base64::{Engine as _, engine::general_purpose};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::time::now_millis;
+use crate::url::percent_encode;
+
+/// A `PKCE` (RFC 7636) verifier and its `S256` challenge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PkcePair {
+    pub verifier: String,
+    pub challenge: String,
+}
+
+impl PkcePair {
+    /// A fresh pair with a random verifier.
+    pub fn new() -> Self {
+        Self::from_verifier(&base64url_nopad(&random_bytes_32()))
+    }
+
+    /// The pair for a known `verifier`, its challenge derived as
+    /// `base64url(sha256(verifier))` without padding.
+    pub fn from_verifier(verifier: &str) -> Self {
+        Self {
+            verifier: verifier.to_owned(),
+            challenge: pkce_challenge(verifier),
+        }
+    }
+}
+
+/// The `S256` challenge for `verifier`:
+/// `base64url(sha256(verifier))` without padding.
+pub fn pkce_challenge(verifier: &str) -> String {
+    let digest = Sha256::digest(verifier.as_bytes());
+    base64url_nopad(&digest)
+}
+
+/// A random `state` value for the authorization request: 32 random bytes,
+/// base64url-encoded without padding.
+pub fn generate_state() -> String {
+    base64url_nopad(&random_bytes_32())
+}
+
+/// The authorization URL for the code flow: `auth_url` (extended with `?`
+/// or `&` when it already carries a query) plus `response_type=code`, the
+/// client identity, redirect URI, scopes and `state` when non-empty, and
+/// the `PKCE` challenge with method `S256`.
+pub fn authorization_url(
+    auth_url: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    scopes: &str,
+    state: &str,
+    challenge: &str,
+) -> String {
+    let mut params: Vec<(&str, &str)> = vec![
+        ("response_type", "code"),
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+    ];
+    if !scopes.is_empty() {
+        params.push(("scope", scopes));
+    }
+    if !state.is_empty() {
+        params.push(("state", state));
+    }
+    params.push(("code_challenge", challenge));
+    params.push(("code_challenge_method", "S256"));
+
+    let separator = if auth_url.contains('?') {
+        if auth_url.ends_with(['?', '&']) {
+            ""
+        } else {
+            "&"
+        }
+    } else {
+        "?"
+    };
+    let query: Vec<String> = params
+        .iter()
+        .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value)))
+        .collect();
+    format!("{auth_url}{separator}{}", query.join("&"))
+}
+
+/// What a token endpoint answers. Defines the exchange and refresh
+/// responses `nyawit-http` parses; `expires_in` is in seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenResponse {
+    pub access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+impl TokenResponse {
+    /// This response as a [`StoredToken`] expiring `expires_in` from now.
+    pub fn stored_token(&self) -> StoredToken {
+        StoredToken::new(
+            self.access_token.clone(),
+            self.refresh_token.clone(),
+            self.expires_in,
+        )
+    }
+}
+
+/// One stored token set: the access token sent on requests, the refresh
+/// token when the endpoint issued one, and when the access token expires
+/// (milliseconds since the Unix epoch; `None` when unknown or unbounded).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredToken {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_at_ms: Option<i64>,
+}
+
+impl StoredToken {
+    /// A token set whose access token expires `expires_in` seconds from
+    /// now, when the endpoint said how long it lives.
+    pub fn new(
+        access_token: String,
+        refresh_token: Option<String>,
+        expires_in: Option<u64>,
+    ) -> Self {
+        let expires_at_ms = expires_in.map(|secs| {
+            now_millis()
+                .saturating_add(i64::try_from(secs.saturating_mul(1000)).unwrap_or(i64::MAX))
+        });
+        Self {
+            access_token,
+            refresh_token,
+            expires_at_ms,
+        }
+    }
+
+    /// Whether the access token is expired, or expires within `margin`.
+    /// A token with no known expiry never counts as expired.
+    pub fn is_expired(&self, margin: Duration) -> bool {
+        match self.expires_at_ms {
+            None => false,
+            Some(expires_at) => {
+                let margin_ms = i64::try_from(margin.as_millis()).unwrap_or(i64::MAX);
+                now_millis().saturating_add(margin_ms) >= expires_at
+            }
+        }
+    }
+}
+
+/// Where token sets are kept, keyed by token endpoint and client.
+pub trait TokenStore {
+    /// The token set for (`token_url`, `client_id`), if any is stored.
+    fn get(&self, token_url: &str, client_id: &str) -> Option<StoredToken>;
+
+    /// Stores `token` for (`token_url`, `client_id`), replacing any set
+    /// already there.
+    fn put(&mut self, token_url: &str, client_id: &str, token: StoredToken);
+
+    /// Drops and returns the token set for (`token_url`, `client_id`).
+    fn remove(&mut self, token_url: &str, client_id: &str) -> Option<StoredToken>;
+}
+
+/// A [`TokenStore`] in memory only: token sets live as long as the store
+/// does and are never written to disk.
+#[derive(Debug, Default)]
+pub struct InMemoryTokenStore {
+    tokens: HashMap<(String, String), StoredToken>,
+}
+
+impl InMemoryTokenStore {
+    /// An empty store.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl TokenStore for InMemoryTokenStore {
+    fn get(&self, token_url: &str, client_id: &str) -> Option<StoredToken> {
+        self.tokens
+            .get(&(token_url.to_owned(), client_id.to_owned()))
+            .cloned()
+    }
+
+    fn put(&mut self, token_url: &str, client_id: &str, token: StoredToken) {
+        self.tokens
+            .insert((token_url.to_owned(), client_id.to_owned()), token);
+    }
+
+    fn remove(&mut self, token_url: &str, client_id: &str) -> Option<StoredToken> {
+        self.tokens
+            .remove(&(token_url.to_owned(), client_id.to_owned()))
+    }
+}
+
+fn base64url_nopad(data: &[u8]) -> String {
+    general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// 32 random bytes. OS randomness first: `/dev/urandom` where it exists,
+/// then the `uuid` v4 generator, which draws from the OS (`getrandom`)
+/// through the `uuid` crate Nyawit already depends on; only if both were
+/// unavailable, a SHA-256 over the time, the pid and a counter — unique
+/// per call, but predictable, so it stays a last resort.
+fn random_bytes_32() -> [u8; 32] {
+    let mut buf = [0u8; 32];
+    if fill_os_random(&mut buf) {
+        return buf;
+    }
+    let counter = FALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut hasher = Sha256::new();
+    hasher.update(now_millis().to_le_bytes());
+    hasher.update(std::process::id().to_le_bytes());
+    hasher.update(counter.to_le_bytes());
+    buf.copy_from_slice(&hasher.finalize());
+    buf
+}
+
+fn fill_os_random(buf: &mut [u8]) -> bool {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut file) = std::fs::File::open("/dev/urandom")
+            && file.read_exact(buf).is_ok()
+        {
+            return true;
+        }
+    }
+    let mut filled = 0;
+    while filled < buf.len() {
+        let bytes = uuid::Uuid::new_v4().into_bytes();
+        let take = (buf.len() - filled).min(bytes.len());
+        buf[filled..filled + take].copy_from_slice(&bytes[..take]);
+        filled += take;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn challenge_matches_the_rfc_7636_appendix_b_vector() {
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        let pair = PkcePair::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+        assert_eq!(
+            pair.challenge,
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn generated_pairs_are_well_formed_and_derived() {
+        let pair = PkcePair::new();
+        assert_eq!(pair.verifier.len(), 43);
+        assert_eq!(pair.challenge.len(), 43);
+        assert_eq!(pair.challenge, pkce_challenge(&pair.verifier));
+        assert_ne!(pair.verifier, PkcePair::new().verifier);
+        assert_eq!(generate_state().len(), 43);
+    }
+
+    #[test]
+    fn authorization_url_carries_the_challenge_and_s256() {
+        let url = authorization_url(
+            "https://idp.example/authorize",
+            "client 1",
+            "http://127.0.0.1:1234/callback",
+            "read write",
+            "st ate",
+            "chal-lenge_1",
+        );
+        assert_eq!(
+            url,
+            "https://idp.example/authorize?response_type=code&client_id=client%201\
+             &redirect_uri=http%3A%2F%2F127.0.0.1%3A1234%2Fcallback&scope=read%20write\
+             &state=st%20ate&code_challenge=chal-lenge_1&code_challenge_method=S256"
+        );
+    }
+
+    #[test]
+    fn authorization_url_extends_an_existing_query_and_omits_empty_params() {
+        let url = authorization_url(
+            "https://idp.example/authorize?prompt=consent",
+            "cid",
+            "http://127.0.0.1/callback",
+            "",
+            "",
+            "abc",
+        );
+        assert!(
+            url.starts_with("https://idp.example/authorize?prompt=consent&response_type=code&"),
+            "{url}"
+        );
+        assert!(!url.contains("&scope="), "{url}");
+        assert!(!url.contains("&state="), "{url}");
+        assert!(url.ends_with("&code_challenge_method=S256"), "{url}");
+    }
+
+    #[test]
+    fn token_responses_parse_and_store() {
+        let response: TokenResponse = serde_json::from_str(
+            r#"{"access_token":"atok","refresh_token":"rtok","expires_in":3600,"token_type":"Bearer"}"#,
+        )
+        .unwrap();
+        assert_eq!(response.access_token, "atok");
+        assert_eq!(response.refresh_token.as_deref(), Some("rtok"));
+        assert_eq!(response.expires_in, Some(3600));
+
+        let bare: TokenResponse = serde_json::from_str(r#"{"access_token":"atok"}"#).unwrap();
+        assert_eq!(bare.refresh_token, None);
+        assert_eq!(bare.expires_in, None);
+
+        let stored = response.stored_token();
+        assert_eq!(stored.access_token, "atok");
+        assert_eq!(stored.refresh_token.as_deref(), Some("rtok"));
+        assert!(!stored.is_expired(Duration::ZERO));
+    }
+
+    #[test]
+    fn expiry_honours_the_margin_and_unknown_never_expires() {
+        let mut store = InMemoryTokenStore::new();
+        store.put(
+            "https://idp/token",
+            "cid",
+            StoredToken::new("atok".into(), None, Some(3600)),
+        );
+        let token = store.get("https://idp/token", "cid").unwrap();
+        assert!(!token.is_expired(Duration::ZERO));
+        assert!(token.is_expired(Duration::from_secs(7200)));
+
+        let mut expiring = token.clone();
+        expiring.expires_at_ms = Some(now_millis() + 10_000);
+        assert!(!expiring.is_expired(Duration::ZERO));
+        assert!(expiring.is_expired(Duration::from_secs(60)));
+
+        let unknown = StoredToken::new("atok".into(), None, None);
+        assert!(!unknown.is_expired(Duration::from_secs(3600_000)));
+
+        assert_eq!(store.get("https://idp/token", "other"), None);
+        assert_eq!(store.get("https://other/token", "cid"), None);
+        assert!(store.remove("https://idp/token", "cid").is_some());
+        assert_eq!(store.get("https://idp/token", "cid"), None);
+    }
+}

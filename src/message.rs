@@ -277,6 +277,13 @@ pub enum RequestMsg {
     JwtSecretChanged(String),
     JwtSubjectChanged(String),
     JwtAlgoChanged(String),
+    // OAuth2 auth
+    OAuthTokenUrlChanged(String),
+    OAuthAuthUrlChanged(String),
+    OAuthClientIdChanged(String),
+    OAuthClientSecretChanged(String),
+    OAuthScopesChanged(String),
+    OAuthAccessTokenChanged(String),
     // Form file upload
     FormFieldTypeToggled(String),
     FormFieldPickFile(String),
@@ -777,6 +784,11 @@ pub enum AppMsg {
     WindowCloseRequested(iced::window::Id),
     AutoSaveSession,
     SpinnerTick,
+    /// The workspace folder's YAML files changed on disk (an edit in
+    /// another editor, a `git pull` in a terminal). Carries the folder the
+    /// watcher was watching, so a change from a workspace that is no
+    /// longer active can be dropped, and how many files changed.
+    WorkspaceFilesChanged { dir: std::path::PathBuf, changed: usize },
     /// A status-bar toast timed out. Carries the text it was shown for, so a
     /// newer message that replaced it in the meantime is left alone.
     DismissStatus(String),
@@ -814,6 +826,8 @@ pub enum SettingsMsg {
     DefaultTimeoutChanged(String),
     GitNameChanged(String),
     GitEmailChanged(String),
+    /// Settings → Git → "Commit on save".
+    CommitOnSaveToggled,
     GlobalPreRequestScriptEdited(iced::widget::text_editor::Action),
     GlobalTestScriptEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).

@@ -5,6 +5,7 @@
 mod auth;
 mod client;
 mod error;
+pub mod oauth;
 mod redirect;
 mod request;
 mod response;
@@ -13,5 +14,6 @@ mod transport;
 pub mod websocket;
 
 pub use client::{TlsOptions, TlsPin, build_client_with, try_build_client};
+pub use oauth::{TokenResponse, exchange_code, refresh, run_browser_flow};
 pub use nyawit_core::jwt::{make_jwt, make_jwt_at};
 pub use transport::ReqwestTransport;

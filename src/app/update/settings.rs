@@ -26,6 +26,9 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::GitNameChanged(name) => state.git_user_name = name,
         SettingsMsg::GitEmailChanged(email) => state.git_user_email = email,
+        SettingsMsg::CommitOnSaveToggled => {
+            state.commit_on_save = !state.commit_on_save;
+        }
         SettingsMsg::GlobalPreRequestScriptEdited(action) => state.global_pre_request_editor.perform(action),
         SettingsMsg::GlobalTestScriptEdited(action) => state.global_test_editor.perform(action),
         SettingsMsg::TlsOptionToggled(option) => toggle_tls(state, option),
@@ -113,6 +116,18 @@ mod tests {
         assert_eq!(send(&mut state, SettingsMsg::GitNameChanged("Ada".into())).units(), 0);
         assert_eq!(send(&mut state, SettingsMsg::GitEmailChanged("ada@example.invalid".into())).units(), 0);
         assert_eq!((state.git_user_name.as_str(), state.git_user_email.as_str()), ("Ada", "ada@example.invalid"));
+    }
+
+    #[test]
+    fn commit_on_save_toggles_and_persists_in_the_session() {
+        let (mut state, _dir) = app();
+        assert!(!state.commit_on_save, "off by default");
+        assert_eq!(send(&mut state, SettingsMsg::CommitOnSaveToggled).units(), 0);
+        assert!(state.commit_on_save);
+        assert!(crate::app::session::session_from_state(&state).commit_on_save);
+        let _ = send(&mut state, SettingsMsg::CommitOnSaveToggled);
+        assert!(!state.commit_on_save);
+        assert!(!crate::app::session::session_from_state(&state).commit_on_save);
     }
 
     #[test]

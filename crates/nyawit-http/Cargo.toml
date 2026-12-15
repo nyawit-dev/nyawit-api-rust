@@ -17,7 +17,7 @@ log.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync"] }
 tokio-tungstenite.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 

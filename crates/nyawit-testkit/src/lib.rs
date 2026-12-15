@@ -165,6 +165,7 @@ pub fn every_auth_type() -> Vec<AuthType> {
         AuthType::ApiKey,
         AuthType::JwtUser,
         AuthType::Cookie,
+        AuthType::OAuth2,
     ];
     for a in &all {
         match a {
@@ -173,7 +174,8 @@ pub fn every_auth_type() -> Vec<AuthType> {
             | AuthType::Bearer
             | AuthType::ApiKey
             | AuthType::JwtUser
-            | AuthType::Cookie => {}
+            | AuthType::Cookie
+            | AuthType::OAuth2 => {}
         }
     }
     all.to_vec()
@@ -243,6 +245,12 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         pre_request_script: String::new(),
         test_script: String::new(),
         timeout_ms: None,
+        oauth_token_url: String::new(),
+        oauth_auth_url: String::new(),
+        oauth_client_id: String::new(),
+        oauth_client_secret: String::new(),
+        oauth_scopes: String::new(),
+        oauth_access_token: String::new(),
     }
 }
 
@@ -314,6 +322,12 @@ pub fn full_saved_request() -> SavedRequest {
         pre_request_script: "env.set(\"started\", now())\n".into(),
         test_script: "test(\"ok\", status == 200)\n".into(),
         timeout_ms: None,
+        oauth_token_url: String::new(),
+        oauth_auth_url: String::new(),
+        oauth_client_id: String::new(),
+        oauth_client_secret: String::new(),
+        oauth_scopes: String::new(),
+        oauth_access_token: String::new(),
     }
 }
 

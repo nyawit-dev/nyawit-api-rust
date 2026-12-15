@@ -2341,6 +2341,9 @@ fn bru_block(out: &mut String, block: &str, text: &str) {
 fn bru_auth_mode(req: &SavedRequest) -> (&'static str, Vec<(&'static str, String)>) {
     match req.auth_type {
         AuthType::Bearer => ("bearer", vec![("token", req.bearer_token.clone())]),
+        // An OAuth2 access token is a bearer token on the wire; the flow
+        // that produced it has no Bruno equivalent here.
+        AuthType::OAuth2 => ("bearer", vec![("token", req.oauth_access_token.clone())]),
         AuthType::Basic => (
             "basic",
             vec![
@@ -2561,6 +2564,7 @@ fn yaml_auth_value(req: &SavedRequest) -> Value {
                 ApiKeyLocation::Query => "queryparams",
             },
         }),
+        AuthType::OAuth2 => json!({ "type": "bearer", "token": req.oauth_access_token }),
         AuthType::None | AuthType::Cookie | AuthType::JwtUser => json!({ "type": "none" }),
     }
 }

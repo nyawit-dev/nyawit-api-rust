@@ -289,8 +289,11 @@ fn keep_request_secrets(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.api_key_value, &mine.api_key_value);
     keep(&mut theirs.jwt_secret, &mine.jwt_secret);
     keep(&mut theirs.cookie_string, &mine.cookie_string);
+    keep(&mut theirs.oauth_client_secret, &mine.oauth_client_secret);
+    keep(&mut theirs.oauth_access_token, &mine.oauth_access_token);
     keep_rows(&mut theirs.headers, &mine.headers, &stripped.headers);
     keep_rows(&mut theirs.cookies, &mine.cookies, &stripped.cookies);
+    keep_rows(&mut theirs.params, &mine.params, &stripped.params);
     if theirs.url == stripped.url {
         // The file kept the passwordless URL, so the local `user:password@`
         // still owns it; an externally edited URL is left alone.
@@ -463,6 +466,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         git_history_search: String::new(),
         git_user_name: String::new(),
         git_user_email: String::new(),
+        commit_on_save: false,
         // Defaults for a first launch; `restore_settings` below overwrites
         // every one of them from a saved session.
         theme_idx: 0,

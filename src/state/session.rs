@@ -65,6 +65,11 @@ pub struct AppSession {
     pub git_user_name: Option<String>,
     #[serde(default)]
     pub git_user_email: Option<String>,
+    /// Commit the workspace folder after each autosave that wrote its
+    /// files (Settings → Git). Off by default; old sessions get the quiet
+    /// behavior too. Skipped while the folder has merge conflicts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commit_on_save: bool,
     /// Accept invalid/self-signed TLS certificates (issue #40).
     #[serde(default)]
     pub tls_accept_invalid_certs: bool,
@@ -161,5 +166,14 @@ mod tests {
         assert_eq!(session.sidebar_width, 200.0);
         assert_eq!(session.default_timeout_ms, 30_000);
         assert_eq!(session.git_user_name, None);
+        assert!(!session.commit_on_save, "commit-on-save is opt-in");
+    }
+
+    #[test]
+    fn commit_on_save_is_skipped_at_its_default() {
+        let json = serde_json::to_value(AppSession::default()).unwrap();
+        assert!(json.get("commit_on_save").is_none(), "the default adds nothing to the saved session");
+        let on = AppSession { commit_on_save: true, ..AppSession::default() };
+        assert_eq!(serde_json::to_value(on).unwrap()["commit_on_save"], true);
     }
 }

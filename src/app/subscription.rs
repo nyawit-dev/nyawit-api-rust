@@ -3,7 +3,7 @@ use iced::event::{self, Event};
 use iced::{Subscription, keyboard, window};
 
 use crate::{
-    message::{Message, PaletteMsg, RequestMsg, ResponseMsg, WsMsg},
+    message::{AppMsg, Message, PaletteMsg, RequestMsg, ResponseMsg, WsMsg},
     services::websocket,
 };
 
@@ -86,6 +86,23 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                 .map(|_| Message::App(crate::message::AppMsg::SpinnerTick)),
         );
     }
+    // Live watcher for the workspace folder: external edits (another
+    // editor, a terminal `git pull`) otherwise only appear on the next
+    // open/switch. Subscribed whenever the active folder is a file
+    // workspace; the stream itself polls every ~2 s and reports confirmed
+    // changes — the handler decides whether reloading is safe right now.
+    // Deliberately not gated on dialogs: dropping this subscription under
+    // a dialog would restart the stream afterwards, and reopening the
+    // file workspace refreshes its index, silently consuming the very
+    // change that should reload. Deferral lives in the handler instead.
+    if nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir) {
+        all.push(Subscription::run_with(
+            WorkspaceWatcher {
+                dir: state.workspace_dir.clone(),
+            },
+            workspace_watch_stream,
+        ));
+    }
     all.push(
         iced::window::resize_events()
             .map(|(_, size)| Message::Window(crate::message::WindowMsg::Resized(size))),
@@ -146,6 +163,114 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                 }
                 Err(e) => {
                     let _ = output.send(Message::WebSocket(WsMsg::Error { tab_id, error: e })).await;
+                }
+            }
+        },
+    )
+}
+
+/// Identity + inputs for the workspace-folder watcher subscription. `Hash`
+/// drives subscription identity, so the stream (and the open file
+/// workspace it holds) is kept alive while this workspace stays active
+/// and replaced when the user switches to another one.
+#[derive(Hash)]
+struct WorkspaceWatcher {
+    dir: std::path::PathBuf,
+}
+
+/// Polls the workspace folder every ~2 s for changes made outside the app
+/// and reports each confirmed change as `AppMsg::WorkspaceFilesChanged`.
+///
+/// The stream holds one opened `FileWorkspace` for its whole life: polling
+/// a fresh instance would be useless, because `open` refreshes the index,
+/// consuming exactly the divergence `poll_changes` reports. Holding the
+/// instance keeps it stale in the right way — until the handler reloads
+/// (which reopens and refreshes) or the app itself writes through
+/// `sync_from` (whose final refresh brings the index back in step, so our
+/// own autosave writes never look like external edits).
+///
+/// A change is only reported once the same set of paths shows up on two
+/// consecutive polls. Our own writes pass through a brief window where
+/// the files already changed but the index refresh has not landed; that
+/// transient divergence is gone by the next poll, while a real external
+/// edit (or a `git pull`) is stable. While a reported change stays
+/// unloaded (the handler deferred it), it is re-reported each tick; the
+/// handler is responsible for not nagging about it.
+fn workspace_watch_stream(watcher: &WorkspaceWatcher) -> impl iced::futures::Stream<Item = Message> + use<> {
+    let dir = watcher.dir.clone();
+    iced::stream::channel(
+        256,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use nyawit_store::file_workspace::FileWorkspace;
+
+            let mut files: Option<FileWorkspace> = None;
+            let mut last: Vec<std::path::PathBuf> = Vec::new();
+            let mut streak: u32 = 0;
+            let mut warned = false;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                let for_open = dir.clone();
+                let taken = files.take();
+                // The scan and index queries are blocking I/O; keep them
+                // off the async runtime. The workspace itself moves into
+                // the blocking task and back out, so it stays the same
+                // (stale-index) instance across polls.
+                let polled = tokio::task::spawn_blocking(move || -> (Option<FileWorkspace>, Result<Vec<std::path::PathBuf>, String>) {
+                    let mut files = taken;
+                    if files.is_none() {
+                        match FileWorkspace::open(&for_open, "Workspace") {
+                            Ok(opened) => files = Some(opened),
+                            Err(e) => return (None, Err(e.to_string())),
+                        }
+                    }
+                    let result = files
+                        .as_ref()
+                        .expect("just opened above")
+                        .poll_changes()
+                        .map_err(|e| e.to_string());
+                    (files, result)
+                })
+                .await;
+                let (back, result) = match polled {
+                    Ok(pair) => pair,
+                    // The blocking task died; drop the instance and reopen
+                    // (and re-baseline) on the next tick.
+                    Err(_) => (None, Err("the workspace poll didn't finish".to_owned())),
+                };
+                files = back;
+                match result {
+                    Ok(changed) if changed.is_empty() => {
+                        last.clear();
+                        streak = 0;
+                        warned = false;
+                    }
+                    Ok(changed) => {
+                        warned = false;
+                        if changed == last {
+                            streak += 1;
+                        } else {
+                            last.clone_from(&changed);
+                            streak = 1;
+                        }
+                        if streak >= 2 {
+                            let msg = Message::App(AppMsg::WorkspaceFilesChanged {
+                                dir: dir.clone(),
+                                changed: changed.len(),
+                            });
+                            if output.send(msg).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        // Require re-confirmation after an unreadable
+                        // poll, and say so once, not every 2 s.
+                        streak = 0;
+                        if !warned {
+                            log::warn!("watching the workspace folder for changes: {e}");
+                            warned = true;
+                        }
+                    }
                 }
             }
         },
@@ -375,6 +500,24 @@ mod tests {
         assert_eq!(subscription(&state).units(), idle, "a background tab's request redraws nothing");
         state.tabs.active_tab_mut().is_loading = true;
         assert_eq!(subscription(&state).units(), idle + 1);
+    }
+
+    #[test]
+    fn the_workspace_watcher_subscribes_only_for_a_file_workspace() {
+        let dir = crate::test_support::TempDir::new("watcher-subscription");
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        let with_manifest = subscription(&state).units();
+        std::fs::remove_file(
+            state
+                .workspace_dir
+                .join(nyawit_store::file_workspace::MANIFEST_FILE),
+        )
+        .unwrap();
+        assert_eq!(
+            subscription(&state).units(),
+            with_manifest - 1,
+            "no manifest, no watcher (booting created one, so this proves it was subscribed)"
+        );
     }
 
     #[test]

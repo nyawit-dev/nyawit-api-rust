@@ -123,6 +123,27 @@ pub struct SavedRequest {
     /// by older builds stay byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// OAuth2 token endpoint URL. Empty (and absent from the file) unless
+    /// the request uses OAuth2; see [`super::model::OAuth2Auth`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_token_url: String,
+    /// OAuth2 authorization endpoint URL.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_auth_url: String,
+    /// OAuth2 client id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_client_id: String,
+    /// OAuth2 client secret. A credential: stripped by
+    /// [`crate::secrets::strip_secrets`] unless it is a `{{variable}}`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_client_secret: String,
+    /// OAuth2 scopes as typed, space-separated.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_scopes: String,
+    /// The OAuth2 access token sent as a bearer token. A credential:
+    /// stripped like `oauth_client_secret`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_access_token: String,
 }
 
 impl SavedRequest {
@@ -178,6 +199,12 @@ impl SavedRequest {
             pre_request_script: String::new(),
             test_script: String::new(),
             timeout_ms: None,
+            oauth_token_url: String::new(),
+            oauth_auth_url: String::new(),
+            oauth_client_id: String::new(),
+            oauth_client_secret: String::new(),
+            oauth_scopes: String::new(),
+            oauth_access_token: String::new(),
         }
     }
 }

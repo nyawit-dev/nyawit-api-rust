@@ -5,6 +5,7 @@
 
 pub mod domain;
 pub mod jwt;
+pub mod oauth;
 pub mod run;
 pub mod script;
 pub mod secrets;

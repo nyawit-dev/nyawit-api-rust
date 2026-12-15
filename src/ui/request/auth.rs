@@ -57,6 +57,10 @@ const AUTH_TYPES: &[Choice] = &[
         id: "cookie",
         label: "Cookie",
     },
+    Choice {
+        id: "oauth2",
+        label: "OAuth 2.0",
+    },
 ];
 
 const KEY_LOCATIONS: &[Choice] = &[
@@ -196,6 +200,38 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             .spacing(8)
             .align_y(Alignment::Center),
             hint("A fresh token is signed for every request (exp = now + 1h)"),
+        ]
+        .spacing(6)
+        .into(),
+
+        AuthType::OAuth2 => column![
+            labeled_input("Auth URL", "https://provider.example/authorize", &tab.oauth_auth_url, |s| {
+                Message::Request(RequestMsg::OAuthAuthUrlChanged(s))
+            }),
+            labeled_input("Token URL", "https://provider.example/token", &tab.oauth_token_url, |s| {
+                Message::Request(RequestMsg::OAuthTokenUrlChanged(s))
+            }),
+            labeled_input("Client ID", "Client ID", &tab.oauth_client_id, |s| {
+                Message::Request(RequestMsg::OAuthClientIdChanged(s))
+            }),
+            labeled_input_secure(
+                "Client Secret",
+                "Client secret",
+                &tab.oauth_client_secret,
+                true,
+                |s| { Message::Request(RequestMsg::OAuthClientSecretChanged(s)) },
+            ),
+            labeled_input("Scopes", "read write", &tab.oauth_scopes, |s| {
+                Message::Request(RequestMsg::OAuthScopesChanged(s))
+            }),
+            labeled_input_secure(
+                "Access Token",
+                "Paste the access token",
+                &tab.oauth_access_token,
+                true,
+                |s| { Message::Request(RequestMsg::OAuthAccessTokenChanged(s)) },
+            ),
+            hint("Sent as  Authorization: Bearer <access token> when one is set"),
         ]
         .spacing(6)
         .into(),

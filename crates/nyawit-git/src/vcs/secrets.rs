@@ -36,8 +36,11 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.api_key_value, &mine.api_key_value);
     keep(&mut theirs.jwt_secret, &mine.jwt_secret);
     keep(&mut theirs.cookie_string, &mine.cookie_string);
+    keep(&mut theirs.oauth_client_secret, &mine.oauth_client_secret);
+    keep(&mut theirs.oauth_access_token, &mine.oauth_access_token);
     keep_rows(&mut theirs.headers, &mine.headers, &stripped.headers);
     keep_rows(&mut theirs.cookies, &mine.cookies, &stripped.cookies);
+    keep_rows(&mut theirs.params, &mine.params, &stripped.params);
     if theirs.url == stripped.url {
         mine.url.clone_into(&mut theirs.url);
     }

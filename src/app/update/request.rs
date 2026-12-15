@@ -477,6 +477,30 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.modified = true;
             }
         }
+        RequestMsg::OAuthTokenUrlChanged(v) => {
+            tab.oauth_token_url = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuthAuthUrlChanged(v) => {
+            tab.oauth_auth_url = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuthClientIdChanged(v) => {
+            tab.oauth_client_id = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuthClientSecretChanged(v) => {
+            tab.oauth_client_secret = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuthScopesChanged(v) => {
+            tab.oauth_scopes = v;
+            tab.modified = true;
+        }
+        RequestMsg::OAuthAccessTokenChanged(v) => {
+            tab.oauth_access_token = v;
+            tab.modified = true;
+        }
         RequestMsg::FormFieldTypeToggled(id) => {
             use crate::domain::request::FormFieldType;
             if let Some(field) = tab.form_fields.iter_mut().find(|f| f.id == id) {
@@ -907,6 +931,12 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::ApiKeyValueChanged(v) => field(&tab.api_key_value, v, K::ApiKeyValue),
         M::CookieStringChanged(v) => field(&tab.cookie_string, v, K::Cookie),
         M::JwtSecretChanged(v) => field(&tab.jwt_secret, v, K::JwtSecret),
+        M::OAuthTokenUrlChanged(v) => field(&tab.oauth_token_url, v, K::OAuthTokenUrl),
+        M::OAuthAuthUrlChanged(v) => field(&tab.oauth_auth_url, v, K::OAuthAuthUrl),
+        M::OAuthClientIdChanged(v) => field(&tab.oauth_client_id, v, K::OAuthClientId),
+        M::OAuthClientSecretChanged(v) => field(&tab.oauth_client_secret, v, K::OAuthClientSecret),
+        M::OAuthScopesChanged(v) => field(&tab.oauth_scopes, v, K::OAuthScopes),
+        M::OAuthAccessTokenChanged(v) => field(&tab.oauth_access_token, v, K::OAuthAccessToken),
         M::JwtSubjectChanged(v) => field(&tab.jwt_subject, v, K::JwtSubject),
         M::JwtAlgoChanged(v) => picked(tab.jwt_algo != *v, Keeps::Fields),
         M::AuthTypeChanged(v) => picked(v.parse::<AuthType>().is_ok_and(|a| a != tab.auth_type), Keeps::Fields),

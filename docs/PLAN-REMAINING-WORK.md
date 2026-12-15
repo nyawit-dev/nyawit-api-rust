@@ -175,6 +175,15 @@ Urutan wajib karena menyentuh `message.rs` / `boot.rs` / `workspaces.rs`:
 - 2026-12-15 (batch 3): Fase 4.1 SSE parser (`nyawit-http/src/sse.rs`) dan
   4.3 mTLS + custom CA selesai. Fase 5.1–5.3 (Insomnia import, OpenAPI
   export round-trip, AsyncAPI import) selesai dan terdaftar di registry.
+- 2026-12-15 (batch 4): Fase 2.2 live watcher selesai (poll hash 2s, tunda
+  saat dialog/konflik/dirty-tab, reload via lepas lock — sekaligus memakai
+  pola yang sama untuk memperbaiki reload pull yang sebelumnya no-op);
+  2.6 commit-on-save + strip secret query params/URL selesai (field
+  `commit_on_save` proper di AppState); 4.2 OAuth2 selesai (domain `oauth2`
+  + PKCE + token store + browser flow inti di crates; tab menyimpan field
+  OAuth2 dan auth panel mengeditnya, tombol "Get token" browser-flow di UI
+  masih follow-up). Ekspor OAuth2: Postman `oauth2`, Bruno/OpenCollection
+  bearer, OpenAPI `oauth2` authorizationCode flow.
 - Verifikasi batch 1–3: `cargo check --workspace --all-targets` hijau;
   `cargo test --workspace --exclude nyawit` hijau (crate app tidak bisa
   di-link dengan toolchain GNU lokal: `iced_aw` export ordinal — CI 3 OS

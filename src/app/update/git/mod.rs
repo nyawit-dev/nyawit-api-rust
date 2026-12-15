@@ -64,12 +64,8 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         GitMsg::WorkspacePulled(summary) => {
             state.status_message = Some(format!("Pull: {summary}"));
             let dir = state.workspace_dir.clone();
-            let loaded = crate::app::boot::load_workspace(&dir, true);
-            if loaded.storage_error.is_none() && loaded.store.is_some() {
-                super::workspaces::apply(state, loaded, dir);
-                return jobs::enqueue(state, GitJob::Refresh);
-            }
-            Task::none()
+            super::workspaces::reload_from_files(state, dir);
+            jobs::enqueue(state, GitJob::Refresh)
         }
         GitMsg::RemoveRepo(id) => ask_remove_repo(state, &id),
         GitMsg::ConfirmRemoveRepo {

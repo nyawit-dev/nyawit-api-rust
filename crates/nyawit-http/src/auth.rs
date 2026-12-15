@@ -86,6 +86,22 @@ mod tests {
     }
 
     #[test]
+    fn an_oauth2_access_token_is_sent_as_a_bearer_token() {
+        let mut req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
+        req.auth_type = AuthType::OAuth2;
+        assert!(auth_header(&req.resolve(None).auth).unwrap().is_none());
+        req.oauth_access_token = "{{token}}".to_owned();
+        let env = env_with(&[("token", "abc")]);
+        let (name, value) = auth_header(&req.resolve(Some(&env)).auth)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (name.as_str(), value.to_str().unwrap()),
+            ("authorization", "Bearer abc")
+        );
+    }
+
+    #[test]
     fn an_api_key_without_a_value_sends_no_header() {
         let mut req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         req.auth_type = AuthType::ApiKey;

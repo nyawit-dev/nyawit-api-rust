@@ -116,6 +116,7 @@ pub enum AuthKind {
     ApiKey,
     Cookie,
     Jwt,
+    OAuth2,
 }
 
 /// The auth as edited: the active scheme plus what every scheme holds.
@@ -127,6 +128,7 @@ pub struct AuthSettings {
     pub api_key: ApiKeyAuth,
     pub cookie: CookieAuth,
     pub jwt: JwtAuth,
+    pub oauth2: OAuth2Auth,
 }
 
 /// HTTP Basic credentials.
@@ -163,6 +165,20 @@ pub struct JwtAuth {
     pub subject: String,
 }
 
+/// OAuth2 authorization-code settings. On disk ([`SavedRequest`]) these are
+/// the flat `oauth_*` fields; only `access_token` is sent, as a bearer
+/// token — the URLs, client identity and scopes drive the browser flow in
+/// `nyawit-http`'s `oauth` module.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OAuth2Auth {
+    pub token_url: String,
+    pub auth_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub scopes: String,
+    pub access_token: String,
+}
+
 /// The auth that is sent, over borrowed (`&str`) or resolved (`String`) text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Auth<S> {
@@ -185,6 +201,9 @@ pub enum Auth<S> {
     Jwt {
         secret: S,
         subject: S,
+    },
+    OAuth2 {
+        access_token: S,
     },
 }
 
@@ -215,6 +234,9 @@ impl<S> Auth<S> {
                 secret: f(secret),
                 subject: f(subject),
             },
+            Self::OAuth2 { access_token } => Auth::OAuth2 {
+                access_token: f(access_token),
+            },
         }
     }
 }
@@ -243,6 +265,9 @@ impl Auth<String> {
                 "Authorization",
                 format!("Bearer {}", make_jwt(subject, secret)),
             ),
+            Self::OAuth2 { access_token } if !access_token.is_empty() => {
+                ("Authorization", format!("Bearer {access_token}"))
+            }
             _ => return None,
         })
     }
@@ -263,6 +288,7 @@ impl AuthSettings {
                 cookies: &self.cookie.cookies,
                 jwt_secret: &self.jwt.secret,
                 jwt_subject: &self.jwt.subject,
+                oauth_access_token: &self.oauth2.access_token,
             },
         )
     }
@@ -280,6 +306,7 @@ struct AuthFields<'a> {
     cookies: &'a str,
     jwt_secret: &'a str,
     jwt_subject: &'a str,
+    oauth_access_token: &'a str,
 }
 
 fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
@@ -300,6 +327,9 @@ fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
             secret: f.jwt_secret,
             subject: f.jwt_subject,
         },
+        AuthKind::OAuth2 => Auth::OAuth2 {
+            access_token: f.oauth_access_token,
+        },
     }
 }
 
@@ -318,6 +348,7 @@ impl SavedRequest {
                 cookies: &self.cookie_string,
                 jwt_secret: &self.jwt_secret,
                 jwt_subject: &self.jwt_subject,
+                oauth_access_token: &self.oauth_access_token,
             },
         )
     }
@@ -346,6 +377,7 @@ impl Default for AuthSettings {
             },
             cookie: CookieAuth::default(),
             jwt: JwtAuth::default(),
+            oauth2: OAuth2Auth::default(),
         }
     }
 }
@@ -383,6 +415,7 @@ impl From<AuthType> for AuthKind {
             AuthType::ApiKey => Self::ApiKey,
             AuthType::Cookie => Self::Cookie,
             AuthType::JwtUser => Self::Jwt,
+            AuthType::OAuth2 => Self::OAuth2,
         }
     }
 }
@@ -396,6 +429,7 @@ impl From<AuthKind> for AuthType {
             AuthKind::ApiKey => Self::ApiKey,
             AuthKind::Cookie => Self::Cookie,
             AuthKind::Jwt => Self::JwtUser,
+            AuthKind::OAuth2 => Self::OAuth2,
         }
     }
 }
@@ -439,6 +473,14 @@ impl From<SavedRequest> for Request {
                     secret: r.jwt_secret,
                     subject: r.jwt_subject,
                 },
+                oauth2: OAuth2Auth {
+                    token_url: r.oauth_token_url,
+                    auth_url: r.oauth_auth_url,
+                    client_id: r.oauth_client_id,
+                    client_secret: r.oauth_client_secret,
+                    scopes: r.oauth_scopes,
+                    access_token: r.oauth_access_token,
+                },
             },
             script_cookies: r.cookies,
             scripts: Scripts {
@@ -459,6 +501,7 @@ impl From<Request> for SavedRequest {
             api_key,
             cookie,
             jwt,
+            oauth2,
         } = r.auth;
         Self {
             id: r.id.into(),
@@ -489,6 +532,12 @@ impl From<Request> for SavedRequest {
             pre_request_script: r.scripts.pre_request,
             test_script: r.scripts.test,
             timeout_ms: r.timeout_ms,
+            oauth_token_url: oauth2.token_url,
+            oauth_auth_url: oauth2.auth_url,
+            oauth_client_id: oauth2.client_id,
+            oauth_client_secret: oauth2.client_secret,
+            oauth_scopes: oauth2.scopes,
+            oauth_access_token: oauth2.access_token,
         }
     }
 }
@@ -527,6 +576,23 @@ struct SavedRequestRef<'a> {
     test_script: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout_ms: Option<u64>,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_token_url: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_auth_url: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_client_id: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_client_secret: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_scopes: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_access_token: &'a str,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn str_ref_is_empty(value: &&str) -> bool {
+    value.is_empty()
 }
 
 impl Serialize for Request {
@@ -561,6 +627,12 @@ impl Serialize for Request {
             pre_request_script: &self.scripts.pre_request,
             test_script: &self.scripts.test,
             timeout_ms: self.timeout_ms,
+            oauth_token_url: &auth.oauth2.token_url,
+            oauth_auth_url: &auth.oauth2.auth_url,
+            oauth_client_id: &auth.oauth2.client_id,
+            oauth_client_secret: &auth.oauth2.client_secret,
+            oauth_scopes: &auth.oauth2.scopes,
+            oauth_access_token: &auth.oauth2.access_token,
         }
         .serialize(serializer)
     }
@@ -589,6 +661,14 @@ mod tests {
             jwt: JwtAuth {
                 secret: "s".into(),
                 subject: "sub".into(),
+            },
+            oauth2: OAuth2Auth {
+                token_url: "https://idp/token".into(),
+                auth_url: "https://idp/authorize".into(),
+                client_id: "cid".into(),
+                client_secret: "csecret".into(),
+                scopes: "read write".into(),
+                access_token: "atok".into(),
             },
         }
     }
@@ -620,6 +700,12 @@ mod tests {
                 Auth::Jwt {
                     secret: "s",
                     subject: "sub",
+                },
+            ),
+            (
+                AuthKind::OAuth2,
+                Auth::OAuth2 {
+                    access_token: "atok",
                 },
             ),
         ];
@@ -682,6 +768,7 @@ mod tests {
             AuthKind::ApiKey,
             AuthKind::Cookie,
             AuthKind::Jwt,
+            AuthKind::OAuth2,
         ] {
             assert_eq!(AuthKind::from(AuthType::from(kind)), kind);
         }
@@ -694,5 +781,91 @@ mod tests {
         ] {
             assert_eq!(BodyKind::from(BodyType::from(kind)), kind);
         }
+    }
+
+    #[test]
+    fn oauth_fields_are_absent_from_the_file_when_empty() {
+        let saved = SavedRequest::new_in("c".into(), "r".into());
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(!json.contains("oauth_"), "{json}");
+
+        let model: Request = saved.into();
+        let json = serde_json::to_string(&model).unwrap();
+        assert!(!json.contains("oauth_"), "{json}");
+    }
+
+    #[test]
+    fn oauth2_settings_survive_saved_model_and_json_round_trips() {
+        let mut saved = SavedRequest::new_in("c".into(), "r".into());
+        saved.auth_type = AuthType::OAuth2;
+        saved.oauth_token_url = "https://idp.example/token".into();
+        saved.oauth_auth_url = "https://idp.example/authorize".into();
+        saved.oauth_client_id = "cid".into();
+        saved.oauth_client_secret = "csecret".into();
+        saved.oauth_scopes = "read write".into();
+        saved.oauth_access_token = "atok".into();
+
+        let json = serde_json::to_string(&saved).unwrap();
+        for key in [
+            "oauth_token_url",
+            "oauth_auth_url",
+            "oauth_client_id",
+            "oauth_client_secret",
+            "oauth_scopes",
+            "oauth_access_token",
+        ] {
+            assert!(json.contains(key), "{key} in {json}");
+        }
+
+        let back: SavedRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.auth_type, AuthType::OAuth2);
+        assert_eq!(back.oauth_token_url, "https://idp.example/token");
+        assert_eq!(back.oauth_auth_url, "https://idp.example/authorize");
+        assert_eq!(back.oauth_client_id, "cid");
+        assert_eq!(back.oauth_client_secret, "csecret");
+        assert_eq!(back.oauth_scopes, "read write");
+        assert_eq!(back.oauth_access_token, "atok");
+
+        let model = Request::from(back.clone());
+        assert_eq!(model.auth.active, AuthKind::OAuth2);
+        assert_eq!(
+            model.auth.oauth2,
+            OAuth2Auth {
+                token_url: "https://idp.example/token".into(),
+                auth_url: "https://idp.example/authorize".into(),
+                client_id: "cid".into(),
+                client_secret: "csecret".into(),
+                scopes: "read write".into(),
+                access_token: "atok".into(),
+            }
+        );
+        assert_eq!(
+            model.auth.effective(),
+            Auth::OAuth2 {
+                access_token: "atok"
+            }
+        );
+
+        let resaved = SavedRequest::from(model);
+        assert_eq!(resaved.oauth_token_url, saved.oauth_token_url);
+        assert_eq!(resaved.oauth_auth_url, saved.oauth_auth_url);
+        assert_eq!(resaved.oauth_client_id, saved.oauth_client_id);
+        assert_eq!(resaved.oauth_client_secret, saved.oauth_client_secret);
+        assert_eq!(resaved.oauth_scopes, saved.oauth_scopes);
+        assert_eq!(resaved.oauth_access_token, saved.oauth_access_token);
+        assert_eq!(resaved.timeout_ms, back.timeout_ms);
+    }
+
+    #[test]
+    fn oauth2_without_an_access_token_sends_no_header() {
+        let mut auth = every_scheme_filled();
+        auth.active = AuthKind::OAuth2;
+        auth.oauth2.access_token.clear();
+        assert_eq!(auth.effective().map(str::to_owned).header(), None);
+        auth.oauth2.access_token = "atok".into();
+        assert_eq!(
+            auth.effective().map(str::to_owned).header(),
+            Some(("Authorization", "Bearer atok".to_owned()))
+        );
     }
 }

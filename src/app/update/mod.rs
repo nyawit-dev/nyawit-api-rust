@@ -77,6 +77,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::WindowCloseRequested(_)
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick
+                // The folder watcher only reads; a reload saves the
+                // session explicitly before it replaces the tabs.
+                | crate::message::AppMsg::WorkspaceFilesChanged { .. }
                 | crate::message::AppMsg::MenuToggled(_)
                 | crate::message::AppMsg::MenuDismissed
                 | crate::message::AppMsg::TabStripScrolled { .. }
@@ -402,6 +405,16 @@ mod dirty_tests {
         assert!(marks_session_dirty(&Message::Response(ResponseMsg::TabSelected(
             crate::message::ResponseTab::Headers
         ))));
+    }
+
+    #[test]
+    fn a_workspace_disk_change_never_dirties_the_session() {
+        assert!(!marks_session_dirty(&Message::App(
+            crate::message::AppMsg::WorkspaceFilesChanged {
+                dir: std::path::PathBuf::from("somewhere"),
+                changed: 2,
+            }
+        )));
     }
 }
 

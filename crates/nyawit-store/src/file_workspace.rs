@@ -834,6 +834,12 @@ mod tests {
             pre_request_script: String::new(),
             test_script: String::new(),
             timeout_ms: None,
+            oauth_token_url: String::new(),
+            oauth_auth_url: String::new(),
+            oauth_client_id: String::new(),
+            oauth_client_secret: String::new(),
+            oauth_scopes: String::new(),
+            oauth_access_token: String::new(),
         }
     }
 

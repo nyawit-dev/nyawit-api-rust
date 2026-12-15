@@ -147,6 +147,9 @@ pub struct AppState {
     pub refresh: Option<crate::state::source::SourceRefresh>,
     pub git_user_name: String,
     pub git_user_email: String,
+    /// Settings → Git: commit the workspace folder after an autosave that
+    /// rewrote its files. Persisted in the session.
+    pub commit_on_save: bool,
     pub git_history_search: String,
     pub theme_idx: usize,
     /// Split ratio: request panel FillPortion (1-99). Response = 100 - panel_split.

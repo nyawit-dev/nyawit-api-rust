@@ -70,6 +70,48 @@ fn nothing_left_to_write(state: &AppState) -> bool {
     !state.git.jobs.is_busy()
 }
 
+/// Shown once when workspace files changed on disk but a tab has unsaved
+/// edits, so reloading would overwrite them. The watcher re-reports the
+/// change while it stays unloaded; the handler compares against this text
+/// so the notice is set once per showing, not every tick.
+const FILES_CHANGED_ON_DISK_NOTICE: &str = "Workspace files changed on disk, but a tab has unsaved edits, \
+    so they weren't loaded. Save your edits, then switch to another workspace and back to load them.";
+
+/// What to do about workspace files that changed on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WatcherDecision {
+    /// Nothing is in the way: reload the workspace from its files.
+    Reload,
+    /// A tab has unsaved edits: keep them, and say the files changed.
+    NotifyDirtyTabs,
+    /// Reloading now would clash with something transient: wait. The
+    /// watcher reports the change again next tick; once the way is
+    /// clear it reloads without the user doing anything.
+    Defer,
+}
+
+/// The reload policy for a disk change, pure so the whole table is
+/// testable. Any dialog (merge-conflict resolver included — it is one of
+/// the dialogs `modal_open` covers), unresolved conflicts on disk, a
+/// read-only window, or a git job writing the tree defers; unsaved tab
+/// edits downgrade a reload to a one-time notice.
+pub(super) fn watcher_decision(
+    has_dirty_tab: bool,
+    dialog_open: bool,
+    conflicts_on_disk: bool,
+    writable: bool,
+    git_busy: bool,
+) -> WatcherDecision {
+    if dialog_open || conflicts_on_disk || !writable || git_busy {
+        return WatcherDecision::Defer;
+    }
+    if has_dirty_tab {
+        WatcherDecision::NotifyDirtyTabs
+    } else {
+        WatcherDecision::Reload
+    }
+}
+
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
         AppMsg::HttpResponse { generation, result } => {
@@ -300,6 +342,72 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 crate::ui::widgets::focus_nav::focus_previous()
             };
         }
+        AppMsg::WorkspaceFilesChanged { dir, changed } => {
+            // A watcher for a workspace that is no longer active can
+            // report once more after a switch; its change is not ours.
+            if dir != state.workspace_dir || changed == 0 {
+                return Task::none();
+            }
+            let dirty = state.tabs.tabs.iter().any(|t| t.modified);
+            let writable = state.store.as_ref().is_some_and(|store| store.writable());
+            let conflicts = crate::services::vcs::has_conflicts(&dir);
+            match watcher_decision(dirty, state.modal_open(), conflicts, writable, state.git.jobs.is_busy()) {
+                WatcherDecision::Defer => {}
+                WatcherDecision::NotifyDirtyTabs => {
+                    if state.status_message.as_deref() != Some(FILES_CHANGED_ON_DISK_NOTICE) {
+                        state.status_message = Some(FILES_CHANGED_ON_DISK_NOTICE.to_owned());
+                    }
+                }
+                WatcherDecision::Reload => {
+                    // Land the latest session and queued writes first, so
+                    // the reload's snapshot matches what is on screen
+                    // (its tabs replace the current ones).
+                    if state.session_dirty {
+                        persist_session(state);
+                    }
+                    if let Some(store) = &state.store
+                        && let Err(e) = store.flush()
+                    {
+                        log::warn!("flushing queued writes before reloading the workspace: {e}");
+                    }
+                    // `load_workspace` opens this folder's database
+                    // afresh, but the lock this window already holds
+                    // would make that open read-only ("already open in
+                    // another window" — our own lock; see the
+                    // second-window test in boot.rs). Release the store
+                    // and the lock first — the flush above landed every
+                    // queued write — and let the loaded workspace bring
+                    // replacements for both, as `apply` expects.
+                    state.store = None;
+                    state._data_lock = None;
+                    let title_bar_before = state.window_prefs.system_title_bar;
+                    let loaded = crate::app::boot::load_workspace(&dir, true);
+                    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
+                        super::workspaces::apply(state, loaded, dir);
+                        let files = if changed == 1 { "1 file".to_owned() } else { format!("{changed} files") };
+                        state.status_message =
+                            Some(format!("Workspace files changed on disk ({files}) — reloaded."));
+                        let mut tasks = vec![super::git_branch_task(state)];
+                        if state.window_prefs.system_title_bar != title_bar_before && !cfg!(target_os = "macos") {
+                            tasks.push(super::window_decorations_toggle());
+                        }
+                        return Task::batch(tasks);
+                    }
+                    // The reload was refused (the folder stopped loading
+                    // cleanly): keep the current workspace and say so
+                    // once, like the dirty-tab notice. The old store and
+                    // lock are already released, so surface why.
+                    if let Some(error) = &loaded.storage_error {
+                        state.storage_error = Some(error.clone());
+                    }
+                    let failed = "Workspace files changed on disk, but they couldn't be reloaded; \
+                        restart the app to try again.";
+                    if state.status_message.as_deref() != Some(failed) {
+                        state.status_message = Some(failed.to_owned());
+                    }
+                }
+            }
+        }
         AppMsg::Noop => {}
     }
     Task::none()
@@ -483,6 +591,115 @@ mod response_tests {
         assert_eq!(newer.url, "https://sent.example/a");
         assert_ne!(newer.id, older.id);
         assert_ne!(newer.id, state.tabs.active_tab().id);
+    }
+}
+
+#[cfg(test)]
+mod watcher_tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    /// (dirty tab, dialog, conflicts, writable, git busy) -> decision.
+    #[test]
+    fn the_reload_policy_defers_then_notifies_then_reloads() {
+        use WatcherDecision::*;
+        assert_eq!(watcher_decision(false, false, false, true, false), Reload);
+        assert_eq!(watcher_decision(true, false, false, true, false), NotifyDirtyTabs);
+        // Every deferring condition wins over reload and over the notice.
+        for args in [
+            (false, true, false, true, false),
+            (true, true, false, true, false),
+            (false, false, true, true, false),
+            (true, false, true, true, false),
+            (false, false, false, false, false),
+            (true, false, false, false, false),
+            (false, false, false, true, true),
+            (true, false, false, true, true),
+        ] {
+            assert_eq!(watcher_decision(args.0, args.1, args.2, args.3, args.4), Defer, "{args:?}");
+        }
+    }
+
+    /// A state whose workspace folder holds one collection file, edited
+    /// externally after being written.
+    fn externally_renamed_collection() -> (AppState, TempDir) {
+        let dir = TempDir::new("watcher-handler");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state
+            .collections
+            .push(crate::domain::collection::Collection::new("Watch Me".into()));
+        crate::app::boot::persist_file_workspace(&state);
+        let file = std::fs::read_dir(state.workspace_dir.join("collections"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path().join("collection.nyawit.yaml"))
+            .find(|path| path.exists())
+            .expect("the collection file was written");
+        let text = std::fs::read_to_string(&file).unwrap().replace("Watch Me", "Externally Renamed");
+        std::fs::write(&file, text).unwrap();
+        (state, dir)
+    }
+
+    fn report_disk_change(state: &mut AppState) {
+        let msg = AppMsg::WorkspaceFilesChanged {
+            dir: state.workspace_dir.clone(),
+            changed: 1,
+        };
+        let _ = crate::app::update::update(state, Message::App(msg));
+    }
+
+    #[test]
+    fn a_disk_change_reloads_when_no_tab_is_dirty() {
+        let (mut state, _dir) = externally_renamed_collection();
+        report_disk_change(&mut state);
+        assert_eq!(state.collections.len(), 1);
+        assert_eq!(state.collections[0].name, "Externally Renamed");
+        let status = state.status_message.clone().unwrap_or_default();
+        assert!(status.contains("reloaded"), "{status}");
+        assert!(!state.session_dirty, "the reload is not an edit to autosave");
+    }
+
+    #[test]
+    fn a_dirty_tab_keeps_its_edits_and_is_told_once() {
+        let (mut state, _dir) = externally_renamed_collection();
+        state.tabs.active_tab_mut().modified = true;
+        report_disk_change(&mut state);
+        assert_eq!(state.collections[0].name, "Watch Me", "the external edit was not loaded over unsaved edits");
+        assert_eq!(state.status_message.as_deref(), Some(FILES_CHANGED_ON_DISK_NOTICE));
+        assert!(state.tabs.active_tab().modified);
+
+        // The watcher re-reports while the change stays unloaded; the
+        // notice must not be re-set (or anything else change) each time.
+        report_disk_change(&mut state);
+        assert_eq!(state.collections[0].name, "Watch Me");
+        assert_eq!(state.status_message.as_deref(), Some(FILES_CHANGED_ON_DISK_NOTICE));
+    }
+
+    #[test]
+    fn an_open_dialog_defers_the_reload_silently() {
+        let (mut state, _dir) = externally_renamed_collection();
+        state.palette_open = true;
+        report_disk_change(&mut state);
+        assert_eq!(state.collections[0].name, "Watch Me", "nothing reloads under a dialog");
+        assert_eq!(state.status_message, None);
+
+        // Once the dialog closes, the next report reloads — the change
+        // was never consumed from the index by deferring.
+        state.palette_open = false;
+        report_disk_change(&mut state);
+        assert_eq!(state.collections[0].name, "Externally Renamed");
+    }
+
+    #[test]
+    fn a_change_reported_for_another_workspace_is_ignored() {
+        let (mut state, _dir) = externally_renamed_collection();
+        let msg = AppMsg::WorkspaceFilesChanged {
+            dir: state.workspace_dir.join("elsewhere"),
+            changed: 1,
+        };
+        let _ = crate::app::update::update(&mut state, Message::App(msg));
+        assert_eq!(state.collections[0].name, "Watch Me");
+        assert_eq!(state.status_message, None);
     }
 }
 

@@ -209,10 +209,7 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
             state.status_message = Some(message);
             if matches!(action, GitAction::Pull) {
                 // Files may have changed under us: reload this workspace.
-                let loaded = crate::app::boot::load_workspace(&dir, true);
-                if loaded.storage_error.is_none() && loaded.store.is_some() {
-                    apply(state, loaded, dir);
-                }
+                reload_from_files(state, dir);
             }
         }
         Err(e) => {
@@ -975,8 +972,26 @@ fn restore_history(state: &mut AppState) {
 /// the app (conflict resolution, history restore, pull).
 fn reload_workspace(state: &mut AppState) {
     let dir = state.workspace_dir.clone();
+    reload_from_files(state, dir);
+}
+
+/// Reloads `dir`'s workspace into `state`. Flushing and releasing the
+/// current store and data lock first is essential: `load_workspace` opens
+/// the same folder's database afresh, and this window's own lock would
+/// otherwise make that open read-only ("already open in another window"
+/// — our own lock), silently keeping the old in-memory state.
+pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
+    if let Some(store) = &state.store
+        && let Err(e) = store.flush()
+    {
+        log::warn!("flushing queued writes before reloading the workspace: {e}");
+    }
+    state.store = None;
+    state._data_lock = None;
     let loaded = crate::app::boot::load_workspace(&dir, true);
-    if loaded.storage_error.is_none() && loaded.store.is_some() {
+    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
         apply(state, loaded, dir);
+    } else if let Some(error) = &loaded.storage_error {
+        state.storage_error = Some(error.clone());
     }
 }

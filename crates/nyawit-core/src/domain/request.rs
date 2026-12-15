@@ -83,6 +83,7 @@ pub enum AuthType {
     ApiKey,
     JwtUser,
     Cookie,
+    OAuth2,
 }
 
 impl AuthType {
@@ -95,6 +96,7 @@ impl AuthType {
             Self::ApiKey => "apikey",
             Self::JwtUser => "jwt-user",
             Self::Cookie => "cookie",
+            Self::OAuth2 => "oauth2",
         }
     }
 }
@@ -110,6 +112,7 @@ impl FromStr for AuthType {
             "apikey" => Self::ApiKey,
             "jwt-user" => Self::JwtUser,
             "cookie" => Self::Cookie,
+            "oauth2" => Self::OAuth2,
             _ => Self::None,
         })
     }

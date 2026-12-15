@@ -342,6 +342,26 @@ fn security_of(requests: &[&SavedRequest]) -> (Value, HashMap<String, String>) {
                 );
                 "cookieAuth".to_owned()
             }
+            AuthType::OAuth2 => {
+                let scopes: Map<String, Value> = req
+                    .oauth_scopes
+                    .split_whitespace()
+                    .map(|scope| (scope.to_owned(), json!("")))
+                    .collect();
+                schemes.entry("oauth2Auth".to_owned()).or_insert_with(|| {
+                    json!({
+                        "type": "oauth2",
+                        "flows": {
+                            "authorizationCode": {
+                                "authorizationUrl": req.oauth_auth_url,
+                                "tokenUrl": req.oauth_token_url,
+                                "scopes": scopes,
+                            }
+                        }
+                    })
+                });
+                "oauth2Auth".to_owned()
+            }
         };
         used.insert(req.id.clone(), name);
     }
