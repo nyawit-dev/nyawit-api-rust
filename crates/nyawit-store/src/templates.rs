@@ -86,7 +86,7 @@ pub fn apply(dir: &Path, workspace_name: &str, id: &str) -> Result<usize, FileWo
 }
 
 /// Writes template `id` into a Bruno workspace folder at `dir` (whose
-/// `workspace.yml` the caller created): one OpenCollection folder per
+/// `workspace.yml` the caller created): one `OpenCollection` folder per
 /// template collection under `collections/`, listed in the manifest,
 /// and the template's environments as the workspace's global
 /// environments. Returns the created folders as `(path, name)` pairs so
