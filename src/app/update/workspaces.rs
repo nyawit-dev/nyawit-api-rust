@@ -363,9 +363,9 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
                 failure = Some(e.to_string());
             } else if template != "blank" {
                 match nyawit_store::templates::apply_bruno(&dir, &template) {
-                    Ok((folders, first)) => {
-                        first_env = first;
-                        for (path, folder_name) in &folders {
+                    Ok(applied) => {
+                        first_env = applied.first_environment;
+                        for (path, folder_name) in &applied.folders {
                             let _ = state.collection_folders.open(path, folder_name);
                         }
                     }

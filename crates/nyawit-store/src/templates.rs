@@ -1,7 +1,7 @@
 //! Built-in workspace templates: a new workspace can start from a small,
 //! working set of collections, folders, requests and environments
 //! instead of empty. Templates are plain data built fresh (new ids) on
-//! every use and written through the file workspace, so the result is
+//! every use and written as Bruno collection folders, so the result is
 //! ordinary YAML the user owns and can commit. Secrets are only ever
 //! `{{variable}}` references; each person fills their own values.
 
@@ -12,8 +12,6 @@ use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::Group;
 use nyawit_core::domain::request::{AuthType, BodyType, HttpMethod, KeyValue};
-
-use crate::file_workspace::{FileWorkspace, FileWorkspaceError};
 
 /// One built-in template, as listed in the create-workspace dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,30 +69,20 @@ pub fn build(id: &str) -> TemplateData {
     }
 }
 
-/// Writes template `id` into the workspace folder at `dir` (creating the
-/// manifest and files). Returns how many files were written. The caller
-/// then opens the workspace normally; the files are its source of truth.
-pub fn apply(dir: &Path, workspace_name: &str, id: &str) -> Result<usize, FileWorkspaceError> {
-    let data = build(id);
-    let mut files = FileWorkspace::open(dir, workspace_name)?;
-    files.sync_from(
-        &data.collections,
-        &data.groups,
-        &data.requests,
-        &data.environments,
-    )
-}
-
 /// Writes template `id` into a Bruno workspace folder at `dir` (whose
 /// `workspace.yml` the caller created): one `OpenCollection` folder per
 /// template collection under `collections/`, listed in the manifest,
 /// and the template's environments as the workspace's global
 /// environments. Returns the created folders as `(path, name)` pairs so
 /// the caller can register them like any opened collection folder.
-pub fn apply_bruno(
-    dir: &Path,
-    id: &str,
-) -> Result<(Vec<(std::path::PathBuf, String)>, Option<String>), String> {
+/// What [`apply_bruno`] seeded: the collection folders it created and
+/// the name of the template's first environment (which starts active).
+pub struct AppliedTemplate {
+    pub folders: Vec<(std::path::PathBuf, String)>,
+    pub first_environment: Option<String>,
+}
+
+pub fn apply_bruno(dir: &Path, id: &str) -> Result<AppliedTemplate, String> {
     use crate::bruno_workspace::{
         WorkspaceCollectionRef, read_manifest, write_global_environments, write_manifest,
     };
@@ -133,8 +121,11 @@ pub fn apply_bruno(
     let mut manifest = read_manifest(dir).map_err(|e| e.to_string())?;
     manifest.collections.extend(listed);
     write_manifest(dir, &manifest).map_err(|e| e.to_string())?;
-    let first_env = data.environments.first().map(|env| env.name.clone());
-    Ok((folders, first_env))
+    let first_environment = data.environments.first().map(|env| env.name.clone());
+    Ok(AppliedTemplate {
+        folders,
+        first_environment,
+    })
 }
 
 fn root_collection_of(group: &Group, groups: &[Group]) -> String {
@@ -428,46 +419,13 @@ mod tests {
     use nyawit_testkit::TempDir;
 
     #[test]
-    fn every_template_builds_and_applies_as_files() {
-        for tpl in TEMPLATES {
-            let dir = TempDir::new("template-apply");
-            let written = apply(dir.path(), "From template", tpl.id).unwrap();
-            let files = FileWorkspace::open(dir.path(), "From template").unwrap();
-            let data = files.load_all().unwrap();
-            let built = build(tpl.id);
-            assert_eq!(
-                data.collections.len(),
-                built.collections.len(),
-                "{}",
-                tpl.id
-            );
-            assert_eq!(data.requests.len(), built.requests.len(), "{}", tpl.id);
-            assert_eq!(
-                data.environments.len(),
-                built.environments.len(),
-                "{}",
-                tpl.id
-            );
-            if tpl.id == "blank" {
-                assert_eq!(written, 0);
-            } else {
-                assert!(written > 0, "{}", tpl.id);
-                assert!(
-                    data.requests.iter().all(|r| r.url.contains("{{base_url}}")),
-                    "{}: urls use the environment",
-                    tpl.id
-                );
-            }
-        }
-    }
-
-    #[test]
     fn every_template_also_applies_as_bruno_folders() {
         for tpl in TEMPLATES.iter().filter(|tpl| tpl.id != "blank") {
             let dir = TempDir::new("template-apply-bruno");
             let root = dir.path().join("ws");
             crate::bruno_workspace::create(&root, "Bruno WS").unwrap();
-            let (folders, _first_env) = apply_bruno(&root, tpl.id).unwrap();
+            let applied = apply_bruno(&root, tpl.id).unwrap();
+            let folders = &applied.folders;
             let built = build(tpl.id);
             assert_eq!(folders.len(), built.collections.len(), "{}", tpl.id);
 
@@ -480,7 +438,7 @@ mod tests {
                 "{}",
                 tpl.id
             );
-            for (path, _name) in &folders {
+            for (path, _name) in folders {
                 assert!(
                     crate::collection_folder::is_collection_folder(path),
                     "{path:?}"

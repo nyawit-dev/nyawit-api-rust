@@ -573,7 +573,8 @@ mod tests {
         let dir = TempDir::new("bruno-interop-write");
         let root = dir.path().join("ws");
         create(&root, "WS").unwrap();
-        let (folders, _first_env) = crate::templates::apply_bruno(&root, "rest-crud").unwrap();
+        let applied = crate::templates::apply_bruno(&root, "rest-crud").unwrap();
+        let folders = &applied.folders;
         assert!(!folders.is_empty());
 
         let manifest_text = fs::read_to_string(root.join(WORKSPACE_YML)).unwrap();
@@ -587,7 +588,7 @@ mod tests {
             "no absolute paths: {manifest_text}"
         );
 
-        for (folder, _name) in &folders {
+        for (folder, _name) in folders {
             assert!(
                 folder.join("opencollection.yml").is_file(),
                 "collection root manifest: {folder:?}"
