@@ -27,6 +27,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 ),
                 variables: HashMap::new(),
                 is_active: !state.environments.iter().any(|e| e.is_active),
+                var_meta: Default::default(),
+                extends: None,
             };
             save(state, &env);
             state.environments.push(env);

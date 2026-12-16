@@ -529,6 +529,8 @@ pub fn environments() -> Vec<AppEnvironment> {
                 ("token", "dev-token"),
             ]),
             is_active: false,
+            var_meta: Default::default(),
+            extends: None,
         },
         AppEnvironment {
             id: "env-prod".into(),
@@ -539,6 +541,8 @@ pub fn environments() -> Vec<AppEnvironment> {
                 ("empty", ""),
             ]),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         },
     ]
 }

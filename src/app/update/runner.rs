@@ -101,7 +101,7 @@ fn run(state: &mut AppState) -> Task<Message> {
         pre_request: state.global_pre_request_editor.text(),
         test: state.global_test_editor.text(),
     };
-    let env = state.active_env().cloned();
+    let env = state.active_env_for_resolve();
     let global_env =
         nyawit_core::domain::environment::global_environment(&state.environments).cloned();
     let timeout = state.request_timeout();

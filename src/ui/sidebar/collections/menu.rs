@@ -63,6 +63,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                     .icon(icons::export())
                     .into(),
                 );
+                entries.push(
+                    Item::new(
+                        t!("sidebar.collections.menu.move_into_workspace").to_string(),
+                        side(SidebarMsg::MoveToWorkspace(id.clone())),
+                    )
+                    .icon(icons::folder())
+                    .into(),
+                );
             }
             entries.push(Entry::Separator);
             entries.push(delete(SidebarMsg::DeleteAsked(if parent_is_collection {

@@ -159,6 +159,8 @@ mod tests {
             name: "e".into(),
             variables: [("host".to_owned(), "echo.example".to_owned())].into(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }];
         state
             .tabs

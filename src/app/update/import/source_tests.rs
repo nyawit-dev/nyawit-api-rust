@@ -55,6 +55,8 @@ fn serve_at_host(state: &mut AppState, response: Vec<u8>) -> std::thread::JoinHa
         ]
         .into(),
         is_active: true,
+        var_meta: Default::default(),
+        extends: None,
     }];
     server
 }

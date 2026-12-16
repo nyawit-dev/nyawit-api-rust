@@ -44,6 +44,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
                 (state.sidebar.context_menu.as_deref() != Some(&id)).then_some(id);
         }
         SidebarMsg::ContextMenuClosed => state.sidebar.context_menu = None,
+        SidebarMsg::MoveToWorkspace(id) => {
+            return super::super::workspaces::move_into_workspace(state, &id);
+        }
         gesture => return handle_gesture(state, gesture),
     }
     Task::none()

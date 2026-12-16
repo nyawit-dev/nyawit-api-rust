@@ -215,6 +215,8 @@ fn environment(name: &str, vars: &[(&str, &str)], active: bool) -> AppEnvironmen
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect::<HashMap<_, _>>(),
         is_active: active,
+        var_meta: Default::default(),
+        extends: None,
     }
 }
 

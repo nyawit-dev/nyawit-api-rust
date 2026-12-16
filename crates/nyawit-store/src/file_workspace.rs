@@ -309,6 +309,8 @@ impl FileWorkspace {
                         name: file.name,
                         variables: file.variables.into_iter().collect(),
                         is_active: false,
+                        var_meta: Default::default(),
+                        extends: None,
                     });
                 }
                 _ => {}
@@ -846,6 +848,8 @@ mod tests {
             .into_iter()
             .collect(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }
     }
 

@@ -21,6 +21,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             state.workspace_dialog = Some(WorkspaceDialog::Create {
                 name: String::new(),
                 template: "blank".to_owned(),
+                location: None,
                 error: None,
             });
             iced::widget::operation::focus(workspace_name_input_id())
@@ -104,6 +105,79 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             Task::none()
         }
         WorkspaceMsg::CollectionFolderPicked(None) => Task::none(),
+        WorkspaceMsg::OpenFolderRequested => {
+            if !may_manage(state) {
+                return Task::none();
+            }
+            state.chrome.open_menu = None;
+            Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .pick_folder()
+                        .await
+                        .map(|handle| handle.path().to_path_buf())
+                },
+                |picked| Message::Workspace(WorkspaceMsg::FolderPickedForOpen(picked)),
+            )
+        }
+        WorkspaceMsg::FolderPickedForOpen(Some(path)) => open_workspace_folder(state, path),
+        WorkspaceMsg::FolderPickedForOpen(None) => Task::none(),
+        WorkspaceMsg::CreateLocationBrowse => Task::perform(
+            async {
+                rfd::AsyncFileDialog::new()
+                    .pick_folder()
+                    .await
+                    .map(|handle| handle.path().to_path_buf())
+            },
+            |picked| Message::Workspace(WorkspaceMsg::CreateLocationPicked(picked)),
+        ),
+        WorkspaceMsg::CreateLocationPicked(Some(path)) => {
+            if let Some(WorkspaceDialog::Create { location, .. }) = &mut state.workspace_dialog {
+                *location = Some(path);
+            }
+            Task::none()
+        }
+        WorkspaceMsg::CreateLocationPicked(None) => Task::none(),
+        WorkspaceMsg::TogglePin(id) => {
+            let pinned = state.workspaces.get(&id).is_some_and(|w| !w.pinned);
+            if let Err(e) = state.workspaces.set_pinned(&id, pinned) {
+                state.status_message = Some(format!("Couldn't pin the workspace: {e}"));
+            }
+            Task::none()
+        }
+        WorkspaceMsg::CloseWorkspace(id) => {
+            if !may_manage(state) {
+                return Task::none();
+            }
+            match state.workspaces.unregister(&id) {
+                Ok(info) => {
+                    state.status_message = Some(format!(
+                        "Closed workspace '{}' (its files are untouched).",
+                        info.name
+                    ));
+                }
+                Err(e) => {
+                    state.status_message = Some(format!("Couldn't close the workspace: {e}"));
+                }
+            }
+            Task::none()
+        }
+        WorkspaceMsg::GitInitWorkspace => {
+            if !may_manage(state) {
+                return Task::none();
+            }
+            state.chrome.open_menu = None;
+            match crate::services::vcs::init(&state.workspace_dir) {
+                Ok(()) => {
+                    state.status_message =
+                        Some("Git initialized at the workspace root.".to_owned());
+                }
+                Err(e) => {
+                    state.status_message = Some(format!("Git: {e}"));
+                }
+            }
+            Task::none()
+        }
         WorkspaceMsg::CollectionFolderOpen(path) => {
             if may_manage(state) {
                 open_collection_folder(state, path);
@@ -346,11 +420,27 @@ fn may_manage(state: &mut AppState) -> bool {
 }
 
 fn confirm_create(state: &mut AppState) -> Task<Message> {
-    let Some(WorkspaceDialog::Create { name, template, .. }) = &state.workspace_dialog else {
+    let Some(WorkspaceDialog::Create {
+        name,
+        template,
+        location,
+        ..
+    }) = &state.workspace_dialog
+    else {
         return Task::none();
     };
-    let (name, template) = (name.clone(), template.clone());
-    match state.workspaces.create(&name) {
+    let (name, template, location) = (name.clone(), template.clone(), location.clone());
+    // With a browsed location the workspace folder is the user's chosen
+    // folder (Bruno's advanced-options path): create the Bruno workspace
+    // there first — it refuses a foreign folder — then only register it.
+    let created = match &location {
+        Some(chosen) => match nyawit_store::bruno_workspace::create(chosen, &name) {
+            Ok(()) => state.workspaces.register_external(&name, chosen),
+            Err(e) => Err(nyawit_store::WorkspaceError::Corrupt(e.to_string())),
+        },
+        None => state.workspaces.create(&name),
+    };
+    match created {
         Ok(info) => {
             // A new workspace is a Bruno workspace: its manifest is
             // `workspace.yml` in the folder, and template collections
@@ -470,7 +560,13 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
     crate::app::session::save_before_exit(state);
 
     let dir = state.workspaces.dir_of(&info);
-    let loaded = crate::app::boot::load_workspace(&dir, true, Some(&state.collection_folders));
+    let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
+    let loaded = crate::app::boot::load_workspace(
+        &dir,
+        true,
+        Some(&state.collection_folders),
+        state_root.as_deref(),
+    );
     let refused =
         loaded.read_only.is_some() || loaded.storage_error.is_some() || loaded.store.is_none();
     if refused {
@@ -523,6 +619,7 @@ pub(super) fn apply(
     state.groups = loaded.groups;
     state.requests = loaded.requests;
     state.environments = loaded.environments;
+    state.process_env = loaded.process_env;
     state.history = loaded.history;
     state.tabs = loaded.tabs.unwrap_or_default();
     // Store first, then the lock: the old database's last writes land
@@ -608,6 +705,7 @@ pub(super) fn apply_reload(
     state.groups = loaded.groups;
     state.requests = loaded.requests;
     state.environments = loaded.environments;
+    state.process_env = loaded.process_env;
     state.history = loaded.history;
     state.store = loaded.store;
     state._data_lock = loaded.data_lock;
@@ -625,6 +723,135 @@ pub(super) fn apply_reload(
 /// collection beside the workspace's own. A folder Bruno (or an earlier
 /// Nyawit API save) wrote is recognized by its marker; anything else is
 /// refused by the registry.
+/// Opens a workspace folder the user picked (Bruno's Open workspace):
+/// a Bruno workspace by its `workspace.yml`, or a legacy native one by
+/// its manifest. The folder is registered (Bruno's recents) and switched
+/// to; registering the same folder again just switches.
+fn open_workspace_folder(state: &mut AppState, path: std::path::PathBuf) -> Task<Message> {
+    let folder_name = path.file_name().map_or_else(
+        || "Workspace".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let name = if nyawit_store::bruno_workspace::is_workspace(&path) {
+        nyawit_store::bruno_workspace::read_manifest(&path)
+            .map_or_else(|_| folder_name.clone(), |manifest| manifest.name)
+    } else if nyawit_store::file_workspace::FileWorkspace::is_workspace(&path) {
+        folder_name
+    } else {
+        state.status_message = Some(format!(
+            "{} isn't a workspace folder (no workspace.yml).",
+            path.display()
+        ));
+        return Task::none();
+    };
+    match state.workspaces.register_external(&name, &path) {
+        Ok(info) => switch(state, &info.id),
+        Err(e) => {
+            state.status_message = Some(format!("Couldn't open the workspace: {e}"));
+            Task::none()
+        }
+    }
+}
+
+/// Bruno's "Move into Workspace": an external collection folder moves
+/// under the active Bruno workspace's `collections/`, is listed in its
+/// manifest (keeping any origin it already has) and re-registered at the
+/// new path. Tabs of the collection must be saved first — unlike
+/// Bruno's Save All prompt, moving never discards edits silently.
+pub(super) fn move_into_workspace(state: &mut AppState, collection_id: &str) -> Task<Message> {
+    let abort = |state: &mut AppState, text: String| {
+        state.status_message = Some(text);
+        Task::none()
+    };
+    let Some(root) = state.folder_collections.get(collection_id).cloned() else {
+        return abort(
+            state,
+            "That collection is not a folder collection.".to_owned(),
+        );
+    };
+    if !nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
+        return abort(
+            state,
+            "Move into Workspace needs an active Bruno workspace.".to_owned(),
+        );
+    }
+    if root.starts_with(&state.workspace_dir) {
+        return abort(
+            state,
+            "That collection is already inside this workspace.".to_owned(),
+        );
+    }
+    let dirty = state.tabs.tabs.iter().any(|tab| {
+        tab.modified
+            && tab
+                .saved_as
+                .as_ref()
+                .is_some_and(|(collection, _)| collection == collection_id)
+    });
+    if dirty {
+        return abort(
+            state,
+            "Save or discard the collection's open tabs first, then move it.".to_owned(),
+        );
+    }
+    let name = state
+        .collections
+        .iter()
+        .find(|c| c.id == collection_id)
+        .map_or_else(
+            || {
+                root.file_name().map_or_else(
+                    || "Collection".to_owned(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+            },
+            |c| c.name.clone(),
+        );
+    let target = state
+        .workspace_dir
+        .join("collections")
+        .join(nyawit_formats::import::bruno::slug(&name));
+    if target.exists() {
+        return abort(
+            state,
+            format!("{} already exists in this workspace.", target.display()),
+        );
+    }
+    if let Some(parent) = target.parent()
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return abort(state, format!("Couldn't move the collection: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&root, &target) {
+        return abort(state, format!("Couldn't move the collection: {e}"));
+    }
+    let remote = crate::services::vcs::remote_url(&target);
+    let listed = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir).and_then(
+        |mut manifest| {
+            manifest
+                .collections
+                .push(nyawit_store::WorkspaceCollectionRef {
+                    name: name.clone(),
+                    path: target.clone(),
+                    remote,
+                });
+            nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest)
+        },
+    );
+    if let Err(e) = listed {
+        let _ = std::fs::rename(&target, &root);
+        return abort(
+            state,
+            format!("Couldn't list the collection in the workspace: {e}"),
+        );
+    }
+    let _ = state.collection_folders.remove(&root);
+    let _ = state.collection_folders.open(&target, &name);
+    reload_workspace(state);
+    state.status_message = Some(format!("Moved '{name}' into the workspace."));
+    Task::none()
+}
+
 fn open_collection_folder(state: &mut AppState, path: std::path::PathBuf) {
     state.chrome.open_menu = None;
     let name = nyawit_store::collection_folder::read(&path)
@@ -760,7 +987,13 @@ pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
     }
     state.store = None;
     state._data_lock = None;
-    let loaded = crate::app::boot::load_workspace(&dir, true, Some(&state.collection_folders));
+    let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
+    let loaded = crate::app::boot::load_workspace(
+        &dir,
+        true,
+        Some(&state.collection_folders),
+        state_root.as_deref(),
+    );
     if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
         apply(state, loaded, dir);
     } else if let Some(error) = &loaded.storage_error {

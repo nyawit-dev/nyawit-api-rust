@@ -119,11 +119,7 @@ pub fn export_project(
         "name": collection.collection.name,
         "description": "",
     });
-    insert_file(
-        &mut files,
-        NATIVE_MANIFEST.to_owned(),
-        yaml_text(&manifest),
-    );
+    insert_file(&mut files, NATIVE_MANIFEST.to_owned(), yaml_text(&manifest));
 
     let mut flat: Vec<(Vec<String>, &SavedRequest)> = Vec::new();
     collect_flat(&collection.requests, &collection.groups, &[], &mut flat);
@@ -377,6 +373,8 @@ fn new_environment(name: String, variables: HashMap<String, String>) -> AppEnvir
         name,
         variables,
         is_active: false,
+        var_meta: Default::default(),
+        extends: None,
     }
 }
 
@@ -1282,13 +1280,40 @@ fn effective_variables(env: &AppEnvironment, options: ExportOptions) -> Vec<(Str
 }
 
 fn environment_yaml(env: &AppEnvironment, options: ExportOptions) -> String {
-    let value = json!({
+    let mut value = json!({
         "name": env.name,
         "variables": effective_variables(env, options)
             .into_iter()
-            .map(|(name, value)| json!({ "name": name, "value": value, "description": "" }))
+            .map(|(name, value)| {
+                let meta = env.var_meta.get(&name);
+                let is_secret =
+                    meta.is_some_and(|m| m.secret) && !options.include_secrets;
+                let mut variable = if is_secret {
+                    json!({ "name": name, "secret": true })
+                } else {
+                    json!({ "name": name, "value": value, "description": "" })
+                };
+                if let Some(meta) = meta {
+                    if !meta.enabled {
+                        variable["enabled"] = json!(false);
+                    }
+                    if let Some(kind) = &meta.var_type {
+                        variable["type"] = json!(kind);
+                    }
+                    if let Some(description) = &meta.description {
+                        variable["description"] = json!(description);
+                    }
+                    if meta.secret && !is_secret {
+                        variable["secret"] = json!(true);
+                    }
+                }
+                variable
+            })
             .collect::<Vec<_>>(),
     });
+    if let Some(parent) = &env.extends {
+        value["extends"] = json!(parent);
+    }
     serde_yaml::to_string(&value).expect("plain data always serializes")
 }
 

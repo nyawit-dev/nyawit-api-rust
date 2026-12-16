@@ -53,6 +53,8 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }
     }
 

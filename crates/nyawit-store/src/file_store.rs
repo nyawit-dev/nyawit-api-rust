@@ -28,29 +28,50 @@ const HISTORY_KEEP: usize = 100;
 #[derive(Debug, Clone)]
 pub struct FileStore {
     root: PathBuf,
+    state_root: PathBuf,
 }
 
 impl FileStore {
     pub fn open(root: &Path) -> Result<Self, StoreError> {
+        Self::open_with_state(root, root)
+    }
+
+    /// Opens with local state (session/history/secrets/state) under
+    /// `state_root` instead of the workspace folder — for Bruno
+    /// workspaces, whose folders stay pure workspace files. A distinct
+    /// state root also means no native workspace files are read or
+    /// written: collections arrive from their folders, like Bruno.
+    pub fn open_with_state(root: &Path, state_root: &Path) -> Result<Self, StoreError> {
         std::fs::create_dir_all(root)
             .map_err(|e| StoreError::new(format!("cannot create {}: {e}", root.display())))?;
-        std::fs::create_dir_all(root.join(LOCAL_DIR)).map_err(|e| {
+        std::fs::create_dir_all(state_root.join(LOCAL_DIR)).map_err(|e| {
             StoreError::new(format!(
                 "cannot create {}: {e}",
-                root.join(LOCAL_DIR).display()
+                state_root.join(LOCAL_DIR).display()
             ))
         })?;
         Ok(Self {
             root: root.to_path_buf(),
+            state_root: state_root.to_path_buf(),
         })
+    }
+
+    /// Whether this store also owns native workspace files at `root`
+    /// (the classic layout). Bruno workspaces run state-only.
+    fn native_files(&self) -> bool {
+        self.root == self.state_root
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    pub fn state_root(&self) -> &Path {
+        &self.state_root
+    }
+
     fn local(&self, name: &str) -> PathBuf {
-        self.root.join(LOCAL_DIR).join(name)
+        self.state_root.join(LOCAL_DIR).join(name)
     }
 
     fn files(&self) -> Result<FileWorkspace, StoreError> {
@@ -64,9 +85,15 @@ impl FileStore {
 
 impl WorkspaceStore for FileStore {
     fn load_workspace(&self) -> Result<Workspace, StoreError> {
-        let mut data = self.files()?.load_all().map_err(err)?;
-        merge_secrets(&mut data, &read_secrets(&self.root));
-        let state = read_state(&self.root);
+        // State-only mode (Bruno workspace): no native files under
+        // `root` are read; the app merges folder collections itself.
+        let mut data = if self.native_files() {
+            self.files()?.load_all().map_err(err)?
+        } else {
+            FileWorkspaceData::default()
+        };
+        merge_secrets(&mut data, &read_secrets(&self.state_root));
+        let state = read_state(&self.state_root);
         apply_active_environment(&mut data.environments, state.active.as_deref());
         Ok(Workspace {
             collections: data.collections,
@@ -89,15 +116,17 @@ impl WorkspaceStore for FileStore {
 
 impl FileStore {
     fn persist(&self, workspace: &Workspace) -> Result<(), StoreError> {
-        let mut files = self.files()?;
-        files
-            .sync_from(
-                &workspace.collections,
-                &workspace.groups,
-                &workspace.requests,
-                &workspace.environments,
-            )
-            .map_err(err)?;
+        if self.native_files() {
+            let mut files = self.files()?;
+            files
+                .sync_from(
+                    &workspace.collections,
+                    &workspace.groups,
+                    &workspace.requests,
+                    &workspace.environments,
+                )
+                .map_err(err)?;
+        }
         let active = workspace
             .environments
             .iter()

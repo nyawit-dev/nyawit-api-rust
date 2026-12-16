@@ -101,7 +101,12 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     });
     rows = rows
         .push(container(separator).padding([SPACE_XS, 0.0]))
-        .push(new_workspace_row(t));
+        .push(new_workspace_row(t))
+        .push(git_row(
+            t,
+            "Open workspace…",
+            WorkspaceMsg::OpenFolderRequested,
+        ));
     // Bruno-style collection folders opened beside the workspace, most
     // recently opened first; forgetting one never touches its files.
     rows = rows.push(
@@ -144,6 +149,11 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
             t,
             "Git: init collection repo",
             WorkspaceMsg::GitInit,
+        ))
+        .push(git_row(
+            t,
+            "Git: init workspace repo",
+            WorkspaceMsg::GitInitWorkspace,
         ))
         .push(git_row(
             t,
@@ -206,7 +216,17 @@ fn workspace_row(
         Message::Workspace(WorkspaceMsg::RenameOpened(workspace.id.clone())),
         false,
     );
-    let delete: Element<'static, Message> = if deletable {
+    // An external workspace (opened by folder) closes instead of
+    // deleting — close forgets it and leaves every file in place.
+    let delete: Element<'static, Message> = if deletable && workspace.dir.is_absolute() {
+        row_action(
+            t,
+            icons::close(),
+            format!("Close '{}' (files stay)", workspace.name),
+            Message::Workspace(WorkspaceMsg::CloseWorkspace(workspace.id.clone())),
+            false,
+        )
+    } else if deletable {
         row_action(
             t,
             icons::trash(),
@@ -217,7 +237,25 @@ fn workspace_row(
     } else {
         Space::new().width(ROW_ACTION).into()
     };
-    row![switch, rename, delete]
+    let pin_label = if workspace.pinned { "Pinned" } else { "Pin" };
+    let pin = button(
+        container(
+            text(pin_label)
+                .size(TEXT_CAPTION)
+                .color(if workspace.pinned {
+                    t.accent_text
+                } else {
+                    t.on_raised.text_muted
+                }),
+        )
+        .center_y(Length::Fill),
+    )
+    .on_press(Message::Workspace(WorkspaceMsg::TogglePin(
+        workspace.id.clone(),
+    )))
+    .padding(Padding::from([0.0, SPACE_XS]))
+    .style(move |_, status| row_style(t, status));
+    row![switch, pin, rename, delete]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center)
         .into()

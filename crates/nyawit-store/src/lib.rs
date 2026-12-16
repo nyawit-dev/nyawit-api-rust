@@ -31,7 +31,10 @@ pub use collection_registry::{
     COLLECTION_FOLDERS_FILE, CollectionFolderInfo, CollectionFolderRegistry,
     CollectionRegistryError,
 };
-pub use data_dir::{AppData, DataDirLock, ReadOnly, create_private_dir, open_app_data};
+pub use data_dir::{
+    AppData, DataDirLock, ReadOnly, create_private_dir, migrate_local_state, open_app_data,
+    open_app_data_with_state,
+};
 pub use file_store::FileStore;
 pub use file_store::{back_up_session, history_entry, history_summaries, session_array_len};
 pub use thread::StoreThread;

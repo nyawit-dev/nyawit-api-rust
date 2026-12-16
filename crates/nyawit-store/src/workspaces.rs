@@ -40,6 +40,9 @@ pub struct WorkspaceInfo {
     /// When the workspace was last opened, in milliseconds since the epoch;
     /// `0` for one created but never opened. Orders the recent list.
     pub last_opened: u64,
+    /// Pinned to the top of the workspace list (Bruno's pin-to-favorites).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 impl WorkspaceInfo {
@@ -64,6 +67,10 @@ pub enum WorkspaceError {
     ActiveWorkspace,
     #[error("The last workspace can't be deleted.")]
     LastWorkspace,
+    #[error("The default workspace can't be closed.")]
+    DefaultWorkspace,
+    #[error("'{0}' lives outside the app's data folder; close it instead of deleting it.")]
+    ExternalWorkspace(String),
     #[error("That workspace is open in another Nyawit API window.")]
     InUse,
     #[error("The workspace registry couldn't be read: {0}")]
@@ -114,6 +121,7 @@ impl WorkspaceRegistry {
                 name: DEFAULT_WORKSPACE_NAME.to_owned(),
                 dir: PathBuf::from("."),
                 last_opened: now_millis(),
+                pinned: false,
             };
             let registry = Self {
                 active_id: default.id.clone(),
@@ -144,6 +152,7 @@ impl WorkspaceRegistry {
                 name: DEFAULT_WORKSPACE_NAME.to_owned(),
                 dir: PathBuf::from("."),
                 last_opened: 0,
+                pinned: false,
             }],
             base_dir: base_dir.to_path_buf(),
         }
@@ -162,14 +171,15 @@ impl WorkspaceRegistry {
             if workspace.name.trim().is_empty() {
                 return Err(corrupt("a workspace has no name"));
             }
-            // A hand-edited registry must not point a workspace outside the
-            // base directory: deleting it would delete whatever is there.
-            let escapes = workspace.dir.is_absolute()
-                || workspace.dir.components().any(|c| {
-                    matches!(
-                        c,
-                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
-                    )
+            // A hand-edited registry must not point a workspace outside
+            // the base directory by relative escape: deleting it would
+            // delete whatever is there. An absolute path is a workspace
+            // the user opened by folder (Bruno custom workspace) — it
+            // may be listed and switched to, but never deleted (see
+            // `delete`), only closed.
+            let escapes = !workspace.dir.is_absolute()
+                && workspace.dir.components().any(|c| {
+                    matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))
                 });
             if escapes {
                 return Err(corrupt("a workspace directory escapes the data directory"));
@@ -205,13 +215,15 @@ impl WorkspaceRegistry {
         &self.workspaces
     }
 
-    /// Every workspace, most recently opened first. One never opened sorts
-    /// last; ties break by name, so the order is stable.
+    /// Every workspace, pinned first (Bruno's favorites), then most
+    /// recently opened first. One never opened sorts last; ties break
+    /// by name, so the order is stable.
     pub fn recent(&self) -> Vec<&WorkspaceInfo> {
         let mut recent: Vec<&WorkspaceInfo> = self.workspaces.iter().collect();
         recent.sort_by(|a, b| {
-            b.last_opened
-                .cmp(&a.last_opened)
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.last_opened.cmp(&a.last_opened))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         recent
@@ -254,6 +266,7 @@ impl WorkspaceRegistry {
             id,
             name,
             last_opened: 0,
+            pinned: false,
         };
         let dir = self.dir_of(&info);
         create_private_dir(&dir).map_err(|e| WorkspaceError::io("create", &dir, e))?;
@@ -321,6 +334,9 @@ impl WorkspaceRegistry {
         if id == self.active_id {
             return Err(WorkspaceError::ActiveWorkspace);
         }
+        if info.dir.is_absolute() {
+            return Err(WorkspaceError::ExternalWorkspace(info.name.clone()));
+        }
         let dir = self.dir_of(&info);
         // Another window holding this workspace would keep writing to a
         // database being deleted under it.
@@ -351,6 +367,74 @@ impl WorkspaceRegistry {
             }
         } else if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| WorkspaceError::io("delete", &dir, e))?;
+        }
+        Ok(info)
+    }
+
+    /// Registers an existing workspace folder at an absolute path (a
+    /// Bruno workspace the user opened by folder, or created at a
+    /// chosen location) and returns its entry. Registering the same
+    /// folder again returns the existing entry. Such a workspace can be
+    /// switched to and closed, never deleted (see [`Self::delete`]).
+    pub fn register_external(
+        &mut self,
+        name: &str,
+        dir: &Path,
+    ) -> Result<WorkspaceInfo, WorkspaceError> {
+        if let Some(existing) = self.workspaces.iter().find(|w| w.dir == dir) {
+            return Ok(existing.clone());
+        }
+        let name = self.checked_name(name, None)?;
+        let info = WorkspaceInfo {
+            id: self.fresh_id(),
+            name,
+            dir: dir.to_path_buf(),
+            last_opened: 0,
+            pinned: false,
+        };
+        self.workspaces.push(info.clone());
+        if let Err(e) = self.save() {
+            self.workspaces.retain(|w| w.id != info.id);
+            return Err(e);
+        }
+        Ok(info)
+    }
+
+    /// Pins or unpins a workspace (Bruno's pin-to-favorites).
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<(), WorkspaceError> {
+        let before = self.workspaces.clone();
+        let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) else {
+            return Err(WorkspaceError::NotFound);
+        };
+        workspace.pinned = pinned;
+        if let Err(e) = self.save() {
+            self.workspaces = before;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Closes a workspace: removes it from the registry and nothing
+    /// else — the folder and its files stay exactly where they are
+    /// (Bruno's Close). The active, last and default workspaces refuse.
+    pub fn unregister(&mut self, id: &str) -> Result<WorkspaceInfo, WorkspaceError> {
+        let Some(info) = self.get(id).cloned() else {
+            return Err(WorkspaceError::NotFound);
+        };
+        if info.is_default() {
+            return Err(WorkspaceError::DefaultWorkspace);
+        }
+        if self.workspaces.len() == 1 {
+            return Err(WorkspaceError::LastWorkspace);
+        }
+        if id == self.active_id {
+            return Err(WorkspaceError::ActiveWorkspace);
+        }
+        let before = self.workspaces.clone();
+        self.workspaces.retain(|w| w.id != id);
+        if let Err(e) = self.save() {
+            self.workspaces = before;
+            return Err(e);
         }
         Ok(info)
     }
@@ -526,6 +610,8 @@ mod tests {
                 .into_iter()
                 .collect(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         };
         let default_data = open_app_data(&registry.active_dir()).unwrap();
         create_collection(&default_data.store, &collection("home")).unwrap();
@@ -662,6 +748,42 @@ mod tests {
         assert!(matches!(
             WorkspaceRegistry::load_or_create(dir.path()),
             Err(WorkspaceError::Corrupt(_))
+        ));
+    }
+
+    #[test]
+    fn external_workspaces_register_pin_and_close_without_touching_files() {
+        let dir = TempDir::new("workspaces-external");
+        let mut registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
+        let external = dir.path().join("elsewhere/ws");
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("workspace.yml"), "opencollection: 1.0.0\n").unwrap();
+
+        let info = registry.register_external("Elsewhere", &external).unwrap();
+        let again = registry.register_external("Elsewhere", &external).unwrap();
+        assert_eq!(again.id, info.id, "re-registering returns the existing entry");
+        assert_eq!(registry.dir_of(&info), external);
+
+        // Pinning puts it first in the recent list regardless of recency.
+        let other = registry.create("Other").unwrap();
+        registry.open(&other.id).unwrap();
+        registry.set_pinned(&info.id, true).unwrap();
+        assert_eq!(registry.recent()[0].id, info.id);
+
+        // Deleting an external workspace is refused; closing is not.
+        assert!(matches!(
+            registry.delete(&info.id),
+            Err(WorkspaceError::ExternalWorkspace(_))
+        ));
+        let closed = registry.unregister(&info.id).unwrap();
+        assert_eq!(closed.id, info.id);
+        assert!(external.join("workspace.yml").is_file(), "close never touches files");
+        assert!(registry.get(&info.id).is_none());
+
+        // The default workspace cannot be closed.
+        assert!(matches!(
+            registry.unregister("default"),
+            Err(WorkspaceError::DefaultWorkspace)
         ));
     }
 }

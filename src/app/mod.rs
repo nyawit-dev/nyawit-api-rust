@@ -107,6 +107,9 @@ pub struct AppState {
     /// `environments` at load and written back to their folder's
     /// `environments/` on save — never into the workspace files.
     pub folder_environments: std::collections::HashMap<String, PathBuf>,
+    /// The workspace `.env` file's entries, injected as `process.env.*`
+    /// variables at resolve time (Bruno's process-environment variables).
+    pub process_env: std::collections::HashMap<String, String>,
     /// The active workspace's directory, where `store`'s database lives.
     /// `data_dir` stays the base: registry, git repositories and log.
     pub workspace_dir: PathBuf,
@@ -305,6 +308,14 @@ impl AppState {
 
     pub(crate) fn active_env(&self) -> Option<&AppEnvironment> {
         self.environments.iter().find(|e| e.is_active)
+    }
+
+    /// The active environment as resolution sees it: the flattened
+    /// runtime view is already the stored one (flattening happens at
+    /// load), with the workspace `.env` injected as `process.env.*`.
+    pub(crate) fn active_env_for_resolve(&self) -> Option<AppEnvironment> {
+        self.active_env()
+            .map(|env| crate::domain::environment::with_process_env(env, &self.process_env))
     }
 
     /// Queues `changes` on the storage thread, as one transaction.

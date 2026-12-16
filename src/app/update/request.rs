@@ -27,9 +27,9 @@ fn export_curl(state: &AppState) -> Result<String, String> {
     let env = if state.chrome.curl_keep_variables {
         None
     } else {
-        state.active_env()
+        state.active_env_for_resolve()
     };
-    curl::export(&state.tabs.active_tab().to_request().resolve(env))
+    curl::export(&state.tabs.active_tab().to_request().resolve(env.as_ref()))
 }
 
 /// Sends the active tab unless its URL is empty, and records what went out
@@ -721,9 +721,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
         RequestMsg::WsConnect => {
-            let env = state.environments.iter().find(|e| e.is_active);
+            let env = state.active_env_for_resolve();
             let tab = state.tabs.active_tab_mut();
-            tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env);
+            tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
             tab.ws.connecting = true;
             tab.ws.connected = false;
             tab.ws.messages.clear();
@@ -1512,6 +1512,8 @@ mod curl_export_tests {
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         };
 
         let cmd = curl::export(&tab.to_request().resolve(Some(&env))).unwrap();

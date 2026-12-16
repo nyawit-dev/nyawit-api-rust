@@ -344,7 +344,8 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         &collection_variables,
         global_env.as_ref(),
         active_env.as_ref(),
-    );
+    )
+    .map(|env| crate::domain::environment::with_process_env(&env, &state.process_env));
     if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
         state.status_message = Some(warning);
     }
@@ -634,6 +635,8 @@ mod tests {
             name: "env".into(),
             variables: [("token".to_owned(), "old".to_owned())].into(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }];
         let (url, server) =
             serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
@@ -818,12 +821,16 @@ mod tests {
                 name: "Global".into(),
                 variables: [("token".to_owned(), "from-global".to_owned())].into(),
                 is_active: false,
+                var_meta: Default::default(),
+                extends: None,
             },
             AppEnvironment {
                 id: "env".into(),
                 name: "env".into(),
                 variables: std::collections::HashMap::new(),
                 is_active: true,
+                var_meta: Default::default(),
+                extends: None,
             },
         ];
         let tab = state.tabs.active_tab_mut();

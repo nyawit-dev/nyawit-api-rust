@@ -219,11 +219,22 @@ fn form_field(
 }
 
 fn environment(name: String, variables: HashMap<String, String>) -> AppEnvironment {
+    environment_with(name, variables, Default::default(), None)
+}
+
+fn environment_with(
+    name: String,
+    variables: HashMap<String, String>,
+    var_meta: std::collections::BTreeMap<String, nyawit_core::domain::environment::EnvVarMeta>,
+    extends: Option<String>,
+) -> AppEnvironment {
     AppEnvironment {
         id: uuid::Uuid::new_v4().to_string(),
         name,
         variables,
         is_active: false,
+        var_meta,
+        extends,
     }
 }
 
@@ -627,6 +638,56 @@ fn variables(value: Option<&Value>) -> HashMap<String, String> {
         .collect()
 }
 
+/// An environment file's variables with their metadata, keeping
+/// disabled rows (resolution skips them) instead of dropping them.
+fn variables_with_meta(
+    value: Option<&Value>,
+) -> (
+    HashMap<String, String>,
+    std::collections::BTreeMap<String, nyawit_core::domain::environment::EnvVarMeta>,
+) {
+    use nyawit_core::domain::environment::EnvVarMeta;
+    let mut out = HashMap::new();
+    let mut var_meta = std::collections::BTreeMap::new();
+    if let Some(Value::Array(rows)) = value {
+        for row in rows {
+            let name = text_of(field(row, "name").or_else(|| field(row, "key")));
+            if name.is_empty() {
+                continue;
+            }
+            let disabled = row
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || row.get("enabled").and_then(Value::as_bool) == Some(false);
+            let meta = EnvVarMeta {
+                enabled: !disabled,
+                secret: row.get("secret").and_then(Value::as_bool).unwrap_or(false),
+                var_type: {
+                    let kind = text_of(field(row, "type"));
+                    (!kind.is_empty()).then_some(kind)
+                },
+                description: {
+                    let text = text_of(field(row, "description"));
+                    (!text.is_empty()).then_some(text)
+                },
+            };
+            if meta != EnvVarMeta::default() {
+                var_meta.insert(name.clone(), meta);
+            }
+            out.insert(name, text_of(field(row, "value")));
+        }
+    } else {
+        out.extend(variables(value));
+    }
+    (out, var_meta)
+}
+
+fn extends_of(value: &Value) -> Option<String> {
+    let parent = text_of(field(value, "extends"));
+    (!parent.is_empty()).then_some(parent)
+}
+
 fn yaml_environments(root: &Value) -> Vec<AppEnvironment> {
     let lists = [
         root.get("config").and_then(|c| c.get("environments")),
@@ -642,7 +703,8 @@ fn yaml_environments(root: &Value) -> Vec<AppEnvironment> {
             if name.is_empty() {
                 continue;
             }
-            environments.push(environment(name, variables(field(env, "variables"))));
+            let (vars, meta) = variables_with_meta(field(env, "variables"));
+            environments.push(environment_with(name, vars, meta, extends_of(env)));
         }
     }
     environments
@@ -658,14 +720,17 @@ fn yaml_environment_only(root: &Value) -> Option<ImportOutcome> {
         return None;
     }
     let name = text_of(field(root, "name"));
+    let (vars, meta) = variables_with_meta(field(root, "variables"));
     Some(ImportOutcome {
-        environments: vec![environment(
+        environments: vec![environment_with(
             if name.is_empty() {
                 "Imported from Bruno".to_owned()
             } else {
                 name
             },
-            variables(field(root, "variables")),
+            vars,
+            meta,
+            extends_of(root),
         )],
         ..ImportOutcome::default()
     })
@@ -1725,16 +1790,38 @@ pub fn export_yaml_with_environments(
     if !environments.is_empty() {
         root["config"] = json!({
             "environments": environments.iter().map(|env| {
-                json!({
+                let mut entry = json!({
                     "name": env.name,
                     "variables": exported_variables(env, options).into_iter().map(|(name, value, secret)| {
-                        if secret {
+                        let meta = env.var_meta.get(&name);
+                        let is_secret = secret
+                            || (meta.is_some_and(|m| m.secret) && !options.include_secrets);
+                        let mut variable = if is_secret {
                             json!({ "name": name, "secret": true })
                         } else {
                             json!({ "name": name, "value": value.unwrap_or_default() })
+                        };
+                        if let Some(meta) = meta {
+                            if !meta.enabled {
+                                variable["enabled"] = json!(false);
+                            }
+                            if let Some(kind) = &meta.var_type {
+                                variable["type"] = json!(kind);
+                            }
+                            if let Some(description) = &meta.description {
+                                variable["description"] = json!(description);
+                            }
+                            if meta.secret && !is_secret {
+                                variable["secret"] = json!(true);
+                            }
                         }
+                        variable
                     }).collect::<Vec<_>>(),
-                })
+                });
+                if let Some(parent) = &env.extends {
+                    entry["extends"] = json!(parent);
+                }
+                entry
             }).collect::<Vec<_>>(),
         });
     }

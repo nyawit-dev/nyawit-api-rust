@@ -651,6 +651,8 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
             name: collection.collection.name.clone(),
             variables: variables.into_iter().collect(),
             is_active: false,
+            var_meta: Default::default(),
+            extends: None,
         })
         .into_iter()
         .collect();
@@ -1552,6 +1554,8 @@ pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
             name: name.to_owned(),
             variables,
             is_active: false,
+            var_meta: Default::default(),
+            extends: None,
         }],
         warnings,
         ..ImportOutcome::default()

@@ -250,6 +250,8 @@ fn saved_workspace(data_dir: &Path, base: &str) {
         ]
         .into(),
         is_active: false,
+        var_meta: Default::default(),
+        extends: None,
     };
     let mut changes = vec![
         Change::PutCollection(collection),
@@ -557,5 +559,56 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
     assert_eq!(
         report["requests"][0]["tests"],
         serde_json::json!([{ "name": "global", "passed": true }])
+    );
+}
+
+#[test]
+fn a_bruno_workspace_folder_runs_its_collections_with_folder_env_and_dotenv() {
+    let dir = TempDir::new("cli-workspace");
+    let (base, server) = serve();
+    let ws = dir.path().join("ws");
+    let auth = ws.join("collections/auth");
+    std::fs::create_dir_all(auth.join("environments")).unwrap();
+    std::fs::write(
+        ws.join("workspace.yml"),
+        "opencollection: 1.0.0\ninfo:\n  name: \"ws\"\n  type: workspace\n\ncollections:\n  - name: \"auth\"\n    path: \"collections/auth\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        auth.join("opencollection.yml"),
+        "opencollection: 1.0.0\ninfo:\n  name: \"auth\"\n  type: collection\n",
+    )
+    .unwrap();
+    std::fs::write(
+        auth.join("ping.yml"),
+        "info:\n  name: ping\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: \"{{base_url}}/ok\"\n  headers:\n    - name: X-Token\n      value: \"{{token}}\"\n    - name: X-Proc\n      value: \"{{process.env.PROCESS_TOKEN}}\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        auth.join("environments/dev.yml"),
+        format!("name: dev\nvariables:\n  - name: base_url\n    value: {base}\n  - name: token\n    value: folder-tok\n"),
+    )
+    .unwrap();
+    std::fs::write(ws.join(".env"), "PROCESS_TOKEN=proc-tok\n").unwrap();
+
+    let output = cli(&["run", &ws.to_string_lossy(), "--env", "dev"]);
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let heads = heads(&server);
+    assert_eq!(heads.len(), 1, "{heads:?}");
+    assert!(heads[0].starts_with("GET /ok "), "{}", heads[0]);
+    assert!(
+        heads[0].to_lowercase().contains("x-token: folder-tok"),
+        "{}",
+        heads[0]
+    );
+    assert!(
+        heads[0].to_lowercase().contains("x-proc: proc-tok"),
+        "{}",
+        heads[0]
     );
 }

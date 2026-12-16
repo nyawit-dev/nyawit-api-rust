@@ -8,12 +8,12 @@ Usage: nyawit-cli run <SOURCE> [OPTIONS]
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
 
-SOURCE is a collection file (Nyawit API or Postman), or the name or id of a
-collection saved in the app.
+SOURCE is a collection file (Nyawit API or Postman), a Bruno collection or
+workspace folder, or the name or id of a collection saved in the app.
 
 Options:
   --request <NAME>   Send only the requests with this name or id
-  --env <NAME>       Expand {{variables}} from this saved environment (name or id)
+  --env <NAME>       Expand {{variables}} from this environment (saved, or in the folder)
   --var <KEY=VALUE>  Set a variable, over --env; repeatable
   --timeout <MS>     Timeout per request, in milliseconds [default: 30000]
   --insecure         Accept invalid TLS certificates

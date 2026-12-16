@@ -35,18 +35,52 @@ pub struct DataDirLock {
 }
 
 pub fn open_app_data(data_dir: &Path) -> Result<AppData, String> {
+    open_app_data_with_state(data_dir, data_dir)
+}
+
+/// Like [`open_app_data`], but the store's local state (session,
+/// history, secrets) lives under `state_dir` instead of the workspace
+/// folder — for Bruno workspaces, whose folders stay pure.
+pub fn open_app_data_with_state(data_dir: &Path, state_dir: &Path) -> Result<AppData, String> {
     create_private_dir(data_dir)
         .map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
     let lock =
         lock_dir(data_dir).map_err(|e| format!("cannot lock {}: {e}", data_dir.display()))?;
     let read_only = lock.is_none().then_some(ReadOnly::InUse);
     let lock = lock.unwrap_or(DataDirLock { _file: None });
-    let store = FileStore::open(data_dir).map_err(|e| e.to_string())?;
+    let store = FileStore::open_with_state(data_dir, state_dir).map_err(|e| e.to_string())?;
     Ok(AppData {
         store,
         read_only,
         lock,
     })
+}
+
+/// Copies a workspace folder's legacy `.nyawit/` state directory into
+/// `state_dir` when the destination has none yet — the one-time move
+/// when a workspace transitions to state-outside-the-folder. A copy,
+/// not a move: the originals stay until the new home has proven itself,
+/// and a destination that already has state is never overwritten.
+pub fn migrate_local_state(workspace: &Path, state_dir: &Path) -> std::io::Result<()> {
+    let from = workspace.join(".nyawit");
+    let to = state_dir.join(".nyawit");
+    if !from.is_dir() || to.exists() {
+        return Ok(());
+    }
+    copy_recursive(&from, &to)
+}
+
+fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_recursive(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn lock_dir(data_dir: &Path) -> io::Result<Option<DataDirLock>> {

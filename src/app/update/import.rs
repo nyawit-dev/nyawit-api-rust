@@ -49,7 +49,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             Task::none()
         }
 
-        ImportMsg::ExportCollectionJson(col_id) => {
+        ImportMsg::ExportCollectionNyawit(col_id) => {
             export_collection(state, &col_id, Format::Nyawit)
         }
         ImportMsg::ExportCollection(col_id) => export_collection(state, &col_id, Format::Postman),
@@ -75,13 +75,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
                 crate::services::import::ExportOptions::default(),
             );
             let file_name = "nyawit-collections.yml".to_owned();
-            save_text(
-                file_name,
-                "Export All Collections",
-                "YAML",
-                &["yml"],
-                yaml,
-            )
+            save_text(file_name, "Export All Collections", "YAML", &["yml"], yaml)
         }
 
         ImportMsg::SampleRequested => Task::batch([
@@ -151,7 +145,7 @@ fn fetch_source(
         Err(e) => return Task::done(done(Err(format!("Couldn't set up the HTTP client: {e}")))),
     };
     let transport = ReqwestTransport::new(client);
-    let env = state.active_env().cloned();
+    let env = state.active_env_for_resolve();
     let options = SendOptions {
         timeout: state.request_timeout(),
         body_limit: crate::consts::IMPORT_FILE_LIMIT,

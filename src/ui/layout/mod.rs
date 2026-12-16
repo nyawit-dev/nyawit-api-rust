@@ -883,6 +883,8 @@ mod undo_key_tests {
             name: "dev".into(),
             variables: Default::default(),
             is_active: false,
+            var_meta: Default::default(),
+            extends: None,
         };
         state.sidebar.undo = Some(Undo {
             seq: 1,

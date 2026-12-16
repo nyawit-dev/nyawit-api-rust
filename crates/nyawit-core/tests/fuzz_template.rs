@@ -117,6 +117,8 @@ fn env(vars: &[(&str, &str)]) -> AppEnvironment {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect::<HashMap<_, _>>(),
         is_active: true,
+        var_meta: Default::default(),
+        extends: None,
     }
 }
 

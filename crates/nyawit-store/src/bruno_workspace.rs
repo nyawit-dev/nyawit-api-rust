@@ -52,6 +52,16 @@ pub struct WorkspaceCollectionRef {
 pub struct WorkspaceManifest {
     pub name: String,
     pub collections: Vec<WorkspaceCollectionRef>,
+    /// Top-level keys this build does not model (API specifications,
+    /// future Bruno fields), carried through verbatim so rewriting the
+    /// manifest for a remote change never drops them.
+    pub extra: serde_yaml::Value,
+    /// Unknown keys inside `info`, likewise preserved.
+    pub info_extra: serde_yaml::Value,
+}
+
+fn empty_mapping() -> serde_yaml::Value {
+    serde_yaml::Value::Mapping(serde_yaml::Mapping::default())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -176,7 +186,35 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
             });
         }
     }
-    Ok(WorkspaceManifest { name, collections })
+    // Unknown keys survive the round trip: a manifest Bruno grows new
+    // fields in must not lose them the first time Nyawit rewrites it
+    // (e.g. to record a collection's remote).
+    let yaml_value: serde_yaml::Value =
+        serde_yaml::from_str(&text).unwrap_or(serde_yaml::Value::Null);
+    let extras_of = |value: &serde_yaml::Value, known: &[&str]| {
+        let mut extra = serde_yaml::Mapping::new();
+        if let serde_yaml::Value::Mapping(map) = value {
+            for (key, item) in map {
+                if let Some(key_text) = key.as_str()
+                    && !known.contains(&key_text)
+                {
+                    extra.insert(key.clone(), item.clone());
+                }
+            }
+        }
+        serde_yaml::Value::Mapping(extra)
+    };
+    let extra = extras_of(&yaml_value, &["opencollection", "info", "collections"]);
+    let info_extra = match yaml_value.get("info") {
+        Some(info) => extras_of(info, &["name", "type"]),
+        None => empty_mapping(),
+    };
+    Ok(WorkspaceManifest {
+        name,
+        collections,
+        extra,
+        info_extra,
+    })
 }
 
 /// Writes the manifest at `root` in Bruno's shape. Entries keep the
@@ -203,11 +241,37 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
             entry
         })
         .collect();
-    let document = json!({
-        "opencollection": "1.0.0",
-        "info": { "name": manifest.name, "type": "workspace" },
-        "collections": collections,
-    });
+    // Preserved unknown keys go in first; the keys this build owns
+    // overwrite them, so a rewrite never duplicates or loses a field
+    // Bruno added.
+    let mut root_map = serde_json::Map::new();
+    if let serde_yaml::Value::Mapping(extra) = &manifest.extra {
+        for (key, value) in extra {
+            if let Some(key) = key.as_str() {
+                root_map.insert(
+                    key.to_owned(),
+                    serde_json::to_value(value).unwrap_or(Value::Null),
+                );
+            }
+        }
+    }
+    let mut info = serde_json::Map::new();
+    if let serde_yaml::Value::Mapping(extra) = &manifest.info_extra {
+        for (key, value) in extra {
+            if let Some(key) = key.as_str() {
+                info.insert(
+                    key.to_owned(),
+                    serde_json::to_value(value).unwrap_or(Value::Null),
+                );
+            }
+        }
+    }
+    info.insert("name".to_owned(), json!(manifest.name));
+    info.insert("type".to_owned(), json!("workspace"));
+    root_map.insert("opencollection".to_owned(), json!("1.0.0"));
+    root_map.insert("info".to_owned(), Value::Object(info));
+    root_map.insert("collections".to_owned(), Value::Array(collections));
+    let document = Value::Object(root_map);
     let text = serde_yaml::to_string(&document).expect("plain data always serializes");
     atomic_write(&root.join(WORKSPACE_YML), &text)
 }
@@ -266,8 +330,21 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
         &WorkspaceManifest {
             name: name.to_owned(),
             collections: Vec::new(),
+            extra: empty_mapping(),
+            info_extra: empty_mapping(),
         },
     )
+}
+
+/// Where a Bruno workspace's app state lives: under the data
+/// directory, keyed by the workspace folder's stable hash — so the
+/// workspace folder itself carries no `.nyawit/` at all.
+pub fn state_dir_for(data_dir: &Path, workspace: &Path) -> PathBuf {
+    let key = stable_id(&format!(
+        "workspace:{}",
+        normalize(workspace).to_string_lossy().replace('\\', "/")
+    ));
+    data_dir.join("state").join(key)
 }
 
 fn root_seed(root: &Path) -> String {
@@ -342,16 +419,36 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
             .variables
             .iter()
             .map(|(name, value)| {
-                if nyawit_core::secrets::is_credential_name(name)
-                    && nyawit_core::secrets::is_secret_value(value)
-                {
+                let meta = env.var_meta.get(name);
+                let is_secret = meta.is_some_and(|m| m.secret)
+                    || (nyawit_core::secrets::is_credential_name(name)
+                        && nyawit_core::secrets::is_secret_value(value));
+                let mut variable = if is_secret {
                     json!({ "name": name, "secret": true })
                 } else {
                     json!({ "name": name, "value": value })
+                };
+                if let Some(meta) = meta {
+                    if !meta.enabled {
+                        variable["enabled"] = json!(false);
+                    }
+                    if let Some(kind) = &meta.var_type {
+                        variable["type"] = json!(kind);
+                    }
+                    if let Some(description) = &meta.description {
+                        variable["description"] = json!(description);
+                    }
+                    if meta.secret && !is_secret {
+                        variable["secret"] = json!(true);
+                    }
                 }
+                variable
             })
             .collect();
-        let document = json!({ "name": env.name, "variables": variables });
+        let mut document = json!({ "name": env.name, "variables": variables });
+        if let Some(parent) = &env.extends {
+            document["extends"] = json!(parent);
+        }
         let text = serde_yaml::to_string(&document).expect("plain data always serializes");
         let relative = format!("{}.yml", slug(&env.name));
         atomic_write(&dir.join(&relative), &text)?;
@@ -439,6 +536,8 @@ mod tests {
                     remote: Some("https://github.com/x/pay.git".to_owned()),
                 },
             ],
+            extra: empty_mapping(),
+            info_extra: empty_mapping(),
         };
         write_manifest(&root, &manifest).unwrap();
         let text = fs::read_to_string(root.join(WORKSPACE_YML)).unwrap();
@@ -448,6 +547,33 @@ mod tests {
 
         let back = read_manifest(&root).unwrap();
         assert_eq!(back, manifest);
+    }
+
+    #[test]
+    fn unknown_manifest_fields_survive_a_rewrite() {
+        let dir = TempDir::new("bruno-workspace-passthrough");
+        let root = dir.path().join("ws");
+        fs::create_dir_all(root.join("collections/auth")).unwrap();
+        fs::write(
+            root.join(WORKSPACE_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: \"ws\"\n  type: workspace\n  description: kept\napis:\n  - name: petstore\n    path: specs/petstore.yml\ncollections:\n  - name: \"auth\"\n    path: \"collections/auth\"\n",
+        )
+        .unwrap();
+        let manifest = read_manifest(&root).unwrap();
+        set_collection_remote(
+            &root,
+            &root.join("collections/auth"),
+            Some("https://github.com/x/auth.git"),
+        )
+        .unwrap();
+        let text = fs::read_to_string(root.join(WORKSPACE_YML)).unwrap();
+        assert!(text.contains("petstore"), "apis survive: {text}");
+        assert!(
+            text.contains("description: kept"),
+            "info extras survive: {text}"
+        );
+        assert!(text.contains("https://github.com/x/auth.git"), "{text}");
+        let _ = manifest;
     }
 
     #[test]
@@ -600,6 +726,42 @@ mod tests {
             "template envs are workspace globals"
         );
         assert!(crate::bruno_workspace::is_workspace(&root));
+    }
+
+    #[test]
+    fn state_lives_outside_the_workspace_folder_and_migrates_once() {
+        use nyawit_core::store::SessionStore as _;
+
+        let dir = TempDir::new("bruno-workspace-state");
+        let workspace = dir.path().join("ws");
+        let state = state_dir_for(dir.path(), &workspace);
+
+        // Legacy state from before the split moves over exactly once.
+        fs::create_dir_all(workspace.join(".nyawit")).unwrap();
+        fs::write(workspace.join(".nyawit/session.json"), "{\"tab\":1}").unwrap();
+        crate::data_dir::migrate_local_state(&workspace, &state).unwrap();
+        assert_eq!(
+            fs::read_to_string(state.join(".nyawit/session.json")).unwrap(),
+            "{\"tab\":1}"
+        );
+        fs::write(state.join(".nyawit/session.json"), "{\"tab\":2}").unwrap();
+        crate::data_dir::migrate_local_state(&workspace, &state).unwrap();
+        assert_eq!(
+            fs::read_to_string(state.join(".nyawit/session.json")).unwrap(),
+            "{\"tab\":2}",
+            "an existing state home is never overwritten"
+        );
+
+        let mut store = crate::FileStore::open_with_state(&workspace, &state).unwrap();
+        store
+            .save_session(&serde_json::json!({ "tab": 3 }))
+            .unwrap();
+        let loaded: Option<serde_json::Value> = store.load_session().unwrap();
+        assert_eq!(loaded.unwrap()["tab"], 3);
+        assert!(
+            state.join(".nyawit/session.json").is_file(),
+            "the session landed in the state home"
+        );
     }
 
     #[test]

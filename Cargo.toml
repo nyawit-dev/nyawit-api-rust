@@ -166,6 +166,7 @@ nyawit-store.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml.workspace = true
 
 # Inline file data in form fields
 base64.workspace = true
@@ -191,7 +192,6 @@ nyawit-script.workspace = true
 
 [dev-dependencies]
 nyawit-testkit.workspace = true
-serde_yaml.workspace = true
 # Tests drive the app's tasks to completion.
 iced_runtime = "0.14"
 

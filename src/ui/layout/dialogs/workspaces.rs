@@ -2,7 +2,7 @@
 //! for confirmation. A refused name stays in the dialog with the reason.
 
 use iced::Element;
-use iced::widget::{Space, button, column, text};
+use iced::widget::{Space, button, column, row, text};
 use iced::{Background, Border, Length};
 
 use rust_i18n::t;
@@ -26,6 +26,7 @@ pub(in crate::ui::layout) fn workspace_dialog(state: &AppState) -> Element<'_, M
         WorkspaceDialog::Create {
             name,
             template,
+            location,
             error,
         } => {
             let field = name_field(t, t!("dialog.workspace_name_placeholder").to_string(), name)
@@ -73,9 +74,26 @@ pub(in crate::ui::layout) fn workspace_dialog(state: &AppState) -> Element<'_, M
                     }),
                 );
             }
+            let location_text = location.as_ref().map_or_else(
+                || t!("dialog.workspace_location_default").to_string(),
+                |path| path.display().to_string(),
+            );
             let mut body = column![
                 translated_label(t, t!("dialog.name_label").to_string()),
                 field,
+                Space::new().height(SPACE_MD),
+                translated_label(t, t!("dialog.workspace_location_label").to_string()),
+                row![
+                    text(location_text).size(TEXT_SM).color(t.text),
+                    Space::new().width(Length::Fill),
+                    button(
+                        text(t!("dialog.browse").to_string())
+                            .size(TEXT_SM)
+                            .color(t.text)
+                    )
+                    .on_press(send(WorkspaceMsg::CreateLocationBrowse))
+                    .padding([SPACE_XS, SPACE_MD]),
+                ],
                 Space::new().height(SPACE_MD),
                 templates,
                 Space::new().height(SPACE_XS),

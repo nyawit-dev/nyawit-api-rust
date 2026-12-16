@@ -190,6 +190,8 @@ fn import_environments(resources: &[Value]) -> Vec<AppEnvironment> {
                 name: text_field(r, "name").unwrap_or("Base Environment".to_owned()),
                 variables,
                 is_active: false,
+                var_meta: Default::default(),
+                extends: None,
             })
         })
         .collect()

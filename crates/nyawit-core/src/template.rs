@@ -256,6 +256,8 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }
     }
 
@@ -456,6 +458,8 @@ mod tests {
             name: "test".to_owned(),
             variables,
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         };
         // v0..v9 expand (10 nested expansions); v10 is past the limit.
         assert_eq!(substitute("{{v0}}", Some(&deep)), "{{v10}}");

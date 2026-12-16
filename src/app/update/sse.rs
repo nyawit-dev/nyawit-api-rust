@@ -18,7 +18,7 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
                 tab.sse.error = Some(error);
                 return Task::none();
             }
-            let env = state.active_env().cloned();
+            let env = state.active_env_for_resolve();
             let env = env.as_ref();
             let tab = state.tabs.active_tab_mut();
             if !tab.is_sse() || tab.sse.connecting || tab.sse.connected {
@@ -154,6 +154,8 @@ mod tests {
             ]
             .into(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }];
         let tab = state.tabs.active_tab_mut();
         tab.set_url("sse://{{host}}/stream".to_owned());

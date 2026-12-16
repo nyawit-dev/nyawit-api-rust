@@ -12,7 +12,7 @@ use crate::state::tabs::RequestTabState;
 pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     match msg {
         GrpcMsg::Discover => {
-            let env = state.active_env().cloned();
+            let env = state.active_env_for_resolve();
             let tab = state.tabs.active_tab_mut();
             if !tab.is_grpc() || tab.grpc.discovering || tab.grpc.calling {
                 return Task::none();
@@ -115,7 +115,7 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
 /// and metadata (the tab's enabled header rows, `{{variables}}` expanded,
 /// keys lowercased as gRPC metadata requires), then performs the call.
 fn call(state: &mut AppState) -> Task<Message> {
-    let env = state.active_env().cloned();
+    let env = state.active_env_for_resolve();
     let tab = state.tabs.active_tab_mut();
     if !tab.is_grpc() || tab.grpc.discovering || tab.grpc.calling {
         return Task::none();
@@ -450,6 +450,8 @@ mod tests {
             name: "e".into(),
             variables: [("host".to_owned(), "api.example".to_owned())].into(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         }];
         send(&mut state, GrpcMsg::Discover);
         let grpc = &state.tabs.active_tab().grpc;

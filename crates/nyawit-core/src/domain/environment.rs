@@ -2,6 +2,36 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+/// Per-variable metadata, as Bruno environment files carry it alongside
+/// each value. A variable without an entry is enabled, not secret, and
+/// has no description or declared type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvVarMeta {
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub var_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+impl Default for EnvVarMeta {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            secret: false,
+            var_type: None,
+            description: None,
+        }
+    }
+}
+
 /// A named set of `{{variable}}` values.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppEnvironment {
@@ -9,6 +39,21 @@ pub struct AppEnvironment {
     pub name: String,
     pub variables: HashMap<String, String>,
     pub is_active: bool,
+    /// Metadata per variable name (Bruno's `enabled`/`secret`/`type`/
+    /// `description`); absent entries are the defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub var_meta: BTreeMap<String, EnvVarMeta>,
+    /// The parent environment (by name, same scope) this one inherits
+    /// from, Bruno's `extends`: the child's own variables win.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+}
+
+impl AppEnvironment {
+    /// Whether the named variable is enabled here (default: yes).
+    pub fn var_enabled(&self, name: &str) -> bool {
+        self.var_meta.get(name).is_none_or(|meta| meta.enabled)
+    }
 }
 
 /// The id of the global-scope environment: an ordinary
@@ -47,12 +92,97 @@ pub fn global_environment(environments: &[AppEnvironment]) -> Option<&AppEnviron
 /// only when no layer defines anything, so callers can pass the result
 /// straight to `resolve`-style APIs that take an optional environment.
 ///
-fn extend_variables(variables: &mut HashMap<String, String>, layer: &HashMap<String, String>) {
-    variables.extend(
-        layer
-            .iter()
-            .map(|(name, value)| (name.clone(), value.clone())),
-    );
+/// Extends `variables` with one environment's variables, skipping the
+/// ones its metadata disables.
+fn extend_env(variables: &mut HashMap<String, String>, env: &AppEnvironment) {
+    for (name, value) in &env.variables {
+        if env.var_enabled(name) {
+            variables.insert(name.clone(), value.clone());
+        }
+    }
+}
+
+/// The environment viewed through its `extends` chain: parents first
+/// (each looked up by name among `candidates`, cycle-safe), the child
+/// last so its own values win. The result is a plain environment with
+/// no parent — merging is computed at runtime and never written back,
+/// exactly as Bruno treats inheritance. A missing parent ends the
+/// chain; disabled variables of every layer stay out.
+pub fn flattened(env: &AppEnvironment, candidates: &[AppEnvironment]) -> AppEnvironment {
+    let mut chain: Vec<&AppEnvironment> = Vec::new();
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut current = env;
+    loop {
+        chain.push(current);
+        let Some(parent_name) = current.extends.as_ref() else {
+            break;
+        };
+        if !seen.insert(parent_name.clone()) {
+            break;
+        }
+        match candidates.iter().find(|c| &c.name == parent_name) {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    chain.reverse();
+    let mut out = env.clone();
+    out.variables = HashMap::new();
+    out.var_meta = BTreeMap::new();
+    out.extends = None;
+    for layer in chain {
+        extend_env(&mut out.variables, layer);
+        out.var_meta.extend(
+            layer
+                .var_meta
+                .iter()
+                .map(|(name, meta)| (name.clone(), meta.clone())),
+        );
+    }
+    out
+}
+
+/// `env` with `process.env.*` entries injected from a parsed `.env`
+/// file, so `{{process.env.API_KEY}}` resolves like any variable —
+/// Bruno's way of keeping secrets out of the committed files.
+pub fn with_process_env(env: &AppEnvironment, process: &HashMap<String, String>) -> AppEnvironment {
+    let mut out = env.clone();
+    for (key, value) in process {
+        out.variables
+            .insert(format!("process.env.{key}"), value.clone());
+    }
+    out
+}
+
+/// Parses a `.env` file: `KEY=VALUE` lines, `#` comments, optional
+/// `export` prefix and single/double quotes around values.
+pub fn parse_dotenv(text: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let value = value.trim();
+        let value = if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
+        {
+            &value[1..value.len() - 1]
+        } else {
+            value
+        };
+        out.insert(key.to_owned(), value.to_owned());
+    }
+    out
 }
 
 /// When the active environment *is* the global scope it is applied once,
@@ -68,12 +198,18 @@ pub fn merged_variables(
     }
     let active_is_global = active.is_some_and(is_global_environment);
     let mut variables: HashMap<String, String> = HashMap::new();
+    let mut var_meta: BTreeMap<String, EnvVarMeta> = BTreeMap::new();
     match global {
-        Some(global) => extend_variables(&mut variables, &global.variables),
+        Some(global) => {
+            extend_env(&mut variables, global);
+            var_meta.extend(global.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
         // The active environment is the global scope and no global was
         // handed over separately: it still forms the bottom layer.
         None if active_is_global => {
-            extend_variables(&mut variables, &active.expect("checked above").variables);
+            let active = active.expect("checked above");
+            extend_env(&mut variables, active);
+            var_meta.extend(active.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         None => {}
     }
@@ -83,7 +219,8 @@ pub fn merged_variables(
             .map(|(name, value)| (name.clone(), value.clone())),
     );
     if let Some(active) = active.filter(|active| !is_global_environment(active)) {
-        extend_variables(&mut variables, &active.variables);
+        extend_env(&mut variables, active);
+        var_meta.extend(active.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
     let (id, name, is_active) = match active {
         Some(active) => (active.id.clone(), active.name.clone(), active.is_active),
@@ -97,6 +234,8 @@ pub fn merged_variables(
         name,
         variables,
         is_active,
+        var_meta,
+        extends: None,
     })
 }
 
@@ -114,6 +253,8 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
             is_active,
+            var_meta: BTreeMap::new(),
+            extends: None,
         }
     }
 
@@ -245,5 +386,78 @@ mod tests {
             Some(GLOBAL_ENVIRONMENT_ID)
         );
         assert!(global_environment(std::slice::from_ref(&other)).is_none());
+    }
+
+    #[test]
+    fn disabled_variables_do_not_resolve() {
+        let mut active = env("env-1", "Staging", &[("on", "1"), ("off", "2")], true);
+        active.var_meta.insert(
+            "off".to_owned(),
+            EnvVarMeta {
+                enabled: false,
+                ..EnvVarMeta::default()
+            },
+        );
+        let merged = merged_variables(&BTreeMap::new(), None, Some(&active)).unwrap();
+        assert_eq!(merged.variables.get("on").map(String::as_str), Some("1"));
+        assert!(!merged.variables.contains_key("off"), "disabled stays out");
+    }
+
+    #[test]
+    fn extends_chains_merge_parent_first_and_survive_cycles() {
+        let base = env(
+            "e-base",
+            "base",
+            &[("url", "https://base"), ("shared", "base")],
+            false,
+        );
+        let mut mid = env(
+            "e-mid",
+            "mid",
+            &[("shared", "mid"), ("mid_only", "m")],
+            false,
+        );
+        mid.extends = Some("base".to_owned());
+        let mut leaf = env("e-leaf", "leaf", &[("shared", "leaf")], true);
+        leaf.extends = Some("mid".to_owned());
+        let all = vec![base, mid.clone(), leaf.clone()];
+
+        let flat = flattened(&leaf, &all);
+        assert_eq!(flat.variables["shared"], "leaf", "the child wins");
+        assert_eq!(
+            flat.variables["url"], "https://base",
+            "the grandparent fills in"
+        );
+        assert_eq!(flat.variables["mid_only"], "m");
+        assert_eq!(flat.extends, None, "flattening consumes the link");
+
+        // A cycle (a extends b, b extends a) stops instead of looping.
+        let mut a = env("e-a", "a", &[("x", "a")], false);
+        a.extends = Some("b".to_owned());
+        let mut b = env("e-b", "b", &[("y", "b")], false);
+        b.extends = Some("a".to_owned());
+        let both = vec![a.clone(), b];
+        let flat = flattened(&a, &both);
+        assert_eq!(flat.variables["x"], "a");
+        assert_eq!(flat.variables["y"], "b");
+    }
+
+    #[test]
+    fn dotenv_parses_and_process_env_substitutes() {
+        let parsed = parse_dotenv(
+            "# comment\nexport API_KEY=\"s3cret\"\nPLAIN=hello\nQUOTED='a b'\nNO_EQUALS\nEMPTY=\n",
+        );
+        assert_eq!(parsed["API_KEY"], "s3cret");
+        assert_eq!(parsed["PLAIN"], "hello");
+        assert_eq!(parsed["QUOTED"], "a b");
+        assert_eq!(parsed["EMPTY"], "");
+        assert!(!parsed.contains_key("NO_EQUALS"));
+
+        let env = env("env-1", "Staging", &[("host", "h")], true);
+        let injected = with_process_env(&env, &parsed);
+        assert_eq!(
+            substitute("{{host}}/{{process.env.API_KEY}}", Some(&injected)),
+            "h/s3cret"
+        );
     }
 }

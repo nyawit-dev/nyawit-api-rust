@@ -42,6 +42,8 @@ fn environment(id: &str, active: bool) -> AppEnvironment {
             .into_iter()
             .collect(),
         is_active: active,
+        var_meta: Default::default(),
+        extends: None,
     }
 }
 

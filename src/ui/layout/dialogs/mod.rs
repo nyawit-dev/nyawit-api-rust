@@ -240,10 +240,10 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         option(
             t,
             icons::braces(),
-            "Nyawit API JSON",
+            "Nyawit API YAML",
             t!("dialog.export_nyawit_desc").to_string(),
             None,
-            Message::Import(ImportMsg::ExportCollectionJson(id)),
+            Message::Import(ImportMsg::ExportCollectionNyawit(id)),
         ),
         Space::new().height(SPACE_XL),
         crate::ui::settings::setting_row(
@@ -619,7 +619,7 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 t,
                 icons::folder(),
                 "Open project folder…",
-                "A whole Nyawit project folder (nyawit.collection.json, requests/, environments/)",
+                "A whole Nyawit project folder (nyawit.collection.yml, requests/, environments/)",
                 None,
                 Message::Import(ImportMsg::ImportCollectionFolder),
             ),

@@ -527,10 +527,13 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     state.store = None;
                     state._data_lock = None;
                     let reload_dir = state.workspace_dir.clone();
+                    let state_root =
+                        crate::app::boot::bruno_state_root(&state.data_dir, &reload_dir);
                     let loaded = crate::app::boot::load_workspace(
                         &reload_dir,
                         true,
                         Some(&state.collection_folders),
+                        state_root.as_deref(),
                     );
                     if loaded.storage_error.is_none()
                         && loaded.store.is_some()
@@ -654,6 +657,8 @@ mod response_tests {
             name: id.into(),
             variables: [("token".to_owned(), "old".to_owned())].into(),
             is_active,
+            var_meta: Default::default(),
+            extends: None,
         }
     }
 

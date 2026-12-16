@@ -24,6 +24,9 @@ pub(crate) struct Loaded {
 
 pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     let file = Path::new(&options.source);
+    if file.is_dir() {
+        return load_folder(file, options);
+    }
     let from_file = file.is_file();
     let saved = if from_file && options.env.is_none() {
         None
@@ -39,23 +42,107 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
         _ => (imported(file)?, Scripts::default()),
     };
     let mut env = match (&options.env, workspace) {
-        (Some(name), Some(ws)) => saved_env(ws, name)?,
+        (Some(name), Some(ws)) => {
+            let found = saved_env(ws, name)?;
+            nyawit_core::domain::environment::flattened(&found, &ws.environments)
+        }
         _ => AppEnvironment {
             id: "nyawit-cli".to_owned(),
             name: "nyawit-cli".to_owned(),
             variables: Default::default(),
             is_active: true,
+            var_meta: Default::default(),
+            extends: None,
         },
     };
-    for (key, value) in outcome.environments.into_iter().flat_map(|e| e.variables) {
-        env.variables.entry(key).or_insert(value);
+    let outcome_envs = outcome.environments;
+    let all_envs: Vec<AppEnvironment> = outcome_envs
+        .iter()
+        .map(|e| nyawit_core::domain::environment::flattened(e, &outcome_envs))
+        .collect();
+    for (key, value) in all_envs.iter().flat_map(|e| e.variables.iter()) {
+        env.variables
+            .entry(key.clone())
+            .or_insert_with(|| value.clone());
     }
     env.variables.extend(options.vars.iter().cloned());
+    let process = dotenv_in(&data_dir(options));
     Ok(Loaded {
         collections: outcome.collections,
         global,
-        env,
+        env: nyawit_core::domain::environment::with_process_env(&env, &process),
     })
+}
+
+/// A Bruno workspace or collection folder as the source, like
+/// `bru run` in a collection directory: the manifest's collections (or
+/// the folder's own collection) run in order, `--env` picks a folder or
+/// global environment by name, and `process.env.*` comes from the
+/// folder's `.env`.
+fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
+    let mut outcome = ImportOutcome::default();
+    if nyawit_store::bruno_workspace::is_workspace(dir) {
+        let manifest =
+            nyawit_store::bruno_workspace::read_manifest(dir).map_err(|e| e.to_string())?;
+        for reference in &manifest.collections {
+            let read = nyawit_store::collection_folder::read(&reference.path)
+                .map_err(|e| e.to_string())?;
+            outcome.collections.extend(read.collections);
+            outcome.environments.extend(read.environments);
+            outcome.warnings.extend(read.warnings);
+        }
+        outcome
+            .environments
+            .extend(nyawit_store::bruno_workspace::global_environments(dir));
+    } else if nyawit_store::collection_folder::is_collection_folder(dir) {
+        outcome = nyawit_store::collection_folder::read(dir).map_err(|e| e.to_string())?;
+    } else {
+        return Err(format!(
+            "{} is not a Bruno workspace or collection folder",
+            dir.display()
+        ));
+    }
+    for warning in &outcome.warnings {
+        eprintln!("nyawit-cli: {}: {warning}", dir.display());
+    }
+    let all_envs = outcome.environments.clone();
+    let flattened_all: Vec<AppEnvironment> = all_envs
+        .iter()
+        .map(|e| nyawit_core::domain::environment::flattened(e, &all_envs))
+        .collect();
+    let mut env = match &options.env {
+        Some(name) => {
+            let found = unique(&flattened_all, name, |e| (&e.id, &e.name), "environment")?;
+            found.clone()
+        }
+        None => AppEnvironment {
+            id: "nyawit-cli".to_owned(),
+            name: "nyawit-cli".to_owned(),
+            variables: Default::default(),
+            is_active: true,
+            var_meta: Default::default(),
+            extends: None,
+        },
+    };
+    for (key, value) in flattened_all.iter().flat_map(|e| e.variables.iter()) {
+        env.variables
+            .entry(key.clone())
+            .or_insert_with(|| value.clone());
+    }
+    env.variables.extend(options.vars.iter().cloned());
+    let process = dotenv_in(dir);
+    Ok(Loaded {
+        collections: outcome.collections,
+        global: Scripts::default(),
+        env: nyawit_core::domain::environment::with_process_env(&env, &process),
+    })
+}
+
+fn dotenv_in(dir: &Path) -> std::collections::HashMap<String, String> {
+    std::fs::read_to_string(dir.join(".env")).map_or_else(
+        |_| std::collections::HashMap::new(),
+        |text| nyawit_core::domain::environment::parse_dotenv(&text),
+    )
 }
 
 fn data_dir(options: &RunOptions) -> PathBuf {

@@ -102,6 +102,9 @@ pub enum SidebarMsg {
     /// Toggle the action menu of the tree row with this id.
     ContextMenuOpened(String),
     ContextMenuClosed,
+    /// A collection row's "Move into Workspace" (Bruno): move an external
+    /// collection folder into the active Bruno workspace's `collections/`.
+    MoveToWorkspace(String),
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
     /// Open the history entry with this id in a tab.
@@ -158,6 +161,22 @@ pub enum WorkspaceMsg {
     CollectionFolderOpen(std::path::PathBuf),
     /// Forget a registered collection folder (its files are untouched).
     CollectionFolderRemove(std::path::PathBuf),
+    /// Open an existing workspace folder (Bruno workspace or a legacy
+    /// native one) chosen in a folder picker, like Bruno's Open workspace.
+    OpenFolderRequested,
+    /// The open-workspace picker's result; `None` when cancelled.
+    FolderPickedForOpen(Option<std::path::PathBuf>),
+    /// Browse for the create dialog's folder location.
+    CreateLocationBrowse,
+    /// The location picker's result; `None` when cancelled.
+    CreateLocationPicked(Option<std::path::PathBuf>),
+    /// Pin or unpin a workspace (Bruno's favorites).
+    TogglePin(String),
+    /// Close a workspace: forget it without touching its files.
+    CloseWorkspace(String),
+    /// `git init` at the workspace root (Bruno's workspace-level repo,
+    /// tracking every collection in it).
+    GitInitWorkspace,
     /// Convert the active workspace-native collection into a
     /// Bruno-style folder under a picked parent folder, then register
     /// it and remove the workspace copy.
@@ -832,7 +851,7 @@ pub enum ImportMsg {
     /// The Export dialog's "Include secrets" switch.
     ExportIncludeSecretsToggled,
     ExportCollection(String),
-    ExportCollectionJson(String),
+    ExportCollectionNyawit(String),
     /// Export dialog: Bruno `OpenCollection` `.yml` file.
     ExportCollectionBrunoYaml(String),
     ExportAllCollections,

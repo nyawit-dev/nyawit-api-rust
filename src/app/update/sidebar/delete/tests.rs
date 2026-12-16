@@ -234,6 +234,8 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
             name: id.into(),
             variables: HashMap::from([("token".to_owned(), format!("{id}-secret"))]),
             is_active: active,
+            var_meta: Default::default(),
+            extends: None,
         };
         storage::save_environment(&state.db(), &env).unwrap();
         state.environments.push(env);

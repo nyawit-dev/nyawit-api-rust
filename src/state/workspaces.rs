@@ -12,6 +12,9 @@ pub enum WorkspaceDialog {
         name: String,
         /// Built-in template id (`nyawit_store::templates`), "blank" for none.
         template: String,
+        /// Where the workspace folder goes when the user browsed to a
+        /// location; `None` keeps the app-data default under the registry.
+        location: Option<std::path::PathBuf>,
         error: Option<String>,
     },
     Rename {
