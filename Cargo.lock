@@ -2245,6 +2245,8 @@ dependencies = [
 [[package]]
 name = "iced_aw"
 version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e676b8d322a419c7eef29cac1aa78e8afda6a9d2d4597483d42de3e90378fe2"
 dependencies = [
  "cfg-if",
  "chrono",
@@ -3408,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.0",
  "calamine",
@@ -3446,7 +3448,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-cli"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dirs",
  "log",
@@ -3463,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.0",
  "hmac 0.13.0",
@@ -3488,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-formats"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.0",
  "log",
@@ -3502,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-git"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "git2",
  "log",
@@ -3516,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-http"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "async-compression",
  "base64 0.23.0",
@@ -3542,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-script"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "nyawit-core",
  "nyawit-engine",
@@ -3550,7 +3552,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-store"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "log",
  "nyawit-core",
@@ -3565,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-testkit"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "nyawit-core",
  "serde",
@@ -3575,7 +3577,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-update"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "log",

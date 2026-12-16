@@ -33,8 +33,9 @@ Note: pushes made with the workflow token do not trigger CI on `master`.
 2. Because workspace crates and files are fully renamed, resolve any conflicts and re-apply the `nyawit` / Nyawit API naming, strings, and links.
 3. Run `cargo check` + tests, then merge the PR.
 
-## First fork release
-`v0.4.1-nyawit.1` — first Nyawit API release from the fork, based on upstream v0.4.1. Tagging `v*` triggers `.github/workflows/release.yml`.
+## Fork releases
+`v0.4.1-nyawit.1` — first Nyawit API release from the fork, based on upstream v0.4.1.
+`v0.5.0-nyawit.1` — development merged to master: file-based YAML workspace, Bruno/Postman import/export, GraphQL schema fetch + editor completion. Tagging `v*` triggers `.github/workflows/release.yml`.
 
 ## Fork-only feature: multiple workspaces
 Not in upstream Rustman. The base data directory holds `workspaces.json`
