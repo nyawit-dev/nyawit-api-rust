@@ -85,6 +85,81 @@ pub fn apply(dir: &Path, workspace_name: &str, id: &str) -> Result<usize, FileWo
     )
 }
 
+/// Writes template `id` into a Bruno workspace folder at `dir` (whose
+/// `workspace.yml` the caller created): one OpenCollection folder per
+/// template collection under `collections/`, listed in the manifest,
+/// and the template's environments as the workspace's global
+/// environments. Returns the created folders as `(path, name)` pairs so
+/// the caller can register them like any opened collection folder.
+pub fn apply_bruno(dir: &Path, id: &str) -> Result<Vec<(std::path::PathBuf, String)>, String> {
+    use crate::bruno_workspace::{
+        WorkspaceCollectionRef, read_manifest, write_global_environments, write_manifest,
+    };
+    use crate::collection_folder;
+    use nyawit_formats::import::ExportOptions;
+
+    let data = build(id);
+    let mut folders = Vec::new();
+    let mut listed = Vec::new();
+    for collection in &data.collections {
+        let folder = dir.join("collections").join(slug(&collection.name));
+        collection_folder::create(&folder, &collection.name).map_err(|e| e.to_string())?;
+        let groups: Vec<Group> = data
+            .groups
+            .iter()
+            .filter(|group| root_collection_of(group, &data.groups) == collection.id)
+            .cloned()
+            .collect();
+        collection_folder::write(
+            &folder,
+            collection,
+            &groups,
+            &data.requests,
+            Some(&[]),
+            ExportOptions::default(),
+        )
+        .map_err(|e| e.to_string())?;
+        listed.push(WorkspaceCollectionRef {
+            name: collection.name.clone(),
+            path: folder.clone(),
+            remote: None,
+        });
+        folders.push((folder, collection.name.clone()));
+    }
+    write_global_environments(dir, &data.environments).map_err(|e| e.to_string())?;
+    let mut manifest = read_manifest(dir).map_err(|e| e.to_string())?;
+    manifest.collections.extend(listed);
+    write_manifest(dir, &manifest).map_err(|e| e.to_string())?;
+    Ok(folders)
+}
+
+fn root_collection_of(group: &Group, groups: &[Group]) -> String {
+    if group.parent_is_collection {
+        return group.parent_id.clone();
+    }
+    match groups.iter().find(|g| g.id == group.parent_id) {
+        Some(parent) => root_collection_of(parent, groups),
+        None => group.parent_id.clone(),
+    }
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "collection".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn kv(key: &str, value: &str) -> KeyValue {
     KeyValue {
         id: uuid_like(),
@@ -379,6 +454,58 @@ mod tests {
                     tpl.id
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_template_also_applies_as_bruno_folders() {
+        for tpl in TEMPLATES.iter().filter(|tpl| tpl.id != "blank") {
+            let dir = TempDir::new("template-apply-bruno");
+            let root = dir.path().join("ws");
+            crate::bruno_workspace::create(&root, "Bruno WS").unwrap();
+            let folders = apply_bruno(&root, tpl.id).unwrap();
+            let built = build(tpl.id);
+            assert_eq!(folders.len(), built.collections.len(), "{}", tpl.id);
+
+            // The manifest lists every seeded collection, and each
+            // folder reads back with the template's requests.
+            let manifest = crate::bruno_workspace::read_manifest(&root).unwrap();
+            assert_eq!(
+                manifest.collections.len(),
+                built.collections.len(),
+                "{}",
+                tpl.id
+            );
+            for (path, _name) in &folders {
+                assert!(
+                    crate::collection_folder::is_collection_folder(path),
+                    "{path:?}"
+                );
+            }
+            let outcome = crate::collection_folder::read(&folders[0].0).unwrap();
+            let first_id = &built.collections[0].id;
+            let want = built
+                .requests
+                .iter()
+                .filter(|r| &r.collection_id == first_id)
+                .count();
+            assert_eq!(
+                outcome.collections[0].all_requests().len(),
+                want,
+                "{}",
+                tpl.id
+            );
+            assert_eq!(
+                crate::bruno_workspace::global_environments(&root).len(),
+                built.environments.len(),
+                "{}: template environments are the workspace globals",
+                tpl.id
+            );
+            assert!(
+                !root.join("workspace.nyawit.yaml").exists(),
+                "{}: no native manifest in a Bruno workspace",
+                tpl.id
+            );
         }
     }
 

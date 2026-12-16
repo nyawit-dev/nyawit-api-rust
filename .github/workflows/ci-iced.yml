@@ -2,7 +2,7 @@ name: CI — Nyawit API iced
 
 on:
   push:
-    branches: [master]
+    branches: [master, development]
     paths:
       - "src/**"
       - "crates/**"

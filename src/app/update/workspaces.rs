@@ -352,17 +352,31 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
     let (name, template) = (name.clone(), template.clone());
     match state.workspaces.create(&name) {
         Ok(info) => {
-            if template != "blank" {
-                let dir = state.workspaces.dir_of(&info);
-                if let Err(e) = nyawit_store::templates::apply(&dir, &info.name, &template) {
-                    if let Some(WorkspaceDialog::Create { error, .. }) = &mut state.workspace_dialog
-                    {
-                        *error = Some(format!(
-                            "Workspace created, but the template couldn't be written: {e}"
-                        ));
+            // A new workspace is a Bruno workspace: its manifest is
+            // `workspace.yml` in the folder, and template collections
+            // seed as OpenCollection folders inside it — the same shape
+            // Bruno creates, with no native files mixed in.
+            let dir = state.workspaces.dir_of(&info);
+            let mut failure: Option<String> = None;
+            if let Err(e) = nyawit_store::bruno_workspace::create(&dir, &info.name) {
+                failure = Some(e.to_string());
+            } else if template != "blank" {
+                match nyawit_store::templates::apply_bruno(&dir, &template) {
+                    Ok(folders) => {
+                        for (path, folder_name) in &folders {
+                            let _ = state.collection_folders.open(path, folder_name);
+                        }
                     }
-                    return Task::none();
+                    Err(e) => failure = Some(e),
                 }
+            }
+            if let Some(e) = failure {
+                if let Some(WorkspaceDialog::Create { error, .. }) = &mut state.workspace_dialog {
+                    *error = Some(format!(
+                        "Workspace created, but the template couldn't be written: {e}"
+                    ));
+                }
+                return Task::none();
             }
             state.workspace_dialog = None;
             // A new workspace opens at once, ready to work in.
