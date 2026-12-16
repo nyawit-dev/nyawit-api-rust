@@ -289,7 +289,9 @@ pub(crate) fn assert_linear(
     // superlinear (x11) when alone it is linear (x4). The threshold
     // and the readings are unchanged; only the contention goes.
     static TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _timing = TIMING.lock().unwrap_or_else(|e| e.into_inner());
+    let _timing = TIMING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (small, large) = (make(n), make(4 * n));
     let mut attempts = 0;
     loop {

@@ -379,7 +379,7 @@ jobs:
         run: |
           $binary = (Resolve-Path target\release\nyawit.exe).Path
           $icon = (Resolve-Path public\icon.ico).Path
-          $out = "nyawit-${{ matrix.arch }}-setup.exe"
+          $out = Join-Path $PWD "nyawit-${{ matrix.arch }}-setup.exe"
           $nsisArgs = @(
             "/DVERSION=$env:VERSION"
             "/DARCH=${{ matrix.arch }}"

@@ -179,7 +179,10 @@ impl WorkspaceRegistry {
             // `delete`), only closed.
             let escapes = !workspace.dir.is_absolute()
                 && workspace.dir.components().any(|c| {
-                    matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))
+                    matches!(
+                        c,
+                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                    )
                 });
             if escapes {
                 return Err(corrupt("a workspace directory escapes the data directory"));
@@ -195,8 +198,8 @@ impl WorkspaceRegistry {
     /// crash mid-write can't leave a half-written registry.
     pub fn save(&self) -> Result<(), WorkspaceError> {
         let path = self.base_dir.join(REGISTRY_FILE);
-        let text = serde_yaml::to_string(self)
-            .map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
+        let text =
+            serde_yaml::to_string(self).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
         let tmp = self
             .base_dir
             .join(format!("{REGISTRY_FILE}.tmp-{}", std::process::id()));
@@ -761,7 +764,10 @@ mod tests {
 
         let info = registry.register_external("Elsewhere", &external).unwrap();
         let again = registry.register_external("Elsewhere", &external).unwrap();
-        assert_eq!(again.id, info.id, "re-registering returns the existing entry");
+        assert_eq!(
+            again.id, info.id,
+            "re-registering returns the existing entry"
+        );
         assert_eq!(registry.dir_of(&info), external);
 
         // Pinning puts it first in the recent list regardless of recency.
@@ -777,7 +783,10 @@ mod tests {
         ));
         let closed = registry.unregister(&info.id).unwrap();
         assert_eq!(closed.id, info.id);
-        assert!(external.join("workspace.yml").is_file(), "close never touches files");
+        assert!(
+            external.join("workspace.yml").is_file(),
+            "close never touches files"
+        );
         assert!(registry.get(&info.id).is_none());
 
         // The default workspace cannot be closed.

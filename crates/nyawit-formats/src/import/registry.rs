@@ -177,8 +177,7 @@ impl Importer for Native {
             || head
                 .lines()
                 .any(|line| line.trim_start_matches("- ").starts_with("collection:"));
-        let has_created_at =
-            head.contains("\"created_at\"") || head.contains("created_at:");
+        let has_created_at = head.contains("\"created_at\"") || head.contains("created_at:");
         match (has_collection, has_created_at) {
             (true, true) => Confidence::Certain,
             (true, false) => Confidence::Possible,

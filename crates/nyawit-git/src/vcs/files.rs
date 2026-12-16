@@ -198,9 +198,9 @@ pub fn load_collections_from(dir: &Path) -> Result<LoadedCollections, GitError> 
     let mut out = LoadedCollections::default();
     for path in regular_files(dir)? {
         if let Some(id) = collection_stem(&path) {
-            let file_name = path.file_name().map_or_else(String::new, |n| {
-                n.to_string_lossy().into_owned()
-            });
+            let file_name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             out.add(id, &file_name, &std::fs::read(&path)?);
         }
     }
@@ -387,7 +387,10 @@ fn write_global_scripts(
         }
         return Ok(());
     }
-    for candidate in [path.as_path(), workdir.join(LEGACY_GLOBAL_SCRIPT_FILE).as_path()] {
+    for candidate in [
+        path.as_path(),
+        workdir.join(LEGACY_GLOBAL_SCRIPT_FILE).as_path(),
+    ] {
         match std::fs::read(candidate) {
             Ok(old) => match as_global_scripts(&old) {
                 Content::Readable(_) => std::fs::remove_file(candidate)?,

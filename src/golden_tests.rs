@@ -449,7 +449,11 @@ fn native_export_golden_imports() {
     assert_is_sample_collection(&imported[0]);
     let ic = &imported[0];
     let again = import::native_export(ic, WITH_SECRETS);
-    assert_json_eq("native export re-exported", &read_json(name), &yaml_json(&again));
+    assert_json_eq(
+        "native export re-exported",
+        &read_json(name),
+        &yaml_json(&again),
+    );
 }
 
 #[test]
@@ -469,7 +473,11 @@ fn native_export_all_golden_imports() {
     assert_eq!(imported[1].requests[0].auth_type, AuthType::Cookie);
     assert_eq!(imported[1].requests[0].collection_id, "col-auth");
     let again = import::native_export_all(&imported, WITH_SECRETS);
-    assert_json_eq("export-all re-exported", &read_json(name), &yaml_json(&again));
+    assert_json_eq(
+        "export-all re-exported",
+        &read_json(name),
+        &yaml_json(&again),
+    );
 }
 
 #[test]

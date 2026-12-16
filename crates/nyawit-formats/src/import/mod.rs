@@ -147,9 +147,9 @@ pub fn native_import(text: &str) -> Result<Vec<ImportedCollection>, String> {
         serde_json::Value::Array(_) => {
             serde_json::from_value(value).map_err(|e| err(e.to_string()))?
         }
-        serde_json::Value::Object(_) => vec![
-            serde_json::from_value(value).map_err(|e| err(e.to_string()))?,
-        ],
+        serde_json::Value::Object(_) => {
+            vec![serde_json::from_value(value).map_err(|e| err(e.to_string()))?]
+        }
         _ => return Err(err("expected a collection object or list".to_owned())),
     };
     Ok(files.into_iter().map(convert).collect())

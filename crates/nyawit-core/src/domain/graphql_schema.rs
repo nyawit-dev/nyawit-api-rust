@@ -167,10 +167,7 @@ pub fn completion_candidates(schema: &GqlSchema, query: &str, cursor: usize) -> 
                     (Some(field_name), Some(parent_name)) => schema
                         .type_named(parent_name)
                         .and_then(|parent_type| {
-                            parent_type
-                                .fields
-                                .iter()
-                                .find(|f| &f.name == field_name)
+                            parent_type.fields.iter().find(|f| &f.name == field_name)
                         })
                         .map_or_else(String::new, |f| named_type(&f.type_name).to_owned()),
                     _ => parent.unwrap_or_default().to_owned(),
@@ -232,7 +229,11 @@ pub fn completion_candidates(schema: &GqlSchema, query: &str, cursor: usize) -> 
             }
         }
     }
-    let enclosing = stack.last().map(String::as_str).or(root).unwrap_or_default();
+    let enclosing = stack
+        .last()
+        .map(String::as_str)
+        .or(root)
+        .unwrap_or_default();
     if enclosing.is_empty() {
         return Vec::new();
     }

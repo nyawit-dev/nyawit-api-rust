@@ -197,14 +197,7 @@ pub fn resolve_url(raw_url: &str, env: Option<&AppEnvironment>) -> String {
         return String::new();
     }
     for scheme in [
-        "http://",
-        "https://",
-        "ws://",
-        "wss://",
-        "sse://",
-        "sses://",
-        "grpc://",
-        "grpcs://",
+        "http://", "https://", "ws://", "wss://", "sse://", "sses://", "grpc://", "grpcs://",
     ] {
         if let Some(prefix) = url.get(..scheme.len())
             && prefix.eq_ignore_ascii_case(scheme)

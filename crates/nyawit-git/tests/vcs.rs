@@ -689,10 +689,7 @@ fn working_diff_shows_a_collection_that_was_never_committed() {
     // ...so the diff shows it as well, with its content as added lines.
     let diff = working_diff(dir.path()).unwrap();
     assert!(diff.contains("col-auth.yml"), "diff was: {diff:?}");
-    assert!(
-        diff.contains("+  name: Auth service"),
-        "diff was: {diff:?}"
-    );
+    assert!(diff.contains("+  name: Auth service"), "diff was: {diff:?}");
 }
 
 #[test]
