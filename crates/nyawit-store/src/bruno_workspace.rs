@@ -1,0 +1,510 @@
+//! Bruno workspaces: a folder holding several collections under one
+//! `workspace.yml` manifest, exactly as Bruno arranges them.
+//!
+//! ```text
+//! my-workspace/
+//!   workspace.yml            {opencollection: 1.0.0, info: {name, type: workspace},
+//!   │                          collections: [{name, path, remote?}, …]}
+//!   environments/            global environments, shared by every collection
+//!     development.yml
+//!   collections/
+//!     auth-service/          a collection folder (see `collection_folder`)
+//!       opencollection.yml
+//!       environments/
+//!       users/
+//! ```
+//!
+//! The manifest lives in the folder, so a cloned workspace carries its
+//! own collection list — paths are relative to the workspace root (an
+//! absolute path is taken as-is, as Bruno writes for collections opened
+//! from elsewhere). A collection entry's `remote` is the separate Git
+//! repository Bruno's "Connect to Git" records there; the collection's
+//! folder then carries its own `.git` and is excluded from the
+//! workspace's. A collection folder also opens on its own, with no
+//! workspace around it — that is [`crate::collection_folder`]'s job.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use nyawit_core::domain::environment::AppEnvironment;
+use nyawit_formats::import::bruno;
+use serde_json::{Value, json};
+
+use crate::collection_folder::stable_id;
+
+/// The workspace manifest file name at a workspace folder's root.
+pub const WORKSPACE_YML: &str = "workspace.yml";
+
+/// One collection a workspace manifest lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceCollectionRef {
+    pub name: String,
+    /// The collection folder, resolved against the workspace root.
+    pub path: PathBuf,
+    /// The collection's own Git remote, when Bruno linked it separately
+    /// ("Connect to Git"); `None` when the workspace's Git tracks it.
+    pub remote: Option<String>,
+}
+
+/// A parsed `workspace.yml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceManifest {
+    pub name: String,
+    pub collections: Vec<WorkspaceCollectionRef>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BrunoWorkspaceError {
+    #[error("Couldn't {action} {path}: {source}")]
+    Io {
+        action: &'static str,
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("{0} isn't a Bruno workspace: it has no {WORKSPACE_YML} at its root")]
+    NotWorkspace(PathBuf),
+    #[error("{0} already holds files but isn't a Bruno workspace; refusing to turn it into one")]
+    ForeignFolder(PathBuf),
+    #[error("{path} couldn't be used as a workspace: {why}")]
+    Unreadable { path: String, why: String },
+}
+
+impl BrunoWorkspaceError {
+    fn io(action: &'static str, path: &Path, source: std::io::Error) -> Self {
+        Self::Io {
+            action,
+            path: path.display().to_string(),
+            source,
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, BrunoWorkspaceError>;
+
+fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.as_object().and_then(|map| map.get(key))
+}
+
+fn text_of(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Whether `root` is a Bruno workspace: a `workspace.yml` whose `info`
+/// says `type: workspace`. Anything else (including a Nyawit-native
+/// `workspace.nyawit.yaml`) is not.
+pub fn is_workspace(root: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(root.join(WORKSPACE_YML)) else {
+        return false;
+    };
+    let Ok(value) = serde_yaml::from_str::<Value>(&text) else {
+        return false;
+    };
+    text_of(field(field(&value, "info").unwrap_or(&Value::Null), "type")) == "workspace"
+}
+
+/// Reads the workspace manifest at `root`, resolving every collection
+/// path against it. Entries without a path are skipped.
+pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
+    let path = root.join(WORKSPACE_YML);
+    let text = fs::read_to_string(&path).map_err(|e| BrunoWorkspaceError::io("read", &path, e))?;
+    let value: Value =
+        serde_yaml::from_str(&text).map_err(|e| BrunoWorkspaceError::Unreadable {
+            path: path.display().to_string(),
+            why: e.to_string(),
+        })?;
+    if !is_workspace(root) {
+        return Err(BrunoWorkspaceError::NotWorkspace(root.to_path_buf()));
+    }
+    let info = field(&value, "info").cloned().unwrap_or(Value::Null);
+    let name = text_of(field(&info, "name"));
+    let name = if name.trim().is_empty() {
+        root.file_name().map_or_else(
+            || "Workspace".to_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    } else {
+        name
+    };
+    let mut collections = Vec::new();
+    if let Some(Value::Array(entries)) = field(&value, "collections") {
+        for entry in entries {
+            let raw_path = text_of(field(entry, "path"));
+            if raw_path.trim().is_empty() {
+                continue;
+            }
+            let resolved = {
+                let candidate = PathBuf::from(&raw_path);
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    root.join(candidate)
+                }
+            };
+            let remote = text_of(field(entry, "remote"));
+            collections.push(WorkspaceCollectionRef {
+                name: text_of(field(entry, "name")),
+                path: resolved,
+                remote: (!remote.trim().is_empty()).then_some(remote),
+            });
+        }
+    }
+    Ok(WorkspaceManifest { name, collections })
+}
+
+/// Writes the manifest at `root` in Bruno's shape. Entries keep the
+/// order and relative paths they were read with; a `remote` appears
+/// only when the collection has a separate repository.
+pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
+    let collections: Vec<Value> = manifest
+        .collections
+        .iter()
+        .map(|reference| {
+            // Paths under the workspace go in relative, as Bruno writes
+            // them — a cloned workspace resolves them on any machine.
+            let written = reference
+                .path
+                .strip_prefix(root)
+                .map_or_else(|_| reference.path.clone(), Path::to_path_buf);
+            let mut entry = json!({
+                "name": reference.name,
+                "path": written.to_string_lossy().replace('\\', "/"),
+            });
+            if let Some(remote) = &reference.remote {
+                entry["remote"] = json!(remote);
+            }
+            entry
+        })
+        .collect();
+    let document = json!({
+        "opencollection": "1.0.0",
+        "info": { "name": manifest.name, "type": "workspace" },
+        "collections": collections,
+    });
+    let text = serde_yaml::to_string(&document).expect("plain data always serializes");
+    atomic_write(&root.join(WORKSPACE_YML), &text)
+}
+
+/// Records (or clears, with `None`) a listed collection's separate Git
+/// remote in the manifest — the write behind Bruno's "Connect to Git":
+/// the collection then carries its own repository and drops out of the
+/// workspace's. `collection_path` resolves exactly as manifest entries
+/// do (relative to `root` counts from there).
+pub fn set_collection_remote(
+    root: &Path,
+    collection_path: &Path,
+    remote: Option<&str>,
+) -> Result<()> {
+    let resolved = {
+        let candidate = collection_path.to_path_buf();
+        if candidate.is_absolute() {
+            candidate
+        } else {
+            root.join(candidate)
+        }
+    };
+    let mut manifest = read_manifest(root)?;
+    let Some(entry) = manifest
+        .collections
+        .iter_mut()
+        .find(|reference| reference.path == resolved)
+    else {
+        return Err(BrunoWorkspaceError::Unreadable {
+            path: root.join(WORKSPACE_YML).display().to_string(),
+            why: format!(
+                "collection {} is not listed in the workspace manifest",
+                resolved.display()
+            ),
+        });
+    };
+    entry.remote = remote
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned);
+    write_manifest(root, &manifest)
+}
+
+/// Creates a new Bruno workspace at `root` (with parents), unless one is
+/// already there. A non-empty folder without a manifest is refused.
+pub fn create(root: &Path, name: &str) -> Result<()> {
+    if is_workspace(root) {
+        return Ok(());
+    }
+    if root.is_dir()
+        && fs::read_dir(root)
+            .map_err(|e| BrunoWorkspaceError::io("read", root, e))?
+            .next()
+            .is_some()
+    {
+        return Err(BrunoWorkspaceError::ForeignFolder(root.to_path_buf()));
+    }
+    fs::create_dir_all(root.join("collections"))
+        .map_err(|e| BrunoWorkspaceError::io("create", &root.join("collections"), e))?;
+    fs::create_dir_all(root.join("environments"))
+        .map_err(|e| BrunoWorkspaceError::io("create", &root.join("environments"), e))?;
+    write_manifest(
+        root,
+        &WorkspaceManifest {
+            name: name.to_owned(),
+            collections: Vec::new(),
+        },
+    )
+}
+
+fn root_seed(root: &Path) -> String {
+    root.to_string_lossy().replace('\\', "/")
+}
+
+/// The workspace's global environments: every environment document under
+/// `<root>/environments/`, with the stable ids the folder rekeying uses
+/// for collection environments, so a global env keeps its id across
+/// reads and saves write it back to this same folder.
+pub fn global_environments(root: &Path) -> Vec<AppEnvironment> {
+    let dir = root.join("environments");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yml" | "yaml")
+            )
+        })
+        .collect();
+    paths.sort();
+    let seed = root_seed(root);
+    let mut environments = Vec::new();
+    for path in paths {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(outcome) = bruno::import_yaml(&text) else {
+            continue;
+        };
+        for mut env in outcome.environments {
+            env.id = stable_id(&format!("environment:{seed}:{}", env.name));
+            env.is_active = false;
+            environments.push(env);
+        }
+    }
+    environments
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "environment".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Writes the workspace's global environments under
+/// `<root>/environments/`, one file per environment; managed files the
+/// set no longer contains are removed. Credential-named variables go
+/// out as `secret: true` with no value, as Bruno writes them.
+pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -> Result<()> {
+    let dir = root.join("environments");
+    fs::create_dir_all(&dir).map_err(|e| BrunoWorkspaceError::io("create", &dir, e))?;
+    let mut written: BTreeSet<String> = BTreeSet::new();
+    for env in environments {
+        let variables: Vec<Value> = env
+            .variables
+            .iter()
+            .map(|(name, value)| {
+                if nyawit_core::secrets::is_credential_name(name)
+                    && nyawit_core::secrets::is_secret_value(value)
+                {
+                    json!({ "name": name, "secret": true })
+                } else {
+                    json!({ "name": name, "value": value })
+                }
+            })
+            .collect();
+        let document = json!({ "name": env.name, "variables": variables });
+        let text = serde_yaml::to_string(&document).expect("plain data always serializes");
+        let relative = format!("{}.yml", slug(&env.name));
+        atomic_write(&dir.join(&relative), &text)?;
+        written.insert(relative);
+    }
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let stale = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(ext, "yml" | "yaml")
+                        && path
+                            .file_name()
+                            .is_none_or(|n| !written.contains(&n.to_string_lossy().into_owned()))
+                });
+            if stale {
+                fs::remove_file(&path).map_err(|e| BrunoWorkspaceError::io("remove", &path, e))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes `text` to `path` via a temp file in the same directory and a
+/// rename, so a crash mid-write never leaves a torn YAML file behind.
+fn atomic_write(path: &Path, text: &str) -> Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = dir.join(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned()),
+        std::process::id()
+    ));
+    fs::write(&tmp, text).map_err(|e| BrunoWorkspaceError::io("write", &tmp, e))?;
+    fs::rename(&tmp, path).map_err(|e| BrunoWorkspaceError::io("replace", path, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nyawit_testkit::TempDir;
+
+    #[test]
+    fn create_writes_a_bruno_workspace_manifest_and_refuses_foreign_folders() {
+        let dir = TempDir::new("bruno-workspace-create");
+        let root = dir.path().join("my-workspace");
+        create(&root, "My Workspace").unwrap();
+        assert!(is_workspace(&root));
+        assert!(root.join("collections").is_dir());
+        assert!(root.join("environments").is_dir());
+        let manifest = read_manifest(&root).unwrap();
+        assert_eq!(manifest.name, "My Workspace");
+        assert!(manifest.collections.is_empty());
+        // Creating again over our own workspace is a no-op.
+        create(&root, "My Workspace").unwrap();
+
+        let foreign = dir.path().join("foreign");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(foreign.join("notes.txt"), "hi").unwrap();
+        assert!(matches!(
+            create(&foreign, "Nope"),
+            Err(BrunoWorkspaceError::ForeignFolder(_))
+        ));
+        assert!(!is_workspace(&foreign));
+    }
+
+    #[test]
+    fn the_manifest_round_trips_collections_and_remotes_with_relative_paths() {
+        let dir = TempDir::new("bruno-workspace-manifest");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        let manifest = WorkspaceManifest {
+            name: "WS".to_owned(),
+            collections: vec![
+                WorkspaceCollectionRef {
+                    name: "auth-service".to_owned(),
+                    path: root.join("collections/auth-service"),
+                    remote: None,
+                },
+                WorkspaceCollectionRef {
+                    name: "payment-service".to_owned(),
+                    path: root.join("collections/payment-service"),
+                    remote: Some("https://github.com/x/pay.git".to_owned()),
+                },
+            ],
+        };
+        write_manifest(&root, &manifest).unwrap();
+        let text = fs::read_to_string(root.join(WORKSPACE_YML)).unwrap();
+        assert!(text.contains("type: workspace"), "{text}");
+        assert!(text.contains("collections/auth-service"), "{text}");
+        assert!(text.contains("https://github.com/x/pay.git"), "{text}");
+
+        let back = read_manifest(&root).unwrap();
+        assert_eq!(back, manifest);
+    }
+
+    #[test]
+    fn a_collections_remote_is_recorded_in_the_manifest() {
+        let dir = TempDir::new("bruno-workspace-remote");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        let mut manifest = read_manifest(&root).unwrap();
+        manifest.collections.push(WorkspaceCollectionRef {
+            name: "auth".to_owned(),
+            path: root.join("collections/auth"),
+            remote: None,
+        });
+        write_manifest(&root, &manifest).unwrap();
+
+        set_collection_remote(
+            &root,
+            Path::new("collections/auth"),
+            Some("https://github.com/x/auth.git"),
+        )
+        .unwrap();
+        let back = read_manifest(&root).unwrap();
+        assert_eq!(
+            back.collections[0].remote.as_deref(),
+            Some("https://github.com/x/auth.git")
+        );
+
+        set_collection_remote(&root, &root.join("collections/auth"), None).unwrap();
+        let back = read_manifest(&root).unwrap();
+        assert_eq!(
+            back.collections[0].remote, None,
+            "cleared back to workspace-tracked"
+        );
+
+        assert!(set_collection_remote(&root, Path::new("collections/nope"), Some("x")).is_err());
+    }
+
+    #[test]
+    fn global_environments_read_stable_ids_and_write_back() {
+        let dir = TempDir::new("bruno-workspace-envs");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        fs::write(
+            root.join("environments/development.yml"),
+            "name: development\nvariables:\n  - name: baseUrl\n    value: https://dev.example\n  - name: apiKey\n    secret: true\n",
+        )
+        .unwrap();
+
+        let envs = global_environments(&root);
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].name, "development");
+        assert_eq!(envs[0].variables["baseUrl"], "https://dev.example");
+        assert_eq!(
+            envs[0].variables["apiKey"], "",
+            "a secret carries no value in the file"
+        );
+        let reread = global_environments(&root);
+        assert_eq!(reread[0].id, envs[0].id, "global env ids are stable");
+
+        let mut env = envs[0].clone();
+        env.variables
+            .insert("apiKey".to_owned(), "plain-secret".to_owned());
+        write_global_environments(&root, &[env]).unwrap();
+        let text = fs::read_to_string(root.join("environments/development.yml")).unwrap();
+        assert!(
+            !text.contains("plain-secret"),
+            "credential values stay out: {text}"
+        );
+        assert!(text.contains("secret: true"), "{text}");
+
+        // A file for an environment no longer in the set is removed.
+        write_global_environments(&root, &[]).unwrap();
+        assert!(!root.join("environments/development.yml").exists());
+    }
+}

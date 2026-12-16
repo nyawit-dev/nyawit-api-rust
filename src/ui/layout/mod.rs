@@ -9,9 +9,9 @@ use crate::{
     app::AppState,
     message::{LayoutMsg, Message, RequestMsg, RequestTab, SidebarMsg, SidebarPanel, WindowMsg},
     ui::{
+        components::{hairline, vhairline},
         icons, request, response, sidebar,
         styles::tip_at,
-        components::{hairline, vhairline},
         theme::{HAIRLINE, ICON_LG, Palette, RADIUS_SM, RAIL_WIDTH, REQUEST_PANE, Tokens},
         widgets::panel_splitter::{Orientation, pane_extent, panel_splitter},
     },
@@ -33,16 +33,24 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let custom_frame = !state.window_prefs.system_title_bar;
     // A press anywhere also closes an open collection row menu; the nested
     // control's own message is published after this one and wins.
-    let body: Element<Message> =
-        mouse_area(row![crate::ui::widgets::typing_scope::typing_scope(left_panel(state)), main_area(state, t)].height(Length::Fill))
-            .on_press(Message::Sidebar(SidebarMsg::ContextMenuClosed))
-            .on_right_press(Message::Sidebar(SidebarMsg::ContextMenuClosed))
-            .into();
+    let body: Element<Message> = mouse_area(
+        row![
+            crate::ui::widgets::typing_scope::typing_scope(left_panel(state)),
+            main_area(state, t)
+        ]
+        .height(Length::Fill),
+    )
+    .on_press(Message::Sidebar(SidebarMsg::ContextMenuClosed))
+    .on_right_press(Message::Sidebar(SidebarMsg::ContextMenuClosed))
+    .into();
     let mut frame = column![];
     if custom_frame {
         frame = frame.push(title_bar::view(state, t));
     }
-    frame = frame.push(body).push(hairline(t)).push(status_bar::status_bar(state, t));
+    frame = frame
+        .push(body)
+        .push(hairline(t))
+        .push(status_bar::status_bar(state, t));
     let root = crate::ui::widgets::resize_frame::resize_frame(
         frame,
         custom_frame && !state.chrome.maximized,
@@ -51,6 +59,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
     let modal = if state.palette_open {
         crate::ui::command_palette::view(state)
+    } else if state.quit_confirm {
+        dialogs::quit_confirm_dialog(state)
     } else if state.close_confirm_tab.is_some() {
         dialogs::close_confirm_dialog(state)
     } else if state.git_restore_confirm.is_some() {
@@ -90,7 +100,10 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let rail = row![icon_rail(state), vhairline(t)];
     if state.sidebar.collapsed {
-        return container(rail).style(canvas_style).height(Length::Fill).into();
+        return container(rail)
+            .style(canvas_style)
+            .height(Length::Fill)
+            .into();
     }
     let panel_content: Element<Message> = match state.sidebar.panel {
         SidebarPanel::Collections => sidebar::collections::view(state),
@@ -102,14 +115,23 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     let panel = column![panel_content].height(Length::Fill);
     row![
         container(
-            row![rail, container(panel).width(content_width).height(Length::Fill)]
-                .height(Length::Fill),
+            row![
+                rail,
+                container(panel).width(content_width).height(Length::Fill)
+            ]
+            .height(Length::Fill),
         )
         .style(canvas_style)
         .height(Length::Fill),
-        crate::ui::widgets::sidebar_splitter::sidebar_splitter(t, RAIL_WIDTH + content_width, |w| {
-            Message::Layout(crate::message::LayoutMsg::SidebarWidthChanged(w - RAIL_WIDTH))
-        }),
+        crate::ui::widgets::sidebar_splitter::sidebar_splitter(
+            t,
+            RAIL_WIDTH + content_width,
+            |w| {
+                Message::Layout(crate::message::LayoutMsg::SidebarWidthChanged(
+                    w - RAIL_WIDTH,
+                ))
+            }
+        ),
     ]
     .height(Length::Fill)
     .into()
@@ -119,20 +141,37 @@ type RailIcon = (SidebarPanel, fn() -> Text<'static>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let top_icons: [RailIcon; 4] = [
-        (SidebarPanel::Collections, icons::collections, t!("sidebar.collections").to_string()),
-        (SidebarPanel::History, icons::history, t!("sidebar.history").to_string()),
+        (
+            SidebarPanel::Collections,
+            icons::collections,
+            t!("sidebar.collections").to_string(),
+        ),
+        (
+            SidebarPanel::History,
+            icons::history,
+            t!("sidebar.history").to_string(),
+        ),
         (
             SidebarPanel::Environments,
             icons::environments,
             t!("sidebar.environments").to_string(),
         ),
-        (SidebarPanel::Git, icons::git_branch, t!("sidebar.source_control").to_string()),
+        (
+            SidebarPanel::Git,
+            icons::git_branch,
+            t!("sidebar.source_control").to_string(),
+        ),
     ];
 
     let mut top_col = column![].spacing(crate::ui::theme::SPACE_XS);
     for (panel, icon, label) in top_icons {
         let active = state.sidebar.panel == panel;
-        top_col = top_col.push(icon_btn(icon(), Message::Sidebar(SidebarMsg::PanelSelected(panel)), active, label));
+        top_col = top_col.push(icon_btn(
+            icon(),
+            Message::Sidebar(SidebarMsg::PanelSelected(panel)),
+            active,
+            label,
+        ));
     }
 
     let settings_active = state.settings_page.is_some();
@@ -144,7 +183,9 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             collapse_toggle_btn(collapsed),
             icon_btn(
                 icons::settings(),
-                Message::Settings(crate::message::SettingsMsg::PageSelected(crate::ui::settings::Page::General)),
+                Message::Settings(crate::message::SettingsMsg::PageSelected(
+                    crate::ui::settings::Page::General
+                )),
                 settings_active,
                 t!("settings.heading").to_string()
             ),
@@ -246,7 +287,13 @@ fn icon_btn(
 fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
     let active_env = state.environments.iter().find(|e| e.is_active);
-    let url_bar = request::url_bar::view(active_tab, active_env, &state.environments, state.chrome.open_menu, t);
+    let url_bar = request::url_bar::view(
+        active_tab,
+        active_env,
+        &state.environments,
+        state.chrome.open_menu,
+        t,
+    );
 
     // Any *currently visible* code editor having focus means Cmd+Z/Cmd+Shift+Z
     // should stay scoped to that editor's own undo/redo, not the app-level
@@ -264,26 +311,35 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // top of it: Ctrl+Tab must not switch tabs behind an open dialog.
     let modal_open = state.modal_open();
 
-    container(crate::ui::widgets::key_guard::key_guard(
-        if state.tabs.shows_start() {
-            column![tab_bar::multi_tab_bar(state, !custom_frame(state), t), crate::ui::start::view(t)]
+    container(
+        crate::ui::widgets::key_guard::key_guard(
+            if state.tabs.shows_start() {
+                column![
+                    tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+                    crate::ui::start::view(t)
+                ]
+            } else {
+                column![
+                    tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+                    url_bar,
+                    panes(state, t)
+                ]
+            }
+            .spacing(0)
+            .height(Length::Fill),
+            history(false, RequestMsg::Undo),
+            history(true, RequestMsg::Redo),
+            Message::Request(RequestMsg::Send),
+        )
+        .on_idle_undo(undo_delete)
+        .untracked(&UNTRACKED_INPUTS)
+        .enabled(!modal_open)
+        .shortcuts((!modal_open).then_some(if active_tab.is_loading {
+            loading_shortcuts as _
         } else {
-            column![tab_bar::multi_tab_bar(state, !custom_frame(state), t), url_bar, panes(state, t)]
-        }
-        .spacing(0)
-        .height(Length::Fill),
-        history(false, RequestMsg::Undo),
-        history(true, RequestMsg::Redo),
-        Message::Request(RequestMsg::Send),
+            app_shortcuts as _
+        })),
     )
-    .on_idle_undo(undo_delete)
-    .untracked(&UNTRACKED_INPUTS)
-    .enabled(!modal_open)
-    .shortcuts((!modal_open).then_some(if active_tab.is_loading {
-        loading_shortcuts as _
-    } else {
-        app_shortcuts as _
-    })))
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
@@ -328,7 +384,10 @@ fn active_keybindings() -> std::collections::BTreeMap<String, String> {
 /// stay hard-coded; a rebound or disabled "next tab" replaces its aliases
 /// along with its chord. Handling in `app::subscription` and in the key
 /// guard itself (Ctrl+Enter) is untouched.
-fn app_shortcuts(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Option<Message> {
+fn app_shortcuts(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
     app_shortcuts_with(&active_keybindings(), key, modifiers)
 }
 
@@ -398,9 +457,19 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let prefs = state.window_prefs;
     iced::widget::responsive(move |size| {
         let (total, default, saved, orientation) = if side_by_side {
-            (size.width, REQUEST_PANE.width, prefs.request_width, Orientation::SideBySide)
+            (
+                size.width,
+                REQUEST_PANE.width,
+                prefs.request_width,
+                Orientation::SideBySide,
+            )
         } else {
-            (size.height, REQUEST_PANE.height, prefs.request_height, Orientation::Stacked)
+            (
+                size.height,
+                REQUEST_PANE.height,
+                prefs.request_height,
+                Orientation::Stacked,
+            )
         };
         let extent = pane_extent(saved, default, total);
         let request = container(request_pane(state, t)).style(canvas_style);
@@ -409,13 +478,25 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             .width(Length::Fill)
             .height(Length::Fill);
         let split: Element<Message> = if side_by_side {
-            row![request.width(extent - HAIRLINE).height(Length::Fill), vhairline(t), response].into()
+            row![
+                request.width(extent - HAIRLINE).height(Length::Fill),
+                vhairline(t),
+                response
+            ]
+            .into()
         } else {
-            column![request.height(extent - HAIRLINE).width(Length::Fill), hairline(t), response].into()
+            column![
+                request.height(extent - HAIRLINE).width(Length::Fill),
+                hairline(t),
+                response
+            ]
+            .into()
         };
         iced::widget::stack![
             split,
-            panel_splitter(t, extent, orientation, |px| Message::Layout(LayoutMsg::RequestPaneResized(px))),
+            panel_splitter(t, extent, orientation, |px| Message::Layout(
+                LayoutMsg::RequestPaneResized(px)
+            )),
         ]
         .into()
     })
@@ -443,7 +524,10 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
 }
 
 /// While a request runs, a bare Escape cancels it.
-fn loading_shortcuts(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Option<Message> {
+fn loading_shortcuts(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
     loading_shortcuts_with(&active_keybindings(), key, modifiers)
 }
 
@@ -454,7 +538,9 @@ fn loading_shortcuts_with(
 ) -> Option<Message> {
     use iced::keyboard::{Key, key::Named};
     match key.as_ref() {
-        Key::Named(Named::Escape) if modifiers.is_empty() => Some(Message::Request(RequestMsg::Abort)),
+        Key::Named(Named::Escape) if modifiers.is_empty() => {
+            Some(Message::Request(RequestMsg::Abort))
+        }
         _ => app_shortcuts_with(bindings, key, modifiers),
     }
 }
@@ -514,9 +600,15 @@ mod shortcut_tests {
     #[test]
     fn ctrl_tab_cycles_forward_and_shift_reverses() {
         let fwd = app_shortcuts(&Key::Named(Named::Tab), cmd());
-        assert!(matches!(fwd, Some(Message::App(crate::message::AppMsg::CycleTab(1)))));
+        assert!(matches!(
+            fwd,
+            Some(Message::App(crate::message::AppMsg::CycleTab(1)))
+        ));
         let back = app_shortcuts(&Key::Named(Named::Tab), cmd() | Modifiers::SHIFT);
-        assert!(matches!(back, Some(Message::App(crate::message::AppMsg::CycleTab(-1)))));
+        assert!(matches!(
+            back,
+            Some(Message::App(crate::message::AppMsg::CycleTab(-1)))
+        ));
     }
 
     #[test]
@@ -564,7 +656,10 @@ mod shortcut_tests {
     }
 
     fn bindings(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
-        pairs.iter().map(|(id, chord)| (id.to_string(), chord.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(id, chord)| (id.to_string(), chord.to_string()))
+            .collect()
     }
 
     #[test]
@@ -595,7 +690,10 @@ mod shortcut_tests {
             app_shortcuts_with(&rebound, &Key::Character("l".into()), Modifiers::ALT),
             Some(Message::App(crate::message::AppMsg::FocusUrlBar))
         ));
-        assert!(app_shortcuts_with(&rebound, &Key::Character("l".into()), cmd()).is_none(), "the stock chord is gone");
+        assert!(
+            app_shortcuts_with(&rebound, &Key::Character("l".into()), cmd()).is_none(),
+            "the stock chord is gone"
+        );
     }
 
     #[test]
@@ -617,11 +715,18 @@ mod shortcut_tests {
             Some(Message::App(crate::message::AppMsg::CycleTab(1)))
         ));
         assert!(matches!(
-            app_shortcuts_with(&rebound, &Key::Named(Named::Tab), Modifiers::ALT | Modifiers::SHIFT),
+            app_shortcuts_with(
+                &rebound,
+                &Key::Named(Named::Tab),
+                Modifiers::ALT | Modifiers::SHIFT
+            ),
             Some(Message::App(crate::message::AppMsg::CycleTab(-1)))
         ));
         assert!(app_shortcuts_with(&rebound, &Key::Named(Named::Tab), cmd()).is_none());
-        assert!(app_shortcuts_with(&rebound, &Key::Named(Named::PageDown), cmd()).is_none(), "the aliases went with the chord");
+        assert!(
+            app_shortcuts_with(&rebound, &Key::Named(Named::PageDown), cmd()).is_none(),
+            "the aliases went with the chord"
+        );
     }
 
     #[test]
@@ -668,29 +773,49 @@ mod undo_key_tests {
             Some("tiny-skia"),
         ))
         .expect("software renderer");
-        let mut ui = UserInterface::build(super::view(state), Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut ui = UserInterface::build(
+            super::view(state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         if let Some(id) = focused {
             ui.operate(&renderer, &mut focusable::focus(id.into()));
             let mut probe = focusable::is_focused(id.into());
             ui.operate(&renderer, &mut operation::black_box(&mut probe));
-            assert!(matches!(probe.finish(), Outcome::Some(true)), "{id} is on screen and took the focus");
+            assert!(
+                matches!(probe.finish(), Outcome::Some(true)),
+                "{id} is on screen and took the focus"
+            );
         }
         let press = Event::Keyboard(keyboard::Event::KeyPressed {
             key: Key::Character("z".into()),
             modified_key: Key::Character("z".into()),
             physical_key: key::Physical::Code(key::Code::KeyZ),
             location: Location::Standard,
-            modifiers: if cfg!(target_os = "macos") { Modifiers::LOGO } else { Modifiers::CTRL },
+            modifiers: if cfg!(target_os = "macos") {
+                Modifiers::LOGO
+            } else {
+                Modifiers::CTRL
+            },
             text: None,
             repeat: false,
         });
         let mut messages = Vec::new();
-        let _ = ui.update(&[press], mouse::Cursor::Unavailable, &mut renderer, &mut iced::advanced::clipboard::Null, &mut messages);
+        let _ = ui.update(
+            &[press],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
         messages
     }
 
     fn undoes_request(messages: &[Message]) -> bool {
-        messages.iter().any(|m| matches!(m, Message::Request(RequestMsg::Undo)))
+        messages
+            .iter()
+            .any(|m| matches!(m, Message::Request(RequestMsg::Undo)))
     }
 
     /// Ctrl+Z in an input no step records must not revert the request.
@@ -698,11 +823,30 @@ mod undo_key_tests {
     fn ctrl_z_in_an_untracked_input_leaves_the_request_alone() {
         let (_dir, mut state) = app("undo-key-untracked");
         let tab = state.tabs.active_tab_mut();
-        tab.set_response(crate::domain::response::HttpResponse { status: 200, body: "{}".into(), ..Default::default() }, 30_000);
+        tab.set_response(
+            crate::domain::response::HttpResponse {
+                status: 200,
+                body: "{}".into(),
+                ..Default::default()
+            },
+            30_000,
+        );
         tab.set_viewer_content("{}".into(), true);
         tab.viewer_search.open("{}");
-        assert!(undoes_request(&ctrl_z(&state, Some(crate::ui::request::url_bar::URL_EDITOR_ID))), "the URL bar's edits are the request's");
-        assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::response::body::SEARCH_INPUT_ID))), "find bar");
+        assert!(
+            undoes_request(&ctrl_z(
+                &state,
+                Some(crate::ui::request::url_bar::URL_EDITOR_ID)
+            )),
+            "the URL bar's edits are the request's"
+        );
+        assert!(
+            !undoes_request(&ctrl_z(
+                &state,
+                Some(crate::ui::response::body::SEARCH_INPUT_ID)
+            )),
+            "find bar"
+        );
 
         let tab = state.tabs.active_tab_mut();
         tab.active_response_tab = crate::message::ResponseTab::Tests;
@@ -710,10 +854,22 @@ mod undo_key_tests {
             source: nyawit_core::script::ScriptSource::Test,
             text: "printed".into(),
         }]);
-        assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::response::console::CONSOLE_ID))), "console");
+        assert!(
+            !undoes_request(&ctrl_z(
+                &state,
+                Some(crate::ui::response::console::CONSOLE_ID)
+            )),
+            "console"
+        );
 
         state.tabs.active_tab_mut().set_url("ws://x.io".into());
-        assert!(!undoes_request(&ctrl_z(&state, Some(crate::ui::request::websocket::DRAFT_INPUT_ID))), "socket draft");
+        assert!(
+            !undoes_request(&ctrl_z(
+                &state,
+                Some(crate::ui::request::websocket::DRAFT_INPUT_ID)
+            )),
+            "socket draft"
+        );
     }
 
     /// With a deletion on offer and no field focused, Ctrl+Z takes the
@@ -728,15 +884,24 @@ mod undo_key_tests {
             variables: Default::default(),
             is_active: false,
         };
-        state.sidebar.undo = Some(Undo { seq: 1, item: Deleted::Environment { env, index: 0 } });
-        let restores = |messages: &[Message]| messages.iter().any(|m| matches!(m, Message::Sidebar(SidebarMsg::UndoDelete)));
+        state.sidebar.undo = Some(Undo {
+            seq: 1,
+            item: Deleted::Environment { env, index: 0 },
+        });
+        let restores = |messages: &[Message]| {
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Sidebar(SidebarMsg::UndoDelete)))
+        };
 
         let idle = ctrl_z(&state, None);
         assert!(restores(&idle) && !undoes_request(&idle), "{idle:?}");
         let typing = ctrl_z(&state, Some(crate::ui::request::url_bar::URL_EDITOR_ID));
         assert!(undoes_request(&typing) && !restores(&typing), "{typing:?}");
         state.sidebar.undo = None;
-        assert!(undoes_request(&ctrl_z(&state, None)), "without a deletion, undo is the request's");
+        assert!(
+            undoes_request(&ctrl_z(&state, None)),
+            "without a deletion, undo is the request's"
+        );
     }
 }
-

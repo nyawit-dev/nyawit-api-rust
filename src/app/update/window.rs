@@ -4,7 +4,6 @@
 use iced::{Task, window};
 
 use crate::app::AppState;
-use crate::app::session::persist_session;
 use crate::message::{AppMsg, Message, WindowMsg};
 
 pub(super) fn handle(state: &mut AppState, msg: WindowMsg) -> Task<Message> {
@@ -29,8 +28,9 @@ pub(super) fn handle(state: &mut AppState, msg: WindowMsg) -> Task<Message> {
             Task::none()
         }
         WindowMsg::SystemTitleBarToggled => {
+            // No immediate persist: like every other setting, the toggle
+            // only marks the session dirty for the next manual save.
             state.window_prefs.system_title_bar = !state.window_prefs.system_title_bar;
-            persist_session(state);
             decorations_toggle()
         }
     }

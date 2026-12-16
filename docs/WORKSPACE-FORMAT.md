@@ -154,3 +154,16 @@ workspace files. The workspace menu's "Convert active collection to
 folder…" moves a workspace-native collection into a new folder under a
 picked parent (refusing an occupied target), registers it, and removes
 the workspace copy.
+
+A Bruno workspace folder opens the same way: `bruno_workspace` reads
+its `workspace.yml` (`type: workspace`, `collections: [{name, path,
+remote?}]` with paths resolved relative to the workspace root), merges
+every listed collection folder beside the workspace's own, and reads
+the root `environments/` as the global environments shared by all of
+them. Saves write those folders back in place and the global
+environments back to `<workspace>/environments/` (credential variables
+as `secret: true`, as Bruno writes them); the native workspace sync is
+skipped for a Bruno-only workspace, so no `workspace.nyawit.yaml` is
+written into Bruno's folder. `set_collection_remote` records a
+collection's separate Git remote in the manifest — Bruno's "Connect to
+Git" — after which the collection carries its own repository.

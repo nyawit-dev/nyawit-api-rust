@@ -8,7 +8,7 @@ use crate::message::{Message, SettingsMsg};
 use crate::ui::components::{Surface, field};
 use crate::ui::theme::{SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
 
-use super::{rows, setting_row, switch};
+use super::{rows, setting_row};
 
 const FIELD_WIDTH: f32 = 260.0;
 
@@ -38,12 +38,6 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 t!("settings.git.email").to_string(),
                 t!("settings.git.email_desc").to_string(),
                 input(fallback.map_or("you@example.com", |id| id.email.as_str()), &state.git_user_email, SettingsMsg::GitEmailChanged),
-            ),
-            setting_row(
-                t,
-                t!("settings.git.commit_on_save").to_string(),
-                t!("settings.git.commit_on_save_desc").to_string(),
-                switch(t, state.commit_on_save, Message::Settings(SettingsMsg::CommitOnSaveToggled)),
             ),
         ],
     )

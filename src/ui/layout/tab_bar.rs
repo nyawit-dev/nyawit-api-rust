@@ -4,7 +4,9 @@
 
 use std::hash::{Hash, Hasher};
 
-use iced::widget::{Space, button, column, container, hover, mouse_area, row, scrollable, stack, text};
+use iced::widget::{
+    Space, button, column, container, hover, mouse_area, row, scrollable, stack, text,
+};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, gradient};
 
 use rust_i18n::t;
@@ -12,8 +14,8 @@ use rust_i18n::t;
 use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, PaletteMsg, RequestMsg};
 use crate::state::tabs::{RequestTabState, StripLabel, TabManager};
-use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::Surface;
+use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
@@ -51,10 +53,16 @@ pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
     if is_named(tab) || url.is_empty() {
         return tab.title.as_str();
     }
-    for scheme in ["https://", "http://", "wss://", "ws://", "sses://", "sse://", "grpcs://", "grpc://"] {
+    for scheme in [
+        "https://", "http://", "wss://", "ws://", "sses://", "sse://", "grpcs://", "grpc://",
+    ] {
         // `get` rather than slicing: the URL is user text, and a byte index
         // can land inside a multi-byte character.
-        if url.len() > scheme.len() && url.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)) {
+        if url.len() > scheme.len()
+            && url
+                .get(..scheme.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+        {
             return &url[scheme.len()..];
         }
     }
@@ -87,7 +95,8 @@ pub(crate) fn has_unsaved_changes(tab: &RequestTabState) -> bool {
 
 /// The tab width for a title `title_width` wide, and the title's budget.
 fn tab_geometry(method_width: f32, title_width: f32) -> (f32, f32) {
-    let chrome = PAD_LEFT + method_width + SPACE_MD + SPACE_MD + END_SLOT + PAD_RIGHT + 2.0 * HAIRLINE;
+    let chrome =
+        PAD_LEFT + method_width + SPACE_MD + SPACE_MD + END_SLOT + PAD_RIGHT + 2.0 * HAIRLINE;
     let width = (chrome + title_width).clamp(TAB_MIN, TAB_MAX);
     (width, width - chrome)
 }
@@ -118,25 +127,47 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
     }
 }
 
-pub(super) fn multi_tab_bar<'a>(state: &'a AppState, show_search: bool, t: &'a Tokens) -> Element<'a, Message> {
+pub(super) fn multi_tab_bar<'a>(
+    state: &'a AppState,
+    show_search: bool,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let window_width = state.chrome.window.map_or(f32::MAX, |w| w.width);
-    let base = column![Space::new().height(TAB_STRIP_HEIGHT - HAIRLINE), hairline(t)];
-    let mut strip = row![strip_tabs(state, t)].align_y(Alignment::Center).height(TAB_STRIP_HEIGHT);
+    let base = column![
+        Space::new().height(TAB_STRIP_HEIGHT - HAIRLINE),
+        hairline(t)
+    ];
+    let mut strip = row![strip_tabs(state, t)]
+        .align_y(Alignment::Center)
+        .height(TAB_STRIP_HEIGHT);
     if !state.tabs.shows_start() {
         strip = strip.push(open_tabs_menu(state, t));
     }
     if show_search {
         strip = strip.push(compact_search(t, window_width < SEARCH_COLLAPSE_BELOW));
     }
-    stack![base, strip.padding(Padding { right: SPACE_MD, ..Padding::ZERO })]
-        .width(Length::Fill)
-        .into()
+    stack![
+        base,
+        strip.padding(Padding {
+            right: SPACE_MD,
+            ..Padding::ZERO
+        })
+    ]
+    .width(Length::Fill)
+    .into()
 }
 
 /// The scrolling row of tabs plus the new-request button, with a fade over
 /// the right edge while it overflows.
 fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let content_width: f32 = state.tabs.tabs.iter().map(|tab| tab.strip_label.width).sum::<f32>() + SPACE_XS + CONTROL_MD;
+    let content_width: f32 = state
+        .tabs
+        .tabs
+        .iter()
+        .map(|tab| tab.strip_label.width)
+        .sum::<f32>()
+        + SPACE_XS
+        + CONTROL_MD;
     iced::widget::responsive(move |size| {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
@@ -144,7 +175,9 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                 tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, t));
             }
         }
-        tabs = tabs.push(Space::new().width(SPACE_XS)).push(new_tab_button(state, t));
+        tabs = tabs
+            .push(Space::new().width(SPACE_XS))
+            .push(new_tab_button(state, t));
         let scroller = scrollable(tabs)
             .id(TAB_STRIP_ID)
             .direction(scrollable::Direction::Horizontal(
@@ -167,10 +200,18 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         }
         let mut layers = stack![scroller];
         if left {
-            layers = layers.push(container(fade(t, false)).width(Length::Fill).align_x(Alignment::Start));
+            layers = layers.push(
+                container(fade(t, false))
+                    .width(Length::Fill)
+                    .align_x(Alignment::Start),
+            );
         }
         if right {
-            layers = layers.push(container(fade(t, true)).width(Length::Fill).align_x(Alignment::End));
+            layers = layers.push(
+                container(fade(t, true))
+                    .width(Length::Fill)
+                    .align_x(Alignment::End),
+            );
         }
         layers.into()
     })
@@ -210,13 +251,25 @@ pub fn reveal_offset(widths: &[f32], index: usize, viewport: f32, offset: f32) -
 
 /// Scrolls the strip so the active tab is in view.
 pub(crate) fn reveal_active_tab(state: &AppState) -> iced::Task<Message> {
-    let widths: Vec<f32> = state.tabs.tabs.iter().map(|tab| tab.strip_label.width).collect();
+    let widths: Vec<f32> = state
+        .tabs
+        .tabs
+        .iter()
+        .map(|tab| tab.strip_label.width)
+        .collect();
     let strip = state.chrome.strip;
-    let viewport = if strip.viewport > 0.0 { strip.viewport } else { estimated_viewport(state) };
+    let viewport = if strip.viewport > 0.0 {
+        strip.viewport
+    } else {
+        estimated_viewport(state)
+    };
     match reveal_offset(&widths, state.tabs.active, viewport, strip.offset) {
         Some(x) => iced::widget::operation::scroll_to(
             TAB_STRIP_ID,
-            scrollable::AbsoluteOffset { x: Some(x), y: None },
+            scrollable::AbsoluteOffset {
+                x: Some(x),
+                y: None,
+            },
         ),
         None => iced::Task::none(),
     }
@@ -225,17 +278,32 @@ pub(crate) fn reveal_active_tab(state: &AppState) -> iced::Task<Message> {
 /// The strip's width before it has reported one: the window less the
 /// sidebar and the strip's own trailing controls.
 fn estimated_viewport(state: &AppState) -> f32 {
-    let window = state.chrome.window.map_or(crate::app::WINDOW_SIZE.width, |w| w.width);
-    let sidebar = if state.sidebar.collapsed { 0.0 } else { state.sidebar_width + HAIRLINE };
+    let window = state
+        .chrome
+        .window
+        .map_or(crate::app::WINDOW_SIZE.width, |w| w.width);
+    let sidebar = if state.sidebar.collapsed {
+        0.0
+    } else {
+        state.sidebar_width + HAIRLINE
+    };
     window - crate::ui::theme::RAIL_WIDTH - sidebar - CONTROL_MD - SPACE_MD - SPACE_XS - CONTROL_MD
 }
 
-fn tab_view<'a>(tab: &'a RequestTabState, index: usize, active: bool, t: &'a Tokens) -> Element<'a, Message> {
+fn tab_view<'a>(
+    tab: &'a RequestTabState,
+    index: usize,
+    active: bool,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let label = &tab.strip_label;
     let method_color = t.method_color(method_text(tab));
     let content = |end: Element<'a, Message>| {
         row![
-            text(method_text(tab)).font(MONO).size(TEXT_CAPTION).color(method_color),
+            text(method_text(tab))
+                .font(MONO)
+                .size(TEXT_CAPTION)
+                .color(method_color),
             text(label.text.as_str())
                 .size(TEXT_SM)
                 .wrapping(iced_core::text::Wrapping::None)
@@ -252,7 +320,9 @@ fn tab_view<'a>(tab: &'a RequestTabState, index: usize, active: bool, t: &'a Tok
         .height(Length::Fill)
     };
     let rest: Element<'a, Message> = if has_unsaved_changes(tab) {
-        container(status_dot::dot(t.text_muted)).center(END_SLOT).into()
+        container(status_dot::dot(t.text_muted))
+            .center(END_SLOT)
+            .into()
     } else if active {
         close_button(&tab.id, t)
     } else {
@@ -327,7 +397,11 @@ fn new_tab_button<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
         let entries: Vec<Entry<'a, Message>> = crate::message::RequestKind::ALL
             .iter()
             .map(|kind| {
-                Item::new(kind.tab_title(), Message::Request(RequestMsg::NewTabOf(*kind))).into()
+                Item::new(
+                    kind.tab_title(),
+                    Message::Request(RequestMsg::NewTabOf(*kind)),
+                )
+                .into()
             })
             .collect();
         menu::panel(t, entries, 240.0)
@@ -342,7 +416,12 @@ fn new_tab_button<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
         ),
         tooltip(
             t,
-            menu::popover(kinds, panel, Align::Start, Message::App(AppMsg::MenuDismissed)),
+            menu::popover(
+                kinds,
+                panel,
+                Align::Start,
+                Message::App(AppMsg::MenuDismissed)
+            ),
             "New request of another kind".to_owned(),
             None,
         ),
@@ -379,7 +458,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     });
     tooltip(
         t,
-        menu::popover(trigger, panel, Align::End, Message::App(AppMsg::MenuDismissed)),
+        menu::popover(
+            trigger,
+            panel,
+            Align::End,
+            Message::App(AppMsg::MenuDismissed),
+        ),
         t!("layout.all_open_tabs").to_string(),
         None,
     )
@@ -388,7 +472,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
 fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     let open = Message::Palette(PaletteMsg::Open);
     if collapsed {
-        return tooltip(t, icon_button(t, icons::search(), IconSize::Medium).on_press(open), t!("layout.search_command").to_string(), Some(shortcut("K")));
+        return tooltip(
+            t,
+            icon_button(t, icons::search(), IconSize::Medium).on_press(open),
+            t!("layout.search_command").to_string(),
+            Some(shortcut("K")),
+        );
     }
     let field = button(
         row![
@@ -410,7 +499,12 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
         ..Padding::ZERO
     })
     .style(move |_, status| super::title_bar::search_style(t, status));
-    container(field).padding(Padding { left: SPACE_MD, ..Padding::ZERO }).into()
+    container(field)
+        .padding(Padding {
+            left: SPACE_MD,
+            ..Padding::ZERO
+        })
+        .into()
 }
 
 #[cfg(target_os = "macos")]
@@ -430,10 +524,17 @@ mod tests {
 
     #[test]
     fn websocket_tabs_are_labelled_ws_not_a_method() {
-        for url in ["ws://localhost:8080", "WSS://UPPER.example.com", "  wss://x.example.com"] {
+        for url in [
+            "ws://localhost:8080",
+            "WSS://UPPER.example.com",
+            "  wss://x.example.com",
+        ] {
             assert_eq!(method_text(&tab_with_url(url)), "WS", "{url}");
         }
-        assert_eq!(method_text(&tab_with_url("https://example.com/wss://nested")), "GET");
+        assert_eq!(
+            method_text(&tab_with_url("https://example.com/wss://nested")),
+            "GET"
+        );
     }
 
     #[test]
@@ -458,7 +559,10 @@ mod tests {
         assert!((long - TAB_MAX).abs() < f32::EPSILON);
         let (mid, budget) = tab_geometry(20.0, 60.0);
         assert!(mid > TAB_MIN && mid < TAB_MAX);
-        assert!((budget - 60.0).abs() < 1e-3, "a title that fits keeps its width");
+        assert!(
+            (budget - 60.0).abs() < 1e-3,
+            "a title that fits keeps its width"
+        );
     }
 
     #[test]
@@ -470,7 +574,10 @@ mod tests {
         assert!(label.cut && label.text.ends_with('…'));
         assert!((label.width - TAB_MAX).abs() < f32::EPSILON);
         sync_strip_labels(&mut tabs);
-        assert_eq!(tabs.tabs[0].strip_label, label, "unchanged inputs keep the label");
+        assert_eq!(
+            tabs.tabs[0].strip_label, label,
+            "unchanged inputs keep the label"
+        );
         tabs.tabs[0].url = "https://a.io".to_owned();
         sync_strip_labels(&mut tabs);
         assert_eq!(tabs.tabs[0].strip_label.text, "a.io");
@@ -479,29 +586,56 @@ mod tests {
     #[test]
     fn revealing_scrolls_only_as_far_as_needed() {
         let widths = [150.0, 150.0, 150.0, 150.0];
-        assert_eq!(reveal_offset(&widths, 0, 300.0, 0.0), None, "already visible");
-        assert_eq!(reveal_offset(&widths, 3, 300.0, 0.0), Some(300.0), "off the right edge");
-        assert_eq!(reveal_offset(&widths, 0, 300.0, 200.0), Some(0.0), "off the left edge");
-        assert_eq!(reveal_offset(&widths, 1, 300.0, 100.0), None, "fully inside");
+        assert_eq!(
+            reveal_offset(&widths, 0, 300.0, 0.0),
+            None,
+            "already visible"
+        );
+        assert_eq!(
+            reveal_offset(&widths, 3, 300.0, 0.0),
+            Some(300.0),
+            "off the right edge"
+        );
+        assert_eq!(
+            reveal_offset(&widths, 0, 300.0, 200.0),
+            Some(0.0),
+            "off the left edge"
+        );
+        assert_eq!(
+            reveal_offset(&widths, 1, 300.0, 100.0),
+            None,
+            "fully inside"
+        );
         assert_eq!(reveal_offset(&widths, 9, 300.0, 0.0), None, "no such tab");
     }
 
     #[test]
     fn unsaved_means_edited_or_never_saved() {
         let mut tab = tab_with_url("https://a.io");
-        assert!(has_unsaved_changes(&tab), "a typed URL that was never saved");
+        assert!(
+            has_unsaved_changes(&tab),
+            "a typed URL that was never saved"
+        );
         tab.saved_as = Some(("c".to_owned(), "r".to_owned()));
         assert!(!has_unsaved_changes(&tab));
         tab.modified = true;
         assert!(has_unsaved_changes(&tab));
-        assert!(!has_unsaved_changes(&RequestTabState::new()), "a blank new tab");
+        assert!(
+            !has_unsaved_changes(&RequestTabState::new()),
+            "a blank new tab"
+        );
     }
 
     #[test]
     fn the_open_tabs_menu_fits_every_method_with_a_gap() {
         for method in crate::domain::request::HttpMethod::all() {
             let label = Measured::new(method.as_str(), TEXT_CAPTION, Face::Mono).width();
-            assert!(*METHOD_COLUMN - label >= SPACE_MD, "{} leaves {:.1}px", method.as_str(), *METHOD_COLUMN - label);
+            assert!(
+                *METHOD_COLUMN - label >= SPACE_MD,
+                "{} leaves {:.1}px",
+                method.as_str(),
+                *METHOD_COLUMN - label
+            );
         }
     }
 }

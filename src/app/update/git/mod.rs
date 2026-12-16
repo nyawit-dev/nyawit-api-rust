@@ -1,4 +1,4 @@
-﻿//! The Git panel: what the user asks for becomes a queued job (see
+//! The Git panel: what the user asks for becomes a queued job (see
 //! [`jobs`]), whose result comes back as a message applied here or in
 //! [`sync`].
 //!
@@ -148,10 +148,7 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
     // sync, so point at the workspace menu instead of silently doing the
     // wrong thing.
     if repo == repos::WORKSPACE_ID
-        && matches!(
-            action,
-            GitMsg::SwitchBranch(_) | GitMsg::RestoreCommit(_)
-        )
+        && matches!(action, GitMsg::SwitchBranch(_) | GitMsg::RestoreCommit(_))
     {
         state.status_message = Some(
             "Branch switch and restore aren't available for the workspace folder here; \
@@ -264,9 +261,8 @@ fn commit(state: &mut AppState) -> Task<Message> {
             return Task::none();
         };
         if vcs::has_conflicts(&path) {
-            state.status_message = Some(
-                "Resolve the merge conflicts before committing.".to_owned(),
-            );
+            state.status_message =
+                Some("Resolve the merge conflicts before committing.".to_owned());
             return Task::none();
         }
         crate::app::boot::persist_file_workspace(state);
@@ -422,7 +418,10 @@ fn remove_repo(state: &mut AppState, id: &str, keep_collections: bool) -> Task<M
     }
     let notes: Vec<String> = save_repos(state).into_iter().collect();
     state.status_message = Some(sync::with_notes(
-        format!("Removed {} from Nyawit API; its folder is untouched", repo.name),
+        format!(
+            "Removed {} from Nyawit API; its folder is untouched",
+            repo.name
+        ),
         &notes,
     ));
     if state.git_active_repo == id {
@@ -767,4 +766,3 @@ mod unsaved_tab_tests {
         assert!(unsaved_note(0).is_none());
     }
 }
-

@@ -184,6 +184,9 @@ pub struct SaveDialog {
     pub parent: Option<String>,
     /// The name typed into the inline "New collection" row while it is open.
     pub new_collection: Option<String>,
+    /// Opened from the close-tab prompt's Save: the tab this dialog was
+    /// opened for closes right after it is saved, as in Bruno.
+    pub close_after_save: bool,
 }
 
 /// The header's "New folder" dialog: a name and where the folder goes.

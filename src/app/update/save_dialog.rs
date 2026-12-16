@@ -13,17 +13,48 @@ use super::sidebar::{NEW_COLLECTION, new_collection};
 
 /// Ctrl+S and the Save button.
 pub(super) fn save(state: &mut AppState) -> Task<Message> {
-    let tab = state.tabs.active_tab();
-    let tab_id = tab.id.clone();
-    if let Some((request_id, placement)) = current_placement(state, &tab_id) {
-        return save_request(state, &tab_id, request_id, placement);
+    let tab_id = state.tabs.active_tab().id.clone();
+    save_tab(state, &tab_id, false)
+}
+
+/// The close prompt's Save, as in Bruno: save the asked tab, then close
+/// it. A tab whose collection still exists saves in place and closes at
+/// once; one without a placement opens the save dialog for it (bringing
+/// it to the front first) and closes when the dialog confirms.
+pub(super) fn save_and_close(state: &mut AppState, tab_id: &str) -> Task<Message> {
+    if let Some(index) = state.tabs.tabs.iter().position(|t| t.id == tab_id) {
+        state.tabs.switch_to(index);
     }
-    let name = if tab.url.is_empty() { tab.title.clone() } else { tab.url.clone() };
+    let task = save_tab(state, tab_id, true);
+    if state.save_dialog.is_none()
+        && state
+            .tabs
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .is_some_and(|tab| !tab.modified)
+    {
+        state.tabs.close(tab_id);
+    }
+    task
+}
+
+fn save_tab(state: &mut AppState, tab_id: &str, close_after_save: bool) -> Task<Message> {
+    if let Some((request_id, placement)) = current_placement(state, tab_id) {
+        return save_request(state, tab_id, request_id, placement);
+    }
+    let tab = state.tabs.tabs.iter().find(|tab| tab.id == tab_id);
+    let name = match tab {
+        Some(tab) if !tab.url.is_empty() => tab.url.clone(),
+        Some(tab) => tab.title.clone(),
+        None => return Task::none(),
+    };
     state.save_dialog = Some(SaveDialog {
-        tab_id,
+        tab_id: tab_id.to_owned(),
         name,
         parent: None,
         new_collection: state.collections.is_empty().then(String::new),
+        close_after_save,
     });
     Task::none()
 }
@@ -79,12 +110,43 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         name.clone_into(&mut tab.title);
     }
     let placement = Placement::last_in(state, collection_id, group_id);
-    save_request(state, &dialog.tab_id, uuid::Uuid::new_v4().to_string(), placement)
+    let task = save_request(
+        state,
+        &dialog.tab_id,
+        uuid::Uuid::new_v4().to_string(),
+        placement,
+    );
+    // Opened from the close prompt's Save: the tab closes now that it is
+    // saved — when the save actually landed (a read-only window leaves
+    // it modified, and the tab stays open with its edits).
+    if dialog.close_after_save
+        && state
+            .tabs
+            .tabs
+            .iter()
+            .find(|tab| tab.id == dialog.tab_id)
+            .is_some_and(|tab| !tab.modified)
+    {
+        state.tabs.close(&dialog.tab_id.clone());
+        // A quit was in progress (Save all): if dirty tabs remain, the
+        // quit prompt comes back for them instead of quitting halfway.
+        if state.quit_pending {
+            state.quit_pending = false;
+            if state.tabs.tabs.iter().any(|tab| tab.modified) {
+                state.quit_confirm = true;
+            }
+        }
+    }
+    task
 }
 
 fn destination(state: &mut AppState, dialog: &SaveDialog) -> Option<(String, Option<String>)> {
     if let Some(typed) = &dialog.new_collection {
-        let name = if typed.trim().is_empty() { NEW_COLLECTION } else { typed.trim() };
+        let name = if typed.trim().is_empty() {
+            NEW_COLLECTION
+        } else {
+            typed.trim()
+        };
         return Some((new_collection(state, name), None));
     }
     let parent = dialog.parent.as_ref()?;

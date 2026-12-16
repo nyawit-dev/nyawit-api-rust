@@ -347,6 +347,10 @@ pub enum RequestMsg {
     CloseCurrentTab,
     ConfirmCloseTab,
     CancelCloseTab,
+    /// The close prompt's Save (as in Bruno): save the asked tab first,
+    /// then close it. A tab with no placement opens the save dialog and
+    /// closes once that confirms.
+    SaveAndCloseTab,
     SwitchTab(usize),
     // Actions
     Send,
@@ -943,8 +947,17 @@ pub enum AppMsg {
         viewport: f32,
         content: f32,
     },
-    /// Window is closing — persist session before the process exits.
+    /// Window is closing. Unsaved tab edits ask first (the close prompt,
+    /// or the quit prompt when several tabs are dirty); nothing is
+    /// written on the way out.
     WindowCloseRequested(iced::window::Id),
+    /// The quit prompt's Save all: save every dirty tab, then keep
+    /// closing (a tab without a placement opens its save dialog).
+    QuitSaveAll,
+    /// The quit prompt's Discard all: close every dirty tab unsaved.
+    QuitDiscardAll,
+    /// The quit prompt's Cancel: stay in the window.
+    QuitCancel,
     /// Manually save the session (Ctrl+Shift+S / palette). There is no
     /// autosave timer: edits only mark the session dirty until this runs
     /// (or the exit flush in `save_before_exit`).
@@ -992,8 +1005,6 @@ pub enum SettingsMsg {
     DefaultTimeoutChanged(String),
     GitNameChanged(String),
     GitEmailChanged(String),
-    /// Settings → Git → "Commit on save".
-    CommitOnSaveToggled,
     GlobalPreRequestScriptEdited(iced::widget::text_editor::Action),
     GlobalTestScriptEdited(iced::widget::text_editor::Action),
     /// Toggle one of the TLS/connection workarounds (issue #40).

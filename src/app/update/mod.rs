@@ -14,16 +14,16 @@ mod response;
 mod runner;
 mod save_dialog;
 mod settings;
-mod sse;
 mod sidebar;
+mod sse;
 #[cfg(feature = "self-update")]
 mod updater;
 mod window;
 mod workspaces;
 
 pub(crate) use git::branch_task as git_branch_task;
-pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use git::default_identity_task as git_default_identity_task;
+pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
 mod ws;
 
@@ -73,65 +73,81 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     }
     !matches!(
         message,
-        Message::App(crate::message::AppMsg::SaveSession |
-crate::message::AppMsg::WindowCloseRequested(_) | crate::message::AppMsg::Noop
-| crate::message::AppMsg::SpinnerTick |
-crate::message::AppMsg::WorkspaceFilesChanged { .. } |
-crate::message::AppMsg::MenuToggled(_) | crate::message::AppMsg::MenuDismissed
-| crate::message::AppMsg::TabStripScrolled { .. }) |
-Message::Window(crate::message::WindowMsg::Drag |
-crate::message::WindowMsg::DragResize(_) |
-crate::message::WindowMsg::ToggleMaximize |
-crate::message::WindowMsg::Minimize | crate::message::WindowMsg::Close |
-crate::message::WindowMsg::Resized(_) |
-crate::message::WindowMsg::MaximizedChanged(_) |
-// Its handler already persists the toggle itself; dirtying here would
-// resurrect a phantom pending save right after that write.
-crate::message::WindowMsg::SystemTitleBarToggled) |
-Message::Response(crate::message::ResponseMsg::FailureDetailsToggled |
-crate::message::ResponseMsg::SaveBody |
-crate::message::ResponseMsg::BodySaved(_) |
-crate::message::ResponseMsg::OpenBodyInBrowser |
-crate::message::ResponseMsg::BodyOpened(_) |
-crate::message::ResponseMsg::SearchOpen |
-crate::message::ResponseMsg::SearchClose |
-crate::message::ResponseMsg::SearchQueryChanged(_) |
-crate::message::ResponseMsg::SearchSettled { .. } |
-crate::message::ResponseMsg::SearchToggleCase |
-crate::message::ResponseMsg::SearchNext |
-crate::message::ResponseMsg::SearchPrev |
-crate::message::ResponseMsg::ViewerEdited(_) |
-crate::message::ResponseMsg::ViewerPagePrev |
-crate::message::ResponseMsg::ViewerPageNext |
-crate::message::ResponseMsg::ConsoleEdited(_)) |
-Message::Git(crate::message::GitMsg::BranchLoaded { .. }) |
-Message::ModifiersChanged(_) |
-Message::Sidebar(crate::message::SidebarMsg::ItemPressed(_) |
-crate::message::SidebarMsg::ItemDragStarted(_) |
-crate::message::SidebarMsg::ItemDragHover { .. } |
-crate::message::SidebarMsg::ItemDragLeave(_) |
-crate::message::SidebarMsg::ItemDragCancel |
-crate::message::SidebarMsg::ItemDragStray { pressed: true } |
-crate::message::SidebarMsg::ContextMenuOpened(_) |
-crate::message::SidebarMsg::ContextMenuClosed |
-crate::message::SidebarMsg::TreeScrolled(_)) |
-Message::Request(crate::message::RequestMsg::FormValueExpandToggled(_) |
-crate::message::RequestMsg::FormValuePagePrev(_) |
-crate::message::RequestMsg::FormValuePageNext(_) |
-crate::message::RequestMsg::OversizedUrlRejected(_) |
-crate::message::RequestMsg::OpenImportDialog |
-crate::message::RequestMsg::CloseImportDialog |
-crate::message::RequestMsg::ImportFromClipboard |
-crate::message::RequestMsg::ImportFromFile) |
-Message::Import(crate::message::ImportMsg::Url(crate::message::UrlMsg::UrlChanged(_)
-| crate::message::UrlMsg::HeaderNameChanged(_) |
-crate::message::UrlMsg::HeaderValueChanged(_))) | Message::WebSocket(_) |
-Message::Sse(_) | Message::Grpc(_) | Message::Workspace(_) | Message::Runner(_) |
-Message::Palette(crate::message::PaletteMsg::Open |
-crate::message::PaletteMsg::Close |
-crate::message::PaletteMsg::QueryChanged(_) |
-crate::message::PaletteMsg::MoveDown | crate::message::PaletteMsg::MoveUp |
-crate::message::PaletteMsg::Scrolled(_))
+        Message::App(
+            crate::message::AppMsg::SaveSession
+                | crate::message::AppMsg::WindowCloseRequested(_)
+                | crate::message::AppMsg::Noop
+                | crate::message::AppMsg::SpinnerTick
+                | crate::message::AppMsg::WorkspaceFilesChanged { .. }
+                | crate::message::AppMsg::MenuToggled(_)
+                | crate::message::AppMsg::MenuDismissed
+                | crate::message::AppMsg::TabStripScrolled { .. }
+        ) | Message::Window(
+            crate::message::WindowMsg::Drag
+                | crate::message::WindowMsg::DragResize(_)
+                | crate::message::WindowMsg::ToggleMaximize
+                | crate::message::WindowMsg::Minimize
+                | crate::message::WindowMsg::Close
+                | crate::message::WindowMsg::Resized(_)
+                | crate::message::WindowMsg::MaximizedChanged(_)
+        ) | Message::Response(
+            crate::message::ResponseMsg::FailureDetailsToggled
+                | crate::message::ResponseMsg::SaveBody
+                | crate::message::ResponseMsg::BodySaved(_)
+                | crate::message::ResponseMsg::OpenBodyInBrowser
+                | crate::message::ResponseMsg::BodyOpened(_)
+                | crate::message::ResponseMsg::SearchOpen
+                | crate::message::ResponseMsg::SearchClose
+                | crate::message::ResponseMsg::SearchQueryChanged(_)
+                | crate::message::ResponseMsg::SearchSettled { .. }
+                | crate::message::ResponseMsg::SearchToggleCase
+                | crate::message::ResponseMsg::SearchNext
+                | crate::message::ResponseMsg::SearchPrev
+                | crate::message::ResponseMsg::ViewerEdited(_)
+                | crate::message::ResponseMsg::ViewerPagePrev
+                | crate::message::ResponseMsg::ViewerPageNext
+                | crate::message::ResponseMsg::ConsoleEdited(_)
+        ) | Message::Git(crate::message::GitMsg::BranchLoaded { .. })
+            | Message::ModifiersChanged(_)
+            | Message::Sidebar(
+                crate::message::SidebarMsg::ItemPressed(_)
+                    | crate::message::SidebarMsg::ItemDragStarted(_)
+                    | crate::message::SidebarMsg::ItemDragHover { .. }
+                    | crate::message::SidebarMsg::ItemDragLeave(_)
+                    | crate::message::SidebarMsg::ItemDragCancel
+                    | crate::message::SidebarMsg::ItemDragStray { pressed: true }
+                    | crate::message::SidebarMsg::ContextMenuOpened(_)
+                    | crate::message::SidebarMsg::ContextMenuClosed
+                    | crate::message::SidebarMsg::TreeScrolled(_)
+            )
+            | Message::Request(
+                crate::message::RequestMsg::FormValueExpandToggled(_)
+                    | crate::message::RequestMsg::FormValuePagePrev(_)
+                    | crate::message::RequestMsg::FormValuePageNext(_)
+                    | crate::message::RequestMsg::OversizedUrlRejected(_)
+                    | crate::message::RequestMsg::OpenImportDialog
+                    | crate::message::RequestMsg::CloseImportDialog
+                    | crate::message::RequestMsg::ImportFromClipboard
+                    | crate::message::RequestMsg::ImportFromFile
+            )
+            | Message::Import(crate::message::ImportMsg::Url(
+                crate::message::UrlMsg::UrlChanged(_)
+                    | crate::message::UrlMsg::HeaderNameChanged(_)
+                    | crate::message::UrlMsg::HeaderValueChanged(_)
+            ))
+            | Message::WebSocket(_)
+            | Message::Sse(_)
+            | Message::Grpc(_)
+            | Message::Workspace(_)
+            | Message::Runner(_)
+            | Message::Palette(
+                crate::message::PaletteMsg::Open
+                    | crate::message::PaletteMsg::Close
+                    | crate::message::PaletteMsg::QueryChanged(_)
+                    | crate::message::PaletteMsg::MoveDown
+                    | crate::message::PaletteMsg::MoveUp
+                    | crate::message::PaletteMsg::Scrolled(_)
+            )
     )
 }
 
@@ -189,7 +205,10 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
 /// button afterwards keeps extending, so Shift turns the click into that.
 /// The code editors (request body, response viewer) handle Shift+click
 /// themselves in the iced-code-editor fork.
-fn shift_click_extends_selection(modifiers: iced::keyboard::Modifiers, message: Message) -> Message {
+fn shift_click_extends_selection(
+    modifiers: iced::keyboard::Modifiers,
+    message: Message,
+) -> Message {
     use crate::message::{RequestMsg, ResponseMsg, SettingsMsg};
     use iced::widget::text_editor::Action;
 
@@ -337,7 +356,9 @@ mod dirty_tests {
             assert!(!marks_session_dirty(&Message::Sidebar(msg)));
         }
         // The release is what clicks (opens a tab) or drops (moves a row).
-        assert!(marks_session_dirty(&Message::Sidebar(SidebarMsg::ItemDragEnd)));
+        assert!(marks_session_dirty(&Message::Sidebar(
+            SidebarMsg::ItemDragEnd
+        )));
     }
 
     #[test]
@@ -349,7 +370,10 @@ mod dirty_tests {
         for msg in [
             ResponseMsg::ViewerEdited(EditorMessage::MouseHover(point)),
             ResponseMsg::ViewerEdited(EditorMessage::MouseClick(point)),
-            ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Down, true)),
+            ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(
+                iced_code_editor::ArrowDirection::Down,
+                true,
+            )),
             ResponseMsg::ViewerPageNext,
             ResponseMsg::ViewerPagePrev,
             ResponseMsg::ConsoleEdited(iced::widget::text_editor::Action::SelectAll),
@@ -366,16 +390,21 @@ mod dirty_tests {
         ] {
             assert!(!marks_session_dirty(&Message::Palette(msg)));
         }
-        let frame = WsMsg::TextFrame { tab_id: "t".into(), text: "hi".into() };
+        let frame = WsMsg::TextFrame {
+            tab_id: "t".into(),
+            text: "hi".into(),
+        };
         assert!(!marks_session_dirty(&Message::WebSocket(frame)));
 
         // Picking a palette entry can open a tab or switch the theme.
         assert!(marks_session_dirty(&Message::Palette(PaletteMsg::Confirm)));
-        assert!(marks_session_dirty(&Message::Palette(PaletteMsg::ConfirmAt(0))));
+        assert!(marks_session_dirty(&Message::Palette(
+            PaletteMsg::ConfirmAt(0)
+        )));
         // Switching the response tab is part of the saved tab.
-        assert!(marks_session_dirty(&Message::Response(ResponseMsg::TabSelected(
-            crate::message::ResponseTab::Headers
-        ))));
+        assert!(marks_session_dirty(&Message::Response(
+            ResponseMsg::TabSelected(crate::message::ResponseTab::Headers)
+        )));
     }
 
     #[test]
@@ -409,7 +438,10 @@ mod open_cost {
         let mut body = String::from("[\n");
         let mut id = 0;
         while body.len() < min_bytes {
-            let _ = writeln!(body, "  {{\"id\": {id}, \"name\": \"user-{id}\", \"email\": \"user{id}@example.com\"}},");
+            let _ = writeln!(
+                body,
+                "  {{\"id\": {id}, \"name\": \"user-{id}\", \"email\": \"user{id}@example.com\"}},"
+            );
             id += 1;
         }
         body.push_str("  {}\n]");
@@ -425,7 +457,11 @@ mod open_cost {
             value: "application/json".to_owned(),
             ..KeyValue::new_empty()
         }];
-        req.body_type = if body.is_empty() { BodyType::None } else { BodyType::Json };
+        req.body_type = if body.is_empty() {
+            BodyType::None
+        } else {
+            BodyType::Json
+        };
         req.body = body;
         req
     }
@@ -475,23 +511,40 @@ mod open_cost {
             ("small", request("small", json_body(256))),
             ("5 MB", request("large", json_body(LARGE_BODY))),
         ];
-        state.requests.insert(COLLECTION.to_owned(), cases.iter().map(|(_, r)| r.clone()).collect());
+        state.requests.insert(
+            COLLECTION.to_owned(),
+            cases.iter().map(|(_, r)| r.clone()).collect(),
+        );
 
         let new_tab = fastest(&mut state, || vec![Message::Request(RequestMsg::NewTab)]);
         println!("new tab: {new_tab:?}");
         for (label, req) in &cases {
-            let opened = |state: &AppState| state.tabs.active_tab().saved_as.as_ref().map(|(_, id)| id) == Some(&req.id);
-            let drafted = |state: &AppState| state.tabs.tabs.len() == 2 && state.tabs.active_tab().title == req.name;
+            let opened = |state: &AppState| {
+                state.tabs.active_tab().saved_as.as_ref().map(|(_, id)| id) == Some(&req.id)
+            };
+            let drafted = |state: &AppState| {
+                state.tabs.tabs.len() == 2 && state.tabs.active_tab().title == req.name
+            };
             let tree = fastest(&mut state, || {
                 vec![
                     Message::Sidebar(SidebarMsg::ItemPressed(req.id.clone())),
                     Message::Sidebar(SidebarMsg::ItemDragEnd),
                 ]
             });
-            assert!(opened(&state), "a click on the row opens the {label} request");
+            assert!(
+                opened(&state),
+                "a click on the row opens the {label} request"
+            );
             let entry = history_entry(req.clone());
-            let history = fastest(&mut state, || vec![Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(Some(Box::new(entry.clone())))))]);
-            assert!(drafted(&state), "the history entry opens the {label} request as a draft");
+            let history = fastest(&mut state, || {
+                vec![Message::Sidebar(SidebarMsg::HistoryRequestLoaded(Ok(
+                    Some(Box::new(entry.clone())),
+                )))]
+            });
+            assert!(
+                drafted(&state),
+                "the history entry opens the {label} request as a draft"
+            );
             println!("{label} request: {tree:?} from the tree, {history:?} from history");
         }
     }
@@ -518,11 +571,16 @@ mod modal_focus_tests {
 
     /// Runs the widget operations `task` carries on `ui`, as the runtime would.
     fn apply(ui: &mut Ui<'_>, renderer: &iced::Renderer, task: Task<Message>) {
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else { return };
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            return;
+        };
         // One action at a time: a widget operation's task only ends once the
         // operation has run. The timeout turns a stream that never ends into
         // a failure instead of a hung test run.
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
         let drained = runtime.block_on(async {
             tokio::time::timeout(TASK_TIMEOUT, async {
                 while let Some(action) = stream.next().await {
@@ -542,7 +600,11 @@ mod modal_focus_tests {
         assert!(drained.is_ok(), "a focus task never finished");
     }
 
-    fn outcome<T: 'static>(ui: &mut Ui<'_>, renderer: &iced::Renderer, op: impl Operation<T> + 'static) -> Option<T> {
+    fn outcome<T: 'static>(
+        ui: &mut Ui<'_>,
+        renderer: &iced::Renderer,
+        op: impl Operation<T> + 'static,
+    ) -> Option<T> {
         let mut op: Box<dyn Operation<T>> = Box::new(op);
         loop {
             ui.operate(renderer, &mut operation::black_box(op.as_mut()));
@@ -558,7 +620,10 @@ mod modal_focus_tests {
     fn tab_and_shift_tab_stay_inside_an_open_dialog() {
         let dir = TempDir::new("modal-focus");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.tabs.active_tab_mut().set_url("https://api.example.com/users".to_owned());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("https://api.example.com/users".to_owned());
         state.tabs.reveal_active();
         let _ = super::update(&mut state, Message::Request(RequestMsg::SaveRequest));
         assert!(state.modal_open(), "the Save dialog is up");
@@ -571,31 +636,57 @@ mod modal_focus_tests {
         .expect("software renderer");
         let presses: Vec<Task<Message>> = (0..PRESSES)
             .map(|step| {
-                let key = if step % 3 == 2 { AppMsg::FocusPreviousField } else { AppMsg::FocusNextField };
+                let key = if step % 3 == 2 {
+                    AppMsg::FocusPreviousField
+                } else {
+                    AppMsg::FocusNextField
+                };
                 super::update(&mut state, Message::App(key))
             })
             .collect();
-        let mut ui = UserInterface::build(crate::ui::layout::view(&state), Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(&state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         let url_bar = || focusable::is_focused(URL_EDITOR_ID.into());
         let in_modal = || operation::scope(crate::ui::layout::MODAL_ID.into(), focusable::count());
 
         let fields = outcome(&mut ui, &renderer, in_modal()).map_or(0, |c| c.total);
-        assert!(fields >= 2, "the dialog has fields to cycle through: {fields}");
+        assert!(
+            fields >= 2,
+            "the dialog has fields to cycle through: {fields}"
+        );
         let mut landed = 0;
         for task in presses {
             apply(&mut ui, &renderer, task);
-            assert_eq!(outcome(&mut ui, &renderer, url_bar()), Some(false), "Tab reached the URL bar behind the dialog");
+            assert_eq!(
+                outcome(&mut ui, &renderer, url_bar()),
+                Some(false),
+                "Tab reached the URL bar behind the dialog"
+            );
             let anywhere = outcome(&mut ui, &renderer, focusable::count()).and_then(|c| c.focused);
             let inside = outcome(&mut ui, &renderer, in_modal()).and_then(|c| c.focused);
             // Past the last field iced focuses nothing for one press, then wraps.
-            assert!(anywhere.is_none() || inside.is_some(), "the focus left the dialog");
+            assert!(
+                anywhere.is_none() || inside.is_some(),
+                "the focus left the dialog"
+            );
             landed += usize::from(inside.is_some());
         }
-        assert!(landed > PRESSES / 2, "Tab moved through the dialog's fields");
+        assert!(
+            landed > PRESSES / 2,
+            "Tab moved through the dialog's fields"
+        );
 
         // The same presses without the scope walk out of the dialog.
         for _ in 0..4 * fields {
-            apply(&mut ui, &renderer, crate::ui::widgets::focus_nav::focus_next());
+            apply(
+                &mut ui,
+                &renderer,
+                crate::ui::widgets::focus_nav::focus_next(),
+            );
             if outcome(&mut ui, &renderer, url_bar()) == Some(true) {
                 return;
             }

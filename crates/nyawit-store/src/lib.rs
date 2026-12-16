@@ -1,3 +1,4 @@
+pub mod bruno_workspace;
 pub mod collection_folder;
 pub mod collection_registry;
 pub mod file_store;
@@ -19,6 +20,10 @@ use nyawit_core::store::{Change, HistoryStore, SessionStore, WorkspaceStore};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use bruno_workspace::create as create_bruno_workspace;
+pub use bruno_workspace::{
+    BrunoWorkspaceError, WORKSPACE_YML, WorkspaceCollectionRef, WorkspaceManifest,
+};
 pub use collection_folder::{
     CollectionFolderError, create as create_collection_folder, is_collection_folder,
 };

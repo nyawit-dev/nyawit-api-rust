@@ -94,7 +94,7 @@ pub struct AppState {
     pub workspaces: nyawit_store::WorkspaceRegistry,
     /// Bruno-style collection folders opened alongside the workspace:
     /// each is a folder anywhere on disk holding one collection in
-    /// OpenCollection format (see `nyawit_store::collection_folder`).
+    /// `OpenCollection` format (see `nyawit_store::collection_folder`).
     /// Their collections are merged into `collections`/`groups`/
     /// `requests` at load and written back to their own folders on save.
     pub collection_folders: nyawit_store::CollectionFolderRegistry,
@@ -166,9 +166,6 @@ pub struct AppState {
     pub refresh: Option<crate::state::source::SourceRefresh>,
     pub git_user_name: String,
     pub git_user_email: String,
-    /// Settings → Git: commit the workspace folder after a manual save that
-    /// rewrote its files. Persisted in the session.
-    pub commit_on_save: bool,
     /// Settings → Network: PAC script URL fetched before each send to pick
     /// a proxy per request (`None` = PAC off, environment proxies alone).
     /// Persisted in the session; `pac_url_input` is the field's verbatim
@@ -222,6 +219,20 @@ pub struct AppState {
     /// manual (Ctrl+Shift+S / palette); this flag says a manual save —
     /// or the exit flush — still owes a write.
     pub session_dirty: bool,
+    /// Bumped after every successful watcher reload and after every
+    /// write the app itself makes to a watched folder: part of the
+    /// watcher subscription's identity, so the stream restarts with a
+    /// fresh baseline instead of re-reporting a change it just loaded
+    /// (which would reload the workspace forever, ~2 s at a time) or
+    /// reporting the app's own writes as external edits. A `Cell` so the
+    /// write paths (`&AppState`) can bump it too.
+    pub watch_generation: std::cell::Cell<u64>,
+    /// Closing the window with several dirty tabs: the quit prompt
+    /// (Save all / Discard all / Cancel) is up.
+    pub quit_confirm: bool,
+    /// A save-dialog save is running for the quit prompt's Save all:
+    /// when it lands, the prompt reopens if more dirty tabs remain.
+    pub quit_pending: bool,
     /// Current keyboard modifiers (see `Message::ModifiersChanged`).
     pub keyboard_modifiers: iced::keyboard::Modifiers,
 }
@@ -258,6 +269,7 @@ impl AppState {
     /// keyboard.
     pub(crate) fn modal_open(&self) -> bool {
         self.palette_open
+            || self.quit_confirm
             || self.close_confirm_tab.is_some()
             || self.git_restore_confirm.is_some()
             || self.export_dialog_collection.is_some()
@@ -279,7 +291,11 @@ impl AppState {
     /// and text included).
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
         let typed = std::time::Duration::from_millis(self.default_timeout_ms);
-        if typed >= MIN_TIMEOUT { typed } else { nyawit_core::run::SendOptions::default().timeout }
+        if typed >= MIN_TIMEOUT {
+            typed
+        } else {
+            nyawit_core::run::SendOptions::default().timeout
+        }
     }
 
     /// Whether the typed timeout is being replaced by the stock one.
@@ -376,7 +392,10 @@ impl AppState {
                 tab.body_editor.has_keyboard_focus()
                     || tab.graphql_variables_editor.has_keyboard_focus()
                     || (tab.body_type == crate::domain::request::BodyType::FormData
-                        && tab.form_viewers.values().any(|v| v.editor().has_keyboard_focus()))
+                        && tab
+                            .form_viewers
+                            .values()
+                            .any(|v| v.editor().has_keyboard_focus()))
             }
             RequestTab::Scripts => {
                 tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()
@@ -404,10 +423,14 @@ impl AppState {
         } else {
             (&tab.undo, iced_code_editor::CodeEditor::can_undo)
         };
-        let spent = |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
+        let spent =
+            |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
         let body_editor_spent = tab.active_request_tab == crate::message::RequestTab::Body
             && (spent(&tab.body_editor) || spent(&tab.graphql_variables_editor));
-        !(body_editor_spent && steps.last().is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
+        !(body_editor_spent
+            && steps
+                .last()
+                .is_some_and(crate::state::tabs::EditSnapshot::keeps_body))
     }
 }
 
@@ -505,7 +528,12 @@ pub(crate) fn settle(state: &mut AppState, task: iced::Task<crate::message::Mess
             ),
         None => Vec::new(),
     };
-    messages.extend(state.store.as_ref().map_or_else(Default::default, store::Store::failed_so_far));
+    messages.extend(
+        state
+            .store
+            .as_ref()
+            .map_or_else(Default::default, store::Store::failed_so_far),
+    );
     for message in messages {
         let next = crate::app::update::update(state, message);
         settle(state, next);

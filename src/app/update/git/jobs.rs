@@ -1,4 +1,4 @@
-﻿//! Runs queued git jobs, one at a time. A job takes its snapshot when it
+//! Runs queued git jobs, one at a time. A job takes its snapshot when it
 //! starts, not when it was queued, so a refresh waiting behind a pull
 //! writes what the pull brought in.
 //!
@@ -215,11 +215,7 @@ pub(super) fn read_collections(
     use nyawit_core::store::WorkspaceStore as _;
     let workspace = store.load_workspace()?;
     let mut out = Vec::with_capacity(ids.len());
-    for collection in workspace
-        .collections
-        .iter()
-        .filter(|c| ids.contains(&c.id))
-    {
+    for collection in workspace.collections.iter().filter(|c| ids.contains(&c.id)) {
         let requests: Vec<_> = workspace
             .requests
             .iter()
@@ -248,16 +244,14 @@ pub(super) fn collection_of(repo: &str) -> Option<&str> {
 }
 
 pub(super) fn collection_dir_for(state: &AppState, name: &str, id: &str) -> PathBuf {
-    state.workspace_dir.join(
-        nyawit_store::file_workspace::collection_rel_dir(name, id),
-    )
+    state
+        .workspace_dir
+        .join(nyawit_store::file_workspace::collection_rel_dir(name, id))
 }
 
 pub(super) fn is_folder_repo(state: &AppState, repo: &str) -> bool {
     repo == crate::services::repos::WORKSPACE_ID
-        || collection_of(repo).is_some_and(|id| {
-            state.collections.iter().any(|c| c.id == id)
-        })
+        || collection_of(repo).is_some_and(|id| state.collections.iter().any(|c| c.id == id))
 }
 
 pub(super) fn repo_path(state: &AppState, repo: &str) -> Option<PathBuf> {
@@ -315,7 +309,10 @@ mod tests {
         let state = crate::app::boot::load(dir.path().to_path_buf());
         let store = state.store.as_ref().unwrap();
         let read = store.now(|s| Ok(read_collections(s, &["unsaved".to_owned()])));
-        assert!(read.is_err(), "a short list would delete the collection's file");
+        assert!(
+            read.is_err(),
+            "a short list would delete the collection's file"
+        );
     }
 
     #[test]
@@ -336,4 +333,3 @@ mod tests {
         assert!(state.git.jobs.is_busy());
     }
 }
-
