@@ -1,4 +1,4 @@
-//! The Git panel: what the user asks for becomes a queued job (see
+﻿//! The Git panel: what the user asks for becomes a queued job (see
 //! [`jobs`]), whose result comes back as a message applied here or in
 //! [`sync`].
 //!
@@ -176,14 +176,20 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             }
             GitJob::CreateBranch { repo, name }
         }
+        GitMsg::InitRepo(repo) => GitJob::InitRepo { repo },
         GitMsg::Fetch => GitJob::Fetch { repo },
         GitMsg::Push => GitJob::Push { repo },
         GitMsg::Pull => GitJob::Pull { repo },
-        GitMsg::SwitchBranch(branch) => GitJob::Switch {
-            repo,
-            branch,
-            discard: false,
-        },
+        GitMsg::SwitchBranch(branch) => {
+            if jobs::is_folder_repo(state, &repo) {
+                crate::app::boot::persist_file_workspace(state);
+            }
+            GitJob::Switch {
+                repo,
+                branch,
+                discard: false,
+            }
+        }
         GitMsg::DiscardAndSwitch(branch) => match state
             .git
             .prompt
@@ -251,19 +257,27 @@ fn commit(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     state.git_commit_message.clear();
-    if repo == repos::WORKSPACE_ID {
+    if jobs::is_folder_repo(state, &repo) {
         // The folder's YAML files are the commit content: sync them first,
         // and never commit over unresolved merge conflicts.
-        if vcs::has_conflicts(&state.workspace_dir) {
+        let Some(path) = jobs::repo_path(state, &repo) else {
+            return Task::none();
+        };
+        if vcs::has_conflicts(&path) {
             state.status_message = Some(
-                "Resolve the merge conflicts before committing the workspace.".to_owned(),
+                "Resolve the merge conflicts before committing.".to_owned(),
             );
             return Task::none();
         }
         crate::app::boot::persist_file_workspace(state);
         return jobs::enqueue(
             state,
-            GitJob::WorkspaceCommit { message, identity },
+            GitJob::WorkspaceCommit {
+                repo,
+                path,
+                message,
+                identity,
+            },
         );
     }
     jobs::enqueue(
@@ -472,7 +486,7 @@ pub(crate) fn default_identity_task() -> Task<Message> {
 fn saved_collections(state: &AppState, repo_id: &str) -> Vec<ImportedCollection> {
     let ids = owned_collection_ids(state, repo_id);
     let store = state.store.as_ref().expect("tests boot with a store");
-    store.now(move |s| jobs::read_collections(s.connection(), &ids))
+    store.now(move |s| jobs::read_collections(s, &ids))
 }
 
 /// The collections `repo_id` holds. Local holds every one no other
@@ -490,6 +504,13 @@ fn owned_ids(
     local_only: &[String],
     repo_id: &str,
 ) -> Vec<String> {
+    if let Some(collection_id) = repo_id.strip_prefix("collection:") {
+        return all_collection_ids
+            .iter()
+            .filter(|id| id.as_str() == collection_id)
+            .cloned()
+            .collect();
+    }
     if repo_id == repos::WORKSPACE_ID {
         // The workspace folder holds every collection except local-only ones.
         return all_collection_ids
@@ -724,6 +745,7 @@ mod unsaved_tab_tests {
     #[test]
     fn the_commit_note_counts_only_tabs_of_committed_collections() {
         let (mut state, _dir) = app_with_dirty_tab();
+        state.git_active_repo = repos::LOCAL_ID.to_owned();
         let committed = owned_collection_ids(&state, &state.git_active_repo);
         assert_eq!(unsaved_request_tabs(&state, &committed), 1);
 
@@ -745,3 +767,4 @@ mod unsaved_tab_tests {
         assert!(unsaved_note(0).is_none());
     }
 }
+

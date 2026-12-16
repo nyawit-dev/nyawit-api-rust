@@ -52,7 +52,7 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
     Task::none()
 }
 
-/// Writes what autosave hasn't yet, then relaunches. A relaunch that works
+/// Writes what a manual save hasn't yet, then relaunches. A relaunch that works
 /// replaces the process, so only a failure comes back.
 fn restart(state: &mut AppState, relaunch: fn() -> Result<Infallible, String>) {
     crate::app::session::save_before_exit(state);
@@ -87,7 +87,7 @@ mod tests {
         *DATA_DIR.lock().unwrap() = Some(dir.path().to_path_buf());
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let _ = crate::app::update::update(&mut state, Message::Request(RequestMsg::UrlChanged("https://pending.example".into())));
-        assert!(state.session_dirty, "not autosaved yet");
+        assert!(state.session_dirty, "not saved yet");
         restart(&mut state, relaunch);
         let UpdateState::Failed(on_disk) = &state.update else { panic!("the stand-in relaunch fails") };
         assert!(on_disk.contains("https://pending.example"), "on disk at relaunch: {on_disk:?}");

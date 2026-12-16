@@ -149,6 +149,21 @@ pub enum WorkspaceMsg {
     DeleteAsked(String),
     DeleteConfirmed,
     DialogClosed,
+    /// Bruno-style collection folders: pick a folder to open as a
+    /// collection (registered, then merged into the current workspace).
+    CollectionFolderPick,
+    /// The folder picker's result; `None` when cancelled.
+    CollectionFolderPicked(Option<std::path::PathBuf>),
+    /// Re-open a registered collection folder (marks it most recent).
+    CollectionFolderOpen(std::path::PathBuf),
+    /// Forget a registered collection folder (its files are untouched).
+    CollectionFolderRemove(std::path::PathBuf),
+    /// Convert the active workspace-native collection into a
+    /// Bruno-style folder under a picked parent folder, then register
+    /// it and remove the workspace copy.
+    CollectionConvertPick,
+    /// The convert picker's result (the parent folder); `None` = cancelled.
+    CollectionConvertPicked(Option<std::path::PathBuf>),
     /// Git in the active workspace folder: init, commit its YAML files,
     /// pull (then reload from files), push.
     GitInit,
@@ -670,6 +685,8 @@ pub enum GitMsg {
     Fetch,
     Pull,
     Push,
+    /// Make the named collection's folder a git repository.
+    InitRepo(String),
     NewBranchNameChanged(String),
     CreateBranch,
     SwitchBranch(String),
@@ -928,7 +945,10 @@ pub enum AppMsg {
     },
     /// Window is closing — persist session before the process exits.
     WindowCloseRequested(iced::window::Id),
-    AutoSaveSession,
+    /// Manually save the session (Ctrl+Shift+S / palette). There is no
+    /// autosave timer: edits only mark the session dirty until this runs
+    /// (or the exit flush in `save_before_exit`).
+    SaveSession,
     SpinnerTick,
     /// The workspace folder's YAML files changed on disk (an edit in
     /// another editor, a `git pull` in a terminal). Carries the folder the

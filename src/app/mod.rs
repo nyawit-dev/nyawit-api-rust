@@ -92,6 +92,21 @@ pub struct AppState {
     /// Every workspace and which is active; the registry file lives in
     /// `data_dir`, each workspace's database in its own directory.
     pub workspaces: nyawit_store::WorkspaceRegistry,
+    /// Bruno-style collection folders opened alongside the workspace:
+    /// each is a folder anywhere on disk holding one collection in
+    /// OpenCollection format (see `nyawit_store::collection_folder`).
+    /// Their collections are merged into `collections`/`groups`/
+    /// `requests` at load and written back to their own folders on save.
+    pub collection_folders: nyawit_store::CollectionFolderRegistry,
+    /// Which collection lives in which folder, by collection id — the
+    /// collections from `collection_folders`, as opposed to the ones the
+    /// active workspace folder holds natively.
+    pub folder_collections: std::collections::HashMap<String, PathBuf>,
+    /// Which environment lives in which collection folder, by
+    /// environment id. Folder environments are merged into
+    /// `environments` at load and written back to their folder's
+    /// `environments/` on save — never into the workspace files.
+    pub folder_environments: std::collections::HashMap<String, PathBuf>,
     /// The active workspace's directory, where `store`'s database lives.
     /// `data_dir` stays the base: registry, git repositories and log.
     pub workspace_dir: PathBuf,
@@ -151,7 +166,7 @@ pub struct AppState {
     pub refresh: Option<crate::state::source::SourceRefresh>,
     pub git_user_name: String,
     pub git_user_email: String,
-    /// Settings → Git: commit the workspace folder after an autosave that
+    /// Settings → Git: commit the workspace folder after a manual save that
     /// rewrote its files. Persisted in the session.
     pub commit_on_save: bool,
     /// Settings → Network: PAC script URL fetched before each send to pick
@@ -203,10 +218,10 @@ pub struct AppState {
     /// Why the last chord text did not parse, shown under the list.
     pub keybinding_error: Option<String>,
 
-    /// The session has changes not yet handed to the store.
+    /// The session has changes not yet handed to the store. Saves are
+    /// manual (Ctrl+Shift+S / palette); this flag says a manual save —
+    /// or the exit flush — still owes a write.
     pub session_dirty: bool,
-    /// When the session last changed; autosave waits for a pause.
-    pub session_changed_at: std::time::Instant,
     /// Current keyboard modifiers (see `Message::ModifiersChanged`).
     pub keyboard_modifiers: iced::keyboard::Modifiers,
 }
@@ -277,20 +292,36 @@ impl AppState {
     }
 
     /// Queues `changes` on the storage thread, as one transaction.
+    /// Environment writes for folder-owned environments are dropped:
+    /// their folder is their persistence (written by the save path),
+    /// and the workspace store must not gain a shadow copy that would
+    /// win over the folder on the next load.
     pub(crate) fn write(&self, changes: Vec<nyawit_core::store::Change>) {
+        let changes: Vec<nyawit_core::store::Change> = changes
+            .into_iter()
+            .filter(|change| match change {
+                nyawit_core::store::Change::PutEnvironment(env) => {
+                    !self.folder_environments.contains_key(&env.id)
+                }
+                nyawit_core::store::Change::DeleteEnvironment { id } => {
+                    !self.folder_environments.contains_key(id)
+                }
+                _ => true,
+            })
+            .collect();
         if let Some(store) = &self.store {
             store.write(changes);
         }
     }
 
-    /// A connection of its own to the database, once every write queued so
+    /// The workspace's file store of its own, once every write queued so
     /// far has landed.
     #[cfg(test)]
-    pub(crate) fn db(&self) -> rusqlite::Connection {
+    pub(crate) fn db(&self) -> crate::services::storage::FileStore {
         if let Some(store) = &self.store {
             store.flush().expect("queued writes land");
         }
-        crate::services::storage::open(&self.workspace_dir).expect("the database opens")
+        crate::services::storage::open(&self.workspace_dir).expect("the store opens")
     }
 
     /// Lazily build the HTTP client on first use so that TLS cert loading does

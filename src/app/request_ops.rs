@@ -480,7 +480,7 @@ pub(crate) fn save_request(state: &mut AppState, tab_id: &str, request_id: Strin
             );
         }
         Some(_) => state.status_message = Some("Couldn't save the request: this window is read-only".to_owned()),
-        None => state.status_message = Some("Couldn't save the request: the database isn't open".to_owned()),
+        None => state.status_message = Some("Couldn't save the request: the store isn't open".to_owned()),
     }
     let bucket = state.requests.entry(placement.collection_id.clone()).or_default();
     match bucket.iter_mut().find(|r| r.id == request_id) {

@@ -999,3 +999,17 @@ fn blame_reports_uncommitted_files_and_fresh_repos_friendly() {
         Err(GitError::Missing(_))
     ));
 }
+
+#[test]
+fn checkout_commit_restores_the_tree_without_moving_head() {
+    let (dir, first) = committed_repo("First");
+    write_working_tree(dir.path(), &renamed("Second"), "", "").unwrap();
+    let second = commit(dir.path(), &me(), "second").unwrap();
+    assert!(dir.path().join(format!("{COLLECTION_ID}.json")).exists());
+
+    checkout_commit(dir.path(), &first).unwrap();
+    let loaded = load_collections_from(dir.path()).unwrap();
+    assert_eq!(names(&loaded), ["First"]);
+    // HEAD is untouched: the restore is an uncommitted change to review.
+    assert_eq!(full_log(dir.path(), 1)[0].id, second);
+}

@@ -1,4 +1,4 @@
-//! The app's test fixtures: everything in `nyawit_testkit`, plus golden-file
+﻿//! The app's test fixtures: everything in `nyawit_testkit`, plus golden-file
 //! helpers and builders for the app's own types (tabs, the session, the git
 //! repo registry).
 
@@ -14,7 +14,7 @@ use crate::state::tabs::TabSnapshot;
 
 pub use nyawit_testkit::*;
 
-// ── Golden files ──────────────────────────────────────────────────────────────
+// â”€â”€ Golden files â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Golden files pin today's on-disk and export formats, so a refactor can't
 /// change what users have saved without a test failing.
@@ -93,7 +93,7 @@ pub fn assert_golden(name: &str, actual: &Value) {
     }
 }
 
-// ── Benches ───────────────────────────────────────────────────────────────────
+// â”€â”€ Benches â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// The profile a bench runs on a copy of: `NYAWIT_BENCH_DATA`. Without it the
 /// bench says it was skipped, straight to stderr so the line shows even
@@ -104,13 +104,13 @@ pub fn bench_data() -> Option<PathBuf> {
         use std::io::Write as _;
         let _ = writeln!(
             std::io::stderr(),
-            "skipped: set NYAWIT_BENCH_DATA to a directory holding nyawit.db"
+            "skipped: set NYAWIT_BENCH_DATA to a directory holding workspace files"
         );
     }
     data
 }
 
-// ── App builders ──────────────────────────────────────────────────────────────
+// â”€â”€ App builders â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// A tab with every field set to a non-default value.
 pub fn full_tab() -> TabSnapshot {
@@ -247,3 +247,4 @@ pub fn git_repos() -> Vec<GitRepo> {
         },
     ]
 }
+

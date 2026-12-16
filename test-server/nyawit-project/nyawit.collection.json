@@ -1,6 +1,0 @@
-{
-  "schema_version": "1.0",
-  "id": "nyawit-test-api-project",
-  "name": "nyawit-test-api",
-  "description": "Sample collection for the Bun test server in ../server.ts. Open this folder from Nyawit API (Open project folder) after starting the server."
-}

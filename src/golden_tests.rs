@@ -1,6 +1,6 @@
-//! Golden fixtures for every format Nyawit API writes to disk or exports: DB
-//! rows and schema, the session, native collection exports, the git working
-//! tree, the Postman export and the git repo registry.
+﻿//! Golden fixtures for every format Nyawit API writes to disk or exports:
+//! the session, native collection exports, the git working tree, the
+//! Postman export and the git repo registry.
 //!
 //! Each fixture has two tests:
 //! - **reads back**: the golden file deserializes through the real entry point,
@@ -17,12 +17,10 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::Connection;
-use rusqlite::types::ValueRef;
 use serde_json::Value;
 
 use crate::domain::collection::SavedRequest;
-use crate::domain::group::{Group, ImportedCollection};
+use crate::domain::group::ImportedCollection;
 use crate::domain::model::Request;
 use crate::domain::request::{ApiKeyLocation, AuthType, BodyType, FormFieldType, HttpMethod};
 use crate::message::{RequestTab, ResponseTab};
@@ -30,7 +28,7 @@ use crate::services::{import, repos, storage, vcs};
 use crate::state::session::AppSession;
 use crate::test_support::*;
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 fn read_json(name: &str) -> Value {
     golden_json(name)
@@ -55,10 +53,6 @@ fn by_id(requests: &[&SavedRequest]) -> BTreeMap<String, Value> {
         .iter()
         .map(|r| (r.id.clone(), as_written(*r)))
         .collect()
-}
-
-fn flat_groups(ic: &ImportedCollection) -> Vec<Group> {
-    ic.all_groups().into_iter().map(Group::from).collect()
 }
 
 /// Check an imported copy of `sample_collection()` kept its whole tree.
@@ -99,170 +93,7 @@ fn assert_matches_sample(ic: &ImportedCollection, expected: &ImportedCollection)
     assert_eq!(by_id(&ic.all_requests()), by_id(&expected.all_requests()));
 }
 
-// ── SQLite dumps ──────────────────────────────────────────────────────────────
-
-/// Columns holding JSON text. Dumped as parsed JSON so `HashMap` key order
-/// can't make the comparison flaky.
-const JSON_COLUMNS: &[&str] = &["data", "variables", "request_json"];
-/// Columns holding wall-clock time, left out of the dump.
-const VOLATILE_COLUMNS: &[&str] = &["saved_at"];
-
-fn dump_table(conn: &Connection, table: &str) -> Value {
-    let mut stmt = conn
-        .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
-        .unwrap();
-    let columns: Vec<String> = stmt.column_names().iter().copied().map(str::to_owned).collect();
-    let mut rows = stmt.query([]).unwrap();
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().unwrap() {
-        let mut obj = serde_json::Map::new();
-        for (i, col) in columns.iter().enumerate() {
-            if VOLATILE_COLUMNS.contains(&col.as_str()) {
-                continue;
-            }
-            let value = match row.get_ref(i).unwrap() {
-                ValueRef::Null => Value::Null,
-                ValueRef::Integer(n) => Value::from(n),
-                ValueRef::Real(f) => Value::from(f),
-                ValueRef::Text(t) => {
-                    let text = std::str::from_utf8(t).unwrap();
-                    if JSON_COLUMNS.contains(&col.as_str()) {
-                        json(text)
-                    } else {
-                        Value::from(text)
-                    }
-                }
-                ValueRef::Blob(_) => panic!("{table}.{col}: unexpected blob"),
-            };
-            obj.insert(col.clone(), value);
-        }
-        out.push(Value::Object(obj));
-    }
-    Value::Array(out)
-}
-
-fn dump_tables(conn: &Connection, tables: &[&str]) -> Value {
-    let mut obj = serde_json::Map::new();
-    for table in tables {
-        obj.insert((*table).to_owned(), dump_table(conn, table));
-    }
-    Value::Object(obj)
-}
-
-/// Insert dumped rows back, re-encoding JSON columns as text.
-fn load_tables(conn: &Connection, dump: &Value) {
-    for (table, rows) in dump.as_object().unwrap() {
-        for row in rows.as_array().unwrap() {
-            let row = row.as_object().unwrap();
-            let columns: Vec<&str> = row.keys().map(String::as_str).collect();
-            let placeholders: Vec<String> = (1..=columns.len()).map(|i| format!("?{i}")).collect();
-            let values: Vec<rusqlite::types::Value> = row
-                .values()
-                .map(|v| match v {
-                    Value::Null => rusqlite::types::Value::Null,
-                    Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap()),
-                    Value::String(s) => rusqlite::types::Value::Text(s.clone()),
-                    other => rusqlite::types::Value::Text(other.to_string()),
-                })
-                .collect();
-            conn.execute(
-                &format!(
-                    "INSERT INTO {table} ({}) VALUES ({})",
-                    columns.join(", "),
-                    placeholders.join(", ")
-                ),
-                rusqlite::params_from_iter(values),
-            )
-            .unwrap_or_else(|e| panic!("insert into {table}: {e}"));
-        }
-    }
-}
-
-fn dump_schema(conn: &Connection) -> Value {
-    let mut stmt = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-        .unwrap();
-    let tables: Vec<String> = stmt
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    let mut obj = serde_json::Map::new();
-    for table in tables {
-        let mut info = conn
-            .prepare(
-                "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(?1) ORDER BY cid",
-            )
-            .unwrap();
-        let columns: Vec<Value> = info
-            .query_map([&table], |r| {
-                Ok(serde_json::json!({
-                    "name": r.get::<_, String>(0)?,
-                    "type": r.get::<_, String>(1)?,
-                    "not_null": r.get::<_, i64>(2)? != 0,
-                    "default": r.get::<_, Option<String>>(3)?,
-                    "primary_key": r.get::<_, i64>(4)? != 0,
-                }))
-            })
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        obj.insert(table, Value::Array(columns));
-    }
-    Value::Object(obj)
-}
-
-/// Every table `storage::open` creates, except environments (own golden).
-const DB_ROW_TABLES: &[&str] = &["collections", "groups", "requests", "history", "session"];
-
-/// The tables as written through the storage API from the builders.
-fn write_sample_db(conn: &Connection) {
-    let sample = sample_collection();
-    storage::create_collection(conn, &sample.collection).unwrap();
-    for g in flat_groups(&sample) {
-        storage::create_group(conn, &g).unwrap();
-    }
-    for r in sample.all_requests() {
-        storage::create_request(conn, r).unwrap();
-    }
-    storage::add_history(conn, history_entry()).unwrap();
-    storage::save_session(conn, &full_session()).unwrap();
-}
-
-/// The schema of an Aug 2026 database, before groups and request ordering.
-const AUG_2026_SCHEMA: &str = "
-    CREATE TABLE collections (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-    );
-    CREATE TABLE environments (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        variables TEXT NOT NULL DEFAULT '{}',
-        is_active INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE history (
-        id TEXT PRIMARY KEY,
-        timestamp INTEGER NOT NULL,
-        method TEXT NOT NULL,
-        url TEXT NOT NULL,
-        status INTEGER NOT NULL DEFAULT 0,
-        duration INTEGER NOT NULL DEFAULT 0,
-        request_json TEXT NOT NULL DEFAULT '{}'
-    );
-    CREATE TABLE session (
-        key TEXT PRIMARY KEY DEFAULT 'current',
-        data TEXT NOT NULL DEFAULT '{}',
-        saved_at INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE requests (
-        id TEXT PRIMARY KEY,
-        collection_id TEXT NOT NULL,
-        data TEXT NOT NULL DEFAULT '{}'
-    );";
-
-// ── SavedRequest ──────────────────────────────────────────────────────────────
+// â”€â”€ SavedRequest â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn saved_request_full_golden_reads_back() {
@@ -367,7 +198,7 @@ fn saved_request_variants_golden_matches_serializer() {
     );
 }
 
-// ── Legacy SavedRequest (Aug 2026) ────────────────────────────────────────────
+// â”€â”€ Legacy SavedRequest (Aug 2026) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn legacy_saved_request_reads_with_defaults() {
@@ -392,7 +223,7 @@ fn legacy_saved_request_resaves_to_golden() {
     assert_golden("legacy_saved_request_2026_08.resaved.json", &as_written(&r));
 }
 
-// ── Request model ─────────────────────────────────────────────────────────────
+// â”€â”€ Request model â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Every request the goldens hold: the builders, and what the legacy files
 /// decode to.
@@ -438,7 +269,7 @@ fn the_request_model_reads_and_writes_the_golden_requests() {
     );
 }
 
-// ── Legacy collection file (Aug 2026 native export and git file) ──────────────
+// â”€â”€ Legacy collection file (Aug 2026 native export and git file) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 fn assert_is_legacy_collection(collections: &[ImportedCollection]) {
     assert_eq!(collections.len(), 1);
@@ -496,7 +327,7 @@ fn legacy_collection_file_resaves_to_golden() {
     );
 }
 
-// ── Session ───────────────────────────────────────────────────────────────────
+// â”€â”€ Session â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn session_full_golden_reads_back() {
@@ -591,7 +422,7 @@ fn legacy_session_resaves_to_golden() {
     assert_golden("legacy_session_2026_08.resaved.json", &as_written(&s));
 }
 
-// ── Native collection export ──────────────────────────────────────────────────
+// â”€â”€ Native collection export â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// The export goldens pin every field, credentials included; the default,
 /// which leaves them out, is pinned by nyawit-formats' tests.
@@ -637,7 +468,7 @@ fn native_export_all_golden_matches_exporter() {
     assert_golden("native_export_all.json", &json(&exported));
 }
 
-// ── Postman export ────────────────────────────────────────────────────────────
+// â”€â”€ Postman export â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn postman_export_golden_imports() {
@@ -681,7 +512,7 @@ fn postman_export_golden_matches_exporter() {
     assert_golden("postman_export.json", &json(&exported));
 }
 
-// ── Git working tree ──────────────────────────────────────────────────────────
+// â”€â”€ Git working tree â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const GIT_COLLECTION_FILE: &str = "git_working_tree/col-storefront.json";
 const GIT_GLOBAL_FILE: &str = "git_working_tree/global.json";
@@ -742,192 +573,25 @@ fn git_working_tree_golden_matches_writer() {
     }
 }
 
-// ── Environments (DB rows) ────────────────────────────────────────────────────
+// â”€â”€ Git repo registry (git_repos.json) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
-fn environments_golden_rows_load() {
-    let dir = TempDir::new("env-golden-read");
-    let conn = storage::open(dir.path()).unwrap();
-    load_tables(&conn, &read_json("environments.json"));
-    let envs = storage::get_environments(&conn).unwrap();
-    let names: Vec<&str> = envs.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["Development", "Production"]);
-    assert!(!envs[0].is_active);
-    assert!(envs[1].is_active);
-    for (got, want) in envs.iter().zip(environments()) {
-        assert_eq!(got.id, want.id);
+fn environments_round_trip_through_files() {
+    let dir = TempDir::new("env-file-roundtrip");
+    let store = storage::open(dir.path()).unwrap();
+    for env in environments() {
+        storage::save_environment(&store, &env).unwrap();
+    }
+    let loaded = storage::get_environments(&store).unwrap();
+    assert_eq!(loaded.len(), 2);
+    let active = loaded.iter().find(|e| e.is_active).unwrap();
+    assert_eq!(active.name, "Production");
+    assert_eq!(active.variables["token"], "{{vault_token}}");
+    assert_eq!(active.variables["empty"], "");
+    for (got, want) in loaded.iter().zip(environments()) {
         assert_eq!(got.variables, want.variables);
     }
-    assert_eq!(envs[1].variables["token"], "{{vault_token}}");
-    assert_eq!(envs[1].variables["empty"], "");
 }
-
-#[test]
-fn environments_golden_matches_storage() {
-    let dir = TempDir::new("env-golden-write");
-    let conn = storage::open(dir.path()).unwrap();
-    for env in environments() {
-        storage::save_environment(&conn, &env).unwrap();
-    }
-    assert_golden("environments.json", &dump_tables(&conn, &["environments"]));
-}
-
-// ── DB rows: collections, groups, requests, history, session ──────────────────
-
-#[test]
-fn db_rows_golden_load() {
-    let dir = TempDir::new("db-golden-read");
-    let conn = storage::open(dir.path()).unwrap();
-    load_tables(&conn, &read_json("db_rows.json"));
-    let sample = sample_collection();
-
-    let collections = storage::get_collections(&conn).unwrap();
-    assert_eq!(collections.len(), 1);
-    assert_json_eq(
-        "collection",
-        &as_written(&sample.collection),
-        &as_written(&collections[0]),
-    );
-
-    let groups = storage::get_groups(&conn).unwrap();
-    let mut got: Vec<Value> = groups.iter().map(as_written).collect();
-    let mut want: Vec<Value> = flat_groups(&sample).iter().map(as_written).collect();
-    got.sort_by_key(|v| v["id"].to_string());
-    want.sort_by_key(|v| v["id"].to_string());
-    assert_eq!(got, want);
-
-    let requests = storage::get_requests(&conn, COLLECTION_ID).unwrap();
-    let refs: Vec<&SavedRequest> = requests.iter().collect();
-    assert_eq!(by_id(&refs), by_id(&sample.all_requests()));
-    let full = requests.iter().find(|r| r.id == "req-full").unwrap();
-    assert_eq!(full.group_id.as_deref(), Some("grp-products"));
-
-    let history = storage::get_history(&conn).unwrap();
-    assert_eq!(history.len(), 1);
-    assert_json_eq(
-        "history entry",
-        &as_written(&history_entry()),
-        &as_written(&history[0]),
-    );
-
-    let session = storage::load_session(&conn)
-        .unwrap()
-        .expect("a saved session");
-    assert_json_eq(
-        "session",
-        &as_written(&full_session()),
-        &as_written(&session),
-    );
-}
-
-#[test]
-fn db_rows_golden_matches_storage() {
-    let dir = TempDir::new("db-golden-write");
-    let conn = storage::open(dir.path()).unwrap();
-    write_sample_db(&conn);
-    assert_golden("db_rows.json", &dump_tables(&conn, DB_ROW_TABLES));
-}
-
-// ── DB schema ─────────────────────────────────────────────────────────────────
-
-/// A database written by an Aug 2026 build (no `groups` table, no
-/// `group_id`/`sort_order` columns) is migrated in place to today's schema
-/// and every row in it still loads.
-#[test]
-fn aug_2026_database_upgrades_to_golden_schema_and_loads() {
-    let dir = TempDir::new("db-legacy");
-    let legacy_request = read_golden("legacy/saved_request_2026_08.json");
-    let legacy_session = read_golden("legacy/session_2026_08.json");
-    {
-        let old = Connection::open(dir.path().join("nyawit.db")).unwrap();
-        old.execute_batch(AUG_2026_SCHEMA).unwrap();
-        old.execute(
-            "INSERT INTO collections (id, name, created_at) VALUES \
-             ('9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b', 'Users API', 1754000000000)",
-            [],
-        )
-        .unwrap();
-        old.execute(
-            "INSERT INTO requests (id, collection_id, data) VALUES \
-             ('5b1f3c2e-0d4a-4f7e-9a51-2c8e7d6b9a10', '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b', ?1)",
-            [&legacy_request],
-        )
-        .unwrap();
-        old.execute(
-            "INSERT INTO history (id, timestamp, method, url, status, duration, request_json) \
-             VALUES ('h-old', 1754000000500, 'GET', 'https://api.example.com/users/me', 200, 42, ?1)",
-            [&legacy_request],
-        )
-        .unwrap();
-        old.execute(
-            "INSERT INTO environments (id, name, variables, is_active) VALUES \
-             ('env-0001', 'Staging', '{\"base_url\":\"https://staging.example.com\"}', 1)",
-            [],
-        )
-        .unwrap();
-        old.execute(
-            "INSERT INTO session (key, data, saved_at) VALUES ('current', ?1, 1754000000900)",
-            [&legacy_session],
-        )
-        .unwrap();
-    }
-
-    let conn = storage::open(dir.path()).unwrap();
-    assert_json_eq(
-        "migrated schema",
-        &read_json("db_schema.json"),
-        &dump_schema(&conn),
-    );
-
-    assert_eq!(
-        storage::get_collections(&conn).unwrap()[0].name,
-        "Users API"
-    );
-    assert!(storage::get_groups(&conn).unwrap().is_empty());
-    let requests = storage::get_requests(&conn, "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b").unwrap();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].name, "Get profile");
-    assert_eq!(
-        (requests[0].group_id.clone(), requests[0].sort_order),
-        (None, 0)
-    );
-    let history = storage::get_history(&conn).unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0].duration_ms, 42);
-    assert_eq!(history[0].request.name, "Get profile");
-    let envs = storage::get_environments(&conn).unwrap();
-    assert_eq!(envs[0].variables["base_url"], "https://staging.example.com");
-    assert!(envs[0].is_active);
-    let session = storage::load_session(&conn)
-        .unwrap()
-        .expect("a saved session");
-    assert_eq!(session.tabs.len(), 2);
-    assert_eq!(session.theme_idx, 2);
-
-    // Re-opening an already migrated database changes nothing.
-    drop(conn);
-    let conn = storage::open(dir.path()).unwrap();
-    assert_json_eq(
-        "re-migrated schema",
-        &read_json("db_schema.json"),
-        &dump_schema(&conn),
-    );
-    assert_eq!(
-        storage::get_requests(&conn, "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b")
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn db_schema_golden_matches_fresh_database() {
-    let dir = TempDir::new("db-schema");
-    let conn = storage::open(dir.path()).unwrap();
-    assert_golden("db_schema.json", &dump_schema(&conn));
-}
-
-// ── Git repo registry (git_repos.json) ────────────────────────────────────────
 
 #[test]
 fn git_repos_golden_loads() {

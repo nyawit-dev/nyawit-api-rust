@@ -65,7 +65,6 @@ reqwest = { version = "0.13", default-features = false, features = [
 ] }
 # aws-lc is the one crypto provider linked in; reqwest and tungstenite share it.
 rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs"] }
-rusqlite = { version = "0.39", features = ["bundled"] }
 self-replace = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -167,9 +166,6 @@ nyawit-store.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-# The SQLite connection the app holds
-rusqlite.workspace = true
 
 # Inline file data in form fields
 base64.workspace = true

@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use nyawit_core::store::SessionStore;
 
@@ -11,10 +10,6 @@ use crate::services::http::TlsPin;
 use crate::state::session::AppSession;
 
 use super::AppState;
-
-/// Autosave waits this long after the last change, so a burst of edits is
-/// saved once, as it ends.
-pub(crate) const AUTOSAVE_PAUSE: Duration = Duration::from_millis(1500);
 
 thread_local! {
     /// Background commit-on-save threads not yet joined, so leaving the
@@ -26,24 +21,50 @@ thread_local! {
 }
 
 /// Hands the session to the storage thread, which serializes and writes it
-/// off the UI thread. The dirty flag, which keeps the autosave subscription
-/// running (see `subscription`), clears now and is set again if the write
-/// fails (`AppMsg::StoreFailed`), so a failed save is retried. Without a
-/// writable database there is nothing to retry, and the status line already
-/// says why.
+/// off the UI thread. Called by the manual save (`AppMsg::SaveSession`),
+/// the exit flush and a few explicit toggles — never by a timer. The dirty
+/// flag clears now and is set again if the write fails
+/// (`AppMsg::StoreFailed`), so the next manual save (or exit) retries.
+/// Without a writable store there is nothing to retry, and the status
+/// line already says why.
 pub(crate) fn persist_session(state: &mut AppState) {
     state.session_dirty = false;
-    // The workspace folder's YAML files are the source of truth; autosave
+    // The workspace folder's YAML files are the source of truth; a save
     // keeps them in step, writing only the files that changed. With
-    // commit-on-save on, snapshot those files first: only an autosave
-    // that actually rewrote one earns a commit, at the autosave's own
-    // debounced rhythm rather than per keystroke.
-    let before = state.commit_on_save.then(|| workspace_snapshot(&state.workspace_dir));
+    // commit-on-save on, snapshot those files first: only a save that
+    // actually rewrote one earns a commit.
+    let before = state.commit_on_save.then(|| {
+        let folders: Vec<(PathBuf, Vec<(PathBuf, u64)>)> = state
+            .folder_collections
+            .values()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|root| {
+                let snapshot = workspace_snapshot(&root);
+                (root, snapshot)
+            })
+            .collect();
+        (workspace_snapshot(&state.workspace_dir), folders)
+    });
     super::boot::persist_file_workspace(state);
-    if let Some(before) = before
-        && workspace_snapshot(&state.workspace_dir) != before
-    {
-        schedule_commit_on_save(state);
+    if let Some((before, folder_before)) = before {
+        let after = workspace_snapshot(&state.workspace_dir);
+        let mut changed = if after != before {
+            changed_collection_dirs(state, &before, &after)
+        } else {
+            Vec::new()
+        };
+        // Bruno-style folders are their own repositories: a save that
+        // rewrote a folder's files commits that folder, by itself.
+        for (root, was) in &folder_before {
+            if workspace_snapshot(root) != *was && !changed.contains(root) {
+                changed.push(root.clone());
+            }
+        }
+        if !changed.is_empty() {
+            schedule_commit_on_save(state, changed);
+        }
     }
     let Some(store) = state.store.as_ref().filter(|store| store.writable()) else {
         return;
@@ -75,7 +96,7 @@ pub(crate) fn save_before_exit(state: &mut AppState) {
 }
 
 /// (path, content hash) of every workspace YAML file, `.git` excluded, so
-/// an autosave can tell whether writing the workspace changed anything
+/// a save can tell whether writing the workspace changed anything
 /// committable. Only taken when commit-on-save is on.
 fn workspace_snapshot(root: &Path) -> Vec<(PathBuf, u64)> {
     fn collect(dir: &Path, out: &mut Vec<(PathBuf, u64)>) {
@@ -105,45 +126,75 @@ fn workspace_snapshot(root: &Path) -> Vec<(PathBuf, u64)> {
     files
 }
 
-/// Starts the background commit for an autosave that rewrote workspace
-/// files. Runs on its own thread (the `Task::perform` paths in the git
-/// handlers cannot be reached from here without changing every
-/// `persist_session` caller), serialized with any commit already running
-/// so two of them never race on the index. A conflicted workspace is
-/// never committed over, and a folder that is not a git repository yet
-/// is left to the manual Git init.
-fn schedule_commit_on_save(state: &AppState) {
-    let dir = state.workspace_dir.clone();
-    if crate::services::vcs::has_conflicts(&dir) {
-        log::debug!("commit-on-save skipped: the workspace has merge conflicts");
-        return;
-    }
-    if !matches!(
-        crate::services::vcs::probe(&dir),
-        crate::services::vcs::Folder::Repository
-    ) {
-        log::debug!("commit-on-save skipped: {} is not a git repository", dir.display());
-        return;
-    }
+/// The collections whose files differ between two snapshots, with the
+/// folder that is each one's own repository.
+fn changed_collection_dirs(
+    state: &AppState,
+    before: &[(PathBuf, u64)],
+    after: &[(PathBuf, u64)],
+) -> Vec<PathBuf> {
+    state
+        .collections
+        .iter()
+        .filter(|collection| !state.folder_collections.contains_key(&collection.id))
+        .filter_map(|collection| {
+            let dir = state.workspace_dir.join(
+                nyawit_store::file_workspace::collection_rel_dir(
+                    &collection.name,
+                    &collection.id,
+                ),
+            );
+            let was = before.iter().filter(|(p, _)| p.starts_with(&dir)).count();
+            let now = after.iter().filter(|(p, _)| p.starts_with(&dir)).count();
+            let part = |snap: &[(PathBuf, u64)]| {
+                snap.iter()
+                    .filter(|(p, _)| p.starts_with(&dir))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            (was != now || part(before) != part(after)).then_some(dir)
+        })
+        .collect()
+}
+
+/// Starts a background commit per collection a save rewrote. Runs on its
+/// own threads (the `Task::perform` paths in the git handlers cannot be
+/// reached from here without changing every `persist_session` caller),
+/// serialized with any commit already running so two of them never race
+/// on an index. A conflicted folder is never committed over, and a
+/// collection folder that is not a git repository yet is left to the
+/// manual Git init.
+fn schedule_commit_on_save(state: &AppState, dirs: Vec<PathBuf>) {
     let identity = workspace_commit_identity(state);
-    let message = format!(
-        "Autosave {}",
-        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-    );
-    let Ok(job) = std::thread::Builder::new()
-        .name("commit-on-save".into())
-        .spawn(move || commit_on_save_blocking(&dir, &identity, &message))
-    else {
-        log::warn!("commit-on-save couldn't start its background thread");
-        return;
-    };
-    COMMIT_JOBS.with(|jobs| jobs.borrow_mut().push(job));
+    for dir in dirs {
+        if crate::services::vcs::has_conflicts(&dir) {
+            log::debug!("commit-on-save skipped: {} has merge conflicts", dir.display());
+            continue;
+        }
+        if !matches!(
+            crate::services::vcs::probe(&dir),
+            crate::services::vcs::Folder::Repository
+        ) {
+            log::debug!("commit-on-save skipped: {} is not a git repository", dir.display());
+            continue;
+        }
+        let identity = identity.clone();
+        let message = format!("Save {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+        let Ok(job) = std::thread::Builder::new()
+            .name("commit-on-save".into())
+            .spawn(move || commit_on_save_blocking(&dir, &identity, &message))
+        else {
+            log::warn!("commit-on-save couldn't start its background thread");
+            continue;
+        };
+        COMMIT_JOBS.with(|jobs| jobs.borrow_mut().push(job));
+    }
 }
 
 /// The blocking half of commit-on-save: one automatic commit of the
 /// workspace folder as it stands, with the same identity fallback the
 /// manual workspace commit uses. Re-checks for conflicts when it runs,
-/// in case one landed after the autosave that scheduled it.
+/// in case one landed after the save that scheduled it.
 fn commit_on_save_blocking(
     dir: &Path,
     identity: &crate::services::vcs::GitIdentity,
@@ -413,7 +464,7 @@ mod round_trip_tests {
         send(&mut state, Message::Sidebar(SidebarMsg::ToggleCollapsed));
         assert!(state.session_dirty, "settings changes must schedule a save");
 
-        // What autosave / window close do.
+        // What a manual save / window close does.
         persist_session(&mut state);
         let expected = session_from_state(&state);
         drop(state);
@@ -582,9 +633,7 @@ mod round_trip_tests {
 }
 
 #[cfg(test)]
-mod autosave_tests {
-    use std::time::Instant;
-
+mod manual_save_tests {
     use super::*;
     use crate::message::SettingsMsg;
     use crate::services::storage;
@@ -601,60 +650,75 @@ mod autosave_tests {
         storage::load_session(&state.db()).unwrap().map(|s| s.default_timeout_ms)
     }
 
-    fn autosave_tick(state: &mut AppState) {
-        let task = crate::app::update::update(state, Message::App(AppMsg::AutoSaveSession));
+    fn manual_save(state: &mut AppState) {
+        let task = crate::app::update::update(state, Message::App(AppMsg::SaveSession));
         crate::app::settle(state, task);
     }
 
     #[test]
-    fn a_burst_of_changes_is_saved_once_it_pauses_with_the_last_of_them() {
-        let dir = TempDir::new("autosave-debounce");
+    fn edits_are_written_only_by_an_explicit_save() {
+        let dir = TempDir::new("manual-save");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
 
         set_timeout(&mut state, "1500");
         set_timeout(&mut state, "2500");
-        // Still mid-burst however slowly the test runs: `elapsed()` of a
-        // future instant is zero.
-        state.session_changed_at = Instant::now() + std::time::Duration::from_secs(3600);
-        autosave_tick(&mut state);
-        assert_eq!(saved_timeout(&state), None, "nothing is saved mid-burst");
-        assert!(state.session_dirty);
+        assert_eq!(saved_timeout(&state), None, "nothing is saved without the manual save");
+        assert!(state.session_dirty, "the edits are pending");
 
         set_timeout(&mut state, "3500");
-        state.session_changed_at = Instant::now().checked_sub(AUTOSAVE_PAUSE).unwrap();
-        autosave_tick(&mut state);
+        manual_save(&mut state);
 
-        assert_eq!(saved_timeout(&state), Some(3500), "the burst's last state");
+        assert_eq!(saved_timeout(&state), Some(3500), "the last state, written by the press");
         assert!(!state.session_dirty);
+        assert_eq!(state.status_message.as_deref(), Some("Session saved"));
+
+        // A second press on a clean session writes nothing and says so.
+        state.status_message = None;
+        manual_save(&mut state);
+        assert_eq!(saved_timeout(&state), Some(3500));
+        assert!(!state.session_dirty);
+        assert_eq!(state.status_message.as_deref(), Some("Nothing to save"));
     }
 
     #[test]
-    fn commit_on_save_commits_the_workspace_after_an_autosave_write() {
+    fn commit_on_save_commits_the_changed_collection_after_a_save_write() {
         let dir = TempDir::new("commit-on-save");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        crate::services::vcs::init(&state.workspace_dir).unwrap();
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::NewCollection),
+        );
+        state.store.as_ref().unwrap().flush().unwrap();
+        let collection = state.collections[0].clone();
+        let dir = state.workspace_dir.join(
+            nyawit_store::file_workspace::collection_rel_dir(
+                &collection.name,
+                &collection.id,
+            ),
+        );
+        crate::services::vcs::init(&dir).unwrap();
         state.commit_on_save = true;
-        // Force the autosave to (re)write a workspace file: the manifest
-        // the file workspace recreates when it is missing.
-        let _ = std::fs::remove_file(state.workspace_dir.join("workspace.nyawit.yaml"));
+        // Force the save to (re)write a file of this collection: its
+        // collection file, recreated when it is missing.
+        std::fs::remove_file(dir.join("collection.nyawit.yaml")).unwrap();
 
         persist_session(&mut state);
         join_commit_on_save_jobs();
 
-        let log = crate::services::vcs::full_log(&state.workspace_dir, 1);
-        assert_eq!(log.len(), 1, "the autosave's files were committed: {log:?}");
-        assert!(log[0].message.starts_with("Autosave "), "{}", log[0].message);
+        let log = crate::services::vcs::full_log(&dir, 1);
+        assert_eq!(log.len(), 1, "the save's files were committed: {log:?}");
+        assert!(log[0].message.starts_with("Save "), "{}", log[0].message);
 
-        // An autosave that writes nothing new adds no commit.
+        // A save that writes nothing new adds no commit.
         persist_session(&mut state);
         join_commit_on_save_jobs();
-        assert_eq!(crate::services::vcs::full_log(&state.workspace_dir, 5).len(), 1);
+        assert_eq!(crate::services::vcs::full_log(&dir, 5).len(), 1);
 
     }
 
     #[test]
     fn closing_the_window_writes_a_pending_save_before_it_returns() {
-        let dir = TempDir::new("autosave-quit");
+        let dir = TempDir::new("manual-save-quit");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         set_timeout(&mut state, "4321");
 
@@ -668,18 +732,18 @@ mod autosave_tests {
 }
 
 #[cfg(test)]
-mod autosave_bench {
+mod save_bench {
     use std::time::Instant;
 
     use super::*;
     use crate::test_support::TempDir;
 
-    /// What an autosave costs the UI thread with one 5 MB tab open, and how
+    /// What a manual save costs the UI thread with one 5 MB tab open, and how
     /// long until it is written.
     #[test]
-    #[ignore = "bench: autosave cost with a 5 MB tab"]
-    fn bench_autosave_with_a_5_mb_tab() {
-        let dir = TempDir::new("autosave-bench");
+    #[ignore = "bench: save cost with a 5 MB tab"]
+    fn bench_save_with_a_5_mb_tab() {
+        let dir = TempDir::new("save-bench");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         state.tabs.active_tab_mut().reset_body_editor(&"x".repeat(5_000_000));
         state.tabs.new_tab();
@@ -693,7 +757,7 @@ mod autosave_bench {
             state.store.as_ref().unwrap().flush().unwrap();
             written = written.max(start.elapsed());
         }
-        eprintln!("autosave, worst of 5: UI thread {ui:?}, until written {written:?}");
+        eprintln!("save, worst of 5: UI thread {ui:?}, until written {written:?}");
 
         let start = Instant::now();
         let _ = crate::app::update::update(

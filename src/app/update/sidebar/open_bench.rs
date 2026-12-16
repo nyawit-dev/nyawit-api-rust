@@ -1,6 +1,6 @@
-//! Where the time goes when a history entry opens, against a copy of a real
+﻿//! Where the time goes when a history entry opens, against a copy of a real
 //! profile:
-//! `NYAWIT_BENCH_DATA=<dir holding nyawit.db> cargo test bench_history_open -- --ignored --nocapture`
+//! `NYAWIT_BENCH_DATA=<dir holding workspace files> cargo test bench_history_open -- --ignored --nocapture`
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -109,7 +109,7 @@ impl Frames {
 fn editor_parts(large: &str) {
     for run in 1..=3 {
         time(&format!("part: measure \"a\" in MONO, call {run}"), || char_width("a"));
-        time(&format!("part: measure \"汉\" in MONO, call {run}"), || char_width("汉"));
+        time(&format!("part: measure \"æ±‰\" in MONO, call {run}"), || char_width("æ±‰"));
     }
     time("part: CodeEditor::new(empty)", || iced_code_editor::CodeEditor::new("", "json"));
     let mut editor = iced_code_editor::CodeEditor::new("", "json");
@@ -171,3 +171,4 @@ fn bench_history_open() {
         time(&format!("open {label}: autosave"), || crate::app::session::persist_session(&mut state));
     }
 }
+

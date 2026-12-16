@@ -345,6 +345,19 @@ pub fn file_at_commit(
     Ok(Some(String::from_utf8_lossy(blob.content()).into_owned()))
 }
 
+/// Checks `commit_id`'s whole tree out over the working tree, without
+/// moving HEAD: the restored content shows up as uncommitted changes the
+/// user reviews and commits. Files the commit did not have are left alone.
+pub fn checkout_commit(data_dir: &Path, commit_id: &str) -> Result<(), GitError> {
+    let repo = open(data_dir)?;
+    let oid = git2::Oid::from_str(commit_id)?;
+    let commit = repo.find_commit(oid)?;
+    let mut opts = CheckoutBuilder::new();
+    opts.force();
+    repo.checkout_tree(commit.as_object(), Some(&mut opts))?;
+    Ok(())
+}
+
 /// Writes `path` back to the version commit `commit_id` held (removing it
 /// when that commit had no such file), without committing: the change
 /// shows up as an ordinary edit the user reviews and commits. Returns

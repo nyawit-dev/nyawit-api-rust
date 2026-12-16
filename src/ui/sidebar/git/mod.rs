@@ -80,11 +80,21 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
 /// The active repository and branch, the commit box and sync buttons.
 fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status = state.git_status.as_ref();
-    let repo_name = state
-        .git_repos
-        .iter()
-        .find(|r| r.id == state.git_active_repo)
-        .map_or("Local", |r| r.name.as_str());
+    let repo_name = if let Some(id) = state.git_active_repo.strip_prefix("collection:") {
+        state
+            .collections
+            .iter()
+            .find(|c| c.id == id)
+            .map_or("Collection", |c| c.name.as_str())
+    } else if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
+        "Workspace"
+    } else {
+        state
+            .git_repos
+            .iter()
+            .find(|r| r.id == state.git_active_repo)
+            .map_or("Local", |r| r.name.as_str())
+    };
     let branch = status.map_or("", |s| s.branch.as_str());
     let title = row![
         icons::folder_git().size(ICON_SM).color(t.text_muted),

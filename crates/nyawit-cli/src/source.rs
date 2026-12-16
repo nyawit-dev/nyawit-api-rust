@@ -5,7 +5,7 @@ use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::Scripts;
 use nyawit_core::store::{SessionStore, Workspace, WorkspaceStore};
 use nyawit_formats::import::{ImportOutcome, import_collection};
-use nyawit_store::SqliteStore;
+use nyawit_store::FileStore;
 use serde::Deserialize;
 
 use crate::args::RunOptions;
@@ -77,13 +77,15 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
         #[serde(default)]
         global_test_script: String,
     }
-    if !data_dir.join("nyawit.db").is_file() {
+    if !nyawit_store::file_workspace::FileWorkspace::is_workspace(data_dir)
+        && !data_dir.join(".nyawit/session.json").is_file()
+    {
         return Err(format!(
             "no saved Nyawit API data in {}; pass --data-dir, or a collection file",
             data_dir.display()
         ));
     }
-    let store = SqliteStore::open(data_dir).map_err(|e| e.to_string())?;
+    let store = FileStore::open(data_dir).map_err(|e| e.to_string())?;
     let workspace = store.load_workspace().map_err(|e| e.to_string())?;
     let global = match store.load_session::<Session>() {
         Ok(Some(session)) => Scripts {

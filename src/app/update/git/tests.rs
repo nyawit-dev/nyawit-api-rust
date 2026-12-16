@@ -1,4 +1,4 @@
-//! The panel's handling of git work, driven through the handler with the
+﻿//! The panel's handling of git work, driven through the handler with the
 //! blocking halves run inline against throwaway repositories.
 
 use std::path::Path;
@@ -66,7 +66,7 @@ fn synced(state: &AppState, repo: &str, loaded: LoadedCollections) -> GitMsg {
     }))
 }
 
-// ── Opening folders (bugs 1 and 2) ────────────────────────────────────────────
+// â”€â”€ Opening folders (bugs 1 and 2) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn opening_a_plain_folder_asks_before_initialising_it() {
@@ -239,7 +239,7 @@ fn an_added_repository_that_isnt_saved_says_so() {
     );
 }
 
-// ── Syncing (bug 5 and secrets) ───────────────────────────────────────────────
+// â”€â”€ Syncing (bug 5 and secrets) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn an_unreadable_file_keeps_its_collection_while_a_deleted_one_goes() {
@@ -336,7 +336,7 @@ fn a_legacy_repository_with_secrets_fills_an_empty_workspace() {
     assert_eq!(full.basic_pass, "s3cret: with spaces");
 }
 
-// ── Branch switches (bug 4) ───────────────────────────────────────────────────
+// â”€â”€ Branch switches (bug 4) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn a_saved_but_uncommitted_edit_blocks_a_switch_until_discarded() {
@@ -372,6 +372,7 @@ fn a_saved_but_uncommitted_edit_blocks_a_switch_until_discarded() {
         ("feature", ["col-auth.json".to_owned()].as_slice())
     );
 
+    state.git_active_repo = repos::LOCAL_ID.to_owned();
     settle(&mut state, blocked);
     assert!(matches!(state.git.prompt, Some(GitPrompt::Switch { .. })));
     settle(&mut state, GitMsg::DiscardAndSwitch("feature".into()));
@@ -408,7 +409,7 @@ fn a_blocked_switch_in_another_repository_neither_asks_nor_discards() {
     assert_eq!(state.git.jobs.start_next(), None, "nothing discarded in b");
 }
 
-// ── Stale results (bug 7) ─────────────────────────────────────────────────────
+// â”€â”€ Stale results (bug 7) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn results_for_another_repository_or_an_earlier_switch_are_dropped() {
@@ -447,7 +448,7 @@ fn results_for_another_repository_or_an_earlier_switch_are_dropped() {
     assert_eq!(state.git.warnings, ["from b"]);
 }
 
-// ── Open tabs after a pull (bug 6) ────────────────────────────────────────────
+// â”€â”€ Open tabs after a pull (bug 6) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Local holds `second_collection()`, open in the active tab; the pull brings
 /// in the same request renamed.
@@ -522,7 +523,7 @@ fn a_pull_never_loses_the_pulled_version_or_the_unsaved_edits() {
     assert!(!reloaded.modified && state.git.changed_upstream.is_empty());
 }
 
-// ── Removing a repository (bug 11) ────────────────────────────────────────────
+// â”€â”€ Removing a repository (bug 11) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 fn with_team_repo(state: &mut AppState, dir: &Path) {
     with_collections(state, vec![second_collection()]);
@@ -594,13 +595,13 @@ fn deleting_a_repositorys_collection_leaves_its_jobs_working() {
 
     let ids = owned_collection_ids(&state, "team");
     let store = state.store.as_ref().unwrap();
-    let read = store.now(move |s| Ok(jobs::read_collections(s.connection(), &ids)));
+    let read = store.now(move |s| Ok(jobs::read_collections(s, &ids)));
     assert!(read.is_ok(), "{:?}", read.err());
     let saved = repos::load(&state.data_dir);
     assert!(saved.iter().all(|r| r.collection_ids.is_empty()), "{saved:?}");
 }
 
-// ── Commit identity (bug 12) ──────────────────────────────────────────────────
+// â”€â”€ Commit identity (bug 12) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 fn identity(name: &str, email: &str) -> vcs::GitIdentity {
     vcs::GitIdentity {
@@ -692,7 +693,7 @@ fn a_loaded_view_brings_the_repositorys_identity_without_touching_settings() {
     );
 }
 
-// ── Work saved while a job runs ───────────────────────────────────────────────
+// â”€â”€ Work saved while a job runs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 fn unchanged_upstream() -> LoadedCollections {
     LoadedCollections {
@@ -803,7 +804,7 @@ fn closing_the_window_mid_pull_waits_for_the_pull_to_land() {
     assert_eq!(state.git.close_when_idle, None, "the close goes ahead");
 }
 
-// ── Folders moved between collections ─────────────────────────────────────────
+// â”€â”€ Folders moved between collections â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// `sample_collection()`'s Catalog folder, moved upstream into
 /// `second_collection()`, listed in `order`.
@@ -872,3 +873,4 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
         assert!(holds_moved(&back.requests["col-auth"]), "{order:?}");
     }
 }
+

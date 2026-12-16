@@ -107,3 +107,50 @@ A new workspace can also start from a built-in template (Blank, REST CRUD,
 Auth flow, GraphQL) in the create dialog; a template is just ordinary
 collections, folders, requests and environments written as these files,
 with `{{variable}}` references instead of secrets.
+
+## Bruno-style collection folders
+
+The direction of travel is Bruno's model: one collection is one folder,
+anywhere the user puts it, and the folder *is* the storage — there is no
+container workspace holding every collection. `nyawit-store`'s
+`collection_folder` module already implements that folder in pure
+OpenCollection format:
+
+```text
+<collection folder>/
+  bruno.json                  (or opencollection.yml — one marker is enough)
+  opencollection.yml          written by Nyawit API on save
+  <folder>/folder.yml
+  <folder>/<request>.yml
+  environments/<env>.yml
+```
+
+Files Nyawit API writes here open in Bruno, and folders Bruno writes
+open here. The folder carries no app state at all — no session, no
+history, no local secrets file — exactly as in Bruno: what is in the
+YAML files is the collection. Credential values follow the caller's
+export options (the app's folder save keeps them, as Bruno writes them),
+so keeping a secret out of git is the user's `.gitignore`, as in Bruno.
+
+`collection_registry` (`collection_folders.json` in the data directory)
+remembers which folders were opened and which is active, by absolute
+path; forgetting a folder never touches its files or its git history.
+
+Git is managed per folder: the repository root is the collection folder
+itself or a monorepo enclosing it, and commit-on-save commits exactly
+the collection folders a save rewrote.
+
+The app wiring is in place alongside the workspace format above:
+boot merges every registered folder's collection beside the workspace's
+own (ids are derived from the folder path, so tabs stay bound across
+restarts), a manual save writes folder collections back to their
+folders — never into the workspace files — the disk watcher and the
+conflict resolver cover each folder, and the workspace menu's Git
+actions and request history resolve to the active collection's own
+folder. Folder environments merge at load beside the workspace's own
+(tracked by stable id) and save back to their folder's `environments/`;
+the store path drops writes for them so no shadow copy lands in the
+workspace files. The workspace menu's "Convert active collection to
+folder…" moves a workspace-native collection into a new folder under a
+picked parent (refusing an occupied target), registers it, and removes
+the workspace copy.

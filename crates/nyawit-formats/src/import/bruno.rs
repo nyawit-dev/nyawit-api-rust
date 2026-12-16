@@ -4,12 +4,18 @@
 //! Bruno itself now uses, and it exports as one bundled document.
 //!
 //! Nyawit API
-//! requests have no documentation, tags or per-request settings fields and
-//! only pre-request and test scripts, so `docs`, tags and non-default
-//! `settings` are reported as warnings and Bruno's post-response script and
-//! tests share the test script. Auth schemes Nyawit API can't send (digest,
-//! NTLM, AWS Signature v4, WSSE, OAuth 1.0, an OAuth 2.0 flow with no saved
-//! token) and file bodies likewise import with a warning, without that part.
+//! requests have no documentation or tags fields and only pre-request and
+//! test scripts, so `docs` and tags are reported as warnings and Bruno's
+//! post-response script and tests share the test script. A request
+//! `settings.timeout` round-trips as the per-request timeout; the other
+//! settings (`followRedirects`, `encodeUrl`, `maxRedirects`) have no Nyawit
+//! API home and are reported as warnings. OAuth 2.0 with its flow config
+//! and JWT (HS256) round-trip as Nyawit API auth; a bare saved OAuth 2.0
+//! token degrades to the bearer/API-key auth that sends it, with a warning.
+//! Auth schemes Nyawit API can't send (digest, NTLM, AWS Signature v4, WSSE,
+//! OAuth 1.0) and file bodies likewise import with a warning, without that
+//! part. File-field *contents* have no `OpenCollection` home (a file row
+//! carries a path), so they are not exported.
 
 use std::collections::HashMap;
 
@@ -84,6 +90,22 @@ enum Auth {
     Cookie {
         cookies: String,
     },
+    /// OAuth 2.0 with its flow config, as authors write it in Bruno.
+    OAuth2 {
+        token_url: String,
+        auth_url: String,
+        client_id: String,
+        client_secret: String,
+        scopes: String,
+        access_token: String,
+        refresh_token: String,
+        expires_at: Option<u64>,
+    },
+    Jwt {
+        secret: String,
+        subject: String,
+        algo: String,
+    },
 }
 
 impl Auth {
@@ -112,6 +134,36 @@ impl Auth {
             Self::Cookie { cookies } => {
                 req.cookie_string = cookies;
                 AuthType::Cookie
+            }
+            Self::OAuth2 {
+                token_url,
+                auth_url,
+                client_id,
+                client_secret,
+                scopes,
+                access_token,
+                refresh_token,
+                expires_at,
+            } => {
+                req.oauth_token_url = token_url;
+                req.oauth_auth_url = auth_url;
+                req.oauth_client_id = client_id;
+                req.oauth_client_secret = client_secret;
+                req.oauth_scopes = scopes;
+                req.oauth_access_token = access_token;
+                req.oauth_refresh_token = refresh_token;
+                req.oauth_expires_at = expires_at;
+                AuthType::OAuth2
+            }
+            Self::Jwt {
+                secret,
+                subject,
+                algo,
+            } => {
+                req.jwt_secret = secret;
+                req.jwt_subject = subject;
+                req.jwt_algo = algo;
+                AuthType::JwtUser
             }
         };
     }
@@ -213,19 +265,19 @@ fn warn_tags(warnings: &mut Vec<String>, name: &str, tags: &[String]) {
 }
 
 /// The `settings` rows that differ from Bruno's defaults, as `key: value`
-/// text. Nyawit API has no per-request timeout, redirect or URL-encoding
-/// settings, so only the defaults (which Bruno writes into every file)
-/// pass silently.
+/// text. `timeout` never warns here: it is consumed as the request's
+/// per-request timeout (see [`yaml_timeout`]). Nyawit API has no redirect
+/// or URL-encoding settings, so only their defaults (which Bruno writes
+/// into every file) pass silently.
 fn non_default_settings(rows: &[(String, String)]) -> Vec<String> {
     rows.iter()
         .filter(|(key, value)| {
             let value = value.trim();
-            !matches!(
-                (key.as_str(), value),
-                ("timeout", "0")
-                    | ("followRedirects" | "encodeUrl", "true")
-                    | ("maxRedirects", "5")
-            )
+            key != "timeout"
+                && !matches!(
+                    (key.as_str(), value),
+                    ("followRedirects" | "encodeUrl", "true") | ("maxRedirects", "5")
+                )
         })
         .map(|(key, value)| format!("{key}: {}", value.trim()))
         .collect()
@@ -239,6 +291,49 @@ fn warn_settings(warnings: &mut Vec<String>, name: &str, rows: &[(String, String
             settings.join(", ")
         ));
     }
+}
+
+/// The OAuth 2.0 flow config an `auth` value carries, beside its token.
+struct OAuth2Config {
+    token_url: String,
+    auth_url: String,
+    client_id: String,
+    client_secret: String,
+    scopes: String,
+    refresh_token: String,
+    expires_at: Option<u64>,
+}
+
+impl OAuth2Config {
+    fn present(&self) -> bool {
+        !self.token_url.is_empty()
+            || !self.auth_url.is_empty()
+            || !self.client_id.is_empty()
+            || !self.client_secret.is_empty()
+            || !self.scopes.is_empty()
+            || !self.refresh_token.is_empty()
+            || self.expires_at.is_some()
+    }
+}
+
+/// When an OAuth 2.0 access token expires, as epoch seconds: an absolute
+/// `expiresAt` as written, or a relative `expiresIn` counted from now.
+fn oauth2_expires_at<F: Fn(&str) -> String>(field_text: &F) -> Option<u64> {
+    let absolute = ["expiresAt", "expires_at"]
+        .iter()
+        .map(|key| field_text(key))
+        .find_map(|text| text.trim().parse::<u64>().ok());
+    if absolute.is_some() {
+        return absolute;
+    }
+    let relative = ["expiresIn", "expires_in"]
+        .iter()
+        .map(|key| field_text(key))
+        .find_map(|text| text.trim().parse::<u64>().ok())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    Some(now.saturating_add(relative))
 }
 
 /// An OAuth 2.0 saved access token as the auth Nyawit API can send: a bearer
@@ -694,6 +789,16 @@ fn yaml_settings_rows(value: Option<&Value>) -> Vec<(String, String)> {
     }
 }
 
+/// The per-request timeout a `settings` value carries, in milliseconds:
+/// Bruno's `timeout: 0` (and an absent or unparseable row) is the app-wide
+/// default, which Nyawit API stores as `None`.
+fn yaml_timeout(rows: &[(String, String)]) -> Option<u64> {
+    rows.iter()
+        .find(|(key, _)| key == "timeout")
+        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        .filter(|timeout| *timeout > 0)
+}
+
 /// Warn about the `info` fields Nyawit API can't store: tags and a
 /// description.
 fn warn_yaml_info(warnings: &mut Vec<String>, name: &str, info: &Value) {
@@ -734,6 +839,17 @@ impl YamlImporter {
                 &owner_name,
                 &yaml_settings_rows(settings),
             );
+        }
+        // A collection/folder timeout does not inherit in Nyawit API:
+        // only a request's own `settings.timeout` is stored.
+        let owner_timeout = [field(owner, "settings"), field(request, "settings")]
+            .into_iter()
+            .flatten()
+            .any(|settings| yaml_timeout(&yaml_settings_rows(Some(settings))).is_some());
+        if owner_timeout {
+            self.warnings.push(format!(
+                "\"{owner_name}\" has a timeout setting, which Nyawit API requests do not inherit, so it was not imported"
+            ));
         }
         // Scripts live beside the defaults (`runtime.scripts`) or inside
         // them (`request.scripts`), depending on the writer.
@@ -872,11 +988,10 @@ impl YamlImporter {
             warn_docs(&mut self.warnings, &name, &text_of(Some(docs)));
         }
         warn_yaml_info(&mut self.warnings, &name, &info);
-        warn_settings(
-            &mut self.warnings,
-            &name,
-            &yaml_settings_rows(field(item, "settings").or_else(|| field(&http, "settings"))),
-        );
+        let settings_rows =
+            yaml_settings_rows(field(item, "settings").or_else(|| field(&http, "settings")));
+        warn_settings(&mut self.warnings, &name, &settings_rows);
+        req.timeout_ms = yaml_timeout(&settings_rows);
         let examples = field(item, "examples").or_else(|| field(&http, "examples"));
         if examples.is_some_and(|examples| match examples {
             Value::Array(examples) => !examples.is_empty(),
@@ -1200,41 +1315,106 @@ fn yaml_auth(value: &Value, name: &str, warnings: &mut Vec<String>) -> Option<Au
         "cookie" => AuthSetting::Set(Auth::Cookie {
             cookies: first_text(&["cookie", "cookies", "value"]),
         }),
-        "oauth2" => {
-            let token = first_text(&["accessToken", "access_token", "token"]);
-            if token.is_empty() {
-                warn_unsupported_auth(warnings, name, "oauth2");
-                AuthSetting::Set(Auth::None)
+        "jwt" => {
+            let algo = first_text(&["algorithm", "algo"]);
+            let algo = if algo.is_empty() {
+                "HS256".to_owned()
             } else {
-                let prefix_keys = [
-                    "tokenHeaderPrefix",
-                    "token_header_prefix",
-                    "tokenPrefix",
-                    "token_prefix",
-                ];
-                let prefix = if prefix_keys
-                    .iter()
-                    .any(|key| field(&nested, key).is_some() || field(value, key).is_some())
-                {
-                    first_text(&prefix_keys)
-                } else {
-                    "Bearer".to_owned()
-                };
-                oauth2_token_auth(
-                    name,
-                    token,
-                    &first_text(&["tokenPlacement", "token_placement"]),
-                    &prefix,
-                    &first_text(&["tokenQueryParam", "token_query_param"]),
-                    warnings,
-                )
+                algo
+            };
+            if algo.eq_ignore_ascii_case("HS256") {
+                AuthSetting::Set(Auth::Jwt {
+                    secret: field_text("secret"),
+                    subject: field_text("subject"),
+                    algo,
+                })
+            } else {
+                warn_unsupported_auth(warnings, name, "jwt");
+                AuthSetting::Set(Auth::None)
             }
         }
+        "oauth2" => yaml_oauth2_auth(value, &nested, name, warnings, &field_text, &first_text),
         other => {
             warn_unsupported_auth(warnings, name, other);
             AuthSetting::Set(Auth::None)
         }
     })
+}
+
+/// The auth an `oauth2` value sets: the full flow config when one is
+/// present, else the saved token degraded to what sends it.
+fn yaml_oauth2_auth<F1, F2>(
+    value: &Value,
+    nested: &Value,
+    name: &str,
+    warnings: &mut Vec<String>,
+    field_text: &F1,
+    first_text: &F2,
+) -> AuthSetting
+where
+    F1: Fn(&str) -> String,
+    F2: Fn(&[&str]) -> String,
+{
+    let token = first_text(&["accessToken", "access_token", "token"]);
+    // The flow config Nyawit API runs (authorization code + PKCE): with any
+    // of it present the request keeps its OAuth 2.0 auth instead of
+    // degrading to the token's bearer/API-key shape.
+    let config = OAuth2Config {
+        token_url: first_text(&[
+            "accessTokenUrl",
+            "access_token_url",
+            "tokenUrl",
+            "token_url",
+        ]),
+        auth_url: first_text(&["authorizationUrl", "authorization_url"]),
+        client_id: first_text(&["clientId", "client_id"]),
+        client_secret: first_text(&["clientSecret", "client_secret"]),
+        scopes: first_text(&["scope", "scopes"]),
+        refresh_token: first_text(&["refreshToken", "refresh_token"]),
+        expires_at: oauth2_expires_at(field_text),
+    };
+    let grant = first_text(&["grantType", "grant_type"]);
+    let is_auth_code = grant.is_empty()
+        || grant.eq_ignore_ascii_case("authorization_code")
+        || grant.eq_ignore_ascii_case("authorization-code");
+    if config.present() && is_auth_code {
+        return AuthSetting::Set(Auth::OAuth2 {
+            token_url: config.token_url,
+            auth_url: config.auth_url,
+            client_id: config.client_id,
+            client_secret: config.client_secret,
+            scopes: config.scopes,
+            access_token: token,
+            refresh_token: config.refresh_token,
+            expires_at: config.expires_at,
+        });
+    }
+    if token.is_empty() {
+        warn_unsupported_auth(warnings, name, "oauth2");
+        return AuthSetting::Set(Auth::None);
+    }
+    let prefix_keys = [
+        "tokenHeaderPrefix",
+        "token_header_prefix",
+        "tokenPrefix",
+        "token_prefix",
+    ];
+    let prefix = if prefix_keys
+        .iter()
+        .any(|key| field(nested, key).is_some() || field(value, key).is_some())
+    {
+        first_text(&prefix_keys)
+    } else {
+        "Bearer".to_owned()
+    };
+    oauth2_token_auth(
+        name,
+        token,
+        &first_text(&["tokenPlacement", "token_placement"]),
+        &prefix,
+        &first_text(&["tokenQueryParam", "token_query_param"]),
+        warnings,
+    )
 }
 
 /// The body an `OpenCollection` `http` object sends.
@@ -1371,7 +1551,7 @@ fn yaml_form_fields(data: &Value) -> Vec<FormField> {
 
 /// A file name for `name`: lower-case words joined by `-`, never empty and
 /// never a name Windows reserves for a device.
-pub(super) fn slug(name: &str) -> String {
+pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -1604,8 +1784,36 @@ fn yaml_auth_value(req: &SavedRequest) -> Value {
                 ApiKeyLocation::Query => "queryparams",
             },
         }),
-        AuthType::OAuth2 => json!({ "type": "bearer", "token": req.oauth_access_token }),
-        AuthType::None | AuthType::Cookie | AuthType::JwtUser => json!({ "type": "none" }),
+        AuthType::OAuth2 => {
+            let mut auth = json!({
+                "type": "oauth2",
+                "grantType": "authorization_code",
+            });
+            for (key, value) in [
+                ("authorizationUrl", &req.oauth_auth_url),
+                ("accessTokenUrl", &req.oauth_token_url),
+                ("clientId", &req.oauth_client_id),
+                ("clientSecret", &req.oauth_client_secret),
+                ("scope", &req.oauth_scopes),
+                ("accessToken", &req.oauth_access_token),
+                ("refreshToken", &req.oauth_refresh_token),
+            ] {
+                if !value.is_empty() {
+                    auth[key] = json!(value);
+                }
+            }
+            if let Some(expires_at) = req.oauth_expires_at {
+                auth["expiresAt"] = json!(expires_at);
+            }
+            auth
+        }
+        AuthType::JwtUser => json!({
+            "type": "jwt",
+            "secret": req.jwt_secret,
+            "subject": req.jwt_subject,
+            "algorithm": req.jwt_algo,
+        }),
+        AuthType::None | AuthType::Cookie => json!({ "type": "none" }),
     }
 }
 
@@ -1669,6 +1877,9 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
                 })
                 .collect(),
         );
+    }
+    if let Some(timeout) = req.timeout_ms {
+        http["settings"] = json!({ "timeout": timeout });
     }
     let mut item = json!({
         "info": { "name": req.name, "type": "http", "seq": seq },
@@ -1849,6 +2060,30 @@ http:
             want.name
         );
         assert_eq!(got.test_script, want.test_script, "{}", want.name);
+        assert_eq!(got.timeout_ms, want.timeout_ms, "{}", want.name);
+        assert_eq!(got.oauth_token_url, want.oauth_token_url, "{}", want.name);
+        assert_eq!(got.oauth_auth_url, want.oauth_auth_url, "{}", want.name);
+        assert_eq!(got.oauth_client_id, want.oauth_client_id, "{}", want.name);
+        assert_eq!(
+            got.oauth_client_secret, want.oauth_client_secret,
+            "{}",
+            want.name
+        );
+        assert_eq!(got.oauth_scopes, want.oauth_scopes, "{}", want.name);
+        assert_eq!(
+            got.oauth_access_token, want.oauth_access_token,
+            "{}",
+            want.name
+        );
+        assert_eq!(
+            got.oauth_refresh_token, want.oauth_refresh_token,
+            "{}",
+            want.name
+        );
+        assert_eq!(got.oauth_expires_at, want.oauth_expires_at, "{}", want.name);
+        assert_eq!(got.jwt_secret, want.jwt_secret, "{}", want.name);
+        assert_eq!(got.jwt_subject, want.jwt_subject, "{}", want.name);
+        assert_eq!(got.jwt_algo, want.jwt_algo, "{}", want.name);
     }
 
     #[test]
@@ -1883,7 +2118,6 @@ http:
             "tags (folder-tag)",
             "tags (nested)",
             "documentation",
-            "timeout: 5000",
             "followRedirects: false",
             "encodeUrl: false",
             "saved response examples",
@@ -1900,6 +2134,14 @@ http:
             !warnings.contains("\"First\" has request settings"),
             "{warnings}"
         );
+        // A non-default timeout is stored, not warned about; Bruno's
+        // `timeout: 0` is the app-wide default (`None`).
+        assert!(
+            !warnings.contains("timeout: 5000"),
+            "timeout is stored now:\n{warnings}"
+        );
+        assert_eq!(request(ic, "Nested Basic").timeout_ms, Some(5000));
+        assert_eq!(request(ic, "First").timeout_ms, None);
 
         // Folders and requests interleave by seq, at the top and inside Mid.
         assert_eq!(request(ic, "First").sort_order, 0);
@@ -2075,5 +2317,114 @@ http:
         let kept = export_yaml_with_environments(ic, &outcome.environments, WITH_SECRETS);
         assert!(kept.contains("hunter2"), "{kept}");
         assert!(kept.contains("s3cret"), "{kept}");
+    }
+
+    fn saved(name: &str) -> SavedRequest {
+        let mut req = SavedRequest::new_in("col-test".to_owned(), name.to_owned());
+        req.url = "https://x.io/ping".to_owned();
+        req
+    }
+
+    #[test]
+    fn oauth2_config_and_jwt_round_trip_through_yaml() {
+        let mut oauth = saved("OAuth");
+        oauth.auth_type = AuthType::OAuth2;
+        oauth.oauth_auth_url = "https://x.io/authorize".to_owned();
+        oauth.oauth_token_url = "https://x.io/token".to_owned();
+        oauth.oauth_client_id = "cid".to_owned();
+        oauth.oauth_client_secret = "csecret".to_owned();
+        oauth.oauth_scopes = "read write".to_owned();
+        oauth.oauth_access_token = "at".to_owned();
+        oauth.oauth_refresh_token = "rt".to_owned();
+        oauth.oauth_expires_at = Some(1_900_000_000);
+        oauth.timeout_ms = Some(12_345);
+
+        let mut jwt = saved("Jwt");
+        jwt.sort_order = 1;
+        jwt.auth_type = AuthType::JwtUser;
+        jwt.jwt_secret = "shh".to_owned();
+        jwt.jwt_subject = "ada".to_owned();
+        jwt.jwt_algo = "HS256".to_owned();
+
+        let ic = ImportedCollection {
+            collection: Collection {
+                id: "col-test".to_owned(),
+                name: "Round Trip".to_owned(),
+                created_at: 0,
+                source: None,
+                variables: std::collections::BTreeMap::new(),
+            },
+            requests: vec![oauth, jwt],
+            groups: Vec::new(),
+        };
+        let text = export_yaml_with_environments(&ic, &[], WITH_SECRETS);
+        let back = import_yaml(&text).expect("export imports");
+        let back_ic = &back.collections[0];
+        for want in ic.all_requests() {
+            assert_same_request(want, request(back_ic, &want.name));
+        }
+        assert!(
+            back.warnings.is_empty(),
+            "nothing was lost silently: {:?}",
+            back.warnings
+        );
+    }
+
+    #[test]
+    fn oauth2_config_without_a_token_and_jwt_import_as_their_auth() {
+        let text = "\
+info:
+  name: Needs Login
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: https://x.io
+  auth:
+    type: oauth2
+    authorizationUrl: https://x.io/authorize
+    accessTokenUrl: https://x.io/token
+    clientId: cid
+    scope: read
+";
+        let outcome = import_yaml(text).expect("imports");
+        let req = request(&outcome.collections[0], "Needs Login");
+        assert_eq!(req.auth_type, AuthType::OAuth2);
+        assert_eq!(req.oauth_auth_url, "https://x.io/authorize");
+        assert_eq!(req.oauth_token_url, "https://x.io/token");
+        assert_eq!(req.oauth_client_id, "cid");
+        assert_eq!(req.oauth_scopes, "read");
+        assert!(req.oauth_access_token.is_empty());
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+
+        let text = "\
+info:
+  name: Signed
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: https://x.io
+  auth:
+    type: jwt
+    secret: shh
+    subject: ada
+";
+        let outcome = import_yaml(text).expect("imports");
+        let req = request(&outcome.collections[0], "Signed");
+        assert_eq!(req.auth_type, AuthType::JwtUser);
+        assert_eq!(req.jwt_secret, "shh");
+        assert_eq!(req.jwt_subject, "ada");
+        assert_eq!(req.jwt_algo, "HS256");
+
+        let text = text.replace("subject: ada", "algorithm: RS256\n    subject: ada");
+        let outcome = import_yaml(&text).expect("imports");
+        let req = request(&outcome.collections[0], "Signed");
+        assert_eq!(req.auth_type, AuthType::None, "RS256 cannot be sent");
+        assert!(
+            outcome.warnings.iter().any(|w| w.contains("JWT auth")),
+            "{:?}",
+            outcome.warnings
+        );
     }
 }

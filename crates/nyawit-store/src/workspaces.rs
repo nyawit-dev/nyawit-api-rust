@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::data_dir::{create_private_dir, lock_dir, restrict};
-use crate::schema::DB_FILE;
+const DB_FILE: &str = "nyawit.db";
 
 /// The registry file, in the base data directory.
 pub const REGISTRY_FILE: &str = "workspaces.json";
@@ -28,7 +28,7 @@ const LOCK_FILE: &str = "nyawit.lock";
 
 /// One workspace: a name and the directory (relative to the base data
 /// directory) holding its database. The default workspace's directory is
-/// `.` — the base directory itself.
+/// `.` â€” the base directory itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub id: String,
@@ -429,7 +429,7 @@ mod tests {
     fn existing_data_becomes_the_default_workspace_in_place() {
         let dir = TempDir::new("workspaces-migration");
         let data = open_app_data(dir.path()).unwrap();
-        create_collection(&data.conn, &collection("kept")).unwrap();
+        create_collection(&data.store, &collection("kept")).unwrap();
         drop(data);
 
         let registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
@@ -440,7 +440,7 @@ mod tests {
         assert!(dir.path().join(REGISTRY_FILE).exists());
         let data = open_app_data(&registry.active_dir()).unwrap();
         assert_eq!(
-            get_collections(&data.conn).unwrap()[0].id,
+            get_collections(&data.store).unwrap()[0].id,
             "kept",
             "nothing moved or lost"
         );
@@ -523,42 +523,42 @@ mod tests {
             is_active: true,
         };
         let default_data = open_app_data(&registry.active_dir()).unwrap();
-        create_collection(&default_data.conn, &collection("home")).unwrap();
-        save_environment(&default_data.conn, &environment("home-env")).unwrap();
-        save_session(&default_data.conn, &"home session").unwrap();
+        create_collection(&default_data.store, &collection("home")).unwrap();
+        save_environment(&default_data.store, &environment("home-env")).unwrap();
+        save_session(&default_data.store, &"home session").unwrap();
         drop(default_data);
 
         let work_dir = registry.dir_of(&work);
         assert!(work_dir.starts_with(dir.path().join("workspaces")));
         let work_data = open_app_data(&work_dir).unwrap();
         assert!(
-            get_collections(&work_data.conn).unwrap().is_empty(),
+            get_collections(&work_data.store).unwrap().is_empty(),
             "no leak from Default"
         );
         assert!(
-            get_environments(&work_data.conn).unwrap().is_empty(),
+            get_environments(&work_data.store).unwrap().is_empty(),
             "environments don't leak either"
         );
-        create_collection(&work_data.conn, &collection("job")).unwrap();
-        save_environment(&work_data.conn, &environment("work-env")).unwrap();
-        save_session(&work_data.conn, &"work session").unwrap();
+        create_collection(&work_data.store, &collection("job")).unwrap();
+        save_environment(&work_data.store, &environment("work-env")).unwrap();
+        save_session(&work_data.store, &"work session").unwrap();
         drop(work_data);
 
         let default_data = open_app_data(dir.path()).unwrap();
-        assert_eq!(get_collections(&default_data.conn).unwrap()[0].id, "home");
-        let envs = get_environments(&default_data.conn).unwrap();
+        assert_eq!(get_collections(&default_data.store).unwrap()[0].id, "home");
+        let envs = get_environments(&default_data.store).unwrap();
         assert_eq!(envs.len(), 1);
         assert_eq!(envs[0].id, "home-env");
         assert_eq!(envs[0].variables["base_url"], "https://home-env.example");
-        let session: Option<String> = load_session(&default_data.conn).unwrap();
+        let session: Option<String> = load_session(&default_data.store).unwrap();
         assert_eq!(session.as_deref(), Some("home session"));
         drop(default_data);
         let work_data = open_app_data(&work_dir).unwrap();
-        assert_eq!(get_collections(&work_data.conn).unwrap()[0].id, "job");
-        let envs = get_environments(&work_data.conn).unwrap();
+        assert_eq!(get_collections(&work_data.store).unwrap()[0].id, "job");
+        let envs = get_environments(&work_data.store).unwrap();
         assert_eq!(envs.len(), 1);
         assert_eq!(envs[0].id, "work-env");
-        let session: Option<String> = load_session(&work_data.conn).unwrap();
+        let session: Option<String> = load_session(&work_data.store).unwrap();
         assert_eq!(session.as_deref(), Some("work session"));
     }
 
@@ -575,7 +575,7 @@ mod tests {
         let work = registry.create("Work").unwrap();
         let work_dir = registry.dir_of(&work);
         let data = open_app_data(&work_dir).unwrap();
-        create_collection(&data.conn, &collection("job")).unwrap();
+        create_collection(&data.store, &collection("job")).unwrap();
         drop(data);
         registry.open(&work.id).unwrap();
         assert!(matches!(
@@ -603,7 +603,7 @@ mod tests {
         let dir = TempDir::new("workspaces-delete-default");
         let mut registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
         let data = open_app_data(dir.path()).unwrap();
-        create_collection(&data.conn, &collection("home")).unwrap();
+        create_collection(&data.store, &collection("home")).unwrap();
         drop(data);
         fs::write(dir.path().join("nyawit.log"), "log").unwrap();
         let work = registry.create("Work").unwrap();

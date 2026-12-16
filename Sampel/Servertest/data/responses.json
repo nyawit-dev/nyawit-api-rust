@@ -1,0 +1,179 @@
+{
+  "info": {
+    "name": "Servertest",
+    "version": "1.0.0",
+    "description": "Mock API server for testing nyawit. All canned data lives in data/responses.json.",
+    "data_file": "data/responses.json"
+  },
+  "limits": {
+    "max_body_bytes": 16777216,
+    "max_delay_ms": 300000,
+    "max_large_bytes": 10485760,
+    "max_chunks": 1000
+  },
+  "responses": {
+    "json": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "ok": true,
+        "message": "Halo dari Servertest",
+        "items": [1, 2, 3],
+        "nested": { "alpha": "beta", "active": true }
+      },
+      "headers": {
+        "x-source": "responses.json"
+      }
+    },
+    "text": {
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "body_text": "Hello from Servertest.\nUse this endpoint to test plain text responses.\n"
+    },
+    "html": {
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "body_text": "<!doctype html>\n<html><head><title>Servertest</title></head><body><h1>Servertest</h1><p>HTML demo page.</p></body></html>\n"
+    },
+    "xml": {
+      "status": 200,
+      "content_type": "application/xml; charset=utf-8",
+      "body_text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><root><status>ok</status><server>servertest</server></root>"
+    },
+    "unicode": {
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "body_text": "Halo dunia — ünïcødé 🚀 — 中文 — مرحبا"
+    },
+    "binary": {
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "body_bytes": [0, 1, 2, 3, 4, 5, 222, 173, 190, 239, 255]
+    },
+    "empty": {
+      "status": 204
+    },
+    "invalid_json": {
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body_text": "{ \"this\": \"is not valid JSON\", "
+    }
+  },
+  "headers": {
+    "headers": {
+      "x-server": "servertest",
+      "x-powered-by": "nyawit",
+      "x-request-id": "req-12345",
+      "x-multi": ["first", "second"]
+    },
+    "cookies": [
+      "session=abc123; Path=/; HttpOnly; SameSite=Lax",
+      "theme=dark; Path=/",
+      "consent=accepted; Path=/; Max-Age=3600"
+    ]
+  },
+  "redirects": {
+    "code": 302,
+    "location": "/echo",
+    "body": "redirecting to /echo"
+  },
+  "auth": {
+    "bearer": {
+      "header": "authorization",
+      "prefix": "Bearer ",
+      "description": "Authorization: Bearer <token>"
+    },
+    "basic": {
+      "header": "authorization",
+      "prefix": "Basic ",
+      "description": "Authorization: Basic <base64(user:pass)>"
+    },
+    "apikey": {
+      "header": "x-api-key",
+      "prefix": "",
+      "description": "x-api-key: <key>"
+    }
+  },
+  "websocket": {
+    "greeting": {
+      "type": "welcome",
+      "message": "connected to Servertest",
+      "echo": true
+    },
+    "messages": [
+      { "type": "news", "sequence": 1, "text": "first server message" },
+      { "type": "news", "sequence": 2, "text": "second server message" },
+      { "type": "news", "sequence": 3, "text": "third server message" }
+    ],
+    "message_delay_ms": 250,
+    "close_code": 1000,
+    "close_reason": "done by server",
+    "ping_interval_ms": 1000,
+    "ping_payload": "ping-from-server",
+    "echo_label": "echo"
+  },
+  "sse": {
+    "events": [
+      { "id": "1", "event": "message", "data": "first event" },
+      { "id": "2", "event": "update", "data": { "value": 42, "ok": true } },
+      { "id": "3", "event": "message", "data": "last event" }
+    ],
+    "interval_ms": 300,
+    "infinite_interval_ms": 1000,
+    "infinite_template": "tick {index} from Servertest"
+  },
+  "stream": {
+    "chunk_template": "chunk {index}/{total} — nyawit servertest\n",
+    "max_delay_ms": 10000
+  },
+  "status": {
+    "default_code": 200,
+    "message_template": "status {code} ({reason})",
+    "echo_body": true
+  },
+  "compat": {
+    "hello_template": "Hello, {name}!",
+    "default_name": "world",
+    "echo_null_empty_body": true,
+    "ws_welcome": { "event": "welcome", "service": "nyawit-test-api" },
+    "ws_echo_key": "echo",
+    "ws_ping_reply": "pong",
+    "events_ready": { "service": "nyawit-test-api" },
+    "events_tick_template": "{\"n\":{n},\"at\":\"{at}\"}",
+    "events_interval_ms": 1000,
+    "status_body_template": "status {code}",
+    "delay_default_ms": 0,
+    "delay_max_ms": 30000,
+    "large_default_bytes": 100000,
+    "large_max_bytes": 5000000,
+    "redirect_default_code": 307,
+    "redirect_default_to": "/api/hello",
+    "gzip_body": { "gzipped": true, "service": "nyawit-test-api" }
+  },
+  "auth_demo": {
+    "static_bearer": "test-token-123",
+    "valid_api_key": "secret-key",
+    "basic_user": "tester",
+    "basic_pass": "testpass",
+    "unauthorized_bearer": "send Authorization: Bearer <token>",
+    "unauthorized_me": "OAuth2 access token missing or expired",
+    "unauthorized_basic": "expected Basic tester:testpass",
+    "unauthorized_apikey": "send ?api_key=secret-key or X-Api-Key: secret-key"
+  },
+  "oauth": {
+    "code_prefix": "code",
+    "access_prefix": "access",
+    "refresh_prefix": "refresh",
+    "code_ttl_ms": 300000,
+    "access_ttl_ms": 900000,
+    "require_pkce": true
+  },
+  "items": {
+    "initial": [
+      { "name": "Sample item", "price": 9.5 },
+      { "name": "Second item", "price": 17 }
+    ],
+    "default_limit": 50,
+    "max_limit": 1000
+  }
+}

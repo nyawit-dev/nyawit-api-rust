@@ -1,4 +1,4 @@
-//! The History panel lists summaries; an entry's request is read only when
+﻿//! The History panel lists summaries; an entry's request is read only when
 //! it is opened, off the UI thread.
 
 use iced::Task;
@@ -13,10 +13,10 @@ use crate::state::tabs::RequestTabState;
 
 pub(super) fn open(state: &mut AppState, id: String) -> Task<Message> {
     let Some(store) = &state.store else {
-        state.status_message = Some("History is unavailable: the database couldn't be opened".into());
+        state.status_message = Some("History is unavailable: the store couldn't be opened".into());
         return Task::none();
     };
-    let read = store.read(move |store| storage::history_entry(store.connection(), &id).map_err(StoreError::new));
+    let read = store.read(move |store| storage::history_entry(store, &id).map_err(StoreError::new));
     Task::perform(read, |result| Message::Sidebar(SidebarMsg::HistoryRequestLoaded(result.map(|e| e.map(Box::new)))))
 }
 
@@ -25,7 +25,7 @@ pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntr
         Ok(Some(entry)) => {
             open_as_draft(state, &entry);
             if !entry.omitted.is_empty() {
-                state.status_message = Some(entry.omitted.iter().map(omitted_note).collect::<Vec<_>>().join(" · "));
+                state.status_message = Some(entry.omitted.iter().map(omitted_note).collect::<Vec<_>>().join(" Â· "));
             }
         }
         Ok(None) => state.status_message = Some("That history entry no longer exists".into()),
@@ -171,10 +171,11 @@ mod tests {
         assert_eq!(
             state.status_message,
             Some(format!(
-                "Body omitted from history ({}) · File 'avatar' omitted from history ({})",
+                "Body omitted from history ({}) Â· File 'avatar' omitted from history ({})",
                 size(14_200_000),
                 size(2048)
             ))
         );
     }
 }
+

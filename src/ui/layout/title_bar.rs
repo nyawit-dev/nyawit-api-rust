@@ -15,8 +15,8 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{hairline, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_MD, ICON_LG, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TAB_STRIP_HEIGHT, TEXT_MD,
-    TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    CONTROL_MD, ICON_LG, RADIUS_SM, SPACE_MD, SPACE_XS, TAB_STRIP_HEIGHT, TEXT_MD, TEXT_SM,
+    Tokens,
 };
 
 /// The row's height without its bottom hairline.
@@ -32,7 +32,7 @@ const TRAFFIC_LIGHTS: f32 = 72.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let bar = row![
-        container(brand(t)).width(Length::Fill),
+        container(brand(state, t)).width(Length::Fill),
         search(t),
         container(controls(state, t)).width(Length::Fill).align_x(Alignment::End),
     ]
@@ -44,16 +44,15 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     iced::widget::column![draggable, hairline(t)].into()
 }
 
-fn brand(t: &Tokens) -> Element<'_, Message> {
+fn brand<'a>(state: &'a AppState, _t: &'a Tokens) -> Element<'a, Message> {
     let logo = image(icons::logo_handle()).width(LOGO).height(LOGO);
     #[cfg(target_os = "macos")]
-    let lead: Element<'_, Message> = row![Space::new().width(TRAFFIC_LIGHTS), logo].into();
+    let lead: Element<'a, Message> = row![Space::new().width(TRAFFIC_LIGHTS), logo].into();
     #[cfg(not(target_os = "macos"))]
-    let lead: Element<'_, Message> = container(logo).center_x(LOGO_CELL).into();
+    let lead: Element<'a, Message> = container(logo).center_x(LOGO_CELL).into();
     row![
         lead,
-        Space::new().width(SPACE_LG),
-        text("Nyawit API").size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
+        crate::ui::sidebar::workspaces::view(state),
     ]
     .align_y(Alignment::Center)
     .into()

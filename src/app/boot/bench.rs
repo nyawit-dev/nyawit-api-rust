@@ -1,4 +1,4 @@
-//! Startup, shutdown, everyday-action and idle costs on a copy of a real profile and a synthetic one: `NYAWIT_BENCH_DATA=<dir holding nyawit.db> cargo test --bin nyawit app::boot::bench -- --ignored --nocapture --test-threads=1`
+﻿//! Startup, shutdown, everyday-action and idle costs on a copy of a real profile and a synthetic one: `NYAWIT_BENCH_DATA=<dir holding workspace files> cargo test --bin nyawit app::boot::bench -- --ignored --nocapture --test-threads=1`
 //!
 //! The standalone 10k-request benchmark builds its own data and needs no env var:
 //! `cargo test --bin nyawit app::boot::bench::bench_10k -- --ignored --nocapture --test-threads=1`
@@ -311,7 +311,6 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
         source: None,
         variables: std::collections::BTreeMap::new(),
     };
-    conn.execute_batch("BEGIN").unwrap();
     storage::create_collection(&conn, &col).unwrap();
     let mut requests = Vec::with_capacity(count);
     for f in 0..SYNTH_FOLDERS {
@@ -329,8 +328,6 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             requests.push(req);
         }
     }
-    conn.execute_batch("COMMIT").unwrap();
-
     let mut session: AppSession = storage::load_session(&conn).ok().flatten().unwrap_or_default();
     let mut large = requests[0].clone();
     large.body = json_array(LARGE_BODY, true);
@@ -343,15 +340,11 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
     col.id
 }
 
-fn wal_bytes(dir: &Path) -> u64 {
-    std::fs::metadata(dir.join("nyawit.db-wal")).map_or(0, |m| m.len())
-}
-
 fn body_bytes(snap: &TabSnapshot) -> usize {
     snap.body.len() + snap.graphql_variables.len() + snap.pre_request_script.len() + snap.test_script.len()
 }
 
-// ── Startup ───────────────────────────────────────────────────────────────────
+// â”€â”€ Startup â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Startup in fresh processes: the app's own order, the same split into
 /// stages, and the profile scaled up.
@@ -415,7 +408,7 @@ fn startup_stages() {
     });
     timed(s, "register the 4 bundled fonts", load_fonts);
     timed(s, "measure 'a' in MONO", || glyph_width("a"));
-    timed(s, "measure '汉' in MONO (fallback font search)", || glyph_width("汉"));
+    timed(s, "measure 'æ±‰' in MONO (fallback font search)", || glyph_width("æ±‰"));
     let conn = timed(s, "DB open + migrations", || storage::open(&dir).unwrap());
     let collections = timed(s, "collections", || storage::get_collections(&conn).unwrap());
     timed(s, "history summaries", || storage::history_summaries(&conn, crate::state::sidebar::HISTORY_LISTED).unwrap());
@@ -442,7 +435,7 @@ fn startup_stages() {
     timed(s, "boot::load again (warm caches)", || super::load(dir.clone()));
 }
 
-// ── Shutdown ──────────────────────────────────────────────────────────────────
+// â”€â”€ Shutdown â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// What a close request and the teardown after it cost, real and synthetic.
 #[test]
@@ -462,19 +455,14 @@ fn bench_shutdown() {
         for _ in 0..5 {
             crate::app::session::persist_session(&mut state);
         }
-        note(s, &format!("WAL after 5 autosaves: {} bytes", wal_bytes(&dir)));
         let session = timed(s, "persist: snapshot every tab (editor content copies)", || {
             crate::app::session::session_from_state(&state)
         });
         let json = timed(s, "persist: serde_json::to_string", || serde_json::to_string(&session).unwrap());
         note(s, &format!("session blob {} bytes, {} tabs", json.len(), session.tabs.len()));
         let db = &state.db();
-        timed(s, "persist: SQLite upsert + WAL fsync", || {
-            db.execute(
-                "INSERT OR REPLACE INTO session (key, data, saved_at) VALUES ('current', ?1, 0)",
-                [&json],
-            )
-            .unwrap()
+        timed(s, "persist: session file write", || {
+            storage::save_session(db, &session).unwrap()
         });
         timed(s, "persist_session total (what WindowCloseRequested runs)", || {
             crate::app::session::persist_session(&mut state);
@@ -487,9 +475,8 @@ fn bench_shutdown() {
         note(s, &format!("dirty after the close handler: {}", state.session_dirty));
         let tabs = std::mem::replace(&mut state.tabs, TabManager { tabs: Vec::new(), active: 0 });
         timed(s, "teardown: drop tabs", || drop(tabs));
-        let wal = wal_bytes(&dir);
         let store = state.store.take();
-        timed(s, &format!("teardown: stop the store thread and close SQLite (checkpoints a {wal}-byte WAL)"), || drop(store));
+        timed(s, "teardown: stop the store thread", || drop(store));
         timed(s, "teardown: drop the rest of the state", || drop(state));
     }
     let s = "shutdown/runtime";
@@ -508,7 +495,7 @@ fn bench_shutdown() {
     timed(s, "drop an idle tokio runtime", || drop(runtime));
 }
 
-// ── Everyday actions ──────────────────────────────────────────────────────────
+// â”€â”€ Everyday actions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Update plus the frame iced draws after it, on a 50-tab, 2,000-request profile.
 #[test]
@@ -667,7 +654,7 @@ fn bench_everyday() {
     );
 }
 
-// ── 10,000 requests ───────────────────────────────────────────────────────────
+// â”€â”€ 10,000 requests â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// The 10,000-request scale benchmark: generation, a cold `boot::load`, the
 /// listing queries and the sidebar frame with all 10k rows visible.
@@ -682,7 +669,7 @@ fn bench_10k() {
     let count = bench_request_count();
     let s = "10k";
 
-    // Self-contained: make_synthetic_with creates nyawit.db here, and the
+    // Self-contained: make_synthetic_with creates workspace files here, and the
     // default workspace of boot::load is that same directory, so no
     // NYAWIT_BENCH_DATA copy is needed.
     let scratch = Scratch::fresh(&format!("10k-{count}"));
@@ -757,7 +744,7 @@ fn postman_collection() -> String {
     .to_string()
 }
 
-// ── Visual regression ─────────────────────────────────────────────────────────
+// â”€â”€ Visual regression â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Window size the visual baselines are shot at. Fixed on purpose: a resize
 /// changes layout, so it must fail loudly (size mismatch against the
@@ -966,3 +953,4 @@ fn visual_regression() {
     eprintln!("VISUAL summary: compared {compared}, blessed {blessed}, skipped {skipped}, failed {}", failures.len());
     assert!(failures.is_empty(), "visual regression failures:\n{}", failures.join("\n"));
 }
+

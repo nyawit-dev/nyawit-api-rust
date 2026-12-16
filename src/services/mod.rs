@@ -40,7 +40,7 @@ pub mod storage {
 
     use crate::state::session::AppSession;
 
-    pub fn load_session(conn: &Connection) -> Result<Option<AppSession>, String> {
-        nyawit_store::load_session(conn)
+    pub fn load_session(store: &FileStore) -> Result<Option<AppSession>, String> {
+        nyawit_store::load_session(store)
     }
 }

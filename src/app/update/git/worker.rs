@@ -48,11 +48,47 @@ pub(super) fn refresh(repos: &[GitRepo], active: String, generation: u64, tree: 
     refresh_inner(repos, active, generation, Some(tree))
 }
 
-/// Reads every repository's state for the panel with the workspace folder
-/// active. No working tree is written: the folder's YAML files are already
-/// the saved form, and the JSON tree must never be dumped into them.
-pub(super) fn refresh_workspace(repos: &[GitRepo], generation: u64) -> GitMsg {
-    refresh_inner(repos, repos::WORKSPACE_ID.to_owned(), generation, None)
+/// Reads every repository's state for the panel with a folder repository
+/// (the workspace root, or one collection's folder) active. No working
+/// tree is written: the folder's YAML files are already the saved form,
+/// and the JSON tree must never be dumped into them.
+pub(super) fn refresh_folder(repos: &[GitRepo], active: String, generation: u64) -> GitMsg {
+    refresh_inner(repos, active, generation, None)
+}
+
+pub(super) fn switch_folder(
+    repo: String,
+    generation: u64,
+    path: &Path,
+    branch: &str,
+    discard: bool,
+) -> GitMsg {
+    let mode = if discard {
+        Checkout::DiscardChanges
+    } else {
+        Checkout::Safe
+    };
+    match vcs::checkout_branch(path, branch, mode) {
+        Ok(()) => GitMsg::WorkspacePulled(format!("Switched to {branch}")),
+        Err(GitError::Dirty(changes)) => GitMsg::SwitchBlocked {
+            repo,
+            generation,
+            branch: branch.to_owned(),
+            changes,
+        },
+        Err(e) => error(&e),
+    }
+}
+
+pub(super) fn restore_folder(path: &Path, commit: &str) -> GitMsg {
+    match vcs::checkout_commit(path, commit) {
+        Ok(()) => GitMsg::WorkspacePulled(format!("Restored {}", short_hash(commit))),
+        Err(e) => error(&e),
+    }
+}
+
+pub(super) fn init_repo(path: &Path) -> GitMsg {
+    done(vcs::init(path).map(|()| "Git repository initialized".to_owned()))
 }
 
 fn refresh_inner(

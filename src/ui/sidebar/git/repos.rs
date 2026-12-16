@@ -3,7 +3,7 @@ use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, RepoHealth};
-use crate::services::repos::{LOCAL_ID, WORKSPACE_ID};
+use crate::services::repos::LOCAL_ID;
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, status_dot, tooltip};
@@ -53,16 +53,23 @@ pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
 
 pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
-    let mut list = column![section(t, "Repositories", Some(state.git_repos.len() + 1), None)];
-    // The workspace folder itself, whose YAML files are committable as-is.
-    // It has no remove action: it is the folder the app is working in.
-    {
-        let active = state.git_active_repo == WORKSPACE_ID;
-        let summary = state.git_repo_summaries.iter().find(|s| s.id == WORKSPACE_ID);
+    let mut list = column![section(
+        t,
+        "Repositories",
+        Some(state.collections.len() + state.git_repos.len()),
+        None,
+    )];
+    // One git repository per collection: each collection's folder under
+    // the workspace is committed, pulled and pushed on its own. A
+    // collection without a repository yet offers to init one.
+    for collection in &state.collections {
+        let repo_id = format!("collection:{}", collection.id);
+        let active = state.git_active_repo == repo_id;
+        let summary = state.git_repo_summaries.iter().find(|s| s.id == repo_id);
         let dot = if active { t.accent } else { t.border_strong };
         let mut content = row![
             container(status_dot::dot(dot)).width(CONTROL_SM).center_x(CONTROL_SM),
-            text("Workspace").size(TEXT_MD).color(t.text).width(Length::Fill),
+            text(collection.name.as_str()).size(TEXT_MD).color(t.text).width(Length::Fill),
         ]
         .spacing(0)
         .align_y(Alignment::Center);
@@ -78,11 +85,27 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             Some(RepoHealth::Failed(_)) => content = content.push(text("Unreadable").size(TEXT_CAPTION).color(t.status.error)),
             None => {}
         }
-        list = list.push(selectable_row(
+        let row_el = selectable_row(
             t,
             content.spacing(SPACE_MD),
-            Some(Message::Git(GitMsg::SelectRepo(WORKSPACE_ID.to_owned()))),
-        ));
+            Some(Message::Git(GitMsg::SelectRepo(repo_id.clone()))),
+        );
+        if matches!(summary.map(|s| &s.health), Some(RepoHealth::NotARepository)) {
+            let init = icon_button(t, icons::folder_git(), IconSize::Small)
+                .on_press_maybe(idle.then(|| Message::Git(GitMsg::InitRepo(repo_id.clone()))));
+            let actions = container(tooltip::tooltip(t, init, "Initialize git for this collection", None))
+                .width(Length::Fill)
+                .height(ROW_HEIGHT)
+                .align_x(Alignment::End)
+                .align_y(Alignment::Center)
+                .padding(Padding {
+                    right: SPACE_XS,
+                    ..Padding::ZERO
+                });
+            list = list.push(hover(row_el, actions));
+        } else {
+            list = list.push(row_el);
+        }
     }
     for repo in &state.git_repos {
         let active = repo.id == state.git_active_repo;

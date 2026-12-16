@@ -1,8 +1,0 @@
-name: local
-variables:
-  - name: baseUrl
-    value: http://127.0.0.1:4567
-  - name: itemName
-    value: Widget
-  - name: accessToken
-    value: ""

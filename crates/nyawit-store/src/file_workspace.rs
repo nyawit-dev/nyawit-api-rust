@@ -3,12 +3,13 @@
 //! A workspace is a plain folder of nested YAML files in Nyawit's own
 //! versioned format (`*.nyawit.yaml`), meant to be committed to git and
 //! shared: one file per request, folder, collection and environment, so
-//! diffs and merges stay small. SQLite is only a rebuildable cache here —
-//! `.nyawit/index.db` (gitignored) holds file hashes/mtimes for incremental
-//! reindexing plus an FTS5 search index, so opening or searching a large
-//! workspace reads the index, not every file. History, session and secrets
-//! stay in the app database (`nyawit.db`, also gitignored): credentials are
-//! stripped from every file written, exactly as for shared exports.
+//! diffs and merges stay small. `.nyawit/index.json` (gitignored) is a
+//! rebuildable cache of file hashes/mtimes and index entries, so opening or
+//! searching a large workspace reads the cache, not every file; if it is
+//! missing or stale it is rebuilt from the files alone. History, session
+//! and secrets stay in local files under `.nyawit/` (also gitignored, see
+//! [`crate::file_store`]): credentials are stripped from every workspace
+//! file written, exactly as for shared exports.
 //!
 //! Layout:
 //! ```text
@@ -17,8 +18,11 @@
 //! collections/<slug>-<id>/<folder>/folder.nyawit.yaml
 //! collections/<slug>-<id>/<folder>/<request>.nyawit.yaml
 //! environments/<slug>.nyawit.yaml
-//! .gitignore                            index cache + app database
-//! .nyawit/index.db                      rebuildable index (never committed)
+//! .gitignore                            local state under .nyawit/
+//! .nyawit/index.json                    rebuildable index (never committed)
+//! .nyawit/secrets.json                  local credentials (never committed)
+//! .nyawit/history.jsonl                 run history (never committed)
+//! .nyawit/session.json                  tabs and settings (never committed)
 //! ```
 //! Every write is atomic (temp file + rename in the same directory).
 
@@ -31,7 +35,6 @@ use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::Group;
 use nyawit_core::secrets::{is_credential_name, is_secret_value, strip_secrets};
-use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 /// Current file-format version, in every file's `nyawit:` field.
@@ -39,8 +42,28 @@ pub const FORMAT_VERSION: u32 = 1;
 /// The workspace manifest file name.
 pub const MANIFEST_FILE: &str = "workspace.nyawit.yaml";
 const INDEX_DIR: &str = ".nyawit";
-const INDEX_FILE: &str = "index.db";
-const GITIGNORE: &str = "# Nyawit API local state — never commit\n.nyawit/\nnyawit.db\nnyawit.db-wal\nnyawit.db-shm\nnyawit.lock\nnyawit.log\nworkspaces.json\n";
+const INDEX_FILE: &str = "index.json";
+const GITIGNORE: &str =
+    "# Nyawit API local state — never commit\n.nyawit/\nnyawit.lock\nnyawit.log\nworkspaces.json\n";
+
+/// The on-disk index cache: one record per managed file, with the stamp
+/// (`mtime`, `size`) that decided it was unchanged and the content hash
+/// `sync_from` compares new content against.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IndexedFile {
+    entry: IndexEntry,
+    mtime: i64,
+    size: i64,
+    hash: String,
+}
+
+/// The cache file's envelope; a version mismatch rebuilds it from the
+/// workspace files, like a missing or unreadable one.
+#[derive(Debug, Serialize, Deserialize)]
+struct CachedIndex {
+    version: u32,
+    files: Vec<IndexedFile>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileWorkspaceError {
@@ -119,7 +142,7 @@ struct EnvironmentFile {
 }
 
 /// One indexed file: enough to draw a tree and search without reading it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexEntry {
     pub path: PathBuf,
     pub kind: String,
@@ -143,7 +166,9 @@ pub struct FileWorkspaceData {
 /// A workspace folder plus its index cache.
 pub struct FileWorkspace {
     root: PathBuf,
-    index: Connection,
+    /// The index cache, sorted by path; kept in step with the files by
+    /// [`refresh`](Self::refresh) and persisted to `.nyawit/index.json`.
+    cache: Vec<IndexedFile>,
 }
 
 impl FileWorkspace {
@@ -172,10 +197,10 @@ impl FileWorkspace {
         let index_dir = root.join(INDEX_DIR);
         fs::create_dir_all(&index_dir)
             .map_err(|e| FileWorkspaceError::io("create", &index_dir, e))?;
-        let index = open_index(&index_dir.join(INDEX_FILE))?;
+        let cache = load_cache(&index_dir.join(INDEX_FILE));
         let mut workspace = Self {
             root: root.to_path_buf(),
-            index,
+            cache,
         };
         workspace.refresh()?;
         Ok(workspace)
@@ -196,96 +221,52 @@ impl FileWorkspace {
     /// Every indexed entry, from the index alone — no file is read, so a
     /// workspace with thousands of requests lists instantly.
     pub fn entries(&self) -> Result<Vec<IndexEntry>> {
-        let mut stmt = self
-            .index
-            .prepare(
-                "SELECT path, kind, id, name, collection_id, parent_id, method, url \
-                 FROM files ORDER BY path",
-            )
-            .map_err(|e| index_err(&e))?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(IndexEntry {
-                    path: PathBuf::from(row.get::<_, String>(0)?),
-                    kind: row.get(1)?,
-                    id: row.get(2)?,
-                    name: row.get(3)?,
-                    collection_id: row.get(4)?,
-                    parent_id: row.get(5)?,
-                    method: row.get(6)?,
-                    url: row.get(7)?,
-                })
-            })
-            .map_err(|e| index_err(&e))?;
-        rows.collect::<std::result::Result<_, _>>()
-            .map_err(|e| index_err(&e))
+        Ok(self.cache.iter().map(|f| f.entry.clone()).collect())
     }
 
-    /// Full-text search over names and URLs via the FTS5 index.
+    /// Search over names and URLs: every whitespace-separated word of the
+    /// query must appear in an entry's name or URL (case-insensitive).
+    /// Entries are already in path order, which is the result order.
     pub fn search(&self, query: &str) -> Result<Vec<IndexEntry>> {
-        let query = query.trim();
-        if query.is_empty() {
+        let words: Vec<String> = query
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect();
+        if words.is_empty() {
             return Ok(Vec::new());
         }
-        let fts = query
-            .split_whitespace()
-            .map(|word| format!("\"{}\"*", word.replace('"', "")))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut stmt = self
-            .index
-            .prepare(
-                "SELECT f.path, f.kind, f.id, f.name, f.collection_id, f.parent_id, f.method, f.url \
-                 FROM search s JOIN files f ON f.path = s.path \
-                 WHERE search MATCH ?1 ORDER BY rank LIMIT 200",
-            )
-            .map_err(|e| index_err(&e))?;
-        let rows = stmt
-            .query_map(params![fts], |row| {
-                Ok(IndexEntry {
-                    path: PathBuf::from(row.get::<_, String>(0)?),
-                    kind: row.get(1)?,
-                    id: row.get(2)?,
-                    name: row.get(3)?,
-                    collection_id: row.get(4)?,
-                    parent_id: row.get(5)?,
-                    method: row.get(6)?,
-                    url: row.get(7)?,
-                })
+        Ok(self
+            .cache
+            .iter()
+            .map(|f| &f.entry)
+            .filter(|e| {
+                let name = e.name.to_ascii_lowercase();
+                let url = e.url.to_ascii_lowercase();
+                words.iter().all(|w| name.contains(w) || url.contains(w))
             })
-            .map_err(|e| index_err(&e))?;
-        rows.collect::<std::result::Result<_, _>>()
-            .map_err(|e| index_err(&e))
+            .take(200)
+            .cloned()
+            .collect())
     }
 
     /// Loads one request file by id — the lazy path: opening a request
     /// reads exactly its file.
     pub fn load_request(&self, id: &str) -> Result<Option<SavedRequest>> {
-        let path: Option<String> = self
-            .index
-            .query_row(
-                "SELECT path FROM files WHERE kind = 'request' AND id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
-            .ok();
-        let Some(path) = path else { return Ok(None) };
-        let full = self.root.join(&path);
+        let Some(path) = self.request_path(id)? else {
+            return Ok(None);
+        };
+        let full = self.root.join(path);
         let file: RequestFile = parse_file(&full)?;
         Ok(Some(file.request))
     }
 
     /// The workspace-relative path of one request's file, from the index.
     pub fn request_path(&self, id: &str) -> Result<Option<PathBuf>> {
-        let path: Option<String> = self
-            .index
-            .query_row(
-                "SELECT path FROM files WHERE kind = 'request' AND id = ?1",
-                params![id],
-                |row| row.get(0),
-            )
-            .ok();
-        Ok(path.map(PathBuf::from))
+        Ok(self
+            .cache
+            .iter()
+            .find(|f| f.entry.kind == "request" && f.entry.id == id)
+            .map(|f| f.entry.path.clone()))
     }
 
     /// Loads the whole workspace from its files.
@@ -374,21 +355,24 @@ impl FileWorkspace {
         environments: &[AppEnvironment],
     ) -> Result<usize> {
         let desired = desired_files(collections, groups, requests, environments)?;
-        self.sync_desired(&desired)
+        let changed = self.sync_desired(&desired)?;
+        crate::file_store::write_secrets(self.root.as_path(), collections, requests, environments)
+            .map_err(|e| FileWorkspaceError::Index(e.to_string()))?;
+        Ok(changed)
     }
 
     fn sync_desired(&mut self, desired: &BTreeMap<String, String>) -> Result<usize> {
         let mut changed = 0;
         let known: HashMap<String, String> = self
-            .index
-            .prepare("SELECT path, hash FROM files")
-            .map_err(|e| index_err(&e))?
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            .cache
+            .iter()
+            .map(|f| {
+                (
+                    f.entry.path.to_string_lossy().replace('\\', "/"),
+                    f.hash.clone(),
+                )
             })
-            .map_err(|e| index_err(&e))?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(|e| index_err(&e))?;
+            .collect();
         for (relative, content) in desired {
             let hash = hash(content);
             if known.get(relative) == Some(&hash) && self.root.join(relative).exists() {
@@ -418,18 +402,15 @@ impl FileWorkspace {
     pub fn poll_changes(&self) -> Result<Vec<PathBuf>> {
         let on_disk = scan(&self.root)?;
         let known: HashMap<String, (i64, i64)> = self
-            .index
-            .prepare("SELECT path, mtime, size FROM files")
-            .map_err(|e| index_err(&e))?
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?),
-                ))
+            .cache
+            .iter()
+            .map(|f| {
+                (
+                    f.entry.path.to_string_lossy().replace('\\', "/"),
+                    (f.mtime, f.size),
+                )
             })
-            .map_err(|e| index_err(&e))?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(|e| index_err(&e))?;
+            .collect();
         let mut changed: Vec<PathBuf> = on_disk
             .iter()
             .filter(|(path, stamp)| known.get(*path) != Some(*stamp))
@@ -448,72 +429,65 @@ impl FileWorkspace {
     /// ones drop out. Returns the changed paths.
     pub fn refresh(&mut self) -> Result<Vec<PathBuf>> {
         let changed = self.poll_changes()?;
+        if changed.is_empty() {
+            return Ok(changed);
+        }
         let on_disk = scan(&self.root)?;
-        let tx = self.index.transaction().map_err(|e| index_err(&e))?;
+        let changed_set: HashSet<String> = changed
+            .iter()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
+        self.cache.retain(|f| {
+            let relative = f.entry.path.to_string_lossy().replace('\\', "/");
+            !changed_set.contains(&relative) && on_disk.contains_key(&relative)
+        });
         for path in &changed {
             let relative = path.to_string_lossy().replace('\\', "/");
-            tx.execute("DELETE FROM files WHERE path = ?1", params![relative])
-                .map_err(|e| index_err(&e))?;
-            tx.execute("DELETE FROM search WHERE path = ?1", params![relative])
-                .map_err(|e| index_err(&e))?;
             let Some((mtime, size)) = on_disk.get(&relative) else {
                 continue;
             };
             let full = self.root.join(path);
             let text = read(&full)?;
             let entry = index_entry(&relative, &text, &full)?;
-            tx.execute(
-                "INSERT INTO files (path, mtime, size, hash, kind, id, name, collection_id, parent_id, method, url) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    relative,
-                    mtime,
-                    size,
-                    hash(&text),
-                    entry.kind,
-                    entry.id,
-                    entry.name,
-                    entry.collection_id,
-                    entry.parent_id,
-                    entry.method,
-                    entry.url
-                ],
-            )
-            .map_err(|e| index_err(&e))?;
-            tx.execute(
-                "INSERT INTO search (path, name, url) VALUES (?1, ?2, ?3)",
-                params![relative, entry.name, entry.url],
-            )
-            .map_err(|e| index_err(&e))?;
+            self.cache.push(IndexedFile {
+                entry,
+                mtime: *mtime,
+                size: *size,
+                hash: hash(&text),
+            });
         }
-        tx.commit().map_err(|e| index_err(&e))?;
+        self.cache.sort_by(|a, b| a.entry.path.cmp(&b.entry.path));
+        self.save_cache()?;
         Ok(changed)
     }
-}
 
-fn open_index(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path).map_err(|e| index_err(&e))?;
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap_or(0);
-    if version != i64::from(FORMAT_VERSION) {
-        // The index is a cache: an old or corrupt one is rebuilt, not migrated.
-        conn.execute_batch(
-            "DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS search;\
-             CREATE TABLE files (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, hash TEXT, \
-               kind TEXT, id TEXT, name TEXT, collection_id TEXT, parent_id TEXT, method TEXT, url TEXT);\
-             CREATE INDEX files_id ON files(kind, id);\
-             CREATE VIRTUAL TABLE search USING fts5(path UNINDEXED, name, url);",
-        )
-        .map_err(|e| index_err(&e))?;
-        conn.pragma_update(None, "user_version", FORMAT_VERSION)
-            .map_err(|e| index_err(&e))?;
+    /// Writes the cache to `.nyawit/index.json`. A cache nobody can read is
+    /// rebuilt next open, so a failed write is only worth a warning.
+    fn save_cache(&self) -> Result<()> {
+        let cache = CachedIndex {
+            version: FORMAT_VERSION,
+            files: self.cache.clone(),
+        };
+        let text =
+            serde_json::to_string(&cache).map_err(|e| FileWorkspaceError::Index(e.to_string()))?;
+        let path = self.root.join(INDEX_DIR).join(INDEX_FILE);
+        if let Err(e) = atomic_write(&path, &text) {
+            log::warn!("couldn't write the workspace index {}: {e}", path.display());
+        }
+        Ok(())
     }
-    Ok(conn)
 }
 
-fn index_err(e: &rusqlite::Error) -> FileWorkspaceError {
-    FileWorkspaceError::Index(e.to_string())
+/// The cache from `path`; empty when missing, unreadable, or from another
+/// format version — it is rebuilt from the files either way.
+fn load_cache(path: &Path) -> Vec<IndexedFile> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<CachedIndex>(&text) {
+        Ok(cache) if cache.version == FORMAT_VERSION => cache.files,
+        _ => Vec::new(),
+    }
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -620,6 +594,11 @@ fn index_entry(relative: &str, text: &str, full: &Path) -> Result<IndexEntry> {
     })
 }
 
+/// The workspace-relative directory holding one collection's files.
+pub fn collection_rel_dir(name: &str, id: &str) -> String {
+    format!("collections/{}-{}", slug(name), short_id(id))
+}
+
 fn slug(name: &str) -> String {
     let mut slug = String::new();
     for ch in name.chars() {
@@ -658,11 +637,7 @@ fn desired_files(
     // Directory of each collection and group, built parent-first.
     let mut dirs: HashMap<String, String> = HashMap::new();
     for collection in collections {
-        let dir = format!(
-            "collections/{}-{}",
-            slug(&collection.name),
-            short_id(&collection.id)
-        );
+        let dir = collection_rel_dir(&collection.name, &collection.id);
         let mut clean = collection.clone();
         if let Some(source) = &mut clean.source {
             nyawit_core::secrets::strip_source_secrets(source);
@@ -786,7 +761,7 @@ fn prune_empty_dirs(dir: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() && path.file_name().is_some_and(|n| n != ".git") {
             prune_empty_dirs(&path);
             let _ = fs::remove_dir(&path);
         }

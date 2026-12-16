@@ -57,7 +57,7 @@ settings.git.name_desc: "Kosongkan untuk menggunakan konfigurasi git Anda. Jika 
 settings.git.email: "Email"
 settings.git.email_desc: "Menyertai nama. Nyawit API tidak pernah mengubah konfigurasi git Anda."
 settings.git.commit_on_save: "Commit saat disimpan"
-settings.git.commit_on_save_desc: "Commit folder ruang kerja secara otomatis setelah autosave menulisnya, dengan identitas Settings di atas. Membutuhkan repositori git di folder tersebut, dan dilewati selagi ada konflik merge."
+settings.git.commit_on_save_desc: "Commit folder ruang kerja secara otomatis setelah penyimpanan manual (Ctrl+Shift+S) menulisnya, dengan identitas Settings di atas. Membutuhkan repositori git di folder tersebut, dan dilewati selagi ada konflik merge."
 settings.shortcuts.send_request: "Kirim permintaan"
 settings.shortcuts.new_tab: "Tab baru"
 settings.shortcuts.close_tab: "Tutup tab"

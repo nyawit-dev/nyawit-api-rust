@@ -1,221 +1,195 @@
-//! Nyawit API's SQLite persistence: collections, groups, requests,
-//! environments, history and the session blob, across multiple
-//! workspaces ([`WorkspaceRegistry`]), each with its own database.
-//!
-//! [`SqliteStore`] implements the storage ports of `nyawit_core::store`,
-//! and [`StoreThread`] runs one off the caller's thread. The free functions
-//! over a [`Connection`] are the older interface, with errors as text.
-//!
-//! Every multi-statement write runs in one savepoint, so it either lands
-//! whole or not at all.
-
-mod collections;
-mod data_dir;
-mod environments;
-mod error;
+pub mod collection_folder;
+pub mod collection_registry;
+pub mod file_store;
 pub mod file_workspace;
-mod groups;
-mod history;
-mod requests;
-mod rows;
-mod schema;
-mod session;
-mod sqlite;
 pub mod templates;
+
+mod data_dir;
 mod thread;
 mod workspaces;
 
 use std::borrow::Cow;
+use std::path::Path;
 
 use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::Group;
-use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry, HistorySummary};
-use nyawit_core::store::StoreError;
+use nyawit_core::domain::history::{HISTORY_BODY_LIMIT, HistoryEntry};
+use nyawit_core::store::{Change, HistoryStore, SessionStore, WorkspaceStore};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::error::DbError;
-
+pub use collection_folder::{
+    CollectionFolderError, create as create_collection_folder, is_collection_folder,
+};
+pub use collection_registry::{
+    COLLECTION_FOLDERS_FILE, CollectionFolderInfo, CollectionFolderRegistry,
+    CollectionRegistryError,
+};
 pub use data_dir::{AppData, DataDirLock, ReadOnly, create_private_dir, open_app_data};
-pub use rows::take_skipped_rows;
-pub use rusqlite::Connection;
-pub use schema::open;
-pub use sqlite::SqliteStore;
+pub use file_store::FileStore;
+pub use file_store::{back_up_session, history_entry, history_summaries, session_array_len};
 pub use thread::StoreThread;
 pub use workspaces::{
     DEFAULT_WORKSPACE_NAME, REGISTRY_FILE, WorkspaceError, WorkspaceInfo, WorkspaceRegistry,
 };
 
-fn reported<T>(result: Result<T, DbError>) -> Result<T, String> {
-    result.map_err(|e| e.to_string())
+pub fn open(dir: &Path) -> Result<FileStore, nyawit_core::store::StoreError> {
+    FileStore::open(dir)
 }
 
-impl From<DbError> for StoreError {
-    fn from(e: DbError) -> Self {
-        Self::new(e.to_string())
+fn apply_one(store: &FileStore, change: Change) -> Result<(), String> {
+    let mut store = store.clone();
+    store.apply(&[change]).map_err(|e| e.to_string())
+}
+
+fn loaded(store: &FileStore) -> Result<nyawit_core::store::Workspace, String> {
+    store.load_workspace().map_err(|e| e.to_string())
+}
+
+pub fn get_collections(store: &FileStore) -> Result<Vec<Collection>, String> {
+    Ok(loaded(store)?.collections)
+}
+
+pub fn create_collection(store: &FileStore, c: &Collection) -> Result<(), String> {
+    if loaded(store)?.collections.iter().any(|x| x.id == c.id) {
+        return Err("UNIQUE constraint failed: collections.id".to_owned());
     }
+    apply_one(store, Change::PutCollection(c.clone()))
 }
 
-/// Every collection, oldest first.
-pub fn get_collections(conn: &Connection) -> Result<Vec<Collection>, String> {
-    reported(collections::all(conn))
+pub fn update_collection(store: &FileStore, id: &str, name: &str) -> Result<(), String> {
+    apply_one(
+        store,
+        Change::RenameCollection {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        },
+    )
 }
 
-/// Adds a collection; its id must be new.
-pub fn create_collection(conn: &Connection, c: &Collection) -> Result<(), String> {
-    reported(collections::insert(conn, c))
+pub fn delete_collection(store: &FileStore, id: &str) -> Result<(), String> {
+    apply_one(store, Change::DeleteCollection { id: id.to_owned() })
 }
 
-/// Renames a collection.
-pub fn update_collection(conn: &Connection, id: &str, name: &str) -> Result<(), String> {
-    reported(collections::rename(conn, id, name))
+pub fn get_groups(store: &FileStore) -> Result<Vec<Group>, String> {
+    Ok(loaded(store)?.groups)
 }
 
-/// Deletes a collection with every group and request inside it.
-pub fn delete_collection(conn: &Connection, id: &str) -> Result<(), String> {
-    reported(collections::delete(conn, id))
+pub fn create_group(store: &FileStore, g: &Group) -> Result<(), String> {
+    apply_one(store, Change::AddGroup(g.clone()))
 }
 
-/// Every group, by manual order then insertion order.
-pub fn get_groups(conn: &Connection) -> Result<Vec<Group>, String> {
-    reported(groups::all(conn))
+pub fn update_group(store: &FileStore, id: &str, name: &str) -> Result<(), String> {
+    apply_one(
+        store,
+        Change::RenameGroup {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        },
+    )
 }
 
-/// Adds a group; its id must be new.
-pub fn create_group(conn: &Connection, g: &Group) -> Result<(), String> {
-    reported(groups::insert(conn, g))
-}
-
-/// Renames a group.
-pub fn update_group(conn: &Connection, id: &str, name: &str) -> Result<(), String> {
-    reported(groups::rename(conn, id, name))
-}
-
-/// Moves a group under a new parent at a new position, in one write.
 pub fn update_group_placement(
-    conn: &Connection,
+    store: &FileStore,
     id: &str,
     parent_id: &str,
     parent_is_collection: bool,
     sort_order: i64,
 ) -> Result<(), String> {
-    reported(groups::place(
-        conn,
-        id,
-        parent_id,
-        parent_is_collection,
-        sort_order,
-    ))
+    apply_one(
+        store,
+        Change::PlaceGroup {
+            id: id.to_owned(),
+            parent_id: parent_id.to_owned(),
+            parent_is_collection,
+            sort_order,
+        },
+    )
 }
 
-/// Deletes a group with every group and request under it.
-pub fn delete_group(conn: &Connection, id: &str) -> Result<(), String> {
-    reported(groups::delete(conn, id))
+pub fn delete_group(store: &FileStore, id: &str) -> Result<(), String> {
+    apply_one(store, Change::DeleteGroup { id: id.to_owned() })
 }
 
-/// Every environment, by name.
-pub fn get_environments(conn: &Connection) -> Result<Vec<AppEnvironment>, String> {
-    reported(environments::all(conn))
+pub fn get_environments(store: &FileStore) -> Result<Vec<AppEnvironment>, String> {
+    Ok(loaded(store)?.environments)
 }
 
-/// Inserts or replaces an environment. Saving an active one deactivates the rest.
-pub fn save_environment(conn: &Connection, env: &AppEnvironment) -> Result<(), String> {
-    reported(environments::save(conn, env))
+pub fn save_environment(store: &FileStore, env: &AppEnvironment) -> Result<(), String> {
+    apply_one(store, Change::PutEnvironment(env.clone()))
 }
 
-/// Makes `id` the only active environment, in one write; `None` activates
-/// none.
-pub fn set_active_environment(conn: &Connection, id: Option<&str>) -> Result<(), String> {
-    reported(environments::set_active(conn, id))
+pub fn set_active_environment(store: &FileStore, id: Option<&str>) -> Result<(), String> {
+    apply_one(
+        store,
+        Change::ActivateEnvironment {
+            id: id.map(str::to_owned),
+        },
+    )
 }
 
-/// Deletes an environment.
-pub fn delete_environment(conn: &Connection, id: &str) -> Result<(), String> {
-    reported(environments::delete(conn, id))
+pub fn delete_environment(store: &FileStore, id: &str) -> Result<(), String> {
+    apply_one(store, Change::DeleteEnvironment { id: id.to_owned() })
 }
 
-/// The newest history entries, newest first. Unreadable rows are skipped.
-pub fn get_history(conn: &Connection) -> Result<Vec<HistoryEntry>, String> {
-    reported(history::recent(conn, history::KEEP))
+pub fn get_history(store: &FileStore) -> Result<Vec<HistoryEntry>, String> {
+    store.recent_history(100).map_err(|e| e.to_string())
 }
 
-/// The newest history entries without their requests, newest first, at
-/// most `limit`. Requests are never read, so this stays fast however large
-/// they are.
-pub fn history_summaries(conn: &Connection, limit: usize) -> Result<Vec<HistorySummary>, String> {
-    reported(history::summaries(
-        conn,
-        i64::try_from(limit).unwrap_or(i64::MAX),
-    ))
-}
-
-/// The history entry with `id`, or `None` when there is none or its request
-/// doesn't decode.
-pub fn history_entry(conn: &Connection, id: &str) -> Result<Option<HistoryEntry>, String> {
-    reported(history::entry(conn, id))
-}
-
-/// Records a history entry, dropping the oldest beyond the retention limit.
-/// Request bodies and form files over [`HISTORY_BODY_LIMIT`] are left out,
-/// and listed in the stored entry's `omitted`.
-/// Pass the entry by value where it isn't needed afterwards: a borrowed one
-/// is copied when it has parts to leave out.
 pub fn add_history<'a>(
-    conn: &Connection,
+    store: &FileStore,
     entry: impl Into<Cow<'a, HistoryEntry>>,
 ) -> Result<(), String> {
-    reported(history::add(conn, entry.into(), HISTORY_BODY_LIMIT))
+    let mut entry = entry.into().into_owned();
+    if entry.has_large_parts(HISTORY_BODY_LIMIT) {
+        entry.omit_large_parts(HISTORY_BODY_LIMIT);
+    }
+    store
+        .clone()
+        .append_history(entry)
+        .map_err(|e| e.to_string())
 }
 
-/// Deletes all history.
-pub fn clear_history(conn: &Connection) -> Result<(), String> {
-    reported(history::clear(conn))
+pub fn clear_history(store: &FileStore) -> Result<(), String> {
+    store.clone().clear_history().map_err(|e| e.to_string())
 }
 
-/// Saves the session blob, replacing the previous one.
-pub fn save_session<T: Serialize + ?Sized>(conn: &Connection, session: &T) -> Result<(), String> {
-    reported(session::save(conn, session))
+pub fn save_session<T: Serialize + ?Sized>(store: &FileStore, session: &T) -> Result<(), String> {
+    store
+        .clone()
+        .save_session(session)
+        .map_err(|e| e.to_string())
 }
 
-/// The saved session blob, or `None` if none was saved yet.
-pub fn load_session<T: DeserializeOwned>(conn: &Connection) -> Result<Option<T>, String> {
-    reported(session::load(conn))
+pub fn load_session<T: DeserializeOwned>(store: &FileStore) -> Result<Option<T>, String> {
+    store.load_session().map_err(|e| e.to_string())
 }
 
-/// Keeps a copy of the saved session blob under a new key, which it returns,
-/// so a session this version can't read survives the next save.
-pub fn back_up_session(conn: &Connection) -> Result<Option<String>, String> {
-    reported(session::back_up(conn))
+pub fn get_requests(store: &FileStore, collection_id: &str) -> Result<Vec<SavedRequest>, String> {
+    Ok(loaded(store)?
+        .requests
+        .into_iter()
+        .filter(|r| r.collection_id == collection_id)
+        .collect())
 }
 
-/// How many items the saved session holds in its JSON array at `path`
-/// (e.g. `$.tabs`), read without decoding it, so a caller can tell when
-/// lenient decoding dropped some.
-pub fn session_array_len(conn: &Connection, path: &str) -> Result<Option<usize>, String> {
-    reported(session::array_len(conn, path))
+pub fn create_request(store: &FileStore, req: &SavedRequest) -> Result<(), String> {
+    apply_one(store, Change::PutRequest(Box::new(req.clone())))
 }
 
-/// A collection's requests, by manual order then insertion order.
-/// Unreadable rows are skipped.
-pub fn get_requests(conn: &Connection, collection_id: &str) -> Result<Vec<SavedRequest>, String> {
-    reported(requests::in_collection(conn, collection_id))
+pub fn delete_request(store: &FileStore, id: &str) -> Result<(), String> {
+    apply_one(store, Change::DeleteRequest { id: id.to_owned() })
 }
 
-/// Inserts a request, or replaces the one with its id.
-pub fn create_request(conn: &Connection, req: &SavedRequest) -> Result<(), String> {
-    reported(requests::upsert(conn, req))
-}
-
-/// Deletes a request.
-pub fn delete_request(conn: &Connection, id: &str) -> Result<(), String> {
-    reported(requests::delete(conn, id))
-}
-
-/// Deletes every request in a collection.
 pub fn delete_requests_for_collection(
-    conn: &Connection,
+    store: &FileStore,
     collection_id: &str,
 ) -> Result<(), String> {
-    reported(requests::delete_in_collection(conn, collection_id))
+    apply_one(
+        store,
+        Change::DeleteRequestsIn {
+            collection_id: collection_id.to_owned(),
+        },
+    )
 }

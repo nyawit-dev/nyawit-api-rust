@@ -1,6 +1,6 @@
 [package]
 name = "nyawit-store"
-description = "Nyawit API's SQLite persistence"
+description = "Nyawit API's file-based persistence"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -9,9 +9,9 @@ publish.workspace = true
 
 [dependencies]
 nyawit-core.workspace = true
+nyawit-formats.workspace = true
 
 log.workspace = true
-rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
@@ -19,7 +19,6 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
-rusqlite = { workspace = true, features = ["hooks"] }
 nyawit-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 

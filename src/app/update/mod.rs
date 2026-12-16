@@ -41,17 +41,16 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 
     if dirty {
         state.session_dirty = true;
-        state.session_changed_at = std::time::Instant::now();
     }
     task
 }
 
-/// Whether `message` changes persisted session state. Transient UI (autosave
-/// ticks, spinner frames, read-only viewer navigation) must not schedule a
-/// save: saving serializes every tab, so marking a selection scroll dirty
-/// would rewrite a multi-megabyte form value for no reason — and
-/// `persist_session` clears the flag, so false positives also keep the
-/// autosave subscription alive instead of letting an idle app go quiet.
+/// Whether `message` changes persisted session state, i.e. whether a
+/// manual save (or the exit flush) would write anything new. Transient UI
+/// (manual-save ticks, spinner frames, read-only viewer navigation) must
+/// not mark dirty: saving serializes every tab, so marking a selection
+/// scroll dirty would leave a phantom "unsaved" state — and historically
+/// fed a 250 ms autosave tick that rewrote the whole session for no reason.
 /// Expanded editors DO dirty on content edits (their write-back mutates the
 /// snapshot); navigation/selection/search inside them does not.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
@@ -60,9 +59,8 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     }
     // The code editors publish a message for every pointer move over them
     // (hover tracking) and for scrolls and focus changes. None of those
-    // change content; counting them as edits kept the 3 s autosave — a full
-    // re-serialisation of every tab on the UI thread — firing for as long as
-    // the mouse moved over a body editor.
+    // change content; counting them as edits left the session permanently
+    // "unsaved" for as long as the mouse moved over a body editor.
     if let Message::Request(
         crate::message::RequestMsg::BodyEdited(editor_msg)
         | crate::message::RequestMsg::GraphQLVariablesEdited(editor_msg)
@@ -75,7 +73,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     }
     !matches!(
         message,
-        Message::App(crate::message::AppMsg::AutoSaveSession |
+        Message::App(crate::message::AppMsg::SaveSession |
 crate::message::AppMsg::WindowCloseRequested(_) | crate::message::AppMsg::Noop
 | crate::message::AppMsg::SpinnerTick |
 crate::message::AppMsg::WorkspaceFilesChanged { .. } |
@@ -86,7 +84,10 @@ crate::message::WindowMsg::DragResize(_) |
 crate::message::WindowMsg::ToggleMaximize |
 crate::message::WindowMsg::Minimize | crate::message::WindowMsg::Close |
 crate::message::WindowMsg::Resized(_) |
-crate::message::WindowMsg::MaximizedChanged(_)) |
+crate::message::WindowMsg::MaximizedChanged(_) |
+// Its handler already persists the toggle itself; dirtying here would
+// resurrect a phantom pending save right after that write.
+crate::message::WindowMsg::SystemTitleBarToggled) |
 Message::Response(crate::message::ResponseMsg::FailureDetailsToggled |
 crate::message::ResponseMsg::SaveBody |
 crate::message::ResponseMsg::BodySaved(_) |

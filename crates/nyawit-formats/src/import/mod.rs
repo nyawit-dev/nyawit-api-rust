@@ -18,7 +18,7 @@ mod yaml;
 pub use bruno::{export_yaml as bruno_export_yaml, export_yaml_with_environments};
 pub use har::export as har_export;
 pub use openapi_export::{export as openapi_export, export_yaml as openapi_export_yaml};
-pub use project::{export_project, import_project};
+pub use project::{export_opencollection_tree, export_project, import_project};
 pub use registry::{Confidence, FormatRegistry, Importer};
 
 use std::borrow::Cow;

@@ -75,20 +75,14 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // `update::shift_click_extends_selection`.
     let mut all = vec![kbd, event::listen_with(modifier_changes)];
 
-    // Autosave only while there is actually something new to save.
-    //
-    // This timer used to run unconditionally and `persist_session` re-serialised
-    // every tab on each tick — including a full `content()` copy of all four
-    // code editors per tab — plus a SQLite write, every 3 seconds forever, even
-    // with the app sitting completely idle. Gating on the dirty flag lets a
-    // quiescent app go genuinely idle. `AppMsg::WindowCloseRequested` still
-    // persists on exit, so nothing is lost by not polling.
-    if state.session_dirty {
-        all.push(
-            iced::time::every(std::time::Duration::from_millis(250))
-                .map(|_| Message::App(crate::message::AppMsg::AutoSaveSession)),
-        );
-    }
+    // No autosave timer: the session is saved manually (Ctrl+Shift+S /
+    // palette, see `global_keys`) or flushed on exit. A periodic tick used
+    // to re-serialise every tab — including a full `content()` copy of all
+    // four code editors per tab — plus a SQLite write, whenever the dirty
+    // flag was set, and the deny-list dirty marking set that flag for all
+    // kinds of non-edits (opening Settings, a response landing, a cursor
+    // move). `state.session_dirty` now only records that a manual save
+    // (or the exit flush) is owed.
     if let Some(store) = &state.store {
         all.push(store.failures());
     }
@@ -125,6 +119,22 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         all.push(Subscription::run_with(
             WorkspaceWatcher {
                 dir: state.workspace_dir.clone(),
+                folder: false,
+            },
+            workspace_watch_stream,
+        ));
+    }
+    // One watcher per distinct Bruno-style collection folder: external
+    // edits there reload the same way (the handler re-reads every
+    // folder). Folder mode polls file stamps instead of a workspace
+    // index, which a collection folder does not have.
+    let folder_roots: std::collections::BTreeSet<std::path::PathBuf> =
+        state.folder_collections.values().cloned().collect();
+    for root in folder_roots {
+        all.push(Subscription::run_with(
+            WorkspaceWatcher {
+                dir: root,
+                folder: true,
             },
             workspace_watch_stream,
         ));
@@ -296,6 +306,44 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
 #[derive(Hash)]
 struct WorkspaceWatcher {
     dir: std::path::PathBuf,
+    /// A Bruno-style collection folder: poll YAML file stamps instead of
+    /// a `FileWorkspace` index (which a collection folder hasn't got).
+    folder: bool,
+}
+
+/// `(path, mtime-nanos, size)` of every YAML file under a collection
+/// folder, sorted — the stamp set folder-mode polling diffs.
+fn folder_snapshot(root: &std::path::Path) -> Vec<(std::path::PathBuf, u64, u64)> {
+    fn collect(
+        dir: &std::path::Path,
+        out: &mut Vec<(std::path::PathBuf, u64, u64)>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != ".git" && name != ".nyawit" && name != "node_modules" && !name.starts_with('.') {
+                    collect(&path, out);
+                }
+            } else if matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yml" | "yaml")
+            ) && let Ok(meta) = entry.metadata()
+            {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos() as u64);
+                out.push((path, mtime, meta.len()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(root, &mut out);
+    out.sort();
+    out
 }
 
 /// Polls the workspace folder every ~2 s for changes made outside the app
@@ -318,46 +366,86 @@ struct WorkspaceWatcher {
 /// handler is responsible for not nagging about it.
 fn workspace_watch_stream(watcher: &WorkspaceWatcher) -> impl iced::futures::Stream<Item = Message> + use<> {
     let dir = watcher.dir.clone();
+    let folder = watcher.folder;
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
             use nyawit_store::file_workspace::FileWorkspace;
 
             let mut files: Option<FileWorkspace> = None;
+            let mut last_snapshot: Option<Vec<(std::path::PathBuf, u64, u64)>> = None;
             let mut last: Vec<std::path::PathBuf> = Vec::new();
             let mut streak: u32 = 0;
             let mut warned = false;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 let for_open = dir.clone();
-                let taken = files.take();
-                // The scan and index queries are blocking I/O; keep them
-                // off the async runtime. The workspace itself moves into
-                // the blocking task and back out, so it stays the same
-                // (stale-index) instance across polls.
-                let polled = tokio::task::spawn_blocking(move || -> (Option<FileWorkspace>, Result<Vec<std::path::PathBuf>, String>) {
-                    let mut files = taken;
-                    if files.is_none() {
-                        match FileWorkspace::open(&for_open, "Workspace") {
-                            Ok(opened) => files = Some(opened),
-                            Err(e) => return (None, Err(e.to_string())),
+                // Folder mode: diff YAML stamps against the last poll.
+                // Our own writes show up here too (there is no index to
+                // refresh), which costs one redundant reload per manual
+                // save — the snapshot is stable right after, so it
+                // cannot loop.
+                let result: Result<Vec<std::path::PathBuf>, String> = if folder {
+                    let polled =
+                        tokio::task::spawn_blocking(move || folder_snapshot(&for_open)).await;
+                    match polled {
+                        Ok(snapshot) => {
+                            let changed = match &last_snapshot {
+                                None => Vec::new(),
+                                Some(previous) => previous
+                                    .iter()
+                                    .chain(snapshot.iter())
+                                    .map(|(path, _, _)| path.clone())
+                                    .collect::<std::collections::BTreeSet<_>>()
+                                    .into_iter()
+                                    .filter(|path| {
+                                        previous.iter().find(|(p, _, _)| p == path)
+                                            != snapshot.iter().find(|(p, _, _)| p == path)
+                                    })
+                                    .collect(),
+                            };
+                            last_snapshot = Some(snapshot);
+                            Ok(changed)
+                        }
+                        Err(_) => Err("the collection folder poll didn't finish".to_owned()),
+                    }
+                } else {
+                    // The workspace itself moves into the blocking task
+                    // and back out, so it stays the same (stale-index)
+                    // instance across polls.
+                    let taken = files.take();
+                    let polled = tokio::task::spawn_blocking(move || -> (
+                        Option<FileWorkspace>,
+                        Result<Vec<std::path::PathBuf>, String>,
+                    ) {
+                        let mut files = taken;
+                        if files.is_none() {
+                            match FileWorkspace::open(&for_open, "Workspace") {
+                                Ok(opened) => files = Some(opened),
+                                Err(e) => return (None, Err(e.to_string())),
+                            }
+                        }
+                        let result = files
+                            .as_ref()
+                            .expect("just opened above")
+                            .poll_changes()
+                            .map_err(|e| e.to_string());
+                        (files, result)
+                    })
+                    .await;
+                    match polled {
+                        Ok((back, result)) => {
+                            files = back;
+                            result
+                        }
+                        // The blocking task died; drop the instance and
+                        // reopen (and re-baseline) on the next tick.
+                        Err(_) => {
+                            files = None;
+                            Err("the workspace poll didn't finish".to_owned())
                         }
                     }
-                    let result = files
-                        .as_ref()
-                        .expect("just opened above")
-                        .poll_changes()
-                        .map_err(|e| e.to_string());
-                    (files, result)
-                })
-                .await;
-                let (back, result) = match polled {
-                    Ok(pair) => pair,
-                    // The blocking task died; drop the instance and reopen
-                    // (and re-baseline) on the next tick.
-                    Err(_) => (None, Err("the workspace poll didn't finish".to_owned())),
                 };
-                files = back;
                 match result {
                     Ok(changed) if changed.is_empty() => {
                         last.clear();
@@ -501,6 +589,12 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         keyboard::Key::Character("f") if modifiers.command() && modifiers.shift() => {
             Some(Message::Palette(PaletteMsg::Open))
         }
+        // Manual session save. Plain Ctrl+S stays "save request" (handled
+        // in the layout's key guard); this one persists open tabs +
+        // settings without touching the saved-request path.
+        keyboard::Key::Character("s") if modifiers.command() && modifiers.shift() => {
+            Some(Message::App(AppMsg::SaveSession))
+        }
         keyboard::Key::Character("=") if modifiers.command() => {
             Some(Message::Layout(crate::message::LayoutMsg::ZoomIn))
         }
@@ -608,6 +702,21 @@ mod tests {
             Some(Message::Response(ResponseMsg::SearchOpen))
         ));
         assert!(global_keys(ctrl_f(), event::Status::Captured, id).is_none());
+    }
+
+    #[test]
+    fn ctrl_shift_s_is_the_manual_session_save() {
+        let id = window::Id::unique();
+        let chord = press("s", Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(matches!(
+            global_keys(chord, event::Status::Ignored, id),
+            Some(Message::App(AppMsg::SaveSession))
+        ));
+        // Plain Ctrl+S is left to the Save Request key guard.
+        assert!(!matches!(
+            global_keys(press("s", Modifiers::COMMAND), event::Status::Ignored, id),
+            Some(Message::App(AppMsg::SaveSession))
+        ));
     }
 
     #[test]

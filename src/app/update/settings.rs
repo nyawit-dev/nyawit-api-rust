@@ -65,7 +65,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::AutoCheckUpdatesToggled => state.auto_check_updates = !state.auto_check_updates,
         SettingsMsg::LocaleChanged(locale) => {
             // The live locale is rust-i18n's global one (see the `locale`
-            // field on `AppSession`); the next autosave persists it.
+            // field on `AppSession`); the next manual save persists it.
             rust_i18n::set_locale(&crate::state::session::normalize_locale(&locale));
         }
     }

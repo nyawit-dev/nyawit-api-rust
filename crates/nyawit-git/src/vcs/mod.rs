@@ -31,8 +31,8 @@ pub use files::{
 };
 pub use history::{
     BranchInfo, Checkout, CommitInfo, FileChange, FileCommit, RepoStatus, branches,
-    checkout_branch, commit, create_branch, current_branch, file_at_commit, file_log, full_log,
-    restore_file, status, working_diff,
+    checkout_branch, checkout_commit, commit, create_branch, current_branch, file_at_commit,
+    file_log, full_log, restore_file, status, working_diff,
 };
 pub use identity::{default_identity, resolve_identity};
 pub use remote::{clone_repo, fetch, pull, push, remote_url, set_remote};

@@ -5,12 +5,12 @@ use std::thread;
 use nyawit_core::store::StoreError;
 use tokio::sync::oneshot;
 
-use crate::sqlite::SqliteStore;
+use crate::file_store::FileStore;
 
-type Job = Box<dyn FnOnce(&mut SqliteStore) + Send>;
+type Job = Box<dyn FnOnce(&mut FileStore) + Send>;
 
 /// A thread that owns a store and runs jobs on it one at a time, in the
-/// order they were sent, so callers never wait on SQLite.
+/// order they were sent, so callers never wait on the store.
 ///
 /// The thread ends when the last handle is dropped. A job that panics ends
 /// it early; every job after that fails with an error rather than vanishing.
@@ -20,7 +20,7 @@ pub struct StoreThread {
 }
 
 impl StoreThread {
-    pub fn spawn(store: SqliteStore) -> io::Result<Self> {
+    pub fn spawn(store: FileStore) -> io::Result<Self> {
         let (jobs, queue) = mpsc::channel::<Job>();
         thread::Builder::new()
             .name("nyawit-store".to_owned())
@@ -37,12 +37,12 @@ impl StoreThread {
     /// future doesn't cancel the job, so a write can be fired and forgotten.
     pub fn run<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut SqliteStore) -> Result<T, StoreError> + Send + 'static,
+        job: impl FnOnce(&mut FileStore) -> Result<T, StoreError> + Send + 'static,
     ) -> impl Future<Output = Result<T, StoreError>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
         let queued = self
             .jobs
-            .send(Box::new(move |store: &mut SqliteStore| {
+            .send(Box::new(move |store: &mut FileStore| {
                 // The caller may have stopped waiting; the job ran all the same.
                 let _ = reply.send(job(store));
             }))
@@ -62,11 +62,11 @@ impl StoreThread {
     /// from a job, which would wait on itself.
     pub fn run_blocking<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut SqliteStore) -> Result<T, StoreError> + Send + 'static,
+        job: impl FnOnce(&mut FileStore) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
         let (reply, answer) = mpsc::sync_channel(1);
         self.jobs
-            .send(Box::new(move |store: &mut SqliteStore| {
+            .send(Box::new(move |store: &mut FileStore| {
                 // The caller may have stopped waiting; the job ran all the same.
                 let _ = reply.send(job(store));
             }))

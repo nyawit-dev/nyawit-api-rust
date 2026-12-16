@@ -43,7 +43,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 25] = [
+pub static COMMANDS: [Command; 26] = [
     suggested(command("New Tab", Some("T"), icons::plus, || Message::Request(RequestMsg::NewTab))),
     command("New WebSocket Request", None, icons::plus, || {
         Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket))
@@ -56,6 +56,9 @@ pub static COMMANDS: [Command; 25] = [
     }),
     command("Send Request", Some("Enter"), icons::send, || Message::Request(RequestMsg::Send)),
     command("Save Request", Some("S"), icons::check, || Message::Request(RequestMsg::SaveRequest)),
+    // No key hint: the chord is Ctrl+Shift+S, and the single-letter hints
+    // here render as Ctrl+<letter> — "S" would claim the Save Request chord.
+    command("Save Session", None, icons::check, || Message::App(AppMsg::SaveSession)),
     command("Close Tab", Some("W"), icons::close, || Message::Request(RequestMsg::CloseCurrentTab)),
     command("Focus URL Bar", Some("L"), icons::globe, || Message::App(AppMsg::FocusUrlBar)),
     command("Export Request as cURL", Some("E"), icons::curl, || Message::Request(RequestMsg::ExportCurl)),

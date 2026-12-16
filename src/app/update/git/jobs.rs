@@ -1,4 +1,4 @@
-//! Runs queued git jobs, one at a time. A job takes its snapshot when it
+﻿//! Runs queued git jobs, one at a time. A job takes its snapshot when it
 //! starts, not when it was queued, so a refresh waiting behind a pull
 //! writes what the pull brought in.
 //!
@@ -16,7 +16,6 @@ use super::worker::{self, Tree};
 use crate::app::AppState;
 use crate::domain::group::ImportedCollection;
 use crate::message::{AppMsg, GitMsg, Message};
-use crate::services::storage::{self, Connection};
 use crate::state::git::GitJob;
 
 type Work = Pin<Box<dyn Future<Output = GitMsg> + Send>>;
@@ -54,10 +53,11 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
     match job {
         GitJob::Refresh => {
             let generation = state.git.generation;
-            if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
-                let repos = repos_with_workspace(state);
+            if is_folder_repo(state, &state.git_active_repo) {
+                let repos = folder_repos(state);
+                let active = state.git_active_repo.clone();
                 return Some(blocking(move || {
-                    worker::refresh_workspace(&repos, generation)
+                    worker::refresh_folder(&repos, active, generation)
                 }));
             }
             let repos = state.git_repos.clone();
@@ -78,8 +78,8 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
         } => {
             let committed = super::owned_collection_ids(state, &repo);
             let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
-            if repo == crate::services::repos::WORKSPACE_ID {
-                let path = state.workspace_dir.clone();
+            if is_folder_repo(state, &repo) {
+                let path = repo_path(state, &repo)?;
                 return Some(blocking(move || {
                     worker::commit_workspace(&path, &identity, &message, note)
                 }));
@@ -88,14 +88,21 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
                 worker::commit(&tree, &identity, &message, note)
             })
         }
-        GitJob::WorkspaceCommit { message, identity } => {
-            let committed =
-                super::owned_collection_ids(state, crate::services::repos::WORKSPACE_ID);
+        GitJob::WorkspaceCommit {
+            repo,
+            path,
+            message,
+            identity,
+        } => {
+            let committed = super::owned_collection_ids(state, &repo);
             let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
-            let path = state.workspace_dir.clone();
             Some(blocking(move || {
                 worker::commit_workspace(&path, &identity, &message, note)
             }))
+        }
+        GitJob::InitRepo { repo } => {
+            let path = repo_path(state, &repo)?;
+            Some(blocking(move || worker::init_repo(&path)))
         }
         GitJob::SetRemote { repo, url } => {
             let path = repo_path(state, &repo)?;
@@ -114,8 +121,8 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
             Some(blocking(move || worker::push(&path)))
         }
         GitJob::Pull { repo } => {
-            if repo == crate::services::repos::WORKSPACE_ID {
-                let path = state.workspace_dir.clone();
+            if is_folder_repo(state, &repo) {
+                let path = repo_path(state, &repo)?;
                 return Some(blocking(move || worker::pull_workspace(&path)));
             }
             let id = repo.clone();
@@ -126,12 +133,23 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
             branch,
             discard,
         } => {
+            if is_folder_repo(state, &repo) {
+                let path = repo_path(state, &repo)?;
+                let generation = state.git.generation;
+                return Some(blocking(move || {
+                    worker::switch_folder(repo, generation, &path, &branch, discard)
+                }));
+            }
             let (id, generation) = (repo.clone(), state.git.generation);
             with_tree(state, &id, move |tree| {
                 worker::switch(repo, generation, tree, branch, discard)
             })
         }
         GitJob::Restore { repo, commit } => {
+            if is_folder_repo(state, &repo) {
+                let path = repo_path(state, &repo)?;
+                return Some(blocking(move || worker::restore_folder(&path, &commit)));
+            }
             let id = repo.clone();
             with_tree(state, &id, move |tree| worker::restore(repo, tree, &commit))
         }
@@ -167,7 +185,7 @@ fn with_tree(
     let saved = state
         .store
         .as_ref()
-        .map(|store| store.read(move |s| read_collections(s.connection(), &ids)));
+        .map(|store| store.read(move |s| read_collections(s, &ids)));
     Some(Box::pin(async move {
         let collections = match saved {
             Some(saved) => saved.await,
@@ -191,16 +209,27 @@ fn with_tree(
 /// The collections `ids` names, as saved. Every one must be found: a
 /// collection not saved yet must not read as one to delete from git.
 pub(super) fn read_collections(
-    conn: &Connection,
+    store: &crate::services::storage::FileStore,
     ids: &[String],
 ) -> Result<Vec<ImportedCollection>, StoreError> {
-    let collections = storage::get_collections(conn).map_err(StoreError::new)?;
-    let groups = storage::get_groups(conn).map_err(StoreError::new)?;
+    use nyawit_core::store::WorkspaceStore as _;
+    let workspace = store.load_workspace()?;
     let mut out = Vec::with_capacity(ids.len());
-    for collection in collections.into_iter().filter(|c| ids.contains(&c.id)) {
-        let requests = storage::get_requests(conn, &collection.id).map_err(StoreError::new)?;
+    for collection in workspace
+        .collections
+        .iter()
+        .filter(|c| ids.contains(&c.id))
+    {
+        let requests: Vec<_> = workspace
+            .requests
+            .iter()
+            .filter(|r| r.collection_id == collection.id)
+            .cloned()
+            .collect();
         out.push(ImportedCollection::from_parts(
-            collection, &groups, &requests,
+            collection.clone(),
+            &workspace.groups,
+            &requests,
         ));
     }
     if out.len() == ids.len() {
@@ -210,9 +239,37 @@ pub(super) fn read_collections(
     }
 }
 
+pub(super) fn collection_repo_id(collection_id: &str) -> String {
+    format!("collection:{collection_id}")
+}
+
+pub(super) fn collection_of(repo: &str) -> Option<&str> {
+    repo.strip_prefix("collection:")
+}
+
+pub(super) fn collection_dir_for(state: &AppState, name: &str, id: &str) -> PathBuf {
+    state.workspace_dir.join(
+        nyawit_store::file_workspace::collection_rel_dir(name, id),
+    )
+}
+
+pub(super) fn is_folder_repo(state: &AppState, repo: &str) -> bool {
+    repo == crate::services::repos::WORKSPACE_ID
+        || collection_of(repo).is_some_and(|id| {
+            state.collections.iter().any(|c| c.id == id)
+        })
+}
+
 pub(super) fn repo_path(state: &AppState, repo: &str) -> Option<PathBuf> {
     if repo == crate::services::repos::WORKSPACE_ID {
         return Some(state.workspace_dir.clone());
+    }
+    if let Some(id) = collection_of(repo) {
+        return state
+            .collections
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| collection_dir_for(state, &c.name, &c.id));
     }
     state
         .git_repos
@@ -221,16 +278,29 @@ pub(super) fn repo_path(state: &AppState, repo: &str) -> Option<PathBuf> {
         .map(|r| r.path.clone())
 }
 
-/// The registry entries the panel lists, with the workspace folder first
-/// when it is the active repository.
-fn repos_with_workspace(state: &AppState) -> Vec<crate::services::repos::GitRepo> {
-    let mut repos = vec![crate::services::repos::GitRepo {
-        id: crate::services::repos::WORKSPACE_ID.to_owned(),
-        name: "Workspace".to_owned(),
-        path: state.workspace_dir.clone(),
-        remote_url: None,
-        collection_ids: Vec::new(),
-    }];
+/// Every folder repository the panel lists: one per collection (its
+/// folder under the workspace), the workspace root when it is active,
+/// then the legacy registered JSON repositories.
+fn folder_repos(state: &AppState) -> Vec<crate::services::repos::GitRepo> {
+    let mut repos = Vec::new();
+    if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
+        repos.push(crate::services::repos::GitRepo {
+            id: crate::services::repos::WORKSPACE_ID.to_owned(),
+            name: "Workspace".to_owned(),
+            path: state.workspace_dir.clone(),
+            remote_url: None,
+            collection_ids: Vec::new(),
+        });
+    }
+    for collection in &state.collections {
+        repos.push(crate::services::repos::GitRepo {
+            id: collection_repo_id(&collection.id),
+            name: collection.name.clone(),
+            path: collection_dir_for(state, &collection.name, &collection.id),
+            remote_url: None,
+            collection_ids: Vec::new(),
+        });
+    }
     repos.extend(state.git_repos.iter().cloned());
     repos
 }
@@ -244,7 +314,7 @@ mod tests {
         let dir = crate::test_support::TempDir::new("git-jobs-unsaved");
         let state = crate::app::boot::load(dir.path().to_path_buf());
         let store = state.store.as_ref().unwrap();
-        let read = store.now(|s| Ok(read_collections(s.connection(), &["unsaved".to_owned()])));
+        let read = store.now(|s| Ok(read_collections(s, &["unsaved".to_owned()])));
         assert!(read.is_err(), "a short list would delete the collection's file");
     }
 
@@ -266,3 +336,4 @@ mod tests {
         assert!(state.git.jobs.is_busy());
     }
 }
+

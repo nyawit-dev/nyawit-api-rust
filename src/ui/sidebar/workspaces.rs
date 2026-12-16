@@ -1,4 +1,4 @@
-//! The workspace switcher above the sidebar panels: the active workspace's
+﻿//! The workspace switcher above the sidebar panels: the active workspace's
 //! name, and a menu listing every workspace most-recent-first with switch,
 //! rename and delete, plus creating a new one.
 
@@ -29,7 +29,6 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .size(TEXT_MD)
             .font(UI_FONT_MEDIUM)
             .color(t.text)
-            .width(Length::Fill)
             .wrapping(iced_core::text::Wrapping::None),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
     ]
@@ -37,7 +36,6 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     .align_y(Alignment::Center);
     let trigger = button(container(label).center_y(Length::Fill))
         .on_press(Message::App(AppMsg::MenuToggled(MenuId::Workspace)))
-        .width(Length::Fill)
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
         .style(move |_, status| trigger_style(t, status, open));
@@ -49,13 +47,6 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         Align::Start,
         Message::App(AppMsg::MenuDismissed),
     ))
-    .padding(Padding {
-        top: SPACE_XS,
-        right: SPACE_MD,
-        bottom: SPACE_XS,
-        left: SPACE_MD,
-    })
-    .width(Length::Fill)
     .into()
 }
 
@@ -110,15 +101,49 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     });
     rows = rows
         .push(container(separator).padding([SPACE_XS, 0.0]))
-        .push(new_workspace_row(t))
+        .push(new_workspace_row(t));
+    // Bruno-style collection folders opened beside the workspace, most
+    // recently opened first; forgetting one never touches its files.
+    rows = rows.push(
+        container(
+            text("COLLECTION FOLDERS")
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(t.on_raised.text_muted),
+        )
+        .padding(Padding {
+            top: SPACE_XS,
+            right: SPACE_MD,
+            bottom: SPACE_XS,
+            left: SPACE_MD,
+        }),
+    );
+    let active_folder = state
+        .collection_folders
+        .active()
+        .map(|info| info.path.clone());
+    for folder in state.collection_folders.recent() {
+        rows = rows.push(collection_folder_row(
+            t,
+            folder,
+            active_folder.as_deref() == Some(folder.path.as_path()),
+        ));
+    }
+    rows = rows
+        .push(git_row(t, "Open collection folder…", WorkspaceMsg::CollectionFolderPick))
         .push(git_row(
             t,
-            "Git: init workspace repo",
+            "Convert active collection to folder…",
+            WorkspaceMsg::CollectionConvertPick,
+        ))
+        .push(git_row(
+            t,
+            "Git: init collection repo",
             WorkspaceMsg::GitInit,
         ))
-        .push(git_row(t, "Git: commit workspace", WorkspaceMsg::GitCommit))
-        .push(git_row(t, "Git: pull workspace", WorkspaceMsg::GitPull))
-        .push(git_row(t, "Git: push workspace", WorkspaceMsg::GitPush))
+        .push(git_row(t, "Git: commit collection", WorkspaceMsg::GitCommit))
+        .push(git_row(t, "Git: pull collection", WorkspaceMsg::GitPull))
+        .push(git_row(t, "Git: push collection", WorkspaceMsg::GitPush))
         .push(git_row(
             t,
             "Git: resolve merge conflicts…",
@@ -203,6 +228,53 @@ fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
         .style(move |_, status| row_style(t, status))
+        .into()
+}
+
+/// One registered collection folder: clicking opens it (the active one
+/// is checked), the trash forgets it — the folder's files and git
+/// history stay exactly where they are.
+fn collection_folder_row(
+    t: &'static Tokens,
+    folder: &nyawit_store::CollectionFolderInfo,
+    active: bool,
+) -> Element<'static, Message> {
+    let mut content = row![
+        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
+        text(folder.name.clone())
+            .size(TEXT_SM + 1.0)
+            .font(if active {
+                UI_FONT_MEDIUM
+            } else {
+                crate::ui::theme::UI_FONT
+            })
+            .color(t.text)
+            .width(Length::Fill)
+            .wrapping(iced_core::text::Wrapping::None),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    if active {
+        content = content.push(icons::check().size(TEXT_SM).color(t.accent_text));
+    }
+    let open = button(container(content).center_y(Length::Fill))
+        .on_press(Message::Workspace(WorkspaceMsg::CollectionFolderOpen(
+            folder.path.clone(),
+        )))
+        .width(Length::Fill)
+        .height(CONTROL_LG)
+        .padding(Padding::from([0.0, SPACE_MD]))
+        .style(move |_, status| row_style(t, status));
+    let forget = row_action(
+        t,
+        icons::trash(),
+        format!("Forget '{}'", folder.name),
+        Message::Workspace(WorkspaceMsg::CollectionFolderRemove(folder.path.clone())),
+        true,
+    );
+    row![open, forget]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
         .into()
 }
 
@@ -339,3 +411,4 @@ mod tests {
         assert!(work_at < default_at, "recent first: {shown:?}");
     }
 }
+

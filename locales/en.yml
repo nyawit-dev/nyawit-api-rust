@@ -57,7 +57,7 @@ settings.git.name_desc: "Leave empty to use your git config. If set, every commi
 settings.git.email: "Email"
 settings.git.email_desc: "Goes with the name. Nyawit API never changes your git config."
 settings.git.commit_on_save: "Commit on save"
-settings.git.commit_on_save_desc: "Commit the workspace folder automatically after an autosave writes it, as the Settings identity above. Needs a git repository in the folder, and is skipped while it has merge conflicts."
+settings.git.commit_on_save_desc: "Commit the workspace folder automatically after a manual save (Ctrl+Shift+S) writes it, as the Settings identity above. Needs a git repository in the folder, and is skipped while it has merge conflicts."
 settings.shortcuts.send_request: "Send request"
 settings.shortcuts.new_tab: "New tab"
 settings.shortcuts.close_tab: "Close tab"

@@ -66,7 +66,7 @@ pub struct AppSession {
     pub git_user_name: Option<String>,
     #[serde(default)]
     pub git_user_email: Option<String>,
-    /// Commit the workspace folder after each autosave that wrote its
+    /// Commit the workspace folder after each manual save that wrote its
     /// files (Settings → Git). Off by default; old sessions get the quiet
     /// behavior too. Skipped while the folder has merge conflicts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

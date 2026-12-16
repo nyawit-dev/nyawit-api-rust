@@ -4,7 +4,7 @@ use nyawit_core::store::HistoryStore;
 
 use crate::app::AppState;
 use crate::app::scripting::{Engine, save_env_changes};
-use crate::app::session::{AUTOSAVE_PAUSE, persist_session, save_before_exit};
+use crate::app::session::{persist_session, save_before_exit};
 use crate::domain::collection::SavedRequest;
 use crate::domain::history::HistoryEntry;
 use crate::domain::response::{BinaryPreviewKind, HttpResponse};
@@ -287,9 +287,17 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             log::warn!("{error}");
             state.status_message = Some(error);
         }
-        AppMsg::AutoSaveSession => {
-            if state.session_changed_at.elapsed() >= AUTOSAVE_PAUSE {
+        AppMsg::SaveSession => {
+            // The manual save (Ctrl+Shift+S / palette). No debounce and no
+            // timer: an explicit press writes now, and only when edits are
+            // actually pending — pressing it on a clean session is a no-op
+            // apart from saying so. A failed write re-dirties via
+            // `StoreFailed`, so the next press (or the exit flush) retries.
+            if state.session_dirty {
                 persist_session(state);
+                state.status_message = Some("Session saved".to_owned());
+            } else {
+                state.status_message = Some("Nothing to save".to_owned());
             }
         }
         AppMsg::StoreFailed(error) => {
@@ -343,9 +351,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             };
         }
         AppMsg::WorkspaceFilesChanged { dir, changed } => {
-            // A watcher for a workspace that is no longer active can
-            // report once more after a switch; its change is not ours.
-            if dir != state.workspace_dir || changed == 0 {
+            // A watcher for a workspace (or collection folder) that is no
+            // longer active can report once more after a switch; its
+            // change is not ours. Folder changes reload through the
+            // workspace, whose load merges every registered folder.
+            let is_folder = state.folder_collections.values().any(|root| root == &dir);
+            if (dir != state.workspace_dir && !is_folder) || changed == 0 {
                 return Task::none();
             }
             let dirty = state.tabs.tabs.iter().any(|t| t.modified);
@@ -381,9 +392,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     state.store = None;
                     state._data_lock = None;
                     let title_bar_before = state.window_prefs.system_title_bar;
-                    let loaded = crate::app::boot::load_workspace(&dir, true);
+                    let reload_dir = state.workspace_dir.clone();
+                    let loaded = crate::app::boot::load_workspace(&reload_dir, true, Some(&state.collection_folders));
                     if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
-                        super::workspaces::apply(state, loaded, dir);
+                        super::workspaces::apply(state, loaded, reload_dir);
                         let files = if changed == 1 { "1 file".to_owned() } else { format!("{changed} files") };
                         state.status_message =
                             Some(format!("Workspace files changed on disk ({files}) — reloaded."));
@@ -656,7 +668,7 @@ mod watcher_tests {
         assert_eq!(state.collections[0].name, "Externally Renamed");
         let status = state.status_message.clone().unwrap_or_default();
         assert!(status.contains("reloaded"), "{status}");
-        assert!(!state.session_dirty, "the reload is not an edit to autosave");
+        assert!(!state.session_dirty, "the reload is not an edit to save");
     }
 
     #[test]
@@ -688,6 +700,46 @@ mod watcher_tests {
         state.palette_open = false;
         report_disk_change(&mut state);
         assert_eq!(state.collections[0].name, "Externally Renamed");
+    }
+
+    #[test]
+    fn a_change_in_a_collection_folder_reloads_through_the_workspace() {
+        let dir = TempDir::new("watcher-folder");
+        let data_dir = dir.path().join("data");
+        let folder = dir.path().join("shared").join("demo");
+        nyawit_store::collection_folder::create(&folder, "Demo").unwrap();
+        let file = folder.join("login.yml");
+        std::fs::write(
+            &file,
+            "info:\n  name: Login\n  type: http\n  seq: 1\n\nhttp:\n  method: POST\n  url: https://x.io/login\n",
+        )
+        .unwrap();
+        let mut registry =
+            nyawit_store::CollectionFolderRegistry::load_or_create(&data_dir).unwrap();
+        registry.open(&folder, "Demo").unwrap();
+        drop(registry);
+
+        let mut state = crate::app::boot::load(data_dir);
+        let collection = state
+            .collections
+            .iter()
+            .find(|c| c.name == "Demo")
+            .expect("merged")
+            .clone();
+        assert_eq!(state.requests[&collection.id][0].name, "Login");
+
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("Login", "Externally Logged");
+        std::fs::write(&file, text).unwrap();
+        let msg = AppMsg::WorkspaceFilesChanged { dir: folder.clone(), changed: 1 };
+        let _ = crate::app::update::update(&mut state, Message::App(msg));
+
+        assert_eq!(
+            state.requests[&collection.id][0].name, "Externally Logged",
+            "the folder's external edit was reloaded"
+        );
+        assert!(!state.session_dirty, "the reload is not an edit to save");
     }
 
     #[test]

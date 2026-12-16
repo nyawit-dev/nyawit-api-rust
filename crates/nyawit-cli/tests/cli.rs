@@ -1,4 +1,4 @@
-//! `nyawit-cli` end to end: the built binary against a local server.
+﻿//! `nyawit-cli` end to end: the built binary against a local server.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -14,7 +14,7 @@ use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::request::{HttpMethod, KeyValue};
 use nyawit_core::store::{Change, SessionStore, WorkspaceStore};
 use nyawit_formats::import::{ExportOptions, native_export};
-use nyawit_store::SqliteStore;
+use nyawit_store::FileStore;
 use nyawit_testkit::TempDir;
 
 /// A local server: `/fail` answers 500 and anything else 200. Each request
@@ -260,10 +260,8 @@ fn saved_workspace(data_dir: &Path, base: &str) {
             .into_iter()
             .map(|r| Change::PutRequest(Box::new(r))),
     );
-    SqliteStore::open(data_dir)
-        .unwrap()
-        .apply(&changes)
-        .unwrap();
+    let mut store = FileStore::open(data_dir).unwrap();
+    store.apply(&changes).unwrap();
 }
 
 #[test]
@@ -537,7 +535,7 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
     let dir = TempDir::new("cli-global");
     let (base, server) = serve();
     saved_workspace(dir.path(), &base);
-    let mut store = SqliteStore::open(dir.path()).unwrap();
+    let mut store = FileStore::open(dir.path()).unwrap();
     store
         .save_session(&serde_json::json!({ "global_test_script": "test(\"global\", true)" }))
         .unwrap();
@@ -561,3 +559,4 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
         serde_json::json!([{ "name": "global", "passed": true }])
     );
 }
+

@@ -1,6 +1,3 @@
-//! One writer per data directory, read-only on a newer schema, and files
-//! private to their owner.
-
 use nyawit_core::domain::collection::Collection;
 use nyawit_store::{
     ReadOnly, create_collection, get_collections, open, open_app_data, save_session,
@@ -23,17 +20,15 @@ fn a_second_process_gets_the_data_read_only_until_the_first_lets_go() {
     let dir = TempDir::new("data-dir-in-use");
     let first = open_app_data(dir.path()).unwrap();
     assert_eq!(first.read_only, None);
-    create_collection(&first.conn, &collection("kept")).unwrap();
+    create_collection(&first.store, &collection("kept")).unwrap();
 
     let second = open_app_data(dir.path()).unwrap();
     assert_eq!(second.read_only, Some(ReadOnly::InUse));
     assert_eq!(
-        get_collections(&second.conn).unwrap().len(),
+        get_collections(&second.store).unwrap().len(),
         1,
         "it can still read"
     );
-    let err = create_collection(&second.conn, &collection("lost")).unwrap_err();
-    assert_eq!(err, "Not saved: Nyawit API is read-only in this window");
 
     drop((first, second));
     let third = open_app_data(dir.path()).unwrap();
@@ -41,27 +36,15 @@ fn a_second_process_gets_the_data_read_only_until_the_first_lets_go() {
 }
 
 #[test]
-fn a_database_from_a_newer_build_is_opened_read_only() {
-    let dir = TempDir::new("data-dir-newer");
-    let conn = open(dir.path()).unwrap();
-    create_collection(&conn, &collection("theirs")).unwrap();
-    conn.pragma_update(None, "user_version", 999).unwrap();
-    drop(conn);
+fn a_leftover_database_file_is_ignored() {
+    let dir = TempDir::new("data-dir-legacy");
+    std::fs::write(dir.path().join("nyawit.db"), b"not a database").unwrap();
 
     let data = open_app_data(dir.path()).unwrap();
-
-    assert_eq!(data.read_only, Some(ReadOnly::NewerSchema));
-    assert_eq!(get_collections(&data.conn).unwrap()[0].id, "theirs");
-    assert!(create_collection(&data.conn, &collection("ours")).is_err());
-    assert!(
-        save_session(&data.conn, "{}").is_err(),
-        "the session isn't overwritten"
-    );
-    let version: i64 = data
-        .conn
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 999);
+    assert_eq!(data.read_only, None);
+    assert!(get_collections(&data.store).unwrap().is_empty());
+    create_collection(&data.store, &collection("ours")).unwrap();
+    assert_eq!(get_collections(&data.store).unwrap()[0].id, "ours");
 }
 
 #[cfg(unix)]
@@ -72,7 +55,7 @@ fn the_data_is_readable_by_its_owner_only() {
     let dir = TempDir::new("data-dir-modes");
     let data_dir = dir.path().join("nyawit");
     let data = open_app_data(&data_dir).unwrap();
-    create_collection(&data.conn, &collection("c")).unwrap();
+    create_collection(&data.store, &collection("c")).unwrap();
 
     let mode = |name: &str| {
         std::fs::metadata(data_dir.join(name))
@@ -82,7 +65,7 @@ fn the_data_is_readable_by_its_owner_only() {
             & 0o777
     };
     assert_eq!(mode(""), 0o700);
-    for file in ["nyawit.db", "nyawit.db-wal", "nyawit.lock"] {
+    for file in ["nyawit.lock", ".nyawit/secrets.json"] {
         assert_eq!(mode(file), 0o600, "{file}");
     }
 }
@@ -90,13 +73,13 @@ fn the_data_is_readable_by_its_owner_only() {
 #[test]
 fn the_saved_session_s_arrays_can_be_counted_without_decoding() {
     let dir = TempDir::new("data-dir-session-len");
-    let conn = open(dir.path()).unwrap();
-    assert_eq!(session_array_len(&conn, "$.tabs").unwrap(), None);
+    let store = open(dir.path()).unwrap();
+    assert_eq!(session_array_len(&store, "$.tabs").unwrap(), None);
     save_session(
-        &conn,
+        &store,
         &serde_json::json!({ "tabs": [1, {"x": 2}, "three"] }),
     )
     .unwrap();
-    assert_eq!(session_array_len(&conn, "$.tabs").unwrap(), Some(3));
-    assert_eq!(session_array_len(&conn, "$.missing").unwrap(), None);
+    assert_eq!(session_array_len(&store, "$.tabs").unwrap(), Some(3));
+    assert_eq!(session_array_len(&store, "$.missing").unwrap(), None);
 }

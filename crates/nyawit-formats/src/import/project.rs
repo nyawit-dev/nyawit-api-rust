@@ -28,6 +28,42 @@ use super::{ExportOptions, ImportOutcome, bruno, yaml};
 /// Root marker files, in detection order.
 const MARKERS: [&str; 3] = ["nyawit.collection.json", "opencollection.yml", "bruno.json"];
 
+/// Export `collection` as a pure `OpenCollection` (Bruno) folder tree:
+/// the `opencollection.yml` root, one `.yml` per folder and request, and
+/// `environments/<slug>.yml` per environment — no native Nyawit files, no
+/// TOML mirror, no README. This is the write half of a Bruno-style
+/// collection folder (see `nyawit_store::collection_folder`); the pairs
+/// come back sorted by path.
+pub fn export_opencollection_tree(
+    collection: &ImportedCollection,
+    environments: &[AppEnvironment],
+    options: ExportOptions,
+) -> Vec<(String, String)> {
+    let collection = options.apply(collection);
+    let collection = &*collection;
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    let root = json!({
+        "opencollection": "1.0.0",
+        "info": { "name": collection.collection.name },
+        "bundled": false,
+        "extensions": {},
+    });
+    insert_file(
+        &mut files,
+        "opencollection.yml".to_owned(),
+        serde_yaml::to_string(&root).expect("plain data always serializes"),
+    );
+    opencollection_files(&mut files, &collection.groups, &collection.requests, "");
+    for env in environments {
+        insert_file(
+            &mut files,
+            format!("environments/{}.yml", bruno::slug(&env.name)),
+            environment_yaml(env, options),
+        );
+    }
+    files.into_iter().collect()
+}
+
 /// Import a whole project folder given as `(path, text)` pairs in walk
 /// order. Detection, in order: a native `nyawit.collection.json`, or a
 /// Bruno `OpenCollection` tree (an `opencollection.yml` root, or a

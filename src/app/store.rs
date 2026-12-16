@@ -1,4 +1,4 @@
-//! The app's side of the storage thread. Writes are queued the moment they
+﻿//! The app's side of the storage thread. Writes are queued the moment they
 //! happen, so they land in order and never block the UI. A write that fails
 //! sends its message to a feed the app subscribes to ([`Store::failures`]),
 //! so handlers stay as they are and their tasks are only their own.
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use iced::Subscription;
 use iced::futures::stream;
 use nyawit_core::store::{Change, StoreError, WorkspaceStore};
-use nyawit_store::{SqliteStore, StoreThread};
+use nyawit_store::{FileStore, StoreThread};
 use tokio::sync::mpsc;
 
 use crate::message::{AppMsg, Message};
@@ -35,7 +35,7 @@ impl Hash for Feed {
 }
 
 impl Store {
-    pub(crate) fn spawn(store: SqliteStore, writable: bool) -> std::io::Result<Self> {
+    pub(crate) fn spawn(store: FileStore, writable: bool) -> std::io::Result<Self> {
         let (failed, feed) = mpsc::unbounded_channel();
         Ok(Self {
             thread: StoreThread::spawn(store)?,
@@ -59,7 +59,7 @@ impl Store {
     /// Queues `job`, a write whose failure becomes `on_failure`'s message.
     pub(crate) fn write_with(
         &self,
-        job: impl FnOnce(&mut SqliteStore) -> Result<(), StoreError> + Send + 'static,
+        job: impl FnOnce(&mut FileStore) -> Result<(), StoreError> + Send + 'static,
         on_failure: impl FnOnce(String) -> Message + Send + 'static,
     ) {
         if !self.writable {
@@ -79,7 +79,7 @@ impl Store {
     /// Runs `job`, which only reads, after every write queued before it.
     pub(crate) fn read<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut SqliteStore) -> Result<T, StoreError> + Send + 'static,
+        job: impl FnOnce(&mut FileStore) -> Result<T, StoreError> + Send + 'static,
     ) -> impl Future<Output = Result<T, String>> + Send + 'static {
         let read = self.thread.run(job);
         async move { read.await.map_err(|e| e.to_string()) }
@@ -120,7 +120,7 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn now<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut SqliteStore) -> Result<T, StoreError> + Send + 'static,
+        job: impl FnOnce(&mut FileStore) -> Result<T, StoreError> + Send + 'static,
     ) -> T {
         self.thread.run_blocking(job).expect("the store job runs")
     }
@@ -135,3 +135,4 @@ impl Drop for Store {
         }
     }
 }
+
