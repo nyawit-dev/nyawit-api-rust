@@ -49,6 +49,9 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         }
         GitMsg::SelectRepo(id) => activate_repo(state, id),
         GitMsg::CloneRepo => clone(state),
+        GitMsg::ConnectCollectionGit(collection_id) => {
+            connect_collection_git(state, &collection_id)
+        }
         GitMsg::OpenFolder => pick_folder(),
         GitMsg::FolderPicked(picked) => picked.map_or_else(Task::none, probe),
         GitMsg::FolderProbed { path, folder } => folder_probed(state, path, folder),
@@ -297,6 +300,110 @@ fn clone(state: &mut AppState) -> Task<Message> {
     }
     state.git_clone_url.clear();
     jobs::enqueue(state, GitJob::Clone { url })
+}
+
+/// Bruno's "Connect to Git" for one collection folder inside a Bruno
+/// workspace: record the remote in `workspace.yml`, give the folder its
+/// own repository with that origin, and exclude it from the workspace's
+/// Git (the `.gitignore` line Bruno's separate-repo collections carry).
+/// All local operations, so they run inline like the other file writes.
+fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Message> {
+    let url = state.git_remote_input.trim().to_owned();
+    if url.is_empty() {
+        state.status_message = Some("Enter the collection's remote URL first".to_owned());
+        return Task::none();
+    }
+    let Some(root) = state.folder_collections.get(collection_id).cloned() else {
+        state.status_message = Some("That collection is not a folder collection".to_owned());
+        return Task::none();
+    };
+    if !nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
+        state.status_message =
+            Some("Connect to Git needs a Bruno workspace (workspace.yml) folder".to_owned());
+        return Task::none();
+    }
+    let name = state
+        .collections
+        .iter()
+        .find(|c| c.id == collection_id)
+        .map_or_else(|| "Collection".to_owned(), |c| c.name.clone());
+    match nyawit_store::bruno_workspace::set_collection_remote(
+        &state.workspace_dir,
+        &root,
+        Some(&url),
+    ) {
+        Ok(()) => {}
+        Err(nyawit_store::BrunoWorkspaceError::Unreadable { .. }) => {
+            // Not listed yet: add the entry first, then record the remote.
+            let listed = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir)
+                .and_then(|mut manifest| {
+                    manifest
+                        .collections
+                        .push(nyawit_store::WorkspaceCollectionRef {
+                            name: name.clone(),
+                            path: root.clone(),
+                            remote: Some(url.clone()),
+                        });
+                    nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest)
+                });
+            if let Err(e) = listed {
+                state.status_message = Some(format!("Couldn't record the remote: {e}"));
+                return Task::none();
+            }
+        }
+        Err(e) => {
+            state.status_message = Some(format!("Couldn't record the remote: {e}"));
+            return Task::none();
+        }
+    }
+    if !matches!(
+        crate::services::vcs::probe(&root),
+        crate::services::vcs::Folder::Repository
+    ) && let Err(e) = crate::services::vcs::init(&root)
+    {
+        state.status_message = Some(format!(
+            "Couldn't initialise the collection's repository: {e}"
+        ));
+        return Task::none();
+    }
+    if let Err(e) = crate::services::vcs::set_remote(&root, &url) {
+        state.status_message = Some(format!("Couldn't set the collection's remote: {e}"));
+        return Task::none();
+    }
+    exclude_from_workspace_git(state, &root);
+    state.git_remote_input.clear();
+    state.status_message = Some(format!("Connected '{name}' to {url}"));
+    jobs::enqueue(state, GitJob::Refresh)
+}
+
+/// Keeps a separately-linked collection out of the workspace's Git: its
+/// workspace-relative path joins the workspace `.gitignore`. Best
+/// effort — a folder outside the workspace has nothing to exclude.
+fn exclude_from_workspace_git(state: &AppState, folder: &std::path::Path) {
+    let Ok(relative) = folder.strip_prefix(&state.workspace_dir) else {
+        return;
+    };
+    let line = format!("/{}/", relative.to_string_lossy().replace('\\', "/"));
+    let gitignore = state.workspace_dir.join(".gitignore");
+    let existing = std::fs::read_to_string(&gitignore).unwrap_or_default();
+    if existing
+        .lines()
+        .any(|existing_line| existing_line.trim() == line)
+    {
+        return;
+    }
+    let mut text = existing;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    if let Err(e) = std::fs::write(&gitignore, text) {
+        log::warn!(
+            "couldn't exclude {} from the workspace Git: {e}",
+            folder.display()
+        );
+    }
 }
 
 fn pick_folder() -> Task<Message> {

@@ -229,19 +229,43 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         Size::Compact,
     )
     .on_press_maybe(idle.then_some(Message::Git(GitMsg::OpenFolder)));
-    list.push(
-        container(
-            column![
-                row![url, clone]
-                    .spacing(SPACE_XS)
-                    .align_y(Alignment::Center),
-                open
-            ]
-            .spacing(SPACE_XS),
-        )
-        .padding([SPACE_XS, SPACE_LG]),
-    )
-    .into()
+    // Bruno's "Connect to Git": when the selected repository is a
+    // collection folder inside a Bruno workspace, its remote goes into
+    // `workspace.yml` and the folder becomes its own repository.
+    let connect_collection = state
+        .git_active_repo
+        .strip_prefix("collection:")
+        .filter(|id| state.folder_collections.contains_key(*id))
+        .filter(|_| nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir))
+        .map(str::to_owned);
+    let mut bottom = column![
+        row![url, clone]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        open
+    ]
+    .spacing(SPACE_XS);
+    if let Some(collection_id) = connect_collection {
+        let remote = text_input("Remote URL (Connect to Git)", &state.git_remote_input)
+            .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
+            .on_submit_maybe(idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(
+                collection_id.clone(),
+            ))))
+            .size(TEXT_SM)
+            .padding([SPACE_XS, SPACE_MD])
+            .style(move |_, s| field::field(t, s));
+        let connect = button(t, "Connect to Git", Variant::Secondary, Size::Compact)
+            .on_press_maybe(
+                idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(collection_id))),
+            );
+        bottom = bottom.push(
+            row![remote, connect]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+        );
+    }
+    list.push(container(bottom).padding([SPACE_XS, SPACE_LG]))
+        .into()
 }
 
 /// A full-width 28 px row that runs `on_press`, if any, when clicked.

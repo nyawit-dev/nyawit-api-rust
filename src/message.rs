@@ -665,6 +665,10 @@ pub enum GitMsg {
     SelectRepo(String),
     CloneUrlChanged(String),
     CloneRepo,
+    /// Bruno's "Connect to Git" for a collection folder in a Bruno
+    /// workspace: record its remote in `workspace.yml`, init its own
+    /// repository and exclude it from the workspace's Git.
+    ConnectCollectionGit(String),
     OpenFolder,
     FolderPicked(Option<std::path::PathBuf>),
     /// What the picked folder holds, before anything is added or created.
