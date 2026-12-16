@@ -257,7 +257,7 @@ fn rekey(root: &Path, imported: &mut ImportOutcome) {
     for collection in &mut imported.collections {
         collection.collection.id = stable_id(&format!("collection:{root_seed}"));
         let collection_id = collection.collection.id.clone();
-        walk_requests(&mut collection.requests, &root_seed);
+        walk_requests(&mut collection.requests, &root_seed, None);
         for request in &mut collection.requests {
             request.collection_id.clone_from(&collection_id);
         }
@@ -283,19 +283,24 @@ fn walk_groups(
         group.id = stable_id(&group_seed);
         parent_id.clone_into(&mut group.parent_id);
         group.parent_is_collection = parent_is_collection;
-        walk_requests(&mut group.requests, &group_seed);
-        // Requests keep their parent group id; only the seeding
-        // above needs the group's own seed chain.
-        walk_groups(&mut group.groups, &group_seed, &group.id.clone(), false);
+        let stable_group_id = group.id.clone();
+        walk_requests(&mut group.requests, &group_seed, Some(&stable_group_id));
+        walk_groups(&mut group.groups, &group_seed, &stable_group_id, false);
     }
 }
 
-fn walk_requests(requests: &mut [SavedRequest], seed: &str) {
+fn walk_requests(requests: &mut [SavedRequest], seed: &str, parent_group: Option<&str>) {
     let mut seen: Vec<&str> = Vec::new();
     for request in requests {
         let occurrence = seen.iter().filter(|n| **n == request.name).count();
         seen.push(&request.name);
         request.id = stable_id(&format!("{seed}/r:{}#{occurrence}", request.name));
+        // The importer stamped the group id it generated; the group's
+        // stable id replaces it, and the request must follow — its
+        // `group_id` is how saves and history find their folder.
+        if let Some(parent) = parent_group {
+            request.group_id = Some(parent.to_owned());
+        }
     }
 }
 
@@ -583,6 +588,50 @@ mod tests {
         assert!(!root.join("environments/dev.yml").exists());
         let outcome = read(&root).unwrap();
         assert!(outcome.collections[0].requests.is_empty());
+    }
+
+    /// Regression: `rekey` rewrites group ids to stable ones; a grouped
+    /// request must follow its group's new id, or saves/history cannot
+    /// find the folder the request lives in.
+    #[test]
+    fn grouped_requests_carry_their_groups_stable_id() {
+        let dir = TempDir::new("collection-folder-group-id");
+        let root = dir.path().join("demo");
+        create(&root, "Demo").unwrap();
+
+        let mut collection = Collection::new("Demo".to_owned());
+        collection.id = "col".to_owned();
+        let group = Group::new("col".to_owned(), true, "Items".to_owned(), 0);
+        let mut request = sample_request();
+        request.collection_id = "col".to_owned();
+        request.group_id = Some(group.id.clone());
+        write(
+            &root,
+            &collection,
+            &[group],
+            &[request],
+            Some(&[]),
+            ExportOptions::default(),
+        )
+        .unwrap();
+
+        let outcome = read(&root).unwrap();
+        let ic = &outcome.collections[0];
+        let items = ic
+            .all_groups()
+            .into_iter()
+            .find(|g| g.name == "items")
+            .expect("the Items group reads back");
+        let listed = ic
+            .all_requests()
+            .into_iter()
+            .find(|r| r.name == "Login")
+            .expect("the grouped request reads back");
+        assert_eq!(
+            listed.group_id.as_deref(),
+            Some(items.id.as_str()),
+            "the request's group_id is its group's stable id"
+        );
     }
 
     #[test]
