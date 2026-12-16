@@ -243,7 +243,11 @@ impl SidebarState {
     /// lose their rows, and new keys get one. Blank rows and later
     /// duplicates stay as typed.
     pub fn sync_env_rows(&mut self, environments: &[AppEnvironment]) {
-        let Some(env) = self.env_editing.as_ref().and_then(|id| environments.iter().find(|e| &e.id == id)) else {
+        let Some(env) = self
+            .env_editing
+            .as_ref()
+            .and_then(|id| environments.iter().find(|e| &e.id == id))
+        else {
             return;
         };
         let mut seen = HashSet::new();
@@ -252,9 +256,16 @@ impl SidebarState {
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            env.variables.get(key).inspect(|stored| row.value.clone_from(stored)).is_some()
+            env.variables
+                .get(key)
+                .inspect(|stored| row.value.clone_from(stored))
+                .is_some()
         });
-        let added = variable_rows(env.variables.iter().filter(|(key, _)| !seen.contains(key.as_str())));
+        let added = variable_rows(
+            env.variables
+                .iter()
+                .filter(|(key, _)| !seen.contains(key.as_str())),
+        );
         self.env_edit_rows.extend(added);
     }
 
@@ -262,7 +273,11 @@ impl SidebarState {
     /// first rows take the collection's stored values, keys gone from the
     /// collection lose their rows, and new keys get one.
     pub fn sync_coll_rows(&mut self, collections: &[Collection]) {
-        let Some(collection) = self.coll_editing.as_ref().and_then(|id| collections.iter().find(|c| &c.id == id)) else {
+        let Some(collection) = self
+            .coll_editing
+            .as_ref()
+            .and_then(|id| collections.iter().find(|c| &c.id == id))
+        else {
             return;
         };
         let mut seen = HashSet::new();
@@ -271,9 +286,18 @@ impl SidebarState {
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            collection.variables.get(key).inspect(|stored| row.value.clone_from(stored)).is_some()
+            collection
+                .variables
+                .get(key)
+                .inspect(|stored| row.value.clone_from(stored))
+                .is_some()
         });
-        let added = variable_rows(collection.variables.iter().filter(|(key, _)| !seen.contains(key.as_str())));
+        let added = variable_rows(
+            collection
+                .variables
+                .iter()
+                .filter(|(key, _)| !seen.contains(key.as_str())),
+        );
         self.coll_edit_rows.extend(added);
     }
 }
@@ -291,9 +315,15 @@ pub fn variables_editor_collection<'a>(
 }
 
 /// Editor rows for `variables`, sorted by name.
-pub fn variable_rows<'a>(variables: impl Iterator<Item = (&'a String, &'a String)>) -> Vec<KeyValue> {
+pub fn variable_rows<'a>(
+    variables: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Vec<KeyValue> {
     let mut rows: Vec<KeyValue> = variables
-        .map(|(key, value)| KeyValue { key: key.clone(), value: value.clone(), ..KeyValue::new_empty() })
+        .map(|(key, value)| KeyValue {
+            key: key.clone(),
+            value: value.clone(),
+            ..KeyValue::new_empty()
+        })
         .collect();
     rows.sort_by(|a, b| a.key.cmp(&b.key));
     rows

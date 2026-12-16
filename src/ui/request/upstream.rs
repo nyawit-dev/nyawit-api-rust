@@ -16,7 +16,9 @@ pub fn view<'a>(tab_id: &'a str, t: &'a Tokens) -> Element<'a, Message> {
     let keep = button(t, "Keep mine", Variant::Ghost, Size::Compact)
         .on_press_with(move || Message::Git(GitMsg::KeepMine(tab_id.to_owned())));
     let bar = row![
-        text("Git brought in a newer version of this request.").size(TEXT_SM).color(t.text),
+        text("Git brought in a newer version of this request.")
+            .size(TEXT_SM)
+            .color(t.text),
         Space::new().width(Length::Fill),
         keep,
         reload,
@@ -24,7 +26,11 @@ pub fn view<'a>(tab_id: &'a str, t: &'a Tokens) -> Element<'a, Message> {
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
     .height(TABLE_ROW_HEIGHT - HAIRLINE)
-    .padding(Padding { left: SPACE_LG, right: SPACE_LG, ..Padding::ZERO });
+    .padding(Padding {
+        left: SPACE_LG,
+        right: SPACE_LG,
+        ..Padding::ZERO
+    });
     column![
         container(bar).style(move |_| container::Style {
             background: Some(Background::Color(t.accent_soft)),

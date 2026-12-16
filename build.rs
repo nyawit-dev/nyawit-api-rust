@@ -32,16 +32,23 @@ fn configured_resource(icon_path: &str) -> winresource::WindowsResource {
     let mut res = winresource::WindowsResource::new();
     res.set_icon(icon_path);
     res.set("ProductName", "Nyawit API");
-    res.set("FileDescription", "Nyawit API — native API testing tool (fork of Rustman)");
+    res.set(
+        "FileDescription",
+        "Nyawit API — native API testing tool (fork of Rustman)",
+    );
     res.set("CompanyName", "Nyawit Dev");
-    res.set("LegalCopyright", "MIT licensed — Original work: Rustman by Animesh Chaudhri");
+    res.set(
+        "LegalCopyright",
+        "MIT licensed — Original work: Rustman by Animesh Chaudhri",
+    );
     res
 }
 
 #[cfg(windows)]
 fn embed_windows_resource(icon: &std::path::Path) -> std::io::Result<()> {
     let is_gnu = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
-    let has_spaces = std::env::var("CARGO_MANIFEST_DIR").is_ok_and(|d| d.contains(char::is_whitespace));
+    let has_spaces =
+        std::env::var("CARGO_MANIFEST_DIR").is_ok_and(|d| d.contains(char::is_whitespace));
 
     // `winresource` passes `-I{CARGO_MANIFEST_DIR}` unquoted to `windres`, which
     // breaks on GNU toolchains when the workspace path contains spaces.
@@ -53,9 +60,10 @@ fn embed_windows_resource(icon: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn compile_gnu_without_spaced_include(icon: &std::path::Path) -> std::io::Result<()> {
-    let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "OUT_DIR not set")
-    })?);
+    let out_dir = std::path::PathBuf::from(
+        std::env::var_os("OUT_DIR")
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "OUT_DIR not set"))?,
+    );
     std::fs::copy(icon, out_dir.join("icon.ico"))?;
     let rc_path = out_dir.join("resource.rc");
     configured_resource("icon.ico").write_resource_file(&rc_path)?;
@@ -72,7 +80,9 @@ fn compile_gnu_without_spaced_include(icon: &std::path::Path) -> std::io::Result
     }
     let status = windres.args(["resource.rc", "resource.o"]).status()?;
     if !status.success() {
-        return Err(std::io::Error::other("windres failed to compile resource.rc"));
+        return Err(std::io::Error::other(
+            "windres failed to compile resource.rc",
+        ));
     }
 
     let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_owned());

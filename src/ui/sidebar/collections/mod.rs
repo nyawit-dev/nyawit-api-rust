@@ -20,12 +20,15 @@ use rust_i18n::t;
 use crate::app::AppState;
 use crate::message::{AppMsg, ImportMsg, MenuId, Message, SidebarMsg};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
-use crate::ui::components::{hairline, menu::{self as menus, Align}, scroll};
+use crate::ui::components::{
+    hairline,
+    menu::{self as menus, Align},
+    scroll,
+};
 use crate::ui::icons;
 use crate::ui::theme::{
-    LINE_MD, LINE_SM, line,
-    HAIRLINE, ICON_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD,
-    TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    HAIRLINE, ICON_SM, LINE_MD, LINE_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
+    TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
 };
 
 use row::{Context, Drag};
@@ -39,11 +42,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     };
     super::undo::layer(
         state,
-        column![
-            header(state, t),
-            hairline(t),
-            body
-        ]
+        column![header(state, t), hairline(t), body]
             .height(Length::Fill)
             .into(),
     )
@@ -52,7 +51,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let open = state.chrome.open_menu == Some(MenuId::SidebarNew);
     let label = hrow![
-        text(t!("sidebar.action.new").to_string()).size(TEXT_SM).font(UI_FONT_MEDIUM),
+        text(t!("sidebar.action.new").to_string())
+            .size(TEXT_SM)
+            .font(UI_FONT_MEDIUM),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
     ]
     .spacing(SPACE_XS)
@@ -66,14 +67,26 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
             ..Padding::ZERO
         })
         .style(move |_, status| {
-            let status = if open { iced::widget::button::Status::Pressed } else { status };
+            let status = if open {
+                iced::widget::button::Status::Pressed
+            } else {
+                status
+            };
             button::style(t, Variant::Secondary, status)
         });
     let panel = open.then(|| menu::new_menu(t));
-    let new = menus::popover(trigger, panel, Align::Start, Message::App(AppMsg::MenuDismissed));
+    let new = menus::popover(
+        trigger,
+        panel,
+        Align::Start,
+        Message::App(AppMsg::MenuDismissed),
+    );
     container(
         hrow![
-            text(t!("sidebar.collections").to_string()).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.collections").to_string())
+                .size(TEXT_LG)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
             Space::new().width(Length::Fill),
             new,
         ]
@@ -108,7 +121,11 @@ fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element
         selected: selected_request(state),
         renaming: state.sidebar.renaming.as_ref(),
         menu: state.sidebar.context_menu.as_deref(),
-        drag: state.sidebar.drag.as_ref().and_then(|d| Drag::find(d, lines)),
+        drag: state
+            .sidebar
+            .drag
+            .as_ref()
+            .and_then(|d| Drag::find(d, lines)),
     };
     // A row being renamed, showing its menu or pressed keeps its widgets
     // even scrolled away: they hold the focused field and the gesture.
@@ -117,15 +134,26 @@ fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element
             || cx.menu == Some(id)
             || state.sidebar.drag.as_ref().is_some_and(|d| d.item == id)
     };
-    let kept: Vec<usize> = (0..lines.len()).filter(|&i| keep(&lines[i].row.id)).map(|i| i / BLOCK).collect();
+    let kept: Vec<usize> = (0..lines.len())
+        .filter(|&i| keep(&lines[i].row.id))
+        .map(|i| i / BLOCK)
+        .collect();
     let near = blocks_near(state.sidebar.tree_scroll, viewport, lines.len());
-    let built = lines.chunks(BLOCK).enumerate().map(|(b, chunk)| -> Element<'a, Message> {
-        if near.contains(&b) || kept.contains(&b) {
-            column((b * BLOCK..).zip(chunk).map(|(i, line)| row::view(&cx, i, line))).into()
-        } else {
-            Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
-        }
-    });
+    let built = lines
+        .chunks(BLOCK)
+        .enumerate()
+        .map(|(b, chunk)| -> Element<'a, Message> {
+            if near.contains(&b) || kept.contains(&b) {
+                column(
+                    (b * BLOCK..)
+                        .zip(chunk)
+                        .map(|(i, line)| row::view(&cx, i, line)),
+                )
+                .into()
+            } else {
+                Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
+            }
+        });
     scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
         .on_scroll(|v| Message::Sidebar(SidebarMsg::TreeScrolled(v.absolute_offset().y)))
         .height(Length::Fill)
@@ -144,7 +172,12 @@ fn blocks_near(scroll: f32, viewport: f32, rows: usize) -> Range<usize> {
 
 /// The request open in the active tab: the tree highlights where you are.
 fn selected_request(state: &AppState) -> Option<&str> {
-    state.tabs.active_tab().saved_as.as_ref().map(|(_, id)| id.as_str())
+    state
+        .tabs
+        .active_tab()
+        .saved_as
+        .as_ref()
+        .map(|(_, id)| id.as_str())
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
@@ -156,11 +189,21 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
         Size::Regular,
     )
     .on_press(Message::Sidebar(SidebarMsg::NewCollection));
-    let import = button_with_icon(t, icons::import(), t!("sidebar.action.import").to_string(), Variant::Ghost, Size::Regular)
-        .on_press(Message::Import(ImportMsg::ImportCollectionFile));
+    let import = button_with_icon(
+        t,
+        icons::import(),
+        t!("sidebar.action.import").to_string(),
+        Variant::Ghost,
+        Size::Regular,
+    )
+    .on_press(Message::Import(ImportMsg::ImportCollectionFile));
     container(
         column![
-            text(t!("sidebar.collections.empty_title").to_string()).size(TEXT_MD).line_height(line(LINE_MD)).font(UI_FONT_MEDIUM).color(t.text),
+            text(t!("sidebar.collections.empty_title").to_string())
+                .size(TEXT_MD)
+                .line_height(line(LINE_MD))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
             text(t!("sidebar.collections.empty_body").to_string())
                 .size(TEXT_SM)
                 .line_height(line(LINE_SM))
@@ -206,7 +249,12 @@ mod tests {
             self.texts.push(text.to_owned());
         }
 
-        fn text_input(&mut self, id: Option<&Id>, _bounds: Rectangle, _state: &mut dyn operation::TextInput) {
+        fn text_input(
+            &mut self,
+            id: Option<&Id>,
+            _bounds: Rectangle,
+            _state: &mut dyn operation::TextInput,
+        ) {
             self.inputs.extend(id.cloned());
         }
 
@@ -223,23 +271,49 @@ mod tests {
     }
 
     fn frame(state: &AppState) -> Frame {
-        let mut renderer =
-            iced::futures::executor::block_on(<iced::Renderer as Headless>::new(crate::ui::theme::UI_FONT, Pixels(16.0), Some("tiny-skia")))
-                .expect("software renderer");
-        let mut ui = UserInterface::build(crate::ui::layout::view(state), iced::Size::new(1280.0, 800.0), Cache::default(), &mut renderer);
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            iced::Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
         let mut frame = Frame::default();
         ui.operate(&renderer, &mut frame);
         frame
     }
 
     fn requests_shown(frame: &Frame) -> Vec<&str> {
-        frame.texts.iter().map(String::as_str).filter(|t| t.starts_with("Request ")).collect()
+        frame
+            .texts
+            .iter()
+            .map(String::as_str)
+            .filter(|t| t.starts_with("Request "))
+            .collect()
     }
 
     fn big_tree(dir: &TempDir) -> AppState {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state.collections = vec![Collection { id: "c".into(), name: "C".into(), created_at: 0, source: None, variables: Default::default() }];
-        let requests = (0..REQUESTS).map(|i| SavedRequest::new_in_group("c".into(), None, format!("Request {i}"), i64::try_from(i).unwrap_or(i64::MAX)));
+        state.collections = vec![Collection {
+            id: "c".into(),
+            name: "C".into(),
+            created_at: 0,
+            source: None,
+            variables: Default::default(),
+        }];
+        let requests = (0..REQUESTS).map(|i| {
+            SavedRequest::new_in_group(
+                "c".into(),
+                None,
+                format!("Request {i}"),
+                i64::try_from(i).unwrap_or(i64::MAX),
+            )
+        });
         state.requests.insert("c".into(), requests.collect());
         state.sidebar.expanded.insert("c".into());
         state
@@ -256,12 +330,18 @@ mod tests {
         let shown = requests_shown(&top);
         assert!(shown.contains(&"Request 0"));
         assert!(shown.len() < 100, "{} rows built", shown.len());
-        assert!(top.extents.contains(&extent), "the tree scrolls as far as all {rows} rows");
+        assert!(
+            top.extents.contains(&extent),
+            "the tree scrolls as far as all {rows} rows"
+        );
 
         state.sidebar.tree_scroll = 1_000.0 * ROW_HEIGHT;
         let middle = frame(&state);
         let shown = requests_shown(&middle);
-        assert!(shown.contains(&"Request 1000") && !shown.contains(&"Request 0"), "{shown:?}");
+        assert!(
+            shown.contains(&"Request 1000") && !shown.contains(&"Request 0"),
+            "{shown:?}"
+        );
         assert!(shown.len() < 100);
         assert!(middle.extents.contains(&extent));
     }
@@ -274,7 +354,10 @@ mod tests {
         let mut state = big_tree(&dir);
         let last = state.requests["c"][REQUESTS - 1].id.clone();
         state.sidebar.renaming = Some(Rename {
-            target: RenameTarget::Request { id: last, collection_id: "c".into() },
+            target: RenameTarget::Request {
+                id: last,
+                collection_id: "c".into(),
+            },
             original: format!("Request {}", REQUESTS - 1),
         });
         assert!(frame(&state).inputs.contains(&rename_input_id()));
@@ -286,7 +369,11 @@ mod tests {
         assert_eq!(blocks_near(0.0, viewport, 5), 0..1);
         assert_eq!(blocks_near(0.0, viewport, 2_000), 0..2);
         assert_eq!(blocks_near(1_000.0 * ROW_HEIGHT, viewport, 2_000), 61..65);
-        assert_eq!(blocks_near(1.0e9, viewport, 2_000), 123..125, "an offset past the end shows the end");
+        assert_eq!(
+            blocks_near(1.0e9, viewport, 2_000),
+            123..125,
+            "an offset past the end shows the end"
+        );
         assert_eq!(blocks_near(0.0, f32::INFINITY, 2_000), 0..125);
     }
 }

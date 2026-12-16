@@ -58,7 +58,10 @@ pub async fn connect_sse(
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
-    Ok(with_cancel(nyawit_http::sse::events_from_stream(response.bytes_stream()), cancel))
+    Ok(with_cancel(
+        nyawit_http::sse::events_from_stream(response.bytes_stream()),
+        cancel,
+    ))
 }
 
 /// Ends `events` as soon as `cancel` fires; whichever comes first.
@@ -86,9 +89,18 @@ mod tests {
 
     #[test]
     fn sse_schemes_map_to_http_schemes() {
-        assert_eq!(http_url("sse://example.com/stream"), "http://example.com/stream");
-        assert_eq!(http_url("sses://example.com/stream"), "https://example.com/stream");
-        assert_eq!(http_url("SSE://EXAMPLE.com/Stream"), "http://example.com/Stream");
+        assert_eq!(
+            http_url("sse://example.com/stream"),
+            "http://example.com/stream"
+        );
+        assert_eq!(
+            http_url("sses://example.com/stream"),
+            "https://example.com/stream"
+        );
+        assert_eq!(
+            http_url("SSE://EXAMPLE.com/Stream"),
+            "http://example.com/Stream"
+        );
         assert_eq!(http_url("  sses://example.com/s"), "https://example.com/s");
         assert_eq!(http_url("http://example.com/s"), "http://example.com/s");
         assert_eq!(http_url("https://example.com/s"), "https://example.com/s");
@@ -97,8 +109,16 @@ mod tests {
     #[tokio::test]
     async fn cancelling_ends_the_event_stream() {
         let events = futures_util::stream::iter(vec![
-            SseEvent { event: "message".into(), data: "one".into(), id: None },
-            SseEvent { event: "message".into(), data: "two".into(), id: None },
+            SseEvent {
+                event: "message".into(),
+                data: "one".into(),
+                id: None,
+            },
+            SseEvent {
+                event: "message".into(),
+                data: "two".into(),
+                id: None,
+            },
         ]);
         let cancel = CancellationToken::new();
         let mut stream = Box::pin(with_cancel(events, cancel.clone()));
@@ -106,7 +126,11 @@ mod tests {
         cancel.cancel();
         // Either the already-buffered "two" raced ahead of the cancel or the
         // stream ended; it must end, not hang.
-        while let Some(item) = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next()).await.expect("stream hung") {
+        while let Some(item) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
+                .await
+                .expect("stream hung")
+        {
             assert!(item.is_ok());
         }
     }

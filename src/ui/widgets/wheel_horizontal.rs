@@ -9,14 +9,20 @@ use iced::{Element, Event, Length, Rectangle, Size, Vector};
 /// sideways, a trackpad's horizontal step passes through.
 pub fn horizontal_delta(delta: mouse::ScrollDelta) -> mouse::ScrollDelta {
     match delta {
-        mouse::ScrollDelta::Lines { x, y } if y.abs() > x.abs() => mouse::ScrollDelta::Lines { x: y, y: 0.0 },
-        mouse::ScrollDelta::Pixels { x, y } if y.abs() > x.abs() => mouse::ScrollDelta::Pixels { x: y, y: 0.0 },
+        mouse::ScrollDelta::Lines { x, y } if y.abs() > x.abs() => {
+            mouse::ScrollDelta::Lines { x: y, y: 0.0 }
+        }
+        mouse::ScrollDelta::Pixels { x, y } if y.abs() > x.abs() => {
+            mouse::ScrollDelta::Pixels { x: y, y: 0.0 }
+        }
         other => other,
     }
 }
 
 pub fn wheel_horizontal<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    Element::new(WheelHorizontal { content: content.into() })
+    Element::new(WheelHorizontal {
+        content: content.into(),
+    })
 }
 
 struct WheelHorizontal<'a, M> {
@@ -36,11 +42,24 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         self.content.as_widget().size()
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -59,8 +78,12 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
     ) {
         let mapped;
         let event = match event {
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(layout.bounds()) => {
-                mapped = Event::Mouse(mouse::Event::WheelScrolled { delta: horizontal_delta(*delta) });
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if cursor.is_over(layout.bounds()) =>
+            {
+                mapped = Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: horizontal_delta(*delta),
+                });
                 &mapped
             }
             other => other,
@@ -85,9 +108,13 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        self.content
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -100,9 +127,15 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        self.content
-            .as_widget()
-            .draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
     }
 
     fn overlay<'b>(
@@ -113,9 +146,13 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for WheelHorizontal<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
-        self.content
-            .as_widget_mut()
-            .overlay(&mut tree.children[0], layout, renderer, viewport, translation)
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 
@@ -126,8 +163,14 @@ mod tests {
 
     #[test]
     fn a_vertical_wheel_scrolls_sideways_and_trackpads_pass_through() {
-        assert_eq!(horizontal_delta(ScrollDelta::Lines { x: 0.0, y: -1.0 }), ScrollDelta::Lines { x: -1.0, y: 0.0 });
-        assert_eq!(horizontal_delta(ScrollDelta::Pixels { x: 0.0, y: 12.0 }), ScrollDelta::Pixels { x: 12.0, y: 0.0 });
+        assert_eq!(
+            horizontal_delta(ScrollDelta::Lines { x: 0.0, y: -1.0 }),
+            ScrollDelta::Lines { x: -1.0, y: 0.0 }
+        );
+        assert_eq!(
+            horizontal_delta(ScrollDelta::Pixels { x: 0.0, y: 12.0 }),
+            ScrollDelta::Pixels { x: 12.0, y: 0.0 }
+        );
         let sideways = ScrollDelta::Pixels { x: 30.0, y: 2.0 };
         assert_eq!(horizontal_delta(sideways), sideways);
     }

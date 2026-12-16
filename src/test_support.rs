@@ -1,4 +1,4 @@
-﻿//! The app's test fixtures: everything in `nyawit_testkit`, plus golden-file
+//! The app's test fixtures: everything in `nyawit_testkit`, plus golden-file
 //! helpers and builders for the app's own types (tabs, the session, the git
 //! repo registry).
 
@@ -247,4 +247,3 @@ pub fn git_repos() -> Vec<GitRepo> {
         },
     ]
 }
-

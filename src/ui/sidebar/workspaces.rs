@@ -1,4 +1,4 @@
-﻿//! The workspace switcher above the sidebar panels: the active workspace's
+//! The workspace switcher above the sidebar panels: the active workspace's
 //! name, and a menu listing every workspace most-recent-first with switch,
 //! rename and delete, plus creating a new one.
 
@@ -130,7 +130,11 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
         ));
     }
     rows = rows
-        .push(git_row(t, "Open collection folder…", WorkspaceMsg::CollectionFolderPick))
+        .push(git_row(
+            t,
+            "Open collection folder…",
+            WorkspaceMsg::CollectionFolderPick,
+        ))
         .push(git_row(
             t,
             "Convert active collection to folder…",
@@ -141,7 +145,11 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
             "Git: init collection repo",
             WorkspaceMsg::GitInit,
         ))
-        .push(git_row(t, "Git: commit collection", WorkspaceMsg::GitCommit))
+        .push(git_row(
+            t,
+            "Git: commit collection",
+            WorkspaceMsg::GitCommit,
+        ))
         .push(git_row(t, "Git: pull collection", WorkspaceMsg::GitPull))
         .push(git_row(t, "Git: push collection", WorkspaceMsg::GitPush))
         .push(git_row(
@@ -411,4 +419,3 @@ mod tests {
         assert!(work_at < default_at, "recent first: {shown:?}");
     }
 }
-

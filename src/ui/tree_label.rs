@@ -41,11 +41,18 @@ impl Face {
         static REGULAR: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
         static MEDIUM: std::sync::OnceLock<ParsedFace> = std::sync::OnceLock::new();
         let (cell, data): (&std::sync::OnceLock<ParsedFace>, &'static [u8]) = match self {
-            Face::Regular => (&REGULAR, include_bytes!("../../assets/fonts/NotoSans-Regular.ttf")),
-            Face::Medium => (&MEDIUM, include_bytes!("../../assets/fonts/NotoSans-Medium.ttf")),
+            Face::Regular => (
+                &REGULAR,
+                include_bytes!("../../assets/fonts/NotoSans-Regular.ttf"),
+            ),
+            Face::Medium => (
+                &MEDIUM,
+                include_bytes!("../../assets/fonts/NotoSans-Medium.ttf"),
+            ),
             Face::Mono => return None,
         };
-        cell.get_or_init(|| ttf_parser::Face::parse(data, 0).ok()).as_ref()
+        cell.get_or_init(|| ttf_parser::Face::parse(data, 0).ok())
+            .as_ref()
     }
 
     /// Advance of `c` at `size` px.
@@ -87,7 +94,12 @@ impl Measured {
                 (i + c.len_utf8(), x)
             })
             .collect();
-        Measured { text, size, face, edges }
+        Measured {
+            text,
+            size,
+            face,
+            edges,
+        }
     }
 
     pub fn into_text(self) -> String {
@@ -121,7 +133,12 @@ impl Measured {
     /// The label as a single line filling its row. `fitted` is what
     /// [`Measured::fitted`] returned; a cut label shows the full text in a
     /// tooltip.
-    pub fn view<'a, M: 'a>(&self, fitted: Option<&str>, color: Color, t: &'a Tokens) -> Element<'a, M> {
+    pub fn view<'a, M: 'a>(
+        &self,
+        fitted: Option<&str>,
+        color: Color,
+        t: &'a Tokens,
+    ) -> Element<'a, M> {
         let label = text(fitted.unwrap_or(&self.text).to_owned())
             .size(self.size)
             .font(self.face.font())
@@ -159,7 +176,9 @@ mod tests {
         let narrow = width_of("iiiiii", 12.0, Face::Regular);
         let wide = width_of("mmmmmm", 12.0, Face::Regular);
         assert!(wide > narrow * 1.5, "m-run {wide} vs i-run {narrow}");
-        assert!(width_of("Get user", 13.0, Face::Medium) >= width_of("Get user", 13.0, Face::Regular));
+        assert!(
+            width_of("Get user", 13.0, Face::Medium) >= width_of("Get user", 13.0, Face::Regular)
+        );
     }
 
     #[test]
@@ -170,7 +189,11 @@ mod tests {
 
     #[test]
     fn overflowing_text_is_cut_with_an_ellipsis_within_budget() {
-        let label = Measured::new("a-quite-long-endpoint-name-for-testing", 12.0, Face::Regular);
+        let label = Measured::new(
+            "a-quite-long-endpoint-name-for-testing",
+            12.0,
+            Face::Regular,
+        );
         let cut = label.fitted(100.0).expect("too long for 100 px");
         assert!(cut.ends_with(ELLIPSIS), "expected ellipsis, got {cut:?}");
         assert!(width_of(&cut, 12.0, Face::Regular) <= 100.0 + 0.5);
@@ -178,7 +201,12 @@ mod tests {
 
     #[test]
     fn a_budget_that_fits_nothing_still_shows_the_ellipsis() {
-        assert_eq!(Measured::new("Health check", 12.0, Face::Regular).fitted(0.0).as_deref(), Some("…"));
+        assert_eq!(
+            Measured::new("Health check", 12.0, Face::Regular)
+                .fitted(0.0)
+                .as_deref(),
+            Some("…")
+        );
     }
 
     #[test]
@@ -188,7 +216,11 @@ mod tests {
             "🎉".repeat(60),
             "日本語のコミットメッセージ".repeat(8),
         ] {
-            assert!(Measured::new(name, 12.0, Face::Regular).fitted(60.0).is_some_and(|c| c.ends_with(ELLIPSIS)));
+            assert!(
+                Measured::new(name, 12.0, Face::Regular)
+                    .fitted(60.0)
+                    .is_some_and(|c| c.ends_with(ELLIPSIS))
+            );
         }
     }
 
@@ -202,7 +234,10 @@ mod tests {
         let name = "x".repeat(5_000_000);
         let label = Measured::new(name.clone(), 12.0, Face::Regular);
         assert!(label.edges.len() <= LABEL_RENDER_LIMIT);
-        assert!(label.fitted(f32::MAX / 2.0).is_some(), "an unmeasured tail is never claimed to fit");
+        assert!(
+            label.fitted(f32::MAX / 2.0).is_some(),
+            "an unmeasured tail is never claimed to fit"
+        );
         assert!(tip_text(&name).len() <= HOVER_TIP_BYTES + ELLIPSIS.len_utf8());
     }
 }

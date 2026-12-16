@@ -600,7 +600,10 @@ fn open_collection_folder(state: &mut AppState, path: std::path::PathBuf) {
         .map(|imported| imported.collection.name)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| {
-            path.file_name().map_or_else(|| "Collection".to_owned(), |name| name.to_string_lossy().into_owned())
+            path.file_name().map_or_else(
+                || "Collection".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
         });
     match state.collection_folders.open(&path, &name) {
         Ok(_) => {
@@ -975,13 +978,10 @@ fn load_request_blame(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let (dir, path) = split_collection_path(&state.workspace_dir, &state.folder_collections, path);
-    let path_for_msg = state
-        .collab_dialog
-        .as_ref()
-        .map_or_default(|d| match d {
-            CollabDialog::RequestHistory { path, .. } => path.clone(),
-            CollabDialog::Conflicts { .. } => String::new(),
-        });
+    let path_for_msg = state.collab_dialog.as_ref().map_or_default(|d| match d {
+        CollabDialog::RequestHistory { path, .. } => path.clone(),
+        CollabDialog::Conflicts { .. } => String::new(),
+    });
     Task::perform(
         async move {
             match tokio::task::spawn_blocking(move || crate::services::vcs::blame_file(&dir, &path))

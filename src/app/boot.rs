@@ -650,8 +650,10 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
 
     let git_repos = crate::services::repos::load(&data_dir);
     let git = crate::state::git::GitPanel::load(&data_dir);
-    let git_active_repo = collections
-        .first().map_or_else(|| crate::services::repos::WORKSPACE_ID.to_owned(), |c| format!("collection:{}", c.id));
+    let git_active_repo = collections.first().map_or_else(
+        || crate::services::repos::WORKSPACE_ID.to_owned(),
+        |c| format!("collection:{}", c.id),
+    );
 
     let mut state = AppState {
         tabs: tabs.unwrap_or_default(),

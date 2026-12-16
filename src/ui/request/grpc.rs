@@ -33,11 +33,19 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         tab.url.trim().to_owned()
     };
     let busy = grpc.discovering || grpc.calling;
-    let discover_label = if grpc.discovering { "Discovering…" } else { "Discover" };
+    let discover_label = if grpc.discovering {
+        "Discovering…"
+    } else {
+        "Discover"
+    };
     let discover_btn = button(tokens, discover_label, Variant::Primary, Size::Hero)
         .on_press_maybe((!busy).then_some(Message::Grpc(GrpcMsg::Discover)));
     let mut top_row = row![
-        text(endpoint).size(TEXT_SM).font(MONO).color(Palette::text_muted()).width(Length::Fill),
+        text(endpoint)
+            .size(TEXT_SM)
+            .font(MONO)
+            .color(Palette::text_muted())
+            .width(Length::Fill),
         discover_btn,
     ]
     .spacing(8)
@@ -62,9 +70,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     .style(styles::pick_list)
     .width(300);
 
-    let method_labels: Vec<String> = grpc
-        .selected_service_info()
-        .map_or_else(Vec::new, |s| s.methods.iter().map(grpc_service::method_label).collect());
+    let method_labels: Vec<String> = grpc.selected_service_info().map_or_else(Vec::new, |s| {
+        s.methods.iter().map(grpc_service::method_label).collect()
+    });
     let selected_label = grpc.selected_method_info().map(grpc_service::method_label);
     let method_picker = pick_list(method_labels, selected_label, |label: String| {
         Message::Grpc(GrpcMsg::MethodSelected(label))
@@ -111,7 +119,9 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     }
 
     // ── Request editor + Call ──────────────────────────────────────────────
-    let request_label = text("Request JSON").size(TEXT_SM).color(Palette::text_muted());
+    let request_label = text("Request JSON")
+        .size(TEXT_SM)
+        .color(Palette::text_muted());
     let editor: Element<Message> = grpc
         .request_editor
         .view()
@@ -145,21 +155,34 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     // ── Response ───────────────────────────────────────────────────────────
     content = content.push(text("Response").size(TEXT_SM).color(Palette::text_muted()));
     let response_body: Element<Message> = if grpc.response_json.is_empty() {
-        container(text("No response yet — Discover, pick a method, then Call.").size(TEXT_SM).color(Palette::text_subtle()))
-            .width(Length::Fill)
-            .into()
+        container(
+            text("No response yet — Discover, pick a method, then Call.")
+                .size(TEXT_SM)
+                .color(Palette::text_subtle()),
+        )
+        .width(Length::Fill)
+        .into()
     } else {
         let pretty = pretty_json(&grpc.response_json);
         let head = nyawit_core::text::head_capped(&pretty, RESPONSE_PREVIEW_BYTES);
         let shown = if head.len() < pretty.len() {
-            format!("{head}\n… ({} total, showing a preview)", nyawit_core::text::human_size(pretty.len()))
+            format!(
+                "{head}\n… ({} total, showing a preview)",
+                nyawit_core::text::human_size(pretty.len())
+            )
         } else {
             head.to_owned()
         };
-        text(shown).size(TEXT_MD).font(MONO).color(Palette::text()).width(Length::Fill).into()
+        text(shown)
+            .size(TEXT_MD)
+            .font(MONO)
+            .color(Palette::text())
+            .width(Length::Fill)
+            .into()
     };
-    let response_pane = crate::ui::components::scroll::vertical(tokens, container(response_body).padding([4, 0]))
-        .height(Length::Fill);
+    let response_pane =
+        crate::ui::components::scroll::vertical(tokens, container(response_body).padding([4, 0]))
+            .height(Length::Fill);
     content = content.push(response_pane);
 
     container(content.padding([8, 12]).height(Length::Fill)).into()

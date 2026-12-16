@@ -78,18 +78,39 @@ mod tests {
 
     #[test]
     fn grpc_schemes_map_to_host_and_tls() {
-        assert_eq!(endpoint_and_tls("grpc://localhost:50051"), ("localhost:50051".to_owned(), false));
-        assert_eq!(endpoint_and_tls("grpcs://example.com:443"), ("example.com:443".to_owned(), true));
-        assert_eq!(endpoint_and_tls(" GRPCS://EXAMPLE.com "), ("EXAMPLE.com".to_owned(), true));
-        assert_eq!(endpoint_and_tls("localhost:50051"), ("localhost:50051".to_owned(), false));
-        assert_eq!(endpoint_and_tls("https://example.com"), ("https://example.com".to_owned(), false));
+        assert_eq!(
+            endpoint_and_tls("grpc://localhost:50051"),
+            ("localhost:50051".to_owned(), false)
+        );
+        assert_eq!(
+            endpoint_and_tls("grpcs://example.com:443"),
+            ("example.com:443".to_owned(), true)
+        );
+        assert_eq!(
+            endpoint_and_tls(" GRPCS://EXAMPLE.com "),
+            ("EXAMPLE.com".to_owned(), true)
+        );
+        assert_eq!(
+            endpoint_and_tls("localhost:50051"),
+            ("localhost:50051".to_owned(), false)
+        );
+        assert_eq!(
+            endpoint_and_tls("https://example.com"),
+            ("https://example.com".to_owned(), false)
+        );
     }
 
     #[test]
     fn streaming_methods_are_marked_in_their_label() {
         assert_eq!(method_label(&method("SayHello", false, false)), "SayHello");
-        assert_eq!(method_label(&method("Chat", true, true)), "Chat (streaming)");
-        assert_eq!(method_label(&method("Watch", false, true)), "Watch (streaming)");
+        assert_eq!(
+            method_label(&method("Chat", true, true)),
+            "Chat (streaming)"
+        );
+        assert_eq!(
+            method_label(&method("Watch", false, true)),
+            "Watch (streaming)"
+        );
         assert!(is_streaming(&method("Chat", true, false)));
         assert!(!is_streaming(&method("SayHello", false, false)));
     }

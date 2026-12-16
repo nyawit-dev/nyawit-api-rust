@@ -35,14 +35,18 @@ fn card<'a>(t: &'a Tokens, name: &'a str) -> Element<'a, Message> {
         .wrapping(iced_core::text::Wrapping::None);
     let undo = button_on(t, Surface::Raised, "Undo", Variant::Ghost, Size::Compact)
         .on_press(Message::Sidebar(SidebarMsg::UndoDelete));
-    container(row![container(label).width(Length::Fill).clip(true), undo].spacing(SPACE_MD).align_y(Alignment::Center))
-        .width(Length::Fill)
-        .padding(Padding {
-            top: SPACE_XS,
-            right: SPACE_XS,
-            bottom: SPACE_XS,
-            left: SPACE_LG,
-        })
-        .style(move |_| panel_style(t))
-        .into()
+    container(
+        row![container(label).width(Length::Fill).clip(true), undo]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding {
+        top: SPACE_XS,
+        right: SPACE_XS,
+        bottom: SPACE_XS,
+        left: SPACE_LG,
+    })
+    .style(move |_| panel_style(t))
+    .into()
 }

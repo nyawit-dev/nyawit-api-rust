@@ -51,11 +51,15 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
 fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
     let body: Element<Message> = if tab.viewer_processing {
-        container(text(t!("response.body.parsing").to_string()).size(TEXT_SM).color(Palette::text_subtle()))
-            .padding([8, 12])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        container(
+            text(t!("response.body.parsing").to_string())
+                .size(TEXT_SM)
+                .color(Palette::text_subtle()),
+        )
+        .padding([8, 12])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     } else {
         tab.response_editor
             .view()
@@ -103,7 +107,11 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
                 text(note).size(TEXT_CAPTION).color(Palette::warning()),
                 Space::new().width(Length::Fill),
                 step(icons::arrow_left(), page > 0, ResponseMsg::ViewerPagePrev),
-                step(icons::arrow_right(), page + 1 < page_count, ResponseMsg::ViewerPageNext),
+                step(
+                    icons::arrow_right(),
+                    page + 1 < page_count,
+                    ResponseMsg::ViewerPageNext
+                ),
             ]
             .spacing(2)
             .align_y(Alignment::Center),
@@ -212,10 +220,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
     .spacing(6)
     .align_y(Alignment::Center);
 
-    container(bar)
-        .padding([4, 12])
-        .width(Length::Fill)
-        .into()
+    container(bar).padding([4, 12]).width(Length::Fill).into()
 }
 
 /// Keys the find field owns while it is focused: Enter / F3 step forward and
@@ -332,9 +337,13 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for FindKeys<'
         viewport: &iced::Rectangle,
         renderer: &iced::Renderer,
     ) -> iced::advanced::mouse::Interaction {
-        self.input
-            .as_widget()
-            .mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
+        self.input.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
     }
 
     fn draw(
@@ -380,8 +389,11 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
                 save_action,
             ]
             .align_y(Alignment::Center),
-            crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), text(rendered).size(TEXT_SM).color(Palette::text()))
-                .height(Length::Fill),
+            crate::ui::components::scroll::vertical(
+                crate::ui::theme::Palette::tokens(),
+                text(rendered).size(TEXT_SM).color(Palette::text())
+            )
+            .height(Length::Fill),
         ]
         .spacing(4)
         .height(Length::Fill),
@@ -395,7 +407,10 @@ fn simple_html_view<'a>(rendered: &'a str, full_body: bool) -> Element<'a, Messa
 /// Compact "Save" action matching the toolbar's Copy button. Writes the
 /// response body — HTML source, JSON, text — to a file chosen by the user.
 fn save_text_button() -> Element<'static, Message> {
-    text_action_button(t!("response.body.save").to_string(), Message::Response(ResponseMsg::SaveBody))
+    text_action_button(
+        t!("response.body.save").to_string(),
+        Message::Response(ResponseMsg::SaveBody),
+    )
 }
 
 /// Renders the HTML body in the system browser via a temp file, so a page
@@ -445,8 +460,7 @@ fn human_bytes(bytes: usize) -> String {
 
 fn binary_view(resp: &HttpResponse) -> Element<'static, Message> {
     let is_pdf = resp.headers.iter().any(|(name, value)| {
-        name.eq_ignore_ascii_case("content-type")
-            && value.to_ascii_lowercase().contains("pdf")
+        name.eq_ignore_ascii_case("content-type") && value.to_ascii_lowercase().contains("pdf")
     });
     let note = if is_pdf {
         t!("response.body.pdf_note").to_string()
@@ -460,7 +474,8 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     let content_type = resp
         .headers
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type")).map_or_else(|| "unknown type".to_owned(), |(_, value)| value.clone());
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map_or_else(|| "unknown type".to_owned(), |(_, value)| value.clone());
 
     let size_str = if resp.body_size < 1024 {
         format!("{} B", resp.body_size)
@@ -492,26 +507,30 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
     // note above says so.
     if resp.binary_data.is_some() {
         content = content.push(Space::new().height(14)).push(
-            button(text(t!("response.body.save_response").to_string()).size(TEXT_SM).color(Palette::text()))
-                .on_press(Message::Response(ResponseMsg::SaveBody))
-                .style(|_t, status| {
-                    let hovered = matches!(status, iced::widget::button::Status::Hovered);
-                    iced::widget::button::Style {
-                        background: Some(Background::Color(if hovered {
-                            Palette::hover()
-                        } else {
-                            Palette::surface_high()
-                        })),
-                        text_color: Palette::text(),
-                        border: Border {
-                            color: Palette::border(),
-                            width: 1.0,
-                            radius: 6.0.into(),
-                        },
-                        ..Default::default()
-                    }
-                })
-                .padding([6, 14]),
+            button(
+                text(t!("response.body.save_response").to_string())
+                    .size(TEXT_SM)
+                    .color(Palette::text()),
+            )
+            .on_press(Message::Response(ResponseMsg::SaveBody))
+            .style(|_t, status| {
+                let hovered = matches!(status, iced::widget::button::Status::Hovered);
+                iced::widget::button::Style {
+                    background: Some(Background::Color(if hovered {
+                        Palette::hover()
+                    } else {
+                        Palette::surface_high()
+                    })),
+                    text_color: Palette::text(),
+                    border: Border {
+                        color: Palette::border(),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .padding([6, 14]),
         );
     }
 
@@ -529,12 +548,24 @@ fn binary_view_with_note(resp: &HttpResponse, note: &str) -> Element<'static, Me
 /// every frame.
 fn spreadsheet_view(sheet: &ParsedSheet) -> Element<'_, Message> {
     fn cells(lines: &str, color: iced::Color) -> iced::widget::Text<'_> {
-        text(lines).font(MONO).size(TEXT_SM).color(color).wrapping(iced_core::text::Wrapping::None)
+        text(lines)
+            .font(MONO)
+            .size(TEXT_SM)
+            .color(color)
+            .wrapping(iced_core::text::Wrapping::None)
     }
     let t = Palette::tokens();
-    let toolbar = container(text(sheet.summary.as_str()).size(TEXT_CAPTION).color(t.text_subtle))
-        .padding([SPACE_XS, SPACE_LG]);
-    let table = column![cells(&sheet.header, t.text), cells(&sheet.body, t.text_muted)].padding([SPACE_XS, SPACE_LG]);
+    let toolbar = container(
+        text(sheet.summary.as_str())
+            .size(TEXT_CAPTION)
+            .color(t.text_subtle),
+    )
+    .padding([SPACE_XS, SPACE_LG]);
+    let table = column![
+        cells(&sheet.header, t.text),
+        cells(&sheet.body, t.text_muted)
+    ]
+    .padding([SPACE_XS, SPACE_LG]);
     column![
         toolbar,
         crate::ui::components::scroll::both(t, table)

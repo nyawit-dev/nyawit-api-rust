@@ -125,9 +125,11 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                     ),
                     tip(
                         button(eye_icon.size(ICON_SM).color(Palette::text_muted()))
-                            .on_press_maybe((!tab.basic_pass.is_empty()).then_some(
-                                Message::Request(RequestMsg::ToggleBasicPassVisibility)
-                            ))
+                            .on_press_maybe(
+                                (!tab.basic_pass.is_empty()).then_some(Message::Request(
+                                    RequestMsg::ToggleBasicPassVisibility
+                                ))
+                            )
                             .style(styles::ghost_button)
                             .padding(6),
                         eye_tip,
@@ -181,9 +183,12 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .into(),
 
         AuthType::JwtUser => column![
-            labeled_input("Subject", "sub claim, e.g. user-42", &tab.jwt_subject, |s| {
-                Message::Request(RequestMsg::JwtSubjectChanged(s))
-            }),
+            labeled_input(
+                "Subject",
+                "sub claim, e.g. user-42",
+                &tab.jwt_subject,
+                |s| { Message::Request(RequestMsg::JwtSubjectChanged(s)) }
+            ),
             labeled_input("Secret", "HMAC signing secret", &tab.jwt_secret, |s| {
                 Message::Request(RequestMsg::JwtSecretChanged(s))
             }),
@@ -210,12 +215,18 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 && !tab.oauth_client_id.trim().is_empty()
                 && !tab.oauth_in_flight;
             column![
-                labeled_input("Auth URL", "https://provider.example/authorize", &tab.oauth_auth_url, |s| {
-                    Message::Request(RequestMsg::OAuthAuthUrlChanged(s))
-                }),
-                labeled_input("Token URL", "https://provider.example/token", &tab.oauth_token_url, |s| {
-                    Message::Request(RequestMsg::OAuthTokenUrlChanged(s))
-                }),
+                labeled_input(
+                    "Auth URL",
+                    "https://provider.example/authorize",
+                    &tab.oauth_auth_url,
+                    |s| { Message::Request(RequestMsg::OAuthAuthUrlChanged(s)) }
+                ),
+                labeled_input(
+                    "Token URL",
+                    "https://provider.example/token",
+                    &tab.oauth_token_url,
+                    |s| { Message::Request(RequestMsg::OAuthTokenUrlChanged(s)) }
+                ),
                 labeled_input("Client ID", "Client ID", &tab.oauth_client_id, |s| {
                     Message::Request(RequestMsg::OAuthClientIdChanged(s))
                 }),
@@ -239,13 +250,17 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 row![
                     Space::new().width(LABEL_WIDTH),
                     button(text("Get token in browser").size(TEXT_SM))
-                        .on_press_maybe(can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken)))
+                        .on_press_maybe(
+                            can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken))
+                        )
                         .style(styles::ghost_button)
                         .padding([5, 10]),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
-                hint("The token from the browser flow is saved in this request's Access Token field"),
+                hint(
+                    "The token from the browser flow is saved in this request's Access Token field"
+                ),
                 hint("Sent as  Authorization: Bearer <access token> when one is set"),
             ]
             .spacing(6)

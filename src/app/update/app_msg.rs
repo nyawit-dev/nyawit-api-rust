@@ -352,7 +352,8 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 {
                     // Saving is synchronous state + queued writes; the
                     // returned task is always none today.
-                    let _ = crate::app::request_ops::save_request(state, tab_id, request_id, placement);
+                    let _ =
+                        crate::app::request_ops::save_request(state, tab_id, request_id, placement);
                 } else if first_unplaced.is_none() {
                     first_unplaced = Some(tab_id.clone());
                 }

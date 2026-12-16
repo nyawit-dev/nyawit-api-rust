@@ -1,4 +1,4 @@
-﻿//! Golden fixtures for every format Nyawit API writes to disk or exports:
+//! Golden fixtures for every format Nyawit API writes to disk or exports:
 //! the session, native collection exports, the git working tree, the
 //! Postman export and the git repo registry.
 //!
@@ -237,7 +237,8 @@ fn every_saved_request() -> Vec<SavedRequest> {
     all.extend(sample_collection().all_requests().into_iter().cloned());
     all.extend(second_collection().all_requests().into_iter().cloned());
     all.push(decode("legacy/saved_request_2026_08.json"));
-    let legacy = import::native_import(&read_golden("legacy/collection_file_2026_08.json")).unwrap();
+    let legacy =
+        import::native_import(&read_golden("legacy/collection_file_2026_08.json")).unwrap();
     all.extend(legacy[0].requests.iter().cloned());
     all
 }

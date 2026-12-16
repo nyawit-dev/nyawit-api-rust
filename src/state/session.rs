@@ -254,7 +254,10 @@ mod tests {
     #[test]
     fn keybindings_are_skipped_at_their_default_and_round_trip() {
         let json = serde_json::to_value(AppSession::default()).unwrap();
-        assert!(json.get("keybindings").is_none(), "stock chords add nothing to the saved session");
+        assert!(
+            json.get("keybindings").is_none(),
+            "stock chords add nothing to the saved session"
+        );
         let custom = AppSession {
             keybindings: BTreeMap::from([
                 ("focus_url".to_owned(), "alt+l".to_owned()),
@@ -262,31 +265,53 @@ mod tests {
             ]),
             ..AppSession::default()
         };
-        let restored: AppSession = serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
+        let restored: AppSession =
+            serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
         assert_eq!(restored.keybindings, custom.keybindings);
     }
 
     #[test]
     fn pac_url_is_skipped_at_its_default() {
         let json = serde_json::to_value(AppSession::default()).unwrap();
-        assert!(json.get("pac_url").is_none(), "the default adds nothing to the saved session");
-        let on = AppSession { pac_url: Some("http://pac.corp/proxy.pac".into()), ..AppSession::default() };
-        assert_eq!(serde_json::to_value(on).unwrap()["pac_url"], "http://pac.corp/proxy.pac");
+        assert!(
+            json.get("pac_url").is_none(),
+            "the default adds nothing to the saved session"
+        );
+        let on = AppSession {
+            pac_url: Some("http://pac.corp/proxy.pac".into()),
+            ..AppSession::default()
+        };
+        assert_eq!(
+            serde_json::to_value(on).unwrap()["pac_url"],
+            "http://pac.corp/proxy.pac"
+        );
         let back: AppSession = serde_json::from_str(r#"{"tabs": []}"#).unwrap();
         assert_eq!(back.pac_url, None, "sessions from before PAC get no PAC");
     }
 
     #[test]
     fn locale_defaults_to_english_and_is_skipped_at_its_default() {
-        assert_eq!(AppSession::default().locale, "en", "a new session is English");
+        assert_eq!(
+            AppSession::default().locale,
+            "en",
+            "a new session is English"
+        );
         let json = serde_json::to_value(AppSession::default()).unwrap();
-        assert!(json.get("locale").is_none(), "the default adds nothing to the saved session");
+        assert!(
+            json.get("locale").is_none(),
+            "the default adds nothing to the saved session"
+        );
         let back: AppSession = serde_json::from_str(r#"{"tabs": []}"#).unwrap();
-        assert_eq!(back.locale, "en", "sessions from before the locale get English");
-        let on = AppSession { locale: "id".into(), ..AppSession::default() };
+        assert_eq!(
+            back.locale, "en",
+            "sessions from before the locale get English"
+        );
+        let on = AppSession {
+            locale: "id".into(),
+            ..AppSession::default()
+        };
         assert_eq!(serde_json::to_value(on).unwrap()["locale"], "id");
-        let restored: AppSession =
-            serde_json::from_str(r#"{"tabs": [], "locale": "id"}"#).unwrap();
+        let restored: AppSession = serde_json::from_str(r#"{"tabs": [], "locale": "id"}"#).unwrap();
         assert_eq!(restored.locale, "id");
     }
 
@@ -296,7 +321,11 @@ mod tests {
         assert_eq!(normalize_locale("id"), "id");
         assert_eq!(normalize_locale("id-ID"), "id");
         assert_eq!(normalize_locale(" ID "), "id");
-        assert_eq!(normalize_locale("fr"), "en", "unknown locales fall back to English");
+        assert_eq!(
+            normalize_locale("fr"),
+            "en",
+            "unknown locales fall back to English"
+        );
         assert_eq!(normalize_locale(""), "en");
     }
 
@@ -305,8 +334,9 @@ mod tests {
         yaml.lines()
             .filter_map(|line| {
                 let (key, _) = line.split_once(": ")?;
-                (!key.starts_with(|c: char| c.is_whitespace() || c == '#') && !key.trim().is_empty())
-                    .then_some(key)
+                (!key.starts_with(|c: char| c.is_whitespace() || c == '#')
+                    && !key.trim().is_empty())
+                .then_some(key)
             })
             .filter(|key| *key != "_version")
             .collect()
@@ -320,7 +350,10 @@ mod tests {
         for key in &en {
             assert!(id.contains(key), "{key} is missing from locales/id.yml");
         }
-        assert_eq!(en.len(), id.len(), "no key is translated that English does not have");
+        assert_eq!(
+            en.len(),
+            id.len(),
+            "no key is translated that English does not have"
+        );
     }
-
 }
