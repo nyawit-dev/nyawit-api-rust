@@ -5,6 +5,8 @@ pub(crate) enum UpdateError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    // Constructed on Linux/Windows paths only; macOS uses NoAsset instead.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     #[error("{0}")]
     Unsupported(String),
     #[error("release {release} has no '{target}*{extension}' asset")]
