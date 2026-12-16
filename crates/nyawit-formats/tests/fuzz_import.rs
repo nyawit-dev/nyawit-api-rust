@@ -575,14 +575,17 @@ fn mutated_fixtures_never_panic() {
     let fixtures: Vec<Value> = FIXTURES
         .iter()
         .map(|name| serde_json::from_str(&fixture(name)).expect("fixtures are JSON"))
-        .chain([serde_json::from_str(&native_export_all(
-            &[
-                nyawit_testkit::sample_collection(),
-                nyawit_testkit::second_collection(),
-            ],
-            WITH_SECRETS,
-        ))
-        .expect("native export is JSON")])
+        .chain([serde_json::to_value(
+            serde_yaml::from_str::<serde_yaml::Value>(&native_export_all(
+                &[
+                    nyawit_testkit::sample_collection(),
+                    nyawit_testkit::second_collection(),
+                ],
+                WITH_SECRETS,
+            ))
+            .expect("native export is YAML"),
+        )
+        .expect("native export converts to JSON values")])
         .collect();
     fuzz(
         0x1_0005,

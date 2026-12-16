@@ -56,10 +56,17 @@ pub fn read_golden(name: &str) -> String {
     })
 }
 
-/// A golden or legacy fixture, parsed.
+/// A golden or legacy fixture, parsed. Fixtures are JSON, but a `.yml`
+/// golden (the git working tree's global scripts) parses as YAML —
+/// JSON is valid YAML, so one parser serves both spellings.
 pub fn golden_json(name: &str) -> Value {
-    serde_json::from_str(&read_golden(name))
-        .unwrap_or_else(|e| panic!("golden file {name} is not valid JSON: {e}"))
+    let text = read_golden(name);
+    if let Ok(value) = serde_json::from_str(&text) {
+        return value;
+    }
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&text)
+        .unwrap_or_else(|e| panic!("golden file {name} is not valid JSON or YAML: {e}"));
+    serde_json::to_value(yaml).expect("a YAML value converts to JSON")
 }
 
 /// Assert that `actual` matches the golden file `name`, compared as JSON

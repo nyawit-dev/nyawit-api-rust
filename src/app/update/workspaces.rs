@@ -780,6 +780,18 @@ fn split_collection_path(
     for root in folder_collections.values() {
         let prefix = root.to_string_lossy().replace('\\', "/");
         if let Some(rest) = path.strip_prefix(&format!("{prefix}/")) {
+            // The folder is its own repository only when it has one; a
+            // folder inside a Git-initialized workspace is tracked by
+            // the workspace's repository, at the workspace-relative path.
+            if root.join(".git").exists() {
+                return (root.clone(), rest.to_owned());
+            }
+            if workspace.join(".git").exists()
+                && let Ok(relative) = root.strip_prefix(workspace)
+            {
+                let rel = format!("{}/{rest}", relative.to_string_lossy().replace('\\', "/"));
+                return (workspace.to_path_buf(), rel);
+            }
             return (root.clone(), rest.to_owned());
         }
     }
@@ -1011,10 +1023,13 @@ fn load_request_blame(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let (dir, path) = split_collection_path(&state.workspace_dir, &state.folder_collections, path);
-    let path_for_msg = state.collab_dialog.as_ref().map_or_else(String::new, |d| match d {
-        CollabDialog::RequestHistory { path, .. } => path.clone(),
-        CollabDialog::Conflicts { .. } => String::new(),
-    });
+    let path_for_msg = state
+        .collab_dialog
+        .as_ref()
+        .map_or_else(String::new, |d| match d {
+            CollabDialog::RequestHistory { path, .. } => path.clone(),
+            CollabDialog::Conflicts { .. } => String::new(),
+        });
     Task::perform(
         async move {
             match tokio::task::spawn_blocking(move || crate::services::vcs::blame_file(&dir, &path))
@@ -1267,7 +1282,7 @@ mod tests {
         assert_eq!(state.workspaces.workspaces().len(), 1);
         assert!(!default_dir.join("nyawit.db").exists());
         assert!(
-            default_dir.join("workspaces.json").exists(),
+            default_dir.join("workspaces.yml").exists(),
             "the registry stays"
         );
     }

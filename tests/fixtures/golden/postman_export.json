@@ -207,10 +207,6 @@
       ]
     },
     {
-      "name": "Empty folder",
-      "item": []
-    },
-    {
       "name": "List products",
       "request": {
         "auth": {
@@ -232,6 +228,10 @@
           "mode": "none"
         }
       }
+    },
+    {
+      "name": "Empty folder",
+      "item": []
     },
     {
       "name": "Replace description",

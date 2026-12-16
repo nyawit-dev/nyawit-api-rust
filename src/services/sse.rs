@@ -15,20 +15,35 @@ pub use nyawit_http::sse::SseEvent;
 /// becomes `https://` (case-insensitively); anything else is unchanged, so
 /// a plain `http://` URL also works.
 pub fn http_url(url: &str) -> String {
-    // Only the scheme is matched case-insensitively; the rest of the URL
-    // (host and path are case-sensitive) passes through untouched.
+    // Only the scheme is matched case-insensitively. The authority is
+    // lowercased with it (hosts are case-insensitive), but the path
+    // after it keeps its case exactly as typed.
     let trimmed = url.trim_start();
     let starts = |scheme: &str| {
         trimmed
             .get(..scheme.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
     };
-    if starts("sses://") {
-        format!("https://{}", &trimmed["sses://".len()..])
+    let mapped = if starts("sses://") {
+        Some(("https://", &trimmed["sses://".len()..]))
     } else if starts("sse://") {
-        format!("http://{}", &trimmed["sse://".len()..])
+        Some(("http://", &trimmed["sse://".len()..]))
     } else {
-        trimmed.to_owned()
+        None
+    };
+    match mapped {
+        Some((scheme, rest)) => {
+            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let (authority, tail) = rest.split_at(authority_end);
+            let lowered_authority = match authority.rsplit_once('@') {
+                Some((user, host)) => {
+                    format!("{user}@{}", host.to_ascii_lowercase())
+                }
+                None => authority.to_ascii_lowercase(),
+            };
+            format!("{scheme}{lowered_authority}{tail}")
+        }
+        None => trimmed.to_owned(),
     }
 }
 

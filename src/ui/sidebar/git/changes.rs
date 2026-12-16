@@ -19,7 +19,8 @@ use crate::ui::tree_label::{Face, Measured};
 use super::section;
 
 /// The git file of the global scripts.
-const GLOBAL_SCRIPTS_FILE: &str = "global.json";
+const GLOBAL_SCRIPTS_FILE: &str = "global.yml";
+const LEGACY_GLOBAL_SCRIPTS_FILE: &str = "global.json";
 const COMMITS_SHOWN: usize = 40;
 const CHANGES_SHOWN: usize = 80;
 const DIFF_HEIGHT: f32 = 160.0;
@@ -32,10 +33,13 @@ pub fn change_label(
     collections: &[Collection],
     removed: &HashMap<String, String>,
 ) -> String {
-    if path == GLOBAL_SCRIPTS_FILE {
+    if path == GLOBAL_SCRIPTS_FILE || path == LEGACY_GLOBAL_SCRIPTS_FILE {
         return "Global scripts".to_owned();
     }
-    let id = path.strip_suffix(".json").unwrap_or(path);
+    let id = path
+        .strip_suffix(".yml")
+        .or_else(|| path.strip_suffix(".json"))
+        .unwrap_or(path);
     collections
         .iter()
         .find(|c| c.id == id)

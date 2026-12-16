@@ -1,6 +1,6 @@
 //! Multiple workspaces over one base data directory.
 //!
-//! The registry (`workspaces.json` in the base directory) lists every
+//! The registry (`workspaces.yml` in the base directory) lists every
 //! workspace and which one is active. Each workspace owns a subdirectory
 //! with its own SQLite database, so collections, environments, history and
 //! the session never mix. The default workspace is the base directory
@@ -18,7 +18,10 @@ use crate::data_dir::{create_private_dir, lock_dir, restrict};
 const DB_FILE: &str = "nyawit.db";
 
 /// The registry file, in the base data directory.
-pub const REGISTRY_FILE: &str = "workspaces.json";
+pub const REGISTRY_FILE: &str = "workspaces.yml";
+/// The registry's former JSON spelling; still read when no `.yml` exists
+/// (JSON is flow-style YAML), and replaced by the `.yml` on the next save.
+const LEGACY_REGISTRY_FILE: &str = "workspaces.json";
 /// The name of the workspace an existing data directory migrates into.
 pub const DEFAULT_WORKSPACE_NAME: &str = "Default";
 /// Subdirectory of the base directory holding every non-default workspace.
@@ -104,7 +107,8 @@ impl WorkspaceRegistry {
     pub fn load_or_create(base_dir: &Path) -> Result<Self, WorkspaceError> {
         create_private_dir(base_dir).map_err(|e| WorkspaceError::io("create", base_dir, e))?;
         let path = base_dir.join(REGISTRY_FILE);
-        if !path.exists() {
+        let legacy_path = base_dir.join(LEGACY_REGISTRY_FILE);
+        if !path.exists() && !legacy_path.exists() {
             let default = WorkspaceInfo {
                 id: "default".to_owned(),
                 name: DEFAULT_WORKSPACE_NAME.to_owned(),
@@ -119,9 +123,10 @@ impl WorkspaceRegistry {
             registry.save()?;
             return Ok(registry);
         }
-        let text = fs::read_to_string(&path).map_err(|e| WorkspaceError::io("read", &path, e))?;
+        let path = if path.exists() { &path } else { &legacy_path };
+        let text = fs::read_to_string(path).map_err(|e| WorkspaceError::io("read", path, e))?;
         let mut registry: Self =
-            serde_json::from_str(&text).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
+            serde_yaml::from_str(&text).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
         registry.base_dir = base_dir.to_path_buf();
         registry.validate()?;
         Ok(registry)
@@ -180,7 +185,7 @@ impl WorkspaceRegistry {
     /// crash mid-write can't leave a half-written registry.
     pub fn save(&self) -> Result<(), WorkspaceError> {
         let path = self.base_dir.join(REGISTRY_FILE);
-        let text = serde_json::to_string_pretty(self)
+        let text = serde_yaml::to_string(self)
             .map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
         let tmp = self
             .base_dir

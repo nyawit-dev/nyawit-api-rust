@@ -116,7 +116,7 @@ fn operations_never_turn_a_plain_folder_into_a_repository() {
     assert_eq!(remote_url(dir.path()), None);
 
     assert!(!dir.path().join(".git").exists());
-    assert!(!dir.path().join("col-auth.json").exists());
+    assert!(!dir.path().join("col-auth.yml").exists());
 }
 
 #[test]
@@ -192,9 +192,9 @@ fn working_tree_round_trips_collections_and_global_scripts() {
     assert_eq!(
         changes,
         [
-            new("col-auth.json"),
-            new("col-storefront.json"),
-            new("global.json")
+            new("col-auth.yml"),
+            new("col-storefront.yml"),
+            new("global.yml")
         ]
     );
 }
@@ -213,10 +213,10 @@ fn rewriting_the_tree_drops_removed_collections_and_empty_globals() {
 
     write_working_tree(dir.path(), &[second_collection()], "", "").unwrap();
 
-    assert!(!dir.path().join(format!("{COLLECTION_ID}.json")).exists());
-    assert!(dir.path().join("col-auth.json").exists());
+    assert!(!dir.path().join(format!("{COLLECTION_ID}.yml")).exists());
+    assert!(dir.path().join("col-auth.yml").exists());
     assert!(
-        !dir.path().join("global.json").exists(),
+        !dir.path().join("global.yml").exists(),
         "no scripts, no file"
     );
     assert!(
@@ -248,7 +248,7 @@ fn refreshing_never_deletes_files_nyawit_did_not_write() {
     assert_eq!(read("tsconfig.json"), tsconfig);
     assert_eq!(read("api-export.json"), export, "named after another id");
     assert!(
-        !dir.path().join(format!("{COLLECTION_ID}.json")).exists(),
+        !dir.path().join(format!("{COLLECTION_ID}.yml")).exists(),
         "Nyawit API's own file is still removed with its collection"
     );
 }
@@ -258,25 +258,25 @@ fn files_nyawit_cannot_read_are_reported_and_never_overwritten_or_deleted() {
     let dir = repo("vcs-unreadable");
     let both = [sample_collection(), second_collection()];
     write_working_tree(dir.path(), &both, "pre", "").unwrap();
-    let truncated = std::fs::read(dir.path().join("col-auth.json")).unwrap()[..40].to_vec();
-    std::fs::write(dir.path().join("col-auth.json"), &truncated).unwrap();
+    let truncated = std::fs::read(dir.path().join("col-auth.yml")).unwrap()[..40].to_vec();
+    std::fs::write(dir.path().join("col-auth.yml"), &truncated).unwrap();
     let newer = r#"{"collection": {"id": "col-storefront", "schema": 9}, "items": []}"#;
-    std::fs::write(dir.path().join("col-storefront.json"), newer).unwrap();
-    std::fs::write(dir.path().join("global.json"), "<<<<<<< HEAD").unwrap();
+    std::fs::write(dir.path().join("col-storefront.yml"), newer).unwrap();
+    std::fs::write(dir.path().join("global.yml"), "<<<<<<< HEAD").unwrap();
 
     let skipped = write_working_tree(dir.path(), &both, "changed", "").unwrap();
     let mut untouched: Vec<&str> = skipped.unreadable.iter().map(|u| u.file.as_str()).collect();
     untouched.sort_unstable();
     assert_eq!(
         untouched,
-        ["col-auth.json", "col-storefront.json", "global.json"]
+        ["col-auth.yml", "col-storefront.yml", "global.yml"]
     );
     write_working_tree(dir.path(), &[], "", "").unwrap();
 
     let read = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
-    assert_eq!(read("col-auth.json"), truncated);
-    assert_eq!(read("col-storefront.json"), newer.as_bytes());
-    assert_eq!(read("global.json"), b"<<<<<<< HEAD");
+    assert_eq!(read("col-auth.yml"), truncated);
+    assert_eq!(read("col-storefront.yml"), newer.as_bytes());
+    assert_eq!(read("global.yml"), b"<<<<<<< HEAD");
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn collection_ids_cannot_point_outside_the_working_tree() {
 
     let skipped = write_working_tree(&dir, &evil, "", "").unwrap();
     assert_eq!(skipped.invalid_ids.len(), 4);
-    assert!(!parent.path().join("escaped.json").exists());
+    assert!(!parent.path().join("escaped.yml").exists());
     let names: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name())
@@ -375,10 +375,10 @@ fn a_collection_file_must_hold_the_collection_it_is_named_after() {
 fn a_symlinked_collection_file_is_never_followed() {
     let dir = repo("vcs-symlink");
     let target = TempDir::new("vcs-symlink-target");
-    let elsewhere = target.path().join("col-auth.json");
+    let elsewhere = target.path().join("col-auth.yml");
     let original = serde_json::to_string(&second_collection()).unwrap();
     std::fs::write(&elsewhere, &original).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, dir.path().join("col-auth.json")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.path().join("col-auth.yml")).unwrap();
 
     assert!(
         load_collections_from(dir.path())
@@ -396,18 +396,15 @@ fn a_symlinked_collection_file_is_never_followed() {
 fn committed_files_hold_no_secrets() {
     let (dir, head) = committed_repo("Storefront API");
     let full = full_saved_request();
-    let file = std::fs::read_to_string(dir.path().join(format!("{COLLECTION_ID}.json"))).unwrap();
+    let file = std::fs::read_to_string(dir.path().join(format!("{COLLECTION_ID}.yml"))).unwrap();
     for secret in secrets(&full) {
         assert!(!file.contains(secret), "{secret} reached git");
     }
     assert!(
-        file.contains("\"basic_user\": \"alice\""),
+        file.contains("basic_user: alice"),
         "user names are not secrets"
     );
-    assert!(
-        file.contains("\"bearer_token\": \"{{token}}\""),
-        "references are kept"
-    );
+    assert!(file.contains("{{token}}"), "references are kept");
 
     let committed = read_commit_collections(dir.path(), &head).unwrap();
     let all = committed.collections[0].all_requests();
@@ -558,7 +555,7 @@ fn restoring_a_commit_reads_it_without_touching_the_working_tree() {
     assert_eq!(
         read_commit_global_script(dir.path(), &first),
         None,
-        "v1 had no global.json"
+        "v1 had no global.yml"
     );
 
     let head = full_log(dir.path(), 1).remove(0).id;
@@ -620,7 +617,7 @@ fn switching_branches_refuses_to_overwrite_uncommitted_changes() {
     let Err(GitError::Dirty(paths)) = checkout_branch(dir.path(), "feature", Checkout::Safe) else {
         panic!("a dirty checkout must be refused");
     };
-    assert_eq!(paths, [format!("{COLLECTION_ID}.json")]);
+    assert_eq!(paths, [format!("{COLLECTION_ID}.yml")]);
     assert_eq!(status(dir.path()).unwrap().branch, main);
     assert_eq!(
         names(&load_collections_from(dir.path()).unwrap()),
@@ -670,9 +667,9 @@ fn working_diff_shows_edits_to_committed_collections() {
 
     write_working_tree(dir.path(), &renamed("After"), "", "").unwrap();
     let diff = working_diff(dir.path()).unwrap();
-    assert!(diff.contains("col-storefront.json"), "{diff}");
-    assert!(diff.contains("-    \"name\": \"Before\""), "{diff}");
-    assert!(diff.contains("+    \"name\": \"After\""), "{diff}");
+    assert!(diff.contains("col-storefront.yml"), "{diff}");
+    assert!(diff.contains("-  name: Before"), "{diff}");
+    assert!(diff.contains("+  name: After"), "{diff}");
 }
 
 #[test]
@@ -687,13 +684,13 @@ fn working_diff_shows_a_collection_that_was_never_committed() {
             .unwrap()
             .changes
             .iter()
-            .any(|c| c.path == "col-auth.json" && c.state == "new")
+            .any(|c| c.path == "col-auth.yml" && c.state == "new")
     );
     // ...so the diff shows it as well, with its content as added lines.
     let diff = working_diff(dir.path()).unwrap();
-    assert!(diff.contains("col-auth.json"), "diff was: {diff:?}");
+    assert!(diff.contains("col-auth.yml"), "diff was: {diff:?}");
     assert!(
-        diff.contains("+    \"name\": \"Auth service\""),
+        diff.contains("+  name: Auth service"),
         "diff was: {diff:?}"
     );
 }
@@ -1005,7 +1002,7 @@ fn checkout_commit_restores_the_tree_without_moving_head() {
     let (dir, first) = committed_repo("First");
     write_working_tree(dir.path(), &renamed("Second"), "", "").unwrap();
     let second = commit(dir.path(), &me(), "second").unwrap();
-    assert!(dir.path().join(format!("{COLLECTION_ID}.json")).exists());
+    assert!(dir.path().join(format!("{COLLECTION_ID}.yml")).exists());
 
     checkout_commit(dir.path(), &first).unwrap();
     let loaded = load_collections_from(dir.path()).unwrap();

@@ -70,12 +70,18 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
                 state.status_message = Some("Nothing to export — no collections yet".to_owned());
                 return Task::none();
             }
-            let json = crate::services::import::native_export_all(
+            let yaml = crate::services::import::native_export_all(
                 &all,
                 crate::services::import::ExportOptions::default(),
             );
-            let file_name = "nyawit-collections.json".to_owned();
-            save_json(file_name, "Export All Collections", json)
+            let file_name = "nyawit-collections.yml".to_owned();
+            save_text(
+                file_name,
+                "Export All Collections",
+                "YAML",
+                &["yml"],
+                yaml,
+            )
         }
 
         ImportMsg::SampleRequested => Task::batch([
@@ -193,9 +199,11 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
                 options,
             ),
         ),
-        Format::Nyawit => save_json(
-            format!("{name}.nyawit.json"),
+        Format::Nyawit => save_text(
+            format!("{name}.nyawit.yml"),
             "Export Nyawit API Collection",
+            "YAML",
+            &["yml"],
             crate::services::import::native_export(&imported, options),
         ),
         Format::BrunoYaml => save_text(
@@ -345,7 +353,8 @@ const PROJECT_MAX_FILES: usize = 2000;
 /// A single project file past this size is skipped, never read whole.
 const PROJECT_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 /// Extensions a project folder may contribute: the Nyawit native files
-/// (`.nyawit.json`, environments) and the `OpenCollection` YAML trees.
+/// (`.nyawit.yml`, environments) and the `OpenCollection` YAML trees.
+/// Legacy `.nyawit.json` files still qualify through `json`.
 /// Anything else (README, images, binaries) never reaches the importer.
 const PROJECT_EXTENSIONS: [&str; 4] = ["json", "yml", "yaml", "toml"];
 /// Directory names never descended into, whatever they hold.

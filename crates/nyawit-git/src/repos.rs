@@ -1,5 +1,7 @@
-//! The registry of collection repositories, kept in `git_repos.json` in the
-//! data dir. The built-in "Local" repository is always present.
+//! The registry of collection repositories, kept in `git_repos.yml` in the
+//! data dir. The built-in "Local" repository is always present. The legacy
+//! `git_repos.json` spelling still reads (JSON is flow-style YAML) until
+//! the next save writes the `.yml`.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -14,11 +16,14 @@ pub const LOCAL_ID: &str = "local";
 /// `state.workspace_dir`, known only to the app.
 pub const WORKSPACE_ID: &str = "workspace";
 
-const REGISTRY_FILE: &str = "git_repos.json";
+const REGISTRY_FILE: &str = "git_repos.yml";
+const LEGACY_REGISTRY_FILE: &str = "git_repos.json";
 /// The registry as it was before the last save, read when the main file
 /// can't be.
-const BACKUP_FILE: &str = "git_repos.json.bak";
-const LOCAL_ONLY_FILE: &str = "git_local_only.json";
+const BACKUP_FILE: &str = "git_repos.yml.bak";
+const LEGACY_BACKUP_FILE: &str = "git_repos.json.bak";
+const LOCAL_ONLY_FILE: &str = "git_local_only.yml";
+const LEGACY_LOCAL_ONLY_FILE: &str = "git_local_only.json";
 
 /// A repository the app syncs collections with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,7 +57,9 @@ struct LocalOnly {
 /// back to its backup; with neither, there is just "Local".
 pub fn load(data_dir: &Path) -> Vec<GitRepo> {
     let mut repos = read_registry(&data_dir.join(REGISTRY_FILE))
+        .or_else(|| read_registry(&data_dir.join(LEGACY_REGISTRY_FILE)))
         .or_else(|| read_registry(&data_dir.join(BACKUP_FILE)))
+        .or_else(|| read_registry(&data_dir.join(LEGACY_BACKUP_FILE)))
         .unwrap_or_default();
     if !repos.iter().any(|r| r.id == LOCAL_ID) {
         repos.insert(
@@ -72,15 +79,15 @@ pub fn load(data_dir: &Path) -> Vec<GitRepo> {
 /// The repositories in the registry file at `path`; `None` when it is
 /// missing or unreadable.
 fn read_registry(path: &Path) -> Option<Vec<GitRepo>> {
-    let json = match std::fs::read(path) {
-        Ok(json) => json,
+    let yaml = match std::fs::read(path) {
+        Ok(yaml) => yaml,
         Err(e) if e.kind() == ErrorKind::NotFound => return None,
         Err(e) => {
             log::warn!("cannot read {}: {e}", path.display());
             return None;
         }
     };
-    match serde_json::from_slice::<Registry>(&json) {
+    match serde_yaml::from_slice::<Registry>(&yaml) {
         Ok(registry) => Some(registry.repos),
         Err(e) => {
             log::warn!("ignoring unreadable {}: {e}", path.display());
@@ -94,9 +101,10 @@ fn read_registry(path: &Path) -> Option<Vec<GitRepo>> {
 /// place.
 pub fn save(data_dir: &Path, repos: &[GitRepo]) -> std::io::Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
-    let json = serde_json::to_vec_pretty(&RegistryRef { repos })
-        .expect("the registry is plain data and always serializes");
-    let saved = keep_backup(data_dir).and_then(|()| crate::atomic::write(&path, &json));
+    let yaml = serde_yaml::to_string(&RegistryRef { repos })
+        .expect("the registry is plain data and always serializes")
+        .into_bytes();
+    let saved = keep_backup(data_dir).and_then(|()| crate::atomic::write(&path, &yaml));
     if let Err(e) = &saved {
         log::error!("cannot write {}: {e}", path.display());
     }
@@ -106,7 +114,7 @@ pub fn save(data_dir: &Path, repos: &[GitRepo]) -> std::io::Result<()> {
 fn keep_backup(data_dir: &Path) -> std::io::Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
     match std::fs::read(&path) {
-        Ok(current) if serde_json::from_slice::<Registry>(&current).is_ok() => {
+        Ok(current) if serde_yaml::from_slice::<Registry>(&current).is_ok() => {
             crate::atomic::write(&data_dir.join(BACKUP_FILE), &current)
         }
         Ok(_) => Ok(()),
@@ -119,20 +127,29 @@ fn keep_backup(data_dir: &Path) -> std::io::Result<()> {
 /// a removed repository whose collections the user chose to keep.
 pub fn load_local_only(data_dir: &Path) -> Vec<String> {
     let path = data_dir.join(LOCAL_ONLY_FILE);
-    match std::fs::read(&path) {
-        Ok(json) => serde_json::from_slice::<LocalOnly>(&json).map_or_else(
-            |e| {
-                log::warn!("ignoring unreadable {}: {e}", path.display());
-                Vec::new()
-            },
-            |file| file.collection_ids,
-        ),
-        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+    let legacy = data_dir.join(LEGACY_LOCAL_ONLY_FILE);
+    let (path, bytes) = match std::fs::read(&path) {
+        Ok(bytes) => (path, bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => match std::fs::read(&legacy) {
+            Ok(bytes) => (legacy, bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
+            Err(e) => {
+                log::warn!("cannot read {}: {e}", legacy.display());
+                return Vec::new();
+            }
+        },
         Err(e) => {
             log::warn!("cannot read {}: {e}", path.display());
-            Vec::new()
+            return Vec::new();
         }
-    }
+    };
+    serde_yaml::from_slice::<LocalOnly>(&bytes).map_or_else(
+        |e| {
+            log::warn!("ignoring unreadable {}: {e}", path.display());
+            Vec::new()
+        },
+        |file| file.collection_ids,
+    )
 }
 
 /// Writes the collections kept out of every repository. A failed write is
@@ -142,8 +159,10 @@ pub fn save_local_only(data_dir: &Path, collection_ids: &[String]) {
     let file = LocalOnly {
         collection_ids: collection_ids.to_vec(),
     };
-    let json = serde_json::to_vec_pretty(&file).expect("plain data always serializes");
-    if let Err(e) = crate::atomic::write(&path, &json) {
+    let yaml = serde_yaml::to_string(&file)
+        .expect("plain data always serializes")
+        .into_bytes();
+    if let Err(e) = crate::atomic::write(&path, &yaml) {
         log::error!("cannot write {}: {e}", path.display());
     }
 }
@@ -285,7 +304,7 @@ mod tests {
         save(dir.path(), &[repo("third")]).unwrap();
         let backup = std::fs::read_to_string(dir.path().join(BACKUP_FILE)).unwrap();
         assert!(
-            backup.contains("\"first\"") && !backup.contains("trunc"),
+            backup.contains("first") && !backup.contains("trunc"),
             "a corrupt file never replaces the backup"
         );
         let ids: Vec<String> = load(dir.path()).into_iter().map(|r| r.id).collect();

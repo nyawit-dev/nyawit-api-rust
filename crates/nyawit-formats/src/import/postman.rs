@@ -2248,6 +2248,9 @@ mod import_export_tests {
             if want.auth_type == AuthType::Cookie {
                 continue; // Postman has no cookie auth: see the next test.
             }
+            if want.auth_type == AuthType::OAuth2 {
+                continue; // Postman export keeps only the access token; the flow config has no home there.
+            }
             let got = round_trip(want.clone());
             assert_eq!(active_auth(&got), active_auth(&want), "{}", want.name);
             covered.push(active_auth(&want).0);

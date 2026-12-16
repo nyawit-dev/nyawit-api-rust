@@ -128,29 +128,31 @@ enum Content<T> {
     Unreadable(FileProblem),
 }
 
-/// `bytes` as the collection `id`, the only content `{id}.json` may own.
+/// `bytes` as the collection `id`, the only content `{id}.yml` may own.
 fn as_collection(id: &str, bytes: &[u8]) -> Content<CollectionFile> {
-    match serde_json::from_slice::<CollectionFile>(bytes) {
+    match serde_yaml::from_slice::<CollectionFile>(bytes) {
         Ok(file) if file.collection.id == id => Content::Readable(file),
         Ok(file) => Content::Unreadable(FileProblem::OtherCollection(file.collection.id)),
-        Err(e) => Content::Unreadable(problem(bytes, "collection", &e)),
+        Err(e) => Content::Unreadable(problem(bytes, "collection", &e.to_string())),
     }
 }
 
 fn as_global_scripts(bytes: &[u8]) -> Content<GlobalScriptFile<String>> {
-    match serde_json::from_slice(bytes) {
+    match serde_yaml::from_slice(bytes) {
         Ok(file) => Content::Readable(file),
-        Err(e) => Content::Unreadable(problem(bytes, "pre_request_script", &e)),
+        Err(e) => Content::Unreadable(problem(bytes, "pre_request_script", &e.to_string())),
     }
 }
 
-/// Why `bytes` failed to deserialize. Nyawit API's files are JSON objects with
-/// `marker` as a key.
-fn problem(bytes: &[u8], marker: &str, error: &serde_json::Error) -> FileProblem {
-    match serde_json::from_slice::<serde_json::Value>(bytes) {
+/// Why `bytes` failed to deserialize. Nyawit API's files are YAML mappings
+/// with `marker` as a key.
+fn problem(bytes: &[u8], marker: &str, error: &str) -> FileProblem {
+    match serde_yaml::from_slice::<serde_yaml::Value>(bytes) {
         Err(e) => FileProblem::Malformed(e.to_string()),
-        Ok(serde_json::Value::Object(map)) if map.contains_key(marker) => {
-            FileProblem::Unsupported(error.to_string())
+        Ok(serde_yaml::Value::Mapping(map))
+            if map.contains_key(serde_yaml::Value::String(marker.to_owned())) =>
+        {
+            FileProblem::Unsupported(error.to_owned())
         }
         Ok(_) => FileProblem::Foreign,
     }
@@ -162,15 +164,28 @@ pub fn is_trackable(id: &str) -> bool {
     id != GLOBAL_SCRIPT_STEM && is_valid_collection_id(id)
 }
 
-/// The collection id `path` would hold, if its name is one Nyawit API writes.
+/// The collection id `path` would hold, if its name is one Nyawit API writes
+/// (`.yml`, or the legacy `.json` spelling).
 fn collection_stem(path: &Path) -> Option<&str> {
-    let stem = path.file_name()?.to_str()?.strip_suffix(".json")?;
+    let name = path.file_name()?.to_str()?;
+    let stem = name
+        .strip_suffix(".yml")
+        .or_else(|| name.strip_suffix(".json"))?;
     is_trackable(stem).then_some(stem)
 }
 
-/// `{id}.json` directly in `workdir`; `None` for an id that is not a plain
+/// `{id}.yml` directly in `workdir`; `None` for an id that is not a plain
 /// file name, which could otherwise point anywhere on disk.
 fn collection_path(workdir: &Path, id: &str) -> Option<PathBuf> {
+    if !is_trackable(id) {
+        return None;
+    }
+    let path = workdir.join(format!("{id}.yml"));
+    (path.parent() == Some(workdir)).then_some(path)
+}
+
+/// The legacy `{id}.json` beside the `.yml` file, once that file is ours.
+fn legacy_collection_path(workdir: &Path, id: &str) -> Option<PathBuf> {
     if !is_trackable(id) {
         return None;
     }
@@ -183,7 +198,10 @@ pub fn load_collections_from(dir: &Path) -> Result<LoadedCollections, GitError> 
     let mut out = LoadedCollections::default();
     for path in regular_files(dir)? {
         if let Some(id) = collection_stem(&path) {
-            out.add(id, &std::fs::read(&path)?);
+            let file_name = path.file_name().map_or_else(String::new, |n| {
+                n.to_string_lossy().into_owned()
+            });
+            out.add(id, &file_name, &std::fs::read(&path)?);
         }
     }
     Ok(out)
@@ -204,18 +222,34 @@ pub fn read_commit_collections(
             .and_then(|n| collection_stem(Path::new(n)))
             && let Some(blob) = entry.to_object(&repo)?.as_blob()
         {
-            out.add(id, blob.content());
+            let file_name = entry.name().unwrap_or_default().to_owned();
+            out.add(id, &file_name, blob.content());
         }
     }
     Ok(out)
 }
 
 impl LoadedCollections {
-    fn add(&mut self, id: &str, bytes: &[u8]) {
+    fn add(&mut self, id: &str, file_name: &str, bytes: &[u8]) {
         match as_collection(id, bytes) {
-            Content::Readable(file) => self.collections.push(file.into()),
+            Content::Readable(file) => {
+                let imported: ImportedCollection = file.into();
+                // A legacy `.json` and its migrated `.yml` can sit side by
+                // side for one commit; the `.yml` is the current file.
+                if let Some(existing) = self
+                    .collections
+                    .iter_mut()
+                    .find(|c| c.collection.id == imported.collection.id)
+                {
+                    if file_name.ends_with(".yml") {
+                        *existing = imported;
+                    }
+                } else {
+                    self.collections.push(imported);
+                }
+            }
             Content::Unreadable(problem) => self.unreadable.push(UnreadableFile {
-                file: format!("{id}.json"),
+                file: file_name.to_owned(),
                 problem,
             }),
         }
@@ -224,11 +258,16 @@ impl LoadedCollections {
 
 /// The global (pre-request, test) scripts in `dir`, if saved there.
 pub fn read_global_script(dir: &Path) -> Option<(String, String)> {
-    let bytes = std::fs::read(dir.join(GLOBAL_SCRIPT_FILE)).ok()?;
-    let Content::Readable(file) = as_global_scripts(&bytes) else {
-        return None;
-    };
-    Some((file.pre_request_script, file.test_script))
+    for name in [GLOBAL_SCRIPT_FILE, LEGACY_GLOBAL_SCRIPT_FILE] {
+        let Ok(bytes) = std::fs::read(dir.join(name)) else {
+            continue;
+        };
+        let Content::Readable(file) = as_global_scripts(&bytes) else {
+            return None;
+        };
+        return Some((file.pre_request_script, file.test_script));
+    }
+    None
 }
 
 /// The global (pre-request, test) scripts as committed in `commit_id`.
@@ -239,15 +278,22 @@ pub fn read_commit_global_script(data_dir: &Path, commit_id: &str) -> Option<(St
         .ok()?
         .tree()
         .ok()?;
-    let object = tree
-        .get_path(Path::new(GLOBAL_SCRIPT_FILE))
-        .ok()?
-        .to_object(&repo)
-        .ok()?;
-    let Content::Readable(file) = as_global_scripts(object.as_blob()?.content()) else {
-        return None;
-    };
-    Some((file.pre_request_script, file.test_script))
+    for name in [GLOBAL_SCRIPT_FILE, LEGACY_GLOBAL_SCRIPT_FILE] {
+        let Ok(entry) = tree.get_path(Path::new(name)) else {
+            continue;
+        };
+        let Ok(object) = entry.to_object(&repo) else {
+            continue;
+        };
+        let Some(blob) = object.as_blob() else {
+            continue;
+        };
+        let Content::Readable(file) = as_global_scripts(blob.content()) else {
+            return None;
+        };
+        return Some((file.pre_request_script, file.test_script));
+    }
+    None
 }
 
 /// Writes `collections`, secrets blanked, and the global scripts into the
@@ -279,8 +325,22 @@ pub fn write_working_tree(
             requests: &stripped.requests,
             groups: &stripped.groups,
         };
-        let bytes = serde_json::to_vec_pretty(&file)?;
+        let bytes = serde_yaml::to_string(&file)?.into_bytes();
         replace(&path, &bytes, |old| as_collection(id, old), &mut skipped)?;
+        // The `.yml` now holds this collection, so a readable legacy
+        // `.json` is spent: remove it rather than leave two files for one
+        // collection. An unreadable one is not ours to touch.
+        if matches!(
+            std::fs::read(&path).map(|b| as_collection(id, &b)),
+            Ok(Content::Readable(_))
+        ) && let Some(legacy) = legacy_collection_path(workdir, id)
+            && matches!(
+                std::fs::read(&legacy).map(|b| as_collection(id, &b)),
+                Ok(Content::Readable(_))
+            )
+        {
+            std::fs::remove_file(&legacy)?;
+        }
     }
 
     for path in regular_files(workdir)? {
@@ -316,16 +376,28 @@ fn write_global_scripts(
             pre_request_script,
             test_script,
         };
-        let bytes = serde_json::to_vec_pretty(&file)?;
-        return replace(&path, &bytes, as_global_scripts, skipped);
+        let bytes = serde_yaml::to_string(&file)?.into_bytes();
+        replace(&path, &bytes, as_global_scripts, skipped)?;
+        let legacy = workdir.join(LEGACY_GLOBAL_SCRIPT_FILE);
+        if matches!(
+            std::fs::read(&legacy).map(|b| as_global_scripts(&b)),
+            Ok(Content::Readable(_))
+        ) {
+            std::fs::remove_file(&legacy)?;
+        }
+        return Ok(());
     }
-    match std::fs::read(&path) {
-        Ok(old) => match as_global_scripts(&old) {
-            Content::Readable(_) => std::fs::remove_file(&path)?,
-            Content::Unreadable(problem) => skipped.unreadable.push(unreadable(&path, problem)),
-        },
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+    for candidate in [path.as_path(), workdir.join(LEGACY_GLOBAL_SCRIPT_FILE).as_path()] {
+        match std::fs::read(candidate) {
+            Ok(old) => match as_global_scripts(&old) {
+                Content::Readable(_) => std::fs::remove_file(candidate)?,
+                Content::Unreadable(problem) => {
+                    skipped.unreadable.push(unreadable(candidate, problem));
+                }
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     Ok(())
 }
@@ -387,8 +459,10 @@ mod tests {
         let workdir = Path::new("/repo");
         assert_eq!(
             collection_path(workdir, "col-1"),
-            Some(PathBuf::from("/repo/col-1.json"))
+            Some(PathBuf::from("/repo/col-1.yml"))
         );
+        assert_eq!(collection_stem(Path::new("col-1.json")), Some("col-1"));
+        assert_eq!(collection_stem(Path::new("col-1.yml")), Some("col-1"));
         assert!(is_trackable("col-1"));
         for id in ["../../x", "/etc/cron.d/x", "a/b", "..", "", "global", "con"] {
             assert_eq!(collection_path(workdir, id), None, "{id:?}");

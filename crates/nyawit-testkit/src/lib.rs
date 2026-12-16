@@ -335,7 +335,7 @@ pub fn full_saved_request() -> SavedRequest {
     }
 }
 
-/// Eight requests: one per HTTP method (GET repeats for OAuth2), covering
+/// Eight requests: one per HTTP method (GET repeats for `OAuth2`), covering
 /// every auth type, every body type and both API-key locations, each with
 /// the fields its kind uses.
 pub fn request_variants() -> Vec<SavedRequest> {

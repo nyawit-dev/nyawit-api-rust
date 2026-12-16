@@ -44,7 +44,7 @@ pub const MANIFEST_FILE: &str = "workspace.nyawit.yaml";
 const INDEX_DIR: &str = ".nyawit";
 const INDEX_FILE: &str = "index.json";
 const GITIGNORE: &str =
-    "# Nyawit API local state — never commit\n.nyawit/\nnyawit.lock\nnyawit.log\nworkspaces.json\n";
+    "# Nyawit API local state — never commit\n.nyawit/\nnyawit.lock\nnyawit.log\nworkspaces.yml\nworkspaces.json\n";
 
 /// The on-disk index cache: one record per managed file, with the stamp
 /// (`mtime`, `size`) that decided it was unchanged and the content hash

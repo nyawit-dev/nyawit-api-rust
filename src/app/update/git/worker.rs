@@ -199,7 +199,11 @@ fn removed_collection_names(
         .changes
         .iter()
         .filter(|c| c.state == "deleted")
-        .filter_map(|c| c.path.strip_suffix(".json"))
+        .filter_map(|c| {
+            c.path
+                .strip_suffix(".yml")
+                .or_else(|| c.path.strip_suffix(".json"))
+        })
         .collect();
     let Some(head) = log.first().filter(|_| !deleted.is_empty()) else {
         return HashMap::new();

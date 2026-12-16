@@ -1601,7 +1601,7 @@ mod tests {
     fn a_folder_without_a_marker_is_an_error() {
         let err = import_project(&[("readme.txt".into(), "hi".into())]).unwrap_err();
         assert!(
-            err.contains("no nyawit.collection.json, opencollection.yml, or bruno.json found"),
+            err.contains("no nyawit.collection.yml, opencollection.yml, or bruno.json found"),
             "{err}"
         );
         let err =
@@ -1737,7 +1737,7 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(paths, sorted, "export paths must be sorted");
         for expected in [
-            "nyawit.collection.json",
+            "nyawit.collection.yml",
             "requests/ping-",
             "requests/login-",
             "requests/oauth-call-",
