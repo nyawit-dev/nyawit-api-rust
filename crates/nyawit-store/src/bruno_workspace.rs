@@ -82,6 +82,35 @@ impl BrunoWorkspaceError {
 
 type Result<T> = std::result::Result<T, BrunoWorkspaceError>;
 
+/// Resolves a manifest path against the workspace root (absolute stays
+/// absolute) and normalizes `.`/`..` away lexically, so a collection
+/// recorded as `../elsewhere/legacy` resolves to the clean folder path
+/// every other part of the app compares against.
+fn resolve(root: &Path, raw: &str) -> PathBuf {
+    let candidate = PathBuf::from(raw);
+    let joined = if candidate.is_absolute() {
+        candidate
+    } else {
+        root.join(candidate)
+    };
+    normalize(&joined)
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.as_object().and_then(|map| map.get(key))
 }
@@ -138,14 +167,7 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
             if raw_path.trim().is_empty() {
                 continue;
             }
-            let resolved = {
-                let candidate = PathBuf::from(&raw_path);
-                if candidate.is_absolute() {
-                    candidate
-                } else {
-                    root.join(candidate)
-                }
-            };
+            let resolved = resolve(root, &raw_path);
             let remote = text_of(field(entry, "remote"));
             collections.push(WorkspaceCollectionRef {
                 name: text_of(field(entry, "name")),
@@ -200,14 +222,7 @@ pub fn set_collection_remote(
     collection_path: &Path,
     remote: Option<&str>,
 ) -> Result<()> {
-    let resolved = {
-        let candidate = collection_path.to_path_buf();
-        if candidate.is_absolute() {
-            candidate
-        } else {
-            root.join(candidate)
-        }
-    };
+    let resolved = resolve(root, &collection_path.to_string_lossy());
     let mut manifest = read_manifest(root)?;
     let Some(entry) = manifest
         .collections
@@ -468,6 +483,122 @@ mod tests {
         );
 
         assert!(set_collection_remote(&root, Path::new("collections/nope"), Some("x")).is_err());
+    }
+
+    /// A workspace laid out exactly as Bruno's own documentation shows
+    /// (`workspace.yml` at the root, `collections/<name>/` folders with
+    /// an `opencollection.yml` each, a global `environments/`), plus a
+    /// collection living outside the workspace by relative path.
+    #[test]
+    fn reads_a_workspace_laid_out_like_bruno_s() {
+        let dir = TempDir::new("bruno-interop-read");
+        let root = dir.path().join("my-workspace");
+        let auth = root.join("collections/auth-service");
+        let outside = dir.path().join("elsewhere/legacy");
+        for folder in [&auth, &outside] {
+            fs::create_dir_all(folder.join("users")).unwrap();
+            fs::create_dir_all(folder.join("environments")).unwrap();
+        }
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join(WORKSPACE_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: \"my-workspace\"\n  type: workspace\n\ncollections:\n  - name: \"auth-service\"\n    path: \"collections/auth-service\"\n  - name: \"legacy-proxy\"\n    path: \"../elsewhere/legacy\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("environments/development.yml"),
+            "name: development\nvariables:\n  - name: baseUrl\n    value: https://dev.example.com\n",
+        )
+        .unwrap();
+        fs::write(
+            auth.join("opencollection.yml"),
+            "opencollection: 1.0.0\ninfo:\n  name: \"auth-service\"\n  type: collection\n",
+        )
+        .unwrap();
+        fs::write(
+            auth.join("users/create-user.yml"),
+            "info:\n  name: create-user\n  type: http\n  seq: 1\nhttp:\n  method: POST\n  url: \"{{baseUrl}}/users\"\n  body:\n    type: json\n    data: \"{\\\"name\\\": \\\"ada\\\"}\"\n",
+        )
+        .unwrap();
+        fs::write(
+            auth.join("environments/local.yml"),
+            "name: local\nvariables:\n  - name: baseUrl\n    value: http://localhost:3000\n",
+        )
+        .unwrap();
+        fs::write(
+            outside.join("bruno.json"),
+            "{\"version\": \"1\", \"name\": \"legacy-proxy\", \"type\": \"collection\"}",
+        )
+        .unwrap();
+        fs::write(
+            outside.join("ping.yml"),
+            "info:\n  name: ping\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: https://legacy.example/ping\n",
+        )
+        .unwrap();
+
+        assert!(is_workspace(&root));
+        let manifest = read_manifest(&root).unwrap();
+        assert_eq!(manifest.name, "my-workspace");
+        assert_eq!(manifest.collections.len(), 2);
+        assert_eq!(manifest.collections[0].path, auth);
+        assert_eq!(
+            manifest.collections[1].path, outside,
+            "relative paths resolve out of the workspace"
+        );
+
+        let globals = global_environments(&root);
+        assert_eq!(globals.len(), 1);
+        assert_eq!(globals[0].name, "development");
+        assert_eq!(globals[0].variables["baseUrl"], "https://dev.example.com");
+
+        let outcome = crate::collection_folder::read(&auth).unwrap();
+        assert_eq!(outcome.collections[0].collection.name, "auth-service");
+        assert_eq!(outcome.collections[0].all_requests().len(), 1);
+        assert_eq!(outcome.collections[0].all_requests()[0].name, "create-user");
+        assert_eq!(outcome.environments[0].name, "local");
+
+        let outside_outcome = crate::collection_folder::read(&outside).unwrap();
+        assert_eq!(
+            outside_outcome.collections[0].all_requests()[0].name,
+            "ping"
+        );
+    }
+
+    /// What Nyawit writes for a Bruno workspace is the shape Bruno
+    /// opens: relative collection paths in `workspace.yml`, an
+    /// `opencollection.yml` at each collection root, global
+    /// environments under the workspace root.
+    #[test]
+    fn a_workspace_nyawit_writes_has_the_shape_bruno_opens() {
+        let dir = TempDir::new("bruno-interop-write");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        let (folders, _first_env) = crate::templates::apply_bruno(&root, "rest-crud").unwrap();
+        assert!(!folders.is_empty());
+
+        let manifest_text = fs::read_to_string(root.join(WORKSPACE_YML)).unwrap();
+        assert!(manifest_text.contains("type: workspace"), "{manifest_text}");
+        assert!(
+            manifest_text.contains("collections/items-api"),
+            "collection paths are workspace-relative: {manifest_text}"
+        );
+        assert!(
+            !manifest_text.contains(&root.to_string_lossy().into_owned()),
+            "no absolute paths: {manifest_text}"
+        );
+
+        for (folder, _name) in &folders {
+            assert!(
+                folder.join("opencollection.yml").is_file(),
+                "collection root manifest: {folder:?}"
+            );
+            assert!(folder.join("environments").is_dir());
+        }
+        assert!(
+            root.join("environments/local.yml").is_file(),
+            "template envs are workspace globals"
+        );
+        assert!(crate::bruno_workspace::is_workspace(&root));
     }
 
     #[test]
