@@ -134,9 +134,17 @@ fn a_refresh_of_an_opened_project_keeps_its_own_json_files() {
             &tree(&project, vec![second_collection()]),
         );
     }
-    assert!(project.join("package.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(project.join("package.json")).unwrap(),
+        r#"{"name": "web"}"#,
+        "the project's own JSON is left as it was"
+    );
     assert!(project.join("tsconfig.json").exists());
-    assert!(project.join("col-auth.json").exists());
+    assert!(
+        project.join("col-auth.yml").exists(),
+        "the collection lands in the current .yml spelling"
+    );
+    assert!(!project.join("col-auth.json").exists());
 }
 
 #[test]
@@ -221,7 +229,7 @@ fn the_same_folder_or_remote_is_not_added_twice() {
 #[test]
 fn an_added_repository_that_isnt_saved_says_so() {
     let (mut state, dir) = app("git-registry-unwritable");
-    std::fs::create_dir(state.data_dir.join("git_repos.json")).unwrap();
+    std::fs::create_dir(state.data_dir.join("git_repos.yml")).unwrap();
     settle(
         &mut state,
         GitMsg::RepoAdded(Box::new(RepoAddPayload {
@@ -369,7 +377,7 @@ fn a_saved_but_uncommitted_edit_blocks_a_switch_until_discarded() {
     };
     assert_eq!(
         (branch.as_str(), changes.as_slice()),
-        ("feature", ["col-auth.json".to_owned()].as_slice())
+        ("feature", ["col-auth.yml".to_owned()].as_slice())
     );
 
     state.git_active_repo = repos::LOCAL_ID.to_owned();

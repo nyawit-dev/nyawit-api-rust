@@ -1394,13 +1394,27 @@ mod tests {
         let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::NewCollection));
         assert_eq!(state.collections.len(), 1);
         state.store.as_ref().unwrap().flush().unwrap();
+        // A Bruno workspace holds collections as folders, not store
+        // rows: the new collection is on disk under `collections/` and
+        // listed in the workspace manifest, which is what a reload
+        // reads back.
+        let folder = state
+            .folder_collections
+            .get(&state.collections[0].id)
+            .expect("the new collection is a folder collection")
+            .clone();
+        assert!(folder.starts_with(state.workspace_dir.join("collections")));
         assert_eq!(
-            crate::services::storage::get_collections(&state.db())
+            nyawit_store::collection_folder::read(&folder)
                 .unwrap()
+                .collections
                 .len(),
             1,
             "saved in the Work workspace"
         );
+        let manifest = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir).unwrap();
+        assert_eq!(manifest.collections.len(), 1);
+        assert_eq!(manifest.collections[0].path, folder);
 
         send(&mut state, WorkspaceMsg::Switch("default".into()));
         assert_eq!(state.workspaces.active().name, "Default");
@@ -1430,11 +1444,17 @@ mod tests {
         send(&mut state, WorkspaceMsg::Switch(work_id));
         assert_eq!(state.collections.len(), 1, "Work's collection is back");
 
-        // The workspace folder is file-based and committable: manifest,
-        // nested YAML and a gitignore for the local index/database.
-        assert!(state.workspace_dir.join("workspace.nyawit.yaml").exists());
-        assert!(state.workspace_dir.join(".gitignore").exists());
-        assert!(state.workspace_dir.join("collections").is_dir());
+        // The workspace folder is a Bruno workspace and committable as
+        // it stands: the `workspace.yml` manifest and the collection
+        // folder's OpenCollection YAML, with no native files mixed in.
+        assert!(state.workspace_dir.join("workspace.yml").exists());
+        assert!(!state.workspace_dir.join("workspace.nyawit.yaml").exists());
+        assert!(
+            state
+                .workspace_dir
+                .join("collections/new-collection/opencollection.yml")
+                .exists()
+        );
 
         // The active workspace is persisted for the next launch.
         drop(state);
@@ -1452,11 +1472,10 @@ mod tests {
         send(&mut state, WorkspaceMsg::GitInit);
         let collection = state.collections[0].clone();
         let dir = state
-            .workspace_dir
-            .join(nyawit_store::file_workspace::collection_rel_dir(
-                &collection.name,
-                &collection.id,
-            ));
+            .folder_collections
+            .get(&collection.id)
+            .expect("the new collection is a folder collection")
+            .clone();
         assert!(
             dir.join(".git").is_dir(),
             "the collection folder is the repository"
@@ -1557,11 +1576,13 @@ mod tests {
         assert_eq!(state.collections[0].name, "Items API");
         let requests: usize = state.requests.values().map(Vec::len).sum();
         assert_eq!(requests, 5);
-        // The template's two environments (now workspace globals), the
-        // seeded global scope, and the collection's own variables —
-        // which surface as an environment in folder mode, as they do
-        // for every imported OpenCollection folder.
-        assert_eq!(state.environments.len(), 4);
+        // The seeded global scope plus the template's two environments
+        // (now workspace globals). The collection carries no variables
+        // of its own, so no collection-variables environment surfaces —
+        // the importer only synthesizes one when there are variables.
+        let mut env_names: Vec<&str> = state.environments.iter().map(|e| e.name.as_str()).collect();
+        env_names.sort_unstable();
+        assert_eq!(env_names, ["Global", "Local", "Staging"]);
         assert!(
             state.environments.iter().any(|e| e.is_active),
             "an environment starts active"
@@ -1583,12 +1604,15 @@ mod tests {
             .next()
             .unwrap()
             .path()
-            .join("collection.nyawit.yaml");
+            .join("opencollection.yml");
         let text = std::fs::read_to_string(&file).unwrap();
+        // Markers sit at column 0, as git writes them; the name they
+        // fight over is indented under `info:` in opencollection.yml.
         let conflicted = text.replace(
-            "name:",
-            "<<<<<<< HEAD\nname: Ours #\n=======\nname: Theirs #\n>>>>>>> feature\nname:",
+            "  name:",
+            "<<<<<<< HEAD\n  name: Ours #\n=======\n  name: Theirs #\n>>>>>>> feature\n  name:",
         );
+        assert!(conflicted.contains("<<<<<<<"), "{text}");
         std::fs::write(&file, conflicted).unwrap();
 
         send(&mut state, WorkspaceMsg::ConflictsOpened);

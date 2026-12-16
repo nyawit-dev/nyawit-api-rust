@@ -536,7 +536,7 @@ fn git_working_tree_golden_loads() {
         std::fs::write(repo.path().join(file), read_golden(name)).unwrap();
     }
     let loaded = vcs::load_collections_from(repo.path()).unwrap().collections;
-    assert_eq!(loaded.len(), 1, "global.json is not a collection");
+    assert_eq!(loaded.len(), 1, "global.yml is not a collection");
     assert_matches_sample(&loaded[0], &sample_collection_as_committed());
     assert_eq!(
         vcs::read_global_script(repo.path()),
@@ -576,9 +576,13 @@ fn git_working_tree_golden_matches_writer() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort();
-    assert_eq!(files, [".git", "col-storefront.json", "global.yml"]);
-    for name in [GIT_COLLECTION_FILE, GIT_GLOBAL_FILE] {
-        let file = std::path::Path::new(name).file_name().unwrap();
+    assert_eq!(files, [".git", "col-storefront.yml", "global.yml"]);
+    // The writer's current spelling is `.yml`; the golden fixture keeps
+    // the legacy `.json` name, and the contents compare as values.
+    for (name, file) in [
+        (GIT_COLLECTION_FILE, "col-storefront.yml"),
+        (GIT_GLOBAL_FILE, "global.yml"),
+    ] {
         let written = std::fs::read_to_string(repo.path().join(file)).unwrap();
         assert_golden(name, &yaml_json(&written));
     }
@@ -635,6 +639,9 @@ fn git_repos_golden_loads() {
 fn git_repos_golden_matches_writer() {
     let dir = TempDir::new("repos-golden-write");
     repos::save(dir.path(), &git_repos()).unwrap();
-    let written = std::fs::read_to_string(dir.path().join("git_repos.json")).unwrap();
-    assert_golden("git_repos.json", &json(&written));
+    // The registry is written as `git_repos.yml` now; the golden fixture
+    // keeps the legacy name, and the contents compare as values. The
+    // legacy spelling still loads (see `git_repos_golden_loads`).
+    let written = std::fs::read_to_string(dir.path().join("git_repos.yml")).unwrap();
+    assert_golden("git_repos.json", &yaml_json(&written));
 }

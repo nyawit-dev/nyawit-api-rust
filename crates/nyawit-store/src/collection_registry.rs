@@ -174,7 +174,17 @@ impl CollectionFolderRegistry {
             ));
         }
         let before = (self.active.clone(), self.folders.clone());
-        let now = now_millis();
+        // Strictly after every other folder, so rapid opens within one
+        // millisecond still order most-recent-first (as the workspace
+        // registry's `touch` does).
+        let newest_other = self
+            .folders
+            .iter()
+            .filter(|folder| folder.path != path)
+            .map(|folder| folder.last_opened)
+            .max()
+            .unwrap_or(0);
+        let now = now_millis().max(newest_other.saturating_add(1));
         let info = match self.folders.iter_mut().find(|folder| folder.path == path) {
             Some(existing) => {
                 existing.name.clone_from(&name.to_owned());

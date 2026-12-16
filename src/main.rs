@@ -76,6 +76,7 @@ fn main() -> iced::Result {
 /// `WGPU_ADAPTER_NAME`) from the environment is respected untouched, so anyone
 /// who wants the discrete GPU can still ask for it with
 /// `WGPU_POWER_PREF=high cargo run`.
+#[allow(unsafe_code)] // single set_var at process start, see SAFETY note inside
 fn prefer_integrated_gpu_on_linux() {
     #[cfg(target_os = "linux")]
     {

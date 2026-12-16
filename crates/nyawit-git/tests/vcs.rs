@@ -801,12 +801,19 @@ fn the_identity_is_the_one_git_itself_would_commit_with() {
     let workdir = work.path().canonicalize().unwrap();
     let local = work.path().join(".git/config");
     let mut config = std::fs::read_to_string(&local).unwrap();
-    config.push_str(&format!(
-        "[user]\n\tname = Work Ada\n[includeIf \"gitdir:{}/\"]\n\tpath = {}\n",
+    config.push_str("[user]\n\tname = Work Ada\n");
+    std::fs::write(&local, config).unwrap();
+    // A `gitdir` conditional include lives in the user's global config
+    // — that is where git (and every guide) puts it; the repository's
+    // own config only carries the name above.
+    let global = std::env::var_os("GIT_CONFIG_GLOBAL").expect("the isolated global config");
+    let mut global_config = std::fs::read_to_string(&global).unwrap();
+    global_config.push_str(&format!(
+        "[includeIf \"gitdir:{}/\"]\n\tpath = {}\n",
         git_path(&workdir),
         git_path(&included)
     ));
-    std::fs::write(&local, config).unwrap();
+    std::fs::write(&global, global_config).unwrap();
     assert_eq!(
         resolve_identity(work.path()),
         Some(GitIdentity {

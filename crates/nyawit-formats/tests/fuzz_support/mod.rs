@@ -283,6 +283,13 @@ pub(crate) fn assert_linear(
     budget: Option<Duration>,
     f: impl Fn(&str),
 ) -> (Duration, Duration) {
+    // Timing tests measure one at a time: run in parallel on a small
+    // machine they contend for CPU and cache, and the larger input —
+    // past L2, exposed to preemption three times longer — reads as
+    // superlinear (x11) when alone it is linear (x4). The threshold
+    // and the readings are unchanged; only the contention goes.
+    static TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _timing = TIMING.lock().unwrap_or_else(|e| e.into_inner());
     let (small, large) = (make(n), make(4 * n));
     let mut attempts = 0;
     loop {
