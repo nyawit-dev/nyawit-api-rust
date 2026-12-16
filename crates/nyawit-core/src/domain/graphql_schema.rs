@@ -100,6 +100,150 @@ impl GqlSchema {
     }
 }
 
+/// The byte range of the partial word ending at `cursor` (the text a
+/// completion would replace), and the word itself.
+pub fn word_range_before_cursor(query: &str, cursor: usize) -> (usize, usize, &str) {
+    let cursor = cursor.min(query.len());
+    let mut start = cursor;
+    for (index, ch) in query[..cursor].char_indices().rev() {
+        if ch.is_alphanumeric() || ch == '_' {
+            start = index;
+        } else {
+            break;
+        }
+    }
+    (start, cursor, &query[start..cursor])
+}
+
+fn named_type(rendered: &str) -> &str {
+    rendered.trim_matches(|c| c == '[' || c == ']' || c == '!')
+}
+
+/// Completion candidates for the cursor inside `query`: the field names
+/// of the innermost enclosing selection (the operation root outside any
+/// selection), filtered by the partial word at the cursor. The scan is
+/// deliberately small — it tracks braces and field names, skipping
+/// string literals — enough to know which type's fields are on offer,
+/// including through a field's object-typed result.
+// The scanner is one pass over the context; splitting it would scatter
+// the stack/last-field state it tracks.
+#[allow(clippy::too_many_lines)]
+pub fn completion_candidates(schema: &GqlSchema, query: &str, cursor: usize) -> Vec<String> {
+    let (word_start, _end, prefix) = word_range_before_cursor(query, cursor);
+    let context = &query[..word_start];
+    let root = if context.trim_start().starts_with("mutation") {
+        schema.mutation_type.as_deref()
+    } else if context.trim_start().starts_with("subscription") {
+        schema.subscription_type.as_deref()
+    } else {
+        schema.query_type.as_deref()
+    };
+    // Scan the context after the optional operation keyword, tracking the
+    // selection stack: field name -> its named result type on `{`.
+    let bytes = context.as_bytes();
+    let mut stack: Vec<String> = Vec::new();
+    let mut last_field: Option<String> = None;
+    let mut i = 0;
+    let mut first_token = true;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'"' => {
+                // Skip a string literal (\" escapes included).
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    } else if bytes[i] == b'"' {
+                        break;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'{' => {
+                let parent = stack.last().map(String::as_str).or(root);
+                let pushed = match (&last_field, parent) {
+                    (Some(field_name), Some(parent_name)) => schema
+                        .type_named(parent_name)
+                        .and_then(|parent_type| {
+                            parent_type
+                                .fields
+                                .iter()
+                                .find(|f| &f.name == field_name)
+                        })
+                        .map_or_else(String::new, |f| named_type(&f.type_name).to_owned()),
+                    _ => parent.unwrap_or_default().to_owned(),
+                };
+                stack.push(pushed);
+                last_field = None;
+                i += 1;
+            }
+            b'}' => {
+                stack.pop();
+                last_field = None;
+                i += 1;
+            }
+            b'(' => {
+                // Arguments: skip to the matching close paren (nested
+                // parens and strings tolerated by depth counting).
+                let mut depth = 0usize;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        b'"' => {
+                            i += 1;
+                            while i < bytes.len() && bytes[i] != b'"' {
+                                if bytes[i] == b'\\' {
+                                    i += 1;
+                                }
+                                i += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                let word = &context[start..i];
+                if first_token && matches!(word, "query" | "mutation" | "subscription") {
+                    first_token = false;
+                    continue;
+                }
+                first_token = false;
+                if word != "on" {
+                    last_field = Some(word.to_owned());
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    let enclosing = stack.last().map(String::as_str).or(root).unwrap_or_default();
+    if enclosing.is_empty() {
+        return Vec::new();
+    }
+    schema
+        .field_names(enclosing)
+        .into_iter()
+        .filter(|name| name.starts_with(prefix))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn text_of(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.clone(),
@@ -276,6 +420,36 @@ mod tests {
             ["ADMIN", "VIEWER"]
         );
         assert!(!schema.type_names().contains(&"__Schema"));
+    }
+
+    #[test]
+    fn completions_follow_the_selection_context() {
+        let schema = parse_introspection(&sample()).unwrap();
+
+        // At the document root: the query type's fields.
+        let query = "{\n  ";
+        let at_root = completion_candidates(&schema, query, query.len());
+        assert_eq!(at_root, ["me", "search"]);
+
+        // Inside `me { … }`: User's fields, prefix-filtered.
+        let nested = "{\n  me {\n    ";
+        let inside = completion_candidates(&schema, nested, nested.len());
+        assert_eq!(inside, ["id", "role"]);
+
+        // After a typed prefix inside the selection: filtered by it,
+        // and the word range covers exactly that prefix.
+        let typed = "{\n  me {\n    ro";
+        let filtered = completion_candidates(&schema, typed, typed.len());
+        assert_eq!(filtered, ["role"]);
+        let (start, end, word) = word_range_before_cursor(typed, typed.len());
+        assert_eq!(&typed[start..end], word);
+        assert_eq!(word, "ro");
+
+        // Inside a field's arguments the enclosing selection is still
+        // the parent type's (arguments are skipped, not selections).
+        let with_args = "{\n  search(term: \"x\", ";
+        let in_args = completion_candidates(&schema, with_args, with_args.len());
+        assert_eq!(in_args, ["me", "search"]);
     }
 
     #[test]

@@ -141,7 +141,7 @@ iced_core = "0.14"
 ttf-parser = "0.25"
 # Full-featured code editor widget (line numbers, syntect highlight, selection,
 # undo). The rust-man-org fork is pinned by tag in [patch.crates-io] below.
-iced-code-editor = "0.3.13"
+iced-code-editor = { version = "0.3.13", features = ["lsp-process"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # HTTP client
@@ -203,6 +203,9 @@ zip.workspace = true
 # iced-code-editor = { path = "../rust-man-org/iced-code-editor-rustman" }
 [patch.crates-io]
 iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
+# TEMP-TEST-ONLY (revert before commit): GNU ld cannot link iced_aw's cdylib
+# ("export ordinal too large"); rlib-only suffices for running tests locally.
+iced_aw = { path = "C:/Users/ringga/AppData/Local/Temp/opencode/iced_aw_patched" }
 
 [lints]
 workspace = true

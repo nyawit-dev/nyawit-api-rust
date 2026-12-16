@@ -283,6 +283,13 @@ pub struct RequestTabState {
     /// GraphQL variables pane. Holds JSON text; only sent when `body_type` is
     /// `GraphQL` (the query lives in `body_editor`).
     pub graphql_variables_editor: CodeEditor,
+    /// The schema fetched from this tab's GraphQL endpoint (runtime
+    /// only, never snapshotted), driving query completion.
+    pub gql_schema: Option<crate::domain::graphql_schema::GqlSchema>,
+    /// The completion menu state for the query editor.
+    pub gql_overlay: iced_code_editor::LspOverlayState,
+    /// An introspection fetch is in flight for this tab.
+    pub gql_fetching: bool,
     pub form_fields: Vec<FormField>,
     /// Expanded editors for big form values, by field id. A value too big for
     /// an inline cell gets a preview row; expanding opens one bounded page in
@@ -696,6 +703,9 @@ impl RequestTabState {
             body_type: BodyType::None,
             body_editor: make_code_editor(text.body, text.body_syntax),
             graphql_variables_editor: make_code_editor(text.graphql_variables, "json"),
+            gql_schema: None,
+            gql_overlay: iced_code_editor::LspOverlayState::new(),
+            gql_fetching: false,
             form_fields: Vec::new(),
             form_viewers: std::collections::HashMap::new(),
             auth_type: AuthType::None,

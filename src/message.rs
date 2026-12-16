@@ -291,6 +291,15 @@ pub enum RequestMsg {
     BodyTypeChanged(crate::domain::request::BodyType),
     BodyEdited(iced_code_editor::Message),
     GraphQLVariablesEdited(iced_code_editor::Message),
+    /// Fetch this GraphQL tab's schema by introspection.
+    GraphQLFetchSchema,
+    /// The introspection fetch landed for `tab_id`.
+    GraphQLSchemaFetched {
+        tab_id: String,
+        result: Result<crate::domain::graphql_schema::GqlSchema, String>,
+    },
+    /// The GraphQL completion overlay's own interactions.
+    GraphQlOverlay(iced_code_editor::LspOverlayMessage),
     FormFieldAdded,
     FormFieldRemoved(String),
     FormFieldKeyChanged(String, String),

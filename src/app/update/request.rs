@@ -144,6 +144,110 @@ pub(super) fn handle(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     task
 }
 
+/// Fetches the active GraphQL tab's schema by introspection, through the
+/// normal send path (same URL, headers and auth the tab would send with).
+/// Runs before the tab is borrowed for `apply`'s match, like the OAuth flow.
+fn graphql_fetch_schema(state: &mut AppState) -> Task<Message> {
+    let (tab_id, request, env) = {
+        let tab = state.tabs.active_tab_mut();
+        if tab.body_type != BodyType::GraphQL || tab.gql_fetching {
+            return Task::none();
+        }
+        tab.gql_fetching = true;
+        let mut model = tab.to_request();
+        model.body.kind = crate::domain::model::BodyKind::Json;
+        crate::domain::graphql_schema::INTROSPECTION_QUERY.clone_into(&mut model.body.text);
+        model.body.graphql_variables.clear();
+        (tab.id.clone(), model, state.active_env_for_resolve())
+    };
+    let client = match state.http() {
+        Ok(client) => client.clone(),
+        Err(e) => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id) {
+                tab.gql_fetching = false;
+            }
+            state.status_message = Some(format!("Couldn't fetch the GraphQL schema: {e}"));
+            return Task::none();
+        }
+    };
+    let runner = nyawit_core::run::Runner::new(
+        crate::services::http::ReqwestTransport::new(client),
+        nyawit_core::run::SendOptions {
+            timeout: state.request_timeout(),
+            ..nyawit_core::run::SendOptions::default()
+        },
+    );
+    Task::perform(
+        async move {
+            let execution = runner.execute(request.resolve(env.as_ref())).await;
+            match execution.outcome {
+                Ok(response) => {
+                    let text = String::from_utf8_lossy(&response.body);
+                    serde_json::from_str::<serde_json::Value>(&text)
+                        .map_err(|e| format!("the endpoint did not answer with GraphQL JSON: {e}"))
+                        .and_then(|json| crate::domain::graphql_schema::parse_introspection(&json))
+                }
+                Err(e) => Err(e.to_string()),
+            }
+        },
+        move |result| Message::Request(RequestMsg::GraphQLSchemaFetched { tab_id, result }),
+    )
+}
+
+/// Byte offset of a (line, column-in-chars) cursor position in `content`.
+fn byte_offset_of(content: &str, line: usize, col: usize) -> usize {
+    let mut offset = 0;
+    for (index, text) in content.split('\n').enumerate() {
+        if index == line {
+            return offset
+                + text
+                    .char_indices()
+                    .nth(col)
+                    .map_or(text.len(), |(byte, _)| byte);
+        }
+        offset += text.len() + 1;
+    }
+    content.len()
+}
+
+/// Recomputes the GraphQL completion menu for the tab's current cursor:
+/// the enclosing selection's fields, filtered by the partial word.
+fn refresh_graphql_completions(tab: &mut RequestTabState) {
+    let Some(schema) = tab.gql_schema.as_ref() else {
+        tab.gql_overlay.clear_completions();
+        return;
+    };
+    let content = tab.body_editor.content();
+    let (line, col) = tab.body_editor.cursor_position();
+    let offset = byte_offset_of(&content, line, col);
+    let candidates = crate::domain::graphql_schema::completion_candidates(schema, &content, offset);
+    if candidates.is_empty() {
+        tab.gql_overlay.clear_completions();
+    } else {
+        let position = tab
+            .body_editor
+            .cursor_screen_position()
+            .unwrap_or(iced::Point::ORIGIN);
+        tab.gql_overlay.set_completions(candidates, position);
+    }
+}
+
+/// Applies the overlay's selected completion: the partial word before
+/// the cursor is replaced by the chosen field name.
+fn apply_graphql_completion(tab: &mut RequestTabState) -> Task<Message> {
+    let Some(item) = tab.gql_overlay.selected_item().map(str::to_owned) else {
+        return Task::none();
+    };
+    let content = tab.body_editor.content();
+    let (line, col) = tab.body_editor.cursor_position();
+    let offset = byte_offset_of(&content, line, col);
+    let (start, _, _) = crate::domain::graphql_schema::word_range_before_cursor(&content, offset);
+    tab.gql_overlay.clear_completions();
+    let new_text = format!("{}{}{}", &content[..start], item, &content[offset..]);
+    tab.replace_body_text(new_text)
+        .map(|m| Message::Request(RequestMsg::BodyEdited(m)))
+}
+
 /// Takes one step back (or, `forward`, ahead) in the active tab's history.
 /// The tab is unmodified again once it holds what it was last saved as.
 fn walk_history(state: &mut AppState, forward: bool) {
@@ -237,6 +341,9 @@ fn oauth_get_token(state: &mut AppState) -> Task<Message> {
 fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     if matches!(msg, RequestMsg::OAuthGetToken) {
         return oauth_get_token(state);
+    }
+    if matches!(msg, RequestMsg::GraphQLFetchSchema) {
+        return graphql_fetch_schema(state);
     }
     let (tab, msg) = match msg {
         RequestMsg::ForTab(tab_id, msg) => {
@@ -335,6 +442,23 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::TabSelected(t) => tab.active_request_tab = t,
         RequestMsg::BodyEdited(msg) => {
+            // GraphQL completion owns the navigation keys while its menu
+            // is up: arrows move the selection, Enter confirms.
+            if tab.body_type == BodyType::GraphQL && tab.gql_overlay.completion_visible {
+                use iced_code_editor::Message as EditorMessage;
+                match &msg {
+                    EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Down, false) => {
+                        tab.gql_overlay.navigate(1);
+                        return Task::none();
+                    }
+                    EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Up, false) => {
+                        tab.gql_overlay.navigate(-1);
+                        return Task::none();
+                    }
+                    EditorMessage::Enter => return apply_graphql_completion(tab),
+                    _ => {}
+                }
+            }
             let content_changed = editor_message_edits_content(&msg);
             if content_changed {
                 tab.modified = true;
@@ -365,8 +489,55 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 };
                 tab.body_editor.set_syntax(syntax);
             }
+            if tab.body_type == BodyType::GraphQL {
+                refresh_graphql_completions(tab);
+            }
             return for_tab(&tab.id, task, RequestMsg::BodyEdited);
         }
+        RequestMsg::GraphQLSchemaFetched { tab_id, result } => {
+            let Some(target) = state.tabs.get_mut(&tab_id) else {
+                return Task::none();
+            };
+            target.gql_fetching = false;
+            match result {
+                Ok(schema) => {
+                    let types = schema.types.len();
+                    target.gql_schema = Some(schema);
+                    target.gql_overlay.clear_completions();
+                    state.status_message = Some(format!("GraphQL schema loaded: {types} types"));
+                }
+                Err(e) => {
+                    target.gql_schema = None;
+                    state.status_message = Some(format!("Couldn't fetch the GraphQL schema: {e}"));
+                }
+            }
+            return Task::none();
+        }
+        RequestMsg::GraphQlOverlay(msg) => {
+            use iced_code_editor::LspOverlayMessage;
+            match msg {
+                LspOverlayMessage::CompletionSelected(index) => {
+                    tab.gql_overlay.completion_selected = index;
+                    return apply_graphql_completion(tab);
+                }
+                LspOverlayMessage::CompletionConfirm => {
+                    return apply_graphql_completion(tab);
+                }
+                LspOverlayMessage::CompletionNavigateUp => tab.gql_overlay.navigate(-1),
+                LspOverlayMessage::CompletionNavigateDown => tab.gql_overlay.navigate(1),
+                LspOverlayMessage::CompletionClosed
+                | LspOverlayMessage::HoverEntered
+                | LspOverlayMessage::HoverExited => {
+                    if matches!(msg, LspOverlayMessage::CompletionClosed) {
+                        tab.gql_overlay.clear_completions();
+                    }
+                }
+            }
+            return Task::none();
+        }
+        // Handled before the tab borrow (it needs `state.http()`), see
+        // the early return at the top of `apply`.
+        RequestMsg::GraphQLFetchSchema => {}
         RequestMsg::GraphQLVariablesEdited(msg) => {
             if editor_message_edits_content(&msg) {
                 tab.modified = true;

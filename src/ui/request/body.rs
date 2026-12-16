@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Element, Length,
-    widget::{Space, button, column, container, row, text},
+    widget::{Space, button, column, container, row, stack, text},
 };
 
 use crate::{
@@ -37,17 +37,43 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             // Postman's layout: query on top, variables underneath. Both panes
             // are code editors, so both keep their own undo history and the
             // shared gutter/theme look.
-            let query: Element<Message> = tab
+            let query_editor: Element<Message> = tab
                 .body_editor
                 .view()
                 .map(|m| Message::Request(RequestMsg::BodyEdited(m)));
+            // The completion menu floats over the query editor (the
+            // editor fork's LSP overlay, driven by the fetched schema).
+            let query: Element<Message> = stack![
+                query_editor,
+                iced_code_editor::view_lsp_overlay(
+                    &tab.gql_overlay,
+                    &tab.body_editor,
+                    &iced::Theme::Dark,
+                    14.0,
+                    20.0,
+                    |m| Message::Request(RequestMsg::GraphQlOverlay(m)),
+                ),
+            ]
+            .into();
             let variables: Element<Message> = tab
                 .graphql_variables_editor
                 .view()
                 .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
+            let fetch_label = if tab.gql_fetching {
+                "Fetching schema…"
+            } else if tab.gql_schema.is_some() {
+                "Refetch schema"
+            } else {
+                "Fetch schema"
+            };
+            let fetch = button(text(fetch_label).size(11).color(Palette::text_muted()))
+                .on_press_maybe(
+                    (!tab.gql_fetching).then_some(Message::Request(RequestMsg::GraphQLFetchSchema)),
+                )
+                .padding([2, 8]);
 
             column![
-                pane_label("Query"),
+                row![pane_label("Query"), Space::new().width(Length::Fill), fetch,],
                 container(query)
                     .height(Length::FillPortion(3))
                     .width(Length::Fill),
