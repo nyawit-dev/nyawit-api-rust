@@ -91,7 +91,10 @@ pub fn apply(dir: &Path, workspace_name: &str, id: &str) -> Result<usize, FileWo
 /// and the template's environments as the workspace's global
 /// environments. Returns the created folders as `(path, name)` pairs so
 /// the caller can register them like any opened collection folder.
-pub fn apply_bruno(dir: &Path, id: &str) -> Result<Vec<(std::path::PathBuf, String)>, String> {
+pub fn apply_bruno(
+    dir: &Path,
+    id: &str,
+) -> Result<(Vec<(std::path::PathBuf, String)>, Option<String>), String> {
     use crate::bruno_workspace::{
         WorkspaceCollectionRef, read_manifest, write_global_environments, write_manifest,
     };
@@ -130,7 +133,8 @@ pub fn apply_bruno(dir: &Path, id: &str) -> Result<Vec<(std::path::PathBuf, Stri
     let mut manifest = read_manifest(dir).map_err(|e| e.to_string())?;
     manifest.collections.extend(listed);
     write_manifest(dir, &manifest).map_err(|e| e.to_string())?;
-    Ok(folders)
+    let first_env = data.environments.first().map(|env| env.name.clone());
+    Ok((folders, first_env))
 }
 
 fn root_collection_of(group: &Group, groups: &[Group]) -> String {
@@ -463,7 +467,7 @@ mod tests {
             let dir = TempDir::new("template-apply-bruno");
             let root = dir.path().join("ws");
             crate::bruno_workspace::create(&root, "Bruno WS").unwrap();
-            let folders = apply_bruno(&root, tpl.id).unwrap();
+            let (folders, _first_env) = apply_bruno(&root, tpl.id).unwrap();
             let built = build(tpl.id);
             assert_eq!(folders.len(), built.collections.len(), "{}", tpl.id);
 

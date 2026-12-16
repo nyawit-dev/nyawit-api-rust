@@ -335,8 +335,9 @@ pub fn full_saved_request() -> SavedRequest {
     }
 }
 
-/// Seven requests: one per HTTP method, covering every auth type, every body
-/// type and both API-key locations, each with the fields its kind uses.
+/// Eight requests: one per HTTP method (GET repeats for OAuth2), covering
+/// every auth type, every body type and both API-key locations, each with
+/// the fields its kind uses.
 pub fn request_variants() -> Vec<SavedRequest> {
     let mut none = blank_request("req-get", "List products");
     none.url = "{{base_url}}/products?page=1".into();
@@ -397,6 +398,18 @@ pub fn request_variants() -> Vec<SavedRequest> {
     api_key_query.body_type = BodyType::Json;
     api_key_query.body = "{}".into();
 
+    let mut oauth2 = blank_request("req-oauth2", "OAuth2 check");
+    oauth2.url = "{{base_url}}/oauth2-check".into();
+    oauth2.auth_type = AuthType::OAuth2;
+    oauth2.oauth_token_url = "{{base_url}}/oauth/token".into();
+    oauth2.oauth_auth_url = "{{base_url}}/oauth/authorize".into();
+    oauth2.oauth_client_id = "nyawit-test".into();
+    oauth2.oauth_client_secret = "shh-secret".into();
+    oauth2.oauth_scopes = "read write".into();
+    oauth2.oauth_access_token = "at-123".into();
+    oauth2.oauth_refresh_token = "rt-456".into();
+    oauth2.oauth_expires_at = Some(1_900_000_000);
+
     let mut out = vec![
         none,
         basic,
@@ -405,6 +418,7 @@ pub fn request_variants() -> Vec<SavedRequest> {
         jwt,
         cookie,
         api_key_query,
+        oauth2,
     ];
     for (i, r) in out.iter_mut().enumerate() {
         r.sort_order = i64::try_from(i).expect("a handful of variants");

@@ -1135,9 +1135,15 @@ mod tests {
                 host_port: "proxy.corp.example:8080".into()
             }
         );
+        // A plain hostname (no dot) is what `isPlainHostName` matches,
+        // so this corporate script proxies the intranet too — the
+        // documented PAC semantics `hostname_helpers_follow_pac_shapes`
+        // pins for the helper itself.
         assert_eq!(
             evaluate_pac(script, "http://intranet/").unwrap(),
-            PacDecision::Direct
+            PacDecision::Proxy {
+                host_port: "proxy.corp.example:8080".into()
+            }
         );
         assert_eq!(
             evaluate_pac(script, "https://example.com/").unwrap(),

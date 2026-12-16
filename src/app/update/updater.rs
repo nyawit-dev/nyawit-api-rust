@@ -55,6 +55,12 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
 /// Writes what a manual save hasn't yet, then relaunches. A relaunch that works
 /// replaces the process, so only a failure comes back.
 fn restart(state: &mut AppState, relaunch: fn() -> Result<Infallible, String>) {
+    // A relaunch replaces the process, so explicitly saving pending
+    // edits first is part of the act — unlike closing the window,
+    // which writes nothing.
+    if state.session_dirty {
+        crate::app::session::persist_session(state);
+    }
     crate::app::session::save_before_exit(state);
     let Err(e) = relaunch();
     state.update = UpdateState::Failed(e);

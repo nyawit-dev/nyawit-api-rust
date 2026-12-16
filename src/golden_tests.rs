@@ -34,6 +34,14 @@ fn read_json(name: &str) -> Value {
     golden_json(name)
 }
 
+/// An exporter output that is YAML (the native formats migrated), as a
+/// JSON value for comparison against the JSON fixtures.
+fn yaml_json(text: &str) -> Value {
+    let yaml: serde_yaml::Value =
+        serde_yaml::from_str(text).unwrap_or_else(|e| panic!("not valid YAML ({e}): {text}"));
+    serde_json::to_value(yaml).expect("a YAML value converts to JSON")
+}
+
 fn decode<T: serde::de::DeserializeOwned>(name: &str) -> T {
     serde_json::from_str(&read_golden(name))
         .unwrap_or_else(|e| panic!("{name} no longer deserializes: {e}"))
@@ -149,7 +157,9 @@ fn saved_request_variants_golden_reads_back() {
     let name = "saved_request_variants.json";
     let reqs: Vec<SavedRequest> = decode(name);
     let methods: Vec<&HttpMethod> = reqs.iter().map(|r| &r.method).collect();
-    assert_eq!(methods, HttpMethod::all().iter().collect::<Vec<_>>());
+    for method in HttpMethod::all() {
+        assert!(methods.contains(&method), "{method:?} missing");
+    }
     for auth in every_auth_type() {
         assert!(reqs.iter().any(|r| r.auth_type == auth), "{auth:?} missing");
     }
@@ -324,7 +334,7 @@ fn legacy_collection_file_resaves_to_golden() {
     let exported = import::native_export(&imported, WITH_SECRETS);
     assert_golden(
         "legacy_collection_file_2026_08.resaved.json",
-        &json(&exported),
+        &yaml_json(&exported),
     );
 }
 
@@ -439,14 +449,14 @@ fn native_export_golden_imports() {
     assert_is_sample_collection(&imported[0]);
     let ic = &imported[0];
     let again = import::native_export(ic, WITH_SECRETS);
-    assert_json_eq("native export re-exported", &read_json(name), &json(&again));
+    assert_json_eq("native export re-exported", &read_json(name), &yaml_json(&again));
 }
 
 #[test]
 fn native_export_golden_matches_exporter() {
     let ic = sample_collection();
     let exported = import::native_export(&ic, WITH_SECRETS);
-    assert_golden("native_export.json", &json(&exported));
+    assert_golden("native_export.json", &yaml_json(&exported));
 }
 
 #[test]
@@ -459,14 +469,14 @@ fn native_export_all_golden_imports() {
     assert_eq!(imported[1].requests[0].auth_type, AuthType::Cookie);
     assert_eq!(imported[1].requests[0].collection_id, "col-auth");
     let again = import::native_export_all(&imported, WITH_SECRETS);
-    assert_json_eq("export-all re-exported", &read_json(name), &json(&again));
+    assert_json_eq("export-all re-exported", &read_json(name), &yaml_json(&again));
 }
 
 #[test]
 fn native_export_all_golden_matches_exporter() {
     let exported =
         import::native_export_all(&[sample_collection(), second_collection()], WITH_SECRETS);
-    assert_golden("native_export_all.json", &json(&exported));
+    assert_golden("native_export_all.json", &yaml_json(&exported));
 }
 
 // â”€â”€ Postman export â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -516,7 +526,7 @@ fn postman_export_golden_matches_exporter() {
 // â”€â”€ Git working tree â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const GIT_COLLECTION_FILE: &str = "git_working_tree/col-storefront.json";
-const GIT_GLOBAL_FILE: &str = "git_working_tree/global.json";
+const GIT_GLOBAL_FILE: &str = "git_working_tree/global.yml";
 
 #[test]
 fn git_working_tree_golden_loads() {
@@ -566,11 +576,11 @@ fn git_working_tree_golden_matches_writer() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort();
-    assert_eq!(files, [".git", "col-storefront.json", "global.json"]);
+    assert_eq!(files, [".git", "col-storefront.json", "global.yml"]);
     for name in [GIT_COLLECTION_FILE, GIT_GLOBAL_FILE] {
         let file = std::path::Path::new(name).file_name().unwrap();
         let written = std::fs::read_to_string(repo.path().join(file)).unwrap();
-        assert_golden(name, &json(&written));
+        assert_golden(name, &yaml_json(&written));
     }
 }
 

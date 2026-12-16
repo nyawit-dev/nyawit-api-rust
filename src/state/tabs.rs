@@ -1720,9 +1720,17 @@ impl TabManager {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
 
-    /// A new tab the user asked for, so it is revealed at once.
+    /// A new tab, always pushed and revealed at once. (The `NewTab`
+    /// *message* handler is the one that reveals the start placeholder
+    /// instead of duplicating it; this constructor always makes a tab.)
     pub fn new_tab(&mut self) {
-        self.new_tab_of(crate::message::RequestKind::Http);
+        let mut tab = RequestTabState::new();
+        crate::message::RequestKind::Http
+            .tab_title()
+            .clone_into(&mut tab.title);
+        tab.revealed = true;
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
     }
 
     /// A new tab preset for `kind`: titled for the protocol and opened on

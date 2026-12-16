@@ -358,11 +358,13 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
             // Bruno creates, with no native files mixed in.
             let dir = state.workspaces.dir_of(&info);
             let mut failure: Option<String> = None;
+            let mut first_env: Option<String> = None;
             if let Err(e) = nyawit_store::bruno_workspace::create(&dir, &info.name) {
                 failure = Some(e.to_string());
             } else if template != "blank" {
                 match nyawit_store::templates::apply_bruno(&dir, &template) {
-                    Ok(folders) => {
+                    Ok((folders, first)) => {
+                        first_env = first;
                         for (path, folder_name) in &folders {
                             let _ = state.collection_folders.open(path, folder_name);
                         }
@@ -380,7 +382,21 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
             }
             state.workspace_dialog = None;
             // A new workspace opens at once, ready to work in.
-            switch(state, &info.id)
+            let task = switch(state, &info.id);
+            // Environment files carry no active flag (Bruno's don't
+            // either): the template's first environment starts active,
+            // as it did in the native format.
+            if let Some(first) = &first_env {
+                let mut activated = false;
+                for env in &mut state.environments {
+                    env.is_active = &env.name == first;
+                    activated |= env.is_active;
+                }
+                if activated {
+                    state.session_dirty = true;
+                }
+            }
+            task
         }
         Err(e) => {
             if let Some(WorkspaceDialog::Create { error, .. }) = &mut state.workspace_dialog {
@@ -445,9 +461,12 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
         return Task::none();
     };
 
-    // The current workspace keeps everything: its session is saved and
-    // every queued write lands before its database is let go.
+    // The current workspace keeps everything: switching away is an
+    // explicit transition, so its session is saved and every queued
+    // write lands before its database is let go. (Quitting the window
+    // deliberately does not save; switching is not quitting.)
     state.session_dirty = true;
+    crate::app::session::persist_session(state);
     crate::app::session::save_before_exit(state);
 
     let dir = state.workspaces.dir_of(&info);
@@ -1290,8 +1309,11 @@ mod tests {
         assert_eq!(state.collections[0].name, "Items API");
         let requests: usize = state.requests.values().map(Vec::len).sum();
         assert_eq!(requests, 5);
-        // The template's two environments plus the seeded global scope.
-        assert_eq!(state.environments.len(), 3);
+        // The template's two environments (now workspace globals), the
+        // seeded global scope, and the collection's own variables —
+        // which surface as an environment in folder mode, as they do
+        // for every imported OpenCollection folder.
+        assert_eq!(state.environments.len(), 4);
         assert!(
             state.environments.iter().any(|e| e.is_active),
             "an environment starts active"

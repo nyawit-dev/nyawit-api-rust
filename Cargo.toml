@@ -191,6 +191,7 @@ nyawit-script.workspace = true
 
 [dev-dependencies]
 nyawit-testkit.workspace = true
+serde_yaml.workspace = true
 # Tests drive the app's tasks to completion.
 iced_runtime = "0.14"
 

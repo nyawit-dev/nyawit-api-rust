@@ -1,0 +1,4 @@
+pre_request_script: |
+  env.set("run_id", uuid())
+test_script: |
+  test("fast", duration < 2000)
