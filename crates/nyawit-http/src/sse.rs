@@ -131,10 +131,8 @@ impl SseParser {
                 self.has_data = true;
             }
             "event" => value.clone_into(&mut self.current.event),
-            "id" => {
-                if !value.contains('\0') {
-                    self.current.id = Some(value.to_owned());
-                }
+            "id" if !value.contains('\0') => {
+                self.current.id = Some(value.to_owned());
             }
             "retry" => {
                 if let Ok(ms) = value.parse::<u64>() {
