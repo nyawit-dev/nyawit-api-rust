@@ -171,10 +171,13 @@ impl Importer for Native {
     }
 
     fn sniff(&self, head: &str) -> Confidence {
-        match (
-            head.contains("\"collection\""),
-            head.contains("\"created_at\""),
-        ) {
+        // Native files are YAML (`collection:`/`created_at:`); legacy JSON
+        // exports carry the quoted spellings and still sniff the same way.
+        let has_collection = head.contains("\"collection\"")
+            || head.lines().any(|line| line.starts_with("collection:"));
+        let has_created_at =
+            head.contains("\"created_at\"") || head.contains("created_at:");
+        match (has_collection, has_created_at) {
             (true, true) => Confidence::Certain,
             (true, false) => Confidence::Possible,
             (false, _) => Confidence::No,

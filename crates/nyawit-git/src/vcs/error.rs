@@ -9,6 +9,8 @@ pub enum GitError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Yaml(#[from] serde_yaml::Error),
     #[error("{} does not exist (moved, deleted, or on a drive that isn't mounted)", .0.display())]
     Missing(PathBuf),
     #[error("{} is not a git repository", .0.display())]

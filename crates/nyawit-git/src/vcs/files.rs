@@ -1,8 +1,10 @@
-//! Collection files: `{id}.json` per collection at the top of the working
+//! Collection files: `{id}.yml` per collection at the top of the working
 //! tree. Nyawit API only replaces or deletes a file it can read back as the
 //! collection the file is named after, so whatever else shares the folder
 //! (a `package.json`, a file from a newer version, a merge conflict) is left
-//! alone.
+//! alone. The legacy `{id}.json` spelling still reads (and is replaced by
+//! the `.yml` file on the next write): JSON is flow-style YAML, so one
+//! reader takes both.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -19,7 +21,8 @@ use crate::atomic;
 
 /// Holds the global scripts. It sits beside the collection files and is
 /// told apart from them by name.
-const GLOBAL_SCRIPT_FILE: &str = "global.json";
+const GLOBAL_SCRIPT_FILE: &str = "global.yml";
+const LEGACY_GLOBAL_SCRIPT_FILE: &str = "global.json";
 const GLOBAL_SCRIPT_STEM: &str = "global";
 
 #[derive(Deserialize)]
@@ -74,19 +77,21 @@ pub struct UnreadableFile {
 impl UnreadableFile {
     /// The collection the file is named after; `None` for the global scripts.
     pub fn collection_id(&self) -> Option<&str> {
-        self.file
-            .strip_suffix(".json")
-            .filter(|stem| *stem != GLOBAL_SCRIPT_STEM)
+        let stem = self
+            .file
+            .strip_suffix(".yml")
+            .or_else(|| self.file.strip_suffix(".json"))?;
+        (stem != GLOBAL_SCRIPT_STEM).then_some(stem)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileProblem {
-    /// Not JSON: cut short, holding merge conflict markers, or never Nyawit API's.
+    /// Not YAML/JSON: cut short, holding merge conflict markers, or never Nyawit API's.
     Malformed(String),
-    /// JSON of another tool, such as a `package.json`.
+    /// A document of another tool, such as a `package.json`.
     Foreign,
-    /// Nyawit API-shaped JSON this version can't read, e.g. from a newer one.
+    /// Nyawit API-shaped document this version can't read, e.g. from a newer one.
     Unsupported(String),
     /// A collection file holding the collection with this other id.
     OtherCollection(String),
@@ -96,7 +101,7 @@ impl std::fmt::Display for UnreadableFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let file = &self.file;
         match &self.problem {
-            FileProblem::Malformed(e) => write!(f, "{file} is not valid JSON ({e})"),
+            FileProblem::Malformed(e) => write!(f, "{file} is not valid YAML ({e})"),
             FileProblem::Foreign => write!(f, "{file} belongs to another tool"),
             FileProblem::Unsupported(e) => {
                 write!(

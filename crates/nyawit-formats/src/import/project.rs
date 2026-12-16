@@ -1,6 +1,8 @@
 //! Whole project folders in and out: Nyawit API's native folder format
-//! (`nyawit.collection.json` plus `requests/*.nyawit.json`) and a Bruno
+//! (`nyawit.collection.yml` plus `requests/*.nyawit.yml`) and a Bruno
 //! `OpenCollection` YAML tree (its former `.bru` tree is no longer read).
+//! The legacy JSON spellings (`*.nyawit.json`) still import: JSON is
+//! flow-style YAML, so the same reader takes both.
 //!
 //! The app walks the folder and hands the files over as `(relative path,
 //! text)` pairs in walk order; nothing here touches the filesystem. Import
@@ -26,7 +28,15 @@ use nyawit_core::secrets::{is_credential_name, is_secret_value};
 use super::{ExportOptions, ImportOutcome, bruno, yaml};
 
 /// Root marker files, in detection order.
-const MARKERS: [&str; 3] = ["nyawit.collection.json", "opencollection.yml", "bruno.json"];
+const MARKERS: [&str; 4] = [
+    "nyawit.collection.yml",
+    "nyawit.collection.json",
+    "opencollection.yml",
+    "bruno.json",
+];
+
+const NATIVE_MANIFEST: &str = "nyawit.collection.yml";
+const LEGACY_MANIFEST: &str = "nyawit.collection.json";
 
 /// Export `collection` as a pure `OpenCollection` (Bruno) folder tree:
 /// the `opencollection.yml` root, one `.yml` per folder and request, and
@@ -65,16 +75,16 @@ pub fn export_opencollection_tree(
 }
 
 /// Import a whole project folder given as `(path, text)` pairs in walk
-/// order. Detection, in order: a native `nyawit.collection.json`, or a
-/// Bruno `OpenCollection` tree (an `opencollection.yml` root, or a
-/// `bruno.json` manifest beside YAML requests). A file that doesn't parse
-/// is skipped with a warning; a folder from which no request at all
-/// imports is an error.
+/// order. Detection, in order: a native `nyawit.collection.yml` (or its
+/// legacy `.json` spelling), or a Bruno `OpenCollection` tree (an
+/// `opencollection.yml` root, or a `bruno.json` manifest beside YAML
+/// requests). A file that doesn't parse is skipped with a warning; a
+/// folder from which no request at all imports is an error.
 pub fn import_project(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     let files = relative_files(files);
     if files
         .iter()
-        .any(|(path, _)| path == "nyawit.collection.json")
+        .any(|(path, _)| path == NATIVE_MANIFEST || path == LEGACY_MANIFEST)
     {
         import_native(&files)
     } else if files
@@ -84,14 +94,14 @@ pub fn import_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
         import_opencollection_project(&files)
     } else {
         Err(
-            "no nyawit.collection.json, opencollection.yml, or bruno.json found in the folder"
+            "no nyawit.collection.yml, opencollection.yml, or bruno.json found in the folder"
                 .to_owned(),
         )
     }
 }
 
 /// Export `collection` (with `environments`) as a project folder: native
-/// `nyawit.collection.json` + `requests/*.nyawit.json`, the mirrored
+/// `nyawit.collection.yml` + `requests/*.nyawit.yml`, the mirrored
 /// `OpenCollection` tree, `environments/<slug>.yml` and `.toml`, and a
 /// `README.md`. The pairs come back sorted by path.
 pub fn export_project(
@@ -111,8 +121,8 @@ pub fn export_project(
     });
     insert_file(
         &mut files,
-        "nyawit.collection.json".to_owned(),
-        pretty_json(&manifest),
+        NATIVE_MANIFEST.to_owned(),
+        yaml_text(&manifest),
     );
 
     let mut flat: Vec<(Vec<String>, &SavedRequest)> = Vec::new();
@@ -120,11 +130,11 @@ pub fn export_project(
     for (segments, request) in flat {
         let folder = segments.join("/");
         let path = format!(
-            "requests/{}-{}.nyawit.json",
+            "requests/{}-{}.nyawit.yml",
             native_slug(&request.name),
             short_id(&request.id)
         );
-        insert_file(&mut files, path, native_request_json(request, &folder));
+        insert_file(&mut files, path, native_request_yaml(request, &folder));
     }
 
     let root = json!({
@@ -393,13 +403,12 @@ fn merged_environment(
 // ── Native format ─────────────────────────────────────────────────────────────
 
 fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
-    let manifest_text = &files
+    let (manifest_name, manifest_text) = files
         .iter()
-        .find(|(path, _)| path == "nyawit.collection.json")
-        .expect("detection found the manifest")
-        .1;
-    let manifest: Value = serde_json::from_str(manifest_text)
-        .map_err(|e| format!("nyawit.collection.json is not valid JSON: {e}"))?;
+        .find(|(path, _)| path == NATIVE_MANIFEST || path == LEGACY_MANIFEST)
+        .expect("detection found the manifest");
+    let manifest: Value = yaml::to_json(manifest_text)
+        .map_err(|e| format!("{manifest_name} is not valid YAML: {e}"))?;
     let name = field_text(&manifest, "name");
     let name = if name.trim().is_empty() {
         "Imported from Nyawit API".to_owned()
@@ -417,7 +426,9 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     let mut docs = 0usize;
 
     for (path, text) in files {
-        if !path.starts_with("requests/") || !path.ends_with(".nyawit.json") {
+        if !path.starts_with("requests/")
+            || !(path.ends_with(".nyawit.yml") || path.ends_with(".nyawit.json"))
+        {
             continue;
         }
         match parse_native_request(text, &collection.id) {
@@ -466,9 +477,9 @@ struct ParsedNative {
 
 #[allow(clippy::too_many_lines)]
 fn parse_native_request(text: &str, collection_id: &str) -> Result<ParsedNative, String> {
-    let root: Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
+    let root: Value = yaml::to_json(text).map_err(|e| format!("not valid YAML: {e}"))?;
     if !root.is_object() {
-        return Err("a Nyawit request file is a JSON object".to_owned());
+        return Err("a Nyawit request file is a YAML object".to_owned());
     }
     let mut warnings = Vec::new();
     let name = {
@@ -1037,11 +1048,8 @@ fn first_text(value: &Value, keys: &[&str]) -> String {
 
 // ── Export helpers ────────────────────────────────────────────────────────────
 
-fn pretty_json(value: &Value) -> String {
-    format!(
-        "{}\n",
-        serde_json::to_string_pretty(value).expect("plain data always serializes")
-    )
+fn yaml_text(value: &Value) -> String {
+    serde_yaml::to_string(value).expect("plain data always serializes")
 }
 
 fn insert_file(files: &mut BTreeMap<String, String>, path: String, content: String) {
@@ -1112,7 +1120,7 @@ fn rows_json(rows: &[KeyValue]) -> Vec<Value> {
         .collect()
 }
 
-fn native_request_json(request: &SavedRequest, folder: &str) -> String {
+fn native_request_yaml(request: &SavedRequest, folder: &str) -> String {
     let value = json!({
         "schema_version": "1.0",
         "id": request.id,
@@ -1134,7 +1142,7 @@ fn native_request_json(request: &SavedRequest, folder: &str) -> String {
         "post_response_script": request.test_script,
         "folder": folder,
     });
-    pretty_json(&value)
+    yaml_text(&value)
 }
 
 fn native_body_value(request: &SavedRequest) -> Value {

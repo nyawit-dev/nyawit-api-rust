@@ -992,7 +992,7 @@ fn load_request_blame(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let (dir, path) = split_collection_path(&state.workspace_dir, &state.folder_collections, path);
-    let path_for_msg = state.collab_dialog.as_ref().map_or_default(|d| match d {
+    let path_for_msg = state.collab_dialog.as_ref().map_or_else(String::new, |d| match d {
         CollabDialog::RequestHistory { path, .. } => path.clone(),
         CollabDialog::Conflicts { .. } => String::new(),
     });

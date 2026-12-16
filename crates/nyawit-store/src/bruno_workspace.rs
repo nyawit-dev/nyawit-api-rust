@@ -369,7 +369,7 @@ fn atomic_write(path: &Path, text: &str) -> Result<()> {
     let tmp = dir.join(format!(
         ".{}.tmp-{}",
         path.file_name()
-            .map_or_default(|n| n.to_string_lossy().into_owned()),
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         std::process::id()
     ));
     fs::write(&tmp, text).map_err(|e| BrunoWorkspaceError::io("write", &tmp, e))?;

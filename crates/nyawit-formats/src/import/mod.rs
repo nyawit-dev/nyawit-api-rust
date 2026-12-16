@@ -117,35 +117,42 @@ impl<'a> From<&'a ImportedCollection> for NativeCollectionRef<'a> {
     }
 }
 
-/// One collection in Nyawit API's native format.
+/// One collection in Nyawit API's native format (YAML, `*.nyawit.yml`).
 pub fn native_export(collection: &ImportedCollection, options: ExportOptions) -> String {
     let collection = options.apply(collection);
-    serde_json::to_string_pretty(&NativeCollectionRef::from(&*collection))
+    serde_yaml::to_string(&NativeCollectionRef::from(&*collection))
         .expect("plain data always serializes")
 }
 
-/// Every collection as one JSON array, which [`native_import`] reads back.
+/// Every collection as one YAML sequence, which [`native_import`] reads back.
 pub fn native_export_all(collections: &[ImportedCollection], options: ExportOptions) -> String {
     let collections: Vec<_> = collections.iter().map(|c| options.apply(c)).collect();
     let files: Vec<NativeCollectionRef<'_>> = collections.iter().map(|c| (&**c).into()).collect();
-    serde_json::to_string_pretty(&files).expect("plain data always serializes")
+    serde_yaml::to_string(&files).expect("plain data always serializes")
 }
 
-/// A native collection file: one collection, or an array of them.
-pub fn native_import(json: &str) -> Result<Vec<ImportedCollection>, String> {
+/// A native collection file: one collection, or a sequence of them. YAML is
+/// the native format; the legacy JSON files parse through the same YAML
+/// reader (JSON is flow-style YAML), so old `*.nyawit.json` exports still
+/// import.
+pub fn native_import(text: &str) -> Result<Vec<ImportedCollection>, String> {
     let convert = |file: NativeCollectionFile| ImportedCollection {
         collection: file.collection,
         requests: file.requests,
         groups: file.groups,
     };
-    let files = if json.trim_start().starts_with('[') {
-        serde_json::from_str::<Vec<NativeCollectionFile>>(json)
-    } else {
-        serde_json::from_str::<NativeCollectionFile>(json).map(|file| vec![file])
+    let err = |e: String| format!("Not a Nyawit API collection: {e}");
+    let value = yaml::to_json(text).map_err(err)?;
+    let files: Vec<NativeCollectionFile> = match value {
+        serde_json::Value::Array(_) => {
+            serde_json::from_value(value).map_err(|e| err(e.to_string()))?
+        }
+        serde_json::Value::Object(_) => vec![
+            serde_json::from_value(value).map_err(|e| err(e.to_string()))?,
+        ],
+        _ => return Err(err("expected a collection object or list".to_owned())),
     };
-    files
-        .map(|files| files.into_iter().map(convert).collect())
-        .map_err(|e| format!("Not a Nyawit API collection: {e}"))
+    Ok(files.into_iter().map(convert).collect())
 }
 
 /// A collection file in any supported format: see [`FormatRegistry::import`].

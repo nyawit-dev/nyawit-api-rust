@@ -1,4 +1,4 @@
-﻿//! `nyawit-cli` end to end: the built binary against a local server.
+//! `nyawit-cli` end to end: the built binary against a local server.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -559,4 +559,3 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
         serde_json::json!([{ "name": "global", "passed": true }])
     );
 }
-

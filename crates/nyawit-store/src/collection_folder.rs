@@ -131,7 +131,7 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
         for path in entries {
             let name = path
                 .file_name()
-                .map_or_default(|n| n.to_string_lossy().into_owned());
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             if path.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
                     collect(&path, root, out)?;
@@ -447,7 +447,7 @@ fn atomic_write(path: &Path, text: &str) -> Result<()> {
     let tmp = dir.join(format!(
         ".{}.tmp-{}",
         path.file_name()
-            .map_or_default(|n| n.to_string_lossy().into_owned()),
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         std::process::id()
     ));
     fs::write(&tmp, text).map_err(|e| CollectionFolderError::io("write", &tmp, e))?;
