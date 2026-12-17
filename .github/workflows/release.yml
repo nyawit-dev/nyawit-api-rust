@@ -194,7 +194,12 @@ jobs:
     needs: prepare
     permissions:
       contents: write
-    runs-on: macos-latest
+    # macos-15, bukan macos-latest: pool arm64 macos-latest (macOS 26)
+    # kehabisan kapasitas sejak Nov 2026 — job antre ~15 menit lalu
+    # di-cancel GitHub tanpa pernah dapat runner. Label tetap macos-15
+    # memakai pool berbeda dan terbukti dapat runner.
+    runs-on: macos-15
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
