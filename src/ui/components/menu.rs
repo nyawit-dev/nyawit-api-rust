@@ -259,6 +259,17 @@ pub fn place(anchor: Rectangle, size: Size, align: Align, viewport: Size) -> Poi
     Point::new(x.clamp(0.0, (viewport.width - size.width).max(0.0)), y)
 }
 
+/// The tallest a panel under `anchor` may be and still fit inside
+/// `viewport`: whichever side of the anchor, below or above, has more
+/// room. A panel taller than this would run off the window edge, so
+/// [`PanelOverlay::layout`] caps its height here and the panel's own
+/// content scrolls within the cap.
+fn available_height(anchor: Rectangle, viewport: Size) -> f32 {
+    let below = (viewport.height - anchor.y - anchor.height - GAP).max(0.0);
+    let above = (anchor.y - GAP).max(0.0);
+    below.max(above)
+}
+
 struct Popover<'a, M> {
     anchor: Element<'a, M>,
     panel: Option<Element<'a, M>>,
@@ -422,7 +433,13 @@ struct PanelOverlay<'a, 'b, M> {
 
 impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay<'_, '_, M> {
     fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
-        let limits = layout::Limits::new(Size::ZERO, bounds);
+        // Cap the panel at the room on the roomier side of the anchor, so
+        // a long menu (the workspace switcher's, say) stays inside the
+        // window and scrolls instead of spilling past its bottom edge.
+        let limits = layout::Limits::new(
+            Size::ZERO,
+            Size::new(bounds.width, available_height(self.anchor, bounds)),
+        );
         let node = self
             .panel
             .as_widget_mut()
@@ -519,6 +536,16 @@ mod tests {
             0.0,
             "clamped inside"
         );
+    }
+
+    #[test]
+    fn a_panel_gets_the_roomier_side_of_its_anchor() {
+        // A titlebar trigger: nearly the whole window is below it.
+        let titlebar = Rectangle::new(Point::new(10.0, 8.0), Size::new(80.0, 36.0));
+        assert_eq!(available_height(titlebar, VIEW), 900.0 - 8.0 - 36.0 - GAP);
+        // A trigger near the bottom flips the room to above it.
+        let near_bottom = Rectangle::new(Point::new(1400.0, 860.0), Size::new(30.0, 24.0));
+        assert_eq!(available_height(near_bottom, VIEW), 860.0 - GAP);
     }
 
     #[test]

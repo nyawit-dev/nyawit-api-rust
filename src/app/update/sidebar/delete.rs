@@ -89,10 +89,84 @@ fn delete_collection(state: &mut AppState, id: &str) {
     state.collections.retain(|c| c.id != id);
     state.requests.remove(id);
     crate::app::update::git::forget_collection(state, id);
+    // A folder collection lives on disk, not just in the store: the
+    // store change below removes nothing there, so without this the
+    // folder (and its manifest entry) would bring the collection back
+    // on the next load.
+    let notes = remove_collection_folder(state, id);
     close_menu_if(state, |menu| {
         menu == id || group_ids.iter().any(|g| g == menu)
     });
     state.write(vec![Change::DeleteCollection { id: id.to_owned() }]);
+    if !notes.is_empty() {
+        state.status_message = Some(notes.join("; "));
+    }
+}
+
+/// Physically removes a deleted folder collection: its folder on disk,
+/// its entry in the Bruno workspace manifest (when it has one), its
+/// entry in the opened-folders registry, and the environments that
+/// lived in it. Returns notes for anything that could not be removed;
+/// the collection is already gone from the UI either way, so a failure
+/// here must surface rather than silently leave a folder that a later
+/// reload would resurrect.
+fn remove_collection_folder(state: &mut AppState, id: &str) -> Vec<String> {
+    let Some(root) = state.folder_collections.remove(id) else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    let folder_envs: Vec<String> = state
+        .folder_environments
+        .iter()
+        .filter(|(_, owner)| *owner == &root)
+        .map(|(env, _)| env.clone())
+        .collect();
+    for env in &folder_envs {
+        state.folder_environments.remove(env);
+    }
+    state.environments.retain(|e| !folder_envs.contains(&e.id));
+    let registered = state
+        .collection_folders
+        .recent()
+        .iter()
+        .any(|folder| folder.path == root);
+    if registered && let Err(e) = state.collection_folders.remove(&root) {
+        notes.push(format!(
+            "Couldn't forget the opened collection folder {}: {e}",
+            root.display()
+        ));
+    }
+    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
+        && let Err(e) =
+            nyawit_store::bruno_workspace::remove_collection(&state.workspace_dir, &root)
+    {
+        notes.push(format!(
+            "Couldn't remove the collection from {}: {e}",
+            state
+                .workspace_dir
+                .join(nyawit_store::bruno_workspace::WORKSPACE_YML)
+                .display()
+        ));
+    }
+    if root == state.workspace_dir {
+        notes.push(format!(
+            "Refusing to delete the workspace folder itself ({}); the collection folder inside it was left in place.",
+            root.display()
+        ));
+    } else if root.exists() && !nyawit_store::collection_folder::is_collection_folder(&root) {
+        notes.push(format!(
+            "{} is no longer a collection folder, so it was left in place.",
+            root.display()
+        ));
+    } else if root.exists()
+        && let Err(e) = std::fs::remove_dir_all(&root)
+    {
+        notes.push(format!(
+            "Couldn't delete the collection folder {}: {e}",
+            root.display()
+        ));
+    }
+    notes
 }
 
 fn delete_folder(state: &mut AppState, id: &str) {
