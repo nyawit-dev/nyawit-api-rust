@@ -1,11 +1,17 @@
-# Nyawit workspace format (v1)
+# Nyawit workspace format (v1) — legacy, migrated on open
 
-A workspace is a plain folder of nested YAML files — Nyawit's own format,
+> This format is no longer written. The storage model is now Bruno's
+> OpenCollection YAML (`workspace.yml` + `collections/<name>/opencollection.yml`,
+> see `docs/BRUNO-WORKSPACE-MODEL.md`). A workspace in the format below is
+> migrated automatically the first time it is opened: the Bruno layout is
+> written, these files are backed up under `.nyawit/native-backup-<millis>/`,
+> then removed. The description is kept so the backup stays readable.
+> Bruno's former `.bru` DSL folders are likewise read and migrated to YAML
+> on first save.
+
+A workspace was a plain folder of nested YAML files — Nyawit's own format,
 designed to be committed to git and shared with a team. One file per
-request, folder, collection and environment keeps diffs and merges small.
-Bruno OpenCollection `.yaml` / `.yml` import and export remain available
-as interchange formats; Bruno's former `.bru` DSL files are no longer
-read. This is the native storage.
+request, folder, collection and environment kept diffs and merges small.
 
 ## Layout
 

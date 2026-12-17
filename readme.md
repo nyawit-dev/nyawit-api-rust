@@ -29,7 +29,8 @@ Nothing you do in it leaves your machine.
 
 ## Unreleased changes
 
-- **Removed: Flows, the mock server, and Bruno `.bru` files.** These were cut to keep the app focused; saved flows are dropped by a database migration on first launch. Bruno collections in the OpenCollection YAML format still import and export — convert `.bru` collections with Bruno itself first.
+- **Bruno/OpenCollection YAML storage.** Workspaces and collections are Bruno folders (`workspace.yml`, `opencollection.yml`, one YAML file per request) that open directly in Bruno and here, with no import/export step and no ids in the files. Legacy Bruno `.bru` folders open too and migrate to YAML on first save; the former Nyawit-native workspace format migrates automatically on open, with a backup. Saved response examples are stored in the request file, as in Bruno.
+- **Removed: Flows and the mock server.** These were cut to keep the app focused.
 
 ## Free, and staying that way
 
@@ -204,7 +205,7 @@ The Linux archive holds the binary, its icon and desktop entry, and `install-des
 You need:
 
 - [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer. Nyawit API uses edition 2024 and let chains, and some dependencies need 1.88. The latest stable Rust works.
-- A C compiler and CMake. git2 builds vendored libgit2 and OpenSSL, and rusqlite bundles SQLite, all from source.
+- A C compiler and CMake. git2 builds vendored libgit2 and OpenSSL from source.
 - On Linux, the system libraries listed below.
 
 The scripting engine and the editor fork come from `rust-man-org` repos on GitHub. Cargo fetches them, so there is nothing extra to clone.
@@ -248,7 +249,7 @@ cargo test --workspace
 - **GUI.** [iced](https://github.com/iced-rs/iced) 0.14, drawn with wgpu.
 - **HTTP.** reqwest with rustls.
 - **WebSocket.** tokio-tungstenite.
-- **Storage.** rusqlite with bundled SQLite, the source of truth for your data.
+- **Storage.** Bruno/OpenCollection YAML folders are the source of truth; session, history and other machine-local state live in the app data directory, outside the project folder.
 - **Collection version control.** git2 (vendored libgit2 and OpenSSL) for local commits, and your system git for remotes.
 - **Code editor and highlighting.** Nyawit API's [iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman) fork (upstream by LuDog71), pinned to a tag and backed by syntect.
 - **Self update.** self-replace.

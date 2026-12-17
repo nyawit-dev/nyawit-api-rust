@@ -1,82 +1,109 @@
-# Workspace & collection model — terminology (experiment)
+# Workspace & collection model — Bruno/OpenCollection YAML
 
-Status: discussion notes only. Nothing in this document changes code
-or on-disk formats yet; it records the agreed vocabulary so the
-planned experiment can proceed without disturbing `development`.
+Status: implemented on `development`. The storage model is Bruno's:
+a workspace is a folder with `workspace.yml`, a collection is a folder
+with `opencollection.yml`, requests and folders are YAML files in that
+tree, and environments are YAML files under `environments/`. The same
+folder opens in Bruno and in Nyawit API with no import/export step.
 
-## Bruno's model (docs.usebruno.com, Bruno 3.x/4.x)
+The shape below was verified against the Bruno 4.4.0 desktop app and
+the official `@usebruno/cli` 4.4.0 (`bru`) running in a VM: workspace,
+collection, folder, request, environment and saved-example files were
+created in Bruno and read back here, and folders written here were run
+by `bru`.
 
-- **Collection** — always a folder on disk (`opencollection.yml`, or
-  `bruno.json` in the legacy format), holding requests, folders and
-  its own `environments/`. A collection can be created inside the
-  active workspace or at a custom location anywhere, and can be
-  opened directly from an existing folder (Open Collection scans
-  nested folders for `opencollection.yml` / `bruno.json`).
-- **Workspace** — a container/grouping of collections (and API
-  specs). Two kinds:
-  - *Default Workspace*: created automatically, stored in Bruno's
-    application-data folder, cannot be closed or deleted.
-  - *Custom Workspace*: stored at a chosen location (default
-    `~/Documents/bruno`). On disk it is a folder:
-    `workspace.yml` (name + list of collections + specs),
-    `collections/`, and `environments/`. Collection paths in
-    `workspace.yml` may point inside (`collections/<name>`) or
-    outside (`../../other-projects/<name>`) that folder; Bruno's
-    "Move into Workspace" copies an external collection under
-    `<workspace>/collections/<name>` and re-registers its path.
-- **Global environments** — since Bruno 3.0 they live in the
-  workspace's own `environments/` folder: workspace-scoped,
-  version-controllable, selection persisted per workspace. (Bruno
-  2.x kept them app-global in the application-data folder.)
-- **Collection environments** — `environments/*.yml|*.bru` inside
-  the collection folder; only that collection's requests use them.
-  A collection may also carry a *default environment* in its
-  config (`bruno.json` / `extensions.bruno.defaultEnvironment`),
-  applied when no recent selection exists.
+## Layout
 
-So: only the collection must be a folder. A custom workspace is
-also a folder on disk, but it is a grouping whose collection
-entries may live inside or outside it.
+```text
+my-workspace/
+  workspace.yml            opencollection: 1.0.0, info {name, type: workspace},
+                           collections [{name, path, remote?}], specs, docs
+  .gitignore               Bruno's, verbatim
+  collections/
+    auth-service/
+      opencollection.yml   info {name}, bundled: false,
+                           extensions.bruno.ignore [node_modules, .git],
+                           request.variables = collection variables
+      .gitignore
+      environments/
+        dev.yml            name + variables [{name, value|secret, description,
+                           enabled, type}], optional extends
+      users/
+        folder.yml         info {name, type: folder, seq}, request {auth: inherit}
+        list-users.yml     info {name, type: http, seq}, http {method, url,
+                           headers, params, body, auth}, settings, runtime
+                           scripts, examples (saved responses)
+  environments/            workspace (global) environments, same file shape
+    dev.yml
+```
 
-## Agreed vocabulary for Nyawit
+- Identity is the file's place: workspace/collection/folder/request
+  are found by path and name. No id is written to any project file.
+  In memory the app derives a deterministic id from the folder path
+  plus the name chain so open tabs and history can refer to a request;
+  renaming or moving inside the app remaps those references.
+- `info.seq` orders siblings, folders and requests interleaved, as in
+  Bruno.
+- Unknown keys Bruno writes (for example `specs`, `docs`, or fields a
+  newer Bruno adds to `workspace.yml`) are preserved verbatim when the
+  manifest is rewritten.
+- Collection paths in `workspace.yml` are relative when the collection
+  lives under the workspace, absolute when it lives elsewhere — the
+  same as Bruno writes them. A `remote` entry records a collection's
+  own Git repository ("Connect to Git").
 
-| Term | Meaning |
-|---|---|
-| Workspace | Grouping of collections + the workspace's global environments; on disk currently a folder (native or Bruno `workspace.yml`) holding globals, session state, and optionally collections |
-| Collection | Always a folder on disk (`opencollection.yml` / `bruno.json`, or a native subfolder of a native workspace), holding requests + its own `environments/` |
-| Global (env) | Workspace-scoped environment variables — this workspace only, never shared across workspaces |
-| Collection env | Environment variables owned by one collection, applied to that collection's requests |
+## What is not in the project folder
 
-## Where Nyawit is now (development tip `b1bca5f`)
+Session (open tabs), history, the active-environment choice and other
+machine-local state live outside the workspace folder, in the app data
+directory under a per-workspace state root. Nothing Nyawit-specific is
+written into the workspace or collection folders, so Bruno reads them
+as its own.
 
-- Native workspaces are folders under the app-data dir
-  (`workspaces/<id>/`, see `docs/WORKSPACE-FORMAT.md`); Bruno
-  workspace folders (`workspace.yml` + `collections/` +
-  `environments/`) open as workspaces too.
-- Collections can live inside a workspace folder
-  (`collections/<slug-id>/` native, or manifest-listed Bruno
-  folders) or as standalone registered folders opened beside the
-  workspace (`CollectionFolderRegistry`, managed from the Collections
-  panel's "New" menu).
-- Environments resolve as: workspace global scope (id `global`,
-  loads per workspace) → collection variables → the collection's
-  folder environments → the explicitly active environment
-  (`feat(env): scope environments per collection`, `4334227`).
-  The picker only offers workspace envs + the active tab
-  collection's envs.
+Environment secrets follow Bruno: a secret variable is written as a
+name with `secret: true` and no value. The value must be filled in on
+each machine; it is not stored in the file.
 
-## Open decisions for the experiment
+## Legacy formats
 
-1. Should a workspace become purely logical (registry entry +
-   app-data state, no folder of its own), with every collection a
-   standalone folder like Bruno's "open collection" flow — or does
-   the workspace folder stay the default home, with external
-   collection folders as the exception?
-2. **Servertest (decided):** use the standalone folder at
-   `Sampel/Servertest/collection/` registered as an opened external
-   collection folder (`CollectionFolderRegistry`), rather than keeping
-   a nested copy inside the `"test api"` workspace folder.
-3. Should a collection's folder environment be *auto-applied*
-   (current Nyawit behaviour after `4334227`) or follow Bruno's
-   *default environment* fallback (only when no recent selection
-   exists)?
+- Bruno `.bru` folders (with `bruno.json`) open directly. They are
+  read in place; the first save writes the YAML tree above and removes
+  the `.bru` files it replaced. `bruno.json` is left untouched.
+- The former Nyawit-native workspace (`workspace.nyawit.yaml` plus
+  `*.nyawit.yaml` files carrying UUIDs, the Rustman inheritance) is
+  migrated once, automatically, when opened: the Bruno layout is
+  written, the native files are backed up under
+  `.nyawit/native-backup-<millis>/` inside the workspace, then removed.
+  See `docs/WORKSPACE-FORMAT.md` for the legacy format description.
+- Postman, OpenAPI, Insomnia and the other import/export formats are
+  unchanged; opening a Bruno folder is not an import.
+
+## Saved response examples
+
+A response can be saved as a named example on its request, as in
+Bruno: from the response panel's Save Response action, with a name and
+description. Examples are stored in the request file under
+`examples:` (`name`, `description`, `request {url, method, headers,
+params, body}`, `response {status, statusText, headers, body {type,
+data}}`) — Bruno's schema, readable and writable by both apps. They
+appear nested under the request in the sidebar with their status code;
+opening one shows the saved request and response, and it can be
+renamed, deleted, or tried as a transient tab that is never written
+to disk. Examples in legacy `.bru` files are read and migrate to the
+YAML shape on save.
+
+## Known limits
+
+- Bruno's CLI runs a collection folder, not a workspace root
+  ("You can run only at the root of a collection"); `nyawit-cli` runs
+  either.
+- Folder-level defaults in YAML `folder.yml` (headers/auth/scripts
+  beyond `auth: inherit`) are not inherited yet; `.bru` folder
+  defaults are.
+- Bruno `docs`, tags and assertions have no full home in the app yet:
+  assertions in `.bru` files become test-script comments, `docs`
+  fields are reported on import.
+- Digest, NTLM, AWS SigV4, OAuth1 and WSSE auth cannot be sent yet;
+  importing them warns instead of silently dropping them.
+- A collection's import provenance (`source`) is kept in memory and in
+  the migration backup only; Bruno's files have no place for it.
