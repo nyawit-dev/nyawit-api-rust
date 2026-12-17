@@ -1,7 +1,9 @@
-use iced::Element;
+use iced::widget::{button, container, row, text};
+use iced::{Alignment, Element, Length, Padding};
 
 use rust_i18n::t;
 
+use crate::app::AppState;
 use crate::message::{
     FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, RunnerMsg, SidebarMsg,
     WorkspaceMsg,
@@ -10,7 +12,9 @@ use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
-use crate::ui::theme::{Tokens, UI_FONT};
+use crate::ui::theme::{
+    CONTROL_LG, ICON_MD, SPACE_MD, SPACE_XS, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM,
+};
 
 use super::model::{Row, RowKind};
 
@@ -115,8 +119,8 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
 }
 
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
-pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
-    let entries = vec![
+pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
+    let mut entries = vec![
         Item::new(
             t!("sidebar.collections.menu.new_request").to_string(),
             Message::Request(RequestMsg::NewTab),
@@ -174,8 +178,80 @@ pub fn new_menu(t: &'static Tokens) -> Element<'static, Message> {
         )
         .icon(icons::export())
         .into(),
+        Entry::Separator,
+        Entry::Section("COLLECTION FOLDERS".to_owned()),
     ];
-    menu::panel(t, entries, NEW_MENU_WIDTH)
+    let active_folder = state
+        .collection_folders
+        .active()
+        .map(|info| info.path.as_path());
+    for folder in state.collection_folders.recent() {
+        entries.push(Entry::Custom(collection_folder_row(
+            t,
+            folder,
+            active_folder == Some(folder.path.as_path()),
+        )));
+    }
+    entries.push(
+        Item::new(
+            "Open collection folder…",
+            Message::Workspace(WorkspaceMsg::CollectionFolderPick),
+        )
+        .icon(icons::folder())
+        .into(),
+    );
+    entries.push(
+        Item::new(
+            "Convert active collection to folder…",
+            Message::Workspace(WorkspaceMsg::CollectionConvertPick),
+        )
+        .icon(icons::folder())
+        .into(),
+    );
+    menu::scrollable_panel(t, entries, NEW_MENU_WIDTH)
+}
+
+/// One registered collection folder: clicking opens it (the active one
+/// is checked), the trash forgets it — the folder's files and git
+/// history stay exactly where they are.
+fn collection_folder_row(
+    t: &'static Tokens,
+    folder: &nyawit_store::CollectionFolderInfo,
+    active: bool,
+) -> Element<'static, Message> {
+    let mut content = row![
+        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
+        text(folder.name.clone())
+            .size(TEXT_SM + 1.0)
+            .font(if active { UI_FONT_MEDIUM } else { UI_FONT })
+            .color(t.text)
+            .width(Length::Fill)
+            .wrapping(iced_core::text::Wrapping::None),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    if active {
+        content = content.push(icons::check().size(TEXT_SM).color(t.accent_text));
+    }
+    let open = button(container(content).center_y(Length::Fill))
+        .on_press(Message::Workspace(WorkspaceMsg::CollectionFolderOpen(
+            folder.path.clone(),
+        )))
+        .width(Length::Fill)
+        .height(CONTROL_LG)
+        .padding(Padding::from([0.0, SPACE_MD]))
+        .style(move |_, status| menu::item_style(t, status));
+    let forget = menu::row_action(
+        t,
+        icons::trash(),
+        format!("Forget '{}'", folder.name),
+        Message::Workspace(WorkspaceMsg::CollectionFolderRemove(folder.path.clone())),
+        true,
+    );
+    row![open, forget]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {

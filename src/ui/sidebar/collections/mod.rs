@@ -74,7 +74,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
             };
             button::style(t, Variant::Secondary, status)
         });
-    let panel = open.then(|| menu::new_menu(t));
+    let panel = open.then(|| menu::new_menu(state, t));
     let new = menus::popover(
         trigger,
         panel,
@@ -375,5 +375,47 @@ mod tests {
             "an offset past the end shows the end"
         );
         assert_eq!(blocks_near(0.0, f32::INFINITY, 2_000), 0..125);
+    }
+
+    #[test]
+    fn the_collections_new_menu_hosts_collection_folders_and_actions() {
+        let dir = TempDir::new("collections-new-menu");
+        let folder = dir.path().join("servertest");
+        nyawit_store::collection_folder::create(&folder, "Servertest").unwrap();
+
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state
+            .collection_folders
+            .open(&folder, "Servertest")
+            .unwrap();
+
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            menu::new_menu(&state, state.tokens()),
+            iced::Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut f = Frame::default();
+        ui.operate(&renderer, &mut f);
+        assert!(f.texts.iter().any(|t| t == "COLLECTION FOLDERS"), "{:?}", f.texts);
+        assert!(f.texts.iter().any(|t| t == "Servertest"), "{:?}", f.texts);
+        assert!(
+            f.texts.iter().any(|t| t == "Open collection folder…"),
+            "{:?}",
+            f.texts
+        );
+        assert!(
+            f.texts
+                .iter()
+                .any(|t| t == "Convert active collection to folder…"),
+            "{:?}",
+            f.texts
+        );
     }
 }

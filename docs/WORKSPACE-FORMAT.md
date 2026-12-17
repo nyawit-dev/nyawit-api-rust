@@ -150,7 +150,7 @@ actions and request history resolve to the active collection's own
 folder. Folder environments merge at load beside the workspace's own
 (tracked by stable id) and save back to their folder's `environments/`;
 the store path drops writes for them so no shadow copy lands in the
-workspace files. The workspace menu's "Convert active collection to
+workspace files. The Collections menu's "Convert active collection to
 folder…" moves a workspace-native collection into a new folder under a
 picked parent (refusing an occupied target), registers it, and removes
 the workspace copy.

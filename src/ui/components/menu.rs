@@ -12,8 +12,12 @@ use iced::{
 };
 
 use crate::ui::theme::{
-    CONTROL_LG, CONTROL_SM, RADIUS_LG, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
+    CONTROL_LG, CONTROL_SM, ICON_MD, RADIUS_LG, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_CAPTION,
+    TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
+
+/// Size of an inline trailing action button inside a menu row.
+pub const ROW_ACTION: f32 = 28.0;
 
 /// Gap between the trigger and the panel.
 const GAP: f32 = SPACE_XS;
@@ -28,6 +32,8 @@ pub enum Align {
 pub enum Entry<'a, M> {
     Item(Box<Item<'a, M>>),
     Separator,
+    Section(String),
+    Custom(Element<'a, M>),
 }
 
 pub struct Item<'a, M> {
@@ -105,14 +111,56 @@ pub fn panel<'a, M: Clone + 'a>(
     entries: Vec<Entry<'a, M>>,
     width: f32,
 ) -> Element<'a, M> {
+    panel_frame(t, entry_column(t, entries), width)
+}
+
+/// Like [`panel`], but scrolls vertically within the popover's height cap.
+pub fn scrollable_panel<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    entries: Vec<Entry<'a, M>>,
+    width: f32,
+) -> Element<'a, M> {
+    panel_frame(
+        t,
+        crate::ui::components::scroll::vertical(t, entry_column(t, entries)).into(),
+        width,
+    )
+}
+
+fn entry_column<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    entries: Vec<Entry<'a, M>>,
+) -> Element<'a, M> {
     let rows = entries.into_iter().map(|entry| match entry {
         Entry::Item(item) => item_view(t, *item),
         Entry::Separator => container(raised_hairline(t))
             .padding([SPACE_XS, 0.0])
             .into(),
+        Entry::Section(title) => container(
+            text(title)
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(t.on_raised.text_muted),
+        )
+        .padding(Padding {
+            top: SPACE_XS,
+            right: SPACE_MD,
+            bottom: SPACE_XS,
+            left: SPACE_MD,
+        })
+        .into(),
+        Entry::Custom(element) => element,
     });
+    column(rows).width(Length::Fill).into()
+}
+
+fn panel_frame<'a, M: 'a>(
+    t: &'a Tokens,
+    content: Element<'a, M>,
+    width: f32,
+) -> Element<'a, M> {
     // iced draws the border inside the padding; CSS draws it outside.
-    container(column(rows).width(Length::Fill))
+    container(content)
         .padding(SPACE_XS + crate::ui::theme::HAIRLINE)
         .width(width)
         .style(move |_| panel_style(t))
@@ -156,7 +204,7 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
         .into()
 }
 
-fn item_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {
+pub fn item_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     iced::widget::button::Style {
         background: matches!(status, Status::Hovered | Status::Pressed)
@@ -168,6 +216,45 @@ fn item_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget:
         },
         ..Default::default()
     }
+}
+
+/// A small icon button on the raised menu surface (rename, delete, forget).
+pub fn row_action<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    icon: Text<'a>,
+    label: String,
+    on_press: M,
+    danger: bool,
+) -> Element<'a, M> {
+    let btn = button(
+        container(icon.size(ICON_MD))
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .on_press(on_press)
+    .width(ROW_ACTION)
+    .height(ROW_ACTION)
+    .padding(0)
+    .style(move |_, status| {
+        use iced::widget::button::Status;
+        let hovered = matches!(status, Status::Hovered | Status::Pressed);
+        iced::widget::button::Style {
+            background: hovered.then_some(Background::Color(t.on_raised.hover)),
+            text_color: if danger && hovered {
+                t.on_raised.status.error
+            } else if hovered {
+                t.text
+            } else {
+                t.on_raised.text_muted
+            },
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    });
+    crate::ui::components::tooltip::tooltip(t, btn, label, None)
 }
 
 fn raised_hairline<'a, M: 'a>(t: &'a Tokens) -> Element<'a, M> {
