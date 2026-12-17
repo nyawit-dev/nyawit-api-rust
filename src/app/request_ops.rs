@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use iced::Task;
-use nyawit_core::domain::environment::{AppEnvironment, global_environment, merged_variables};
+use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::model::{Auth, Request};
 use nyawit_core::run::{Runner, SendOptions};
 use nyawit_core::script::prepare;
@@ -316,6 +316,14 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     }
     let global_script = state.global_pre_request_editor.text();
     let mut model = state.tabs.active_tab().to_request();
+    // `to_request` leaves the collection id empty (tabs carry theirs in
+    // `saved_as`); the scoped layers below key off the tab's collection.
+    let tab_collection_id = state
+        .tabs
+        .active_tab()
+        .saved_as
+        .as_ref()
+        .map(|(id, _)| id.clone());
     let env = state.environments.iter_mut().find(|e| e.is_active);
     let env_id = env.as_ref().map(|e| e.id.clone());
     let scripts = prepare(&Engine, &global_script, &mut model, env);
@@ -328,24 +336,17 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         fail_before_sending(state, error);
         return Task::none();
     }
-    let active_env = state.active_env().cloned();
-    // Resolution layers, lowest first: the global scope, this request's
-    // collection variables, then the active environment as the pre-request
+    // Resolution layers, lowest first: this workspace's global scope,
+    // this request's collection variables, its collection folder
+    // environments, then the active environment as the pre-request
     // scripts left it. The scripts themselves ran against the active
     // environment alone above, so what they wrote is still saved there;
     // the merged view is only what gets resolved and sent.
-    let global_env = global_environment(&state.environments).cloned();
-    let collection_variables = state
-        .collections
-        .iter()
-        .find(|c| c.id == model.collection_id.as_str())
-        .map_or_else(Default::default, |c| c.variables.clone());
-    let scoped_env = merged_variables(
-        &collection_variables,
-        global_env.as_ref(),
-        active_env.as_ref(),
-    )
-    .map(|env| crate::domain::environment::with_process_env(&env, &state.process_env));
+    let scoped_env = state.scoped_env_for(
+        tab_collection_id
+            .as_deref()
+            .or(Some(model.collection_id.as_str())),
+    );
     if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
         state.status_message = Some(warning);
     }
@@ -798,6 +799,102 @@ mod tests {
                 .is_some_and(|m| m.contains("PAC check failed")),
             "the status line says why PAC was skipped: {:?}",
             state.status_message
+        );
+    }
+
+    /// A collection folder's own environment (`environments/*.yml` in
+    /// the folder) applies to that collection's requests with no
+    /// active environment chosen, and never leaks into another
+    /// collection's resolution or picker list.
+    #[test]
+    fn a_send_resolves_its_collection_folder_environment_without_an_active_one() {
+        use crate::domain::collection::Collection;
+
+        let dir = TempDir::new("send-collection-env");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let (url, server) =
+            serve_once(&b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..]);
+        let root = dir.path().join("servertest-folder");
+        state.collections = vec![Collection {
+            id: "servertest".into(),
+            name: "Servertest".into(),
+            created_at: 0,
+            source: None,
+            variables: Default::default(),
+        }];
+        state
+            .folder_collections
+            .insert("servertest".to_owned(), root.clone());
+        state.environments = vec![
+            AppEnvironment {
+                id: "oc-env".into(),
+                name: "Servertest".into(),
+                variables: [("base_url".to_owned(), url)].into(),
+                is_active: false,
+                var_meta: Default::default(),
+                extends: None,
+            },
+            AppEnvironment {
+                id: "oc-other".into(),
+                name: "Other".into(),
+                variables: [("base_url".to_owned(), "http://127.0.0.1:9".to_owned())].into(),
+                is_active: false,
+                var_meta: Default::default(),
+                extends: None,
+            },
+        ];
+        state
+            .folder_environments
+            .insert("oc-env".to_owned(), root.clone());
+        state
+            .folder_environments
+            .insert("oc-other".to_owned(), dir.path().join("other-folder"));
+
+        let tab = state.tabs.active_tab_mut();
+        tab.saved_as = Some(("servertest".to_owned(), "req-1".to_owned()));
+        tab.url = "{{base_url}}/thing".into();
+
+        let task = send_request(&mut state);
+        crate::app::settle(&mut state, task);
+
+        let wire = server.join().unwrap();
+        assert!(
+            wire.starts_with("GET /thing"),
+            "the collection folder env carried the URL: {wire}"
+        );
+        assert_eq!(
+            state
+                .tabs
+                .active_tab()
+                .response
+                .as_ref()
+                .and_then(|r| r.error.clone()),
+            None
+        );
+
+        let other = state.scoped_env_for(Some("other-collection"));
+        assert!(
+            other.is_none_or(|e| !e.variables.contains_key("base_url")),
+            "another collection does not inherit this folder's env"
+        );
+        let offered: Vec<&str> = state
+            .scoped_environments(Some("servertest"))
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert!(offered.contains(&"oc-env"), "own env offered: {offered:?}");
+        assert!(
+            !offered.contains(&"oc-other"),
+            "the other collection's env is not offered here: {offered:?}"
+        );
+        let offered_none: Vec<&str> = state
+            .scoped_environments(None)
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert!(
+            !offered_none.contains(&"oc-env") && !offered_none.contains(&"oc-other"),
+            "a draft tab sees workspace envs only: {offered_none:?}"
         );
     }
 

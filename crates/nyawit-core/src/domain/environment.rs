@@ -185,15 +185,25 @@ pub fn parse_dotenv(text: &str) -> HashMap<String, String> {
     out
 }
 
-/// When the active environment *is* the global scope it is applied once,
-/// as the global layer: collection variables still override it, rather
-/// than the same map winning again as the top layer.
-pub fn merged_variables(
+/// [`merged_variables`] with one more layer between the collection
+/// variables and the active environment: `scoped`, the environments
+/// that belong to the request's own collection (a Bruno folder
+/// collection's `environments/` files). They apply automatically to
+/// that collection's requests — over the workspace's global scope and
+/// the collection variables, under an explicitly chosen active
+/// environment — and never leak into another collection's requests,
+/// because the caller only hands over the owning collection's envs.
+/// The global scope itself stays workspace-local: it is whichever
+/// global-id environment the current workspace loaded, nothing shared
+/// across workspaces.
+pub fn merged_variables_scoped(
     collection_variables: &BTreeMap<String, String>,
     global: Option<&AppEnvironment>,
+    scoped: &[&AppEnvironment],
     active: Option<&AppEnvironment>,
 ) -> Option<AppEnvironment> {
-    if global.is_none() && active.is_none() && collection_variables.is_empty() {
+    if global.is_none() && active.is_none() && collection_variables.is_empty() && scoped.is_empty()
+    {
         return None;
     }
     let active_is_global = active.is_some_and(is_global_environment);
@@ -218,6 +228,13 @@ pub fn merged_variables(
             .iter()
             .map(|(name, value)| (name.clone(), value.clone())),
     );
+    for env in scoped {
+        if is_global_environment(env) {
+            continue;
+        }
+        extend_env(&mut variables, env);
+        var_meta.extend(env.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
     if let Some(active) = active.filter(|active| !is_global_environment(active)) {
         extend_env(&mut variables, active);
         var_meta.extend(active.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -237,6 +254,17 @@ pub fn merged_variables(
         var_meta,
         extends: None,
     })
+}
+
+/// When the active environment *is* the global scope it is applied once,
+/// as the global layer: collection variables still override it, rather
+/// than the same map winning again as the top layer.
+pub fn merged_variables(
+    collection_variables: &BTreeMap<String, String>,
+    global: Option<&AppEnvironment>,
+    active: Option<&AppEnvironment>,
+) -> Option<AppEnvironment> {
+    merged_variables_scoped(collection_variables, global, &[], active)
 }
 
 #[cfg(test)]
@@ -290,6 +318,45 @@ mod tests {
             substitute("{{shared}}/{{c}}/{{g}}", Some(&merged)),
             "active/collection/g"
         );
+    }
+
+    #[test]
+    fn a_collection_environment_layers_over_collection_variables_under_active() {
+        let global = env(
+            GLOBAL_ENVIRONMENT_ID,
+            GLOBAL_ENVIRONMENT_NAME,
+            &[("shared", "global"), ("g", "g")],
+            false,
+        );
+        let collection = collection_vars(&[("shared", "collection"), ("c", "collection")]);
+        let scoped = env(
+            "oc-servertest",
+            "Servertest",
+            &[("shared", "scoped"), ("s", "scoped")],
+            false,
+        );
+        let active = env("env-1", "Staging", &[("shared", "active")], true);
+
+        let merged = merged_variables_scoped(&collection, Some(&global), &[&scoped], Some(&active))
+            .expect("layers apply");
+        assert_eq!(
+            merged.variables["shared"], "active",
+            "explicit choice still wins"
+        );
+        assert_eq!(
+            merged.variables["s"], "scoped",
+            "the collection env applies"
+        );
+        assert_eq!(merged.variables["c"], "collection");
+
+        // Without an active environment the collection env is the top
+        // layer, and alone it still resolves (synthetic identity).
+        let merged =
+            merged_variables_scoped(&collection, None, &[&scoped], None).expect("scoped applies");
+        assert_eq!(merged.variables["shared"], "scoped");
+        assert_eq!(merged.id, "", "no active/global identity to borrow");
+
+        assert!(merged_variables_scoped(&BTreeMap::new(), None, &[], None).is_none());
     }
 
     #[test]

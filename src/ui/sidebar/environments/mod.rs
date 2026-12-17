@@ -362,6 +362,30 @@ fn environment_row<'a>(
                 .color(t.text_muted),
         );
     }
+    if let Some(owner) = state.folder_environments.get(&env.id) {
+        // Folder-owned environments carry their scope on the row: a
+        // Bruno workspace's globals live at the workspace root, a
+        // collection's own environments live in its folder and apply
+        // to that collection's requests.
+        let label = if owner == &state.workspace_dir {
+            t!("sidebar.environments.workspace_scope").to_string()
+        } else {
+            state
+                .collections
+                .iter()
+                .find(|c| state.folder_collections.get(&c.id) == Some(owner))
+                .map_or_else(
+                    || t!("sidebar.environments.collection_scope").to_string(),
+                    |c| c.name.clone(),
+                )
+        };
+        content = content.push(
+            text(label)
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text_muted),
+        );
+    }
     let active = env.is_active;
     let fill = active.then_some(t.accent_soft);
     let inset = if active {

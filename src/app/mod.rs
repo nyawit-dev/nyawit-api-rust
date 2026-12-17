@@ -318,6 +318,70 @@ impl AppState {
             .map(|env| crate::domain::environment::with_process_env(env, &self.process_env))
     }
 
+    /// The folder environment(s) belonging to `collection_id`'s folder:
+    /// environments whose files live in that collection folder
+    /// (`folder_environments` maps them to the folder root). A Bruno
+    /// workspace's own globals map to the workspace dir instead and so
+    /// never count as a collection's env. Empty for native collections
+    /// and unsaved drafts.
+    fn collection_folder_envs(&self, collection_id: Option<&str>) -> Vec<&AppEnvironment> {
+        let Some(root) = collection_id
+            .and_then(|id| self.folder_collections.get(id))
+            .filter(|root| *root != &self.workspace_dir)
+        else {
+            return Vec::new();
+        };
+        self.environments
+            .iter()
+            .filter(|env| self.folder_environments.get(&env.id) == Some(root))
+            .collect()
+    }
+
+    /// Resolution view for a request of `collection_id`: workspace
+    /// global scope (this workspace's, loaded with it — never another
+    /// workspace's), under the collection's variables, under its
+    /// folder environments, under the explicitly active environment.
+    /// `None` collection (a draft tab) resolves global + active only.
+    pub(crate) fn scoped_env_for(
+        &self,
+        collection_id: Option<&str>,
+    ) -> Option<crate::domain::environment::AppEnvironment> {
+        use crate::domain::environment::{global_environment, merged_variables_scoped};
+        let global = global_environment(&self.environments).cloned();
+        let collection_variables = collection_id
+            .and_then(|id| self.collections.iter().find(|c| c.id == id))
+            .map_or_else(Default::default, |c| c.variables.clone());
+        let scoped = self.collection_folder_envs(collection_id);
+        merged_variables_scoped(
+            &collection_variables,
+            global.as_ref(),
+            &scoped,
+            self.active_env(),
+        )
+        .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
+    }
+
+    /// The environments offered for a tab of `collection_id`: this
+    /// workspace's own environments (native ones and the Bruno
+    /// workspace globals living at its root) plus that collection's
+    /// folder environments. Another collection's folder environments
+    /// are not offered — they belong to their folder, and choosing
+    /// them here would apply one collection's variables to another's
+    /// requests.
+    pub(crate) fn scoped_environments(
+        &self,
+        collection_id: Option<&str>,
+    ) -> Vec<&crate::domain::environment::AppEnvironment> {
+        let root = collection_id.and_then(|id| self.folder_collections.get(id));
+        self.environments
+            .iter()
+            .filter(|env| match self.folder_environments.get(&env.id) {
+                None => true,
+                Some(owner) => owner == &self.workspace_dir || root == Some(owner),
+            })
+            .collect()
+    }
+
     /// Queues `changes` on the storage thread, as one transaction.
     /// Environment writes for folder-owned environments are dropped:
     /// their folder is their persistence (written by the save path),

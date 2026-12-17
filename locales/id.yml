@@ -198,6 +198,8 @@ sidebar.collections.empty_body: "Koleksi mengelompokkan permintaan terkait. Simp
 sidebar.collections.add_request: "Tambahkan permintaan"
 sidebar.environments.active: "Aktif"
 sidebar.environments.global: "Global"
+sidebar.environments.workspace_scope: "Ruang kerja"
+sidebar.environments.collection_scope: "Koleksi"
 sidebar.environments.use_this: "Gunakan lingkungan ini"
 sidebar.environments.variable: "Variabel"
 sidebar.environments.value: "Nilai"

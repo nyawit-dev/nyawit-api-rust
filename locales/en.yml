@@ -198,6 +198,8 @@ sidebar.collections.empty_body: "Collections group related requests. Save a requ
 sidebar.collections.add_request: "Add a request"
 sidebar.environments.active: "Active"
 sidebar.environments.global: "Global"
+sidebar.environments.workspace_scope: "Workspace"
+sidebar.environments.collection_scope: "Collection"
 sidebar.environments.use_this: "Use this environment"
 sidebar.environments.variable: "Variable"
 sidebar.environments.value: "Value"

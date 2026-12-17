@@ -27,7 +27,13 @@ fn export_curl(state: &AppState) -> Result<String, String> {
     let env = if state.chrome.curl_keep_variables {
         None
     } else {
-        state.active_env_for_resolve()
+        let collection_id = state
+            .tabs
+            .active_tab()
+            .saved_as
+            .as_ref()
+            .map(|(id, _)| id.clone());
+        state.scoped_env_for(collection_id.as_deref())
     };
     curl::export(&state.tabs.active_tab().to_request().resolve(env.as_ref()))
 }
@@ -103,9 +109,15 @@ fn send(state: &mut AppState) -> Task<Message> {
     }
     let task = send_request(state);
     let timeout_ms = state.default_timeout_ms;
-    let env = state.environments.iter().find(|e| e.is_active);
+    let collection_id = state
+        .tabs
+        .active_tab()
+        .saved_as
+        .as_ref()
+        .map(|(id, _)| id.clone());
+    let env = state.scoped_env_for(collection_id.as_deref());
     let tab = state.tabs.active_tab_mut();
-    let url = nyawit_core::template::resolve_url(&tab.url, env);
+    let url = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
     tab.sent = Some(crate::state::response_view::Sent::new(
         &tab.method,
         &url,
@@ -154,11 +166,16 @@ fn graphql_fetch_schema(state: &mut AppState) -> Task<Message> {
             return Task::none();
         }
         tab.gql_fetching = true;
+        let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
         let mut model = tab.to_request();
         model.body.kind = crate::domain::model::BodyKind::Json;
         crate::domain::graphql_schema::INTROSPECTION_QUERY.clone_into(&mut model.body.text);
         model.body.graphql_variables.clear();
-        (tab.id.clone(), model, state.active_env_for_resolve())
+        (
+            tab.id.clone(),
+            model,
+            state.scoped_env_for(collection_id.as_deref()),
+        )
     };
     let client = match state.http() {
         Ok(client) => client.clone(),
@@ -892,7 +909,8 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
         RequestMsg::WsConnect => {
-            let env = state.active_env_for_resolve();
+            let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
+            let env = state.scoped_env_for(collection_id.as_deref());
             let tab = state.tabs.active_tab_mut();
             tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
             tab.ws.connecting = true;

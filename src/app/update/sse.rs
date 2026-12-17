@@ -18,7 +18,13 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
                 tab.sse.error = Some(error);
                 return Task::none();
             }
-            let env = state.active_env_for_resolve();
+            let collection_id = state
+                .tabs
+                .active_tab()
+                .saved_as
+                .as_ref()
+                .map(|(id, _)| id.clone());
+            let env = state.scoped_env_for(collection_id.as_deref());
             let env = env.as_ref();
             let tab = state.tabs.active_tab_mut();
             if !tab.is_sse() || tab.sse.connecting || tab.sse.connected {

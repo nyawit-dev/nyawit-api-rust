@@ -38,7 +38,8 @@ const TIMEOUT_WIDTH: f32 = 104.0;
 pub fn view<'a>(
     tab: &'a RequestTabState,
     env: Option<&'a AppEnvironment>,
-    environments: &'a [AppEnvironment],
+    resolved_env: Option<&AppEnvironment>,
+    environments: &[&'a AppEnvironment],
     open_menu: Option<MenuId>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
@@ -54,7 +55,7 @@ pub fn view<'a>(
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
-    let mut bar = row![url_field(lead, tab, env, t)]
+    let mut bar = row![url_field(lead, tab, resolved_env, t)]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
         .padding([SPACE_MD, SPACE_LG]);
@@ -121,7 +122,7 @@ pub fn view<'a>(
 fn url_field<'a>(
     lead: Element<'a, Message>,
     tab: &'a RequestTabState,
-    env: Option<&'a AppEnvironment>,
+    env: Option<&AppEnvironment>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let editor = text_editor(&tab.url_editor)
@@ -414,7 +415,7 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
 
 fn env_menu<'a>(
     env: Option<&'a AppEnvironment>,
-    environments: &'a [AppEnvironment],
+    environments: &[&'a AppEnvironment],
     open: bool,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
@@ -475,7 +476,7 @@ fn env_chip_style(
 
 fn env_entries<'a>(
     active: Option<&AppEnvironment>,
-    environments: &'a [AppEnvironment],
+    environments: &[&'a AppEnvironment],
 ) -> Vec<Entry<'a, Message>> {
     let select = |id: &str| Message::Sidebar(SidebarMsg::EnvironmentSelected(id.to_owned()));
     let mut entries: Vec<Entry<'a, Message>> = environments
@@ -503,9 +504,11 @@ fn env_entries<'a>(
     entries
 }
 
-/// Colouring for `{{variables}}` in the URL field: a name the active
-/// environment (or a dynamic token) resolves gets the accent, an unknown
-/// name the error colour, so a typo is visible before sending.
+/// Colouring for `{{variables}}` in the URL field: a name the resolved
+/// environment (workspace global, the collection's own environments,
+/// or the active one — what a send would use) or a dynamic token
+/// resolves gets the accent, an unknown name the error colour, so a
+/// typo is visible before sending.
 #[derive(Debug, Clone, PartialEq)]
 struct VariableSettings {
     resolved: Color,
@@ -637,6 +640,6 @@ mod tests {
     #[test]
     fn the_environment_menu_lists_each_environment_then_none_and_manage() {
         let envs = [env("a", "Local"), env("b", "Staging")];
-        assert_eq!(env_entries(Some(&envs[0]), &envs).len(), 5);
+        assert_eq!(env_entries(Some(&envs[0]), &[&envs[0], &envs[1]]).len(), 5);
     }
 }

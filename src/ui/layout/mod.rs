@@ -287,10 +287,29 @@ fn icon_btn(
 fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
     let active_env = state.environments.iter().find(|e| e.is_active);
+    // The picker offers this workspace's environments plus the active
+    // tab collection's folder environments — never another
+    // collection's, whose variables would silently apply here.
+    let scoped_environments = state.scoped_environments(
+        active_tab
+            .saved_as
+            .as_ref()
+            .map(|(collection_id, _)| collection_id.as_str()),
+    );
+    // Variable highlighting follows the same scoped resolution the
+    // send uses (collection env included), while the chip still
+    // names the explicitly active environment.
+    let resolved_env = state.scoped_env_for(
+        active_tab
+            .saved_as
+            .as_ref()
+            .map(|(collection_id, _)| collection_id.as_str()),
+    );
     let url_bar = request::url_bar::view(
         active_tab,
         active_env,
-        &state.environments,
+        resolved_env.as_ref(),
+        &scoped_environments,
         state.chrome.open_menu,
         t,
     );
