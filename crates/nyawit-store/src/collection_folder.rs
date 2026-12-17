@@ -745,7 +745,7 @@ mod tests {
             &root,
             &imported.collection,
             &groups,
-            &[login.clone()],
+            std::slice::from_ref(&login),
             Some(&outcome.environments),
             ExportOptions::default(),
         )

@@ -1,37 +1,13 @@
-use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::environment::AppEnvironment;
-use nyawit_core::domain::group::Group;
 use nyawit_core::domain::history::HistoryEntry;
 use nyawit_core::store::{Change, HistoryStore, SessionStore, WorkspaceStore};
 use nyawit_store::FileStore;
 use nyawit_testkit::TempDir;
 
-fn collection() -> Collection {
-    Collection {
-        id: "col-1".into(),
-        name: "Payments API".into(),
-        created_at: 7,
-        source: None,
-        variables: Default::default(),
-        variable_descriptions: Default::default(),
-    }
-}
-
-fn group() -> Group {
-    Group {
-        id: "grp-1".into(),
-        parent_id: "col-1".into(),
-        parent_is_collection: true,
-        name: "Invoices".into(),
-        sort_order: 1,
-    }
-}
-
 fn request() -> SavedRequest {
     let mut request = SavedRequest::new_in("col-1".into(), "req-1".into());
-    request.group_id = Some("grp-1".into());
     request.name = "Create invoice".into();
-    request.bearer_token = "sekret-token".into();
     request
 }
 
@@ -39,89 +15,53 @@ fn environment(id: &str, active: bool) -> AppEnvironment {
     AppEnvironment {
         id: id.into(),
         name: id.into(),
-        variables: [("api_token".into(), "sekret-env".into())]
-            .into_iter()
-            .collect(),
+        variables: Default::default(),
         is_active: active,
         var_meta: Default::default(),
         extends: None,
     }
 }
 
+/// Collections live in their folders since the Bruno model; the store
+/// keeps only local state, so a workspace snapshot is empty and the
+/// active-environment choice is what survives a reopen.
 #[test]
-fn changes_land_in_files_and_survive_reopen() {
-    let dir = TempDir::new("file-store-roundtrip");
+fn only_local_state_survives_reopen() {
+    let dir = TempDir::new("file-store-state-only");
     let mut store = FileStore::open(dir.path()).unwrap();
     store
-        .apply(&[
-            Change::PutCollection(collection()),
-            Change::AddGroup(group()),
-            Change::PutRequest(Box::new(request())),
-            Change::PutEnvironment(environment("env-1", true)),
-        ])
+        .apply(&[Change::PutEnvironment(environment("env-1", true))])
         .unwrap();
-
     let reopened = FileStore::open(dir.path()).unwrap();
+    assert_eq!(reopened.active_environment().as_deref(), Some("env-1"));
     let workspace = reopened.load_workspace().unwrap();
-    assert_eq!(workspace.collections.len(), 1);
-    assert_eq!(workspace.groups[0].parent_id, "col-1");
-    assert_eq!(workspace.requests.len(), 1);
-    assert_eq!(
-        workspace.requests[0].bearer_token, "sekret-token",
-        "the local secret is merged back"
-    );
-    assert!(workspace.environments[0].is_active);
-    assert_eq!(
-        workspace.environments[0].variables["api_token"], "sekret-env",
-        "environment credentials merge back too"
-    );
-
-    let yaml = std::fs::read_to_string(
-        dir.path()
-            .join("collections/payments-api-col1/invoices-grp1/create-invoice.nyawit.yaml"),
-    )
-    .unwrap();
-    assert!(
-        !yaml.contains("sekret-token"),
-        "secrets never reach the files: {yaml}"
-    );
-}
-
-#[test]
-fn a_failed_change_batch_writes_nothing() {
-    let dir = TempDir::new("file-store-atomic");
-    let mut store = FileStore::open(dir.path()).unwrap();
-    let result = store.apply(&[
-        Change::PutCollection(collection()),
-        Change::AddGroup(group()),
-        Change::AddGroup(group()),
-    ]);
-    assert!(result.is_err());
-    let reopened = FileStore::open(dir.path()).unwrap();
-    let workspace = reopened.load_workspace().unwrap();
-    assert!(workspace.collections.is_empty() && workspace.groups.is_empty());
-}
-
-#[test]
-fn deleting_a_collection_takes_its_groups_and_requests() {
-    let dir = TempDir::new("file-store-delete");
-    let mut store = FileStore::open(dir.path()).unwrap();
-    store
-        .apply(&[
-            Change::PutCollection(collection()),
-            Change::AddGroup(group()),
-            Change::PutRequest(Box::new(request())),
-        ])
-        .unwrap();
-    store
-        .apply(&[Change::DeleteCollection { id: "col-1".into() }])
-        .unwrap();
-    let workspace = FileStore::open(dir.path())
-        .unwrap()
-        .load_workspace()
-        .unwrap();
     assert!(workspace.collections.is_empty());
-    assert!(workspace.groups.is_empty() && workspace.requests.is_empty());
+    assert!(workspace.environments.is_empty());
+    assert!(
+        !dir.path().join("workspace.nyawit.yaml").exists(),
+        "no native manifest is written"
+    );
+
+    let mut reopened = reopened;
+    reopened
+        .apply(&[Change::ActivateEnvironment {
+            id: Some("env-2".into()),
+        }])
+        .unwrap();
+    assert_eq!(
+        FileStore::open(dir.path())
+            .unwrap()
+            .active_environment()
+            .as_deref(),
+        Some("env-2")
+    );
+    reopened
+        .apply(&[Change::DeleteEnvironment { id: "env-2".into() }])
+        .unwrap();
+    assert_eq!(
+        FileStore::open(dir.path()).unwrap().active_environment(),
+        None
+    );
 }
 
 #[test]

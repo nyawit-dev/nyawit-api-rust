@@ -1,9 +1,10 @@
 //! Multiple workspaces over one base data directory.
 //!
 //! The registry (`workspaces.yml` in the base directory) lists every
-//! workspace and which one is active. Each workspace owns a subdirectory
-//! with its own SQLite database, so collections, environments, history and
-//! the session never mix. The default workspace is the base directory
+//! workspace and which one is active. Each workspace is a Bruno folder
+//! (`workspace.yml` + collection folders); its local state (session,
+//! history) never mixes with another workspace's. The default workspace
+//! is the base directory
 //! itself: data saved before workspaces existed becomes the `Default`
 //! workspace in place, with nothing moved or copied.
 
@@ -30,7 +31,7 @@ const WORKSPACES_DIR: &str = "workspaces";
 const LOCK_FILE: &str = "nyawit.lock";
 
 /// One workspace: a name and the directory (relative to the base data
-/// directory) holding its database. The default workspace's directory is
+/// directory) holding its files. The default workspace's directory is
 /// `.` â€” the base directory itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
@@ -245,7 +246,7 @@ impl WorkspaceRegistry {
         self.get(&self.active_id).unwrap_or(&self.workspaces[0])
     }
 
-    /// The directory holding `workspace`'s database.
+    /// The directory holding `workspace`'s files.
     pub fn dir_of(&self, workspace: &WorkspaceInfo) -> PathBuf {
         if workspace.is_default() {
             self.base_dir.clone()
@@ -254,7 +255,7 @@ impl WorkspaceRegistry {
         }
     }
 
-    /// The active workspace's directory: where its database opens.
+    /// The active workspace's directory.
     pub fn active_dir(&self) -> PathBuf {
         self.dir_of(self.active())
     }
@@ -283,7 +284,7 @@ impl WorkspaceRegistry {
     }
 
     /// Makes `id` the active workspace and records it as most recently
-    /// opened. The caller opens its database; this only persists the choice.
+    /// opened. The caller loads its folders; this only persists the choice.
     pub fn open(&mut self, id: &str) -> Result<WorkspaceInfo, WorkspaceError> {
         if self.get(id).is_none() {
             return Err(WorkspaceError::NotFound);
@@ -323,9 +324,9 @@ impl WorkspaceRegistry {
         Ok(renamed)
     }
 
-    /// Deletes a workspace and its database. The active and the last
+    /// Deletes a workspace and its folder. The active and the last
     /// workspace are refused, as is one another window holds open. Deleting
-    /// the default workspace removes only its database files from the base
+    /// the default workspace removes only its local state files from the base
     /// directory; the registry, git repositories and log stay.
     pub fn delete(&mut self, id: &str) -> Result<WorkspaceInfo, WorkspaceError> {
         let Some(info) = self.get(id).cloned() else {
@@ -499,30 +500,15 @@ fn now_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nyawit_core::domain::collection::Collection;
     use nyawit_testkit::TempDir;
 
-    use crate::{
-        create_collection, get_collections, get_environments, load_session, open_app_data,
-        save_environment, save_session,
-    };
-
-    fn collection(id: &str) -> Collection {
-        Collection {
-            id: id.into(),
-            name: id.into(),
-            created_at: 0,
-            source: None,
-            variables: std::collections::BTreeMap::new(),
-            variable_descriptions: std::collections::BTreeMap::new(),
-        }
-    }
+    use crate::{load_session, open_app_data, save_session};
 
     #[test]
     fn existing_data_becomes_the_default_workspace_in_place() {
         let dir = TempDir::new("workspaces-migration");
         let data = open_app_data(dir.path()).unwrap();
-        create_collection(&data.store, &collection("kept")).unwrap();
+        save_session(&data.store, &"kept").unwrap();
         drop(data);
 
         let registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
@@ -532,11 +518,8 @@ mod tests {
         assert_eq!(registry.active_dir(), dir.path());
         assert!(dir.path().join(REGISTRY_FILE).exists());
         let data = open_app_data(&registry.active_dir()).unwrap();
-        assert_eq!(
-            get_collections(&data.store).unwrap()[0].id,
-            "kept",
-            "nothing moved or lost"
-        );
+        let session: Option<String> = load_session(&data.store).unwrap();
+        assert_eq!(session.as_deref(), Some("kept"), "nothing moved or lost");
     }
 
     #[test]
@@ -602,57 +585,28 @@ mod tests {
     }
 
     #[test]
-    fn each_workspace_has_its_own_database() {
+    fn each_workspace_has_its_own_local_state() {
         let dir = TempDir::new("workspaces-isolation");
         let mut registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
         let work = registry.create("Work").unwrap();
 
-        let environment = |id: &str| nyawit_core::domain::environment::AppEnvironment {
-            id: id.into(),
-            name: id.into(),
-            variables: [("base_url".to_owned(), format!("https://{id}.example"))]
-                .into_iter()
-                .collect(),
-            is_active: true,
-            var_meta: Default::default(),
-            extends: None,
-        };
         let default_data = open_app_data(&registry.active_dir()).unwrap();
-        create_collection(&default_data.store, &collection("home")).unwrap();
-        save_environment(&default_data.store, &environment("home-env")).unwrap();
         save_session(&default_data.store, &"home session").unwrap();
         drop(default_data);
 
         let work_dir = registry.dir_of(&work);
         assert!(work_dir.starts_with(dir.path().join("workspaces")));
         let work_data = open_app_data(&work_dir).unwrap();
-        assert!(
-            get_collections(&work_data.store).unwrap().is_empty(),
-            "no leak from Default"
-        );
-        assert!(
-            get_environments(&work_data.store).unwrap().is_empty(),
-            "environments don't leak either"
-        );
-        create_collection(&work_data.store, &collection("job")).unwrap();
-        save_environment(&work_data.store, &environment("work-env")).unwrap();
+        let session: Option<String> = load_session(&work_data.store).unwrap();
+        assert!(session.is_none(), "no leak from Default");
         save_session(&work_data.store, &"work session").unwrap();
         drop(work_data);
 
         let default_data = open_app_data(dir.path()).unwrap();
-        assert_eq!(get_collections(&default_data.store).unwrap()[0].id, "home");
-        let envs = get_environments(&default_data.store).unwrap();
-        assert_eq!(envs.len(), 1);
-        assert_eq!(envs[0].id, "home-env");
-        assert_eq!(envs[0].variables["base_url"], "https://home-env.example");
         let session: Option<String> = load_session(&default_data.store).unwrap();
         assert_eq!(session.as_deref(), Some("home session"));
         drop(default_data);
         let work_data = open_app_data(&work_dir).unwrap();
-        assert_eq!(get_collections(&work_data.store).unwrap()[0].id, "job");
-        let envs = get_environments(&work_data.store).unwrap();
-        assert_eq!(envs.len(), 1);
-        assert_eq!(envs[0].id, "work-env");
         let session: Option<String> = load_session(&work_data.store).unwrap();
         assert_eq!(session.as_deref(), Some("work session"));
     }
@@ -670,7 +624,7 @@ mod tests {
         let work = registry.create("Work").unwrap();
         let work_dir = registry.dir_of(&work);
         let data = open_app_data(&work_dir).unwrap();
-        create_collection(&data.store, &collection("job")).unwrap();
+        save_session(&data.store, &"job").unwrap();
         drop(data);
         registry.open(&work.id).unwrap();
         assert!(matches!(
@@ -698,7 +652,7 @@ mod tests {
         let dir = TempDir::new("workspaces-delete-default");
         let mut registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
         let data = open_app_data(dir.path()).unwrap();
-        create_collection(&data.store, &collection("home")).unwrap();
+        save_session(&data.store, &"home").unwrap();
         drop(data);
         fs::write(dir.path().join("nyawit.log"), "log").unwrap();
         let work = registry.create("Work").unwrap();
