@@ -2,6 +2,9 @@
 //! Send (or Cancel), the "…" menu for import and cURL export, and the
 //! environment chip.
 
+use std::ops::Range;
+
+use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::{Space, column, container, row, text, text_editor, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
@@ -19,8 +22,7 @@ use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{Surface, field, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM,
-    Tokens,
+    CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
 };
 
 /// Widget id of the URL editor, for Ctrl+L focus.
@@ -32,8 +34,6 @@ const METHOD_WIDTH: f32 = 92.0;
 const MENU_WIDTH: f32 = 280.0;
 /// Width of the per-request timeout field.
 const TIMEOUT_WIDTH: f32 = 104.0;
-/// Expanded URLs longer than this are cut for the preview line.
-const PREVIEW_MAX_BYTES: usize = 256;
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
@@ -54,7 +54,7 @@ pub fn view<'a>(
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
-    let mut bar = row![url_field(lead, tab, t)]
+    let mut bar = row![url_field(lead, tab, env, t)]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
         .padding([SPACE_MD, SPACE_LG]);
@@ -85,25 +85,18 @@ pub fn view<'a>(
         }),
     );
     let mut outer = column![bar];
-    // The per-request timeout sits on its own row under the bar, beside the
-    // expanded-URL preview: on the bar itself it (plus the actions menu and
-    // env chip) pushed the row past the pane edge at narrow splits, where
-    // the URL editor's intrinsic width leaves no room to shrink into.
+    // The per-request timeout sits on its own row under the bar: on the bar
+    // itself it (plus the actions menu and env chip) pushed the row past
+    // the pane edge at narrow splits, where the URL editor's intrinsic
+    // width leaves no room to shrink into. No expanded-URL preview line:
+    // `{{variables}}` are coloured in the field itself instead.
     if !ws && !sse && !grpc {
-        let mut sub_row = row![timeout_field(tab, t)]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center);
-        if let Some(preview) = expanded_url(tab, env, false, t) {
-            sub_row = sub_row.push(preview);
-        }
-        outer = outer.push(container(sub_row).padding(Padding {
+        outer = outer.push(container(timeout_field(tab, t)).padding(Padding {
             top: 0.0,
             right: SPACE_LG,
             bottom: SPACE_MD,
             left: SPACE_LG,
         }));
-    } else if let Some(preview) = expanded_url(tab, env, ws || sse || grpc, t) {
-        outer = outer.push(preview);
     }
     if sse {
         // The feed under the bar; the main area (layout) still shows the
@@ -128,6 +121,7 @@ pub fn view<'a>(
 fn url_field<'a>(
     lead: Element<'a, Message>,
     tab: &'a RequestTabState,
+    env: Option<&'a AppEnvironment>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let editor = text_editor(&tab.url_editor)
@@ -139,6 +133,10 @@ fn url_field<'a>(
         .height(Length::Shrink)
         .padding([0.0, SPACE_LG])
         .wrapping(iced_core::text::Wrapping::None)
+        .highlight_with::<Variables>(variable_settings(env, t), |color, _theme| Format {
+            color: Some(*color),
+            font: None,
+        })
         .style(move |_, _| editor_style(t));
     let field = container(
         row![
@@ -505,33 +503,108 @@ fn env_entries<'a>(
     entries
 }
 
-/// The URL with `{{variables}}` expanded, under the field, when the active
-/// environment changes what is sent.
-fn expanded_url<'a>(
-    tab: &RequestTabState,
-    env: Option<&AppEnvironment>,
-    ws: bool,
-    t: &'a Tokens,
-) -> Option<Element<'a, Message>> {
-    if ws || env.is_none() || !tab.url.contains("{{") {
-        return None;
+/// Colouring for `{{variables}}` in the URL field: a name the active
+/// environment (or a dynamic token) resolves gets the accent, an unknown
+/// name the error colour, so a typo is visible before sending.
+#[derive(Debug, Clone, PartialEq)]
+struct VariableSettings {
+    resolved: Color,
+    unresolved: Color,
+    names: Vec<String>,
+}
+
+fn variable_settings(env: Option<&AppEnvironment>, t: &Tokens) -> VariableSettings {
+    let mut names: Vec<String> =
+        env.map_or_else(Vec::new, |env| env.variables.keys().cloned().collect());
+    names.sort();
+    VariableSettings {
+        resolved: t.accent_text,
+        unresolved: t.status.error,
+        names,
     }
-    let mut url = nyawit_core::template::resolve_url(&tab.url, env);
-    if url.len() > PREVIEW_MAX_BYTES {
-        url = format!(
-            "{}…",
-            nyawit_core::text::head_capped(&url, PREVIEW_MAX_BYTES)
-        );
+}
+
+/// `{{name}}` spans in `line` with whether `name` resolves; mirrors the
+/// template engine: whitespace inside the braces is ignored, a name holds
+/// no braces, unclosed braces stay plain.
+fn variable_spans(line: &str, names: &[String]) -> Vec<(Range<usize>, bool)> {
+    const DYNAMIC: [&str; 6] = [
+        "$guid",
+        "$uuid",
+        "$timestamp",
+        "$timestampMs",
+        "$randomInt",
+        "$randomString",
+    ];
+    let mut spans = Vec::new();
+    let mut rest = line;
+    let mut base = 0usize;
+    while let Some(open) = rest.find("{{") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("}}") else { break };
+        let inner = &after[..close];
+        if inner.contains('{') || inner.contains('}') {
+            // Not a placeholder; keep scanning past this opening.
+            base += open + 2;
+            rest = after;
+            continue;
+        }
+        let name = inner.trim();
+        let resolved = DYNAMIC.contains(&name) || names.iter().any(|known| known == name);
+        spans.push((base + open..base + open + 2 + close + 2, resolved));
+        base += open + 2 + close + 2;
+        rest = &rest[open + 2 + close + 2..];
     }
-    Some(
-        container(text(url).size(TEXT_CAPTION).font(MONO).color(t.text_muted))
-            .padding(Padding {
-                left: SPACE_LG + METHOD_WIDTH + SPACE_LG,
-                bottom: SPACE_XS,
-                ..Padding::ZERO
+    spans
+}
+
+struct Variables {
+    settings: VariableSettings,
+    line: usize,
+}
+
+impl Highlighter for Variables {
+    type Settings = VariableSettings;
+    type Highlight = Color;
+    type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Color)>;
+
+    fn new(settings: &Self::Settings) -> Self {
+        Self {
+            settings: settings.clone(),
+            line: 0,
+        }
+    }
+
+    fn update(&mut self, settings: &Self::Settings) {
+        self.settings = settings.clone();
+        self.line = 0;
+    }
+
+    fn change_line(&mut self, line: usize) {
+        self.line = self.line.min(line);
+    }
+
+    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        self.line += 1;
+        variable_spans(line, &self.settings.names)
+            .into_iter()
+            .map(|(range, resolved)| {
+                (
+                    range,
+                    if resolved {
+                        self.settings.resolved
+                    } else {
+                        self.settings.unresolved
+                    },
+                )
             })
-            .into(),
-    )
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    fn current_line(&self) -> usize {
+        self.line
+    }
 }
 
 #[cfg(test)]
@@ -547,6 +620,18 @@ mod tests {
             var_meta: Default::default(),
             extends: None,
         }
+    }
+
+    #[test]
+    fn variables_are_spanned_and_classified_by_resolution() {
+        let names = vec!["url".to_owned()];
+        assert_eq!(
+            variable_spans("{{url}}/api/{{missing}}/{{$guid}}", &names),
+            vec![(0..7, true), (12..23, false), (24..33, true)]
+        );
+        assert_eq!(variable_spans("{{ url }}", &names), vec![(0..9, true)]);
+        assert!(variable_spans("{{unclosed", &names).is_empty());
+        assert!(variable_spans("plain", &names).is_empty());
     }
 
     #[test]

@@ -16,10 +16,96 @@ use nyawit_editor::{Action, EditorState, HighlightSpan, Language, Selection, The
 
 use crate::ui::theme::{EDITOR_LINE_HEIGHT, GUTTER_WIDTH, MONO, Palette, TEXT_MD};
 
-/// Lebar satu karakter monospace pada `TEXT_MD` (aproksimasi metrik font;
-/// dipakai pemetaan klik dan posisi kursor/seleksi).
-const CHAR_WIDTH: f32 = TEXT_MD * 0.6;
 const PADDING: f32 = 8.0;
+/// Inset atas baris pertama, supaya teks tidak menempel tepi panel.
+const TOP_PADDING: f32 = 6.0;
+/// Lebar zona chevron folding di tepi kanan gutter.
+const FOLD_ZONE: f32 = 16.0;
+/// Tab berhenti tiap kelipatan kolom visual ini.
+const TAB_STOP: usize = 4;
+
+/// Lebar satu karakter pada `TEXT_MD`, diukur dari advance glyph font
+/// monospace yang dibundel (bukan aproksimasi), supaya kursor, seleksi,
+/// dan pemetaan klik tepat di karakter. Jatuh ke 0,6 em bila font gagal
+/// di-parse.
+fn char_width() -> f32 {
+    static WIDTH: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *WIDTH.get_or_init(|| {
+        let data: &'static [u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+        ttf_parser::Face::parse(data, 0)
+            .ok()
+            .and_then(|face| {
+                let advance = face
+                    .glyph_index('M')
+                    .and_then(|g| face.glyph_hor_advance(g))?;
+                Some(f32::from(advance) / f32::from(face.units_per_em()) * TEXT_MD)
+            })
+            .unwrap_or(TEXT_MD * 0.6)
+    })
+}
+
+/// Kolom visual teks `prefix`: tab melompat ke kelipatan [`TAB_STOP`]
+/// berikutnya, karakter lain satu kolom.
+fn visual_col(prefix: &str) -> usize {
+    let mut col = 0usize;
+    for c in prefix.chars() {
+        col = if c == '\t' {
+            (col / TAB_STOP + 1) * TAB_STOP
+        } else {
+            col + 1
+        };
+    }
+    col
+}
+
+/// Teks dengan tab diperluas sesuai kolom visual awalnya.
+fn expand_tabs(text: &str, start_col: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut col = start_col;
+    for c in text.chars() {
+        if c == '\t' {
+            let next = (col / TAB_STOP + 1) * TAB_STOP;
+            out.extend(std::iter::repeat_n(' ', next - col));
+            col = next;
+        } else {
+            out.push(c);
+            col += 1;
+        }
+    }
+    out
+}
+
+/// Indeks karakter pada kolom visual `target` di `line` (batas terdekat).
+fn char_index_at_visual_col(line: &str, target: f32) -> usize {
+    let mut col = 0usize;
+    for (index, c) in line.chars().enumerate() {
+        let width = if c == '\t' {
+            (col / TAB_STOP + 1) * TAB_STOP - col
+        } else {
+            1
+        };
+        if target < col as f32 + width as f32 / 2.0 {
+            return index;
+        }
+        col += width;
+    }
+    line.chars().count()
+}
+
+/// Y atas baris tampilan `row` di dalam area widget. `fill_text` iced
+/// memakai posisi sebagai jangkar: `align_y: Center` menggeser teks naik
+/// setengah tinggi baris (baris pertama terpotong), jadi semua teks
+/// digambar `align_y: Top` pada Y ini.
+fn row_top(area_y: f32, row: usize, scroll_y: f32) -> f32 {
+    area_y + TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT - scroll_y
+}
+
+/// X jangkar kanan nomor baris: `align_x: Right` berarti teks berakhir di
+/// X ini, jadi harus di dalam gutter (sebelum zona chevron), bukan di
+/// kiri area.
+fn number_anchor_x(area_x: f32) -> f32 {
+    area_x + GUTTER_WIDTH - FOLD_ZONE - 2.0
+}
 
 /// Pesan editor Nyawit, sejajar kosakata widget lama sebatas yang dipakai
 /// permukaan script/response.
@@ -40,6 +126,8 @@ pub enum Msg {
     Drag { offset: usize },
     /// Lepas tombol mouse.
     Release,
+    /// Klik chevron gutter: lipat/buka wilayah di baris ini.
+    ToggleFold { line: usize },
     /// Gulir vertikal/horizontal dalam piksel.
     Scrolled { dx: f32, dy: f32 },
     /// Ukuran viewport terakhir dari layout (untuk reveal kursor).
@@ -84,6 +172,7 @@ impl Msg {
             self,
             Msg::Drag { .. }
                 | Msg::Release
+                | Msg::ToggleFold { .. }
                 | Msg::Scrolled { .. }
                 | Msg::Viewport { .. }
                 | Msg::FocusGained
@@ -124,6 +213,12 @@ fn to_iced(color: nyawit_editor::Color) -> Color {
 pub struct NyawitEditor {
     state: EditorState,
     spans: Vec<HighlightSpan>,
+    /// Baris yang terlihat menurut lipatan (cache untuk `view` &self).
+    visible: Vec<usize>,
+    /// Wilayah lipat (baris awal, baris akhir) yang tersedia.
+    fold_ranges: Vec<(usize, usize)>,
+    /// Baris awal wilayah yang sedang dilipat.
+    folded: std::collections::BTreeSet<usize>,
     read_only: bool,
     focused: bool,
     scroll_x: f32,
@@ -136,14 +231,40 @@ impl NyawitEditor {
         let mut state = EditorState::with_text(content, language_for(syntax));
         state.set_theme(hutan_theme());
         let spans = state.highlights().to_vec();
-        Self {
+        let mut editor = Self {
             state,
             spans,
+            visible: Vec::new(),
+            fold_ranges: Vec::new(),
+            folded: std::collections::BTreeSet::new(),
             read_only,
             focused: false,
             scroll_x: 0.0,
             scroll_y: 0.0,
             viewport: Size::new(640.0, 400.0),
+        };
+        editor.refresh_folds();
+        editor
+    }
+
+    /// Perbarui cache lipatan dari state library.
+    fn refresh_folds(&mut self) {
+        self.visible = self.state.visible_lines();
+        let folds = self.state.fold_state();
+        self.fold_ranges = folds
+            .ranges()
+            .iter()
+            .map(|range| (range.start_line, range.end_line))
+            .collect();
+        self.folded = folds.folded_lines().collect();
+    }
+
+    /// Baris tampilan (row) untuk baris dokumen `line`; baris tersembunyi
+    /// lipatan memetakan ke kepala lipatannya.
+    fn row_of_line(&self, line: usize) -> usize {
+        match self.visible.binary_search(&line) {
+            Ok(row) => row,
+            Err(row) => row.saturating_sub(1),
         }
     }
 
@@ -209,8 +330,9 @@ impl NyawitEditor {
                 self.viewport = Size::new(*width, *height);
             }
             Msg::Scrolled { dx, dy } => {
-                let max_y =
-                    (self.line_count() as f32 * EDITOR_LINE_HEIGHT - self.viewport.height).max(0.0);
+                let max_y = (TOP_PADDING + self.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT
+                    - self.viewport.height)
+                    .max(0.0);
                 self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
                 self.scroll_x = (self.scroll_x + dx).max(0.0);
             }
@@ -230,6 +352,10 @@ impl NyawitEditor {
                 self.state.set_selection(Selection::new(anchor, offset));
             }
             Msg::Release | Msg::OpenSearch | Msg::CloseSearch => {}
+            Msg::ToggleFold { line } => {
+                self.state.toggle_fold(*line);
+                self.refresh_folds();
+            }
             Msg::FindNext => {
                 self.state.apply(Action::FindNext);
                 self.reveal_cursor();
@@ -254,6 +380,7 @@ impl NyawitEditor {
                 }
                 self.state.apply(Action::DeleteBackward);
                 self.refresh_spans();
+                self.refresh_folds();
                 return iced::clipboard::write(selected);
             }
             Msg::Paste(text) => {
@@ -266,6 +393,7 @@ impl NyawitEditor {
                 }
                 self.state.apply(Action::Insert(text.clone()));
                 self.refresh_spans();
+                self.refresh_folds();
                 self.reveal_cursor();
             }
             Msg::Action(action) => {
@@ -275,6 +403,7 @@ impl NyawitEditor {
                 let effect = self.state.apply(action.clone());
                 if effect.text_changed {
                     self.refresh_spans();
+                    self.refresh_folds();
                 }
                 self.reveal_cursor();
             }
@@ -286,20 +415,18 @@ impl NyawitEditor {
         self.spans = self.state.highlights().to_vec();
     }
 
-    fn line_count(&self) -> usize {
-        self.state.buffer().line_count().max(1)
-    }
-
     fn reveal_cursor(&mut self) {
-        let (line, col) = self.cursor_position();
-        let top = line as f32 * EDITOR_LINE_HEIGHT;
+        let (line, _col) = self.cursor_position();
+        let top = TOP_PADDING + self.row_of_line(line) as f32 * EDITOR_LINE_HEIGHT;
         if top < self.scroll_y {
             self.scroll_y = top;
         } else if top + EDITOR_LINE_HEIGHT > self.scroll_y + self.viewport.height {
             self.scroll_y = top + EDITOR_LINE_HEIGHT - self.viewport.height;
         }
-        let x = col as f32 * CHAR_WIDTH;
-        let visible = (self.viewport.width - GUTTER_WIDTH - PADDING * 2.0).max(CHAR_WIDTH);
+        let line_text = self.state.buffer().line_text(line).unwrap_or_default();
+        let prefix: String = line_text.chars().take(_col).collect();
+        let x = visual_col(&prefix) as f32 * char_width();
+        let visible = (self.viewport.width - GUTTER_WIDTH - PADDING * 2.0).max(char_width());
         if x < self.scroll_x {
             self.scroll_x = x;
         } else if x > self.scroll_x + visible {
@@ -323,26 +450,49 @@ struct WidgetState {
 }
 
 impl EditorWidget<'_> {
+    /// Baris dokumen pada titik Y (memperhitungkan inset atas + lipatan).
+    fn line_at_y(&self, area: Rectangle, y: f32) -> usize {
+        let row = (((y - area.y - TOP_PADDING + self.editor.scroll_y) / EDITOR_LINE_HEIGHT)
+            .floor()
+            .max(0.0)) as usize;
+        let visible = &self.editor.visible;
+        if visible.is_empty() {
+            0
+        } else {
+            visible[row.min(visible.len() - 1)]
+        }
+    }
+
     /// Offset byte dari titik di dalam area widget.
     fn offset_at(&self, area: Rectangle, point: Point) -> usize {
         let text = self.editor.state.text();
-        let line = (((point.y - area.y + self.editor.scroll_y) / EDITOR_LINE_HEIGHT)
-            .floor()
-            .max(0.0)) as usize;
-        let col = (((point.x - area.x - GUTTER_WIDTH - PADDING + self.editor.scroll_x)
-            / CHAR_WIDTH)
-            .round()
-            .max(0.0)) as usize;
+        let line = self.line_at_y(area, point.y);
+        let target =
+            (point.x - area.x - GUTTER_WIDTH - PADDING + self.editor.scroll_x) / char_width();
         let mut offset = 0usize;
         for (index, part) in text.split_inclusive('\n').enumerate() {
             let body = part.trim_end_matches(['\n', '\r']);
             if index == line {
+                let col = char_index_at_visual_col(body, target.max(0.0));
                 let head: String = body.chars().take(col).collect();
                 return offset + head.len();
             }
             offset += part.len();
         }
         text.len()
+    }
+
+    /// Baris lipat bila titik mengenai chevron gutter-nya.
+    fn fold_at(&self, area: Rectangle, point: Point) -> Option<usize> {
+        if point.x < area.x + GUTTER_WIDTH - FOLD_ZONE || point.x > area.x + GUTTER_WIDTH {
+            return None;
+        }
+        let line = self.line_at_y(area, point.y);
+        self.editor
+            .fold_ranges
+            .iter()
+            .any(|(start, _)| *start == line)
+            .then_some(line)
     }
 }
 
@@ -405,12 +555,14 @@ where
 
         let text = editor.state.text();
         let lines: Vec<&str> = text.split('\n').collect();
-        let first = (editor.scroll_y / EDITOR_LINE_HEIGHT).floor().max(0.0) as usize;
-        let visible = (area.height / EDITOR_LINE_HEIGHT).ceil() as usize + 1;
+        let first_row = ((editor.scroll_y - TOP_PADDING) / EDITOR_LINE_HEIGHT)
+            .floor()
+            .max(0.0) as usize;
+        let visible_rows = (area.height / EDITOR_LINE_HEIGHT).ceil() as usize + 1;
         let selection = editor.state.selection().range();
         let (cursor_line, cursor_col) = editor.cursor_position();
+        let cw = char_width();
 
-        // Offset byte awal tiap baris yang digambar.
         let mut line_starts = Vec::with_capacity(lines.len());
         let mut acc = 0usize;
         for line in &lines {
@@ -418,8 +570,36 @@ where
             acc += line.len() + 1;
         }
 
-        for index in first..(first + visible).min(lines.len()) {
-            let y = area.y + index as f32 * EDITOR_LINE_HEIGHT - editor.scroll_y;
+        let draw_text = |renderer: &mut Renderer,
+                         content: String,
+                         size: f32,
+                         align_x: text::Alignment,
+                         position: Point,
+                         color: Color| {
+            renderer.fill_text(
+                text::Text {
+                    content,
+                    bounds: Size::new(area.width, EDITOR_LINE_HEIGHT),
+                    size: Pixels(size),
+                    line_height: text::LineHeight::Absolute(Pixels(EDITOR_LINE_HEIGHT)),
+                    font: MONO,
+                    align_x,
+                    align_y: iced::alignment::Vertical::Top,
+                    shaping: text::Shaping::Basic,
+                    wrapping: text::Wrapping::None,
+                },
+                position,
+                color,
+                area,
+            );
+        };
+
+        for row in first_row..(first_row + visible_rows).min(editor.visible.len()) {
+            let index = editor.visible[row];
+            let Some(line) = lines.get(index).copied() else {
+                continue;
+            };
+            let y = row_top(area.y, row, editor.scroll_y);
             if index == cursor_line && editor.focused {
                 fill(
                     renderer,
@@ -432,31 +612,38 @@ where
                     to_iced(theme.current_line),
                 );
             }
-            // Nomor baris rata kanan di gutter.
-            let number = format!("{}", index + 1);
-            renderer.fill_text(
-                text::Text {
-                    content: number.clone(),
-                    bounds: Size::new(GUTTER_WIDTH, EDITOR_LINE_HEIGHT),
-                    size: Pixels(TEXT_MD - 1.0),
-                    line_height: text::LineHeight::Absolute(Pixels(EDITOR_LINE_HEIGHT)),
-                    font: MONO,
-                    align_x: text::Alignment::Right,
-                    align_y: iced::alignment::Vertical::Center,
-                    shaping: text::Shaping::Basic,
-                    wrapping: text::Wrapping::None,
-                },
-                Point::new(area.x - PADDING, y),
+            // Nomor baris rata kanan di dalam gutter, sejajar barisnya.
+            draw_text(
+                renderer,
+                format!("{}", index + 1),
+                TEXT_MD - 1.0,
+                text::Alignment::Right,
+                Point::new(number_anchor_x(area.x), y),
                 to_iced(if index == cursor_line {
                     theme.line_number_active
                 } else {
                     theme.line_number
                 }),
-                area,
             );
+            // Chevron folding: berfungsi, bukan sisa widget lama.
+            if editor.fold_ranges.iter().any(|(start, _)| *start == index) {
+                let folded = editor.folded.contains(&index);
+                draw_text(
+                    renderer,
+                    if folded {
+                        "\u{25b8}".into()
+                    } else {
+                        "\u{25be}".into()
+                    },
+                    TEXT_MD - 2.0,
+                    text::Alignment::Center,
+                    Point::new(area.x + GUTTER_WIDTH - FOLD_ZONE / 2.0, y),
+                    to_iced(theme.line_number),
+                );
+            }
 
-            let line = lines[index];
             let start = line_starts[index];
+            let content_x = area.x + GUTTER_WIDTH + PADDING - editor.scroll_x;
             // Latar seleksi pada baris ini.
             let sel_start = selection.start.max(start);
             let sel_end = selection.end.min(start + line.len());
@@ -466,13 +653,11 @@ where
                 fill(
                     renderer,
                     Rectangle {
-                        x: area.x
-                            + GUTTER_WIDTH
-                            + PADDING
-                            + before.chars().count() as f32 * CHAR_WIDTH
-                            - editor.scroll_x,
+                        x: content_x + visual_col(before) as f32 * cw,
                         y,
-                        width: inside.chars().count() as f32 * CHAR_WIDTH,
+                        width: (visual_col(&format!("{before}{inside}")) - visual_col(before))
+                            as f32
+                            * cw,
                         height: EDITOR_LINE_HEIGHT,
                     },
                     to_iced(theme.selection),
@@ -504,34 +689,34 @@ where
                 if slice.is_empty() {
                     continue;
                 }
-                let col = line[..s - start].chars().count();
-                renderer.fill_text(
-                    text::Text {
-                        content: slice.replace('\t', "    "),
-                        bounds: Size::new(area.width, EDITOR_LINE_HEIGHT),
-                        size: Pixels(TEXT_MD),
-                        line_height: text::LineHeight::Absolute(Pixels(EDITOR_LINE_HEIGHT)),
-                        font: MONO,
-                        align_x: text::Alignment::Left,
-                        align_y: iced::alignment::Vertical::Center,
-                        shaping: text::Shaping::Basic,
-                        wrapping: text::Wrapping::None,
-                    },
-                    Point::new(
-                        area.x + GUTTER_WIDTH + PADDING + col as f32 * CHAR_WIDTH - editor.scroll_x,
-                        y,
-                    ),
+                let col = visual_col(&line[..s - start]);
+                draw_text(
+                    renderer,
+                    expand_tabs(slice, col),
+                    TEXT_MD,
+                    text::Alignment::Left,
+                    Point::new(content_x + col as f32 * cw, y),
                     color,
-                    area,
+                );
+            }
+            // Penanda wilayah terlipat di ujung baris kepala.
+            if editor.folded.contains(&index) {
+                draw_text(
+                    renderer,
+                    " \u{22ef}".into(),
+                    TEXT_MD,
+                    text::Alignment::Left,
+                    Point::new(content_x + visual_col(line) as f32 * cw, y),
+                    to_iced(theme.line_number),
                 );
             }
 
             if index == cursor_line && editor.focused {
+                let prefix: String = line.chars().take(cursor_col).collect();
                 fill(
                     renderer,
                     Rectangle {
-                        x: area.x + GUTTER_WIDTH + PADDING + cursor_col as f32 * CHAR_WIDTH
-                            - editor.scroll_x,
+                        x: content_x + visual_col(&prefix) as f32 * cw,
                         y: y + 2.0,
                         width: 2.0,
                         height: EDITOR_LINE_HEIGHT - 4.0,
@@ -580,6 +765,11 @@ where
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(point) = cursor.position_over(area) {
+                    if let Some(line) = self.fold_at(area, point) {
+                        shell.publish(Msg::ToggleFold { line });
+                        shell.capture_event();
+                        return;
+                    }
                     state.dragging = true;
                     shell.publish(Msg::FocusGained);
                     shell.publish(Msg::Click {
@@ -604,7 +794,7 @@ where
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(area) => {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } => {
-                        (-x * CHAR_WIDTH * 3.0, -y * EDITOR_LINE_HEIGHT * 3.0)
+                        (-x * char_width() * 3.0, -y * EDITOR_LINE_HEIGHT * 3.0)
                     }
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
@@ -739,6 +929,45 @@ mod tests {
         assert!(!json.spans.is_empty());
         let js = NyawitEditor::new("const x = 1; // hi", "js", false);
         assert!(!js.spans.is_empty());
+    }
+
+    #[test]
+    fn anchors_keep_numbers_in_gutter_and_first_row_below_top() {
+        // Nomor berakhir di dalam gutter, sebelum zona chevron.
+        assert!(number_anchor_x(100.0) < 100.0 + GUTTER_WIDTH - FOLD_ZONE);
+        assert!(number_anchor_x(100.0) > 100.0);
+        // Baris pertama mulai di bawah tepi atas, bukan terpotong.
+        assert_eq!(row_top(50.0, 0, 0.0), 50.0 + TOP_PADDING);
+        assert_eq!(
+            row_top(50.0, 2, 0.0) - row_top(50.0, 1, 0.0),
+            EDITOR_LINE_HEIGHT
+        );
+    }
+
+    #[test]
+    fn char_width_is_the_bundled_mono_advance() {
+        // JetBrains Mono: advance 0,6 em persis pada TEXT_MD.
+        assert!((char_width() - TEXT_MD * 0.6).abs() < 0.01);
+    }
+
+    #[test]
+    fn tabs_map_between_visual_and_char_columns() {
+        assert_eq!(visual_col("\tx"), 5);
+        assert_eq!(expand_tabs("\tx", 0), "    x");
+        assert_eq!(char_index_at_visual_col("\tx", 3.6), 1);
+        assert_eq!(char_index_at_visual_col("abc", 1.4), 1);
+        assert_eq!(char_index_at_visual_col("abc", 9.0), 3);
+    }
+
+    #[test]
+    fn folding_hides_and_restores_lines() {
+        let mut editor = NyawitEditor::new("{\n  \"a\": 1\n}", "json", true);
+        assert_eq!(editor.visible, vec![0, 1, 2]);
+        let _ = editor.update(&Msg::ToggleFold { line: 0 });
+        assert_eq!(editor.visible, vec![0, 2]);
+        assert!(editor.folded.contains(&0));
+        let _ = editor.update(&Msg::ToggleFold { line: 0 });
+        assert_eq!(editor.visible, vec![0, 1, 2]);
     }
 
     #[test]
