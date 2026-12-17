@@ -3,7 +3,8 @@
 use nyawit_core::text::head_capped;
 
 use super::{
-    ImportOutcome, asyncapi, bruno, har, httpie_export, insomnia, native_import, postman, swagger,
+    ImportOutcome, asyncapi, bru, bruno, har, httpie_export, insomnia, native_import, postman,
+    swagger,
 };
 
 /// Bytes of a file the importers look at to recognise it.
@@ -43,6 +44,7 @@ impl FormatRegistry {
                 Box::new(HttpieExport),
                 Box::new(OpenApi),
                 Box::new(Bruno),
+                Box::new(Bru),
                 Box::new(Insomnia),
                 Box::new(AsyncApi),
                 Box::new(Har),
@@ -295,6 +297,22 @@ impl Importer for Bruno {
     }
 }
 
+struct Bru;
+
+impl Importer for Bru {
+    fn name(&self) -> &'static str {
+        "Bruno .bru file"
+    }
+
+    fn sniff(&self, head: &str) -> Confidence {
+        bru::sniff(head)
+    }
+
+    fn import(&self, text: &str) -> Result<ImportOutcome, String> {
+        bru::import(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use nyawit_testkit::{sample_collection, second_collection};
@@ -392,7 +410,7 @@ mod tests {
         let err = registry.import("hello").unwrap_err();
         assert_eq!(
             err,
-            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection, Insomnia workspace, AsyncAPI spec, HAR file or line list."
+            "Not a Postman collection, Postman environment, Nyawit API collection, HTTPie export, OpenAPI spec, Bruno collection, Bruno .bru file, Insomnia workspace, AsyncAPI spec, HAR file or line list."
         );
     }
 }

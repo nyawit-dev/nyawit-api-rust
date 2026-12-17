@@ -218,10 +218,6 @@ fn form_field(
     }
 }
 
-fn environment(name: String, variables: HashMap<String, String>) -> AppEnvironment {
-    environment_with(name, variables, Default::default(), None)
-}
-
 fn environment_with(
     name: String,
     variables: HashMap<String, String>,
@@ -763,7 +759,7 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
             name
         }
     };
-    let collection = Collection::new(collection_name);
+    let mut collection = Collection::new(collection_name);
     let mut importer = YamlImporter {
         collection_id: collection.id.clone(),
         warnings: Vec::new(),
@@ -772,7 +768,12 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
 
     let defaults = field(&root, "request").cloned().unwrap_or(Value::Null);
     let inherited = importer.defaults(&defaults, &root, &Inherited::default());
-    let mut collection_variables = variables(field(&defaults, "variables"));
+    // Collection-scope variables (`request.variables` at the root, as
+    // Bruno's collection defaults carry them) belong to the collection
+    // itself — the middle variable layer — with their descriptions.
+    let (collection_variables, collection_meta) =
+        variables_with_meta(field(&defaults, "variables"));
+    let mut collection_variables: HashMap<String, String> = collection_variables;
 
     let (requests, groups) = if single_request {
         let request = importer.request(&root, None, 0, &inherited);
@@ -792,7 +793,7 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
     warnings.append(&mut importer.warnings);
     if !importer.folder_variables.is_empty() {
         warnings.push(
-            "folder variables were merged into the collection's environment, so they apply to every request rather than only their folder"
+            "folder variables were merged into the collection variables, so they apply to every request rather than only their folder"
                 .to_owned(),
         );
         for (name, value) in importer.folder_variables {
@@ -810,18 +811,16 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
         warn_yaml_info(&mut warnings, &collection.name.clone(), &info);
     }
 
-    let mut environments = yaml_environments(&root);
-    if !collection_variables.is_empty() {
-        match environments
-            .iter_mut()
-            .find(|env| env.name == collection.name)
-        {
-            Some(env) => {
-                for (name, value) in collection_variables {
-                    env.variables.entry(name).or_insert(value);
-                }
-            }
-            None => environments.push(environment(collection.name.clone(), collection_variables)),
+    let environments = yaml_environments(&root);
+    for (name, value) in collection_variables {
+        collection.variables.entry(name).or_insert(value);
+    }
+    for (name, meta) in collection_meta {
+        if let Some(description) = meta.description {
+            collection
+                .variable_descriptions
+                .entry(name)
+                .or_insert(description);
         }
     }
 
@@ -1787,6 +1786,27 @@ pub fn export_yaml_with_environments(
         "info": { "name": collection.collection.name },
         "items": yaml_items(&collection.groups, &collection.requests),
     });
+    if !collection.collection.variables.is_empty() {
+        let variables: Vec<Value> = collection
+            .collection
+            .variables
+            .iter()
+            .map(|(name, value)| {
+                let secret =
+                    !options.include_secrets && is_credential_name(name) && is_secret_value(value);
+                let mut variable = if secret {
+                    json!({ "name": name, "secret": true })
+                } else {
+                    json!({ "name": name, "value": value })
+                };
+                if let Some(description) = collection.collection.variable_descriptions.get(name) {
+                    variable["description"] = json!(description);
+                }
+                variable
+            })
+            .collect();
+        root["request"] = json!({ "variables": variables });
+    }
     if !environments.is_empty() {
         root["config"] = json!({
             "environments": environments.iter().map(|env| {
@@ -2054,13 +2074,10 @@ mod tests {
             .expect("dev environment");
         assert_eq!(dev.variables["baseUrl"], "https://dev.example.com");
         assert_eq!(dev.variables["token"], "");
-        let collection_env = outcome
-            .environments
-            .iter()
-            .find(|env| env.name == "Storefront API")
-            .expect("collection variables environment");
-        assert_eq!(collection_env.variables["version"], "v2");
-        assert_eq!(collection_env.variables["pageSize"], "25");
+        // Collection variables belong to the collection, not an
+        // environment named after it.
+        assert_eq!(ic.collection.variables["version"], "v2");
+        assert_eq!(ic.collection.variables["pageSize"], "25");
     }
 
     #[test]
@@ -2309,13 +2326,8 @@ http:
             .find(|env| env.name == "dev")
             .expect("dev environment");
         assert_eq!(dev.variables["apiKey"], "");
-        let collection_env = outcome
-            .environments
-            .iter()
-            .find(|env| env.name == "Fidelity API")
-            .expect("collection variables environment");
-        assert_eq!(collection_env.variables["version"], "v9");
-        assert_eq!(collection_env.variables["folderVar"], "folder-value");
+        assert_eq!(ic.collection.variables["version"], "v9");
+        assert_eq!(ic.collection.variables["folderVar"], "folder-value");
 
         // YAML round trip: everything the domain holds survives, cookie auth
         // travels as a Cookie header (Bruno has no cookie auth mode), and

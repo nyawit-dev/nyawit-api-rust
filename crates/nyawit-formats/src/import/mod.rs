@@ -3,6 +3,7 @@
 //! format, plus pasted HTTPie commands.
 
 pub mod asyncapi;
+pub mod bru;
 pub mod bruno;
 pub mod har;
 pub mod httpie;
