@@ -239,7 +239,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
 /// files carry no Nyawit ids, but the app's tabs reference requests by id
 /// (`saved_as`), so the same folder must read back with the same ids on
 /// every boot. FNV-1a, formatted like the short ids elsewhere.
-pub(crate) fn stable_id(seed: &str) -> String {
+pub fn stable_id(seed: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in seed.as_bytes() {
         hash ^= u64::from(*byte);

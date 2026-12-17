@@ -431,9 +431,21 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
     };
     let (name, template, location) = (name.clone(), template.clone(), location.clone());
     // With a browsed location the workspace folder is the user's chosen
-    // folder (Bruno's advanced-options path): create the Bruno workspace
-    // there first — it refuses a foreign folder — then only register it.
+    // folder (Bruno's advanced-options path): refuse a folder another
+    // workspace already owns, create the Bruno workspace there first — it
+    // refuses a foreign folder — then register it.
     let created = match &location {
+        Some(chosen)
+            if state
+                .workspaces
+                .workspaces()
+                .iter()
+                .any(|w| same_folder(&state.workspaces.dir_of(w), chosen)) =>
+        {
+            Err(nyawit_store::WorkspaceError::Corrupt(
+                "A workspace already uses that folder.".to_owned(),
+            ))
+        }
         Some(chosen) => match nyawit_store::bruno_workspace::create(chosen, &name) {
             Ok(()) => state.workspaces.register_external(&name, chosen),
             Err(e) => Err(nyawit_store::WorkspaceError::Corrupt(e.to_string())),
@@ -455,9 +467,6 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
                 match nyawit_store::templates::apply_bruno(&dir, &template) {
                     Ok(applied) => {
                         first_env = applied.first_environment;
-                        for (path, folder_name) in &applied.folders {
-                            let _ = state.collection_folders.open(path, folder_name);
-                        }
                     }
                     Err(e) => failure = Some(e),
                 }
@@ -561,10 +570,22 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
 
     let dir = state.workspaces.dir_of(&info);
     let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
+    let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
+    let mut target_folders =
+        match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir) {
+            Ok(registry) => registry,
+            Err(e) => {
+                log::error!(
+                    "couldn't load the collection folder registry in {}: {e}",
+                    registry_dir.display()
+                );
+                nyawit_store::CollectionFolderRegistry::fallback(&registry_dir)
+            }
+        };
     let loaded = crate::app::boot::load_workspace(
         &dir,
         true,
-        Some(&state.collection_folders),
+        Some(&target_folders),
         state_root.as_deref(),
     );
     let refused =
@@ -582,6 +603,18 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
         ));
         return Task::none();
     }
+    let actual_registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
+    if actual_registry_dir != registry_dir {
+        target_folders.rebind(&actual_registry_dir);
+        if !target_folders.recent().is_empty()
+            && let Err(e) = target_folders.save()
+        {
+            log::warn!(
+                "couldn't migrate collection folders to {}: {e}",
+                actual_registry_dir.display()
+            );
+        }
+    }
     if let Err(e) = state.workspaces.open(id) {
         crate::ui::theme::Palette::set_theme_idx(state.theme_idx);
         state.status_message = Some(format!("Couldn't switch to workspace '{}': {e}", info.name));
@@ -594,6 +627,7 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
         .unwrap_or_else(|| format!("Switched to workspace '{}'.", info.name));
     let title_bar_before = state.window_prefs.system_title_bar;
     apply(state, loaded, dir);
+    state.collection_folders = target_folders;
     state.status_message = Some(status);
 
     let mut tasks = vec![super::git_branch_task(state)];
@@ -643,6 +677,7 @@ pub(super) fn apply(
     *sidebar.history_cache.borrow_mut() = Default::default();
     sidebar.folder_dialog = None;
     sidebar.confirm_delete = None;
+    sidebar.collection_location = None;
     sidebar.import_clash = None;
     sidebar.undo = None;
 
@@ -732,8 +767,28 @@ fn open_workspace_folder(state: &mut AppState, path: std::path::PathBuf) -> Task
         |n| n.to_string_lossy().into_owned(),
     );
     let name = if nyawit_store::bruno_workspace::is_workspace(&path) {
-        nyawit_store::bruno_workspace::read_manifest(&path)
-            .map_or_else(|_| folder_name.clone(), |manifest| manifest.name)
+        match nyawit_store::bruno_workspace::read_manifest(&path) {
+            Ok(manifest) => {
+                for entry in &manifest.collections {
+                    if let Some(owner) =
+                        other_workspace_owning_collection(state, Some(&path), &entry.path)
+                    {
+                        let label = if entry.name.trim().is_empty() {
+                            entry.path.display().to_string()
+                        } else {
+                            entry.name.clone()
+                        };
+                        state.status_message = Some(format!(
+                            "Couldn't open workspace: collection '{label}' is already in workspace '{}'.",
+                            owner.name
+                        ));
+                        return Task::none();
+                    }
+                }
+                manifest.name
+            }
+            Err(_) => folder_name.clone(),
+        }
     } else if nyawit_store::file_workspace::FileWorkspace::is_workspace(&path) {
         folder_name
     } else {
@@ -845,10 +900,72 @@ pub(super) fn move_into_workspace(state: &mut AppState, collection_id: &str) -> 
         );
     }
     let _ = state.collection_folders.remove(&root);
-    let _ = state.collection_folders.open(&target, &name);
     reload_workspace(state);
     state.status_message = Some(format!("Moved '{name}' into the workspace."));
     Task::none()
+}
+
+fn folder_key(path: &std::path::Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut out = std::path::PathBuf::new();
+    for component in resolved.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    let text = out.to_string_lossy().replace('\\', "/");
+    let stripped = text.strip_prefix("//?/").unwrap_or(&text);
+    if cfg!(windows) {
+        stripped.to_ascii_lowercase()
+    } else {
+        stripped.to_owned()
+    }
+}
+
+fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    folder_key(a) == folder_key(b)
+}
+
+/// Finds another registered workspace (not `exclude_dir`, defaulting to
+/// the active workspace) that already owns `collection_path` — either via
+/// its `workspace.yml` manifest or its per-workspace opened collection
+/// folder registry. A collection folder belongs to at most one workspace.
+fn other_workspace_owning_collection(
+    state: &AppState,
+    exclude_dir: Option<&std::path::Path>,
+    collection_path: &std::path::Path,
+) -> Option<nyawit_store::WorkspaceInfo> {
+    let needle = folder_key(collection_path);
+    let excluded = exclude_dir.unwrap_or(&state.workspace_dir);
+    for ws in state.workspaces.workspaces() {
+        let ws_dir = state.workspaces.dir_of(ws);
+        if same_folder(&ws_dir, excluded) {
+            continue;
+        }
+        if nyawit_store::bruno_workspace::is_workspace(&ws_dir)
+            && let Ok(manifest) = nyawit_store::bruno_workspace::read_manifest(&ws_dir)
+            && manifest
+                .collections
+                .iter()
+                .any(|entry| folder_key(&entry.path) == needle)
+        {
+            return Some(ws.clone());
+        }
+        let reg_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &ws_dir);
+        if let Ok(Some(registry)) = nyawit_store::CollectionFolderRegistry::load_if_exists(&reg_dir)
+            && registry
+                .recent()
+                .iter()
+                .any(|folder| folder_key(&folder.path) == needle)
+        {
+            return Some(ws.clone());
+        }
+    }
+    None
 }
 
 fn open_collection_folder(state: &mut AppState, path: std::path::PathBuf) {
@@ -864,6 +981,27 @@ fn open_collection_folder(state: &mut AppState, path: std::path::PathBuf) {
                 |name| name.to_string_lossy().into_owned(),
             )
         });
+    if let Some(owner) = other_workspace_owning_collection(state, None, &path) {
+        state.status_message = Some(format!(
+            "Collection '{name}' is already in workspace '{}'.",
+            owner.name
+        ));
+        return;
+    }
+    let already_in_active_registry = state
+        .collection_folders
+        .recent()
+        .iter()
+        .any(|folder| same_folder(&folder.path, &path));
+    if !already_in_active_registry
+        && state
+            .folder_collections
+            .values()
+            .any(|existing| same_folder(existing, &path))
+    {
+        state.status_message = Some(format!("Collection '{name}' is already in this workspace."));
+        return;
+    }
     match state.collection_folders.open(&path, &name) {
         Ok(_) => {
             reload_workspace(state);
@@ -1702,5 +1840,84 @@ mod tests {
         assert!(status.contains("read-only"), "{status}");
         send(&mut second, WorkspaceMsg::CreateOpened);
         assert!(second.workspace_dialog.is_none());
+    }
+
+    #[test]
+    fn opened_collection_folders_stay_scoped_to_their_workspace_and_cannot_duplicate() {
+        let dir = TempDir::new("workspaces-collection-isolation");
+        let data_dir = dir.path().join("data");
+        let external = dir.path().join("external").join("servertest");
+        nyawit_store::collection_folder::create(&external, "Servertest").unwrap();
+
+        let mut state = crate::app::boot::load(data_dir.clone());
+        create(&mut state, "WorkspaceA");
+        let ws_a_id = state.workspaces.active_id().to_owned();
+
+        // Open the external collection in WorkspaceA.
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderPicked(Some(external.clone())),
+        );
+        assert!(
+            state.collections.iter().any(|c| c.name == "Servertest"),
+            "Servertest opened in WorkspaceA"
+        );
+        assert_eq!(state.collection_folders.recent().len(), 1);
+
+        // Creating a template workspace (WorkspaceB) must NOT inherit WorkspaceA's
+        // external collection, nor leak its own template collection back into WorkspaceA.
+        send(&mut state, WorkspaceMsg::CreateOpened);
+        send(
+            &mut state,
+            WorkspaceMsg::CreateTemplateSelected("rest-crud".into()),
+        );
+        send(&mut state, WorkspaceMsg::CreateNameChanged("WorkspaceB".into()));
+        send(&mut state, WorkspaceMsg::CreateConfirmed);
+        assert_eq!(state.workspaces.active().name, "WorkspaceB");
+        assert!(
+            state.collections.iter().all(|c| c.name != "Servertest"),
+            "WorkspaceB must not see WorkspaceA's collection: {:?}",
+            state.collections
+        );
+        assert!(
+            state.collection_folders.recent().is_empty(),
+            "WorkspaceB's opened-folder registry starts empty"
+        );
+
+        // Trying to open the same external folder in WorkspaceB is refused.
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderPicked(Some(external.clone())),
+        );
+        assert!(
+            state.collections.iter().all(|c| c.name != "Servertest"),
+            "Servertest must remain absent in WorkspaceB"
+        );
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("WorkspaceA")),
+            "status explains which workspace owns it: {:?}",
+            state.status_message
+        );
+
+        // Switching back to WorkspaceA must show Servertest and NOT WorkspaceB's template collection.
+        send(&mut state, WorkspaceMsg::Switch(ws_a_id));
+        assert!(
+            state.collections.iter().any(|c| c.name == "Servertest"),
+            "WorkspaceA still has Servertest"
+        );
+        assert!(
+            state.collections.iter().all(|c| c.name != "Items API"),
+            "WorkspaceB's template collection did not leak into WorkspaceA"
+        );
+
+        // Rebooting preserves WorkspaceA's collection without leaking into WorkspaceB.
+        drop(state);
+        let rebooted = crate::app::boot::load(data_dir);
+        assert_eq!(rebooted.workspaces.active().name, "WorkspaceA");
+        assert!(rebooted.collections.iter().any(|c| c.name == "Servertest"));
+        assert!(rebooted.collections.iter().all(|c| c.name != "Items API"));
     }
 }

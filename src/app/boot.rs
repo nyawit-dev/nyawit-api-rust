@@ -115,6 +115,18 @@ pub(crate) fn bruno_state_root(
         .then(|| nyawit_store::bruno_workspace::state_dir_for(data_dir, workspace))
 }
 
+/// Where the active workspace's opened collection folder registry lives:
+/// under its Bruno state directory when it is a Bruno workspace, or in
+/// the workspace directory itself for a legacy/default native workspace.
+/// Keeping this per-workspace prevents opened collection folders from
+/// leaking across unrelated workspaces.
+pub(crate) fn collection_registry_dir(
+    data_dir: &std::path::Path,
+    workspace_dir: &std::path::Path,
+) -> PathBuf {
+    bruno_state_root(data_dir, workspace_dir).unwrap_or_else(|| workspace_dir.to_path_buf())
+}
+
 /// Loads the workspace whose database lives in `dir`. `may_write` is
 /// `false` when the workspace registry itself couldn't be loaded: the data
 /// opens, but nothing may be saved over a registry nobody could read.
@@ -734,6 +746,93 @@ pub(crate) fn write_folder_collection(state: &AppState, collection_id: &str) -> 
     Ok(())
 }
 
+/// Whether `state` persists directly to a Bruno workspace (`workspace.yml` +
+/// `collections/` folders) rather than a legacy native `FileWorkspace`.
+pub(crate) fn bruno_only_workspace(state: &AppState) -> bool {
+    state
+        .store
+        .as_ref()
+        .is_some_and(crate::app::store::Store::writable)
+        && nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
+        && !nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir)
+}
+
+/// Writes `imported` as a new `OpenCollection` folder under the active Bruno
+/// workspace's `collections/`, lists it in `workspace.yml`, registers it in
+/// `state.folder_collections`, and reads it back so every id is derived from
+/// the folder path rather than any foreign ids from an export file.
+pub(crate) fn materialize_folder_collection(
+    state: &mut AppState,
+    imported: &crate::domain::group::ImportedCollection,
+) -> Result<crate::domain::group::ImportedCollection, String> {
+    let collection = &imported.collection;
+    let groups: Vec<crate::domain::group::Group> = imported
+        .all_groups()
+        .into_iter()
+        .map(crate::domain::group::Group::from)
+        .collect();
+    let requests: Vec<crate::domain::collection::SavedRequest> =
+        imported.all_requests().into_iter().cloned().collect();
+
+    let slug = nyawit_formats::import::bruno::slug(&collection.name);
+    let collections_dir = state.workspace_dir.join("collections");
+    let mut root = collections_dir.join(&slug);
+    let mut suffix = 2;
+    while root.exists() {
+        root = collections_dir.join(format!("{slug}-{suffix}"));
+        suffix += 1;
+    }
+    let created = nyawit_store::collection_folder::create(&root, &collection.name)
+        .and_then(|()| {
+            nyawit_store::collection_folder::write(
+                &root,
+                collection,
+                &groups,
+                &requests,
+                None,
+                nyawit_formats::import::ExportOptions {
+                    include_secrets: true,
+                },
+            )
+            .map(|_| ())
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            let mut manifest = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir)
+                .map_err(|e| e.to_string())?;
+            manifest
+                .collections
+                .push(nyawit_store::WorkspaceCollectionRef {
+                    name: collection.name.clone(),
+                    path: root.clone(),
+                    remote: None,
+                });
+            nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest)
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = created {
+        // Never leave a half-created folder the manifest doesn't list.
+        let _ = std::fs::remove_dir_all(&root);
+        return Err(e);
+    }
+    state
+        .watch_generation
+        .set(state.watch_generation.get().wrapping_add(1));
+    let read_back = nyawit_store::collection_folder::read(&root)
+        .map_err(|e| e.to_string())?
+        .collections
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the new collection folder read back empty".to_owned())?;
+    // Deliberately not registered in `collection_folders`: that registry
+    // tracks external folders opened via "Open collection folder…", while this
+    // collection lives inside this workspace and `workspace.yml` owns it.
+    state
+        .folder_collections
+        .insert(read_back.collection.id.clone(), root);
+    Ok(read_back)
+}
+
 /// Build the app state from everything persisted under `data_dir`: the
 /// workspace registry, the active workspace's database (collections,
 /// history, environments, session) and the git repo registry. Separate
@@ -757,19 +856,20 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
             }
         };
     let workspace_dir = workspaces.active_dir();
-    // Bruno-style collection folders live in their own registry in the
-    // base data directory; an unreadable one just opens none of them.
-    let collection_folders = match nyawit_store::CollectionFolderRegistry::load_or_create(&data_dir)
-    {
-        Ok(registry) => registry,
-        Err(e) => {
-            log::error!(
-                "couldn't load the collection folder registry in {}: {e}",
-                data_dir.display()
-            );
-            nyawit_store::CollectionFolderRegistry::fallback(&data_dir)
-        }
-    };
+    // Opened collection folders are scoped per workspace, never shared
+    // globally across workspaces.
+    let registry_dir = collection_registry_dir(&data_dir, &workspace_dir);
+    let mut collection_folders =
+        match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir) {
+            Ok(registry) => registry,
+            Err(e) => {
+                log::error!(
+                    "couldn't load the collection folder registry in {}: {e}",
+                    registry_dir.display()
+                );
+                nyawit_store::CollectionFolderRegistry::fallback(&registry_dir)
+            }
+        };
     let state_root = bruno_state_root(&data_dir, &workspace_dir);
     let loaded = load_workspace(
         &workspace_dir,
@@ -777,6 +877,20 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         Some(&collection_folders),
         state_root.as_deref(),
     );
+    // If `load_workspace` converted a native workspace into a Bruno
+    // workspace on this boot, rebind its registry to the new Bruno state dir.
+    let actual_registry_dir = collection_registry_dir(&data_dir, &workspace_dir);
+    if actual_registry_dir != registry_dir {
+        collection_folders.rebind(&actual_registry_dir);
+        if !collection_folders.recent().is_empty()
+            && let Err(e) = collection_folders.save()
+        {
+            log::warn!(
+                "couldn't migrate collection folders to {}: {e}",
+                actual_registry_dir.display()
+            );
+        }
+    }
     let LoadedWorkspace {
         store,
         data_lock,

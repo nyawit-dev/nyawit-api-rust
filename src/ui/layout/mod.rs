@@ -73,6 +73,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::refresh_dialog(state)
     } else if state.sidebar.confirm_delete.is_some() {
         dialogs::delete_confirm_dialog(state)
+    } else if state.sidebar.collection_location.is_some() {
+        dialogs::collection_location_dialog(state)
     } else if state.sidebar.folder_dialog.is_some() {
         dialogs::folder_dialog(state)
     } else if state.save_dialog.is_some() {

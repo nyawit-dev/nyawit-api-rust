@@ -327,6 +327,65 @@ fn option<'a>(
         .into()
 }
 
+pub(super) fn collection_location_dialog(state: &AppState) -> Element<'_, Message> {
+    use crate::state::sidebar::CollectionLocationKind;
+    let t = state.tokens();
+    let Some(loc) = &state.sidebar.collection_location else {
+        return Space::new().into();
+    };
+    let kind_label = match loc.kind {
+        CollectionLocationKind::InsideWorkspace => {
+            t!("dialog.collection_location_inside").to_string()
+        }
+        CollectionLocationKind::ExternalFolder => {
+            t!("dialog.collection_location_external").to_string()
+        }
+        CollectionLocationKind::NativeWorkspace => {
+            t!("dialog.collection_location_native").to_string()
+        }
+    };
+    let path_text = loc.path.display().to_string();
+    let body = panel(
+        t,
+        container(text(path_text).font(MONO).size(TEXT_SM).color(t.text))
+            .padding([SPACE_MD + 2.0, SPACE_LG])
+            .width(Length::Fill),
+    );
+    let copy = button_with_icon(
+        t,
+        icons::copy(),
+        t!("dialog.copy").to_string(),
+        Variant::Secondary,
+        Size::Large,
+    )
+    .on_press(Message::Sidebar(SidebarMsg::CopyCollectionLocation));
+    let open = button_with_icon(
+        t,
+        icons::folder(),
+        t!("dialog.open_folder").to_string(),
+        Variant::Primary,
+        Size::Large,
+    )
+    .on_press(Message::Sidebar(SidebarMsg::OpenCollectionLocationFolder));
+    Dialog {
+        width: MEDIUM,
+        title: title(t, t!("dialog.collection_location_title").to_string()),
+        subtitle: Some(paragraph(t, format!("{} · {kind_label}", loc.name))),
+        body: body.into(),
+        footer: vec![
+            cancel(
+                t,
+                t!("dialog.close").to_string(),
+                Message::Sidebar(SidebarMsg::CloseCollectionLocation),
+            ),
+            copy.into(),
+            open.into(),
+        ],
+        dismiss: Message::Sidebar(SidebarMsg::CloseCollectionLocation),
+    }
+    .view(t)
+}
+
 pub(super) fn close_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     Dialog {

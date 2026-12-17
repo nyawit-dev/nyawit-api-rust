@@ -69,6 +69,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 );
                 entries.push(
                     Item::new(
+                        t!("sidebar.collections.menu.show_location").to_string(),
+                        side(SidebarMsg::ShowCollectionLocation(id.clone())),
+                    )
+                    .icon(icons::folder())
+                    .into(),
+                );
+                entries.push(
+                    Item::new(
                         t!("sidebar.collections.menu.move_into_workspace").to_string(),
                         side(SidebarMsg::MoveToWorkspace(id.clone())),
                     )
@@ -233,14 +241,19 @@ fn collection_folder_row(
     if active {
         content = content.push(icons::check().size(TEXT_SM).color(t.accent_text));
     }
-    let open = button(container(content).center_y(Length::Fill))
-        .on_press(Message::Workspace(WorkspaceMsg::CollectionFolderOpen(
-            folder.path.clone(),
-        )))
-        .width(Length::Fill)
-        .height(CONTROL_LG)
-        .padding(Padding::from([0.0, SPACE_MD]))
-        .style(move |_, status| menu::item_style(t, status));
+    let open = crate::ui::components::tooltip::tooltip(
+        t,
+        button(container(content).center_y(Length::Fill))
+            .on_press(Message::Workspace(WorkspaceMsg::CollectionFolderOpen(
+                folder.path.clone(),
+            )))
+            .width(Length::Fill)
+            .height(CONTROL_LG)
+            .padding(Padding::from([0.0, SPACE_MD]))
+            .style(move |_, status| menu::item_style(t, status)),
+        folder.path.display().to_string(),
+        None,
+    );
     let forget = menu::row_action(
         t,
         icons::trash(),

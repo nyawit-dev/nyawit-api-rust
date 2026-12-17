@@ -105,6 +105,14 @@ pub enum SidebarMsg {
     /// A collection row's "Move into Workspace" (Bruno): move an external
     /// collection folder into the active Bruno workspace's `collections/`.
     MoveToWorkspace(String),
+    /// Show a collection's folder location on disk (path, copy, open folder).
+    ShowCollectionLocation(String),
+    /// Copy the shown collection location path to the clipboard.
+    CopyCollectionLocation,
+    /// Open the shown collection location in the OS file manager.
+    OpenCollectionLocationFolder,
+    /// Close the collection location dialog.
+    CloseCollectionLocation,
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
     /// Open the history entry with this id in a tab.

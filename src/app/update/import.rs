@@ -117,6 +117,9 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
 
 fn add(state: &mut AppState, outcome: ImportOutcome) {
     outcome.log_warnings();
+    let bruno_only = crate::app::boot::bruno_only_workspace(state);
+    let mut added_global_env = false;
+    let seed = state.workspace_dir.to_string_lossy().replace('\\', "/");
     for mut env in outcome.environments {
         if state.environments.iter().any(|e| e.name == env.name) {
             continue;
@@ -124,8 +127,30 @@ fn add(state: &mut AppState, outcome: ImportOutcome) {
         // The seeded global environment is always present but inactive, so
         // "no environment yet" means none active, not an empty list.
         env.is_active = !state.environments.iter().any(|e| e.is_active);
-        state.write(vec![Change::PutEnvironment(env.clone())]);
+        if bruno_only {
+            env.id =
+                nyawit_store::collection_folder::stable_id(&format!("environment:{seed}:{}", env.name));
+            state
+                .folder_environments
+                .insert(env.id.clone(), state.workspace_dir.clone());
+            added_global_env = true;
+        } else {
+            state.write(vec![Change::PutEnvironment(env.clone())]);
+        }
         state.environments.push(env);
+    }
+    if added_global_env {
+        let globals: Vec<_> = state
+            .environments
+            .iter()
+            .filter(|env| state.folder_environments.get(&env.id) == Some(&state.workspace_dir))
+            .cloned()
+            .collect();
+        if let Err(e) =
+            nyawit_store::bruno_workspace::write_global_environments(&state.workspace_dir, &globals)
+        {
+            log::error!("couldn't write imported workspace environments: {e}");
+        }
     }
     clash::add(state, outcome.collections, 0, outcome.warnings);
 }

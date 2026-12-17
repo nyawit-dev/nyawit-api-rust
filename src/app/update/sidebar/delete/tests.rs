@@ -343,6 +343,47 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
 }
 
 #[test]
+fn deleting_an_external_folder_collection_unlinks_it_without_deleting_files_on_disk() {
+    let (mut state, dir) = app();
+    let external = dir.path().join("external").join("servertest");
+    nyawit_store::collection_folder::create(&external, "Servertest").unwrap();
+    state.collections.push(Collection {
+        id: "ext-fold".into(),
+        name: "Servertest".into(),
+        created_at: 0,
+        source: None,
+        variables: Default::default(),
+        variable_descriptions: Default::default(),
+    });
+    state
+        .folder_collections
+        .insert("ext-fold".to_owned(), external.clone());
+    state
+        .collection_folders
+        .open(&external, "Servertest")
+        .unwrap();
+
+    let _ = send(
+        &mut state,
+        SidebarMsg::DeleteAsked(DeleteTarget::Collection("ext-fold".into())),
+    );
+    let _ = send(&mut state, SidebarMsg::DeleteConfirmed);
+
+    assert!(
+        external.exists(),
+        "external collection folder on disk must not be deleted"
+    );
+    assert!(
+        state
+            .collection_folders
+            .recent()
+            .iter()
+            .all(|folder| folder.path != external)
+    );
+    assert!(state.collections.is_empty());
+}
+
+#[test]
 fn tabs_of_a_deleted_collection_save_through_the_dialog_not_into_a_ghost() {
     let (mut state, _dir) = app();
     workspace(&mut state);

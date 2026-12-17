@@ -8,8 +8,11 @@ use crate::app::AppState;
 use crate::app::tree::{self as workspace, NodeKind};
 use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::group::Group;
-use crate::message::{Message, SidebarMsg};
-use crate::state::sidebar::{DropTarget, Rename, RenameTarget, TreeDrag, rename_input_id};
+use crate::message::{AppMsg, Message, SidebarMsg};
+use crate::state::sidebar::{
+    CollectionLocation, CollectionLocationKind, DropTarget, Rename, RenameTarget, TreeDrag,
+    rename_input_id,
+};
 
 /// Two presses on one row within this window rename it.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -47,9 +50,68 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::MoveToWorkspace(id) => {
             return super::super::workspaces::move_into_workspace(state, &id);
         }
+        SidebarMsg::ShowCollectionLocation(id) => show_collection_location(state, &id),
+        SidebarMsg::CopyCollectionLocation => return copy_collection_location(state),
+        SidebarMsg::OpenCollectionLocationFolder => return open_collection_location_folder(state),
+        SidebarMsg::CloseCollectionLocation => state.sidebar.collection_location = None,
         gesture => return handle_gesture(state, gesture),
     }
     Task::none()
+}
+
+fn show_collection_location(state: &mut AppState, id: &str) {
+    state.sidebar.context_menu = None;
+    state.chrome.open_menu = None;
+    let Some(collection) = state.collections.iter().find(|c| c.id == id) else {
+        return;
+    };
+    let (path, kind) = if let Some(root) = state.folder_collections.get(id) {
+        let kind = if root.starts_with(&state.workspace_dir) {
+            CollectionLocationKind::InsideWorkspace
+        } else {
+            CollectionLocationKind::ExternalFolder
+        };
+        (root.clone(), kind)
+    } else {
+        let candidate = state
+            .workspace_dir
+            .join(nyawit_store::file_workspace::collection_rel_dir(
+                &collection.name,
+                &collection.id,
+            ));
+        let path = if candidate.exists() {
+            candidate
+        } else {
+            state.workspace_dir.clone()
+        };
+        (path, CollectionLocationKind::NativeWorkspace)
+    };
+    state.sidebar.collection_location = Some(CollectionLocation {
+        name: collection.name.clone(),
+        path,
+        kind,
+    });
+}
+
+fn copy_collection_location(state: &mut AppState) -> Task<Message> {
+    let Some(loc) = &state.sidebar.collection_location else {
+        return Task::none();
+    };
+    let path = loc.path.to_string_lossy().into_owned();
+    state.status_message = Some(rust_i18n::t!("dialog.location_copied").to_string());
+    iced::clipboard::write(path)
+}
+
+fn open_collection_location_folder(state: &mut AppState) -> Task<Message> {
+    let Some(loc) = &state.sidebar.collection_location else {
+        return Task::none();
+    };
+    if !loc.path.exists() {
+        state.status_message = Some(format!("Folder does not exist: {}", loc.path.display()));
+        return Task::none();
+    }
+    let path = loc.path.to_string_lossy().into_owned();
+    Task::done(Message::App(AppMsg::OpenUrl(path)))
 }
 
 fn handle_gesture(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
@@ -201,9 +263,15 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
     };
-    if bruno_only_workspace(state) {
-        match create_folder_collection(state, &collection) {
-            Ok(collection) => {
+    if crate::app::boot::bruno_only_workspace(state) {
+        let imported = crate::domain::group::ImportedCollection {
+            collection: collection.clone(),
+            requests: Vec::new(),
+            groups: Vec::new(),
+        };
+        match crate::app::boot::materialize_folder_collection(state, &imported) {
+            Ok(read_back) => {
+                let collection = read_back.collection;
                 let id = collection.id.clone();
                 state.collections.push(collection);
                 state.requests.entry(id.clone()).or_default();
@@ -220,83 +288,6 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
     let id = collection.id.clone();
     state.collections.push(collection);
     id
-}
-
-/// Whether the active workspace is Bruno's alone (a `workspace.yml`
-/// with no native workspace files beside it) and this window may write
-/// to it — the same shape `persist_file_workspace` skips its native
-/// sync for.
-fn bruno_only_workspace(state: &AppState) -> bool {
-    state
-        .store
-        .as_ref()
-        .is_some_and(crate::app::store::Store::writable)
-        && nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
-        && !nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir)
-}
-
-/// Creates `collection` as an `OpenCollection` folder under the Bruno
-/// workspace's `collections/`, lists it in the workspace manifest, and
-/// returns it as read back from the folder — the stable, path-derived
-/// id a reload will produce, so tabs and saves keep pointing at it.
-fn create_folder_collection(
-    state: &mut AppState,
-    collection: &Collection,
-) -> Result<Collection, String> {
-    let slug = nyawit_formats::import::bruno::slug(&collection.name);
-    let collections_dir = state.workspace_dir.join("collections");
-    let mut root = collections_dir.join(&slug);
-    let mut suffix = 2;
-    while root.exists() {
-        root = collections_dir.join(format!("{slug}-{suffix}"));
-        suffix += 1;
-    }
-    let created = nyawit_store::collection_folder::create(&root, &collection.name)
-        .and_then(|()| {
-            nyawit_store::collection_folder::write(
-                &root,
-                collection,
-                &[],
-                &[],
-                None,
-                nyawit_formats::import::ExportOptions {
-                    include_secrets: true,
-                },
-            )
-            .map(|_| ())
-        })
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
-            let mut manifest = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir)
-                .map_err(|e| e.to_string())?;
-            manifest
-                .collections
-                .push(nyawit_store::WorkspaceCollectionRef {
-                    name: collection.name.clone(),
-                    path: root.clone(),
-                    remote: None,
-                });
-            nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest)
-                .map_err(|e| e.to_string())
-        });
-    if let Err(e) = created {
-        // Never leave a half-created folder the manifest doesn't list.
-        let _ = std::fs::remove_dir_all(&root);
-        return Err(e);
-    }
-    // Deliberately not registered in `collection_folders`: that
-    // registry merges its folders into every workspace, and this
-    // collection belongs to this workspace alone — the manifest is
-    // its only listing.
-    let read_back = nyawit_store::collection_folder::read(&root)
-        .map_err(|e| e.to_string())?
-        .collections
-        .into_iter()
-        .next()
-        .ok_or_else(|| "the new collection folder read back empty".to_owned())?
-        .collection;
-    state.folder_collections.insert(read_back.id.clone(), root);
-    Ok(read_back)
 }
 
 fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool) {

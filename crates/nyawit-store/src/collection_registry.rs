@@ -80,12 +80,18 @@ impl CollectionFolderRegistry {
     pub fn load_or_create(base_dir: &Path) -> Result<Self, CollectionRegistryError> {
         crate::data_dir::create_private_dir(base_dir)
             .map_err(|e| CollectionRegistryError::io("create", base_dir, e))?;
+        Ok(Self::load_if_exists(base_dir)?.unwrap_or_else(|| Self {
+            base_dir: base_dir.to_path_buf(),
+            ..Self::default()
+        }))
+    }
+
+    /// Loads the registry from `base_dir` if [`COLLECTION_FOLDERS_FILE`]
+    /// already exists there, without creating directories or files.
+    pub fn load_if_exists(base_dir: &Path) -> Result<Option<Self>, CollectionRegistryError> {
         let path = base_dir.join(COLLECTION_FOLDERS_FILE);
-        if !path.exists() {
-            return Ok(Self {
-                base_dir: base_dir.to_path_buf(),
-                ..Self::default()
-            });
+        if !path.is_file() {
+            return Ok(None);
         }
         let text =
             fs::read_to_string(&path).map_err(|e| CollectionRegistryError::io("read", &path, e))?;
@@ -93,7 +99,12 @@ impl CollectionFolderRegistry {
             .map_err(|e| CollectionRegistryError::Corrupt(e.to_string()))?;
         registry.base_dir = base_dir.to_path_buf();
         registry.validate()?;
-        Ok(registry)
+        Ok(Some(registry))
+    }
+
+    /// Points future [`Self::save`] calls at `base_dir`.
+    pub fn rebind(&mut self, base_dir: &Path) {
+        self.base_dir = base_dir.to_path_buf();
     }
 
     /// An empty registry bound to `base_dir`, for when the real one
@@ -124,6 +135,8 @@ impl CollectionFolderRegistry {
     /// Writes [`COLLECTION_FOLDERS_FILE`], via a temporary file so a
     /// crash mid-write can't leave a half-written registry.
     pub fn save(&self) -> Result<(), CollectionRegistryError> {
+        crate::data_dir::create_private_dir(&self.base_dir)
+            .map_err(|e| CollectionRegistryError::io("create", &self.base_dir, e))?;
         let path = self.base_dir.join(COLLECTION_FOLDERS_FILE);
         let text = serde_json::to_string_pretty(self)
             .map_err(|e| CollectionRegistryError::Corrupt(e.to_string()))?;

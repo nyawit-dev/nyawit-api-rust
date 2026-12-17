@@ -153,6 +153,11 @@ fn remove_collection_folder(state: &mut AppState, id: &str) -> Vec<String> {
             "Refusing to delete the workspace folder itself ({}); the collection folder inside it was left in place.",
             root.display()
         ));
+    } else if !is_inside_workspace(&root, &state.workspace_dir) {
+        notes.push(format!(
+            "Removed external collection from this workspace (files at {} were kept).",
+            root.display()
+        ));
     } else if root.exists() && !nyawit_store::collection_folder::is_collection_folder(&root) {
         notes.push(format!(
             "{} is no longer a collection folder, so it was left in place.",
@@ -167,6 +172,16 @@ fn remove_collection_folder(state: &mut AppState, id: &str) -> Vec<String> {
         ));
     }
     notes
+}
+
+fn is_inside_workspace(root: &std::path::Path, workspace_dir: &std::path::Path) -> bool {
+    if let (Ok(r), Ok(w)) = (
+        std::fs::canonicalize(root),
+        std::fs::canonicalize(workspace_dir),
+    ) {
+        return r.starts_with(&w);
+    }
+    root.starts_with(workspace_dir)
 }
 
 fn delete_folder(state: &mut AppState, id: &str) {

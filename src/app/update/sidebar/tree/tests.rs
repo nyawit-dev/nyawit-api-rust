@@ -553,3 +553,44 @@ fn bench_tree_view() {
         std::hint::black_box(crate::ui::sidebar::collections::view(&state));
     });
 }
+
+#[test]
+fn show_collection_location_reports_external_and_inside_workspace_folders() {
+    use crate::state::sidebar::CollectionLocationKind;
+    let (mut state, dir) = app();
+    let external = dir.path().join("external").join("servertest");
+    let inside = state.workspace_dir.join("collections").join("internal");
+    state.collections.push(Collection {
+        id: "ext".into(),
+        name: "Servertest".into(),
+        created_at: 0,
+        source: None,
+        variables: Default::default(),
+        variable_descriptions: Default::default(),
+    });
+    state.folder_collections.insert("ext".into(), external.clone());
+    state.collections.push(Collection {
+        id: "in".into(),
+        name: "Internal".into(),
+        created_at: 0,
+        source: None,
+        variables: Default::default(),
+        variable_descriptions: Default::default(),
+    });
+    state.folder_collections.insert("in".into(), inside.clone());
+
+    send(&mut state, side(SidebarMsg::ShowCollectionLocation("ext".into())));
+    assert!(state.modal_open());
+    let loc = state.sidebar.collection_location.as_ref().unwrap();
+    assert_eq!(loc.path, external);
+    assert_eq!(loc.kind, CollectionLocationKind::ExternalFolder);
+
+    send(&mut state, side(SidebarMsg::ShowCollectionLocation("in".into())));
+    let loc = state.sidebar.collection_location.as_ref().unwrap();
+    assert_eq!(loc.path, inside);
+    assert_eq!(loc.kind, CollectionLocationKind::InsideWorkspace);
+
+    send(&mut state, side(SidebarMsg::CloseCollectionLocation));
+    assert!(!state.modal_open());
+    assert!(state.sidebar.collection_location.is_none());
+}
