@@ -388,22 +388,52 @@ pub fn global_environments(root: &Path) -> Vec<AppEnvironment> {
         .filter(|path| {
             matches!(
                 path.extension().and_then(|ext| ext.to_str()),
-                Some("yml" | "yaml")
+                Some("yml" | "yaml" | "bru")
             )
         })
         .collect();
-    paths.sort();
+    // YAML first: a legacy `.bru` environment beside its migrated YAML
+    // twin is the same environment, and the YAML one wins.
+    paths.sort_by_key(|path| {
+        (
+            path.extension().and_then(|ext| ext.to_str()) == Some("bru"),
+            path.clone(),
+        )
+    });
     let seed = root_seed(root);
-    let mut environments = Vec::new();
+    let mut environments: Vec<AppEnvironment> = Vec::new();
     for path in paths {
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(outcome) = bruno::import_yaml(&text) else {
-            continue;
-        };
-        for mut env in outcome.environments {
-            env.id = stable_id(&format!("environment:{seed}:{}", env.name));
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let read: Vec<AppEnvironment> =
+            if path.extension().and_then(|ext| ext.to_str()) == Some("bru") {
+                vec![nyawit_formats::import::bru::environment_of(&text, &stem)]
+            } else {
+                match bruno::import_yaml(&text) {
+                    Ok(outcome) => outcome.environments,
+                    Err(_) => continue,
+                }
+            };
+        for mut env in read {
+            if environments.iter().any(|e| e.name == env.name) {
+                continue;
+            }
+            // `environments/global.yml` named "Global" is Nyawit API's
+            // global scope, the lowest variable layer; in Bruno it is
+            // simply an environment with that name.
+            env.id = if stem == "global"
+                && env.name == nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_NAME
+            {
+                nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID.to_owned()
+            } else {
+                stable_id(&format!("environment:{seed}:{}", env.name))
+            };
             env.is_active = false;
             environments.push(env);
         }
@@ -483,7 +513,9 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| {
-                    matches!(ext, "yml" | "yaml")
+                    // A legacy `.bru` environment is stale once its YAML
+                    // twin is written: that removal is the migration.
+                    matches!(ext, "yml" | "yaml" | "bru")
                         && path
                             .file_name()
                             .is_none_or(|n| !written.contains(&n.to_string_lossy().into_owned()))

@@ -9,9 +9,13 @@
 //! with git commits the collection.
 //!
 //! This module is that folder for Nyawit API, in pure `OpenCollection`
-//! format: reading goes through `nyawit_formats`' project importer and
-//! writing through its `OpenCollection` tree exporter, so a folder written
-//! here opens in Bruno and vice versa. Nothing of the app's lives in the
+//! YAML — the format Bruno itself now writes: reading goes through
+//! `nyawit_formats`' project importer and writing through its
+//! `OpenCollection` tree exporter, so a folder written here opens in
+//! Bruno and vice versa. A legacy `.bru` folder Bruno wrote before the
+//! YAML format opens as it is, and its first save migrates it: the YAML
+//! tree is written and the `.bru` files it replaces are removed, the
+//! same migration Bruno offers. Nothing of the app's lives in the
 //! folder — no session, no history, no local state at all, exactly as in
 //! Bruno: what is in the YAML files is the collection, credentials
 //! included when the caller's export options keep them.
@@ -92,14 +96,17 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
         return Err(CollectionFolderError::ForeignFolder(root.to_path_buf()));
     }
     fs::create_dir_all(root).map_err(|e| CollectionFolderError::io("create", root, e))?;
+    // The YAML root marker Bruno now writes; `bruno.json` is the legacy
+    // spelling, still read but no longer created.
     let manifest = serde_json::json!({
-        "version": "1",
-        "name": name,
-        "type": "collection",
+        "opencollection": "1.0.0",
+        "info": { "name": name },
+        "bundled": false,
+        "extensions": {},
     });
     atomic_write(
-        &root.join(BRUNO_JSON),
-        &serde_json::to_string_pretty(&manifest).expect("plain data always serializes"),
+        &root.join(OPENCOLLECTION_YML),
+        &serde_yaml::to_string(&manifest).expect("plain data always serializes"),
     )?;
     fs::create_dir_all(root.join("environments"))
         .map_err(|e| CollectionFolderError::io("create", &root.join("environments"), e))?;
@@ -117,7 +124,8 @@ fn folder_name(root: &Path) -> String {
 
 /// Every text file of a collection folder as `(relative path, text)`
 /// pairs in walk order — the input shape of `nyawit_formats`' project
-/// importer. Only `.yml` / `.yaml` / `.json` files are collected, hidden
+/// importer. Only `.yml` / `.yaml` / `.json` / legacy `.bru` files are
+/// collected, hidden
 /// and VCS directories are skipped, and a file that isn't UTF-8 text is
 /// skipped rather than failing the whole collection.
 fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
@@ -138,7 +146,7 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
-                Some("yml" | "yaml" | "json")
+                Some("yml" | "yaml" | "json" | "bru")
             ) && let Ok(text) = fs::read_to_string(&path)
             {
                 let relative = path
@@ -156,9 +164,11 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
     Ok(files)
 }
 
-/// The relative paths of every YAML file under `root` (VCS and local
-/// state directories excluded) — the set a write manages, and therefore
-/// the set stale-file cleanup may remove from.
+/// The relative paths of every collection file under `root` — YAML and
+/// legacy `.bru` (VCS and local state directories excluded) — the set a
+/// write manages, and therefore the set stale-file cleanup may remove
+/// from. A `.bru` file in the set is one the YAML tree replaces: that
+/// removal is the format migration.
 fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
     fn collect(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -173,7 +183,7 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
-                Some("yml" | "yaml")
+                Some("yml" | "yaml" | "bru")
             ) {
                 out.insert(
                     path.strip_prefix(root)
@@ -195,18 +205,40 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
 fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     let name = files
         .iter()
-        .find(|(path, _)| path == BRUNO_JSON)
-        .and_then(|(_, text)| serde_json::from_str::<serde_json::Value>(text).ok())
+        .find(|(path, _)| path == OPENCOLLECTION_YML)
+        .and_then(|(_, text)| serde_yaml::from_str::<serde_json::Value>(text).ok())
         .and_then(|manifest| {
             manifest
-                .get("name")
+                .get("info")
+                .and_then(|info| info.get("name"))
                 .and_then(|name| name.as_str())
                 .map(str::to_owned)
         })
         .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            files
+                .iter()
+                .find(|(path, _)| path == BRUNO_JSON)
+                .and_then(|(_, text)| serde_json::from_str::<serde_json::Value>(text).ok())
+                .and_then(|manifest| {
+                    manifest
+                        .get("name")
+                        .and_then(|name| name.as_str())
+                        .map(str::to_owned)
+                })
+                .filter(|name| !name.trim().is_empty())
+        })
         .unwrap_or_else(|| folder_name(root));
     let mut environments = Vec::new();
     for (path, text) in files {
+        if path.starts_with("environments/") && path.ends_with(".bru") {
+            let stem = Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            environments.push(nyawit_formats::import::bru::environment_of(text, stem));
+            continue;
+        }
         if path.starts_with("environments/")
             && (path.ends_with(".yml") || path.ends_with(".yaml"))
             && let Ok(outcome) = bruno::import_yaml(text)
@@ -325,12 +357,12 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
     }
     let files = scan_folder(root)?;
     let has_requests = files.iter().any(|(path, _)| {
-        (path.ends_with(".yml") || path.ends_with(".yaml"))
-            && path != OPENCOLLECTION_YML
+        ((path.ends_with(".yml") || path.ends_with(".yaml")) && path != OPENCOLLECTION_YML
+            || path.ends_with(".bru"))
             && !path.starts_with("environments/")
             && !matches!(
                 Path::new(path).file_name().and_then(|n| n.to_str()),
-                Some("folder.yml" | "folder.yaml")
+                Some("folder.yml" | "folder.yaml" | "folder.bru" | "collection.bru")
             )
     });
     if !has_requests {
@@ -359,8 +391,9 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
 /// with `None` so it can never delete environment files it does not
 /// own).
 ///
-/// A missing `bruno.json` is created (Bruno's own marker); an existing
-/// marker of either kind is left untouched. Secrets follow the normal
+/// The tree carries `opencollection.yml`, so a legacy `.bru` folder is
+/// migrated to YAML by this write (its `.bru` files are removed as
+/// stale). Secrets follow the normal
 /// export rule: credential values are blanked unless
 /// `options.include_secrets` — a folder meant to be committed must not
 /// leak them, so callers writing to a shared folder keep the default.
@@ -421,18 +454,9 @@ pub fn write(
             root,
         );
     }
-    if !is_collection_folder(root) {
-        let manifest = serde_json::json!({
-            "version": "1",
-            "name": collection.name,
-            "type": "collection",
-        });
-        atomic_write(
-            &root.join(BRUNO_JSON),
-            &serde_json::to_string_pretty(&manifest).expect("plain data always serializes"),
-        )?;
-        changed += 1;
-    }
+    // The tree always carries `opencollection.yml`, so the folder is
+    // marked in the current format even when it arrived as a legacy
+    // `bruno.json` + `.bru` folder; the old manifest is left in place.
     Ok(changed)
 }
 
@@ -489,12 +513,13 @@ mod tests {
     }
 
     #[test]
-    fn create_makes_a_bruno_marked_folder_and_refuses_foreign_ones() {
+    fn create_makes_a_yaml_marked_folder_and_refuses_foreign_ones() {
         let dir = TempDir::new("collection-folder-create");
         let root = dir.path().join("payments");
         create(&root, "Payments").unwrap();
         assert!(is_collection_folder(&root));
-        assert!(root.join(BRUNO_JSON).is_file());
+        assert!(root.join(OPENCOLLECTION_YML).is_file());
+        assert!(!root.join(BRUNO_JSON).exists(), "no legacy marker created");
         assert!(root.join("environments").is_dir());
         // Creating again over our own folder is a no-op.
         create(&root, "Payments").unwrap();
@@ -668,6 +693,86 @@ mod tests {
             outcome.environments[0].variables["baseUrl"],
             "https://dev.example"
         );
+    }
+
+    #[test]
+    fn a_legacy_bru_folder_reads_in_place_and_saving_migrates_it_to_yaml() {
+        let dir = TempDir::new("collection-folder-bru-migration");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(root.join("04-auth")).unwrap();
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("04-auth/folder.bru"),
+            "meta {\n  name: 04-auth\n  seq: 1\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("04-auth/login.bru"),
+            "meta {\n  name: Login\n  type: http\n  seq: 1\n}\n\npost {\n  url: {{baseUrl}}/login\n  body: json\n  auth: bearer\n}\n\nbody:json {\n  {\"u\": \"ada\"}\n}\n\nauth:bearer {\n  token: {{token}}\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("environments/dev.bru"),
+            "vars {\n  baseUrl: https://dev.example\n}\n\nvars:secret [\n  token\n]\n",
+        )
+        .unwrap();
+
+        let outcome = read(&root).unwrap();
+        let imported = &outcome.collections[0];
+        assert_eq!(imported.collection.name, "Legacy");
+        let login = imported.all_requests()[0].clone();
+        assert_eq!(login.name, "Login");
+        assert_eq!(outcome.environments[0].name, "dev");
+        let groups: Vec<Group> = imported
+            .all_groups()
+            .into_iter()
+            .map(|g| Group {
+                id: g.id.clone(),
+                parent_id: g.parent_id.clone(),
+                parent_is_collection: g.parent_is_collection,
+                name: g.name.clone(),
+                sort_order: g.sort_order,
+            })
+            .collect();
+
+        // Saving migrates: YAML tree in, .bru files out, identity kept.
+        write(
+            &root,
+            &imported.collection,
+            &groups,
+            &[login.clone()],
+            Some(&outcome.environments),
+            ExportOptions::default(),
+        )
+        .unwrap();
+        assert!(root.join(OPENCOLLECTION_YML).is_file());
+        assert!(root.join("04-auth/login.yml").is_file());
+        assert!(root.join("04-auth/folder.yml").is_file());
+        assert!(root.join("environments/dev.yml").is_file());
+        assert!(
+            !root.join("04-auth/login.bru").exists(),
+            ".bru migrated away"
+        );
+        assert!(!root.join("04-auth/folder.bru").exists());
+        assert!(!root.join("environments/dev.bru").exists());
+        let yaml = fs::read_to_string(root.join("04-auth/login.yml")).unwrap();
+        assert!(!yaml.contains("id:"), "no id in the file: {yaml}");
+        assert!(yaml.contains("name: Login"), "{yaml}");
+
+        let reread = read(&root).unwrap();
+        assert_eq!(reread.collections[0].collection.id, imported.collection.id);
+        assert_eq!(reread.collections[0].all_requests()[0].id, login.id);
+        assert_eq!(reread.environments[0].id, outcome.environments[0].id);
+        assert_eq!(
+            reread.environments[0].variables["baseUrl"],
+            "https://dev.example"
+        );
+        assert!(reread.environments[0].var_meta["token"].secret);
     }
 
     #[test]
