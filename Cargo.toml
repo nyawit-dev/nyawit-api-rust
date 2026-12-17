@@ -142,6 +142,9 @@ ttf-parser = "0.25"
 # Full-featured code editor widget (line numbers, syntect highlight, selection,
 # undo). The rust-man-org fork is pinned by tag in [patch.crates-io] below.
 iced-code-editor = { version = "0.3.13", features = ["lsp-process"] }
+# Editor buatan Nyawit Dev sendiri (library komponen + highlight registry +
+# tema Hutan), dipakai adapter iced untuk script dan response viewer.
+nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "8ea2d9c", features = ["tree-sitter-all"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # HTTP client

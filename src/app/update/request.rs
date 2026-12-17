@@ -121,10 +121,10 @@ fn send(state: &mut AppState) -> Task<Message> {
 
 /// Addresses what a code editor's task sends back to tab `tab_id`: a Ctrl+V
 /// clipboard read can finish after a switch to another tab.
-fn for_tab(
+fn for_tab<M: Send + 'static>(
     tab_id: &str,
-    task: Task<iced_code_editor::Message>,
-    edited: impl Fn(iced_code_editor::Message) -> RequestMsg + Send + 'static,
+    task: Task<M>,
+    edited: impl Fn(M) -> RequestMsg + Send + 'static,
 ) -> Task<Message> {
     let tab_id = tab_id.to_owned();
     task.map(move |m| Message::Request(RequestMsg::ForTab(tab_id.clone(), Box::new(edited(m)))))
@@ -548,14 +548,14 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return for_tab(&tab.id, task, RequestMsg::GraphQLVariablesEdited);
         }
         RequestMsg::PreRequestScriptEdited(msg) => {
-            if editor_message_edits_content(&msg) {
+            if msg.edits_content() {
                 tab.modified = true;
             }
             let task = tab.pre_request_editor.update(&msg);
             return for_tab(&tab.id, task, RequestMsg::PreRequestScriptEdited);
         }
         RequestMsg::TestScriptEdited(msg) => {
-            if editor_message_edits_content(&msg) {
+            if msg.edits_content() {
                 tab.modified = true;
             }
             let task = tab.test_editor.update(&msg);
@@ -1152,10 +1152,13 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
 /// nothing.
 fn toggle_comments(tab: &mut RequestTabState) -> Task<Message> {
     use crate::message::RequestTab;
-    fn toggle(editor: &mut iced_code_editor::CodeEditor) -> Task<iced_code_editor::Message> {
+    fn toggle(
+        editor: &mut crate::ui::widgets::nyawit_editor::NyawitEditor,
+    ) -> Task<crate::ui::widgets::nyawit_editor::Msg> {
+        use crate::ui::widgets::nyawit_editor::Msg;
         let toggled = toggle_js_comments(&editor.content());
-        let _ = editor.update(&iced_code_editor::Message::SelectAll);
-        editor.update(&iced_code_editor::Message::Paste(toggled))
+        let _ = editor.update(&Msg::Action(nyawit_editor::Action::SelectAll));
+        editor.update(&Msg::Paste(toggled))
     }
     match tab.active_request_tab {
         RequestTab::Body if tab.body_editor.has_keyboard_focus() => {
@@ -3628,28 +3631,37 @@ mod tab_routing_tests {
         iced_code_editor::Message::Paste(String::new())
     }
 
+    fn ctrl_v_nyawit() -> crate::ui::widgets::nyawit_editor::Msg {
+        crate::ui::widgets::nyawit_editor::Msg::Paste(String::new())
+    }
+
     #[test]
     fn a_paste_lands_in_the_tab_it_was_made_in_after_a_switch() {
-        type Editor = (
-            fn(iced_code_editor::Message) -> RequestMsg,
-            fn(&RequestTabState) -> String,
-        );
+        type Editor = (fn() -> RequestMsg, fn(&RequestTabState) -> String);
         let editors: [Editor; 4] = [
-            (RequestMsg::BodyEdited, |t| t.body_editor.content()),
-            (RequestMsg::GraphQLVariablesEdited, |t| {
-                t.graphql_variables_editor.content()
-            }),
-            (RequestMsg::PreRequestScriptEdited, |t| {
-                t.pre_request_editor.content()
-            }),
-            (RequestMsg::TestScriptEdited, |t| t.test_editor.content()),
+            (
+                || RequestMsg::BodyEdited(ctrl_v()),
+                |t| t.body_editor.content(),
+            ),
+            (
+                || RequestMsg::GraphQLVariablesEdited(ctrl_v()),
+                |t| t.graphql_variables_editor.content(),
+            ),
+            (
+                || RequestMsg::PreRequestScriptEdited(ctrl_v_nyawit()),
+                |t| t.pre_request_editor.content(),
+            ),
+            (
+                || RequestMsg::TestScriptEdited(ctrl_v_nyawit()),
+                |t| t.test_editor.content(),
+            ),
         ];
         let dir = TempDir::new("paste-tab");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         state.tabs.new_tab();
         for (edited, text) in editors {
             state.tabs.switch_to(0);
-            let read = handle(&mut state, edited(ctrl_v()));
+            let read = handle(&mut state, edited());
             state.tabs.switch_to(1);
             deliver(&mut state, with_clipboard(read, "pasted"));
             assert_eq!(text(&state.tabs.tabs[0]), "pasted");

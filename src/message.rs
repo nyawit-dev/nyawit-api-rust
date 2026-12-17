@@ -353,8 +353,8 @@ pub enum RequestMsg {
         file: Result<PickedFile, String>,
     },
     // Scripts
-    PreRequestScriptEdited(iced_code_editor::Message),
-    TestScriptEdited(iced_code_editor::Message),
+    PreRequestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
+    TestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
     // WebSocket
     WsConnect,
     WsDisconnect,
@@ -516,7 +516,7 @@ pub enum ResponseMsg {
     OpenBodyInBrowser,
     /// Result of `OpenBodyInBrowser`.
     BodyOpened(Result<(), String>),
-    ViewerEdited(iced_code_editor::Message),
+    ViewerEdited(crate::ui::widgets::nyawit_editor::Msg),
     ConsoleEdited(iced::widget::text_editor::Action),
     /// Copy the whole script log, past what the console shows.
     CopyConsole,

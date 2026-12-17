@@ -623,8 +623,8 @@ mod tests {
     use super::*;
     use crate::domain::environment::AppEnvironment;
     use crate::domain::request::{BodyType, HttpMethod, KeyValue};
-    use crate::state::tabs::make_code_editor;
     use crate::test_support::{TempDir, serve_once};
+    use crate::ui::widgets::nyawit_editor::NyawitEditor;
 
     #[test]
     fn scripts_shape_the_request_that_is_sent_and_test_what_was_sent() {
@@ -651,10 +651,16 @@ mod tests {
             value: "{{token}}".into(),
             enabled: true,
         }];
-        tab.pre_request_editor =
-            make_code_editor("set_env(\"token\", \"new\")\nset_body(\"sent\")", "txt");
-        tab.test_editor =
-            make_code_editor("test(\"saw the sent body\", body() == \"sent\")", "txt");
+        tab.pre_request_editor = NyawitEditor::new(
+            "set_env(\"token\", \"new\")\nset_body(\"sent\")",
+            "js",
+            false,
+        );
+        tab.test_editor = NyawitEditor::new(
+            "test(\"saw the sent body\", body() == \"sent\")",
+            "js",
+            false,
+        );
 
         let task = send_request(&mut state);
         crate::app::settle(&mut state, task);
@@ -692,7 +698,7 @@ mod tests {
             iced::widget::text_editor::Content::with_text("print(\"this send\")");
         let tab = state.tabs.active_tab_mut();
         tab.url = "http://127.0.0.1:9".into();
-        tab.pre_request_editor = make_code_editor("set_env(", "txt");
+        tab.pre_request_editor = NyawitEditor::new("set_env(", "js", false);
         tab.set_script_logs(vec![ScriptLog {
             source: ScriptSource::Test,
             text: "last send".into(),

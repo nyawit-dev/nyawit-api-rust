@@ -648,8 +648,8 @@ mod format_tests {
 mod response_tests {
     use super::*;
     use crate::domain::environment::AppEnvironment;
-    use crate::state::tabs::make_code_editor;
     use crate::test_support::TempDir;
+    use crate::ui::widgets::nyawit_editor::NyawitEditor;
 
     fn env(id: &str, is_active: bool) -> AppEnvironment {
         AppEnvironment {
@@ -707,7 +707,7 @@ mod response_tests {
         let (generation, request) = send(&mut state);
         state.tabs.active_tab_mut().is_loading = true;
 
-        state.tabs.active_tab_mut().pre_request_editor = make_code_editor("set_env(", "txt");
+        state.tabs.active_tab_mut().pre_request_editor = NyawitEditor::new("set_env(", "js", false);
         let _ = crate::app::update::update(
             &mut state,
             Message::Request(crate::message::RequestMsg::Send),
@@ -735,7 +735,7 @@ mod response_tests {
         let dir = TempDir::new("response-env");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         state.tabs.active_tab_mut().test_editor =
-            make_code_editor("set_env(\"token\", \"new\")", "txt");
+            NyawitEditor::new("set_env(\"token\", \"new\")", "js", false);
         state.environments = vec![env("a", true), env("b", false)];
         let (generation, request) = send(&mut state);
         state.environments[0].is_active = false;
@@ -754,7 +754,7 @@ mod response_tests {
     #[ignore = "bench: test-script run per response"]
     fn test_script_run_time() {
         let mut tab = crate::state::tabs::RequestTabState::new();
-        tab.test_editor = make_code_editor("test(\"ok\", status() == 200)", "txt");
+        tab.test_editor = NyawitEditor::new("test(\"ok\", status() == 200)", "js", false);
         let request = tab.to_request();
         let response = HttpResponse {
             status: 200,

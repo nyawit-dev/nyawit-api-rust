@@ -1,6 +1,8 @@
 use crate::state::response_view::{ResponseView, Sent};
 use iced::widget::text_editor;
 use iced_code_editor::CodeEditor;
+
+use crate::ui::widgets::nyawit_editor::NyawitEditor;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -326,8 +328,10 @@ pub struct RequestTabState {
     /// A browser `OAuth2` flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
-    pub pre_request_editor: CodeEditor,
-    pub test_editor: CodeEditor,
+    /// Editor script buatan Nyawit Dev (adapter iced di atas library
+    /// `nyawit-editor`), bukan widget `iced-code-editor` lama.
+    pub pre_request_editor: NyawitEditor,
+    pub test_editor: NyawitEditor,
     pub active_request_tab: crate::message::RequestTab,
     pub active_response_tab: crate::message::ResponseTab,
     pub response: Option<HttpResponse>,
@@ -346,7 +350,9 @@ pub struct RequestTabState {
     pub is_loading: bool,
     pub modified: bool,
     pub body_indent_tabs: bool,
-    pub response_editor: CodeEditor,
+    /// Viewer response read-only buatan Nyawit Dev, sama seperti editor
+    /// script di atas.
+    pub response_editor: NyawitEditor,
     pub response_viewer_lines: usize,
     /// `Some(full_len)` when the body shown in `response_editor` is only part
     /// of the real response body (see `set_viewer_content`), so the UI can
@@ -729,8 +735,8 @@ impl RequestTabState {
             oauth_refresh_token: String::new(),
             oauth_expires_at: None,
             oauth_in_flight: false,
-            pre_request_editor: make_code_editor(text.pre_request_script, "txt"),
-            test_editor: make_code_editor(text.test_script, "txt"),
+            pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
+            test_editor: NyawitEditor::new(text.test_script, "js", false),
             active_request_tab: crate::message::RequestTab::Params,
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
@@ -745,7 +751,7 @@ impl RequestTabState {
             is_loading: false,
             modified: false,
             body_indent_tabs: false,
-            response_editor: make_code_editor("", "txt"),
+            response_editor: NyawitEditor::new("", "txt", true),
             response_viewer_lines: 0,
             response_truncated_bytes: None,
             viewer_full: String::new(),
@@ -1035,7 +1041,7 @@ impl RequestTabState {
         } else {
             "txt"
         };
-        self.response_editor = make_code_editor(&display, syntax);
+        self.response_editor = NyawitEditor::new(&display, syntax, true);
     }
 
     /// Toggle the expanded editor for form field `id`. Expanding computes
@@ -1143,13 +1149,15 @@ impl RequestTabState {
         for editor in [
             &mut self.body_editor,
             &mut self.graphql_variables_editor,
-            &mut self.response_editor,
-            &mut self.pre_request_editor,
-            &mut self.test_editor,
             &mut self.grpc.request_editor,
         ] {
             editor.set_theme(style);
         }
+        // Editor Nyawit mengikuti mode gelap/terang aplikasi dengan tema
+        // Hutan Malam/Siang dari library-nya sendiri.
+        self.response_editor.sync_theme();
+        self.pre_request_editor.sync_theme();
+        self.test_editor.sync_theme();
         for viewer in self.form_viewers.values_mut() {
             viewer.apply_theme(style);
         }
@@ -1813,9 +1821,6 @@ impl TabManager {
             // now rather than trusting whatever was last cached.
             let tab = &mut self.tabs[idx];
             tab.body_editor.invalidate_render_cache();
-            tab.response_editor.invalidate_render_cache();
-            tab.pre_request_editor.invalidate_render_cache();
-            tab.test_editor.invalidate_render_cache();
             for viewer in tab.form_viewers.values_mut() {
                 viewer.invalidate();
             }

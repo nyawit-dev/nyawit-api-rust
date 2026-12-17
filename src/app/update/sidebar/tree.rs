@@ -226,12 +226,15 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
 /// to it — the same shape `persist_file_workspace` skips its native
 /// sync for.
 fn bruno_only_workspace(state: &AppState) -> bool {
-    state.store.as_ref().is_some_and(|store| store.writable())
+    state
+        .store
+        .as_ref()
+        .is_some_and(crate::app::store::Store::writable)
         && nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
         && !nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir)
 }
 
-/// Creates `collection` as an OpenCollection folder under the Bruno
+/// Creates `collection` as an `OpenCollection` folder under the Bruno
 /// workspace's `collections/`, lists it in the workspace manifest, and
 /// returns it as read back from the folder — the stable, path-derived
 /// id a reload will produce, so tabs and saves keep pointing at it.

@@ -63,11 +63,17 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     // "unsaved" for as long as the mouse moved over a body editor.
     if let Message::Request(
         crate::message::RequestMsg::BodyEdited(editor_msg)
-        | crate::message::RequestMsg::GraphQLVariablesEdited(editor_msg)
-        | crate::message::RequestMsg::PreRequestScriptEdited(editor_msg)
-        | crate::message::RequestMsg::TestScriptEdited(editor_msg),
+        | crate::message::RequestMsg::GraphQLVariablesEdited(editor_msg),
     ) = message
         && editor_message_is_pointer_only(editor_msg)
+    {
+        return false;
+    }
+    if let Message::Request(
+        crate::message::RequestMsg::PreRequestScriptEdited(editor_msg)
+        | crate::message::RequestMsg::TestScriptEdited(editor_msg),
+    ) = message
+        && editor_msg.is_pointer_only()
     {
         return false;
     }
@@ -335,10 +341,10 @@ mod dirty_tests {
 
         let hover = EditorMessage::MouseHover(iced::Point::new(4.0, 4.0));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::BodyEdited(hover.clone())
+            RequestMsg::BodyEdited(hover)
         )));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::TestScriptEdited(hover)
+            RequestMsg::TestScriptEdited(crate::ui::widgets::nyawit_editor::Msg::Release)
         )));
         assert!(marks_session_dirty(&Message::Request(
             RequestMsg::BodyEdited(EditorMessage::CharacterInput('x'))
@@ -364,16 +370,17 @@ mod dirty_tests {
     #[test]
     fn response_viewer_palette_and_socket_traffic_never_dirty() {
         use crate::message::{PaletteMsg, ResponseMsg, WsMsg};
-        use iced_code_editor::Message as EditorMessage;
+        use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
 
-        let point = iced::Point::new(4.0, 4.0);
         for msg in [
-            ResponseMsg::ViewerEdited(EditorMessage::MouseHover(point)),
-            ResponseMsg::ViewerEdited(EditorMessage::MouseClick(point)),
-            ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(
-                iced_code_editor::ArrowDirection::Down,
-                true,
-            )),
+            ResponseMsg::ViewerEdited(EditorMessage::Release),
+            ResponseMsg::ViewerEdited(EditorMessage::Click {
+                offset: 4,
+                extend: false,
+            }),
+            ResponseMsg::ViewerEdited(EditorMessage::Action(nyawit_editor::Action::MoveDown {
+                extend: true,
+            })),
             ResponseMsg::ViewerPageNext,
             ResponseMsg::ViewerPagePrev,
             ResponseMsg::ConsoleEdited(iced::widget::text_editor::Action::SelectAll),

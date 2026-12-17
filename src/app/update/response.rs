@@ -4,7 +4,7 @@ use crate::app::AppState;
 use crate::domain::response::HttpResponse;
 use crate::message::{Message, ResponseMsg, ResponseTab};
 use crate::services::format::{self, BodySearch};
-use crate::state::tabs::{RequestTabState, editor_message_edits_content};
+use crate::state::tabs::RequestTabState;
 
 pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
     match msg {
@@ -126,13 +126,13 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             state.status_message = Some(format!("Could not open browser: {e}"));
         }
         ResponseMsg::ViewerEdited(msg) => {
-            use iced_code_editor::Message as EditorMessage;
+            use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
             let tab = state.tabs.active_tab_mut();
-            // The editor's own find dialog would only search the page it
-            // holds (large bodies are paged), so its search shortcuts drive
-            // the app's whole-body find bar instead (issue #71).
+            // The editor's own find would only search the page it holds
+            // (large bodies are paged), so its search shortcuts drive the
+            // app's whole-body find bar instead (issue #71).
             match msg {
-                EditorMessage::OpenSearch | EditorMessage::OpenSearchReplace => {
+                EditorMessage::OpenSearch => {
                     return open_search(tab);
                 }
                 EditorMessage::FindNext | EditorMessage::FindPrevious => {
@@ -150,28 +150,31 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             }
             // Keep mouse selection, navigation, scrolling, and Copy working,
             // while rejecting actions that would modify the response preview.
-            if editor_message_edits_content(&msg) || matches!(msg, EditorMessage::VimKey(_)) {
+            // (The Nyawit editor is also constructed read-only; this is the
+            // app-level guard.)
+            if msg.edits_content() {
                 return Task::none();
             }
             // The user moved on their own: the next Enter/F3 continues from
             // where they are now, not from the last match.
             if matches!(
                 msg,
-                EditorMessage::MouseClick(_)
-                    | EditorMessage::DoubleClick(_)
-                    | EditorMessage::TripleClick(_)
-                    | EditorMessage::ArrowKey(..)
-                    | EditorMessage::PageUp
-                    | EditorMessage::PageDown
-                    | EditorMessage::Home(_)
-                    | EditorMessage::End(_)
-                    | EditorMessage::CtrlHome
-                    | EditorMessage::CtrlEnd
-                    | EditorMessage::SubmitGotoLine
-                    | EditorMessage::SelectAll
+                EditorMessage::Click { .. }
+                    | EditorMessage::Action(
+                        nyawit_editor::Action::MoveLeft { .. }
+                            | nyawit_editor::Action::MoveRight { .. }
+                            | nyawit_editor::Action::MoveUp { .. }
+                            | nyawit_editor::Action::MoveDown { .. }
+                            | nyawit_editor::Action::MoveLineStart { .. }
+                            | nyawit_editor::Action::MoveLineEnd { .. }
+                            | nyawit_editor::Action::MoveDocumentStart { .. }
+                            | nyawit_editor::Action::MoveDocumentEnd { .. }
+                            | nyawit_editor::Action::SelectAll
+                    )
             ) {
                 tab.viewer_search.forget_position();
             }
+            let scrolled = matches!(msg, EditorMessage::Scrolled { .. });
             let task = tab
                 .response_editor
                 .update(&msg)
@@ -179,7 +182,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             // A match on another page was revealed into a freshly built page
             // editor, which only now learns its real viewport size. Reveal
             // once more with real metrics so the match lands in view.
-            if matches!(msg, EditorMessage::Scrolled(_))
+            if scrolled
                 && let Some(at) = tab.viewer_search.reveal_pending.take()
                 && at.elapsed() < REVEAL_RETRY_WINDOW
             {
@@ -256,10 +259,6 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
 /// page editor still counts as its initial layout (see `reveal_pending`).
 const REVEAL_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Collapsed folds nest; opening this many levels around a match covers any
-/// real document, and each extra `unfold_at` is a cheap no-op.
-const MAX_UNFOLD_DEPTH: usize = 16;
-
 /// Show the find bar and move the keyboard into its field. The viewer drops
 /// focus first: its focus is tracked separately from iced's, and a viewer
 /// that still thought it was focused would also act on the keys typed into
@@ -280,7 +279,7 @@ fn close_search(tab: &mut RequestTabState) -> Task<Message> {
     tab.viewer_search.close();
     tab.response_editor.request_focus();
     tab.response_editor
-        .update(&iced_code_editor::Message::CanvasFocusGained)
+        .update(&crate::ui::widgets::nyawit_editor::Msg::FocusGained)
         .map(|m| Message::Response(ResponseMsg::ViewerEdited(m)))
 }
 
@@ -345,27 +344,17 @@ fn reveal_current(tab: &mut RequestTabState) -> Task<Message> {
 }
 
 /// Select `chars` characters from (`line`, `col`) in the viewer editor and
-/// scroll them into view. The editor has no public "select range" call, so
-/// this is a caret jump plus Shift+Right steps — exactly what a user would
-/// do, and bounded by the (clamped) query length.
+/// scroll them into view. The Nyawit editor takes a direct selection, so
+/// this is one call instead of the caret-jump-plus-Shift+Right dance the
+/// old widget needed.
 fn select_in_viewer(
-    editor: &mut iced_code_editor::CodeEditor,
+    editor: &mut crate::ui::widgets::nyawit_editor::NyawitEditor,
     line: usize,
     col: usize,
     chars: usize,
 ) -> Task<Message> {
-    use iced_code_editor::{ArrowDirection, Message as EditorMessage};
-    // A match inside a collapsed block would be selected but invisible.
-    for _ in 0..MAX_UNFOLD_DEPTH {
-        editor.unfold_at(line);
-    }
-    let mut task = editor.update(&EditorMessage::GotoPosition(line, col));
-    for _ in 0..chars {
-        // Each step returns the scroll for the caret's new spot; only the
-        // last one matters.
-        task = editor.update(&EditorMessage::ArrowKey(ArrowDirection::Right, true));
-    }
-    task.map(|m| Message::Response(ResponseMsg::ViewerEdited(m)))
+    editor.select_range(line, col, chars);
+    Task::none()
 }
 
 /// Best-effort default filename for saving a binary response. Prefers the
@@ -444,7 +433,7 @@ mod body_search_tests {
     use super::*;
     use crate::consts::VIEWER_PAGE_BYTES;
     use crate::test_support::TempDir;
-    use iced_code_editor::Message as EditorMessage;
+    use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
 
     /// A JSON-ish body of several viewer pages with "Needle" on page 1 and
     /// "needle" on the last page, plus a scratch app state showing it.
@@ -711,18 +700,17 @@ mod body_search_tests {
             .set_viewer_content("{\n  \"a\": 1,\n  \"b\": 2\n}".to_owned(), true);
         let shown = state.tabs.active_tab().response_editor.content();
         for msg in [
-            EditorMessage::MoveLineDown,
-            EditorMessage::MoveLineUp,
-            EditorMessage::DuplicateLineDown,
-            EditorMessage::DuplicateLineUp,
-            EditorMessage::ToggleComment,
+            EditorMessage::Action(nyawit_editor::Action::InsertChar('x')),
+            EditorMessage::Action(nyawit_editor::Action::DeleteBackward),
+            EditorMessage::Action(nyawit_editor::Action::ToggleLineComment),
+            EditorMessage::Paste("x".to_owned()),
+            EditorMessage::Cut,
         ] {
             send(
                 &mut state,
-                ResponseMsg::ViewerEdited(EditorMessage::ArrowKey(
-                    iced_code_editor::ArrowDirection::Down,
-                    false,
-                )),
+                ResponseMsg::ViewerEdited(EditorMessage::Action(nyawit_editor::Action::MoveDown {
+                    extend: false,
+                })),
             );
             send(&mut state, ResponseMsg::ViewerEdited(msg.clone()));
             assert_eq!(
