@@ -167,11 +167,17 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
             "Git: resolve merge conflicts…",
             WorkspaceMsg::ConflictsOpened,
         ));
-    container(rows.width(Length::Fill))
-        .padding(SPACE_XS + HAIRLINE)
-        .width(MENU_WIDTH)
-        .style(move |_| menu::panel_style(t))
-        .into()
+    // The rows can outgrow a short window (many workspaces, folders and
+    // the git actions below them): scroll inside the popover's height
+    // cap instead of spilling past the window's bottom edge.
+    container(crate::ui::components::scroll::vertical(
+        t,
+        rows.width(Length::Fill),
+    ))
+    .padding(SPACE_XS + HAIRLINE)
+    .width(MENU_WIDTH)
+    .style(move |_| menu::panel_style(t))
+    .into()
 }
 
 /// One workspace: clicking the name switches to it (the active one is

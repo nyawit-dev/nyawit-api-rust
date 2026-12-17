@@ -269,6 +269,77 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
     );
 }
 
+/// A Bruno-workspace folder collection: deleting it must take its
+/// folder, its manifest entry, its registry entry and its environments
+/// with it, or the next load (which reads the manifest) resurrects it.
+#[test]
+fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_entry() {
+    let (mut state, _dir) = app();
+    let root = state.workspace_dir.join("collections").join("satu");
+    nyawit_store::collection_folder::create(&root, "Satu").unwrap();
+    let manifest = nyawit_store::bruno_workspace::WorkspaceManifest {
+        name: "WS".to_owned(),
+        collections: vec![nyawit_store::bruno_workspace::WorkspaceCollectionRef {
+            name: "Satu".to_owned(),
+            path: root.clone(),
+            remote: None,
+        }],
+        extra: serde_yaml::Value::Mapping(Default::default()),
+        info_extra: serde_yaml::Value::Mapping(Default::default()),
+    };
+    nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest).unwrap();
+    state.collections.push(Collection {
+        id: "satu-fold".into(),
+        name: "Satu".into(),
+        created_at: 0,
+        source: None,
+        variables: Default::default(),
+    });
+    state
+        .folder_collections
+        .insert("satu-fold".to_owned(), root.clone());
+    state.collection_folders.open(&root, "Satu").unwrap();
+    state.environments.push(AppEnvironment {
+        id: "folder-env".into(),
+        name: "Folder env".into(),
+        variables: Default::default(),
+        is_active: false,
+        var_meta: Default::default(),
+        extends: None,
+    });
+    state
+        .folder_environments
+        .insert("folder-env".to_owned(), root.clone());
+    assert!(root.exists(), "the folder collection starts on disk");
+
+    let _ = send(
+        &mut state,
+        SidebarMsg::DeleteAsked(DeleteTarget::Collection("satu-fold".into())),
+    );
+    let _ = send(&mut state, SidebarMsg::DeleteConfirmed);
+
+    assert!(!root.exists(), "its folder is removed from disk");
+    let manifest = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir).unwrap();
+    assert!(
+        manifest.collections.is_empty(),
+        "its manifest entry is gone"
+    );
+    assert!(
+        state
+            .collection_folders
+            .recent()
+            .iter()
+            .all(|folder| folder.path != root),
+        "its opened-folders registry entry is gone"
+    );
+    assert!(
+        state.environments.iter().all(|e| e.id != "folder-env"),
+        "its folder environments go with it"
+    );
+    assert!(state.collections.is_empty());
+    assert!(!state.folder_collections.contains_key("satu-fold"));
+}
+
 #[test]
 fn tabs_of_a_deleted_collection_save_through_the_dialog_not_into_a_ghost() {
     let (mut state, _dir) = app();

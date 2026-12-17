@@ -307,6 +307,28 @@ pub fn set_collection_remote(
     write_manifest(root, &manifest)
 }
 
+/// Removes `collection_path` from the manifest at `root`, rewriting
+/// `workspace.yml` without it. Returns whether an entry was removed.
+/// A folder that is no longer listed is never read back as a workspace
+/// collection, so deleting a collection in the app stays deleted
+/// across restarts; the folder's files are the caller's to remove.
+pub fn remove_collection(root: &Path, collection_path: &Path) -> Result<bool> {
+    if !is_workspace(root) {
+        return Ok(false);
+    }
+    let resolved = resolve(root, &collection_path.to_string_lossy());
+    let mut manifest = read_manifest(root)?;
+    let before = manifest.collections.len();
+    manifest
+        .collections
+        .retain(|reference| reference.path != resolved);
+    if manifest.collections.len() == before {
+        return Ok(false);
+    }
+    write_manifest(root, &manifest)?;
+    Ok(true)
+}
+
 /// Creates a new Bruno workspace at `root` (with parents), unless one is
 /// already there. A non-empty folder without a manifest is refused.
 pub fn create(root: &Path, name: &str) -> Result<()> {
@@ -609,6 +631,37 @@ mod tests {
         );
 
         assert!(set_collection_remote(&root, Path::new("collections/nope"), Some("x")).is_err());
+    }
+
+    #[test]
+    fn removing_a_collection_drops_its_manifest_entry() {
+        let dir = TempDir::new("bruno-workspace-remove-collection");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        let mut manifest = read_manifest(&root).unwrap();
+        for name in ["satu", "dua"] {
+            manifest.collections.push(WorkspaceCollectionRef {
+                name: name.to_owned(),
+                path: root.join("collections").join(name),
+                remote: None,
+            });
+        }
+        write_manifest(&root, &manifest).unwrap();
+
+        // By relative path, as a manifest entry resolves.
+        assert!(remove_collection(&root, Path::new("collections/satu")).unwrap());
+        let back = read_manifest(&root).unwrap();
+        assert_eq!(
+            back.collections
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["dua"],
+            "only the deleted collection leaves the manifest"
+        );
+        // Already gone (or never listed): no rewrite, no error.
+        assert!(!remove_collection(&root, Path::new("collections/satu")).unwrap());
+        assert!(!remove_collection(&root, &root.join("collections/nope")).unwrap());
     }
 
     /// A workspace laid out exactly as Bruno's own documentation shows
