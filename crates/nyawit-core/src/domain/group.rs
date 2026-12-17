@@ -210,6 +210,7 @@ mod tests {
             created_at: 0,
             source: None,
             variables: Default::default(),
+            variable_descriptions: Default::default(),
         };
         let tree = ImportedCollection::from_parts(collection, &groups, &requests);
 

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use nyawit_core::store::Change;
 
 use crate::app::AppState;
+use crate::domain::environment::EnvVarMeta;
 use crate::domain::environment::{AppEnvironment, is_global_environment};
-use crate::domain::request::KeyValue;
 use crate::message::{SidebarMsg, SidebarPanel};
-use crate::state::sidebar::variable_rows;
+use crate::state::sidebar::{VarRow, variable_rows};
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     match msg {
@@ -52,7 +52,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         SidebarMsg::EnvironmentVarAdded(env_id)
             if state.sidebar.env_editing.as_deref() == Some(&env_id) =>
         {
-            state.sidebar.env_edit_rows.push(KeyValue::new_empty());
+            state.sidebar.env_edit_rows.push(VarRow::new_empty());
         }
         SidebarMsg::EnvironmentVarKeyChanged(env_id, row, key) => {
             edit_row(state, &env_id, &row, |r| r.key = key);
@@ -60,18 +60,24 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         SidebarMsg::EnvironmentVarValueChanged(env_id, row, value) => {
             edit_row(state, &env_id, &row, |r| r.value = value);
         }
+        SidebarMsg::EnvironmentVarDescriptionChanged(env_id, row, description) => {
+            edit_row(state, &env_id, &row, |r| r.description = description);
+        }
         SidebarMsg::EnvironmentVarRemoved(env_id, row) => remove_row(state, &env_id, &row),
         SidebarMsg::CollectionVariablesOpened(id) => open_collection_variables(state, id),
         SidebarMsg::CollectionVarAdded(collection_id)
             if state.sidebar.coll_editing.as_deref() == Some(&collection_id) =>
         {
-            state.sidebar.coll_edit_rows.push(KeyValue::new_empty());
+            state.sidebar.coll_edit_rows.push(VarRow::new_empty());
         }
         SidebarMsg::CollectionVarKeyChanged(collection_id, row, key) => {
             edit_coll_row(state, &collection_id, &row, |r| r.key = key);
         }
         SidebarMsg::CollectionVarValueChanged(collection_id, row, value) => {
             edit_coll_row(state, &collection_id, &row, |r| r.value = value);
+        }
+        SidebarMsg::CollectionVarDescriptionChanged(collection_id, row, description) => {
+            edit_coll_row(state, &collection_id, &row, |r| r.description = description);
         }
         SidebarMsg::CollectionVarRemoved(collection_id, row) => {
             remove_coll_row(state, &collection_id, &row);
@@ -93,7 +99,11 @@ pub(super) fn open_environment(state: &mut AppState, id: String) {
     let Some(env) = state.environments.iter().find(|e| e.id == id) else {
         return;
     };
-    let rows = variable_rows(env.variables.iter());
+    let rows = variable_rows(env.variables.iter(), |key| {
+        env.var_meta
+            .get(key)
+            .and_then(|meta| meta.description.clone())
+    });
     state.sidebar.coll_editing = None;
     state.sidebar.coll_edit_rows.clear();
     state.sidebar.env_editing = Some(id);
@@ -132,7 +142,7 @@ pub(in crate::app) fn ensure_editor_open(state: &mut AppState) {
 /// Applies one row's edit to the variables it touches: the key it had and
 /// the key it has. Every other variable stays as stored, so a value a
 /// script changed meanwhile survives typing in another row.
-fn edit_row(state: &mut AppState, env_id: &str, row: &str, edit: impl FnOnce(&mut KeyValue)) {
+fn edit_row(state: &mut AppState, env_id: &str, row: &str, edit: impl FnOnce(&mut VarRow)) {
     if state.sidebar.env_editing.as_deref() != Some(env_id) {
         return;
     }
@@ -143,6 +153,16 @@ fn edit_row(state: &mut AppState, env_id: &str, row: &str, edit: impl FnOnce(&mu
     let before = entry.key.trim().to_owned();
     edit(entry);
     let after = entry.key.trim().to_owned();
+    // A rename carries the variable's metadata (secret, enabled, type,
+    // description) to the new name instead of stranding it on the old.
+    if before != after
+        && !before.is_empty()
+        && !after.is_empty()
+        && let Some(env) = state.environments.iter_mut().find(|e| e.id == env_id)
+        && let Some(meta) = env.var_meta.remove(&before)
+    {
+        env.var_meta.insert(after.clone(), meta);
+    }
     rekey(state, env_id, &[&before, &after]);
 }
 
@@ -171,8 +191,30 @@ fn rekey(state: &mut AppState, env_id: &str, keys: &[&str]) {
             .iter()
             .find(|r| r.key.trim() == key)
         {
-            Some(row) => env.variables.insert(key.to_owned(), row.value.clone()),
-            None => env.variables.remove(key),
+            Some(row) => {
+                env.variables.insert(key.to_owned(), row.value.clone());
+                let description = row.description.trim();
+                if description.is_empty() {
+                    if let Some(meta) = env.var_meta.get_mut(key) {
+                        meta.description = None;
+                        if *meta == EnvVarMeta::default() {
+                            env.var_meta.remove(key);
+                        }
+                    }
+                } else {
+                    env.var_meta.entry(key.to_owned()).or_default().description =
+                        Some(description.to_owned());
+                }
+            }
+            None => {
+                env.variables.remove(key);
+                if let Some(meta) = env.var_meta.get_mut(key) {
+                    meta.description = None;
+                    if *meta == EnvVarMeta::default() {
+                        env.var_meta.remove(key);
+                    }
+                }
+            }
         };
     }
     save_by_id(state, env_id);
@@ -219,7 +261,9 @@ fn open_collection_variables(state: &mut AppState, id: String) {
     let Some(collection) = state.collections.iter().find(|c| c.id == id) else {
         return;
     };
-    let rows = variable_rows(collection.variables.iter());
+    let rows = variable_rows(collection.variables.iter(), |key| {
+        collection.variable_descriptions.get(key).cloned()
+    });
     state.sidebar.env_editing = None;
     state.sidebar.env_edit_rows.clear();
     state.sidebar.coll_editing = Some(id);
@@ -230,7 +274,7 @@ fn edit_coll_row(
     state: &mut AppState,
     collection_id: &str,
     row: &str,
-    edit: impl FnOnce(&mut KeyValue),
+    edit: impl FnOnce(&mut VarRow),
 ) {
     if state.sidebar.coll_editing.as_deref() != Some(collection_id) {
         return;
@@ -281,10 +325,23 @@ fn rekey_coll(state: &mut AppState, collection_id: &str, keys: &[&str]) {
             .iter()
             .find(|r| r.key.trim() == key)
         {
-            Some(row) => collection
-                .variables
-                .insert(key.to_owned(), row.value.clone()),
-            None => collection.variables.remove(key),
+            Some(row) => {
+                collection
+                    .variables
+                    .insert(key.to_owned(), row.value.clone());
+                let description = row.description.trim();
+                if description.is_empty() {
+                    collection.variable_descriptions.remove(key);
+                } else {
+                    collection
+                        .variable_descriptions
+                        .insert(key.to_owned(), description.to_owned());
+                }
+            }
+            None => {
+                collection.variables.remove(key);
+                collection.variable_descriptions.remove(key);
+            }
         };
     }
     if let Some(collection) = state
@@ -782,5 +839,62 @@ mod tests {
         );
         assert_eq!(state.sidebar.env_editing.as_deref(), Some(second.as_str()));
         assert!(shows_editor(&state));
+    }
+
+    /// The Description column writes through like the value: into the
+    /// environment's variable metadata, following a rename, and clearing
+    /// it drops the metadata again. Collection variables keep theirs in
+    /// the collection's description map.
+    #[test]
+    fn descriptions_write_through_and_follow_renames() {
+        let dir = crate::test_support::TempDir::new("env-description");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let id = created_id(&state);
+        send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
+        let first = row(&state, 0);
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), first.clone(), "base_url".into()),
+        );
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarValueChanged(id.clone(), first.clone(), "https://x".into()),
+        );
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarDescriptionChanged(
+                id.clone(),
+                first.clone(),
+                "Where the API runs".into(),
+            ),
+        );
+        let env = state.environments.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(
+            env.var_meta["base_url"].description.as_deref(),
+            Some("Where the API runs")
+        );
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), first.clone(), "api_url".into()),
+        );
+        let env = state.environments.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(
+            env.var_meta["api_url"].description.as_deref(),
+            Some("Where the API runs"),
+            "a rename carries the description"
+        );
+        assert!(!env.var_meta.contains_key("base_url"));
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarDescriptionChanged(id.clone(), first, String::new()),
+        );
+        let env = state.environments.iter().find(|e| e.id == id).unwrap();
+        assert!(
+            !env.var_meta.contains_key("api_url"),
+            "clearing the description drops the empty metadata"
+        );
     }
 }

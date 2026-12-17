@@ -5,7 +5,6 @@ use std::time::Instant;
 use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::environment::AppEnvironment;
 use crate::domain::group::ImportedCollection;
-use crate::domain::request::KeyValue;
 use crate::message::SidebarPanel;
 use crate::ui::sidebar::collections::TreeCache;
 use crate::ui::sidebar::history::HistoryCache;
@@ -199,6 +198,30 @@ pub struct FolderDialog {
     pub new_collection: Option<String>,
 }
 
+/// One row of the main-area variables table: a variable, its value and
+/// its description. Draft state only — the stored forms are the
+/// environment's `variables` + `var_meta` and the collection's
+/// `variables` + `variable_descriptions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VarRow {
+    pub id: String,
+    pub key: String,
+    pub value: String,
+    pub description: String,
+}
+
+impl VarRow {
+    /// A blank row with a fresh id.
+    pub fn new_empty() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            key: String::new(),
+            value: String::new(),
+            description: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SidebarState {
     pub panel: SidebarPanel,
@@ -215,11 +238,11 @@ pub struct SidebarState {
     /// [`SidebarState::shows_environment_editor`]. At most one of this and
     /// `coll_editing` is set: the main area holds one editor at a time.
     pub env_editing: Option<String>,
-    pub env_edit_rows: Vec<KeyValue>,
+    pub env_edit_rows: Vec<VarRow>,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
-    pub coll_edit_rows: Vec<KeyValue>,
+    pub coll_edit_rows: Vec<VarRow>,
     pub collapsed: bool,
     /// Collection names for files a pending commit deletes, from the last commit.
     pub git_removed_names: HashMap<String, String>,
@@ -283,15 +306,26 @@ impl SidebarState {
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            env.variables
-                .get(key)
-                .inspect(|stored| row.value.clone_from(stored))
-                .is_some()
+            let stored = env.variables.get(key);
+            if let Some(stored) = stored {
+                row.value.clone_from(stored);
+                row.description = env
+                    .var_meta
+                    .get(key)
+                    .and_then(|meta| meta.description.clone())
+                    .unwrap_or_default();
+            }
+            stored.is_some()
         });
         let added = variable_rows(
             env.variables
                 .iter()
                 .filter(|(key, _)| !seen.contains(key.as_str())),
+            |key| {
+                env.var_meta
+                    .get(key)
+                    .and_then(|meta| meta.description.clone())
+            },
         );
         self.env_edit_rows.extend(added);
     }
@@ -313,17 +347,23 @@ impl SidebarState {
             if key.is_empty() || !seen.insert(key.to_owned()) {
                 return true;
             }
-            collection
-                .variables
-                .get(key)
-                .inspect(|stored| row.value.clone_from(stored))
-                .is_some()
+            let stored = collection.variables.get(key);
+            if let Some(stored) = stored {
+                row.value.clone_from(stored);
+                row.description = collection
+                    .variable_descriptions
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default();
+            }
+            stored.is_some()
         });
         let added = variable_rows(
             collection
                 .variables
                 .iter()
                 .filter(|(key, _)| !seen.contains(key.as_str())),
+            |key| collection.variable_descriptions.get(key).cloned(),
         );
         self.coll_edit_rows.extend(added);
     }
@@ -341,15 +381,18 @@ pub fn variables_editor_collection<'a>(
         .or_else(|| collections.first())
 }
 
-/// Editor rows for `variables`, sorted by name.
+/// Editor rows for `variables`, sorted by name, each carrying the
+/// description `description` finds for its key.
 pub fn variable_rows<'a>(
     variables: impl Iterator<Item = (&'a String, &'a String)>,
-) -> Vec<KeyValue> {
-    let mut rows: Vec<KeyValue> = variables
-        .map(|(key, value)| KeyValue {
+    description: impl Fn(&str) -> Option<String>,
+) -> Vec<VarRow> {
+    let mut rows: Vec<VarRow> = variables
+        .map(|(key, value)| VarRow {
             key: key.clone(),
             value: value.clone(),
-            ..KeyValue::new_empty()
+            description: description(key).unwrap_or_default(),
+            ..VarRow::new_empty()
         })
         .collect();
     rows.sort_by(|a, b| a.key.cmp(&b.key));
@@ -357,7 +400,7 @@ pub fn variable_rows<'a>(
 }
 
 /// Whether row `index` repeats the key of an earlier row, which wins.
-pub fn shadowed(rows: &[KeyValue], index: usize) -> bool {
+pub fn shadowed(rows: &[VarRow], index: usize) -> bool {
     let key = rows[index].key.trim();
     !key.is_empty() && rows[..index].iter().any(|r| r.key.trim() == key)
 }

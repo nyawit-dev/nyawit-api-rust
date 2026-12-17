@@ -378,6 +378,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
         created_at: 1,
         source: None,
         variables: std::collections::BTreeMap::new(),
+        variable_descriptions: std::collections::BTreeMap::new(),
     };
     storage::create_collection(&conn, &col).unwrap();
     let mut requests = Vec::with_capacity(count);

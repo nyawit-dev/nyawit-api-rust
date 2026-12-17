@@ -124,6 +124,7 @@ pub enum SidebarMsg {
     /// Environment id, row id, then the new text.
     EnvironmentVarKeyChanged(String, String, String),
     EnvironmentVarValueChanged(String, String, String),
+    EnvironmentVarDescriptionChanged(String, String, String),
     EnvironmentVarRemoved(String, String),
     ToggleCollapsed,
     /// Open the collection-variables editor for the collection with this
@@ -133,6 +134,7 @@ pub enum SidebarMsg {
     /// Collection id, row id, then the new text.
     CollectionVarKeyChanged(String, String, String),
     CollectionVarValueChanged(String, String, String),
+    CollectionVarDescriptionChanged(String, String, String),
     CollectionVarRemoved(String, String),
 }
 

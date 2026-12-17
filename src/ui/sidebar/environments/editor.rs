@@ -8,33 +8,34 @@
 //! old inline sidebar editor wrote them.
 
 use iced::widget::{Space, column, container, hover, row, text, text_input};
-use iced::{Alignment, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use rust_i18n::t;
 
 use super::{badge, scope_label};
 use crate::app::AppState;
 use crate::domain::environment::is_global_environment;
-use crate::domain::request::KeyValue;
 use crate::message::{Message, SidebarMsg};
-use crate::state::sidebar::shadowed;
+use crate::state::sidebar::{VarRow, shadowed};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button};
-use crate::ui::components::{field, hairline, scroll, tooltip};
+use crate::ui::components::{field, hairline, scroll, tooltip, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, ICON_SM, LINE_LG, LINE_MD, MONO, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TABLE_ROW_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+    CONTROL_SM, HAIRLINE, ICON_SM, LINE_LG, LINE_MD, MONO, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TABLE_ROW_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT,
+    UI_FONT_MEDIUM, line,
 };
 
-/// Room kept free at the right for a row's remove button.
+/// Width of the table's remove-button column.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
-/// Share of a variable row given to the key.
+/// Shares of a variable row: name, value, description.
 const KEY_PORTION: u16 = 2;
 const VALUE_PORTION: u16 = 3;
-/// The table stops growing here; past it the value column would be
-/// mostly empty on a wide window.
-const MAX_WIDTH: f32 = 960.0;
+const DESCRIPTION_PORTION: u16 = 3;
+/// The table stops growing here; past it the columns would be mostly
+/// empty on a wide window.
+const MAX_WIDTH: f32 = 1100.0;
 
 /// Whose variables the table edits, carrying the id every row message
 /// names. The two kinds differ only in where a keystroke lands.
@@ -70,6 +71,19 @@ impl Owner {
             }
             Owner::Collection(id) => {
                 SidebarMsg::CollectionVarValueChanged(id.clone(), row.to_owned(), value)
+            }
+        })
+    }
+
+    fn description_changed(&self, row: &str, description: String) -> Message {
+        Message::Sidebar(match self {
+            Owner::Environment(id) => SidebarMsg::EnvironmentVarDescriptionChanged(
+                id.clone(),
+                row.to_owned(),
+                description,
+            ),
+            Owner::Collection(id) => {
+                SidebarMsg::CollectionVarDescriptionChanged(id.clone(), row.to_owned(), description)
             }
         })
     }
@@ -267,52 +281,66 @@ fn page<'a>(
     .into()
 }
 
-/// The Variable/Value table: column labels, one editable row per
-/// variable, and the add row under them, scrolling as a whole.
+/// The variables table: a bordered grid — header row, one editable
+/// row per variable (Variable | Value | Description | remove), hairlines
+/// between columns and rows — with the add row under it, scrolling as
+/// a whole.
 fn table<'a>(
     t: &'static Tokens,
     owner: &Owner,
-    rows: &'a [KeyValue],
+    rows: &'a [VarRow],
     secrets: &[&str],
     empty_hint: String,
 ) -> Element<'a, Message> {
-    let columns = row![
-        text(t!("sidebar.environments.variable").to_string())
-            .size(TEXT_CAPTION)
-            .font(UI_FONT_MEDIUM)
-            .color(t.text_muted)
-            .width(Length::FillPortion(KEY_PORTION)),
-        text(t!("sidebar.environments.value").to_string())
-            .size(TEXT_CAPTION)
-            .font(UI_FONT_MEDIUM)
-            .color(t.text_muted)
-            .width(Length::FillPortion(VALUE_PORTION)),
-    ]
-    .spacing(SPACE_LG);
-    let mut list = column![
-        container(columns)
-            .height(CONTROL_SM)
-            .align_y(Alignment::End)
-            .padding(Padding {
-                right: ACTIONS,
-                bottom: SPACE_XS,
-                ..Padding::ZERO
-            }),
-    ];
+    let head_cell = |label: String, portion: u16| {
+        container(
+            text(label)
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text_muted),
+        )
+        .width(Length::FillPortion(portion))
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            left: SPACE_MD,
+            ..Padding::ZERO
+        })
+    };
+    let header = container(
+        row![
+            head_cell(t!("sidebar.environments.variable").to_string(), KEY_PORTION),
+            vhairline(t),
+            head_cell(t!("sidebar.environments.value").to_string(), VALUE_PORTION),
+            vhairline(t),
+            head_cell(
+                t!("sidebar.environments.description").to_string(),
+                DESCRIPTION_PORTION
+            ),
+            vhairline(t),
+            Space::new().width(ACTIONS),
+        ]
+        .height(CONTROL_SM),
+    )
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.hover)),
+        ..Default::default()
+    });
+    let mut list = column![header];
     if rows.is_empty() {
-        list = list.push(
+        list = list.push(hairline(t)).push(
             container(
                 text(empty_hint)
                     .size(TEXT_SM)
                     .line_height(line(LINE_MD))
                     .color(t.text_muted),
             )
-            .padding([SPACE_MD, 0.0]),
+            .padding([SPACE_MD, SPACE_MD]),
         );
     }
     for (index, variable) in rows.iter().enumerate() {
         let secret = secrets.contains(&variable.key.trim());
-        list = list.push(variable_row(
+        list = list.push(hairline(t)).push(variable_row(
             t,
             owner,
             variable,
@@ -332,7 +360,7 @@ fn table<'a>(
     .padding([0.0, SPACE_XS])
     .height(CONTROL_SM)
     .style(move |_, status| button::style(t, Variant::Ghost, status));
-    list = list.push(
+    list = list.push(hairline(t)).push(
         container(add)
             .height(TABLE_ROW_HEIGHT)
             .align_y(Alignment::Center)
@@ -341,7 +369,15 @@ fn table<'a>(
                 ..Padding::ZERO
             }),
     );
-    let content = container(list)
+    let grid = container(list).style(move |_| container::Style {
+        border: Border {
+            color: t.border,
+            width: HAIRLINE,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    });
+    let content = container(grid)
         .width(Length::Fill)
         .max_width(MAX_WIDTH)
         .padding(Padding {
@@ -362,7 +398,7 @@ fn table<'a>(
 fn variable_row<'a>(
     t: &'static Tokens,
     owner: &Owner,
-    variable: &'a KeyValue,
+    variable: &'a VarRow,
     duplicate: bool,
     secret: bool,
 ) -> Element<'a, Message> {
@@ -371,7 +407,7 @@ fn variable_row<'a>(
         text_input(&placeholder, value)
             .size(TEXT_MD)
             .font(MONO)
-            .padding([SPACE_XS, SPACE_XS + 2.0])
+            .padding([SPACE_XS, SPACE_MD])
             .style(move |_, status| field::cell(t, status))
     };
     let owner_key = owner.clone();
@@ -393,41 +429,51 @@ fn variable_row<'a>(
     .secure(secret)
     .on_input(move |v| owner_value.value_changed(id, v))
     .width(Length::FillPortion(VALUE_PORTION));
-    let base = container(
-        row![key_cell, value_cell]
-            .spacing(SPACE_LG)
-            .align_y(Alignment::Center),
+    let owner_description = owner.clone();
+    let description_cell = text_input(
+        t!("sidebar.environments.description_placeholder").as_ref(),
+        &variable.description,
     )
-    .height(TABLE_ROW_HEIGHT)
-    .align_y(Alignment::Center)
-    .padding(Padding {
-        right: ACTIONS,
-        ..Padding::ZERO
-    });
+    .size(TEXT_MD)
+    .font(UI_FONT)
+    .padding([SPACE_XS, SPACE_MD])
+    .style(move |_, status| field::cell(t, status))
+    .on_input(move |d| owner_description.description_changed(id, d))
+    .width(Length::FillPortion(DESCRIPTION_PORTION));
     let remove = icon_button(t, icons::close(), IconSize::Small).on_press(owner.removed(id));
     let actions = container(remove)
-        .width(Length::Fill)
-        .height(TABLE_ROW_HEIGHT)
-        .align_x(Alignment::End)
-        .align_y(Alignment::Center)
-        .padding(Padding {
-            right: SPACE_XS,
-            ..Padding::ZERO
-        });
+        .width(ACTIONS)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center);
+    let base = row![
+        key_cell,
+        vhairline(t),
+        value_cell,
+        vhairline(t),
+        description_cell,
+        vhairline(t),
+        actions,
+    ]
+    .height(TABLE_ROW_HEIGHT)
+    .align_y(Alignment::Center);
     // The hint rides on the hover layer, which spans the row: wrapping the
     // fields instead would rebuild them, and drop the focus of the one being
     // typed in, as the name turns into a duplicate.
-    let actions: Element<'a, Message> = if duplicate {
+    let overlay = container(Space::new())
+        .width(Length::Fill)
+        .height(TABLE_ROW_HEIGHT);
+    let overlay: Element<'a, Message> = if duplicate {
         tooltip::tooltip(
             t,
-            actions,
+            overlay,
             t!("sidebar.environments.duplicate_hint").to_string(),
             None,
         )
     } else {
-        actions.into()
+        overlay.into()
     };
-    hover(base, actions)
+    hover(base, overlay)
 }
 
 #[cfg(test)]
@@ -454,10 +500,10 @@ mod tests {
     #[test]
     fn the_name_field_keeps_focus_when_it_becomes_a_duplicate() {
         let t = crate::ui::theme::Tokens::for_theme(0);
-        let typed = |key: &str| KeyValue {
+        let typed = |key: &str| VarRow {
             key: key.to_owned(),
             value: "x".to_owned(),
-            ..KeyValue::new_empty()
+            ..VarRow::new_empty()
         };
         let (before, after) = (typed("bas"), typed("base"));
         let owner = Owner::Environment("env".to_owned());

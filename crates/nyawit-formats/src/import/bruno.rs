@@ -2440,6 +2440,7 @@ http:
                 created_at: 0,
                 source: None,
                 variables: std::collections::BTreeMap::new(),
+                variable_descriptions: std::collections::BTreeMap::new(),
             },
             requests: vec![oauth, jwt],
             groups: Vec::new(),

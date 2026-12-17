@@ -305,6 +305,7 @@ mod tests {
             created_at: 0,
             source: None,
             variables: Default::default(),
+            variable_descriptions: Default::default(),
         }];
         let requests = (0..REQUESTS).map(|i| {
             SavedRequest::new_in_group(
@@ -403,7 +404,11 @@ mod tests {
         );
         let mut f = Frame::default();
         ui.operate(&renderer, &mut f);
-        assert!(f.texts.iter().any(|t| t == "COLLECTION FOLDERS"), "{:?}", f.texts);
+        assert!(
+            f.texts.iter().any(|t| t == "COLLECTION FOLDERS"),
+            "{:?}",
+            f.texts
+        );
         assert!(f.texts.iter().any(|t| t == "Servertest"), "{:?}", f.texts);
         assert!(
             f.texts.iter().any(|t| t == "Open collection folder…"),

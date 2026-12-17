@@ -13,6 +13,7 @@ fn collection() -> Collection {
         created_at: 7,
         source: None,
         variables: Default::default(),
+        variable_descriptions: Default::default(),
     }
 }
 

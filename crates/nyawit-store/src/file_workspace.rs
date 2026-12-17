@@ -782,6 +782,7 @@ mod tests {
             created_at: 7,
             source: None,
             variables: BTreeMap::new(),
+            variable_descriptions: BTreeMap::new(),
         }
     }
 

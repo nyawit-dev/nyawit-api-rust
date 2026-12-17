@@ -807,6 +807,7 @@ mod unsaved_tab_tests {
             created_at: 0,
             source: None,
             variables: std::collections::BTreeMap::new(),
+            variable_descriptions: std::collections::BTreeMap::new(),
         };
         let mut req = SavedRequest::new_in("c".into(), "r1".into());
         req.id = "r1".into();

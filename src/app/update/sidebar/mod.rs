@@ -43,11 +43,13 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)
         | SidebarMsg::EnvironmentVarValueChanged(..)
+        | SidebarMsg::EnvironmentVarDescriptionChanged(..)
         | SidebarMsg::EnvironmentVarRemoved(..)
         | SidebarMsg::CollectionVariablesOpened(_)
         | SidebarMsg::CollectionVarAdded(_)
         | SidebarMsg::CollectionVarKeyChanged(..)
         | SidebarMsg::CollectionVarValueChanged(..)
+        | SidebarMsg::CollectionVarDescriptionChanged(..)
         | SidebarMsg::CollectionVarRemoved(..) => environments::handle(state, msg),
         tree_msg => return tree::handle(state, tree_msg),
     }

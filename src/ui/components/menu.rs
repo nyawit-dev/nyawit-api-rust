@@ -127,10 +127,7 @@ pub fn scrollable_panel<'a, M: Clone + 'a>(
     )
 }
 
-fn entry_column<'a, M: Clone + 'a>(
-    t: &'a Tokens,
-    entries: Vec<Entry<'a, M>>,
-) -> Element<'a, M> {
+fn entry_column<'a, M: Clone + 'a>(t: &'a Tokens, entries: Vec<Entry<'a, M>>) -> Element<'a, M> {
     let rows = entries.into_iter().map(|entry| match entry {
         Entry::Item(item) => item_view(t, *item),
         Entry::Separator => container(raised_hairline(t))
@@ -154,11 +151,7 @@ fn entry_column<'a, M: Clone + 'a>(
     column(rows).width(Length::Fill).into()
 }
 
-fn panel_frame<'a, M: 'a>(
-    t: &'a Tokens,
-    content: Element<'a, M>,
-    width: f32,
-) -> Element<'a, M> {
+fn panel_frame<'a, M: 'a>(t: &'a Tokens, content: Element<'a, M>, width: f32) -> Element<'a, M> {
     // iced draws the border inside the padding; CSS draws it outside.
     container(content)
         .padding(SPACE_XS + crate::ui::theme::HAIRLINE)

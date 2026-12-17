@@ -1276,7 +1276,7 @@ fn exported_variables(
     merged
         .into_iter()
         .map(|(name, value)| {
-            if is_credential_name(name) && is_secret_value(value) {
+            let mut row = if is_credential_name(name) && is_secret_value(value) {
                 json!({
                     "key": name,
                     "value": if options.include_secrets { value } else { "" },
@@ -1284,7 +1284,17 @@ fn exported_variables(
                 })
             } else {
                 json!({ "key": name, "value": value, "type": plain_type })
+            };
+            if let Some(description) = environments
+                .iter()
+                .rev()
+                .find_map(|env| env.var_meta.get(name))
+                .and_then(|meta| meta.description.as_deref())
+                .filter(|description| !description.trim().is_empty())
+            {
+                row["description"] = json!(description);
             }
+            row
         })
         .collect()
 }
@@ -1506,7 +1516,8 @@ fn export_auth(req: &SavedRequest) -> Value {
 /// A Postman environment file (`name` plus `values` rows of
 /// `{key, value, enabled, type}`), as an inactive environment with
 /// warnings for what it held that an environment can't: disabled
-/// variables and row descriptions. A `secret` row imports as a plain
+/// variables. Row descriptions ride along in the variable metadata.
+/// A `secret` row imports as a plain
 /// variable; on export it is written secret again when its name reads as
 /// a credential (see [`export_environment`]).
 pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
@@ -1526,6 +1537,7 @@ pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
         .ok_or_else(|| "Invalid Postman environment JSON: missing field `values`".to_owned())?;
     let mut warnings = Vec::new();
     let mut variables = std::collections::HashMap::new();
+    let mut var_meta = std::collections::BTreeMap::new();
     for entry in values {
         let Some(key) = entry
             .get("key")
@@ -1540,10 +1552,15 @@ pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
             ));
             continue;
         }
-        if !description_text(entry.get("description")).trim().is_empty() {
-            warnings.push(format!(
-                "\"{key}\" has a description, which Nyawit API can't store, so it was not imported"
-            ));
+        let description = description_text(entry.get("description"));
+        if !description.trim().is_empty() {
+            var_meta.insert(
+                key.to_owned(),
+                nyawit_core::domain::environment::EnvVarMeta {
+                    description: Some(description.trim().to_owned()),
+                    ..Default::default()
+                },
+            );
         }
         let value = entry.get("value").and_then(value_text).unwrap_or_default();
         variables.insert(key.to_owned(), value);
@@ -1554,7 +1571,7 @@ pub fn import_environment(json: &str) -> Result<ImportOutcome, String> {
             name: name.to_owned(),
             variables,
             is_active: false,
-            var_meta: Default::default(),
+            var_meta,
             extends: None,
         }],
         warnings,
@@ -2825,9 +2842,13 @@ mod import_export_tests {
         assert_eq!(
             outcome.warnings,
             [
-                "\"region\" has a description, which Nyawit API can't store, so it was not imported",
-                "\"debug\" is disabled, and environments can't hold disabled variables, so it was not imported",
+                "\"debug\" is disabled, and environments can't hold disabled variables, so it was not imported"
             ]
+        );
+        assert_eq!(
+            env.var_meta["region"].description.as_deref(),
+            Some("Where the API runs"),
+            "the row description is kept"
         );
     }
 

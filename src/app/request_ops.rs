@@ -821,6 +821,7 @@ mod tests {
             created_at: 0,
             source: None,
             variables: Default::default(),
+            variable_descriptions: Default::default(),
         }];
         state
             .folder_collections
@@ -917,6 +918,7 @@ mod tests {
             created_at: 0,
             source: None,
             variables: BTreeMap::from([("base_url".to_owned(), url)]),
+            variable_descriptions: BTreeMap::new(),
         }];
         state.environments = vec![
             AppEnvironment {

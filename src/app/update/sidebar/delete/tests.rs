@@ -27,6 +27,7 @@ fn workspace(state: &mut AppState) -> (String, String) {
         created_at: 0,
         source: None,
         variables: std::collections::BTreeMap::new(),
+        variable_descriptions: std::collections::BTreeMap::new(),
     };
     storage::create_collection(db, &acme).unwrap();
     let users = Group::new("acme".into(), true, "Users".into(), 0);
@@ -294,6 +295,7 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
         created_at: 0,
         source: None,
         variables: Default::default(),
+        variable_descriptions: Default::default(),
     });
     state
         .folder_collections

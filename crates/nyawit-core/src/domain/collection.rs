@@ -26,6 +26,12 @@ pub struct Collection {
     /// written before this field existed stay byte-identical.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variables: BTreeMap<String, String>,
+    /// A description per collection variable name, as typed in the
+    /// variables editor's Description column. Absent — and absent from
+    /// the file — when none is described, so older files read unchanged
+    /// and undescribed collections stay byte-identical.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variable_descriptions: BTreeMap<String, String>,
 }
 
 /// The document a collection was imported from, and what the last fetch of
@@ -82,6 +88,7 @@ impl Collection {
             created_at: crate::time::now_millis(),
             source: None,
             variables: BTreeMap::new(),
+            variable_descriptions: BTreeMap::new(),
         }
     }
 }
@@ -282,5 +289,26 @@ mod tests {
         ] {
             assert!(!is_valid_collection_id(bad), "{bad:?}");
         }
+    }
+
+    /// Files written before variable descriptions existed read with an
+    /// empty map, and a collection without descriptions serializes
+    /// without the field, byte-identical to the old shape.
+    #[test]
+    fn old_collection_files_read_without_descriptions() {
+        let old = r#"{"id":"c1","name":"Shop","created_at":0,"variables":{"host":"x"}}"#;
+        let collection: Collection = serde_json::from_str(old).unwrap();
+        assert_eq!(collection.variables["host"], "x");
+        assert!(collection.variable_descriptions.is_empty());
+        let written = serde_json::to_string(&collection).unwrap();
+        assert!(!written.contains("variable_descriptions"), "{written}");
+
+        let mut described = collection.clone();
+        described
+            .variable_descriptions
+            .insert("host".into(), "Where it runs".into());
+        let written = serde_json::to_string(&described).unwrap();
+        let back: Collection = serde_json::from_str(&written).unwrap();
+        assert_eq!(back.variable_descriptions["host"], "Where it runs");
     }
 }

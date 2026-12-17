@@ -19,6 +19,7 @@ fn app() -> (AppState, TempDir) {
             created_at: 0,
             source: None,
             variables: std::collections::BTreeMap::new(),
+            variable_descriptions: std::collections::BTreeMap::new(),
         };
         storage::create_collection(&state.db(), &collection).unwrap();
         state.collections.push(collection);
@@ -516,6 +517,7 @@ fn bench_tree_view() {
             created_at: 0,
             source: None,
             variables: std::collections::BTreeMap::new(),
+            variable_descriptions: std::collections::BTreeMap::new(),
         });
         state.sidebar.expanded.insert(cid.clone());
         for g in 0..5 {
