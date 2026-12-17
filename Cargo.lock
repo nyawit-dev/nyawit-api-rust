@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.0",
  "calamine",
@@ -3448,7 +3448,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dirs",
  "log",
@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.0",
  "hmac 0.13.0",
@@ -3490,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-formats"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.0",
  "log",
@@ -3504,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-git"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "git2",
  "log",
@@ -3518,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-http"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-compression",
  "base64 0.23.0",
@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-script"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nyawit-core",
  "nyawit-engine",
@@ -3552,7 +3552,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-store"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "log",
  "nyawit-core",
@@ -3567,7 +3567,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-testkit"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nyawit-core",
  "serde",
@@ -3577,7 +3577,7 @@ dependencies = [
 
 [[package]]
 name = "nyawit-update"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "flate2",
  "log",
