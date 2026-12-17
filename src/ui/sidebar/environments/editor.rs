@@ -1,0 +1,470 @@
+//! The main-area variables editor: Bruno's right-hand side of the
+//! Environments split. It replaces the Get-started card / request view
+//! while the Environments panel is open with a selection (see
+//! `SidebarState::shows_environment_editor`); the sidebar list only
+//! picks what is managed here. One editor at a time — an environment's
+//! variables, or the collection variables entry's — as a full-width
+//! Variable/Value table whose edits save per keystroke, exactly as the
+//! old inline sidebar editor wrote them.
+
+use iced::widget::{Space, column, container, hover, row, text, text_input};
+use iced::{Alignment, Element, Length, Padding};
+
+use rust_i18n::t;
+
+use super::{badge, scope_label};
+use crate::app::AppState;
+use crate::domain::environment::is_global_environment;
+use crate::domain::request::KeyValue;
+use crate::message::{Message, SidebarMsg};
+use crate::state::sidebar::shadowed;
+use crate::ui::components::button::{self, Size, Variant, button_with_icon};
+use crate::ui::components::icon_button::{IconSize, icon_button};
+use crate::ui::components::{field, hairline, scroll, tooltip};
+use crate::ui::icons;
+use crate::ui::theme::{
+    CONTROL_SM, ICON_SM, LINE_LG, LINE_MD, MONO, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
+    TABLE_ROW_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
+};
+
+/// Room kept free at the right for a row's remove button.
+const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
+/// Share of a variable row given to the key.
+const KEY_PORTION: u16 = 2;
+const VALUE_PORTION: u16 = 3;
+/// The table stops growing here; past it the value column would be
+/// mostly empty on a wide window.
+const MAX_WIDTH: f32 = 960.0;
+
+/// Whose variables the table edits, carrying the id every row message
+/// names. The two kinds differ only in where a keystroke lands.
+#[derive(Clone)]
+enum Owner {
+    Environment(String),
+    Collection(String),
+}
+
+impl Owner {
+    fn added(&self) -> Message {
+        Message::Sidebar(match self {
+            Owner::Environment(id) => SidebarMsg::EnvironmentVarAdded(id.clone()),
+            Owner::Collection(id) => SidebarMsg::CollectionVarAdded(id.clone()),
+        })
+    }
+
+    fn key_changed(&self, row: &str, key: String) -> Message {
+        Message::Sidebar(match self {
+            Owner::Environment(id) => {
+                SidebarMsg::EnvironmentVarKeyChanged(id.clone(), row.to_owned(), key)
+            }
+            Owner::Collection(id) => {
+                SidebarMsg::CollectionVarKeyChanged(id.clone(), row.to_owned(), key)
+            }
+        })
+    }
+
+    fn value_changed(&self, row: &str, value: String) -> Message {
+        Message::Sidebar(match self {
+            Owner::Environment(id) => {
+                SidebarMsg::EnvironmentVarValueChanged(id.clone(), row.to_owned(), value)
+            }
+            Owner::Collection(id) => {
+                SidebarMsg::CollectionVarValueChanged(id.clone(), row.to_owned(), value)
+            }
+        })
+    }
+
+    fn removed(&self, row: &str) -> Message {
+        Message::Sidebar(match self {
+            Owner::Environment(id) => SidebarMsg::EnvironmentVarRemoved(id.clone(), row.to_owned()),
+            Owner::Collection(id) => SidebarMsg::CollectionVarRemoved(id.clone(), row.to_owned()),
+        })
+    }
+}
+
+pub fn view(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
+    if let Some(collection) = state
+        .sidebar
+        .coll_editing
+        .as_ref()
+        .and_then(|id| state.collections.iter().find(|c| &c.id == id))
+    {
+        return page(
+            t,
+            t!("sidebar.environments.collection_title").to_string(),
+            vec![badge(collection.name.clone(), t.text_muted)],
+            t!("sidebar.environments.collection_hint").to_string(),
+            None,
+            table(
+                t,
+                &Owner::Collection(collection.id.clone()),
+                &state.sidebar.coll_edit_rows,
+                &[],
+                t!("sidebar.environments.no_variables_yet").to_string(),
+            ),
+        );
+    }
+    if let Some(env) = state
+        .sidebar
+        .env_editing
+        .as_ref()
+        .and_then(|id| state.environments.iter().find(|e| &e.id == id))
+    {
+        let mut badges = Vec::new();
+        if env.is_active {
+            badges.push(badge(
+                t!("sidebar.environments.active").to_string(),
+                t.accent_text,
+            ));
+        }
+        if is_global_environment(env) {
+            badges.push(badge(
+                t!("sidebar.environments.global").to_string(),
+                t.text_muted,
+            ));
+        }
+        if let Some(scope) = scope_label(state, env) {
+            badges.push(badge(scope, t.text_muted));
+        }
+        // Values Bruno marked secret stay masked here; the metadata
+        // already rode along on import, the old inline editor just
+        // never showed it.
+        let secrets: Vec<&str> = env
+            .var_meta
+            .iter()
+            .filter(|(_, meta)| meta.secret)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let use_this = (!env.is_active).then(|| {
+            button_with_icon(
+                t,
+                icons::check(),
+                t!("sidebar.environments.use_this").to_string(),
+                Variant::Secondary,
+                Size::Regular,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::EnvironmentSelected(
+                env.id.clone(),
+            )))
+            .into()
+        });
+        return page(
+            t,
+            env.name.clone(),
+            badges,
+            t!("sidebar.environments.editor_hint").to_string(),
+            use_this,
+            table(
+                t,
+                &Owner::Environment(env.id.clone()),
+                &state.sidebar.env_edit_rows,
+                &secrets,
+                t!("sidebar.environments.editor_empty").to_string(),
+            ),
+        );
+    }
+    placeholder(state, t)
+}
+
+/// No selection to manage: either there are no environments yet (the
+/// create prompt, mirroring the sidebar's empty state) or the open one
+/// went away under us (deleted in another window, a reload) and the
+/// list is where the next pick happens.
+fn placeholder<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let (title, body) = if state.environments.is_empty() {
+        (
+            t!("sidebar.environments.empty_title").to_string(),
+            t!("sidebar.environments.empty_body").to_string(),
+        )
+    } else {
+        (
+            t!("sidebar.environments.select_title").to_string(),
+            t!("sidebar.environments.select_body").to_string(),
+        )
+    };
+    let mut content = column![
+        text(title)
+            .size(TEXT_XL)
+            .line_height(line(LINE_LG))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
+        text(body)
+            .size(TEXT_MD)
+            .line_height(line(LINE_MD))
+            .color(t.text_muted),
+    ]
+    .spacing(SPACE_MD);
+    if state.environments.is_empty() {
+        content = content.push(Space::new().height(SPACE_XS)).push(
+            button_with_icon(
+                t,
+                icons::plus(),
+                t!("sidebar.environments.create").to_string(),
+                Variant::Secondary,
+                Size::Regular,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::EnvironmentCreated)),
+        );
+    }
+    container(container(content).width(Length::Fill).max_width(MAX_WIDTH))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([SPACE_2XL, SPACE_2XL])
+        .into()
+}
+
+/// Title, badges and hint over a hairline, then the scrolling table.
+fn page<'a>(
+    t: &'static Tokens,
+    title: String,
+    badges: Vec<Element<'a, Message>>,
+    hint: String,
+    action: Option<Element<'a, Message>>,
+    table: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let mut head = row![
+        text(title)
+            .size(TEXT_XL)
+            .line_height(line(LINE_LG))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text)
+            .width(Length::Fill)
+            .wrapping(iced_core::text::Wrapping::None),
+    ]
+    .spacing(SPACE_LG)
+    .align_y(Alignment::Center);
+    for badge in badges {
+        head = head.push(badge);
+    }
+    if let Some(action) = action {
+        head = head.push(action);
+    }
+    let header = container(
+        column![
+            head,
+            text(hint)
+                .size(TEXT_SM)
+                .line_height(line(LINE_MD))
+                .color(t.text_muted),
+        ]
+        .spacing(SPACE_XS),
+    )
+    .width(Length::Fill)
+    .max_width(MAX_WIDTH)
+    .padding(Padding {
+        top: SPACE_2XL,
+        right: SPACE_2XL,
+        bottom: SPACE_XL,
+        left: SPACE_2XL,
+    });
+    column![
+        container(header).width(Length::Fill),
+        hairline(t),
+        container(table).width(Length::Fill).height(Length::Fill),
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+/// The Variable/Value table: column labels, one editable row per
+/// variable, and the add row under them, scrolling as a whole.
+fn table<'a>(
+    t: &'static Tokens,
+    owner: &Owner,
+    rows: &'a [KeyValue],
+    secrets: &[&str],
+    empty_hint: String,
+) -> Element<'a, Message> {
+    let columns = row![
+        text(t!("sidebar.environments.variable").to_string())
+            .size(TEXT_CAPTION)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text_muted)
+            .width(Length::FillPortion(KEY_PORTION)),
+        text(t!("sidebar.environments.value").to_string())
+            .size(TEXT_CAPTION)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text_muted)
+            .width(Length::FillPortion(VALUE_PORTION)),
+    ]
+    .spacing(SPACE_LG);
+    let mut list = column![
+        container(columns)
+            .height(CONTROL_SM)
+            .align_y(Alignment::End)
+            .padding(Padding {
+                right: ACTIONS,
+                bottom: SPACE_XS,
+                ..Padding::ZERO
+            }),
+    ];
+    if rows.is_empty() {
+        list = list.push(
+            container(
+                text(empty_hint)
+                    .size(TEXT_SM)
+                    .line_height(line(LINE_MD))
+                    .color(t.text_muted),
+            )
+            .padding([SPACE_MD, 0.0]),
+        );
+    }
+    for (index, variable) in rows.iter().enumerate() {
+        let secret = secrets.contains(&variable.key.trim());
+        list = list.push(variable_row(
+            t,
+            owner,
+            variable,
+            shadowed(rows, index),
+            secret,
+        ));
+    }
+    let add = iced::widget::button(
+        row![
+            icons::plus().size(ICON_SM),
+            text(t!("sidebar.environments.add_variable").to_string()).size(TEXT_SM)
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center),
+    )
+    .on_press(owner.added())
+    .padding([0.0, SPACE_XS])
+    .height(CONTROL_SM)
+    .style(move |_, status| button::style(t, Variant::Ghost, status));
+    list = list.push(
+        container(add)
+            .height(TABLE_ROW_HEIGHT)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                left: SPACE_XS,
+                ..Padding::ZERO
+            }),
+    );
+    let content = container(list)
+        .width(Length::Fill)
+        .max_width(MAX_WIDTH)
+        .padding(Padding {
+            top: SPACE_LG,
+            right: SPACE_2XL,
+            bottom: SPACE_2XL,
+            left: SPACE_2XL,
+        });
+    scroll::vertical(t, content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// One variable. A key repeating an earlier row's is shown in the error
+/// color, since only the first row's value is used; a secret value is
+/// masked.
+fn variable_row<'a>(
+    t: &'static Tokens,
+    owner: &Owner,
+    variable: &'a KeyValue,
+    duplicate: bool,
+    secret: bool,
+) -> Element<'a, Message> {
+    let id = variable.id.as_str();
+    let cell = |placeholder: String, value: &'a str| {
+        text_input(&placeholder, value)
+            .size(TEXT_MD)
+            .font(MONO)
+            .padding([SPACE_XS, SPACE_XS + 2.0])
+            .style(move |_, status| field::cell(t, status))
+    };
+    let owner_key = owner.clone();
+    let key_cell = cell(
+        t!("sidebar.environments.name_placeholder").to_string(),
+        &variable.key,
+    )
+    .style(move |_, status| iced::widget::text_input::Style {
+        value: if duplicate { t.status.error } else { t.text },
+        ..field::cell(t, status)
+    })
+    .on_input(move |k| owner_key.key_changed(id, k))
+    .width(Length::FillPortion(KEY_PORTION));
+    let owner_value = owner.clone();
+    let value_cell = cell(
+        t!("sidebar.environments.value_placeholder").to_string(),
+        &variable.value,
+    )
+    .secure(secret)
+    .on_input(move |v| owner_value.value_changed(id, v))
+    .width(Length::FillPortion(VALUE_PORTION));
+    let base = container(
+        row![key_cell, value_cell]
+            .spacing(SPACE_LG)
+            .align_y(Alignment::Center),
+    )
+    .height(TABLE_ROW_HEIGHT)
+    .align_y(Alignment::Center)
+    .padding(Padding {
+        right: ACTIONS,
+        ..Padding::ZERO
+    });
+    let remove = icon_button(t, icons::close(), IconSize::Small).on_press(owner.removed(id));
+    let actions = container(remove)
+        .width(Length::Fill)
+        .height(TABLE_ROW_HEIGHT)
+        .align_x(Alignment::End)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            right: SPACE_XS,
+            ..Padding::ZERO
+        });
+    // The hint rides on the hover layer, which spans the row: wrapping the
+    // fields instead would rebuild them, and drop the focus of the one being
+    // typed in, as the name turns into a duplicate.
+    let actions: Element<'a, Message> = if duplicate {
+        tooltip::tooltip(
+            t,
+            actions,
+            t!("sidebar.environments.duplicate_hint").to_string(),
+            None,
+        )
+    } else {
+        actions.into()
+    };
+    hover(base, actions)
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::advanced::widget::Tree;
+    use iced::advanced::widget::tree::Tag;
+
+    use super::*;
+
+    type InputState = iced::widget::text_input::State<
+        <iced::Renderer as iced::advanced::text::Renderer>::Paragraph,
+    >;
+
+    fn first_input(tree: &mut Tree) -> Option<&mut InputState> {
+        if tree.tag == Tag::of::<InputState>() {
+            return Some(tree.state.downcast_mut::<InputState>());
+        }
+        tree.children.iter_mut().find_map(first_input)
+    }
+
+    /// iced rebuilds a widget's state, focus included, when its place in
+    /// the tree changes kind. Typing a name that repeats an earlier one
+    /// flags the row, and the field being typed in must keep the keyboard.
+    #[test]
+    fn the_name_field_keeps_focus_when_it_becomes_a_duplicate() {
+        let t = crate::ui::theme::Tokens::for_theme(0);
+        let typed = |key: &str| KeyValue {
+            key: key.to_owned(),
+            value: "x".to_owned(),
+            ..KeyValue::new_empty()
+        };
+        let (before, after) = (typed("bas"), typed("base"));
+        let owner = Owner::Environment("env".to_owned());
+        let mut tree = Tree::new(variable_row(t, &owner, &before, false, false));
+        first_input(&mut tree).expect("the name field").focus();
+
+        tree.diff(variable_row(t, &owner, &after, true, false));
+        assert!(first_input(&mut tree).is_some_and(|input| input.is_focused()));
+    }
+}

@@ -23,12 +23,19 @@ mod workspaces;
 
 pub(crate) use git::branch_task as git_branch_task;
 pub(crate) use git::default_identity_task as git_default_identity_task;
+pub(in crate::app) use sidebar::ensure_editor_open;
 pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
 mod ws;
 
 pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
     let message = shift_click_extends_selection(state.keyboard_modifiers, message);
+    if navigates_to_request(&message) {
+        // The main area was managing variables (Environments panel):
+        // going to a request tab returns it to the request view. The
+        // sidebar list stays; picking an environment reopens the editor.
+        state.sidebar.close_environment_editor();
+    }
     let dirty = marks_session_dirty(&message);
     let before = (state.tabs.active, state.tabs.tabs.len());
     let task = dispatch(state, message);
@@ -172,6 +179,24 @@ fn editor_message_is_pointer_only(message: &iced_code_editor::Message) -> bool {
             | EditorMessage::CanvasFocusGained
             | EditorMessage::CanvasFocusLost
             | EditorMessage::ContextMenuRequested(_)
+    )
+}
+
+/// Messages that take the user to a request tab: switching, opening or
+/// closing one, or focusing the URL bar. `CycleTab` and palette picks
+/// land here too, as the `SwitchTab`/`RequestOpened` tasks they return.
+fn navigates_to_request(message: &Message) -> bool {
+    use crate::message::{AppMsg, RequestMsg, SidebarMsg};
+    matches!(
+        message,
+        Message::Request(
+            RequestMsg::SwitchTab(_)
+                | RequestMsg::NewTab
+                | RequestMsg::NewTabOf(_)
+                | RequestMsg::CloseTab(_)
+                | RequestMsg::CloseCurrentTab
+        ) | Message::Sidebar(SidebarMsg::RequestOpened(_) | SidebarMsg::HistoryEntryOpened(_))
+            | Message::App(AppMsg::FocusUrlBar)
     )
 }
 

@@ -209,10 +209,15 @@ pub struct SidebarState {
     pub context_menu: Option<String>,
     /// Last row pressed and when, for double-click-to-rename.
     pub last_press: Option<(String, Instant)>,
+    /// The environment open in the main-area variables editor, if any.
+    /// The Environments sidebar is only the list that selects it (Bruno's
+    /// split); the editor itself lives in the main area, gated by
+    /// [`SidebarState::shows_environment_editor`]. At most one of this and
+    /// `coll_editing` is set: the main area holds one editor at a time.
     pub env_editing: Option<String>,
     pub env_edit_rows: Vec<KeyValue>,
-    /// The collection whose variables editor is open in the Environments
-    /// panel, if any, and its draft rows (mirrors the env editor above).
+    /// The collection whose variables editor is open in the main area,
+    /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
     pub coll_edit_rows: Vec<KeyValue>,
     pub collapsed: bool,
@@ -237,6 +242,28 @@ pub struct SidebarState {
 }
 
 impl SidebarState {
+    /// Whether the main area shows the variables editor (or, with no
+    /// environments at all, its create prompt) instead of the request
+    /// view: the Environments panel is open and an environment or the
+    /// collection variables are selected in its list. Switching rail
+    /// panel or collapsing the sidebar returns the main area to the
+    /// request view while keeping the selection for the way back;
+    /// switching request tab clears the selection instead (see
+    /// `app::update`), so the list stays but the request shows.
+    pub fn shows_environment_editor(&self, no_environments: bool) -> bool {
+        self.panel == SidebarPanel::Environments
+            && !self.collapsed
+            && (self.env_editing.is_some() || self.coll_editing.is_some() || no_environments)
+    }
+
+    /// Closes the main-area variables editor, whichever kind is open.
+    pub fn close_environment_editor(&mut self) {
+        self.env_editing = None;
+        self.env_edit_rows.clear();
+        self.coll_editing = None;
+        self.coll_edit_rows.clear();
+    }
+
     /// Brings the open environment's rows up to date with its stored
     /// variables, which a script's `set_env` may have changed: each key's
     /// first row takes the stored value, keys gone from the environment

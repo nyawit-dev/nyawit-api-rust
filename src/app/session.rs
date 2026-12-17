@@ -99,6 +99,13 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
     state.sidebar.collapsed = sess.sidebar_collapsed;
+    if state.sidebar.panel == crate::message::SidebarPanel::Environments && !state.sidebar.collapsed
+    {
+        // The selection itself is not persisted: a restored
+        // Environments panel opens the active environment's variables
+        // in the main area, as entering the panel does.
+        crate::app::update::ensure_editor_open(state);
+    }
     state.sidebar_width = if sess.sidebar_width.is_finite() {
         sess.sidebar_width.clamp(160.0, 600.0)
     } else {

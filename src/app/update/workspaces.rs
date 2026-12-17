@@ -636,8 +636,7 @@ pub(super) fn apply(
     sidebar.drag = None;
     sidebar.context_menu = None;
     sidebar.last_press = None;
-    sidebar.env_editing = None;
-    sidebar.env_edit_rows.clear();
+    sidebar.close_environment_editor();
     sidebar.git_removed_names.clear();
     *sidebar.tree_cache.borrow_mut() = Default::default();
     sidebar.tree_scroll = 0.0;

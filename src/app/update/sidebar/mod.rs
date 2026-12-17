@@ -10,6 +10,7 @@ use nyawit_core::store::HistoryStore;
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 
+pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use tree::finish_rename;
 pub(super) use tree::{NEW_COLLECTION, new_collection};
 
@@ -38,12 +39,12 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::UndoExpired(_) => return delete::handle(state, msg),
         SidebarMsg::EnvironmentSelected(_)
         | SidebarMsg::EnvironmentCreated
-        | SidebarMsg::EnvironmentToggleEdit(_)
+        | SidebarMsg::EnvironmentOpened(_)
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)
         | SidebarMsg::EnvironmentVarValueChanged(..)
         | SidebarMsg::EnvironmentVarRemoved(..)
-        | SidebarMsg::CollectionVarToggleEdit(_)
+        | SidebarMsg::CollectionVariablesOpened(_)
         | SidebarMsg::CollectionVarAdded(_)
         | SidebarMsg::CollectionVarKeyChanged(..)
         | SidebarMsg::CollectionVarValueChanged(..)
@@ -60,8 +61,14 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
         return Task::none();
     }
     let refresh_git = panel == SidebarPanel::Git;
+    let environments = panel == SidebarPanel::Environments;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
+    if environments {
+        // The list alone is half the Bruno split: entering the panel
+        // opens an environment's variables in the main area at once.
+        environments::ensure_editor_open(state);
+    }
     if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
     } else {

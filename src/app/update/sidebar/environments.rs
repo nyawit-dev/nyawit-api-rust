@@ -5,7 +5,7 @@ use nyawit_core::store::Change;
 use crate::app::AppState;
 use crate::domain::environment::{AppEnvironment, is_global_environment};
 use crate::domain::request::KeyValue;
-use crate::message::SidebarMsg;
+use crate::message::{SidebarMsg, SidebarPanel};
 use crate::state::sidebar::variable_rows;
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
@@ -31,7 +31,14 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 extends: None,
             };
             save(state, &env);
+            let id = env.id.clone();
             state.environments.push(env);
+            // Creating lands in the new environment's editor, wherever
+            // the create came from (the list's New, the main area's
+            // prompt, or the command palette).
+            state.sidebar.panel = SidebarPanel::Environments;
+            state.sidebar.collapsed = false;
+            open_environment(state, id);
         }
         SidebarMsg::EnvironmentSelected(id) => {
             for env in &mut state.environments {
@@ -41,7 +48,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 id: Some(id.clone()),
             }]);
         }
-        SidebarMsg::EnvironmentToggleEdit(id) => toggle_edit(state, id),
+        SidebarMsg::EnvironmentOpened(id) => open_environment(state, id),
         SidebarMsg::EnvironmentVarAdded(env_id)
             if state.sidebar.env_editing.as_deref() == Some(&env_id) =>
         {
@@ -54,7 +61,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             edit_row(state, &env_id, &row, |r| r.value = value);
         }
         SidebarMsg::EnvironmentVarRemoved(env_id, row) => remove_row(state, &env_id, &row),
-        SidebarMsg::CollectionVarToggleEdit(id) => toggle_coll_edit(state, id),
+        SidebarMsg::CollectionVariablesOpened(id) => open_collection_variables(state, id),
         SidebarMsg::CollectionVarAdded(collection_id)
             if state.sidebar.coll_editing.as_deref() == Some(&collection_id) =>
         {
@@ -73,19 +80,53 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     }
 }
 
-fn toggle_edit(state: &mut AppState, id: String) {
+/// Opens `id` in the main-area editor, closing the collection editor
+/// there. Selecting the already-open environment keeps it open (the
+/// sidebar is a list now, not an accordion) and only resyncs its rows
+/// with what scripts may have stored meanwhile. A stale id opens
+/// nothing and leaves the current editor alone.
+pub(super) fn open_environment(state: &mut AppState, id: String) {
     if state.sidebar.env_editing.as_deref() == Some(&id) {
-        state.sidebar.env_editing = None;
-        state.sidebar.env_edit_rows.clear();
+        state.sidebar.sync_env_rows(&state.environments);
         return;
     }
-    let rows = state
-        .environments
-        .iter()
-        .find(|e| e.id == id)
-        .map_or_else(Default::default, |e| variable_rows(e.variables.iter()));
+    let Some(env) = state.environments.iter().find(|e| e.id == id) else {
+        return;
+    };
+    let rows = variable_rows(env.variables.iter());
+    state.sidebar.coll_editing = None;
+    state.sidebar.coll_edit_rows.clear();
     state.sidebar.env_editing = Some(id);
     state.sidebar.env_edit_rows = rows;
+}
+
+/// Entering the Environments panel: keep the editor that was open on
+/// the way out, else open the active environment (else the first), so
+/// the main area manages variables at once, as in Bruno. With no
+/// environments the main area shows the create prompt instead.
+pub(in crate::app) fn ensure_editor_open(state: &mut AppState) {
+    if let Some(id) = &state.sidebar.env_editing
+        && state.environments.iter().any(|e| &e.id == id)
+    {
+        state.sidebar.sync_env_rows(&state.environments);
+        return;
+    }
+    if let Some(id) = &state.sidebar.coll_editing
+        && state.collections.iter().any(|c| &c.id == id)
+    {
+        state.sidebar.sync_coll_rows(&state.collections);
+        return;
+    }
+    state.sidebar.close_environment_editor();
+    if let Some(env) = state
+        .environments
+        .iter()
+        .find(|e| e.is_active)
+        .or_else(|| state.environments.first())
+    {
+        let id = env.id.clone();
+        open_environment(state, id);
+    }
 }
 
 /// Applies one row's edit to the variables it touches: the key it had and
@@ -162,23 +203,25 @@ fn save(state: &mut AppState, env: &AppEnvironment) {
 }
 
 // ── Collection variables ──────────────────────────────────────────────────────
-// The collection editor in the Environments panel, mirroring the env editor
+// The collection editor in the main area, mirroring the env editor
 // above: draft rows (`coll_edit_rows`) write through per keystroke rekey —
 // trimmed keys, blank keys never stored, the first row with a key wins —
 // and each write upserts the whole collection, the store path a refreshed
 // collection takes. The YAML file follows on the usual autosave.
 
-fn toggle_coll_edit(state: &mut AppState, id: String) {
+/// [`open_environment`] for the collection variables: one main-area
+/// editor at a time, re-selecting keeps it open, a stale id is ignored.
+fn open_collection_variables(state: &mut AppState, id: String) {
     if state.sidebar.coll_editing.as_deref() == Some(&id) {
-        state.sidebar.coll_editing = None;
-        state.sidebar.coll_edit_rows.clear();
+        state.sidebar.sync_coll_rows(&state.collections);
         return;
     }
-    let rows = state
-        .collections
-        .iter()
-        .find(|c| c.id == id)
-        .map_or_else(Default::default, |c| variable_rows(c.variables.iter()));
+    let Some(collection) = state.collections.iter().find(|c| c.id == id) else {
+        return;
+    };
+    let rows = variable_rows(collection.variables.iter());
+    state.sidebar.env_editing = None;
+    state.sidebar.env_edit_rows.clear();
     state.sidebar.coll_editing = Some(id);
     state.sidebar.coll_edit_rows = rows;
 }
@@ -295,7 +338,7 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         send(&mut state, SidebarMsg::EnvironmentCreated);
         let id = created_id(&state);
-        send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.clone()));
+        send(&mut state, SidebarMsg::EnvironmentOpened(id.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
         let first = row(&state, 0);
@@ -325,7 +368,7 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         send(&mut state, SidebarMsg::EnvironmentCreated);
         let id = created_id(&state);
-        send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.clone()));
+        send(&mut state, SidebarMsg::EnvironmentOpened(id.clone()));
         for (index, (key, value)) in vars.iter().enumerate() {
             send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
             let r = row(&state, index);
@@ -418,7 +461,7 @@ mod tests {
         let first = created_id(&state);
         send(&mut state, SidebarMsg::EnvironmentCreated);
         let second = created_id(&state);
-        send(&mut state, SidebarMsg::EnvironmentToggleEdit(first.clone()));
+        send(&mut state, SidebarMsg::EnvironmentOpened(first.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(first.clone()));
         let token = row(&state, 0);
         send(
@@ -460,7 +503,7 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         send(&mut state, SidebarMsg::EnvironmentCreated);
         let id = created_id(&state);
-        send(&mut state, SidebarMsg::EnvironmentToggleEdit(id.clone()));
+        send(&mut state, SidebarMsg::EnvironmentOpened(id.clone()));
         send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
         let base = row(&state, 0);
         send(
@@ -528,7 +571,7 @@ mod tests {
 
         send(
             &mut state,
-            SidebarMsg::CollectionVarToggleEdit(collection_id.clone()),
+            SidebarMsg::CollectionVariablesOpened(collection_id.clone()),
         );
         send(
             &mut state,
@@ -622,5 +665,122 @@ mod tests {
             "nothing was added while closed"
         );
         assert!(coll_vars(&state, &collection_id).is_empty());
+    }
+
+    fn shows_editor(state: &crate::app::AppState) -> bool {
+        state
+            .sidebar
+            .shows_environment_editor(state.environments.is_empty())
+    }
+
+    /// Bruno's split, as state: the sidebar list selects, the main area
+    /// manages. Re-selecting never toggles shut, the collection entry
+    /// swaps the one main-area editor, another rail panel or a request
+    /// tab returns the main area to the request view, and deleting the
+    /// open environment falls back instead of dropping out mid-panel.
+    #[test]
+    fn selecting_in_the_list_opens_the_main_area_editor() {
+        use crate::message::{RequestMsg, SidebarPanel};
+        let dir = crate::test_support::TempDir::new("env-main-editor");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        assert!(!shows_editor(&state), "collections panel, request view");
+
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let first = created_id(&state);
+        assert_eq!(state.sidebar.panel, SidebarPanel::Environments);
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(first.as_str()));
+        assert!(shows_editor(&state), "creating lands in the editor");
+
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let second = created_id(&state);
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(second.as_str()));
+
+        send(&mut state, SidebarMsg::EnvironmentOpened(first.clone()));
+        send(&mut state, SidebarMsg::EnvironmentOpened(first.clone()));
+        assert_eq!(
+            state.sidebar.env_editing.as_deref(),
+            Some(first.as_str()),
+            "selecting the open row keeps it open, no accordion toggle"
+        );
+
+        send(
+            &mut state,
+            SidebarMsg::PanelSelected(SidebarPanel::Collections),
+        );
+        assert!(!shows_editor(&state), "another rail panel: request view");
+        send(
+            &mut state,
+            SidebarMsg::PanelSelected(SidebarPanel::Environments),
+        );
+        assert!(shows_editor(&state));
+        assert_eq!(
+            state.sidebar.env_editing.as_deref(),
+            Some(first.as_str()),
+            "the selection survives the rail round-trip"
+        );
+
+        let _ = crate::app::update::update(&mut state, Message::Request(RequestMsg::SwitchTab(0)));
+        assert!(!shows_editor(&state), "a request tab: request view");
+        assert_eq!(state.sidebar.panel, SidebarPanel::Environments);
+        assert!(state.sidebar.env_editing.is_none());
+
+        send(&mut state, SidebarMsg::NewCollection);
+        let collection_id = state.collections.last().expect("collection").id.clone();
+        send(
+            &mut state,
+            SidebarMsg::CollectionVariablesOpened(collection_id.clone()),
+        );
+        assert!(shows_editor(&state));
+        assert_eq!(
+            state.sidebar.coll_editing.as_deref(),
+            Some(collection_id.as_str())
+        );
+        send(&mut state, SidebarMsg::EnvironmentOpened(first.clone()));
+        assert!(state.sidebar.coll_editing.is_none(), "one editor at a time");
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(first.as_str()));
+
+        send(&mut state, SidebarMsg::EnvironmentDeleted(first));
+        assert!(shows_editor(&state), "deleting the open one falls back");
+        let fallback = state.sidebar.env_editing.clone().expect("a fallback");
+        assert!(state.environments.iter().any(|e| e.id == fallback));
+
+        // Collapsing the panel returns the request view; reopening it
+        // brings the editor back.
+        send(
+            &mut state,
+            SidebarMsg::PanelSelected(SidebarPanel::Environments),
+        );
+        assert!(state.sidebar.collapsed && !shows_editor(&state));
+        send(
+            &mut state,
+            SidebarMsg::PanelSelected(SidebarPanel::Environments),
+        );
+        assert!(!state.sidebar.collapsed && shows_editor(&state));
+    }
+
+    /// Entering the panel with nothing selected opens the active
+    /// environment, so the main area manages variables at once.
+    #[test]
+    fn entering_the_panel_opens_the_active_environment() {
+        use crate::message::{RequestMsg, SidebarPanel};
+        let dir = crate::test_support::TempDir::new("env-panel-entry");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let second = created_id(&state);
+        send(&mut state, SidebarMsg::EnvironmentSelected(second.clone()));
+        let _ = crate::app::update::update(&mut state, Message::Request(RequestMsg::SwitchTab(0)));
+        assert!(state.sidebar.env_editing.is_none());
+
+        send(
+            &mut state,
+            SidebarMsg::PanelSelected(SidebarPanel::Collections),
+        );
+        send(
+            &mut state,
+            SidebarMsg::PanelSelected(SidebarPanel::Environments),
+        );
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(second.as_str()));
+        assert!(shows_editor(&state));
     }
 }

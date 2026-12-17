@@ -489,7 +489,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             let transient_open = state.chrome.open_menu.is_some()
                 || state.sidebar.context_menu.is_some()
                 || state.sidebar.renaming.is_some()
-                || state.sidebar.env_editing.is_some()
+                || state
+                    .sidebar
+                    .shows_environment_editor(state.environments.is_empty())
                 || state.sidebar.drag.is_some();
             match watcher_decision(
                 dirty,

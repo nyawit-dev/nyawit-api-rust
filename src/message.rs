@@ -113,19 +113,22 @@ pub enum SidebarMsg {
     HistoryRequestLoaded(Result<Option<Box<crate::domain::history::HistoryEntry>>, String>),
     ClearHistory,
     FolderDialog(FolderDialogMsg),
+    /// Make the environment with this id the active one (resolution).
     EnvironmentSelected(String),
     EnvironmentCreated,
     EnvironmentDeleted(String),
-    EnvironmentToggleEdit(String),
+    /// Open the environment with this id in the main-area variables
+    /// editor (the sidebar list only selects; it never expands inline).
+    EnvironmentOpened(String),
     EnvironmentVarAdded(String),
     /// Environment id, row id, then the new text.
     EnvironmentVarKeyChanged(String, String, String),
     EnvironmentVarValueChanged(String, String, String),
     EnvironmentVarRemoved(String, String),
     ToggleCollapsed,
-    /// Collection variables editor (Environments panel): open/close the
-    /// editor for the collection with this id.
-    CollectionVarToggleEdit(String),
+    /// Open the collection-variables editor for the collection with this
+    /// id in the main area, replacing any environment editor there.
+    CollectionVariablesOpened(String),
     CollectionVarAdded(String),
     /// Collection id, row id, then the new text.
     CollectionVarKeyChanged(String, String, String),

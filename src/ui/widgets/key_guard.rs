@@ -15,7 +15,7 @@ pub struct KeyGuard<'a, Message, Theme, Renderer> {
     on_redo: Option<Message>,
     on_idle_undo: Option<Message>,
     untracked: &'a [Id],
-    on_send: Message,
+    on_send: Option<Message>,
     shortcuts: Option<ShortcutMap<Message>>,
 }
 
@@ -34,7 +34,7 @@ pub fn key_guard<'a, Message, Theme, Renderer>(
         on_redo,
         on_idle_undo: None,
         untracked: &[],
-        on_send,
+        on_send: Some(on_send),
         shortcuts: None,
     }
 }
@@ -76,6 +76,14 @@ impl<'a, Message, Theme, Renderer> KeyGuard<'a, Message, Theme, Renderer> {
     /// untouched, so nothing reaches the request behind the modal.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// No send chord: Cmd/Ctrl+Enter passes through to the content.
+    /// For a main area that is not a request (the environments editor),
+    /// where sending the hidden tab would be a surprise.
+    pub fn without_send(mut self) -> Self {
+        self.on_send = None;
         self
     }
 
@@ -152,8 +160,11 @@ where
         {
             use keyboard::key::Named;
             // Always intercept Cmd+Enter so body editors don't also insert a newline.
-            if *key == keyboard::Key::Named(Named::Enter) && modifiers.command() {
-                shell.publish(self.on_send.clone());
+            if *key == keyboard::Key::Named(Named::Enter)
+                && modifiers.command()
+                && let Some(on_send) = &self.on_send
+            {
+                shell.publish(on_send.clone());
                 shell.capture_event();
                 return;
             }

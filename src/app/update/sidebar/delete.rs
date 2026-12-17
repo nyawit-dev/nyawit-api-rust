@@ -215,7 +215,13 @@ fn delete_environment(state: &mut AppState, id: &str) -> Task<Message> {
     };
     let env = state.environments.remove(index);
     if state.sidebar.env_editing.as_deref() == Some(id) {
+        // The main area was managing this one: fall back to the active
+        // (else first) remaining environment instead of dropping back
+        // to the request view mid-panel; with none left, the main area
+        // shows the create prompt.
         state.sidebar.env_editing = None;
+        state.sidebar.env_edit_rows.clear();
+        super::environments::ensure_editor_open(state);
     }
     close_menu_if(state, |menu| menu == id);
     state.write(vec![Change::DeleteEnvironment { id: id.to_owned() }]);

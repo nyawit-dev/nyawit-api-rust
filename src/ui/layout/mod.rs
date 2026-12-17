@@ -286,42 +286,25 @@ fn icon_btn(
 
 fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
-    let active_env = state.environments.iter().find(|e| e.is_active);
-    // The picker offers this workspace's environments plus the active
-    // tab collection's folder environments — never another
-    // collection's, whose variables would silently apply here.
-    let scoped_environments = state.scoped_environments(
-        active_tab
-            .saved_as
-            .as_ref()
-            .map(|(collection_id, _)| collection_id.as_str()),
-    );
-    // Variable highlighting follows the same scoped resolution the
-    // send uses (collection env included), while the chip still
-    // names the explicitly active environment.
-    let resolved_env = state.scoped_env_for(
-        active_tab
-            .saved_as
-            .as_ref()
-            .map(|(collection_id, _)| collection_id.as_str()),
-    );
-    let url_bar = request::url_bar::view(
-        active_tab,
-        active_env,
-        resolved_env.as_ref(),
-        &scoped_environments,
-        state.chrome.open_menu,
-        t,
-    );
+    // Bruno's Environments split: while that panel is open with a
+    // selection, the main area manages its variables instead of the
+    // Get-started card / request view. The tab strip stays, and going
+    // to a tab (or another rail panel) returns the request view.
+    let env_editor = state
+        .sidebar
+        .shows_environment_editor(state.environments.is_empty());
 
     // Any *currently visible* code editor having focus means Cmd+Z/Cmd+Shift+Z
     // should stay scoped to that editor's own undo/redo, not the app-level
     // request undo stack. See `AppState::any_visible_code_editor_focused` for
     // why this can't just OR every editor's has_keyboard_focus() together
     // regardless of which tab is showing — a hidden editor's focus flag goes
-    // stale and never clears once you've typed in it.
+    // stale and never clears once you've typed in it. In the variables
+    // editor there is no request history at all: undo belongs to the
+    // field being typed in.
     let history = |redo: bool, message: RequestMsg| {
-        (!state.code_editor_keeps_history_key(redo)).then_some(Message::Request(message))
+        (!env_editor && !state.code_editor_keeps_history_key(redo))
+            .then_some(Message::Request(message))
     };
     let undo_delete = (state.sidebar.undo.is_some() && !state.any_visible_code_editor_focused())
         .then_some(Message::Sidebar(SidebarMsg::UndoDelete));
@@ -330,38 +313,100 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // top of it: Ctrl+Tab must not switch tabs behind an open dialog.
     let modal_open = state.modal_open();
 
-    container(
-        crate::ui::widgets::key_guard::key_guard(
-            if state.tabs.shows_start() {
-                column![
-                    tab_bar::multi_tab_bar(state, !custom_frame(state), t),
-                    crate::ui::start::view(t)
-                ]
-            } else {
-                column![
-                    tab_bar::multi_tab_bar(state, !custom_frame(state), t),
-                    url_bar,
-                    panes(state, t)
-                ]
-            }
-            .spacing(0)
-            .height(Length::Fill),
-            history(false, RequestMsg::Undo),
-            history(true, RequestMsg::Redo),
-            Message::Request(RequestMsg::Send),
-        )
-        .on_idle_undo(undo_delete)
-        .untracked(&UNTRACKED_INPUTS)
-        .enabled(!modal_open)
-        .shortcuts((!modal_open).then_some(if active_tab.is_loading {
-            loading_shortcuts as _
-        } else {
-            app_shortcuts as _
-        })),
+    let content = if env_editor {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            // A typing scope, as around the sidebar: a modified key in a
+            // variable field must not reach the app's key listener
+            // (Ctrl+W would close the hidden tab behind the editor).
+            crate::ui::widgets::typing_scope::typing_scope(
+                sidebar::environments::main_view(state,)
+            )
+        ]
+    } else if state.tabs.shows_start() {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            crate::ui::start::view(t)
+        ]
+    } else {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            url_bar(state, t),
+            panes(state, t)
+        ]
+    }
+    .spacing(0)
+    .height(Length::Fill);
+
+    let guard = crate::ui::widgets::key_guard::key_guard(
+        content,
+        history(false, RequestMsg::Undo),
+        history(true, RequestMsg::Redo),
+        Message::Request(RequestMsg::Send),
     )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    .on_idle_undo(undo_delete)
+    .untracked(&UNTRACKED_INPUTS)
+    .enabled(!modal_open)
+    .shortcuts((!modal_open).then_some(if env_editor {
+        env_editor_shortcuts as _
+    } else if active_tab.is_loading {
+        loading_shortcuts as _
+    } else {
+        app_shortcuts as _
+    }));
+    // No send chord over the variables editor: Ctrl+Enter there must
+    // not fire the hidden request tab.
+    let guard = if env_editor {
+        guard.without_send()
+    } else {
+        guard
+    };
+    container(guard)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The URL row, with the environment picker scoped to this workspace's
+/// environments plus the active tab collection's folder environments —
+/// never another collection's, whose variables would silently apply
+/// here. Variable highlighting follows the same scoped resolution the
+/// send uses (collection env included), while the chip still names the
+/// explicitly active environment.
+fn url_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    let active_tab = state.tabs.active_tab();
+    let saved_in = active_tab
+        .saved_as
+        .as_ref()
+        .map(|(collection_id, _)| collection_id.as_str());
+    let scoped_environments = state.scoped_environments(saved_in);
+    let resolved_env = state.scoped_env_for(saved_in);
+    request::url_bar::view(
+        active_tab,
+        state.environments.iter().find(|e| e.is_active),
+        resolved_env.as_ref(),
+        &scoped_environments,
+        state.chrome.open_menu,
+        t,
+    )
+}
+
+/// Shortcuts that still make sense over the variables editor: focus
+/// the URL (which returns to the request view), the palette, and tab
+/// cycling (likewise). Save/comment-toggle act on the hidden request,
+/// so they stay out.
+fn env_editor_shortcuts(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
+    use crate::message::{AppMsg, PaletteMsg};
+    app_shortcuts(key, modifiers).filter(|message| {
+        matches!(
+            message,
+            Message::App(AppMsg::FocusUrlBar | AppMsg::CycleTab(_))
+                | Message::Palette(PaletteMsg::Open)
+        )
+    })
 }
 
 /// Main-area inputs no undo step records: the find bar, the socket draft and
