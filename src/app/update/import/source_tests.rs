@@ -139,12 +139,12 @@ fn a_url_imports_its_collection_and_remembers_where_it_came_from() {
         "as typed, never resolved"
     );
     assert_eq!(source.operations.len(), 2);
-    let stored = crate::services::storage::get_collections(&state.db()).unwrap();
-    assert_eq!(
-        stored[0].source,
-        Some(source),
-        "and saved with the collection"
-    );
+    // The collection folder holds the import; the source provenance
+    // has no place in Bruno's format and lives only in memory.
+    let root = state.folder_collections[&state.collections[0].id].clone();
+    let stored = crate::services::storage::collection_folder::read(&root).unwrap();
+    assert_eq!(stored.collections[0].all_requests().len(), 3);
+    assert_eq!(stored.collections[0].collection.source, None);
     assert!(state.url_import.url.is_empty() && state.url_import.header_value.is_empty());
 }
 
@@ -291,10 +291,13 @@ fn a_refresh_shows_what_changes_then_replaces_in_place() {
         state.status_message.as_deref(),
         Some("Refreshed “Pets”: 1 added, 2 changed, 1 removed")
     );
-    let mut stored: Vec<String> = crate::services::storage::get_requests(&state.db(), &id)
+    let root = state.folder_collections[&id].clone();
+    let mut stored: Vec<String> = crate::services::storage::collection_folder::read(&root)
         .unwrap()
+        .collections[0]
+        .all_requests()
         .into_iter()
-        .map(|r| r.name)
+        .map(|r| r.name.clone())
         .collect();
     stored.sort();
     assert_eq!(stored, ["Add a pet", "All the pets", "New"]);

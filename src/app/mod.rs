@@ -141,6 +141,7 @@ pub struct AppState {
     /// run state itself lives here.
     pub runner_dialog: Option<crate::services::runner::RunnerDialogState>,
     pub save_dialog: Option<crate::state::sidebar::SaveDialog>,
+    pub example_dialog: Option<crate::state::sidebar::ExampleDialog>,
     pub git_log: Vec<crate::services::vcs::CommitInfo>,
     pub git_status: Option<crate::services::vcs::RepoStatus>,
     /// The active repo's branch for the status bar. Read from HEAD at boot
@@ -278,6 +279,7 @@ impl AppState {
             || self.export_dialog_collection.is_some()
             || self.runner_dialog.is_some()
             || self.save_dialog.is_some()
+            || self.example_dialog.is_some()
             || self.sidebar.folder_dialog.is_some()
             || self.sidebar.confirm_delete.is_some()
             || self.sidebar.collection_location.is_some()
@@ -413,7 +415,11 @@ impl AppState {
         if let Some(store) = &self.store {
             store.flush().expect("queued writes land");
         }
-        crate::services::storage::open(&self.workspace_dir).expect("the store opens")
+        crate::services::storage::open_with_state(
+            &self.workspace_dir,
+            &crate::app::boot::bruno_state_root(&self.data_dir, &self.workspace_dir),
+        )
+        .expect("the store opens")
     }
 
     /// Lazily build the HTTP client on first use so that TLS cert loading does

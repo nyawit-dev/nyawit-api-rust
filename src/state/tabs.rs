@@ -325,6 +325,8 @@ pub struct RequestTabState {
     /// `None` when the provider never said. Mirrors
     /// `SavedRequest::oauth_expires_at`.
     pub oauth_expires_at: Option<u64>,
+    /// Saved response examples on this request, as Bruno keeps them.
+    pub examples: Vec<crate::domain::collection::RequestExample>,
     /// A browser `OAuth2` flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
@@ -628,6 +630,7 @@ impl RequestTabState {
                 test: self.test_editor.content(),
             },
             timeout_ms: self.timeout_ms,
+            examples: self.examples.clone(),
         }
     }
 
@@ -734,6 +737,7 @@ impl RequestTabState {
             oauth_access_token: String::new(),
             oauth_refresh_token: String::new(),
             oauth_expires_at: None,
+            examples: Vec::new(),
             oauth_in_flight: false,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
             test_editor: NyawitEditor::new(text.test_script, "js", false),
@@ -1270,6 +1274,7 @@ impl RequestTabState {
             oauth_access_token: req.oauth_access_token.clone(),
             oauth_refresh_token: req.oauth_refresh_token.clone(),
             oauth_expires_at: req.oauth_expires_at,
+            examples: req.examples.clone(),
             timeout_ms: req.timeout_ms,
             timeout_input: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
@@ -1355,6 +1360,7 @@ impl RequestTabState {
             oauth_access_token: snap.oauth_access_token,
             oauth_refresh_token: snap.oauth_refresh_token,
             oauth_expires_at: snap.oauth_expires_at,
+            examples: snap.examples,
             timeout_ms: snap.timeout_ms,
             timeout_input: timeout_text(snap.timeout_ms),
             saved_as: snap.saved_as,
@@ -1906,6 +1912,8 @@ pub struct TabSnapshot {
     pub modified: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<crate::domain::collection::RequestExample>,
 }
 
 /// The timeout field's text for a stored value: empty for the default.
@@ -1957,6 +1965,7 @@ impl From<&RequestTabState> for TabSnapshot {
             active_response_tab: t.active_response_tab.clone(),
             modified: t.modified,
             timeout_ms: t.timeout_ms,
+            examples: t.examples.clone(),
         }
     }
 }

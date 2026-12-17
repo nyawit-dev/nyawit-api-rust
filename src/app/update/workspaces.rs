@@ -314,8 +314,7 @@ fn active_collection_dir(state: &AppState) -> Option<(String, std::path::PathBuf
         .iter()
         .find(|c| tab_collection.as_deref() == Some(c.id.as_str()))
         .or_else(|| state.collections.first())?;
-    // A Bruno-style folder collection's repository is its own folder;
-    // a workspace-native one's is its subfolder of the workspace.
+    // A collection's repository is its own folder.
     let dir = state
         .folder_collections
         .get(&collection.id)
@@ -323,10 +322,8 @@ fn active_collection_dir(state: &AppState) -> Option<(String, std::path::PathBuf
         .unwrap_or_else(|| {
             state
                 .workspace_dir
-                .join(nyawit_store::file_workspace::collection_rel_dir(
-                    &collection.name,
-                    &collection.id,
-                ))
+                .join("collections")
+                .join(nyawit_formats::import::bruno::slug(&collection.name))
         });
     Some((collection.name.clone(), dir))
 }
@@ -340,7 +337,7 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
     if !may_manage(state) {
         return Task::none();
     }
-    crate::app::boot::persist_file_workspace(state);
+    crate::app::boot::persist_workspace_folders(state);
     let Some((label, dir)) = active_collection_dir(state) else {
         state.status_message = Some("No collection to run git on yet.".to_owned());
         return Task::none();
@@ -571,22 +568,23 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
     let dir = state.workspaces.dir_of(&info);
     let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
     let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
-    let mut target_folders =
-        match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir) {
-            Ok(registry) => registry,
-            Err(e) => {
-                log::error!(
-                    "couldn't load the collection folder registry in {}: {e}",
-                    registry_dir.display()
-                );
-                nyawit_store::CollectionFolderRegistry::fallback(&registry_dir)
-            }
-        };
+    let target_folders = match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir)
+    {
+        Ok(registry) => registry,
+        Err(e) => {
+            log::error!(
+                "couldn't load the collection folder registry in {}: {e}",
+                registry_dir.display()
+            );
+            nyawit_store::CollectionFolderRegistry::fallback(&registry_dir)
+        }
+    };
     let loaded = crate::app::boot::load_workspace(
         &dir,
+        &info.name,
         true,
         Some(&target_folders),
-        state_root.as_deref(),
+        &state_root,
     );
     let refused =
         loaded.read_only.is_some() || loaded.storage_error.is_some() || loaded.store.is_none();
@@ -602,18 +600,6 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
             info.name
         ));
         return Task::none();
-    }
-    let actual_registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
-    if actual_registry_dir != registry_dir {
-        target_folders.rebind(&actual_registry_dir);
-        if !target_folders.recent().is_empty()
-            && let Err(e) = target_folders.save()
-        {
-            log::warn!(
-                "couldn't migrate collection folders to {}: {e}",
-                actual_registry_dir.display()
-            );
-        }
     }
     if let Err(e) = state.workspaces.open(id) {
         crate::ui::theme::Palette::set_theme_idx(state.theme_idx);
@@ -789,7 +775,7 @@ fn open_workspace_folder(state: &mut AppState, path: std::path::PathBuf) -> Task
             }
             Err(_) => folder_name.clone(),
         }
-    } else if nyawit_store::file_workspace::FileWorkspace::is_workspace(&path) {
+    } else if nyawit_store::legacy_workspace::is_legacy_workspace(&path) {
         folder_name
     } else {
         state.status_message = Some(format!(
@@ -1095,7 +1081,7 @@ fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
     state.requests.remove(&collection.id);
     // The native sync now deletes the workspace copy; the folder holds
     // the only one. Reloading re-reads it under its stable folder id.
-    crate::app::boot::persist_file_workspace(state);
+    crate::app::boot::persist_workspace_folders(state);
     reload_workspace(state);
     state.status_message = Some(format!(
         "Converted '{}' to a collection folder at {}.",
@@ -1127,9 +1113,10 @@ pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
     let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
     let loaded = crate::app::boot::load_workspace(
         &dir,
+        &state.workspaces.active().name.clone(),
         true,
         Some(&state.collection_folders),
-        state_root.as_deref(),
+        &state_root,
     );
     if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
         apply(state, loaded, dir);
@@ -1187,22 +1174,7 @@ fn collect_conflicts(
 ) -> Result<Vec<crate::services::vcs::ConflictedFile>, String> {
     let mut out =
         crate::services::vcs::conflicts(&state.workspace_dir).map_err(|e| e.to_string())?;
-    for collection in &state.collections {
-        if state.folder_collections.contains_key(&collection.id) {
-            continue;
-        }
-        let rel =
-            nyawit_store::file_workspace::collection_rel_dir(&collection.name, &collection.id);
-        let dir = state.workspace_dir.join(&rel);
-        if !dir.join(".git").exists() {
-            continue;
-        }
-        for mut file in crate::services::vcs::conflicts(&dir).map_err(|e| e.to_string())? {
-            file.path = format!("{rel}/{}", file.path);
-            out.push(file);
-        }
-    }
-    // Bruno-style folders are repositories of their own, wherever they
+    // Collection folders are repositories of their own, wherever they
     // live; their conflicts prefix the folder's absolute path.
     let mut roots: Vec<&std::path::PathBuf> = state.folder_collections.values().collect();
     roots.sort();
@@ -1223,7 +1195,7 @@ fn collect_conflicts(
 /// Opens the conflict resolver, or says there is nothing to resolve.
 fn open_conflicts(state: &mut AppState) {
     state.chrome.open_menu = None;
-    crate::app::boot::persist_file_workspace(state);
+    crate::app::boot::persist_workspace_folders(state);
     match collect_conflicts(state) {
         Ok(files) if files.is_empty() => {
             state.status_message = Some("No merge conflicts in the workspace files.".to_owned());
@@ -1289,7 +1261,7 @@ fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
 fn open_request_history(state: &mut AppState, request_id: &str) {
     state.chrome.open_menu = None;
     state.sidebar.context_menu = None;
-    crate::app::boot::persist_file_workspace(state);
+    crate::app::boot::persist_workspace_folders(state);
     let request = state
         .requests
         .values()
@@ -1345,45 +1317,8 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
         });
         return;
     }
-    let path = nyawit_store::file_workspace::FileWorkspace::open(
-        &state.workspace_dir,
-        state.workspaces.active().name.as_str(),
-    )
-    .and_then(|files| files.request_path(request_id));
-    let path = match path {
-        Ok(Some(path)) => path.to_string_lossy().replace('\\', "/"),
-        Ok(None) => {
-            state.status_message =
-                Some("This request has no workspace file yet; save it first.".to_owned());
-            return;
-        }
-        Err(e) => {
-            state.status_message = Some(format!("Request history: {e}"));
-            return;
-        }
-    };
-    let (repo_dir, rel_path) =
-        split_collection_path(&state.workspace_dir, &state.folder_collections, &path);
-    let commits = crate::services::vcs::file_log(&repo_dir, &rel_path, 50);
-    let (selected, preview) = match commits.first() {
-        Some(commit) => (
-            Some(0),
-            crate::services::vcs::file_at_commit(&repo_dir, &commit.id, &rel_path)
-                .ok()
-                .flatten(),
-        ),
-        None => (None, None),
-    };
-    state.collab_dialog = Some(CollabDialog::RequestHistory {
-        request_name,
-        path,
-        commits,
-        selected,
-        preview,
-        blame: None,
-        show_blame: false,
-        error: None,
-    });
+    state.status_message =
+        Some("This request has no workspace file yet; save it first.".to_owned());
 }
 
 /// Reads the open request's per-line blame off the UI thread and sends the
@@ -1732,7 +1667,7 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         create(&mut state, "Team");
         let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::NewCollection));
-        crate::app::boot::persist_file_workspace(&state);
+        crate::app::boot::persist_workspace_folders(&state);
         // A teammate's merge left markers in the collection file.
         let collections_dir = state.workspace_dir.join("collections");
         let file = std::fs::read_dir(&collections_dir)
@@ -1871,7 +1806,10 @@ mod tests {
             &mut state,
             WorkspaceMsg::CreateTemplateSelected("rest-crud".into()),
         );
-        send(&mut state, WorkspaceMsg::CreateNameChanged("WorkspaceB".into()));
+        send(
+            &mut state,
+            WorkspaceMsg::CreateNameChanged("WorkspaceB".into()),
+        );
         send(&mut state, WorkspaceMsg::CreateConfirmed);
         assert_eq!(state.workspaces.active().name, "WorkspaceB");
         assert!(

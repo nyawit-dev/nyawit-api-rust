@@ -73,18 +73,18 @@ fn show_collection_location(state: &mut AppState, id: &str) {
         };
         (root.clone(), kind)
     } else {
+        // Every collection is a folder; one not registered yet sits
+        // under the workspace's `collections/` by slug.
         let candidate = state
             .workspace_dir
-            .join(nyawit_store::file_workspace::collection_rel_dir(
-                &collection.name,
-                &collection.id,
-            ));
+            .join("collections")
+            .join(nyawit_formats::import::bruno::slug(&collection.name));
         let path = if candidate.exists() {
             candidate
         } else {
             state.workspace_dir.clone()
         };
-        (path, CollectionLocationKind::NativeWorkspace)
+        (path, CollectionLocationKind::InsideWorkspace)
     };
     state.sidebar.collection_location = Some(CollectionLocation {
         name: collection.name.clone(),
@@ -185,6 +185,23 @@ fn finish_gesture(state: &mut AppState) -> Task<Message> {
 /// Opens a request, or toggles a collection or folder. A second click on the
 /// same row within [`DOUBLE_CLICK`] renames it instead.
 fn click(state: &mut AppState, id: String) -> Task<Message> {
+    // A saved example nested under its request opens its viewer, as in
+    // Bruno; it is not a tree node and never drags.
+    if let Some(rest) = id.strip_prefix("example:")
+        && let Some((request_id, index)) = rest.rsplit_once(':')
+        && let Ok(index) = index.parse::<usize>()
+        && let Some(request) = find_request(&state.requests, request_id)
+        && let Some(example) = request.examples.get(index)
+    {
+        state.example_dialog = Some(crate::state::sidebar::ExampleDialog {
+            collection_id: request.collection_id.clone(),
+            request_id: request_id.to_owned(),
+            index: Some(index),
+            name: example.name.clone(),
+            description: example.description.clone(),
+        });
+        return Task::none();
+    }
     let double = state
         .sidebar
         .last_press
@@ -246,14 +263,10 @@ fn open_request(state: &mut AppState, id: &str) {
 pub(in crate::app::update) const NEW_COLLECTION: &str = "New Collection";
 pub(super) const NEW_FOLDER: &str = "New Folder";
 
-/// Adds a collection and returns its id.
-///
-/// In a Bruno workspace a collection is a folder: the store there is
-/// state-only and drops collection writes, and the native workspace
-/// sync is skipped so no native files mix into Bruno's folder — so the
-/// folder under `collections/` (listed in the workspace manifest) is
-/// created here, up front, or the collection would vanish on the next
-/// switch or restart. Everywhere else the workspace store owns it.
+/// Adds a collection and returns its id. A collection is a folder:
+/// the folder under `collections/` (listed in the workspace manifest)
+/// is created here, up front, or the collection would vanish on the
+/// next switch or restart.
 pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -> String {
     let collection = Collection {
         id: uuid::Uuid::new_v4().to_string(),
@@ -263,7 +276,16 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
     };
-    if crate::app::boot::bruno_only_workspace(state) {
+    if state
+        .store
+        .as_ref()
+        .is_some_and(crate::app::store::Store::writable)
+        && crate::app::boot::ensure_bruno_workspace(
+            &state.workspace_dir.clone(),
+            &state.workspaces.active().name.clone(),
+        )
+        .is_ok()
+    {
         let imported = crate::domain::group::ImportedCollection {
             collection: collection.clone(),
             requests: Vec::new(),
@@ -305,12 +327,23 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
         .map_or(&[][..], Vec::as_slice);
     let order = workspace::next_request_order(siblings, parent_id, parent_is_collection);
     let group_id = (!parent_is_collection).then(|| parent_id.to_owned());
-    let request = SavedRequest::new_in_group(
+    let mut request = SavedRequest::new_in_group(
         collection_id.clone(),
-        group_id,
+        group_id.clone(),
         "New Request".to_owned(),
         order,
     );
+    // Identity is the file's place: mint the id the folder reads back.
+    if let Some(id) = crate::app::boot::folder_request_id(
+        state,
+        &collection_id,
+        group_id.as_deref(),
+        &request.name,
+        order,
+        None,
+    ) {
+        request.id = id;
+    }
     state.write(vec![Change::PutRequest(Box::new(request.clone()))]);
     expand_to_request(state, &request.collection_id, request.group_id.as_deref());
     state.tabs.open_request(&request);
@@ -328,12 +361,35 @@ pub(super) fn new_group(
     name: &str,
 ) {
     let order = workspace::next_group_order(&state.groups, parent_id, parent_is_collection);
-    let group = Group::new(
+    let mut group = Group::new(
         parent_id.to_owned(),
         parent_is_collection,
         name.to_owned(),
         order,
     );
+    let collection_id = if parent_is_collection {
+        Some(parent_id.to_owned())
+    } else {
+        workspace::root_collection_of(&state.groups, parent_id)
+    };
+    if let Some(collection_id) = collection_id
+        && let Some(root) = state.folder_collections.get(&collection_id).cloned()
+    {
+        let mut chain =
+            crate::app::boot::group_chain(state, (!parent_is_collection).then_some(parent_id));
+        chain.push(name.to_owned());
+        let occurrence = state
+            .groups
+            .iter()
+            .filter(|g| {
+                g.name == name
+                    && g.parent_id == parent_id
+                    && g.parent_is_collection == parent_is_collection
+                    && g.sort_order < order
+            })
+            .count();
+        group.id = nyawit_store::collection_folder::group_id(&root, &chain, occurrence);
+    }
     state.write(vec![Change::AddGroup(group.clone())]);
     state.groups.push(group);
     expand_to(state, parent_id, parent_is_collection);
@@ -349,7 +405,18 @@ fn clone_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Me
         return Task::none();
     };
     let names: Vec<&str> = siblings.iter().map(|r| r.name.as_str()).collect();
-    let copy = original.duplicate_in(collection_id.to_owned(), clone_name(&original.name, &names));
+    let mut copy =
+        original.duplicate_in(collection_id.to_owned(), clone_name(&original.name, &names));
+    if let Some(id) = crate::app::boot::folder_request_id(
+        state,
+        collection_id,
+        copy.group_id.as_deref(),
+        &copy.name,
+        copy.sort_order,
+        None,
+    ) {
+        copy.id = id;
+    }
     state.write(vec![Change::PutRequest(Box::new(copy.clone()))]);
     state.tabs.open_request(&copy);
     expand_to_request(state, &copy.collection_id, copy.group_id.as_deref());
@@ -448,11 +515,132 @@ pub(in crate::app) fn finish_rename(state: &mut AppState) {
             })
         }
     };
-    if let Some(change) =
-        change.filter(|_| current_name(state, &target).is_some_and(|name| name != original))
-    {
+    let renamed = current_name(state, &target).is_some_and(|name| name != original);
+    if let Some(change) = change.filter(|_| renamed) {
         state.write(vec![change]);
     }
+    if renamed {
+        // Identity is the file's place: a rename moves the file, so the
+        // id follows and every reference (tabs, expansion) is remapped,
+        // then the folder is written so the file itself moves now.
+        let mut map = std::collections::HashMap::new();
+        match &target {
+            RenameTarget::Request { id, collection_id } => {
+                if let Some(request) = state
+                    .requests
+                    .get(collection_id)
+                    .and_then(|bucket| bucket.iter().find(|r| &r.id == id))
+                    .cloned()
+                    && let Some(new_id) = crate::app::boot::folder_request_id(
+                        state,
+                        collection_id,
+                        request.group_id.as_deref(),
+                        &request.name,
+                        request.sort_order,
+                        Some(id),
+                    )
+                    && new_id != *id
+                {
+                    map.insert(id.clone(), new_id);
+                }
+                crate::app::boot::remap_ids(state, &map);
+                let _ = crate::app::boot::write_folder_collection(state, collection_id);
+            }
+            RenameTarget::Group { id } => {
+                if let Some(collection_id) = workspace::root_collection_of(&state.groups, id)
+                    && let Some(root) = state.folder_collections.get(&collection_id).cloned()
+                {
+                    let subtree = subtree_ids(state, id);
+                    for group_id in &subtree {
+                        if let Some(group) = state.groups.iter().find(|g| &g.id == group_id) {
+                            let chain = crate::app::boot::group_chain(state, Some(group_id));
+                            let occurrence = state
+                                .groups
+                                .iter()
+                                .filter(|g| {
+                                    g.name == group.name
+                                        && g.parent_id == group.parent_id
+                                        && g.parent_is_collection == group.parent_is_collection
+                                        && g.sort_order < group.sort_order
+                                        && g.id != *group_id
+                                })
+                                .count();
+                            let new_id = nyawit_store::collection_folder::group_id(
+                                &root, &chain, occurrence,
+                            );
+                            if new_id != *group_id {
+                                map.insert(group_id.clone(), new_id);
+                            }
+                        }
+                    }
+                    if let Some(bucket) = state.requests.get(&collection_id) {
+                        for request in bucket {
+                            if request
+                                .group_id
+                                .as_ref()
+                                .is_some_and(|g| subtree.contains(g))
+                                && let Some(new_id) = crate::app::boot::folder_request_id(
+                                    state,
+                                    &collection_id,
+                                    request.group_id.as_deref(),
+                                    &request.name,
+                                    request.sort_order,
+                                    Some(&request.id),
+                                )
+                                && new_id != request.id
+                            {
+                                map.insert(request.id.clone(), new_id);
+                            }
+                        }
+                    }
+                    crate::app::boot::remap_ids(state, &map);
+                    let _ = crate::app::boot::write_folder_collection(state, &collection_id);
+                }
+            }
+            RenameTarget::Collection { id } => {
+                if let Some(root) = state.folder_collections.get(id).cloned()
+                    && let Some(collection) = state.collections.iter().find(|c| &c.id == id)
+                {
+                    let _ = nyawit_store::bruno_workspace::rename_collection_entry(
+                        &state.workspace_dir.clone(),
+                        &root,
+                        &collection.name.clone(),
+                    );
+                    let _ = crate::app::boot::write_folder_collection(state, id);
+                }
+            }
+            RenameTarget::Environment { id } => {
+                if id != "global"
+                    && let Some(root) = state.folder_environments.get(id).cloned()
+                    && let Some(env) = state.environments.iter().find(|e| &e.id == id)
+                {
+                    let new_id = nyawit_store::collection_folder::environment_id(&root, &env.name);
+                    if new_id != *id {
+                        map.insert(id.clone(), new_id);
+                    }
+                    crate::app::boot::remap_ids(state, &map);
+                    crate::app::boot::persist_workspace_folders(state);
+                }
+            }
+        }
+    }
+}
+
+/// `id` plus every group below it.
+fn subtree_ids(state: &AppState, id: &str) -> Vec<String> {
+    let mut out = vec![id.to_owned()];
+    let mut index = 0;
+    while index < out.len() {
+        let parent = out[index].clone();
+        for group in &state.groups {
+            if group.parent_id == parent && !group.parent_is_collection && !out.contains(&group.id)
+            {
+                out.push(group.id.clone());
+            }
+        }
+        index += 1;
+    }
+    out
 }
 
 fn cancel_rename(state: &mut AppState) {
@@ -536,27 +724,29 @@ fn drop_item(state: &mut AppState, dragged: &str, target: &DropTarget) {
         return;
     };
     let outcome = workspace::apply_drop(&mut state.groups, &mut state.requests, dragged, &plan);
-    let moved_requests = state
-        .requests
-        .values()
-        .flatten()
-        .filter(|r| outcome.requests.contains(&r.id));
-    let mut changes: Vec<Change> = moved_requests
-        .map(|r| Change::PutRequest(Box::new(r.clone())))
-        .collect();
-    changes.extend(
-        state
-            .groups
-            .iter()
-            .filter(|g| outcome.groups.contains(&g.id))
-            .map(|g| Change::PlaceGroup {
-                id: g.id.clone(),
-                parent_id: g.parent_id.clone(),
-                parent_is_collection: g.parent_is_collection,
-                sort_order: g.sort_order,
-            }),
-    );
-    state.write(changes);
+    // Identity is the file's place: a row that moved to another folder
+    // or collection takes the id its new place derives, and every
+    // reference (open tabs included) follows it.
+    let mut map: HashMap<String, String> = HashMap::new();
+    for request in state.requests.values().flatten() {
+        if outcome.requests.contains(&request.id)
+            && let Some(new_id) = crate::app::boot::folder_request_id(
+                state,
+                &request.collection_id,
+                request.group_id.as_deref(),
+                &request.name,
+                request.sort_order,
+                Some(&request.id),
+            )
+            && new_id != request.id
+        {
+            map.insert(request.id.clone(), new_id);
+        }
+    }
+    crate::app::boot::remap_ids(state, &map);
+    // The folder files are the collection: write them, or a reload
+    // would undo the move.
+    crate::app::boot::persist_workspace_folders(state);
     // A tab is linked by (collection, request): one left pointing at the old
     // collection would save the request back there.
     for (request_id, collection_id) in &outcome.moved_collection {

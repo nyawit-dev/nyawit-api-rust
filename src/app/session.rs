@@ -18,7 +18,7 @@ pub(crate) fn persist_session(state: &mut AppState) {
     state.session_dirty = false;
     // The workspace folder's YAML files are the source of truth; a save
     // keeps them in step, writing only the files that changed.
-    super::boot::persist_file_workspace(state);
+    super::boot::persist_workspace_folders(state);
     let Some(store) = state.store.as_ref().filter(|store| store.writable()) else {
         return;
     };

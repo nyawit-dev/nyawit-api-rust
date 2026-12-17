@@ -102,7 +102,7 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
         "opencollection": "1.0.0",
         "info": { "name": name },
         "bundled": false,
-        "extensions": {},
+        "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
     });
     atomic_write(
         &root.join(OPENCOLLECTION_YML),
@@ -110,6 +110,13 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
     )?;
     fs::create_dir_all(root.join("environments"))
         .map_err(|e| CollectionFolderError::io("create", &root.join("environments"), e))?;
+    // Bruno drops this .gitignore into every collection it creates.
+    if !root.join(".gitignore").exists() {
+        atomic_write(
+            &root.join(".gitignore"),
+            "# Secrets\n.env*\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db",
+        )?;
+    }
     Ok(())
 }
 
@@ -254,9 +261,39 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
             }
         }
     }
+    // Collection variables from the root's request defaults, as the
+    // project importer reads them for a folder with requests.
+    let mut collection = Collection::new(name);
+    if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
+        && let Ok(manifest) = serde_yaml::from_str::<serde_json::Value>(text)
+        && let Some(variables) = manifest
+            .get("request")
+            .and_then(|request| request.get("variables"))
+            .and_then(|variables| variables.as_array())
+    {
+        for variable in variables {
+            let Some(var_name) = variable.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
+            let value = variable
+                .get("value")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            collection
+                .variables
+                .insert(var_name.to_owned(), value.to_owned());
+            if let Some(description) = variable.get("description").and_then(|d| d.as_str())
+                && !description.is_empty()
+            {
+                collection
+                    .variable_descriptions
+                    .insert(var_name.to_owned(), description.to_owned());
+            }
+        }
+    }
     ImportOutcome {
         collections: vec![ImportedCollection {
-            collection: Collection::new(name),
+            collection,
             requests: Vec::new(),
             groups: Vec::new(),
         }],
@@ -278,6 +315,55 @@ pub fn stable_id(seed: &str) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("oc-{hash:016x}")
+}
+
+/// The seed a folder's items derive their ids from: its path, as Bruno
+/// identity is where a file lives.
+fn root_seed(root: &Path) -> String {
+    root.to_string_lossy().replace('\\', "/")
+}
+
+/// The id the collection in folder `root` reads back with.
+pub fn collection_id(root: &Path) -> String {
+    stable_id(&format!("collection:{}", root_seed(root)))
+}
+
+/// The id an environment named `name` in folder `root` reads back with.
+pub fn environment_id(root: &Path, name: &str) -> String {
+    stable_id(&format!("environment:{}:{name}", root_seed(root)))
+}
+
+/// The seed of the group at `chain` (group names root-first, the group
+/// itself last) with same-named sibling occurrence `occurrence`.
+fn group_seed(root: &Path, chain: &[String], occurrence: usize) -> String {
+    let mut seed = root_seed(root);
+    for (depth, name) in chain.iter().enumerate() {
+        let occ = if depth + 1 == chain.len() {
+            occurrence
+        } else {
+            0
+        };
+        seed = format!("{seed}/g:{name}#{occ}");
+    }
+    seed
+}
+
+/// The id a group at `chain` in folder `root` reads back with. Only the
+/// last segment's occurrence varies; ancestors are taken as the first of
+/// their name, which is how the app creates and renames groups.
+pub fn group_id(root: &Path, chain: &[String], occurrence: usize) -> String {
+    stable_id(&group_seed(root, chain, occurrence))
+}
+
+/// The id a request named `name` under the group at `chain` (empty for
+/// the collection root) in folder `root` reads back with.
+pub fn request_id(root: &Path, chain: &[String], name: &str, occurrence: usize) -> String {
+    let seed = if chain.is_empty() {
+        root_seed(root)
+    } else {
+        group_seed(root, chain, 0)
+    };
+    stable_id(&format!("{seed}/r:{name}#{occurrence}"))
 }
 
 /// Rewrites the importer's generated ids in `imported` to stable ones
@@ -792,7 +878,10 @@ mod tests {
         )
         .unwrap();
         assert!(!root.join(".nyawit").exists(), "no local state directory");
-        assert!(!root.join(".gitignore").exists(), "no generated gitignore");
+        // The only extra file is Bruno's own .gitignore, verbatim.
+        let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert!(gitignore.contains("# Secrets"), "{gitignore}");
+        assert!(gitignore.contains(".env*"), "{gitignore}");
     }
 
     #[test]

@@ -43,6 +43,13 @@ pub fn open(dir: &Path) -> Result<FileStore, nyawit_core::store::StoreError> {
     FileStore::open(dir)
 }
 
+pub fn open_with_state(
+    dir: &Path,
+    state_root: &Path,
+) -> Result<FileStore, nyawit_core::store::StoreError> {
+    FileStore::open_with_state(dir, state_root)
+}
+
 pub fn get_history(store: &FileStore) -> Result<Vec<HistoryEntry>, String> {
     store.recent_history(100).map_err(|e| e.to_string())
 }

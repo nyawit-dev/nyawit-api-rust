@@ -12,7 +12,7 @@ use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::request::{HttpMethod, KeyValue};
-use nyawit_core::store::{Change, SessionStore, WorkspaceStore};
+use nyawit_core::store::SessionStore;
 use nyawit_formats::import::{ExportOptions, native_export};
 use nyawit_store::FileStore;
 use nyawit_testkit::TempDir;
@@ -241,6 +241,8 @@ fn one_request_can_be_picked_by_name() {
 }
 
 fn saved_workspace(data_dir: &Path, base: &str) {
+    // The app's saved data is a Bruno workspace folder: workspace.yml,
+    // the collection under collections/, the environment as a file.
     let (collection, requests) = collection();
     let env = AppEnvironment {
         id: "env-staging".into(),
@@ -254,17 +256,39 @@ fn saved_workspace(data_dir: &Path, base: &str) {
         var_meta: Default::default(),
         extends: None,
     };
-    let mut changes = vec![
-        Change::PutCollection(collection),
-        Change::PutEnvironment(env),
-    ];
-    changes.extend(
-        requests
-            .into_iter()
-            .map(|r| Change::PutRequest(Box::new(r))),
-    );
-    let mut store = FileStore::open(data_dir).unwrap();
-    store.apply(&changes).unwrap();
+    nyawit_store::bruno_workspace::create(data_dir, "Default").unwrap();
+    let root = data_dir.join("collections/shop");
+    nyawit_store::collection_folder::create(&root, &collection.name).unwrap();
+    nyawit_store::collection_folder::write(
+        &root,
+        &collection,
+        &[],
+        &requests,
+        None,
+        ExportOptions {
+            include_secrets: true,
+        },
+    )
+    .unwrap();
+    let mut manifest = nyawit_store::bruno_workspace::read_manifest(data_dir).unwrap();
+    manifest
+        .collections
+        .push(nyawit_store::WorkspaceCollectionRef {
+            name: collection.name.clone(),
+            path: root,
+            remote: None,
+        });
+    nyawit_store::bruno_workspace::write_manifest(data_dir, &manifest).unwrap();
+    nyawit_store::bruno_workspace::write_global_environments(data_dir, &[env]).unwrap();
+    // A credential-named variable is written secret without its value,
+    // as Bruno does; the fixture stands for a file the user filled in.
+    std::fs::write(
+        data_dir.join("environments/staging.yml"),
+        format!(
+            "name: Staging\nvariables:\n  - name: base\n    value: {base}\n  - name: token\n    value: from-env\n"
+        ),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -538,7 +562,8 @@ fn a_saved_collection_runs_the_app_s_global_scripts() {
     let dir = TempDir::new("cli-global");
     let (base, server) = serve();
     saved_workspace(dir.path(), &base);
-    let mut store = FileStore::open(dir.path()).unwrap();
+    let state_root = nyawit_store::bruno_workspace::state_dir_for(dir.path(), dir.path());
+    let mut store = FileStore::open_with_state(dir.path(), &state_root).unwrap();
     store
         .save_session(&serde_json::json!({ "global_test_script": "test(\"global\", true)" }))
         .unwrap();

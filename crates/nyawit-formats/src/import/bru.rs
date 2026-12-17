@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 
 use nyawit_core::domain::{
-    collection::{Collection, SavedRequest},
+    collection::{Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest},
     environment::{AppEnvironment, EnvVarMeta},
     group::ImportedCollection,
     request::{
@@ -774,7 +774,101 @@ pub fn request_of(
         }
     }
     req.test_script = join_scripts(&defaults.post_scripts, &post_own);
+    req.examples = examples_of(&blocks);
     Some(req)
+}
+
+/// The `example { … }` blocks: Bruno's saved response examples, nested
+/// `request:`/`response:` maps with status and body inside.
+fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
+    fn sub<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+        let needle = format!("{key}:");
+        let start = text.find(&needle)? + needle.len();
+        let open = text[start..].find('{')? + start;
+        let end = matching(text, open, b'{', b'}')?;
+        Some(&text[open + 1..end])
+    }
+    fn content(text: &str) -> String {
+        let rows = dictionary(text);
+        let raw = dict_get(&rows, "content").unwrap_or_default();
+        dedent(raw.trim().trim_matches('\''))
+    }
+    blocks
+        .iter()
+        .filter(|block| block.name == "example")
+        .map(|block| {
+            let rows = dictionary(&block.text);
+            let request = sub(&block.text, "request").unwrap_or_default();
+            let response = sub(&block.text, "response").unwrap_or_default();
+            let request_rows = dictionary(request);
+            let status = sub(response, "status").unwrap_or_default();
+            let status_rows = dictionary(status);
+            let response_body = sub(response, "body").unwrap_or_default();
+            let response_body_rows = dictionary(response_body);
+            let request_body = sub(request, "body").unwrap_or_default();
+            let mode = dict_get(&request_rows, "mode").unwrap_or("none");
+            RequestExample {
+                name: dict_get(&rows, "name").unwrap_or_default().to_owned(),
+                description: dict_get(&rows, "description")
+                    .unwrap_or_default()
+                    .to_owned(),
+                request: ExampleRequest {
+                    method: match dict_get(&request_rows, "method")
+                        .unwrap_or("get")
+                        .to_ascii_lowercase()
+                        .as_str()
+                    {
+                        "post" => HttpMethod::Post,
+                        "put" => HttpMethod::Put,
+                        "patch" => HttpMethod::Patch,
+                        "delete" => HttpMethod::Delete,
+                        "head" => HttpMethod::Head,
+                        "options" => HttpMethod::Options,
+                        _ => HttpMethod::Get,
+                    },
+                    url: dict_get(&request_rows, "url")
+                        .unwrap_or_default()
+                        .to_owned(),
+                    headers: sub(request, "headers").map_or_default(|headers| {
+                        dictionary(headers)
+                            .iter()
+                            .map(|(k, v, e)| key_value(k, v, *e))
+                            .collect()
+                    }),
+                    params: Vec::new(),
+                    body_type: match mode {
+                        "json" => BodyType::Json,
+                        "graphql" => BodyType::GraphQL,
+                        "none" | "" => BodyType::None,
+                        _ => BodyType::Text,
+                    },
+                    body: if request_body.is_empty() {
+                        String::new()
+                    } else {
+                        content(request_body)
+                    },
+                },
+                response: ExampleResponse {
+                    status: dict_get(&status_rows, "code")
+                        .and_then(|code| code.parse().ok())
+                        .unwrap_or(200),
+                    status_text: dict_get(&status_rows, "text")
+                        .unwrap_or_default()
+                        .to_owned(),
+                    headers: sub(response, "headers").map_or_default(|headers| {
+                        dictionary(headers)
+                            .iter()
+                            .map(|(k, v, e)| key_value(k, v, *e))
+                            .collect()
+                    }),
+                    body_type: dict_get(&response_body_rows, "type")
+                        .unwrap_or_default()
+                        .to_owned(),
+                    body: content(response_body),
+                },
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -886,6 +980,49 @@ settings {
         assert!(env.var_meta["token"].secret);
         assert_eq!(env.variables["token"], "");
         assert!(env.var_meta["apiKey"].secret);
+    }
+
+    #[test]
+    fn a_saved_example_block_reads() {
+        let mut warnings = Vec::new();
+        let text = r#"meta {
+  name: Ping
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/ping
+  body: none
+  auth: none
+}
+
+example {
+  name: Success
+  description: ok case
+  request: {
+    url: https://dev.example/ping
+    method: get
+    mode: none
+  }
+  response: {
+    status: {
+      code: 200
+      text: OK
+    }
+    body: {
+      type: json
+      content: '''{"ok":true}'''
+    }
+  }
+}
+"#;
+        let req = request_of(text, "col", None, &Defaults::default(), &mut warnings).unwrap();
+        assert_eq!(req.examples.len(), 1);
+        assert_eq!(req.examples[0].name, "Success");
+        assert_eq!(req.examples[0].response.status, 200);
+        assert_eq!(req.examples[0].response.status_text, "OK");
+        assert!(req.examples[0].response.body.contains("\"ok\""));
     }
 
     #[test]

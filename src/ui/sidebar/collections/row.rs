@@ -242,7 +242,7 @@ fn actions_width(row: &Row) -> f32 {
 
 fn lead_width(row: &Row) -> f32 {
     match row.kind {
-        RowKind::Request { .. } => *METHOD_COLUMN,
+        RowKind::Request { .. } | RowKind::Example { .. } => *METHOD_COLUMN,
         _ => INDENT,
     }
 }
@@ -269,6 +269,12 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             ]
             .into()
         }
+        RowKind::Example { status, .. } => text(status.to_string())
+            .size(TEXT_CAPTION)
+            .font(MONO)
+            .color(t.text_muted)
+            .width(*METHOD_COLUMN)
+            .into(),
         RowKind::Empty { .. } => Space::new().into(),
     };
     let label = line.label.view(line.fitted.as_deref(), t.text, t);

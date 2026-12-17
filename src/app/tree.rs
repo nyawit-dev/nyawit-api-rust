@@ -77,12 +77,15 @@ pub fn collection_from_state(state: &AppState, col: &Collection) -> ImportedColl
 /// and group/collection links matching the tree. Re-applying the same
 /// collection replaces its old subtree (idempotent).
 pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
-    let exists = state.collections.iter().any(|c| c.id == imported.collection.id);
-    let bruno_only = crate::app::boot::bruno_only_workspace(state);
+    let exists = state
+        .collections
+        .iter()
+        .any(|c| c.id == imported.collection.id);
+    let bruno = crate::app::boot::bruno_workspace_writable(state);
     // In a Bruno workspace, a newly imported collection becomes its own folder
     // under `<workspace>/collections/<slug>/` listed in `workspace.yml`, with
     // fresh path-derived ids rather than any foreign `oc-*` ids from an export.
-    let imported = if !exists && bruno_only {
+    let imported = if !exists && bruno {
         match crate::app::boot::materialize_folder_collection(state, &imported) {
             Ok(materialized) => materialized,
             Err(e) => {
@@ -102,7 +105,7 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     let mut old_group_ids = groups_under(state, &col.id);
     let moved = moved_in(&state.groups, &old_group_ids, &groups);
 
-    if !bruno_only {
+    if !bruno {
         // One transaction: an import that fails halfway leaves the old tree.
         let mut changes = Vec::with_capacity(
             2 + old_group_ids.len() + moved.len() + groups.len() + requests.len(),
@@ -145,7 +148,7 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     state.requests.insert(col.id.clone(), requests);
 
     if exists
-        && bruno_only
+        && bruno
         && state.folder_collections.contains_key(&col.id)
         && let Err(e) = crate::app::boot::write_folder_collection(state, &col.id)
     {

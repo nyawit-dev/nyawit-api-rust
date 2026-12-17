@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::Scripts;
-use nyawit_core::store::{SessionStore, Workspace, WorkspaceStore};
+use nyawit_core::store::{SessionStore, Workspace};
 use nyawit_formats::import::{ImportOutcome, import_collection};
 use nyawit_store::FileStore;
 use serde::Deserialize;
@@ -80,13 +80,22 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
 /// global environment by name, and `process.env.*` comes from the
 /// folder's `.env`.
 fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
+    // A legacy native workspace migrates to the Bruno layout first,
+    // with its backup, exactly as opening it in the app does.
+    if nyawit_store::legacy_workspace::is_legacy_workspace(dir) {
+        nyawit_store::legacy_workspace::migrate(dir).map_err(|e| e.to_string())?;
+    }
     let mut outcome = ImportOutcome::default();
     if nyawit_store::bruno_workspace::is_workspace(dir) {
         let manifest =
             nyawit_store::bruno_workspace::read_manifest(dir).map_err(|e| e.to_string())?;
         for reference in &manifest.collections {
-            let read = nyawit_store::collection_folder::read(&reference.path)
-                .map_err(|e| e.to_string())?;
+            let path = if reference.path.is_absolute() {
+                reference.path.clone()
+            } else {
+                dir.join(&reference.path)
+            };
+            let read = nyawit_store::collection_folder::read(&path).map_err(|e| e.to_string())?;
             outcome.collections.extend(read.collections);
             outcome.environments.extend(read.environments);
             outcome.warnings.extend(read.warnings);
@@ -153,8 +162,10 @@ fn data_dir(options: &RunOptions) -> PathBuf {
     })
 }
 
-/// The app's saved workspace and global scripts. A directory without the
-/// app's database is an error rather than a new, empty one.
+/// The app's saved workspace and global scripts: the active workspace
+/// from the registry in `data_dir`, read from its Bruno folders (a
+/// legacy native workspace migrates first). A directory with no saved
+/// data is an error rather than a new, empty one.
 fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
     /// The session fields that hold the global scripts.
     #[derive(Deserialize)]
@@ -164,28 +175,87 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
         #[serde(default)]
         global_test_script: String,
     }
-    if !nyawit_store::file_workspace::FileWorkspace::is_workspace(data_dir)
-        && !data_dir.join(".nyawit/session.json").is_file()
+    let workspace_dir = if data_dir.join(nyawit_store::REGISTRY_FILE).is_file()
+        || data_dir.join("workspaces.json").is_file()
     {
+        nyawit_store::WorkspaceRegistry::load_or_create(data_dir)
+            .map_err(|e| e.to_string())?
+            .active_dir()
+    } else if nyawit_store::bruno_workspace::is_workspace(data_dir)
+        || nyawit_store::legacy_workspace::is_legacy_workspace(data_dir)
+    {
+        data_dir.to_path_buf()
+    } else {
         return Err(format!(
             "no saved Nyawit API data in {}; pass --data-dir, or a collection file",
             data_dir.display()
         ));
+    };
+    if nyawit_store::legacy_workspace::is_legacy_workspace(&workspace_dir) {
+        nyawit_store::legacy_workspace::migrate(&workspace_dir).map_err(|e| e.to_string())?;
     }
-    let store = FileStore::open(data_dir).map_err(|e| e.to_string())?;
-    let workspace = store.load_workspace().map_err(|e| e.to_string())?;
-    let global = match store.load_session::<Session>() {
-        Ok(Some(session)) => Scripts {
+    let mut workspace = Workspace {
+        collections: Vec::new(),
+        groups: Vec::new(),
+        requests: Vec::new(),
+        environments: Vec::new(),
+    };
+    if nyawit_store::bruno_workspace::is_workspace(&workspace_dir) {
+        let manifest = nyawit_store::bruno_workspace::read_manifest(&workspace_dir)
+            .map_err(|e| e.to_string())?;
+        for reference in &manifest.collections {
+            let path = if reference.path.is_absolute() {
+                reference.path.clone()
+            } else {
+                workspace_dir.join(&reference.path)
+            };
+            let read = nyawit_store::collection_folder::read(&path).map_err(|e| e.to_string())?;
+            for imported in read.collections {
+                flatten(imported, &mut workspace);
+            }
+            workspace.environments.extend(read.environments);
+        }
+        workspace
+            .environments
+            .extend(nyawit_store::bruno_workspace::global_environments(
+                &workspace_dir,
+            ));
+    }
+    let state_root = nyawit_store::bruno_workspace::state_dir_for(data_dir, &workspace_dir);
+    let global = FileStore::open_with_state(&workspace_dir, &state_root)
+        .and_then(|store| store.load_session::<Session>())
+        .ok()
+        .flatten()
+        .or_else(|| {
+            std::fs::read_to_string(workspace_dir.join(".nyawit/session.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+        })
+        .map_or_else(Scripts::default, |session| Scripts {
             pre_request: session.global_pre_request_script,
             test: session.global_test_script,
-        },
-        Ok(None) => Scripts::default(),
-        Err(e) => {
-            eprintln!("nyawit-cli: running without the app's global scripts: {e}");
-            Scripts::default()
-        }
-    };
+        });
     Ok((workspace, global))
+}
+
+/// One imported collection into the flat workspace lists.
+fn flatten(imported: ImportedCollection, workspace: &mut Workspace) {
+    workspace.collections.push(imported.collection);
+    workspace.requests.extend(imported.requests);
+    fn walk(groups: Vec<nyawit_core::domain::group::ImportedGroup>, workspace: &mut Workspace) {
+        for group in groups {
+            workspace.groups.push(nyawit_core::domain::group::Group {
+                id: group.id,
+                parent_id: group.parent_id,
+                parent_is_collection: group.parent_is_collection,
+                name: group.name,
+                sort_order: group.sort_order,
+            });
+            workspace.requests.extend(group.requests);
+            walk(group.groups, workspace);
+        }
+    }
+    walk(imported.groups, workspace);
 }
 
 fn saved_collection(ws: &Workspace, name: &str) -> Result<ImportedCollection, String> {

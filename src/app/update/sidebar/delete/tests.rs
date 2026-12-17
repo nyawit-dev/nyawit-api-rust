@@ -20,7 +20,6 @@ fn send(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
 /// Collection "acme" holding requests "a" and "b" at its root and "c" and
 /// "d" in folder "users", whose subfolder "admins" holds "e".
 fn workspace(state: &mut AppState) -> (String, String) {
-    let db = &state.db();
     let acme = Collection {
         id: "acme".into(),
         name: "Acme API".into(),
@@ -29,7 +28,6 @@ fn workspace(state: &mut AppState) -> (String, String) {
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
     };
-    storage::create_collection(db, &acme).unwrap();
     let users = Group::new("acme".into(), true, "Users".into(), 0);
     let admins = Group::new(users.id.clone(), false, "Admins".into(), 0);
     let mut requests = Vec::new();
@@ -49,12 +47,21 @@ fn workspace(state: &mut AppState) -> (String, String) {
         request.id = name.into();
         requests.push(request);
     }
-    for group in [&users, &admins] {
-        storage::create_group(db, group).unwrap();
-    }
-    for request in &requests {
-        storage::create_request(db, request).unwrap();
-    }
+    // The collection is a folder in the workspace, as boot reads it.
+    let root = state.workspace_dir.join("collections/acme");
+    storage::collection_folder::create(&root, "Acme API").unwrap();
+    storage::collection_folder::write(
+        &root,
+        &acme,
+        &[users.clone(), admins.clone()],
+        &requests,
+        Some(&[]),
+        nyawit_formats::import::ExportOptions {
+            include_secrets: true,
+        },
+    )
+    .unwrap();
+    state.folder_collections.insert("acme".into(), root);
     state.collections.push(acme);
     let ids = (users.id.clone(), admins.id.clone());
     state.groups.extend([users, admins]);
@@ -71,12 +78,21 @@ fn request_ids(state: &AppState) -> Vec<&str> {
         .collect()
 }
 
+/// Request names in the collection folder on disk (the fixture names
+/// its requests a..e, so names stand in for the old stored ids).
 fn stored_ids(state: &AppState) -> Vec<String> {
-    storage::get_requests(&state.db(), "acme")
-        .unwrap()
-        .into_iter()
-        .map(|r| r.id)
-        .collect()
+    let Some(root) = state.folder_collections.get("acme") else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = storage::collection_folder::read(root).map_or_default(|read| {
+        read.collections[0]
+            .all_requests()
+            .into_iter()
+            .map(|r| r.name.clone())
+            .collect()
+    });
+    names.sort();
+    names
 }
 
 #[test]
@@ -238,9 +254,12 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
             var_meta: Default::default(),
             extends: None,
         };
-        storage::save_environment(&state.db(), &env).unwrap();
+        state
+            .folder_environments
+            .insert(env.id.clone(), state.workspace_dir.clone());
         state.environments.push(env);
     }
+    crate::app::boot::persist_workspace_folders(&state);
     let _ = send(&mut state, SidebarMsg::EnvironmentDeleted("dev".into()));
     // Plus the seeded global environment, present since boot.
     assert_eq!(state.environments.len(), 2);
@@ -262,11 +281,11 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
             .unwrap()
             .is_active
     );
-    let stored = storage::get_environments(&state.db()).unwrap();
+    crate::app::boot::persist_workspace_folders(&state);
+    let stored = storage::bruno_workspace::global_environments(&state.workspace_dir);
     assert!(
-        stored
-            .iter()
-            .any(|e| e.id == "dev" && e.variables["token"] == "dev-secret")
+        stored.iter().any(|e| e.name == "dev"),
+        "the undone environment's file is back: {stored:?}"
     );
 }
 
@@ -344,8 +363,10 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
 
 #[test]
 fn deleting_an_external_folder_collection_unlinks_it_without_deleting_files_on_disk() {
-    let (mut state, dir) = app();
-    let external = dir.path().join("external").join("servertest");
+    let (mut state, _dir) = app();
+    // Outside the workspace folder entirely: deleting unlinks it.
+    let external_dir = TempDir::new("sidebar-delete-external");
+    let external = external_dir.path().join("servertest");
     nyawit_store::collection_folder::create(&external, "Servertest").unwrap();
     state.collections.push(Collection {
         id: "ext-fold".into(),

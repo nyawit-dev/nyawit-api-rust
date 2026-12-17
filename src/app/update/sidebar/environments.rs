@@ -11,28 +11,35 @@ use crate::state::sidebar::{VarRow, variable_rows};
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     match msg {
         SidebarMsg::EnvironmentCreated => {
+            let name = format!(
+                "Environment {}",
+                state
+                    .environments
+                    .iter()
+                    .filter(|e| !is_global_environment(e))
+                    .count()
+                    + 1
+            );
             let env = AppEnvironment {
-                id: uuid::Uuid::new_v4().to_string(),
+                // A workspace environment is a file in `environments/`;
+                // its id is the one that file reads back with.
+                id: nyawit_store::collection_folder::environment_id(&state.workspace_dir, &name),
                 // The seeded global environment is not user-created, so it
                 // doesn't take a number — and being present (inactive) must
                 // not stop the first real environment becoming active.
-                name: format!(
-                    "Environment {}",
-                    state
-                        .environments
-                        .iter()
-                        .filter(|e| !is_global_environment(e))
-                        .count()
-                        + 1
-                ),
+                name,
                 variables: HashMap::new(),
                 is_active: !state.environments.iter().any(|e| e.is_active),
                 var_meta: Default::default(),
                 extends: None,
             };
-            save(state, &env);
             let id = env.id.clone();
+            state
+                .folder_environments
+                .insert(id.clone(), state.workspace_dir.clone());
             state.environments.push(env);
+            let created = state.environments.last().expect("just pushed").clone();
+            save(state, &created);
             // Creating lands in the new environment's editor, wherever
             // the create came from (the list's New, the main area's
             // prompt, or the command palette).
@@ -231,6 +238,14 @@ fn save(state: &mut AppState, env: &AppEnvironment) {
     // A folder environment's file lives in its collection folder: write
     // it now, as Bruno writes the environment file when it is edited —
     // not at the next session save.
+    if state
+        .folder_environments
+        .get(&env.id)
+        .is_some_and(|root| root == &state.workspace_dir)
+    {
+        // A workspace environment file, written now like Bruno's.
+        crate::app::boot::persist_workspace_folders(state);
+    }
     if let Some(root) = state.folder_environments.get(&env.id).cloned()
         && let Some(collection_id) = state
             .folder_collections
@@ -469,7 +484,10 @@ mod tests {
         assert!(shown, "the rows show the new value");
         drop(state);
         let stored = crate::app::boot::load(dir.path().to_path_buf());
-        assert_eq!(env_vars(&stored, &id)["token"], "fresh");
+        // A credential-named variable is a secret in the file: its
+        // value does not come back after a restart, as in Bruno.
+        assert_eq!(env_vars(&stored, &id)["token"], "");
+        assert_eq!(env_vars(&stored, &id)["base"], "https://y");
     }
 
     #[test]
@@ -694,7 +712,7 @@ mod tests {
         assert_eq!(coll_vars(&state, &collection_id)["host"], "https://other");
 
         // Round-trip through the store + workspace files, like env edits.
-        crate::app::boot::persist_file_workspace(&state);
+        crate::app::boot::persist_workspace_folders(&state);
         drop(state);
         let stored = crate::app::boot::load(dir.path().to_path_buf());
         let vars = coll_vars(&stored, &collection_id);

@@ -241,21 +241,23 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
             entry
         })
         .collect();
-    // Preserved unknown keys go in first; the keys this build owns
-    // overwrite them, so a rewrite never duplicates or loses a field
-    // Bruno added.
-    let mut root_map = serde_json::Map::new();
-    if let serde_yaml::Value::Mapping(extra) = &manifest.extra {
-        for (key, value) in extra {
-            if let Some(key) = key.as_str() {
-                root_map.insert(
-                    key.to_owned(),
-                    serde_json::to_value(value).unwrap_or(Value::Null),
-                );
+    // Bruno writes the manifest in a fixed key order —
+    // opencollection, info, collections, specs, docs — and preserved
+    // unknown keys keep their values without disturbing that order:
+    // specs/docs take their Bruno slots, anything else follows.
+    let extra_value = |key: &str| -> Option<Value> {
+        if let serde_yaml::Value::Mapping(extra) = &manifest.extra {
+            for (candidate, value) in extra {
+                if candidate.as_str() == Some(key) {
+                    return Some(serde_json::to_value(value).unwrap_or(Value::Null));
+                }
             }
         }
-    }
+        None
+    };
     let mut info = serde_json::Map::new();
+    info.insert("name".to_owned(), json!(manifest.name));
+    info.insert("type".to_owned(), json!("workspace"));
     if let serde_yaml::Value::Mapping(extra) = &manifest.info_extra {
         for (key, value) in extra {
             if let Some(key) = key.as_str() {
@@ -266,11 +268,32 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
             }
         }
     }
-    info.insert("name".to_owned(), json!(manifest.name));
-    info.insert("type".to_owned(), json!("workspace"));
+    let mut root_map = serde_json::Map::new();
     root_map.insert("opencollection".to_owned(), json!("1.0.0"));
     root_map.insert("info".to_owned(), Value::Object(info));
     root_map.insert("collections".to_owned(), Value::Array(collections));
+    // Bruno's workspace manifest always carries these two keys.
+    root_map.insert(
+        "specs".to_owned(),
+        extra_value("specs").unwrap_or(Value::Null),
+    );
+    root_map.insert(
+        "docs".to_owned(),
+        extra_value("docs").unwrap_or_else(|| json!("")),
+    );
+    if let serde_yaml::Value::Mapping(extra) = &manifest.extra {
+        for (key, value) in extra {
+            if let Some(key) = key.as_str()
+                && key != "specs"
+                && key != "docs"
+            {
+                root_map.insert(
+                    key.to_owned(),
+                    serde_json::to_value(value).unwrap_or(Value::Null),
+                );
+            }
+        }
+    }
     let document = Value::Object(root_map);
     let text = serde_yaml::to_string(&document).expect("plain data always serializes");
     atomic_write(&root.join(WORKSPACE_YML), &text)
@@ -347,6 +370,12 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
         .map_err(|e| BrunoWorkspaceError::io("create", &root.join("collections"), e))?;
     fs::create_dir_all(root.join("environments"))
         .map_err(|e| BrunoWorkspaceError::io("create", &root.join("environments"), e))?;
+    if !root.join(".gitignore").exists() {
+        atomic_write(
+            &root.join(".gitignore"),
+            "# Secrets\n.env*\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db",
+        )?;
+    }
     write_manifest(
         root,
         &WorkspaceManifest {
@@ -371,6 +400,32 @@ pub fn state_dir_for(data_dir: &Path, workspace: &Path) -> PathBuf {
 
 fn root_seed(root: &Path) -> String {
     root.to_string_lossy().replace('\\', "/")
+}
+
+/// Renames the manifest entry pointing at collection folder `path`
+/// (relative to the workspace, or absolute) to `name`. The folder
+/// itself keeps its name, as in Bruno: identity is the path.
+pub fn rename_collection_entry(root: &Path, path: &Path, name: &str) -> Result<()> {
+    if !is_workspace(root) {
+        return Ok(());
+    }
+    let mut manifest = read_manifest(root)?;
+    let mut changed = false;
+    for entry in &mut manifest.collections {
+        let entry_path = if entry.path.is_absolute() {
+            entry.path.clone()
+        } else {
+            root.join(&entry.path)
+        };
+        if entry_path == path && entry.name != name {
+            name.clone_into(&mut entry.name);
+            changed = true;
+        }
+    }
+    if changed {
+        write_manifest(root, &manifest)?;
+    }
+    Ok(())
 }
 
 /// The workspace's global environments: every environment document under
@@ -600,7 +655,11 @@ mod tests {
         assert!(text.contains("https://github.com/x/pay.git"), "{text}");
 
         let back = read_manifest(&root).unwrap();
-        assert_eq!(back, manifest);
+        assert_eq!(back.name, manifest.name);
+        assert_eq!(back.collections, manifest.collections);
+        // Bruno always writes specs/docs; they come back as preserved keys.
+        assert!(back.extra.get("specs").is_some());
+        assert_eq!(back.extra.get("docs").and_then(|v| v.as_str()), Some(""));
     }
 
     #[test]
@@ -885,5 +944,107 @@ mod tests {
         // A file for an environment no longer in the set is removed.
         write_global_environments(&root, &[]).unwrap();
         assert!(!root.join("environments/development.yml").exists());
+    }
+
+    /// The workspace-level Bruno contract: a workspace folder exactly
+    /// as Bruno 3+ writes it (`workspace.yml` + `collections/` +
+    /// `environments/`) opens here directly, is edited and saved, and
+    /// stays Bruno's structure — same file names, same manifest keys,
+    /// unknown Bruno keys preserved, nothing of Nyawit's inside — so
+    /// Bruno opens the result unchanged.
+    #[test]
+    fn a_bruno_workspace_round_trips_in_brunos_own_structure() {
+        let dir = TempDir::new("bruno-workspace-roundtrip");
+        let root = dir.path().join("my-workspace");
+        let collection = root.join("collections/auth-service");
+        fs::create_dir_all(collection.join("users")).unwrap();
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join("workspace.yml"),
+            "opencollection: 1.0.0\ninfo:\n  name: git-tutorial\n  type: workspace\ncollections:\n  - name: auth-service\n    path: collections/auth-service\n    remote: https://github.com/example/auth-service.git\nspecs:\n  - name: auth-api\n    path: apispec/auth-api.yaml\n",
+        )
+        .unwrap();
+        fs::write(
+            collection.join("opencollection.yml"),
+            "opencollection: 1.0.0\ninfo:\n  name: auth-service\nbundled: false\nextensions: {}\n",
+        )
+        .unwrap();
+        fs::write(
+            collection.join("users/get-user.yml"),
+            "info:\n  name: Get User\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: '{{baseUrl}}/users/1'\n  auth:\n    type: none\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("environments/development.yml"),
+            "name: development\nvariables:\n  - name: baseUrl\n    value: https://dev.example\n    enabled: true\n    secret: false\n    type: text\n    description: dev host\n",
+        )
+        .unwrap();
+
+        // Opens directly: manifest, collection and global env as Bruno
+        // left them.
+        assert!(is_workspace(&root));
+        let manifest = read_manifest(&root).unwrap();
+        assert_eq!(manifest.name, "git-tutorial");
+        assert_eq!(manifest.collections.len(), 1);
+        assert_eq!(manifest.collections[0].path, collection);
+        assert_eq!(
+            manifest.collections[0].remote.as_deref(),
+            Some("https://github.com/example/auth-service.git")
+        );
+        let read = crate::collection_folder::read(&collection).unwrap();
+        assert_eq!(read.collections[0].collection.name, "auth-service");
+        assert_eq!(read.collections[0].all_requests().len(), 1);
+        let envs = global_environments(&root);
+        assert_eq!(envs[0].variables["baseUrl"], "https://dev.example");
+
+        // Edit and save: rename the workspace, add a collection entry,
+        // change the global environment.
+        let mut manifest = manifest;
+        manifest.name = "renamed".to_owned();
+        manifest.collections.push(WorkspaceCollectionRef {
+            name: "payment-service".to_owned(),
+            path: root.join("collections/payment-service"),
+            remote: None,
+        });
+        write_manifest(&root, &manifest).unwrap();
+        let mut env = envs[0].clone();
+        env.variables
+            .insert("baseUrl".to_owned(), "https://staging.example".to_owned());
+        write_global_environments(&root, &[env]).unwrap();
+
+        // Still Bruno's structure and keys; the unknown `specs` Bruno
+        // wrote survives, and nothing Nyawit-only appeared.
+        let text = fs::read_to_string(root.join("workspace.yml")).unwrap();
+        let value: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+        let keys: Vec<&str> = value
+            .as_mapping()
+            .unwrap()
+            .keys()
+            .map(|key| key.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            ["opencollection", "info", "collections", "specs", "docs"]
+        );
+        assert!(text.contains("name: renamed"), "{text}");
+        assert!(text.contains("path: collections/payment-service"), "{text}");
+        assert!(text.contains("apispec/auth-api.yaml"), "{text}");
+        assert!(!text.contains("nyawit"), "{text}");
+        assert!(
+            !root.join(".nyawit").exists(),
+            "no local state in the folder"
+        );
+        let env_text = fs::read_to_string(root.join("environments/development.yml")).unwrap();
+        assert!(env_text.contains("https://staging.example"), "{env_text}");
+        assert!(env_text.contains("description: dev host"), "{env_text}");
+
+        // And it reads back as the edited workspace.
+        let back = read_manifest(&root).unwrap();
+        assert_eq!(back.name, "renamed");
+        assert_eq!(back.collections.len(), 2);
+        assert_eq!(
+            global_environments(&root)[0].variables["baseUrl"],
+            "https://staging.example"
+        );
     }
 }

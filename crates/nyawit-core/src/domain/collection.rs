@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 
+fn default_body_type() -> BodyType {
+    BodyType::None
+}
+
 fn default_jwt_algo() -> String {
     "HS256".to_owned()
 }
@@ -170,6 +174,65 @@ pub struct SavedRequest {
     /// [`crate::secrets::strip_secrets`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_expires_at: Option<u64>,
+    /// Saved response examples, as Bruno keeps them on the request:
+    /// named snapshots of a request and its response, written to the
+    /// request's YAML file under `examples:`. Absent when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<RequestExample>,
+}
+
+/// One saved response example on a request (Bruno's response examples):
+/// the request as sent and the response it produced, read-only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestExample {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    pub request: ExampleRequest,
+    pub response: ExampleResponse,
+}
+
+/// The request half of a [`RequestExample`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExampleRequest {
+    pub method: HttpMethod,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<KeyValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<KeyValue>,
+    #[serde(default = "default_body_type")]
+    pub body_type: BodyType,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+}
+
+impl Default for ExampleRequest {
+    fn default() -> Self {
+        Self {
+            method: HttpMethod::Get,
+            url: String::new(),
+            headers: Vec::new(),
+            params: Vec::new(),
+            body_type: BodyType::None,
+            body: String::new(),
+        }
+    }
+}
+
+/// The response half of a [`RequestExample`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExampleResponse {
+    pub status: u16,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<KeyValue>,
+    /// `json`, `text`, `xml`, … as Bruno names the body type.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
 }
 
 impl SavedRequest {
@@ -233,6 +296,7 @@ impl SavedRequest {
             oauth_access_token: String::new(),
             oauth_refresh_token: String::new(),
             oauth_expires_at: None,
+            examples: Vec::new(),
         }
     }
 }

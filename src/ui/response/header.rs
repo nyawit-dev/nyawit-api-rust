@@ -94,6 +94,12 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
             None
         ),
         action(
+            icons::check(),
+            Some(ResponseMsg::SaveAsExample),
+            "Save Response".to_owned(),
+            None
+        ),
+        action(
             icons::copy(),
             (!resp.is_binary).then_some(ResponseMsg::CopyBody),
             t!("response.header.copy_body").to_string(),

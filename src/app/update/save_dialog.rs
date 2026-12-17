@@ -110,12 +110,23 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         name.clone_into(&mut tab.title);
     }
     let placement = Placement::last_in(state, collection_id, group_id);
-    let task = save_request(
+    // Identity is the file's place when the destination is a folder.
+    let title = state
+        .tabs
+        .tabs
+        .iter()
+        .find(|t| t.id == dialog.tab_id)
+        .map_or_default(|t| t.title.clone());
+    let request_id = crate::app::boot::folder_request_id(
         state,
-        &dialog.tab_id,
-        uuid::Uuid::new_v4().to_string(),
-        placement,
-    );
+        &placement.collection_id,
+        placement.group_id.as_deref(),
+        &title,
+        placement.sort_order,
+        None,
+    )
+    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let task = save_request(state, &dialog.tab_id, request_id, placement);
     // Opened from the close prompt's Save: the tab closes now that it is
     // saved — when the save actually landed (a read-only window leaves
     // it modified, and the tab stays open with its edits).

@@ -1,10 +1,11 @@
-//! Imported collections whose ids are already taken. A re-import of a
-//! collection that is here may replace it; ids that belong to other
-//! collections only ever come in as a copy, so nothing here is overwritten
-//! unasked.
+//! Imported collections that would land on one already here. Identity
+//! is the folder's place, so a re-import is recognised by name: it may
+//! replace the collection here, come in as a copy, or be skipped —
+//! nothing is overwritten unasked. Foreign ids in the import are
+//! rekeyed to the folder path on the way in.
 
 use crate::app::AppState;
-use crate::app::tree::{insert_collection, root_collection_of};
+use crate::app::tree::insert_collection;
 use crate::domain::group::{ImportedCollection, ImportedGroup};
 use crate::message::ClashChoice;
 use crate::state::sidebar::{Clash, ImportClash};
@@ -47,7 +48,7 @@ pub(super) fn resolve(state: &mut AppState, choice: ClashChoice) {
     let requests = pending.collection.all_requests().len();
     let added = match (choice, &pending.clash) {
         (ClashChoice::Replace, Clash::Replaces { .. }) => {
-            insert_collection(state, pending.collection);
+            replace_collection(state, pending.collection);
             requests
         }
         (ClashChoice::Copy, _) => {
@@ -66,25 +67,59 @@ pub(super) fn resolve(state: &mut AppState, choice: ClashChoice) {
 }
 
 fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {
-    let own = imported.collection.id.as_str();
-    let foreign_request = imported.all_requests().iter().any(|r| {
-        state
-            .requests
-            .iter()
-            .any(|(collection, reqs)| collection != own && reqs.iter().any(|x| x.id == r.id))
-    });
-    let foreign_group = imported.all_groups().iter().any(|g| {
-        state.groups.iter().any(|x| x.id == g.id)
-            && root_collection_of(&state.groups, &g.id).as_deref() != Some(own)
-    });
-    if foreign_request || foreign_group {
-        return Some(Clash::SharesIds);
-    }
-    let existing = state.collections.iter().find(|c| c.id == own)?;
+    let existing = state.collections.iter().find(|c| {
+        c.id == imported.collection.id || c.name.eq_ignore_ascii_case(&imported.collection.name)
+    })?;
     Some(Clash::Replaces {
         name: existing.name.clone(),
-        requests: state.requests.get(own).map_or(0, Vec::len),
+        requests: state.requests.get(&existing.id).map_or(0, Vec::len),
     })
+}
+
+/// Replaces the collection here that `imported` names: its folder is
+/// written from the import and read back, so ids are the folder's own.
+fn replace_collection(state: &mut AppState, imported: ImportedCollection) {
+    let existing = state
+        .collections
+        .iter()
+        .find(|c| {
+            c.id == imported.collection.id || c.name.eq_ignore_ascii_case(&imported.collection.name)
+        })
+        .map(|c| c.id.clone());
+    if let Some(existing_id) = existing
+        && let Some(root) = state.folder_collections.get(&existing_id).cloned()
+    {
+        let groups: Vec<crate::domain::group::Group> = imported
+            .all_groups()
+            .into_iter()
+            .map(crate::domain::group::Group::from)
+            .collect();
+        let mut requests: Vec<crate::domain::collection::SavedRequest> =
+            imported.all_requests().into_iter().cloned().collect();
+        for request in &mut requests {
+            request.collection_id.clone_from(&existing_id);
+        }
+        let mut collection = imported.collection.clone();
+        collection.id.clone_from(&existing_id);
+        let written = nyawit_store::collection_folder::write(
+            &root,
+            &collection,
+            &groups,
+            &requests,
+            None,
+            nyawit_formats::import::ExportOptions {
+                include_secrets: true,
+            },
+        );
+        if written.is_ok()
+            && let Ok(read) = nyawit_store::collection_folder::read(&root)
+            && let Some(read_back) = read.collections.into_iter().next()
+        {
+            insert_collection(state, read_back);
+            return;
+        }
+    }
+    insert_collection(state, imported);
 }
 
 /// `imported` with fresh ids throughout, links between them kept, and
@@ -150,6 +185,7 @@ fn fresh() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tree::root_collection_of;
     use crate::message::{ImportMsg, Message};
     use crate::test_support::TempDir;
 
@@ -183,8 +219,8 @@ mod tests {
     fn a_re_import_asks_before_replacing_the_collection_here() {
         let (mut state, _dir) = app();
         let original = nyawit_testkit::sample_collection();
-        let id = original.collection.id.clone();
         import(&mut state, vec![original.clone()]);
+        let id = state.collections[0].id.clone();
         let mut changed = original.clone();
         changed.requests.truncate(1);
         changed.groups.clear();
@@ -211,8 +247,8 @@ mod tests {
     fn a_copy_gets_fresh_ids_and_keeps_its_folders() {
         let (mut state, _dir) = app();
         let original = nyawit_testkit::sample_collection();
-        let id = original.collection.id.clone();
         import(&mut state, vec![original.clone()]);
+        let id = state.collections[0].id.clone();
         let before = ids(&state, &id);
         import(&mut state, vec![original.clone()]);
         answer(&mut state, ClashChoice::Copy);
@@ -238,24 +274,20 @@ mod tests {
     }
 
     #[test]
-    fn request_ids_of_another_collection_only_come_in_as_a_copy() {
+    fn foreign_ids_under_another_name_import_as_their_own_collection() {
         let (mut state, _dir) = app();
         let original = nyawit_testkit::sample_collection();
-        let id = original.collection.id.clone();
         import(&mut state, vec![original.clone()]);
+        let id = state.collections[0].id.clone();
         let mut other = original.clone();
         other.collection.id = "other".into();
         other.collection.name = "Other".into();
         import(&mut state, vec![other]);
-        assert_eq!(
-            state.sidebar.import_clash.as_ref().unwrap().clash,
-            Clash::SharesIds
-        );
-        answer(&mut state, ClashChoice::Replace);
         assert!(
-            !state.requests.contains_key("other"),
-            "replace isn't offered, so it skips"
+            state.sidebar.import_clash.is_none(),
+            "path identity rekeys foreign ids; no clash"
         );
+        assert_eq!(state.collections.len(), 2);
         assert_eq!(ids(&state, &id).len(), original.all_requests().len());
     }
 
@@ -268,10 +300,15 @@ mod tests {
         fresh_one.collection.name = "Fresh".into();
         let fresh_id = fresh_one.collection.id.clone();
         import(&mut state, vec![original, fresh_one]);
-        assert!(!state.collections.iter().any(|c| c.id == fresh_id));
+        assert!(!state.collections.iter().any(|c| c.name == "Fresh"));
         answer(&mut state, ClashChoice::Skip);
-        assert!(state.collections.iter().any(|c| c.id == fresh_id));
-        let fresh_requests = state.requests[&fresh_id].len();
+        let fresh = state
+            .collections
+            .iter()
+            .find(|c| c.name == "Fresh")
+            .expect("the queued collection imports after the answer");
+        let fresh_requests = state.requests[&fresh.id].len();
+        let _ = fresh_id;
         assert_eq!(
             state.status_message,
             Some(format!("Imported {fresh_requests} requests")),

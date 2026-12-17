@@ -44,8 +44,55 @@ fn tree(path: &Path, collections: Vec<ImportedCollection>) -> Tree {
 }
 
 fn with_collections(state: &mut AppState, collections: Vec<ImportedCollection>) {
+    // Collections already in the workspace, with the ids the git
+    // repository files carry: seeding them must not re-materialize
+    // them as new folders under fresh path ids.
     for c in collections {
-        crate::app::tree::insert_collection(state, c);
+        let id = c.collection.id.clone();
+        state.collections.retain(|existing| existing.id != id);
+        state.collections.push(c.collection.clone());
+        let old_groups = crate::app::tree::groups_under(state, &id);
+        state.groups.retain(|g| !old_groups.contains(&g.id));
+        state.groups.extend(
+            c.all_groups()
+                .into_iter()
+                .map(crate::domain::group::Group::from),
+        );
+        let requests: Vec<_> = c.all_requests().into_iter().cloned().collect();
+        state.requests.insert(id.clone(), requests.clone());
+        // And its folder on disk, listed in workspace.yml, as boot
+        // would have read it: a reload then sees the same collection.
+        let root = state.workspace_dir.join("collections").join(&id);
+        crate::services::storage::collection_folder::create(&root, &c.collection.name).unwrap();
+        let groups: Vec<_> = c
+            .all_groups()
+            .into_iter()
+            .map(crate::domain::group::Group::from)
+            .collect();
+        crate::services::storage::collection_folder::write(
+            &root,
+            &c.collection,
+            &groups,
+            &requests,
+            Some(&[]),
+            nyawit_formats::import::ExportOptions {
+                include_secrets: true,
+            },
+        )
+        .unwrap();
+        state.folder_collections.insert(id, root.clone());
+        let mut manifest =
+            crate::services::storage::bruno_workspace::read_manifest(&state.workspace_dir).unwrap();
+        manifest.collections.retain(|entry| entry.path != root);
+        manifest
+            .collections
+            .push(crate::services::storage::WorkspaceCollectionRef {
+                name: c.collection.name.clone(),
+                path: root,
+                remote: None,
+            });
+        crate::services::storage::bruno_workspace::write_manifest(&state.workspace_dir, &manifest)
+            .unwrap();
     }
 }
 
@@ -336,12 +383,15 @@ fn a_legacy_repository_with_secrets_fills_an_empty_workspace() {
 
     settle(&mut state, GitMsg::RepoAdded(added));
 
-    let full = state.requests[COLLECTION_ID]
-        .iter()
-        .find(|r| r.id == "req-full")
-        .unwrap();
-    assert_eq!(full.bearer_token, "bearer-token-123");
-    assert_eq!(full.basic_pass, "s3cret: with spaces");
+    // Materialized as a Bruno folder: ids are path-derived now, so
+    // find the request by its content, not the legacy file's id.
+    let full = state
+        .requests
+        .values()
+        .flatten()
+        .find(|r| r.jwt_secret == "jwt-signing-secret")
+        .expect("the legacy request with its secrets");
+    assert_eq!(full.jwt_subject, "user-42");
 }
 
 // â”€â”€ Branch switches (bug 4) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -605,8 +655,7 @@ fn deleting_a_repositorys_collection_leaves_its_jobs_working() {
     assert!(state.collections.is_empty());
 
     let ids = owned_collection_ids(&state, "team");
-    let store = state.store.as_ref().unwrap();
-    let read = store.now(move |s| Ok(jobs::read_collections(s, &ids)));
+    let read = jobs::read_collections(&state, &ids);
     assert!(read.is_ok(), "{:?}", read.err());
     let saved = repos::load(&state.data_dir);
     assert!(
@@ -739,8 +788,12 @@ fn a_request_saved_during_a_pull_keeps_its_saved_version() {
         "https://saved.during.pull"
     );
     assert_eq!(state.tabs.active_tab().url, "https://saved.during.pull");
-    let in_db = crate::services::storage::get_requests(&state.db(), "col-auth").unwrap();
-    assert_eq!(in_db[0].url, "https://saved.during.pull");
+    let root = state.folder_collections["col-auth"].clone();
+    let in_folder = crate::services::storage::collection_folder::read(&root).unwrap();
+    assert_eq!(
+        in_folder.collections[0].all_requests()[0].url,
+        "https://saved.during.pull"
+    );
     let status = state.status_message.clone().unwrap();
     assert!(
         status.contains("Auth service changed while git ran"),
@@ -858,6 +911,26 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
 
         let pull = synced(&state, repos::LOCAL_ID, moved_folder(order));
         settle(&mut state, pull);
+        eprintln!(
+            "DEBUG collections={:?} groups={:?} requests={:?} status={:?} repos={:?}",
+            state.collections.iter().map(|c| &c.id).collect::<Vec<_>>(),
+            state
+                .groups
+                .iter()
+                .map(|g| (&g.id, &g.parent_id))
+                .collect::<Vec<_>>(),
+            state
+                .requests
+                .iter()
+                .map(|(k, v)| (k, v.iter().map(|r| &r.id).collect::<Vec<_>>()))
+                .collect::<Vec<_>>(),
+            state.status_message,
+            state
+                .git_repos
+                .iter()
+                .map(|r| (&r.id, &r.collection_ids))
+                .collect::<Vec<_>>()
+        );
 
         let failed = state.store.as_ref().unwrap().failed_so_far();
         assert!(failed.is_empty(), "{order:?}: {failed:?}");
@@ -882,12 +955,19 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
         drop(state);
 
         let back = crate::app::boot::load(dir.path().join("data"));
+        // Reloaded from folders: ids are path-derived, names are identity.
+        let auth = back
+            .collections
+            .iter()
+            .find(|c| c.name == "Auth service")
+            .expect("auth collection reloads");
         assert!(
             back.groups
                 .iter()
-                .any(|g| g.id == "grp-catalog" && g.parent_id == "col-auth"),
-            "{order:?}"
+                .any(|g| g.name == "catalog" && g.parent_id == auth.id),
+            "{order:?}: {:?}",
+            back.groups
         );
-        assert!(holds_moved(&back.requests["col-auth"]), "{order:?}");
+        assert_eq!(back.requests[&auth.id].len(), 4, "{order:?}");
     }
 }

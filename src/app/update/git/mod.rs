@@ -182,7 +182,7 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
         GitMsg::Pull => GitJob::Pull { repo },
         GitMsg::SwitchBranch(branch) => {
             if jobs::is_folder_repo(state, &repo) {
-                crate::app::boot::persist_file_workspace(state);
+                crate::app::boot::persist_workspace_folders(state);
             }
             GitJob::Switch {
                 repo,
@@ -268,7 +268,7 @@ fn commit(state: &mut AppState) -> Task<Message> {
                 Some("Resolve the merge conflicts before committing.".to_owned());
             return Task::none();
         }
-        crate::app::boot::persist_file_workspace(state);
+        crate::app::boot::persist_workspace_folders(state);
         return jobs::enqueue(
             state,
             GitJob::WorkspaceCommit {
@@ -591,8 +591,7 @@ pub(crate) fn default_identity_task() -> Task<Message> {
 #[cfg(test)]
 fn saved_collections(state: &AppState, repo_id: &str) -> Vec<ImportedCollection> {
     let ids = owned_collection_ids(state, repo_id);
-    let store = state.store.as_ref().expect("tests boot with a store");
-    store.now(move |s| jobs::read_collections(s, &ids))
+    jobs::read_collections(state, &ids).expect("owned collections are in state")
 }
 
 /// The collections `repo_id` holds. Local holds every one no other
@@ -813,9 +812,21 @@ mod unsaved_tab_tests {
         req.id = "r1".into();
         req.url = "https://saved.example".into();
         req.pre_request_script = "print(\"saved\")".into();
-        let db = state.db();
-        crate::services::storage::create_collection(&db, &col).unwrap();
-        crate::services::storage::create_request(&db, &req).unwrap();
+        // The collection is a folder in the workspace, as boot reads it.
+        let root = state.workspace_dir.join("collections/c");
+        crate::services::storage::collection_folder::create(&root, "c").unwrap();
+        crate::services::storage::collection_folder::write(
+            &root,
+            &col,
+            &[],
+            std::slice::from_ref(&req),
+            Some(&[]),
+            nyawit_formats::import::ExportOptions {
+                include_secrets: true,
+            },
+        )
+        .unwrap();
+        state.folder_collections.insert("c".into(), root);
         state.collections.push(col);
         state.requests.entry("c".into()).or_default().push(req);
 
@@ -841,8 +852,12 @@ mod unsaved_tab_tests {
         let request = &committed[0].requests[0];
         assert_eq!(request.url, "https://saved.example");
         assert_eq!(request.pre_request_script, "print(\"saved\")");
-        let in_db = crate::services::storage::get_requests(&state.db(), "c").unwrap();
-        assert_eq!(in_db[0].url, "https://saved.example");
+        let root = state.folder_collections["c"].clone();
+        let in_folder = crate::services::storage::collection_folder::read(&root).unwrap();
+        assert_eq!(
+            in_folder.collections[0].all_requests()[0].url,
+            "https://saved.example"
+        );
         assert!(
             state.tabs.active_tab().modified,
             "the tab keeps its unsaved edits"

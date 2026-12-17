@@ -554,6 +554,16 @@ pub enum ResponseMsg {
     SearchPrev,
     /// Show or hide the raw error on the failure card.
     FailureDetailsToggled,
+    /// Bruno's Save Response: name the current response as an example
+    /// on its saved request.
+    SaveAsExample,
+    ExampleNameChanged(String),
+    ExampleDescriptionChanged(String),
+    ExampleSaveConfirmed,
+    ExampleDialogClosed,
+    ExampleDeleted,
+    /// Bruno's Try: open the example's request in a transient tab.
+    ExampleTried,
 }
 
 /// A cell of a key-value table's placeholder row.

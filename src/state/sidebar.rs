@@ -156,9 +156,6 @@ pub enum Clash {
     /// It is collection `name` already here, with `requests` requests: it
     /// can replace it or come in as a copy.
     Replaces { name: String, requests: usize },
-    /// Some of its folder or request ids belong to other collections, so
-    /// only a copy with fresh ids leaves those intact.
-    SharesIds,
 }
 
 /// An imported collection waiting for its clash to be resolved, and the
@@ -179,7 +176,6 @@ pub struct ImportClash {
 pub enum CollectionLocationKind {
     InsideWorkspace,
     ExternalFolder,
-    NativeWorkspace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +197,18 @@ pub struct SaveDialog {
     /// Opened from the close-tab prompt's Save: the tab this dialog was
     /// opened for closes right after it is saved, as in Bruno.
     pub close_after_save: bool,
+}
+
+/// Bruno's response-example dialog: saving the current response as a
+/// named example on its request (`index: None`), or viewing one saved
+/// example (rename in place, delete, or Try it in a transient tab).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExampleDialog {
+    pub collection_id: String,
+    pub request_id: String,
+    pub index: Option<usize>,
+    pub name: String,
+    pub description: String,
 }
 
 /// The header's "New folder" dialog: a name and where the folder goes.

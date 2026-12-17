@@ -2,9 +2,9 @@
 //! starts, not when it was queued, so a refresh waiting behind a pull
 //! writes what the pull brought in.
 //!
-//! The collections a job writes to git are read by id on the store thread,
-//! after every write queued before, and serialized on the blocking pool:
-//! nothing the size of a collection is copied on the UI thread.
+//! The collections a job writes to git are snapshotted from state when
+//! the job starts — the folders on disk already hold them — and
+//! serialized on the blocking pool.
 
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -170,9 +170,9 @@ fn blocking(work: impl FnOnce() -> GitMsg + Send + 'static) -> Work {
     })
 }
 
-/// `work` with the working tree `repo` should hold. Without a readable
-/// store nothing is written: a tree missing collections would delete their
-/// files.
+/// `work` with the working tree `repo` should hold. A collection the
+/// state no longer holds stops the write: a tree missing collections
+/// would delete their files.
 fn with_tree(
     state: &AppState,
     repo: &str,
@@ -182,15 +182,8 @@ fn with_tree(
     let ids = super::owned_collection_ids(state, repo);
     let pre_request_script = state.global_pre_request_editor.text();
     let test_script = state.global_test_editor.text();
-    let saved = state
-        .store
-        .as_ref()
-        .map(|store| store.read(move |s| read_collections(s, &ids)));
+    let collections = read_collections(state, &ids);
     Some(Box::pin(async move {
-        let collections = match saved {
-            Some(saved) => saved.await,
-            None => Err("no saved collections to write: storage is unavailable".to_owned()),
-        };
         match collections {
             Ok(collections) => {
                 let tree = Tree {
@@ -201,30 +194,27 @@ fn with_tree(
                 };
                 blocking(move || work(tree)).await
             }
-            Err(e) => GitMsg::Error(e),
+            Err(e) => GitMsg::Error(e.to_string()),
         }
     }))
 }
 
-/// The collections `ids` names, as saved. Every one must be found: a
-/// collection not saved yet must not read as one to delete from git.
+/// The collections `ids` names, from state. Every one must be found: a
+/// collection missing here must not read as one to delete from git.
 pub(super) fn read_collections(
-    store: &crate::services::storage::FileStore,
+    state: &AppState,
     ids: &[String],
 ) -> Result<Vec<ImportedCollection>, StoreError> {
-    use nyawit_core::store::WorkspaceStore as _;
-    let workspace = store.load_workspace()?;
     let mut out = Vec::with_capacity(ids.len());
-    for collection in workspace.collections.iter().filter(|c| ids.contains(&c.id)) {
-        let requests: Vec<_> = workspace
+    for collection in state.collections.iter().filter(|c| ids.contains(&c.id)) {
+        let requests = state
             .requests
-            .iter()
-            .filter(|r| r.collection_id == collection.id)
+            .get(&collection.id)
             .cloned()
-            .collect();
+            .unwrap_or_default();
         out.push(ImportedCollection::from_parts(
             collection.clone(),
-            &workspace.groups,
+            &state.groups,
             &requests,
         ));
     }
@@ -245,8 +235,15 @@ pub(super) fn collection_of(repo: &str) -> Option<&str> {
 
 pub(super) fn collection_dir_for(state: &AppState, name: &str, id: &str) -> PathBuf {
     state
-        .workspace_dir
-        .join(nyawit_store::file_workspace::collection_rel_dir(name, id))
+        .folder_collections
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| {
+            state
+                .workspace_dir
+                .join("collections")
+                .join(nyawit_formats::import::bruno::slug(name))
+        })
 }
 
 pub(super) fn is_folder_repo(state: &AppState, repo: &str) -> bool {
@@ -304,11 +301,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_collection_missing_from_the_store_stops_the_write() {
+    fn a_collection_missing_from_state_stops_the_write() {
         let dir = crate::test_support::TempDir::new("git-jobs-unsaved");
         let state = crate::app::boot::load(dir.path().to_path_buf());
-        let store = state.store.as_ref().unwrap();
-        let read = store.now(|s| Ok(read_collections(s, &["unsaved".to_owned()])));
+        let read = read_collections(&state, &["unsaved".to_owned()]);
         assert!(
             read.is_err(),
             "a short list would delete the collection's file"

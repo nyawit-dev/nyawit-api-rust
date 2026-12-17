@@ -121,14 +121,36 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 collection_id: collection_id.clone(),
             }));
         }
-        RowKind::Empty { .. } => {}
+        RowKind::Example { .. } | RowKind::Empty { .. } => {}
     }
     menu::panel(t, entries, ROW_MENU_WIDTH)
 }
 
 /// The sidebar header's "New" menu. "New folder" asks where the folder goes.
 pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
+    // Bruno's "+" menu order: Create Collection, Open Collection,
+    // Import Collection, then the request/folder creators.
     let mut entries = vec![
+        Item::new(
+            t!("sidebar.collections.menu.new_collection").to_string(),
+            Message::Sidebar(SidebarMsg::NewCollection),
+        )
+        .icon(icons::folder_plus())
+        .into(),
+        Item::new(
+            t!("sidebar.collections.menu.open_project_folder").to_string(),
+            Message::Import(ImportMsg::ImportCollectionFolder),
+        )
+        .icon(icons::folder())
+        .into(),
+        Item::new(
+            t!("sidebar.collections.menu.import_curl").to_string(),
+            Message::Request(RequestMsg::OpenImportDialog),
+        )
+        .icon(icons::import())
+        .shortcut(shortcut("I"))
+        .into(),
+        Entry::Separator,
         Item::new(
             t!("sidebar.collections.menu.new_request").to_string(),
             Message::Request(RequestMsg::NewTab),
@@ -137,28 +159,22 @@ pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Messag
         .shortcut(shortcut("T"))
         .into(),
         Item::new(
-            "New WebSocket request",
+            "New WebSocket Request",
             Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::WebSocket)),
         )
         .icon(icons::file_plus())
         .into(),
         Item::new(
-            "New SSE request",
+            "New SSE Request",
             Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Sse)),
         )
         .icon(icons::file_plus())
         .into(),
         Item::new(
-            "New gRPC request",
+            "New gRPC Request",
             Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc)),
         )
         .icon(icons::file_plus())
-        .into(),
-        Item::new(
-            t!("sidebar.collections.menu.new_collection").to_string(),
-            Message::Sidebar(SidebarMsg::NewCollection),
-        )
-        .icon(icons::folder_plus())
         .into(),
         Item::new(
             t!("sidebar.collections.menu.new_folder").to_string(),
@@ -167,19 +183,6 @@ pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Messag
         .icon(icons::folder())
         .into(),
         Entry::Separator,
-        Item::new(
-            t!("sidebar.collections.menu.import_curl").to_string(),
-            Message::Request(RequestMsg::OpenImportDialog),
-        )
-        .icon(icons::import())
-        .shortcut(shortcut("I"))
-        .into(),
-        Item::new(
-            t!("sidebar.collections.menu.open_project_folder").to_string(),
-            Message::Import(ImportMsg::ImportCollectionFolder),
-        )
-        .icon(icons::folder())
-        .into(),
         Item::new(
             t!("sidebar.action.export").to_string(),
             Message::Import(ImportMsg::ExportAllCollections),

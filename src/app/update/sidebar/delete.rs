@@ -201,6 +201,8 @@ fn delete_folder(state: &mut AppState, id: &str) {
     state.groups.retain(|g| !group_ids.contains(&g.id));
     close_menu_if(state, |menu| group_ids.iter().any(|g| g == menu));
     state.write(vec![Change::DeleteGroup { id: id.to_owned() }]);
+    // The folder files are the collection: the deletion lands there now.
+    crate::app::boot::persist_workspace_folders(state);
 }
 
 fn delete_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Message> {
@@ -214,6 +216,7 @@ fn delete_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<M
     let tabs = detach_tabs(state, &HashSet::from([id.to_owned()]));
     close_menu_if(state, |menu| menu == id);
     state.write(vec![Change::DeleteRequest { id: id.to_owned() }]);
+    crate::app::boot::persist_workspace_folders(state);
     offer_undo(
         state,
         Deleted::Request {
@@ -240,6 +243,7 @@ fn delete_environment(state: &mut AppState, id: &str) -> Task<Message> {
     }
     close_menu_if(state, |menu| menu == id);
     state.write(vec![Change::DeleteEnvironment { id: id.to_owned() }]);
+    crate::app::boot::persist_workspace_folders(state);
     offer_undo(state, Deleted::Environment { env, index })
 }
 
@@ -296,6 +300,7 @@ fn undo(state: &mut AppState) {
                 .entry(request.collection_id.clone())
                 .or_default();
             siblings.insert(index.min(siblings.len()), *request);
+            crate::app::boot::persist_workspace_folders(state);
         }
         Deleted::Environment { mut env, index } => {
             env.is_active &= !state.environments.iter().any(|e| e.is_active);
@@ -303,6 +308,7 @@ fn undo(state: &mut AppState) {
             state
                 .environments
                 .insert(index.min(state.environments.len()), env);
+            crate::app::boot::persist_workspace_folders(state);
         }
     }
 }

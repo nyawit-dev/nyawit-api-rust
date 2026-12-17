@@ -1,7 +1,7 @@
 //! Bruno collections in `OpenCollection` YAML (a bundled collection, a
-//! single request or an environment), in and out. Bruno's former `.bru`
-//! DSL format is no longer read or written: the YAML format is the one
-//! Bruno itself now uses, and it exports as one bundled document.
+//! single request or an environment), in and out. YAML is the format
+//! Bruno itself now writes; legacy `.bru` trees are read by
+//! [`super::bru`] and migrate to YAML on save.
 //!
 //! Nyawit API
 //! requests have no documentation or tags fields and only pre-request and
@@ -18,11 +18,12 @@
 //! carries a path), so they are not exported.
 
 use std::collections::HashMap;
+use std::str::FromStr;
 
 use serde_json::{Value, json};
 
 use nyawit_core::domain::{
-    collection::{Collection, SavedRequest},
+    collection::{Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest},
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
@@ -283,7 +284,9 @@ fn non_default_settings(rows: &[(String, String)]) -> Vec<String> {
             key != "timeout"
                 && !matches!(
                     (key.as_str(), value),
-                    ("followRedirects" | "encodeUrl", "true") | ("maxRedirects", "5")
+                    ("followRedirects" | "encodeUrl", "true")
+                        | ("maxRedirects", "5")
+                        | ("forwardAuthorizationHeader", "true" | "false")
                 )
         })
         .map(|(key, value)| format!("{key}: {}", value.trim()))
@@ -379,23 +382,12 @@ fn oauth2_token_auth(
 }
 
 /// The auth a request ends up with, resolving `inherit` against its parent.
-fn resolve_auth(
-    own: Option<AuthSetting>,
-    inherited: &Inherited,
-    name: &str,
-    warnings: &mut Vec<String>,
-) -> Auth {
+fn resolve_auth(own: Option<AuthSetting>, inherited: &Inherited) -> Auth {
     match own {
         Some(AuthSetting::Set(auth)) => auth,
-        Some(AuthSetting::Inherit) => match &inherited.auth {
-            Some(auth) => auth.clone(),
-            None => {
-                warnings.push(format!(
-                    "\"{name}\" inherits its auth, but this file holds no collection or folder auth to inherit, so it was imported without auth"
-                ));
-                Auth::None
-            }
-        },
+        // Bruno writes `auth: inherit` on every new request; with no
+        // collection or folder auth above it, that simply means none.
+        Some(AuthSetting::Inherit) => inherited.auth.clone().unwrap_or(Auth::None),
         None => Auth::None,
     }
 }
@@ -708,10 +700,12 @@ fn yaml_environments(root: &Value) -> Vec<AppEnvironment> {
 
 /// A YAML environment file on its own, when `root` is one.
 fn yaml_environment_only(root: &Value) -> Option<ImportOutcome> {
+    // Bruno creates an environment as just `name: dev` before any
+    // variable is added; that is an environment too.
     if field(root, "opencollection").is_some()
         || field(root, "items").is_some()
         || field(root, "info").is_some()
-        || field(root, "variables").is_none()
+        || (field(root, "variables").is_none() && field(root, "name").is_none())
     {
         return None;
     }
@@ -776,7 +770,7 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
     let mut collection_variables: HashMap<String, String> = collection_variables;
 
     let (requests, groups) = if single_request {
-        let request = importer.request(&root, None, 0, &inherited);
+        let request = importer.request(&root, None, seq_of(&info, 0), &inherited);
         (request.into_iter().collect(), Vec::new())
     } else {
         match field(&root, "items").and_then(Value::as_array) {
@@ -1041,7 +1035,7 @@ impl YamlImporter {
 
         let own_auth =
             field(&http, "auth").and_then(|auth| yaml_auth(auth, &name, &mut self.warnings));
-        resolve_auth(own_auth, inherited, &name, &mut self.warnings).apply_to(&mut req);
+        resolve_auth(own_auth, inherited).apply_to(&mut req);
 
         yaml_body(&http, &name, &mut self.warnings).apply_to(&mut req);
 
@@ -1056,16 +1050,7 @@ impl YamlImporter {
             yaml_settings_rows(field(item, "settings").or_else(|| field(&http, "settings")));
         warn_settings(&mut self.warnings, &name, &settings_rows);
         req.timeout_ms = yaml_timeout(&settings_rows);
-        let examples = field(item, "examples").or_else(|| field(&http, "examples"));
-        if examples.is_some_and(|examples| match examples {
-            Value::Array(examples) => !examples.is_empty(),
-            Value::Object(examples) => !examples.is_empty(),
-            _ => true,
-        }) {
-            self.warnings.push(format!(
-                "\"{name}\" has saved response examples, which Nyawit API requests can't store, so they were not imported"
-            ));
-        }
+        req.examples = yaml_examples(field(item, "examples").or_else(|| field(&http, "examples")));
         Some(req)
     }
 
@@ -1920,7 +1905,8 @@ fn yaml_auth_value(req: &SavedRequest) -> Value {
             "subject": req.jwt_subject,
             "algorithm": req.jwt_algo,
         }),
-        AuthType::None | AuthType::Cookie => json!({ "type": "none" }),
+        AuthType::None => json!("inherit"),
+        AuthType::Cookie => json!({ "type": "none" }),
     }
 }
 
@@ -1958,15 +1944,162 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
     }
 }
 
+/// Bruno's saved response examples on a request, in the shape
+/// `@usebruno/filestore` writes: name/description, the request as sent,
+/// and the response (status, statusText, headers, body type + data).
+fn yaml_examples(value: Option<&Value>) -> Vec<RequestExample> {
+    let Some(Value::Array(examples)) = value else {
+        return Vec::new();
+    };
+    examples
+        .iter()
+        .map(|example| {
+            let request = field(example, "request").cloned().unwrap_or(Value::Null);
+            let response = field(example, "response").cloned().unwrap_or(Value::Null);
+            let body = field(&request, "body").cloned().unwrap_or(Value::Null);
+            let response_body = field(&response, "body").cloned().unwrap_or(Value::Null);
+            RequestExample {
+                name: text_of(field(example, "name")),
+                description: text_of(field(example, "description")),
+                request: ExampleRequest {
+                    method: HttpMethod::from_str(
+                        &text_of(field(&request, "method")).to_ascii_uppercase(),
+                    )
+                    .unwrap_or(HttpMethod::Get),
+                    url: text_of(field(&request, "url")),
+                    headers: rows(field(&request, "headers"))
+                        .iter()
+                        .map(|(k, v, e)| key_value(k, v, *e))
+                        .collect(),
+                    params: rows(field(&request, "params"))
+                        .iter()
+                        .map(|(k, v, e)| key_value(k, v, *e))
+                        .collect(),
+                    body_type: body_type_of(&text_of(field(&body, "type"))),
+                    body: text_of(field(&body, "data").or_else(|| field(&body, "content"))),
+                },
+                response: ExampleResponse {
+                    status: field(&response, "status")
+                        .and_then(Value::as_u64)
+                        .and_then(|status| u16::try_from(status).ok())
+                        .unwrap_or(200),
+                    status_text: text_of(
+                        field(&response, "statusText").or_else(|| field(&response, "status_text")),
+                    ),
+                    headers: rows(field(&response, "headers"))
+                        .iter()
+                        .map(|(k, v, e)| key_value(k, v, *e))
+                        .collect(),
+                    body_type: text_of(field(&response_body, "type")),
+                    body: text_of(
+                        field(&response_body, "data").or_else(|| field(&response_body, "content")),
+                    ),
+                },
+            }
+        })
+        .collect()
+}
+
+fn body_type_of(name: &str) -> BodyType {
+    match name.to_ascii_lowercase().as_str() {
+        "json" => BodyType::Json,
+        "graphql" => BodyType::GraphQL,
+        "multipart-form" | "form-urlencoded" | "formdata" | "form" => BodyType::FormData,
+        "none" | "" => BodyType::None,
+        _ => BodyType::Text,
+    }
+}
+
+fn body_type_name(body_type: &BodyType) -> &'static str {
+    match body_type {
+        BodyType::None => "none",
+        BodyType::Json => "json",
+        BodyType::Text => "text",
+        BodyType::GraphQL => "graphql",
+        BodyType::FormData => "multipart-form",
+    }
+}
+
+/// Examples as Bruno writes them in the request file.
+fn yaml_examples_value(examples: &[RequestExample]) -> Value {
+    Value::Array(
+        examples
+            .iter()
+            .map(|example| {
+                let mut value = json!({ "name": example.name });
+                if !example.description.is_empty() {
+                    value["description"] = json!(example.description);
+                }
+                let mut request = json!({
+                    "url": example.request.url,
+                    "method": example.request.method.as_str(),
+                });
+                if !example.request.headers.is_empty() {
+                    request["headers"] = Value::Array(yaml_rows(&example.request.headers));
+                }
+                if !example.request.params.is_empty() {
+                    request["params"] = Value::Array(
+                        example
+                            .request
+                            .params
+                            .iter()
+                            .map(|param| {
+                                let mut row = json!({
+                                    "name": param.key,
+                                    "value": param.value,
+                                    "type": "query",
+                                });
+                                if !param.enabled {
+                                    row["disabled"] = json!(true);
+                                }
+                                row
+                            })
+                            .collect(),
+                    );
+                }
+                if example.request.body_type != BodyType::None || !example.request.body.is_empty() {
+                    request["body"] = json!({
+                        "type": body_type_name(&example.request.body_type),
+                        "data": example.request.body,
+                    });
+                }
+                value["request"] = request;
+                let mut response = json!({ "status": example.response.status });
+                if !example.response.status_text.is_empty() {
+                    response["statusText"] = json!(example.response.status_text);
+                }
+                if !example.response.headers.is_empty() {
+                    response["headers"] = Value::Array(yaml_rows(&example.response.headers));
+                }
+                response["body"] = json!({
+                    "type": if example.response.body_type.is_empty() {
+                        "text"
+                    } else {
+                        example.response.body_type.as_str()
+                    },
+                    "data": example.response.body,
+                });
+                value["response"] = response;
+                value
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
     let (url, params) = export_url(req);
     let mut http = json!({
         "method": req.method.as_str(),
         "url": url,
-        "headers": yaml_rows(&export_headers(req)),
-        "body": yaml_body_value(req),
         "auth": yaml_auth_value(req),
     });
+    let headers = export_headers(req);
+    if !headers.is_empty() {
+        http["headers"] = Value::Array(yaml_rows(&headers));
+    }
+    if req.body_type != BodyType::None {
+        http["body"] = yaml_body_value(req);
+    }
     if !params.is_empty() {
         http["params"] = Value::Array(
             params
@@ -1985,12 +2118,19 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
                 .collect(),
         );
     }
-    if let Some(timeout) = req.timeout_ms {
-        http["settings"] = json!({ "timeout": timeout });
-    }
+
     let mut item = json!({
         "info": { "name": req.name, "type": "http", "seq": seq },
         "http": http,
+        // Bruno writes the request settings at the top level, defaults
+        // included; timeout 0 is the app-wide default.
+        "settings": {
+            "encodeUrl": true,
+            "timeout": req.timeout_ms.unwrap_or(0),
+            "followRedirects": true,
+            "maxRedirects": 5,
+            "forwardAuthorizationHeader": false,
+        },
     });
     let mut scripts = Vec::new();
     if !req.pre_request_script.is_empty() {
@@ -2001,6 +2141,9 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
     }
     if !scripts.is_empty() {
         item["runtime"] = json!({ "scripts": scripts });
+    }
+    if !req.examples.is_empty() {
+        item["examples"] = yaml_examples_value(&req.examples);
     }
     item
 }
@@ -2224,7 +2367,6 @@ http:
             "documentation",
             "followRedirects: false",
             "encodeUrl: false",
-            "saved response examples",
             "digest auth",
             "file body",
             "multipart form with no file field",
@@ -2245,6 +2387,11 @@ http:
             "timeout is stored now:\n{warnings}"
         );
         assert_eq!(request(ic, "Nested Basic").timeout_ms, Some(5000));
+        // Saved response examples are stored now, not warned about.
+        let examples = &request(ic, "Nested Basic").examples;
+        assert_eq!(examples.len(), 1);
+        assert_eq!(examples[0].name, "ok");
+        assert_eq!(examples[0].response.status, 200);
         assert_eq!(request(ic, "First").timeout_ms, None);
 
         // Folders and requests interleave by seq, at the top and inside Mid.

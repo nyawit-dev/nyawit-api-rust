@@ -117,16 +117,6 @@ impl Store {
         }
         failed
     }
-
-    /// Runs `job` on the store at once, waiting for it: for tests that set
-    /// up or inspect the database.
-    #[cfg(test)]
-    pub(crate) fn now<T: Send + 'static>(
-        &self,
-        job: impl FnOnce(&mut FileStore) -> Result<T, StoreError> + Send + 'static,
-    ) -> T {
-        self.thread.run_blocking(job).expect("the store job runs")
-    }
 }
 
 impl Drop for Store {

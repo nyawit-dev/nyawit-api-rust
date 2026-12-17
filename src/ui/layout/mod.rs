@@ -77,6 +77,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::collection_location_dialog(state)
     } else if state.sidebar.folder_dialog.is_some() {
         dialogs::folder_dialog(state)
+    } else if state.example_dialog.is_some() {
+        dialogs::example_dialog(state)
     } else if state.save_dialog.is_some() {
         dialogs::save_dialog(state)
     } else if state.workspace_dialog.is_some() {

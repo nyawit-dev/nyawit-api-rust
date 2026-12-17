@@ -117,7 +117,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
 
 fn add(state: &mut AppState, outcome: ImportOutcome) {
     outcome.log_warnings();
-    let bruno_only = crate::app::boot::bruno_only_workspace(state);
+    let bruno = crate::app::boot::bruno_workspace_writable(state);
     let mut added_global_env = false;
     let seed = state.workspace_dir.to_string_lossy().replace('\\', "/");
     for mut env in outcome.environments {
@@ -127,9 +127,11 @@ fn add(state: &mut AppState, outcome: ImportOutcome) {
         // The seeded global environment is always present but inactive, so
         // "no environment yet" means none active, not an empty list.
         env.is_active = !state.environments.iter().any(|e| e.is_active);
-        if bruno_only {
-            env.id =
-                nyawit_store::collection_folder::stable_id(&format!("environment:{seed}:{}", env.name));
+        if bruno {
+            env.id = nyawit_store::collection_folder::stable_id(&format!(
+                "environment:{seed}:{}",
+                env.name
+            ));
             state
                 .folder_environments
                 .insert(env.id.clone(), state.workspace_dir.clone());
@@ -641,8 +643,8 @@ mod tests {
         let mut collection = crate::test_support::sample_collection();
         collection.requests[0].auth_type = crate::domain::request::AuthType::Bearer;
         collection.requests[0].bearer_token = "s3cret-token".into();
-        let id = collection.collection.id.clone();
         crate::app::tree::insert_collection(&mut state, collection);
+        let id = state.collections[0].id.clone();
         let send = |state: &mut crate::app::AppState, msg| {
             let _ = crate::app::update::update(state, crate::message::Message::Import(msg));
         };

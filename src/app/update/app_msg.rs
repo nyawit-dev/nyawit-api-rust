@@ -533,9 +533,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         crate::app::boot::bruno_state_root(&state.data_dir, &reload_dir);
                     let loaded = crate::app::boot::load_workspace(
                         &reload_dir,
+                        &state.workspaces.active().name.clone(),
                         true,
                         Some(&state.collection_folders),
-                        state_root.as_deref(),
+                        &state_root,
                     );
                     if loaded.storage_error.is_none()
                         && loaded.store.is_some()
@@ -885,7 +886,7 @@ mod watcher_tests {
             .push(crate::domain::collection::Collection::new(
                 "Watch Me".into(),
             ));
-        crate::app::boot::persist_file_workspace(&state);
+        crate::app::boot::persist_workspace_folders(&state);
         let file = std::fs::read_dir(state.workspace_dir.join("collections"))
             .unwrap()
             .flatten()

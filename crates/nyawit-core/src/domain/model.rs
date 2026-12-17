@@ -40,6 +40,9 @@ pub struct Request {
     /// Per-request send timeout in milliseconds; `None` uses the caller's
     /// default. See [`SavedRequest::timeout_ms`].
     pub timeout_ms: Option<u64>,
+    /// Saved response examples carried with the request, as Bruno
+    /// keeps them on it.
+    pub examples: Vec<super::collection::RequestExample>,
 }
 
 /// The pre-request and test scripts.
@@ -496,6 +499,7 @@ impl From<SavedRequest> for Request {
                 test: r.test_script,
             },
             timeout_ms: r.timeout_ms,
+            examples: r.examples,
         }
     }
 }
@@ -548,6 +552,7 @@ impl From<Request> for SavedRequest {
             oauth_access_token: oauth2.access_token,
             oauth_refresh_token: oauth2.refresh_token,
             oauth_expires_at: oauth2.expires_at,
+            examples: r.examples,
         }
     }
 }

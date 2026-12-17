@@ -601,18 +601,27 @@ fn git_working_tree_golden_matches_writer() {
 #[test]
 fn environments_round_trip_through_files() {
     let dir = TempDir::new("env-file-roundtrip");
-    let store = storage::open(dir.path()).unwrap();
-    for env in environments() {
-        storage::save_environment(&store, &env).unwrap();
-    }
-    let loaded = storage::get_environments(&store).unwrap();
+    storage::bruno_workspace::create(dir.path(), "WS").unwrap();
+    storage::bruno_workspace::write_global_environments(dir.path(), &environments()).unwrap();
+    let loaded = storage::bruno_workspace::global_environments(dir.path());
     assert_eq!(loaded.len(), 2);
-    let active = loaded.iter().find(|e| e.is_active).unwrap();
-    assert_eq!(active.name, "Production");
-    assert_eq!(active.variables["token"], "{{vault_token}}");
-    assert_eq!(active.variables["empty"], "");
-    for (got, want) in loaded.iter().zip(environments()) {
-        assert_eq!(got.variables, want.variables);
+    // Which environment is active is local state, not a file field;
+    // the files carry names and variables only.
+    let production = loaded.iter().find(|e| e.name == "Production").unwrap();
+    assert_eq!(production.variables["token"], "{{vault_token}}");
+    assert_eq!(production.variables["empty"], "");
+    for want in environments() {
+        let got = loaded.iter().find(|e| e.name == want.name).unwrap();
+        for (name, value) in &want.variables {
+            // Credential-named values are secrets in the file and do
+            // not come back; placeholders and plain values do.
+            let expected = if name == "token" && !value.starts_with("{{") {
+                ""
+            } else {
+                value.as_str()
+            };
+            assert_eq!(got.variables[name], expected, "{name}");
+        }
     }
 }
 

@@ -111,35 +111,35 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         );
     }
     // Live watcher for the workspace folder: external edits (another
-    // editor, a terminal `git pull`) otherwise only appear on the next
-    // open/switch. Subscribed whenever the active folder is a file
-    // workspace; the stream itself polls every ~2 s and reports confirmed
-    // changes — the handler decides whether reloading is safe right now.
-    // Deliberately not gated on dialogs: dropping this subscription under
-    // a dialog would restart the stream afterwards, and reopening the
-    // file workspace refreshes its index, silently consuming the very
-    // change that should reload. Deferral lives in the handler instead.
-    if nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir) {
+    // editor, a terminal `git pull`, Bruno itself) otherwise only appear
+    // on the next open/switch. The stream polls file stamps every ~2 s
+    // and reports confirmed changes — the handler decides whether
+    // reloading is safe right now. Deliberately not gated on dialogs:
+    // dropping this subscription under a dialog would restart the stream
+    // afterwards and re-baseline it, silently consuming the very change
+    // that should reload. Deferral lives in the handler instead.
+    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
         all.push(Subscription::run_with(
             WorkspaceWatcher {
                 dir: state.workspace_dir.clone(),
-                folder: false,
                 generation: state.watch_generation.get(),
             },
             workspace_watch_stream,
         ));
     }
-    // One watcher per distinct Bruno-style collection folder: external
-    // edits there reload the same way (the handler re-reads every
-    // folder). Folder mode polls file stamps instead of a workspace
-    // index, which a collection folder does not have.
+    // One watcher per distinct collection folder outside the workspace:
+    // external edits there reload the same way (the handler re-reads
+    // every folder). Folders inside the workspace are already covered
+    // by the workspace watcher above.
     let folder_roots: std::collections::BTreeSet<std::path::PathBuf> =
         state.folder_collections.values().cloned().collect();
-    for root in folder_roots {
+    for root in folder_roots
+        .into_iter()
+        .filter(|root| !root.starts_with(&state.workspace_dir))
+    {
         all.push(Subscription::run_with(
             WorkspaceWatcher {
                 dir: root,
-                folder: true,
                 generation: state.watch_generation.get(),
             },
             workspace_watch_stream,
@@ -307,24 +307,21 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
     )
 }
 
-/// Identity + inputs for the workspace-folder watcher subscription. `Hash`
-/// drives subscription identity, so the stream (and the open file
-/// workspace it holds) is kept alive while this workspace stays active
-/// and replaced when the user switches to another one.
+/// Identity + inputs for the folder watcher subscription. `Hash` drives
+/// subscription identity, so the stream is kept alive while this folder
+/// stays active and replaced when the user switches workspace.
 #[derive(Hash)]
 struct WorkspaceWatcher {
     dir: std::path::PathBuf,
-    /// A Bruno-style collection folder: poll YAML file stamps instead of
-    /// a `FileWorkspace` index (which a collection folder hasn't got).
-    folder: bool,
     /// Bumped by the handler after a successful reload: restarting the
     /// stream re-baselines it on the just-loaded disk state, instead of
     /// re-reporting that same change every poll forever.
     generation: u64,
 }
 
-/// `(path, mtime-nanos, size)` of every YAML file under a collection
-/// folder, sorted — the stamp set folder-mode polling diffs.
+/// `(path, mtime-nanos, size)` of every collection file (YAML, legacy
+/// `.bru`, `bruno.json`) under a folder, sorted — the stamp set polling
+/// diffs.
 fn folder_snapshot(root: &std::path::Path) -> Vec<(std::path::PathBuf, u64, u64)> {
     fn collect(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, u64, u64)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -343,7 +340,7 @@ fn folder_snapshot(root: &std::path::Path) -> Vec<(std::path::PathBuf, u64, u64)
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
-                Some("yml" | "yaml")
+                Some("yml" | "yaml" | "bru" | "json")
             ) && let Ok(meta) = entry.metadata()
             {
                 let mtime = meta
@@ -361,139 +358,67 @@ fn folder_snapshot(root: &std::path::Path) -> Vec<(std::path::PathBuf, u64, u64)
     out
 }
 
-/// Polls the workspace folder every ~2 s for changes made outside the app
-/// and reports each confirmed change as `AppMsg::WorkspaceFilesChanged`.
-///
-/// The stream holds one opened `FileWorkspace` for its whole life: polling
-/// a fresh instance would be useless, because `open` refreshes the index,
-/// consuming exactly the divergence `poll_changes` reports. Holding the
-/// instance keeps it stale in the right way — until the handler reloads
-/// (which reopens and refreshes) or the app itself writes through
-/// `sync_from` (whose final refresh brings the index back in step, so our
-/// own autosave writes never look like external edits).
+/// Polls a folder every ~2 s for changes made outside the app and
+/// reports each confirmed change as `AppMsg::WorkspaceFilesChanged`.
 ///
 /// A change is only reported once the same set of paths shows up on two
-/// consecutive polls. Our own writes pass through a brief window where
-/// the files already changed but the index refresh has not landed; that
-/// transient divergence is gone by the next poll, while a real external
-/// edit (or a `git pull`) is stable. While a reported change stays
-/// unloaded (the handler deferred it), it is re-reported each tick; the
-/// handler is responsible for not nagging about it.
+/// consecutive polls: our own writes pass through a brief window where
+/// files changed but the write has not landed everywhere, while a real
+/// external edit (or a `git pull`) is stable. While a reported change
+/// stays unloaded (the handler deferred it), it is re-reported each
+/// tick; the handler is responsible for not nagging about it.
 fn workspace_watch_stream(
     watcher: &WorkspaceWatcher,
 ) -> impl iced::futures::Stream<Item = Message> + use<> {
     let dir = watcher.dir.clone();
-    let folder = watcher.folder;
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            use nyawit_store::file_workspace::FileWorkspace;
-
-            let mut files: Option<FileWorkspace> = None;
             let mut last_snapshot: Option<Vec<(std::path::PathBuf, u64, u64)>> = None;
             let mut last: Vec<std::path::PathBuf> = Vec::new();
             let mut streak: u32 = 0;
-            let mut warned = false;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let for_open = dir.clone();
-                // Folder mode: diff YAML stamps against the last poll.
-                // Our own writes show up here too (there is no index to
-                // refresh), which costs one redundant reload per manual
-                // save — the snapshot is stable right after, so it
-                // cannot loop.
-                let result: Result<Vec<std::path::PathBuf>, String> = if folder {
-                    let polled =
-                        tokio::task::spawn_blocking(move || folder_snapshot(&for_open)).await;
-                    match polled {
-                        Ok(snapshot) => {
-                            let changed = match &last_snapshot {
-                                None => Vec::new(),
-                                Some(previous) => previous
-                                    .iter()
-                                    .chain(snapshot.iter())
-                                    .map(|(path, _, _)| path.clone())
-                                    .collect::<std::collections::BTreeSet<_>>()
-                                    .into_iter()
-                                    .filter(|path| {
-                                        previous.iter().find(|(p, _, _)| p == path)
-                                            != snapshot.iter().find(|(p, _, _)| p == path)
-                                    })
-                                    .collect(),
-                            };
-                            last_snapshot = Some(snapshot);
-                            Ok(changed)
-                        }
-                        Err(_) => Err("the collection folder poll didn't finish".to_owned()),
+                let for_poll = dir.clone();
+                let polled = tokio::task::spawn_blocking(move || folder_snapshot(&for_poll)).await;
+                let changed: Vec<std::path::PathBuf> = match polled {
+                    Ok(snapshot) => {
+                        let changed = match &last_snapshot {
+                            None => Vec::new(),
+                            Some(previous) => previous
+                                .iter()
+                                .chain(snapshot.iter())
+                                .map(|(path, _, _)| path.clone())
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter()
+                                .filter(|path| {
+                                    previous.iter().find(|(p, _, _)| p == path)
+                                        != snapshot.iter().find(|(p, _, _)| p == path)
+                                })
+                                .collect(),
+                        };
+                        last_snapshot = Some(snapshot);
+                        changed
                     }
-                } else {
-                    // The workspace itself moves into the blocking task
-                    // and back out, so it stays the same (stale-index)
-                    // instance across polls.
-                    let taken = files.take();
-                    let polled = tokio::task::spawn_blocking(move || -> (
-                        Option<FileWorkspace>,
-                        Result<Vec<std::path::PathBuf>, String>,
-                    ) {
-                        let mut files = taken;
-                        if files.is_none() {
-                            match FileWorkspace::open(&for_open, "Workspace") {
-                                Ok(opened) => files = Some(opened),
-                                Err(e) => return (None, Err(e.to_string())),
-                            }
-                        }
-                        let result = files
-                            .as_ref()
-                            .expect("just opened above")
-                            .poll_changes()
-                            .map_err(|e| e.to_string());
-                        (files, result)
-                    })
-                    .await;
-                    match polled {
-                        Ok((back, result)) => {
-                            files = back;
-                            result
-                        }
-                        // The blocking task died; drop the instance and
-                        // reopen (and re-baseline) on the next tick.
-                        Err(_) => {
-                            files = None;
-                            Err("the workspace poll didn't finish".to_owned())
-                        }
-                    }
+                    Err(_) => Vec::new(),
                 };
-                match result {
-                    Ok(changed) if changed.is_empty() => {
-                        last.clear();
-                        streak = 0;
-                        warned = false;
+                if changed.is_empty() {
+                    last.clear();
+                    streak = 0;
+                } else {
+                    if changed == last {
+                        streak += 1;
+                    } else {
+                        last.clone_from(&changed);
+                        streak = 1;
                     }
-                    Ok(changed) => {
-                        warned = false;
-                        if changed == last {
-                            streak += 1;
-                        } else {
-                            last.clone_from(&changed);
-                            streak = 1;
-                        }
-                        if streak >= 2 {
-                            let msg = Message::App(AppMsg::WorkspaceFilesChanged {
-                                dir: dir.clone(),
-                                changed: changed.len(),
-                            });
-                            if output.send(msg).await.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        // Require re-confirmation after an unreadable
-                        // poll, and say so once, not every 2 s.
-                        streak = 0;
-                        if !warned {
-                            log::warn!("watching the workspace folder for changes: {e}");
-                            warned = true;
+                    if streak >= 2 {
+                        let msg = Message::App(AppMsg::WorkspaceFilesChanged {
+                            dir: dir.clone(),
+                            changed: changed.len(),
+                        });
+                        if output.send(msg).await.is_err() {
+                            break;
                         }
                     }
                 }
@@ -761,14 +686,14 @@ mod tests {
     }
 
     #[test]
-    fn the_workspace_watcher_subscribes_only_for_a_file_workspace() {
+    fn the_workspace_watcher_subscribes_only_for_a_bruno_workspace() {
         let dir = crate::test_support::TempDir::new("watcher-subscription");
         let state = crate::app::scratch_state(dir.path().to_path_buf());
         let with_manifest = subscription(&state).units();
         std::fs::remove_file(
             state
                 .workspace_dir
-                .join(nyawit_store::file_workspace::MANIFEST_FILE),
+                .join(nyawit_store::bruno_workspace::WORKSPACE_YML),
         )
         .unwrap();
         assert_eq!(

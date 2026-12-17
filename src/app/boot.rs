@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use iced::Task;
-use nyawit_core::store::Workspace;
 use nyawit_store::FileStore;
 
 use crate::{
@@ -103,57 +102,94 @@ pub(crate) struct LoadedWorkspace {
     pub session: Option<AppSession>,
 }
 
-/// The state root for a Bruno workspace folder: under the data
-/// directory, keyed by the folder — so a Bruno workspace folder holds
-/// only workspace files, no `.nyawit/`. Native workspaces keep their
-/// state in-folder (returns `None`).
-pub(crate) fn bruno_state_root(
-    data_dir: &std::path::Path,
-    workspace: &std::path::Path,
-) -> Option<std::path::PathBuf> {
-    nyawit_store::bruno_workspace::is_workspace(workspace)
-        .then(|| nyawit_store::bruno_workspace::state_dir_for(data_dir, workspace))
+/// The state root for a workspace folder: under the data directory,
+/// keyed by the folder — so a workspace folder holds only Bruno
+/// workspace files, no `.nyawit/`, exactly as Bruno keeps its state in
+/// application data.
+pub(crate) fn bruno_state_root(data_dir: &std::path::Path, workspace: &std::path::Path) -> PathBuf {
+    nyawit_store::bruno_workspace::state_dir_for(data_dir, workspace)
 }
 
-/// Where the active workspace's opened collection folder registry lives:
-/// under its Bruno state directory when it is a Bruno workspace, or in
-/// the workspace directory itself for a legacy/default native workspace.
-/// Keeping this per-workspace prevents opened collection folders from
-/// leaking across unrelated workspaces.
+/// Where the active workspace's opened collection folder registry
+/// lives: its state directory. Keeping this per-workspace prevents
+/// opened collection folders from leaking across unrelated workspaces.
 pub(crate) fn collection_registry_dir(
     data_dir: &std::path::Path,
     workspace_dir: &std::path::Path,
 ) -> PathBuf {
-    bruno_state_root(data_dir, workspace_dir).unwrap_or_else(|| workspace_dir.to_path_buf())
+    bruno_state_root(data_dir, workspace_dir)
 }
 
-/// Loads the workspace whose database lives in `dir`. `may_write` is
-/// `false` when the workspace registry itself couldn't be loaded: the data
-/// opens, but nothing may be saved over a registry nobody could read.
+/// Makes `dir` a Bruno workspace folder when it isn't one yet: the
+/// `workspace.yml` manifest (listing any collection folders already
+/// under `collections/`), plus the `collections/` and `environments/`
+/// directories. A fresh default workspace and a folder whose manifest
+/// was deleted both land here; an existing manifest is untouched.
+pub(crate) fn ensure_bruno_workspace(dir: &std::path::Path, name: &str) -> Result<(), String> {
+    if nyawit_store::bruno_workspace::is_workspace(dir) {
+        return Ok(());
+    }
+    for sub in ["collections", "environments"] {
+        std::fs::create_dir_all(dir.join(sub))
+            .map_err(|e| format!("couldn't create {}: {e}", dir.join(sub).display()))?;
+    }
+    let mut collections = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir.join("collections")) {
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| nyawit_store::collection_folder::is_collection_folder(path))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            collections.push(nyawit_store::WorkspaceCollectionRef {
+                name,
+                path,
+                remote: None,
+            });
+        }
+    }
+    nyawit_store::bruno_workspace::write_manifest(
+        dir,
+        &nyawit_store::WorkspaceManifest {
+            name: name.to_owned(),
+            collections,
+            extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Loads the Bruno workspace folder at `dir`: its manifest collections
+/// and global environments from their files, plus the registered
+/// collection folders beside it. A legacy native workspace migrates to
+/// this layout on first writable open. `may_write` is `false` when the
+/// workspace registry itself couldn't be loaded: the data opens, but
+/// nothing may be saved over a registry nobody could read.
 // One boot path for every workspace shape; splitting it is tracked work.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn load_workspace(
     dir: &std::path::Path,
+    name: &str,
     may_write: bool,
     folders: Option<&nyawit_store::CollectionFolderRegistry>,
-    state_root: Option<&std::path::Path>,
+    state_root: &std::path::Path,
 ) -> LoadedWorkspace {
-    // A Bruno workspace keeps its app state outside its folder (the
-    // folder is pure workspace files): migrate any legacy in-folder
-    // `.nyawit/` once, then open the store rooted there.
-    if let Some(state_root) = state_root
-        && state_root != dir
+    // App state lives outside the workspace folder: migrate any legacy
+    // in-folder `.nyawit/` once, then open the store rooted there.
+    if state_root != dir
         && let Err(e) = nyawit_store::migrate_local_state(dir, state_root)
     {
         log::warn!("couldn't migrate the local state of {}: {e}", dir.display());
     }
     // Another running Nyawit API, or data from a newer one, opens read-only:
     // two writers would each overwrite the other's session.
-    let opened = match state_root {
-        Some(state_root) => storage::open_app_data_with_state(dir, state_root),
-        None => storage::open_app_data(dir),
-    };
-    let (mut db, mut storage_error, data_lock, read_only) = match opened {
+    let opened = storage::open_app_data_with_state(dir, state_root);
+    let (db, mut storage_error, data_lock, read_only) = match opened {
         Ok(data) => (
             Some(data.store),
             data.read_only.map(|why| why.to_string()),
@@ -173,86 +209,51 @@ pub(crate) fn load_workspace(
         }
     };
 
-    // Read before the store thread starts, in one snapshot: the first frame
-    // waits on it either way. A workspace that didn't load opens read-only,
-    // so saving can't overwrite what is still on disk.
-    let workspace = db
-        .as_ref()
-        .map(nyawit_core::store::WorkspaceStore::load_workspace)
-        .transpose()
-        .unwrap_or_else(|e| {
-            log::error!("couldn't load the workspace: {e}");
-            storage_error = Some(format!(
-                "Couldn't load your collections, so nothing is being saved: {e}"
-            ));
-            None
-        });
     let writable = may_write && db.is_some() && storage_error.is_none();
-    let Workspace {
-        mut collections,
-        mut groups,
-        requests: saved_requests,
-        mut environments,
-    } = workspace.unwrap_or_default();
-    // Seed the global-scope environment (fixed id "global", the lowest
-    // variable layer) once, so the scope is usable from the UI: new
-    // environments always get fresh UUIDs. Only a writable workspace is
-    // seeded — a read-only window loads the seeded copy the first window
-    // wrote, or none. A failed write only loses the seed for this boot
-    // (it is retried next time); boot never fails over it. Seeding runs
-    // after the file sync above, which replaces `environments` wholesale
-    // when files exist, so the seed lands in the list the app actually
-    // uses and is written through to both stores before the store thread
-    // starts (the database directly, the files incrementally).
-    if writable
-        && !environments
-            .iter()
-            .any(|e| e.id == nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID)
-    {
-        seed_global_environment(&mut db, &mut environments);
-    }
-    let mut requests: HashMap<String, Vec<SavedRequest>> = collections
-        .iter()
-        .map(|c| (c.id.clone(), Vec::new()))
-        .collect();
-    for request in saved_requests {
-        if let Some(bucket) = requests.get_mut(&request.collection_id) {
-            bucket.push(request);
-        }
-    }
-
     let mut status_message = None;
-    // A legacy native workspace converts to Bruno folders on first
-    // writable open: each collection becomes a folder under
-    // `collections/`, environments become workspace globals, and a
-    // `workspace.yml` manifest is written — the merges below then load
-    // everything from those folders in this same boot. The native files
-    // stay on disk untouched as the fallback; a failed conversion keeps
-    // the native workspace exactly as it was.
-    if writable
-        && nyawit_store::file_workspace::FileWorkspace::is_workspace(dir)
-        && !nyawit_store::bruno_workspace::is_workspace(dir)
-        && !collections.is_empty()
-    {
-        match convert_native_workspace(dir, &collections, &groups, &requests, &environments) {
-            Ok(()) => {
-                collections.clear();
-                groups.clear();
-                requests.clear();
-                environments.clear();
-                status_message = Some(
-                    "Converted this workspace to Bruno folders (workspace.yml written; the old native files are kept)."
-                        .to_owned(),
-                );
+    // A legacy native workspace migrates to the Bruno layout on first
+    // writable open — native files backed up under `.nyawit/`, then
+    // removed — and a folder with no manifest yet becomes a Bruno
+    // workspace. The merges below then load everything from folders in
+    // this same boot. A failed migration keeps the native files and
+    // opens read-only, so nothing is saved over them.
+    if writable {
+        match nyawit_store::legacy_workspace::migrate(dir) {
+            Ok(Some(migration)) => {
+                status_message = Some(format!(
+                    "Migrated this workspace to Bruno folders ({} collections; native files backed up in {}).",
+                    migration.collections,
+                    migration.backup.display()
+                ));
             }
+            Ok(None) => {}
             Err(e) => {
-                log::warn!(
-                    "couldn't convert the native workspace in {}: {e}",
+                log::error!(
+                    "couldn't migrate the legacy workspace in {}: {e}",
                     dir.display()
                 );
+                storage_error = Some(format!(
+                    "Couldn't migrate this workspace to Bruno folders, so nothing is being saved: {e}"
+                ));
             }
         }
+        if storage_error.is_none()
+            && let Err(e) = ensure_bruno_workspace(dir, name)
+        {
+            log::error!(
+                "couldn't create the Bruno workspace in {}: {e}",
+                dir.display()
+            );
+            storage_error = Some(format!(
+                "Couldn't create the workspace files, so nothing is being saved: {e}"
+            ));
+        }
     }
+    let writable = writable && storage_error.is_none();
+    let mut collections: Vec<crate::domain::collection::Collection> = Vec::new();
+    let mut groups: Vec<crate::domain::group::Group> = Vec::new();
+    let mut environments: Vec<crate::domain::environment::AppEnvironment> = Vec::new();
+    let mut requests: HashMap<String, Vec<SavedRequest>> = HashMap::new();
     // Bruno-style collection folders registered in the data directory:
     // each holds one collection in OpenCollection format, merged beside
     // the workspace's own, environments included. Folder environments
@@ -314,8 +315,20 @@ pub(crate) fn load_workspace(
             Ok(manifest) => {
                 for reference in &manifest.collections {
                     let path = &reference.path;
-                    let Ok(outcome) = nyawit_store::collection_folder::read(path) else {
-                        continue;
+                    let outcome = match nyawit_store::collection_folder::read(path) {
+                        Ok(outcome) => outcome,
+                        Err(e) => {
+                            // A listed collection that can't be read must
+                            // not be saved over by an empty sidebar.
+                            log::error!(
+                                "couldn't open the collection folder {}: {e}",
+                                path.display()
+                            );
+                            storage_error = Some(format!(
+                                "Couldn't load your collections, so nothing is being saved: {e}"
+                            ));
+                            continue;
+                        }
                     };
                     for env in outcome.environments {
                         if !environments.iter().any(|e| e.id == env.id) {
@@ -359,6 +372,43 @@ pub(crate) fn load_workspace(
             }
         }
     }
+    // Seed the global-scope environment (fixed id "global", the lowest
+    // variable layer) when the workspace has no `environments/global.yml`
+    // yet. It is registered as a workspace-global environment, so the
+    // next persist writes that file; in Bruno it reads as an ordinary
+    // environment named "Global".
+    if !environments
+        .iter()
+        .any(|e| e.id == nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID)
+    {
+        let global = crate::domain::environment::AppEnvironment {
+            id: nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID.to_owned(),
+            name: nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_NAME.to_owned(),
+            variables: HashMap::new(),
+            is_active: false,
+            var_meta: Default::default(),
+            extends: None,
+        };
+        folder_environments.insert(global.id.clone(), dir.to_path_buf());
+        environments.push(global);
+    }
+    // The active environment this machine last chose, unless the
+    // session below names one.
+    if let Some(active) = db
+        .as_ref()
+        .and_then(nyawit_store::FileStore::active_environment)
+    {
+        for env in &mut environments {
+            env.is_active = env.id == active;
+        }
+    }
+    if !environments.iter().any(|e| e.is_active)
+        && let Some(first) = environments
+            .iter_mut()
+            .find(|e| !nyawit_core::domain::environment::is_global_environment(e))
+    {
+        first.is_active = true;
+    }
     let history = db
         .as_ref()
         .map(|db| storage::history_summaries(db, crate::state::sidebar::HISTORY_LISTED))
@@ -386,6 +436,7 @@ pub(crate) fn load_workspace(
             Err(e) => status_message = Some(keep_unreadable_session(store, &e)),
         }
     }
+    let writable = writable && storage_error.is_none();
     let store = db.and_then(|db| {
         Store::spawn(db, writable)
             .map_err(|e| {
@@ -417,6 +468,25 @@ pub(crate) fn load_workspace(
         if let Some(env_id) = &sess.active_env_id {
             for env in &mut environments {
                 env.is_active = &env.id == env_id;
+            }
+        }
+    }
+    // Tabs saved against the legacy format carry UUIDs; identity is the
+    // file's place now. A tab whose saved request no longer exists by
+    // id reattaches to the unique request with its name, so a migrated
+    // workspace keeps its open tabs linked to their files.
+    if let Some(tabs) = &mut tabs {
+        for tab in &mut tabs.tabs {
+            let linked = tab.saved_as.as_ref().is_some_and(|(collection, request)| {
+                requests
+                    .get(collection)
+                    .is_some_and(|bucket| bucket.iter().any(|r| &r.id == request))
+            });
+            if !linked && tab.saved_as.is_some() {
+                let mut matches = requests.values().flatten().filter(|r| r.name == tab.title);
+                if let (Some(request), None) = (matches.next(), matches.next()) {
+                    tab.saved_as = Some((request.collection_id.clone(), request.id.clone()));
+                }
             }
         }
     }
@@ -470,97 +540,12 @@ pub(crate) fn load_workspace(
     }
 }
 
-/// Creates the global-scope environment in the database and the workspace
-fn seed_global_environment(
-    db: &mut Option<FileStore>,
-    environments: &mut Vec<crate::domain::environment::AppEnvironment>,
-) {
-    use nyawit_core::domain::environment::{GLOBAL_ENVIRONMENT_ID, GLOBAL_ENVIRONMENT_NAME};
-    use nyawit_core::store::WorkspaceStore as _;
-
-    let global = crate::domain::environment::AppEnvironment {
-        id: GLOBAL_ENVIRONMENT_ID.to_owned(),
-        name: GLOBAL_ENVIRONMENT_NAME.to_owned(),
-        variables: std::collections::HashMap::new(),
-        is_active: false,
-        var_meta: Default::default(),
-        extends: None,
-    };
-    match db
-        .as_mut()
-        .map(|db| db.apply(&[nyawit_core::store::Change::PutEnvironment(global.clone())]))
-    {
-        Some(Ok(())) => {
-            let at = environments
-                .iter()
-                .position(|e| e.name > global.name)
-                .unwrap_or(environments.len());
-            environments.insert(at, global);
-        }
-        Some(Err(e)) => log::warn!("couldn't seed the global environment: {e}"),
-        None => log::warn!("couldn't seed the global environment: no store"),
-    }
-}
-
 /// Every request in an imported group tree, depth-first.
 fn collect_requests(groups: &[crate::domain::group::ImportedGroup], out: &mut Vec<SavedRequest>) {
     for group in groups {
         out.extend(group.requests.iter().cloned());
         collect_requests(&group.groups, out);
     }
-}
-
-/// Writes a loaded native workspace out as Bruno folders plus a
-/// `workspace.yml` manifest and global environments — the one-time
-/// conversion the boot path runs for a legacy workspace (see the call
-/// site). Native files are left exactly as they were.
-fn convert_native_workspace(
-    dir: &std::path::Path,
-    collections: &[crate::domain::collection::Collection],
-    groups: &[crate::domain::group::Group],
-    requests: &HashMap<String, Vec<SavedRequest>>,
-    environments: &[crate::domain::environment::AppEnvironment],
-) -> Result<(), String> {
-    let name = dir.file_name().map_or_else(
-        || "Workspace".to_owned(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    nyawit_store::bruno_workspace::create(dir, &name).map_err(|e| e.to_string())?;
-    let mut listed = Vec::new();
-    for collection in collections {
-        let folder = dir
-            .join("collections")
-            .join(nyawit_formats::import::bruno::slug(&collection.name));
-        nyawit_store::collection_folder::create(&folder, &collection.name)
-            .map_err(|e| e.to_string())?;
-        let bucket = requests.get(&collection.id).cloned().unwrap_or_default();
-        let own_groups = groups_of(groups, &collection.id);
-        nyawit_store::collection_folder::write(
-            &folder,
-            collection,
-            &own_groups,
-            &bucket,
-            Some(&[]),
-            nyawit_formats::import::ExportOptions {
-                include_secrets: true,
-            },
-        )
-        .map_err(|e| e.to_string())?;
-        listed.push(nyawit_store::bruno_workspace::WorkspaceCollectionRef {
-            name: collection.name.clone(),
-            path: folder,
-            remote: None,
-        });
-    }
-    nyawit_store::bruno_workspace::write_global_environments(dir, environments)
-        .map_err(|e| e.to_string())?;
-    let manifest = nyawit_store::bruno_workspace::WorkspaceManifest {
-        name,
-        collections: listed,
-        extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-        info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-    };
-    nyawit_store::bruno_workspace::write_manifest(dir, &manifest).map_err(|e| e.to_string())
 }
 
 /// The groups belonging to `collection_id`: direct children first, then
@@ -592,81 +577,17 @@ pub(crate) fn groups_of(
         .collect()
 }
 
-/// Writes the current collections/environments back to their files,
-/// incrementally (only changed files): workspace-native collections to
-/// the workspace folder's YAML, Bruno-style folder collections to their
-/// own folders in `OpenCollection` format. Called on a manual save and
-/// on workspace operations that rewrite the tree (switch, git).
-pub(crate) fn persist_file_workspace(state: &AppState) {
+/// Writes the current collections and environments back to their
+/// folders, incrementally (only changed files): each collection to its
+/// own folder in `OpenCollection` YAML, the workspace's global
+/// environments to `environments/`. Called on a manual save and on
+/// workspace operations that rewrite the tree (switch, git).
+pub(crate) fn persist_workspace_folders(state: &AppState) {
     if state.store.as_ref().is_none_or(|store| !store.writable()) {
         return;
     }
-    // Never overwrite conflicted files from the database snapshot: the
-    // user resolves them first (workspace menu → Resolve merge conflicts).
-    let workspace_conflicted = crate::services::vcs::has_conflicts(&state.workspace_dir)
-        || state.collections.iter().any(|c| {
-            !state.folder_collections.contains_key(&c.id)
-                && crate::services::vcs::has_conflicts(&state.workspace_dir.join(
-                    nyawit_store::file_workspace::collection_rel_dir(&c.name, &c.id),
-                ))
-        });
-    // A Bruno workspace folder holds OpenCollection folders, not native
-    // workspace files: the native sync below would write its own format
-    // (and manifest) into a folder Bruno owns, so a Bruno-only workspace
-    // skips it — its collections write through their folders instead.
-    let bruno_only_workspace = nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
-        && !nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir);
-    if workspace_conflicted {
-        log::warn!("workspace files have merge conflicts; not writing over them");
-    } else if bruno_only_workspace {
-        log::debug!("Bruno workspace: skipping the native workspace sync");
-    } else {
-        let native: Vec<&crate::domain::collection::Collection> = state
-            .collections
-            .iter()
-            .filter(|c| !state.folder_collections.contains_key(&c.id))
-            .collect();
-        let native_groups: Vec<crate::domain::group::Group> = native
-            .iter()
-            .flat_map(|c| groups_of(&state.groups, &c.id))
-            .collect();
-        let requests: Vec<SavedRequest> = state
-            .requests
-            .iter()
-            .filter(|(collection_id, _)| !state.folder_collections.contains_key(*collection_id))
-            .flat_map(|(_, bucket)| bucket.iter().cloned())
-            .collect();
-        let native_collections: Vec<crate::domain::collection::Collection> =
-            native.iter().map(|c| (*c).clone()).collect();
-        let native_envs: Vec<crate::domain::environment::AppEnvironment> = state
-            .environments
-            .iter()
-            .filter(|env| !state.folder_environments.contains_key(&env.id))
-            .cloned()
-            .collect();
-        let result = nyawit_store::file_workspace::FileWorkspace::open(
-            &state.workspace_dir,
-            state.workspaces.active().name.as_str(),
-        )
-        .and_then(|mut files| {
-            files.sync_from(&native_collections, &native_groups, &requests, &native_envs)
-        });
-        if let Err(e) = result {
-            log::error!(
-                "couldn't write the workspace files in {}: {e}",
-                state.workspace_dir.display()
-            );
-        } else {
-            // Our own writes re-baseline the watcher: its next baseline
-            // is taken from the files as just written, so it never
-            // reports them back as external edits.
-            state
-                .watch_generation
-                .set(state.watch_generation.get().wrapping_add(1));
-        }
-    }
     // Folder collections write to their own folders; a conflicted folder
-    // is skipped the same way, without blocking the others.
+    // is skipped — the user resolves it first — without blocking others.
     for (collection_id, root) in &state.folder_collections {
         if crate::services::vcs::has_conflicts(root) {
             log::warn!(
@@ -682,9 +603,11 @@ pub(crate) fn persist_file_workspace(state: &AppState) {
             );
         }
     }
-    // A Bruno workspace's global environments live in its own
+    // The workspace's global environments live in its own
     // `environments/` folder and write back there.
-    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
+    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
+        && !crate::services::vcs::has_conflicts(&state.workspace_dir)
+    {
         let globals: Vec<crate::domain::environment::AppEnvironment> = state
             .environments
             .iter()
@@ -695,8 +618,147 @@ pub(crate) fn persist_file_workspace(state: &AppState) {
             nyawit_store::bruno_workspace::write_global_environments(&state.workspace_dir, &globals)
         {
             log::error!("couldn't write the workspace environments: {e}");
+        } else {
+            state
+                .watch_generation
+                .set(state.watch_generation.get().wrapping_add(1));
         }
     }
+}
+
+/// The group-name chain (root-first) containing `group_id`, or empty
+/// for the collection root — the path identity seeds derive from.
+pub(crate) fn group_chain(state: &AppState, group_id: Option<&str>) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut current = group_id.map(str::to_owned);
+    while let Some(id) = current {
+        let Some(group) = state.groups.iter().find(|g| g.id == id) else {
+            break;
+        };
+        chain.push(group.name.clone());
+        current = (!group.parent_is_collection).then(|| group.parent_id.clone());
+    }
+    chain.reverse();
+    chain
+}
+
+/// How many same-named request siblings sort before `sort_order` in the
+/// same parent: the occurrence index identity seeds carry.
+pub(crate) fn request_occurrence(
+    state: &AppState,
+    collection_id: &str,
+    group_id: Option<&str>,
+    name: &str,
+    sort_order: i64,
+    exclude_id: Option<&str>,
+) -> usize {
+    state.requests.get(collection_id).map_or(0, |bucket| {
+        bucket
+            .iter()
+            .filter(|r| {
+                r.name == name
+                    && r.group_id.as_deref() == group_id
+                    && r.sort_order < sort_order
+                    && Some(r.id.as_str()) != exclude_id
+            })
+            .count()
+    })
+}
+
+/// The path-derived id a request in a folder collection reads back
+/// with, when its collection is a folder; `None` otherwise.
+pub(crate) fn folder_request_id(
+    state: &AppState,
+    collection_id: &str,
+    group_id: Option<&str>,
+    name: &str,
+    sort_order: i64,
+    exclude_id: Option<&str>,
+) -> Option<String> {
+    let root = state.folder_collections.get(collection_id)?;
+    let chain = group_chain(state, group_id);
+    let occurrence =
+        request_occurrence(state, collection_id, group_id, name, sort_order, exclude_id);
+    Some(nyawit_store::collection_folder::request_id(
+        root, &chain, name, occurrence,
+    ))
+}
+
+/// Rewrites every reference to the ids in `map` (old → new) after a
+/// rename or move changed where files live: groups, requests, open
+/// tabs, tree expansion and the environment editor. Identity is the
+/// file's place, so the references follow the file.
+pub(crate) fn remap_ids(state: &mut AppState, map: &HashMap<String, String>) {
+    if map.is_empty() {
+        return;
+    }
+    let remap = |id: &mut String| {
+        if let Some(new) = map.get(id.as_str()) {
+            id.clone_from(new);
+        }
+    };
+    for collection in &mut state.collections {
+        remap(&mut collection.id);
+    }
+    for group in &mut state.groups {
+        remap(&mut group.id);
+        remap(&mut group.parent_id);
+    }
+    let mut requests = std::mem::take(&mut state.requests);
+    for (collection_id, bucket) in requests.drain() {
+        let mut collection_id = collection_id;
+        remap(&mut collection_id);
+        let mut bucket = bucket;
+        for request in &mut bucket {
+            remap(&mut request.id);
+            remap(&mut request.collection_id);
+            if let Some(group_id) = &mut request.group_id {
+                remap(group_id);
+            }
+        }
+        state.requests.insert(collection_id, bucket);
+    }
+    for tab in &mut state.tabs.tabs {
+        if let Some((collection, request)) = &mut tab.saved_as {
+            remap(collection);
+            remap(request);
+        }
+    }
+    state.sidebar.expanded = state
+        .sidebar
+        .expanded
+        .drain()
+        .map(|mut id| {
+            remap(&mut id);
+            id
+        })
+        .collect();
+    if let Some(id) = &mut state.sidebar.env_editing {
+        remap(id);
+    }
+    if let Some(id) = &mut state.sidebar.coll_editing {
+        remap(id);
+    }
+    for env in &mut state.environments {
+        remap(&mut env.id);
+    }
+    state.folder_collections = state
+        .folder_collections
+        .drain()
+        .map(|(mut id, root)| {
+            remap(&mut id);
+            (id, root)
+        })
+        .collect();
+    state.folder_environments = state
+        .folder_environments
+        .drain()
+        .map(|(mut id, root)| {
+            remap(&mut id);
+            (id, root)
+        })
+        .collect();
+    *state.sidebar.tree_cache.borrow_mut() = Default::default();
 }
 
 /// Writes one Bruno-style collection folder from current state, with its
@@ -746,15 +808,13 @@ pub(crate) fn write_folder_collection(state: &AppState, collection_id: &str) -> 
     Ok(())
 }
 
-/// Whether `state` persists directly to a Bruno workspace (`workspace.yml` +
-/// `collections/` folders) rather than a legacy native `FileWorkspace`.
-pub(crate) fn bruno_only_workspace(state: &AppState) -> bool {
+/// Whether `state` may write its Bruno workspace folders.
+pub(crate) fn bruno_workspace_writable(state: &AppState) -> bool {
     state
         .store
         .as_ref()
         .is_some_and(crate::app::store::Store::writable)
         && nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
-        && !nyawit_store::file_workspace::FileWorkspace::is_workspace(&state.workspace_dir)
 }
 
 /// Writes `imported` as a new `OpenCollection` folder under the active Bruno
@@ -818,12 +878,33 @@ pub(crate) fn materialize_folder_collection(
     state
         .watch_generation
         .set(state.watch_generation.get().wrapping_add(1));
-    let read_back = nyawit_store::collection_folder::read(&root)
+    let mut read_back = nyawit_store::collection_folder::read(&root)
         .map_err(|e| e.to_string())?
         .collections
         .into_iter()
         .next()
         .ok_or_else(|| "the new collection folder read back empty".to_owned())?;
+    // Import provenance has no place in Bruno's files; it stays in
+    // memory (and the local state) with operation ids rekeyed to the
+    // folder's path ids.
+    if let Some(mut source) = imported.collection.source.clone() {
+        let mut renamed = std::collections::HashMap::new();
+        let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+        for request in imported.all_requests() {
+            let occurrence = seen.entry(request.name.as_str()).or_default();
+            let matches: Vec<_> = read_back
+                .all_requests()
+                .into_iter()
+                .filter(|r| r.name == request.name)
+                .collect();
+            if let Some(new) = matches.get(*occurrence) {
+                renamed.insert(request.id.clone(), new.id.clone());
+            }
+            *occurrence += 1;
+        }
+        source.rekey_operations(&renamed);
+        read_back.collection.source = Some(source);
+    }
     // Deliberately not registered in `collection_folders`: that registry
     // tracks external folders opened via "Open collection folder…", while this
     // collection lives inside this workspace and `workspace.yml` owns it.
@@ -859,7 +940,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
     // Opened collection folders are scoped per workspace, never shared
     // globally across workspaces.
     let registry_dir = collection_registry_dir(&data_dir, &workspace_dir);
-    let mut collection_folders =
+    let collection_folders =
         match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir) {
             Ok(registry) => registry,
             Err(e) => {
@@ -873,24 +954,11 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
     let state_root = bruno_state_root(&data_dir, &workspace_dir);
     let loaded = load_workspace(
         &workspace_dir,
+        &workspaces.active().name.clone(),
         registry_error.is_none(),
         Some(&collection_folders),
-        state_root.as_deref(),
+        &state_root,
     );
-    // If `load_workspace` converted a native workspace into a Bruno
-    // workspace on this boot, rebind its registry to the new Bruno state dir.
-    let actual_registry_dir = collection_registry_dir(&data_dir, &workspace_dir);
-    if actual_registry_dir != registry_dir {
-        collection_folders.rebind(&actual_registry_dir);
-        if !collection_folders.recent().is_empty()
-            && let Err(e) = collection_folders.save()
-        {
-            log::warn!(
-                "couldn't migrate collection folders to {}: {e}",
-                actual_registry_dir.display()
-            );
-        }
-    }
     let LoadedWorkspace {
         store,
         data_lock,
@@ -952,6 +1020,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         export_dialog_collection: None,
         runner_dialog: None,
         save_dialog: None,
+        example_dialog: None,
         git_log: Vec::new(),
         git_status: None,
         git_branch: None,
@@ -1043,8 +1112,6 @@ fn keep_unreadable_session(conn: &FileStore, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use nyawit_core::store::WorkspaceStore as _;
-
     use super::*;
     use crate::test_support::TempDir;
 
@@ -1065,8 +1132,12 @@ mod tests {
             .expect("the status names the backup");
 
         crate::app::session::persist_session(&mut state);
-        let kept = std::fs::read_to_string(dir.path().join(".nyawit").join(format!("{key}.json")))
-            .unwrap();
+        let kept = std::fs::read_to_string(
+            bruno_state_root(dir.path(), dir.path())
+                .join(".nyawit")
+                .join(format!("{key}.json")),
+        )
+        .unwrap();
         assert_eq!(kept, unreadable);
     }
 
@@ -1084,9 +1155,10 @@ mod tests {
             crate::test_support::environments()[0].clone(),
         )]);
         // The first window seeds the global environment at boot, so the
-        // store holds exactly that one environment — and nothing the
-        // read-only second window tried to write.
-        let stored = storage::get_environments(&first.db()).unwrap();
+        // workspace holds exactly that one environment file — and
+        // nothing the read-only second window tried to write.
+        persist_workspace_folders(&first);
+        let stored = storage::bruno_workspace::global_environments(&first.workspace_dir);
         assert_eq!(
             stored.len(),
             1,
@@ -1124,23 +1196,24 @@ mod tests {
         assert!(!seeded.is_active && seeded.variables.is_empty());
         drop(first);
 
-        // Idempotent across boots, in memory, in the database and in the
-        // workspace files: the second boot loads the seeded copy (files
-        // win there) instead of seeding again.
+        // Idempotent across boots, in memory and in the workspace
+        // files: the second boot loads the seeded copy (files win
+        // there) instead of seeding again.
         let second = load(dir.path().to_path_buf());
         assert_eq!(
             globals(&second),
             1,
             "booting again doesn't duplicate the seed"
         );
-        let stored = storage::get_environments(&second.db()).unwrap();
+        persist_workspace_folders(&second);
+        let stored = storage::bruno_workspace::global_environments(&second.workspace_dir);
         assert_eq!(
             stored
                 .iter()
                 .filter(|e| e.id == nyawit_core::domain::environment::GLOBAL_ENVIRONMENT_ID)
                 .count(),
             1,
-            "the store holds one global environment"
+            "the workspace holds one global environment file"
         );
     }
 
@@ -1179,9 +1252,10 @@ mod tests {
     #[test]
     fn a_workspace_that_fails_to_load_opens_read_only() {
         let dir = TempDir::new("boot-bad-workspace");
-        let bad = dir.path().join("collections/bad/collection.nyawit.yaml");
-        std::fs::create_dir_all(bad.parent().unwrap()).unwrap();
-        std::fs::write(&bad, "id: [unclosed").unwrap();
+        let bad = dir.path().join("collections/bad");
+        nyawit_store::collection_folder::create(&bad, "Bad").unwrap();
+        std::fs::write(bad.join("broken.yml"), "info: [unclosed").unwrap();
+        ensure_bruno_workspace(dir.path(), "WS").unwrap();
 
         let state = load(dir.path().to_path_buf());
 
@@ -1249,9 +1323,8 @@ mod tests {
         // Session writes and workspace writes both fail from here on: the
         // session path and the secrets file path are directories, so the
         // atomic rename onto them fails.
-        std::fs::create_dir_all(dir.path().join(".nyawit/session.json")).unwrap();
-        let _ = std::fs::remove_file(dir.path().join(".nyawit/secrets.json"));
-        std::fs::create_dir_all(dir.path().join(".nyawit/secrets.json")).unwrap();
+        let state_root = bruno_state_root(dir.path(), dir.path());
+        std::fs::create_dir_all(state_root.join(".nyawit/session.json")).unwrap();
 
         state.session_dirty = true;
         crate::app::session::persist_session(&mut state);
@@ -1274,13 +1347,10 @@ mod tests {
             crate::message::Message::SaveDialog(crate::message::SaveDialogMsg::Confirm),
         );
         crate::app::settle(&mut state, task);
-        assert!(state.tabs.active_tab().modified);
-        assert!(
-            state
-                .status_message
-                .as_deref()
-                .is_some_and(|m| m.starts_with("Couldn't save the request"))
-        );
+        // The request itself saves into its collection folder even
+        // while the local session state cannot be written.
+        assert!(!state.tabs.active_tab().modified);
+        assert!(state.session_dirty, "the session save stays pending");
     }
 
     /// A Bruno-style folder registered in the data dir merges its
@@ -1297,8 +1367,10 @@ mod tests {
             "info:\n  name: Login\n  type: http\n  seq: 1\n\nhttp:\n  method: POST\n  url: https://x.io/login\n",
         )
         .unwrap();
-        let mut registry =
-            nyawit_store::CollectionFolderRegistry::load_or_create(&data_dir).unwrap();
+        let mut registry = nyawit_store::CollectionFolderRegistry::load_or_create(
+            &bruno_state_root(&data_dir, &data_dir),
+        )
+        .unwrap();
         registry.open(&folder, "Demo").unwrap();
         drop(registry);
 
@@ -1324,7 +1396,7 @@ mod tests {
         // An in-memory edit saved through the usual path lands in the
         // folder's YAML and nowhere in the workspace files.
         state.requests.get_mut(&collection.id).unwrap()[0].url = "https://x.io/changed".to_owned();
-        persist_file_workspace(&state);
+        persist_workspace_folders(&state);
         let text = std::fs::read_to_string(folder.join("login.yml")).unwrap();
         assert!(text.contains("x.io/changed"), "folder updated: {text}");
         assert!(
@@ -1363,8 +1435,10 @@ mod tests {
             "name: dev\nvariables:\n  - name: baseUrl\n    value: https://dev.example\n",
         )
         .unwrap();
-        let mut registry =
-            nyawit_store::CollectionFolderRegistry::load_or_create(&data_dir).unwrap();
+        let mut registry = nyawit_store::CollectionFolderRegistry::load_or_create(
+            &bruno_state_root(&data_dir, &data_dir),
+        )
+        .unwrap();
         registry.open(&folder, "Demo").unwrap();
         drop(registry);
 
@@ -1400,7 +1474,7 @@ mod tests {
             env.variables
                 .insert("baseUrl".to_owned(), "https://changed.example".to_owned());
         }
-        persist_file_workspace(&state);
+        persist_workspace_folders(&state);
         let text = std::fs::read_to_string(folder.join("environments/dev.yml")).unwrap();
         assert!(
             text.contains("changed.example"),
@@ -1478,8 +1552,10 @@ mod tests {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|e| e == "yaml") {
+                    if path.file_name().is_some_and(|n| n != ".nyawit") {
+                        walk(&path, out);
+                    }
+                } else if path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
                     out.push_str(&std::fs::read_to_string(&path).unwrap());
                 }
             }
@@ -1490,186 +1566,51 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
-    fn files_hold_the_workspace_and_secrets_merge_back() {
-        use nyawit_core::store::Change;
+    fn a_legacy_native_workspace_migrates_at_boot_with_a_backup() {
+        let dir = TempDir::new("boot-legacy-migration");
+        let collection_dir = dir.path().join("collections/payments-api-col1");
+        std::fs::create_dir_all(&collection_dir).unwrap();
+        std::fs::write(
+            dir.path().join("workspace.nyawit.yaml"),
+            "nyawit: 1\nkind: workspace\nname: Team\n",
+        )
+        .unwrap();
+        std::fs::write(
+            collection_dir.join("collection.nyawit.yaml"),
+            "nyawit: 1\nkind: collection\nid: col-1\nname: Payments API\ncreated_at: 7\n",
+        )
+        .unwrap();
+        std::fs::write(
+            collection_dir.join("ping.nyawit.yaml"),
+            "nyawit: 1\nkind: request\nid: req-1\ncollection_id: col-1\nsort_order: 1\nname: Ping\nmethod: Get\nurl: https://api.example/ping\nheaders: []\nparams: []\nbody: ''\nbody_type: None\nauth_type: None\nbearer_token: ''\nbasic_user: ''\nbasic_pass: ''\napi_key_name: ''\napi_key_value: ''\napi_key_location: Header\nform_data_fields: []\ncookie_string: ''\ncookies: []\npre_request_script: ''\ntest_script: ''\n",
+        )
+        .unwrap();
 
-        let dir = TempDir::new("boot-file-migration");
-
-        // The pre-file-workspace shape: a collection whose source has a
-        // literal auth header, a request with every kind of secret, and an
-        // active environment whose token is a secret.
-        let mut collection = crate::domain::collection::Collection::new("Migration".into());
-        collection.id = "col-migration".into();
-        collection.source = Some(crate::domain::collection::CollectionSource {
-            url: "https://x.io/openapi.json".into(),
-            format: "OpenAPI spec".into(),
-            fetched_at: 1,
-            etag: None,
-            last_modified: None,
-            headers: vec![crate::test_support::kv(
-                "s-auth",
-                "Authorization",
-                "Bearer source-secret",
-                true,
-            )],
-            operations: Default::default(),
-        });
-        let mut request = crate::test_support::blank_request("req-migration", "Secrets request");
-        request.collection_id = collection.id.clone();
-        request.url = "https://me:password-secret@x.io/a".into();
-        request.bearer_token = "bearer-secret".into();
-        request.basic_pass = "basic-secret".into();
-        request.api_key_value = "key-secret".into();
-        request.jwt_secret = "jwt-secret".into();
-        request.cookie_string = "sid=cookie-string-secret".into();
-        request.headers = vec![
-            crate::test_support::kv("h-auth", "Authorization", "Bearer header-secret", true),
-            crate::test_support::kv("h-debug", "X-Debug", "keep-me", true),
-        ];
-        request.cookies = vec![crate::test_support::kv(
-            "c-session",
-            "session",
-            "cookie-row-secret",
-            true,
-        )];
-        let mut environment = crate::test_support::environments()[0].clone();
-        environment.id = "env-migration".into();
-        environment
-            .variables
-            .insert("token".into(), "env-token-secret".into());
-        environment.is_active = true;
-
-        {
-            let mut store = FileStore::open(dir.path()).unwrap();
-            store
-                .apply(&[
-                    Change::PutCollection(collection),
-                    Change::PutRequest(Box::new(request)),
-                    Change::PutEnvironment(environment),
-                ])
-                .unwrap();
-        }
-
-        // First open: the store's writes already landed as files.
-        {
-            let state = load(dir.path().to_path_buf());
-            assert_eq!(state.storage_error, None);
-            assert_eq!(state.requests.values().flatten().count(), 1);
-        }
-        let files = yaml_files(dir.path());
-        for secret in [
-            "bearer-secret",
-            "basic-secret",
-            "key-secret",
-            "jwt-secret",
-            "cookie-string-secret",
-            "cookie-row-secret",
-            "header-secret",
-            "password-secret",
-            "source-secret",
-            "env-token-secret",
-        ] {
-            assert!(!files.contains(secret), "{secret} was written to a file");
-        }
-        assert!(
-            files.contains("keep-me"),
-            "non-secret values reach the files"
-        );
-
-        // Edit a non-secret field directly in the request's YAML file.
-        {
-            let mut stack = vec![dir.path().join("collections")];
-            let mut edited = false;
-            while let Some(d) = stack.pop() {
-                for entry in std::fs::read_dir(&d).unwrap() {
-                    let path = entry.unwrap().path();
-                    if path.is_dir() {
-                        stack.push(path);
-                    } else if path.extension().is_some_and(|e| e == "yaml") {
-                        let text = std::fs::read_to_string(&path).unwrap();
-                        if text.contains("Secrets request") {
-                            std::fs::write(
-                                &path,
-                                text.replace("Secrets request", "Edited in the file"),
-                            )
-                            .unwrap();
-                            edited = true;
-                        }
-                    }
-                }
-            }
-            assert!(edited, "the request file was found and edited");
-        }
-
-        // Reopen: the file edit wins for ordinary fields; every stripped
-        // secret comes back from the local secrets file by id.
         let state = load(dir.path().to_path_buf());
-        let loaded = state
-            .requests
-            .values()
+        assert_eq!(state.storage_error, None);
+        assert_eq!(state.collections.len(), 1);
+        assert_eq!(state.collections[0].name, "Payments API");
+        assert_eq!(state.requests.values().flatten().count(), 1);
+        assert!(nyawit_store::bruno_workspace::is_workspace(dir.path()));
+        assert!(!collection_dir.exists());
+        let backups: Vec<_> = std::fs::read_dir(dir.path().join(".nyawit"))
+            .unwrap()
             .flatten()
-            .next()
-            .expect("the request loaded");
-        assert_eq!(loaded.name, "Edited in the file", "the file wins");
-        assert_eq!(loaded.bearer_token, "bearer-secret");
-        assert_eq!(loaded.basic_pass, "basic-secret");
-        assert_eq!(loaded.api_key_value, "key-secret");
-        assert_eq!(loaded.jwt_secret, "jwt-secret");
-        assert_eq!(loaded.cookie_string, "sid=cookie-string-secret");
-        assert_eq!(loaded.url, "https://me:password-secret@x.io/a");
-        assert_eq!(
-            loaded
-                .headers
-                .iter()
-                .find(|r| r.id == "h-auth")
-                .unwrap()
-                .value,
-            "Bearer header-secret"
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("native-backup-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "one migration backup");
+        assert!(
+            backups[0]
+                .path()
+                .join("collections/payments-api-col1/ping.nyawit.yaml")
+                .is_file()
         );
-        assert_eq!(
-            loaded
-                .headers
-                .iter()
-                .find(|r| r.id == "h-debug")
-                .unwrap()
-                .value,
-            "keep-me"
-        );
-        assert_eq!(
-            loaded
-                .cookies
-                .iter()
-                .find(|r| r.id == "c-session")
-                .unwrap()
-                .value,
-            "cookie-row-secret"
-        );
-        assert_eq!(
-            state.collections[0]
-                .source
-                .as_ref()
-                .unwrap()
-                .headers
-                .iter()
-                .find(|r| r.id == "s-auth")
-                .unwrap()
-                .value,
-            "Bearer source-secret"
-        );
-        let env = state
-            .environments
-            .iter()
-            .find(|e| e.id == "env-migration")
-            .unwrap();
-        assert!(env.is_active);
-        assert_eq!(
-            env.variables.get("token").map(String::as_str),
-            Some("env-token-secret")
-        );
-        assert_eq!(
-            env.variables.get("base_url").map(String::as_str),
-            Some("http://localhost:8080")
-        );
+        let files = yaml_files(dir.path());
+        assert!(files.contains("Ping"), "{files}");
+        assert!(!files.contains("req-1"), "no legacy id in Bruno files");
     }
 }

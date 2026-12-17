@@ -153,6 +153,7 @@ pub fn full_tab() -> TabSnapshot {
         oauth_access_token: r.oauth_access_token,
         oauth_refresh_token: r.oauth_refresh_token,
         oauth_expires_at: r.oauth_expires_at,
+        examples: r.examples.clone(),
         pre_request_script: r.pre_request_script,
         test_script: r.test_script,
         saved_as: Some((COLLECTION_ID.into(), r.id)),
@@ -203,6 +204,7 @@ pub fn scratch_tab() -> TabSnapshot {
         active_response_tab: ResponseTab::default(),
         modified: false,
         timeout_ms: None,
+        examples: Vec::new(),
     }
 }
 

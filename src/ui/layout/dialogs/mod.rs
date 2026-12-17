@@ -8,7 +8,7 @@ use rust_i18n::t;
 
 use crate::app::AppState;
 use crate::message::{
-    AppMsg, ClashChoice, GitMsg, ImportMsg, Message, RequestMsg, SidebarMsg, UrlMsg,
+    AppMsg, ClashChoice, GitMsg, ImportMsg, Message, RequestMsg, ResponseMsg, SidebarMsg, UrlMsg,
 };
 use crate::state::sidebar::Clash;
 use crate::ui::components::Surface;
@@ -340,9 +340,6 @@ pub(super) fn collection_location_dialog(state: &AppState) -> Element<'_, Messag
         CollectionLocationKind::ExternalFolder => {
             t!("dialog.collection_location_external").to_string()
         }
-        CollectionLocationKind::NativeWorkspace => {
-            t!("dialog.collection_location_native").to_string()
-        }
     };
     let path_text = loc.path.display().to_string();
     let body = panel(
@@ -500,11 +497,6 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
             ),
             vec![copy.into()],
         ),
-        Clash::SharesIds => (
-            format!("Import '{incoming}' as a copy?"),
-            t!("dialog.import_clash_copy_body").to_string(),
-            Vec::new(),
-        ),
     };
     footer.insert(
         0,
@@ -520,11 +512,6 @@ pub(super) fn import_clash_dialog(state: &AppState) -> Element<'_, Message> {
         )
         .on_press(answer(ClashChoice::Replace))
         .into(),
-        Clash::SharesIds => confirm(
-            t,
-            t!("dialog.import_as_copy").to_string(),
-            answer(ClashChoice::Copy),
-        ),
     });
     Dialog {
         width: WIDE,
@@ -700,3 +687,99 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
 
 static IMPORT_KEY: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::ui::components::tooltip::shortcut("I"));
+
+/// Bruno's response example: saving names it; viewing shows the saved
+/// request and response read-only, with rename, delete and Try.
+pub(super) fn example_dialog(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
+    let Some(dialog) = &state.example_dialog else {
+        return Space::new().into();
+    };
+    let send = Message::Response;
+    let name = locations::name_field(t, "Example Name".to_owned(), &dialog.name)
+        .on_input(move |s| send(ResponseMsg::ExampleNameChanged(s)))
+        .on_submit(send(ResponseMsg::ExampleSaveConfirmed));
+    let mut body = column![
+        locations::translated_label(t, "Example Name*".to_owned()),
+        name,
+        Space::new().height(SPACE_XL),
+        locations::translated_label(t, "Description".to_owned()),
+        locations::name_field(t, "Description".to_owned(), &dialog.description)
+            .on_input(move |s| send(ResponseMsg::ExampleDescriptionChanged(s))),
+    ];
+    let mut footer = vec![cancel(
+        t,
+        t!("dialog.cancel").to_string(),
+        send(ResponseMsg::ExampleDialogClosed),
+    )];
+    if let Some(index) = dialog.index {
+        if let Some(example) = state
+            .requests
+            .get(&dialog.collection_id)
+            .and_then(|requests| requests.iter().find(|r| r.id == dialog.request_id))
+            .and_then(|request| request.examples.get(index))
+        {
+            let mut lines = vec![
+                format!(
+                    "{} {}",
+                    example.request.method.as_str(),
+                    example.request.url
+                ),
+                format!(
+                    "{} {}",
+                    example.response.status, example.response.status_text
+                ),
+            ];
+            for header in &example.response.headers {
+                lines.push(format!("{}: {}", header.key, header.value));
+            }
+            if !example.response.body.is_empty() {
+                lines.push(String::new());
+                lines.push(example.response.body.clone());
+            }
+            body = body.push(Space::new().height(SPACE_XL)).push(panel(
+                t,
+                container(
+                    text(lines.join("\n"))
+                        .size(TEXT_SM)
+                        .font(MONO)
+                        .color(t.text),
+                )
+                .padding(SPACE_LG),
+            ));
+        }
+        footer.push(danger(
+            t,
+            "Delete".to_owned(),
+            send(ResponseMsg::ExampleDeleted),
+        ));
+        footer.push(cancel(t, "Try".to_owned(), send(ResponseMsg::ExampleTried)));
+        footer.push(confirm(
+            t,
+            "Rename".to_owned(),
+            send(ResponseMsg::ExampleSaveConfirmed),
+        ));
+    } else {
+        footer.push(confirm(
+            t,
+            "Create Example".to_owned(),
+            send(ResponseMsg::ExampleSaveConfirmed),
+        ));
+    }
+    Dialog {
+        width: WIDE,
+        title: title(
+            t,
+            if dialog.index.is_some() {
+                "Response Example".to_owned()
+            } else {
+                "Save Response as Example".to_owned()
+            },
+        ),
+        subtitle: None,
+        body: body.into(),
+        footer,
+        dismiss: send(ResponseMsg::ExampleDialogClosed),
+    }
+    .view(t)
+}

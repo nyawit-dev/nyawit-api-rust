@@ -19,7 +19,7 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 
 use crate::app::AppState;
 use crate::domain::collection::{Collection, SavedRequest};
-use crate::domain::group::Group;
+use crate::domain::group::{Group, ImportedGroup};
 use crate::domain::request::{BodyType, KeyValue};
 use crate::domain::response::HttpResponse;
 use crate::jobs::JobKind;
@@ -371,7 +371,6 @@ fn make_synthetic(dir: &Path) -> String {
 /// Same builder with a configurable request count. `count` must be greater
 /// than `SYNTH_TABS` so the restored tab session can be filled.
 fn make_synthetic_with(dir: &Path, count: usize) -> String {
-    let conn = storage::open(dir).unwrap();
     let col = Collection {
         id: "synthetic".to_owned(),
         name: "Synthetic".to_owned(),
@@ -380,7 +379,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
     };
-    storage::create_collection(&conn, &col).unwrap();
+    let mut groups = Vec::new();
     let mut requests = Vec::with_capacity(count);
     for f in 0..SYNTH_FOLDERS {
         let group = Group {
@@ -390,13 +389,39 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             name: format!("Folder {f}"),
             sort_order: i64::try_from(f).unwrap_or(i64::MAX),
         };
-        storage::create_group(&conn, &group).unwrap();
+        let mut group_requests = Vec::new();
         for i in (f..count).step_by(SYNTH_FOLDERS) {
             let req = small_request(&col.id, Some(group.id.clone()), i);
-            storage::create_request(&conn, &req).unwrap();
+            group_requests.push(req.clone());
             requests.push(req);
         }
+        groups.push(ImportedGroup {
+            id: group.id,
+            parent_id: group.parent_id,
+            parent_is_collection: group.parent_is_collection,
+            name: group.name,
+            sort_order: group.sort_order,
+            requests: group_requests,
+            groups: Vec::new(),
+        });
     }
+    // The collection is a Bruno folder in the workspace, as boot reads it.
+    let root = dir.join("collections/synthetic");
+    storage::collection_folder::create(&root, &col.name).unwrap();
+    let flat_groups: Vec<Group> = groups.iter().map(Group::from).collect();
+    storage::collection_folder::write(
+        &root,
+        &col,
+        &flat_groups,
+        &requests,
+        Some(&[]),
+        nyawit_formats::import::ExportOptions {
+            include_secrets: true,
+        },
+    )
+    .unwrap();
+    super::ensure_bruno_workspace(dir, "Default").unwrap();
+    let conn = storage::open_with_state(dir, &super::bruno_state_root(dir, dir)).unwrap();
     let mut session: AppSession = storage::load_session(&conn)
         .ok()
         .flatten()
@@ -515,21 +540,33 @@ fn startup_stages() {
         "measure 'æ±‰' in MONO (fallback font search)",
         || glyph_width("æ±‰"),
     );
-    let conn = timed(s, "DB open + migrations", || storage::open(&dir).unwrap());
-    let collections = timed(s, "collections", || {
-        storage::get_collections(&conn).unwrap()
+    let conn = timed(s, "state store open", || storage::open(&dir).unwrap());
+    let manifest = storage::bruno_workspace::read_manifest(&dir).unwrap();
+    let collections = timed(s, "collections (folder reads)", || {
+        manifest
+            .collections
+            .iter()
+            .map(|reference| {
+                storage::collection_folder::read(&reference.path)
+                    .unwrap()
+                    .collections
+                    .into_iter()
+                    .next()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
     });
     timed(s, "history summaries", || {
         storage::history_summaries(&conn, crate::state::sidebar::HISTORY_LISTED).unwrap()
     });
-    timed(s, "groups", || storage::get_groups(&conn).unwrap());
     timed(s, "environments", || {
-        storage::get_environments(&conn).unwrap()
+        storage::bruno_workspace::global_environments(&dir)
     });
-    timed(s, "requests (one query per collection)", || {
-        for c in &collections {
-            storage::get_requests(&conn, &c.id).unwrap();
-        }
+    timed(s, "requests (already in the folder reads)", || {
+        collections
+            .iter()
+            .map(|c| c.all_requests().len())
+            .sum::<usize>()
     });
     let session: AppSession = timed(s, "session read + decode", || {
         storage::load_session(&conn).unwrap().unwrap_or_default()
@@ -938,20 +975,27 @@ fn bench_10k() {
         || make_synthetic_with(&dir, count),
     );
 
-    let conn = storage::open(&dir).unwrap();
-    let collections = timed(s, "get_collections", || {
-        storage::get_collections(&conn).unwrap()
+    let manifest = storage::bruno_workspace::read_manifest(&dir).unwrap();
+    let collections = timed(s, "read collections", || {
+        manifest
+            .collections
+            .iter()
+            .map(|reference| {
+                storage::collection_folder::read(&reference.path)
+                    .unwrap()
+                    .collections
+                    .into_iter()
+                    .next()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
     });
-    let listed = timed(
-        s,
-        &format!("get_requests ({count} rows, one query per collection)"),
-        || {
-            collections
-                .iter()
-                .map(|c| storage::get_requests(&conn, &c.id).unwrap().len())
-                .sum::<usize>()
-        },
-    );
+    let listed = timed(s, &format!("count requests ({count} rows)"), || {
+        collections
+            .iter()
+            .map(|c| c.all_requests().len())
+            .sum::<usize>()
+    });
     note(
         s,
         &format!(
@@ -959,8 +1003,6 @@ fn bench_10k() {
             collections.len()
         ),
     );
-    drop(conn);
-
     let state = timed(s, "boot::load (cold)", || super::load(dir.clone()));
     note(s, &format!("restored {} tabs", state.tabs.tabs.len()));
 

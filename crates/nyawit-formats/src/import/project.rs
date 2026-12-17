@@ -57,7 +57,7 @@ pub fn export_opencollection_tree(
         "opencollection": "1.0.0",
         "info": { "name": collection.collection.name },
         "bundled": false,
-        "extensions": {},
+        "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
     });
     // Collection-scope variables ride in the root's request defaults,
     // where Bruno keeps collection variables, descriptions included.
@@ -172,7 +172,7 @@ pub fn export_project(
         "opencollection": "1.0.0",
         "info": { "name": collection.collection.name },
         "bundled": false,
-        "extensions": {},
+        "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
     });
     insert_file(
         &mut files,
@@ -886,6 +886,9 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
         }
     }
 
+    // Requests insert in `info.seq` order within their folder, as
+    // Bruno orders siblings — file names do not decide the tree.
+    let mut pending: Vec<(Vec<String>, SavedRequest)> = Vec::new();
     for (path, text) in files {
         let is_yaml = path.ends_with(".yml") || path.ends_with(".yaml");
         if !is_yaml
@@ -922,17 +925,26 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
                 }
                 for (segments, mut request) in items {
                     request.collection_id.clone_from(&collection.id);
-                    insert_request(
-                        &mut root_groups,
-                        &mut root_requests,
-                        &collection.id,
-                        &segments,
-                        request,
-                    );
+                    pending.push((segments, request));
                 }
             }
             Err(e) => warnings.push(format!("skipped {path}: {e}")),
         }
+    }
+
+    pending.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.sort_order.cmp(&b.1.sort_order))
+            .then(a.1.name.cmp(&b.1.name))
+    });
+    for (segments, request) in pending {
+        insert_request(
+            &mut root_groups,
+            &mut root_requests,
+            &collection.id,
+            &segments,
+            request,
+        );
     }
 
     if count_requests(&root_requests, &root_groups) == 0 {
@@ -1436,8 +1448,8 @@ fn opencollection_files(
         if let Some(group) = group {
             let dir = format!("{prefix}{}/", bruno::slug(&group.name));
             let folder = json!({
-                "info": { "name": group.name, "type": "folder" },
-                "request": {},
+                "info": { "name": group.name, "type": "folder", "seq": seq },
+                "request": { "auth": "inherit" },
             });
             insert_file(
                 files,
@@ -2237,5 +2249,172 @@ nope = \"x\"
         assert!(root.contains("host"), "{root}");
         assert!(root.contains("the API host"), "{root}");
         assert!(!root.contains("id:"), "no id in the file: {root}");
+    }
+
+    /// The two-way Bruno contract: a folder in Bruno's own
+    /// OpenCollection shape opens here, is edited and saved, and the
+    /// files stay plain OpenCollection YAML — same structure Bruno
+    /// writes, no Nyawit-only fields, no ids — so Bruno opens the
+    /// result unchanged, and this importer reads it back identically.
+    #[test]
+    fn a_bruno_folder_round_trips_as_plain_opencollection_yaml() {
+        let bruno_files: Vec<(String, String)> = [
+            (
+                "opencollection.yml",
+                "opencollection: 1.0.0\ninfo:\n  name: Toko API\nbundled: false\nextensions: {}\nrequest:\n  variables:\n    - name: version\n      value: v1\n      description: API version\n",
+            ),
+            (
+                "users/folder.yml",
+                "info:\n  name: Users\n  type: folder\nrequest: {}\n",
+            ),
+            (
+                "users/list-users.yml",
+                "info:\n  name: List Users\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: '{{baseUrl}}/users'\n  headers:\n    - name: Accept\n      value: application/json\n  auth:\n    type: bearer\n    token: '{{token}}'\nexamples:\n  - name: Success\n    description: ok case\n    request:\n      url: https://dev.example/users\n      method: GET\n    response:\n      status: 200\n      statusText: OK\n      headers:\n        - name: content-type\n          value: application/json\n      body:\n        type: json\n        data: '[{\"id\":1}]'\n",
+            ),
+            (
+                "environments/dev.yml",
+                "name: dev\nvariables:\n  - name: baseUrl\n    value: https://dev.example\n    description: dev host\n  - name: token\n    secret: true\n  - name: debug\n    value: 'true'\n    enabled: false\n",
+            ),
+        ]
+        .into_iter()
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+        let outcome = import_project(&bruno_files).expect("Bruno folder imports");
+        let mut collection = outcome.collections.into_iter().next().unwrap();
+        assert_eq!(collection.collection.name, "Toko API");
+        assert_eq!(collection.collection.variables["version"], "v1");
+        // Edit like the app would: rename + retarget the request.
+        let request = &mut collection.groups[0].requests[0];
+        request.name = "List All Users".to_owned();
+        request.url = "{{baseUrl}}/v1/users".to_owned();
+
+        let files = export_opencollection_tree(
+            &collection,
+            &outcome.environments,
+            ExportOptions::default(),
+        );
+        let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "environments/dev.yml",
+                "opencollection.yml",
+                "users/folder.yml",
+                "users/list-all-users.yml",
+            ],
+            "structure identical to Bruno's"
+        );
+        // Every key in every file is an OpenCollection key: nothing
+        // Nyawit-only, and no id anywhere.
+        const ALLOWED: &[&str] = &[
+            "opencollection",
+            "info",
+            "name",
+            "type",
+            "seq",
+            "bundled",
+            "extensions",
+            "request",
+            "variables",
+            "value",
+            "description",
+            "secret",
+            "disabled",
+            "enabled",
+            "http",
+            "method",
+            "url",
+            "params",
+            "headers",
+            "body",
+            "auth",
+            "data",
+            "runtime",
+            "scripts",
+            "code",
+            "settings",
+            "timeout",
+            "token",
+            "username",
+            "password",
+            "key",
+            "placement",
+            "grantType",
+            "authorizationUrl",
+            "accessTokenUrl",
+            "clientId",
+            "clientSecret",
+            "scope",
+            "accessToken",
+            "refreshToken",
+            "expiresAt",
+            "subject",
+            "algorithm",
+            "contentType",
+            "extends",
+            "docs",
+            "items",
+            "config",
+            "environments",
+            "forwardAuthorizationHeader",
+            "maxRedirects",
+            "followRedirects",
+            "encodeUrl",
+            "ignore",
+            "bruno",
+            "statusText",
+            "status",
+            "response",
+            "examples",
+        ];
+        fn check_keys(value: &serde_yaml::Value, path: &str) {
+            match value {
+                serde_yaml::Value::Mapping(map) => {
+                    for (key, item) in map {
+                        let key = key.as_str().expect("string keys");
+                        assert!(
+                            ALLOWED.contains(&key),
+                            "{path}: key {key} is outside the OpenCollection schema"
+                        );
+                        check_keys(item, path);
+                    }
+                }
+                serde_yaml::Value::Sequence(items) => {
+                    for item in items {
+                        check_keys(item, path);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (path, text) in &files {
+            let value: serde_yaml::Value = serde_yaml::from_str(text).expect("valid YAML");
+            check_keys(&value, path);
+            assert!(!text.contains("nyawit"), "{path} mentions Nyawit: {text}");
+        }
+        // And it reads back as the edited collection.
+        let back = import_project(&files).expect("saved folder re-imports");
+        let ic = &back.collections[0];
+        assert_eq!(ic.collection.variables["version"], "v1");
+        assert_eq!(
+            ic.collection.variable_descriptions["version"],
+            "API version"
+        );
+        let request = find(ic, "List All Users");
+        assert_eq!(request.url, "{{baseUrl}}/v1/users");
+        assert_eq!(request.auth_type, AuthType::Bearer);
+        assert_eq!(request.examples.len(), 1, "saved example survives");
+        assert_eq!(request.examples[0].name, "Success");
+        assert_eq!(request.examples[0].description, "ok case");
+        assert_eq!(request.examples[0].response.status, 200);
+        assert_eq!(request.examples[0].response.body, "[{\"id\":1}]");
+        let env = &back.environments[0];
+        assert_eq!(env.variables["baseUrl"], "https://dev.example");
+        assert_eq!(
+            env.var_meta["baseUrl"].description.as_deref(),
+            Some("dev host")
+        );
+        assert!(env.var_meta["token"].secret);
+        assert!(!env.var_meta["debug"].enabled);
     }
 }

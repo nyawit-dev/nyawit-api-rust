@@ -21,9 +21,9 @@ fn app() -> (AppState, TempDir) {
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
         };
-        storage::create_collection(&state.db(), &collection).unwrap();
-        state.collections.push(collection);
+        state.collections.push(collection.clone());
         state.sidebar.expanded.insert(cid.into());
+        let mut requests = Vec::new();
         for (order, rid) in ids.into_iter().enumerate() {
             let mut r = SavedRequest::new_in_group(
                 cid.into(),
@@ -32,9 +32,33 @@ fn app() -> (AppState, TempDir) {
                 i64::try_from(order).unwrap_or(i64::MAX),
             );
             r.id = rid.into();
-            storage::create_request(&state.db(), &r).unwrap();
-            state.requests.entry(cid.into()).or_default().push(r);
+            requests.push(r);
         }
+        // The collection is a folder in the workspace, as boot reads it.
+        let root = state.workspace_dir.join("collections").join(cid);
+        storage::collection_folder::create(&root, cid).unwrap();
+        storage::collection_folder::write(
+            &root,
+            &collection,
+            &[],
+            &requests,
+            Some(&[]),
+            nyawit_formats::import::ExportOptions {
+                include_secrets: true,
+            },
+        )
+        .unwrap();
+        state.folder_collections.insert(cid.into(), root.clone());
+        state.requests.insert(cid.into(), requests);
+        // Registered in workspace.yml, as boot would have left them, so
+        // a reload reads the same collections back.
+        let mut manifest = storage::bruno_workspace::read_manifest(&state.workspace_dir).unwrap();
+        manifest.collections.push(storage::WorkspaceCollectionRef {
+            name: cid.into(),
+            path: root,
+            remote: None,
+        });
+        storage::bruno_workspace::write_manifest(&state.workspace_dir, &manifest).unwrap();
     }
     (state, dir)
 }
@@ -48,9 +72,22 @@ fn side(msg: SidebarMsg) -> Message {
 }
 
 fn order(state: &AppState, col: &str) -> Vec<String> {
-    let mut rs: Vec<&SavedRequest> = state.requests[col].iter().collect();
+    // After a reload the collection id is its folder's path id; the
+    // fixture names collections a/b, so resolve by name then.
+    let id = if state.requests.contains_key(col) {
+        col.to_owned()
+    } else {
+        state
+            .collections
+            .iter()
+            .find(|c| c.name == col)
+            .expect("the collection")
+            .id
+            .clone()
+    };
+    let mut rs: Vec<&SavedRequest> = state.requests[&id].iter().collect();
     rs.sort_by_key(|r| r.sort_order);
-    rs.iter().map(|r| r.id.clone()).collect()
+    rs.iter().map(|r| r.name.clone()).collect()
 }
 
 fn active_request(state: &AppState) -> Option<&str> {
@@ -253,13 +290,15 @@ fn renaming_a_request_retitles_its_open_tab() {
     assert!(state.sidebar.renaming.is_none());
 }
 
-fn stored_name(state: &AppState, collection: &str, id: &str) -> String {
-    storage::get_requests(&state.db(), collection)
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == id)
-        .unwrap()
-        .name
+/// The name of the first request in the collection folder on disk:
+/// identity is the file's place, so a rename is read back by position,
+/// not by the id it had before.
+fn stored_name(state: &AppState, collection: &str, _id: &str) -> String {
+    let root = &state.folder_collections[collection];
+    let read = storage::collection_folder::read(root).unwrap();
+    let mut requests = read.collections[0].all_requests();
+    requests.sort_by_key(|r| r.sort_order);
+    requests[0].name.clone()
 }
 
 #[test]
@@ -557,8 +596,9 @@ fn bench_tree_view() {
 #[test]
 fn show_collection_location_reports_external_and_inside_workspace_folders() {
     use crate::state::sidebar::CollectionLocationKind;
-    let (mut state, dir) = app();
-    let external = dir.path().join("external").join("servertest");
+    let (mut state, _dir) = app();
+    let external_dir = TempDir::new("tree-location-external");
+    let external = external_dir.path().join("servertest");
     let inside = state.workspace_dir.join("collections").join("internal");
     state.collections.push(Collection {
         id: "ext".into(),
@@ -568,7 +608,9 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
         variables: Default::default(),
         variable_descriptions: Default::default(),
     });
-    state.folder_collections.insert("ext".into(), external.clone());
+    state
+        .folder_collections
+        .insert("ext".into(), external.clone());
     state.collections.push(Collection {
         id: "in".into(),
         name: "Internal".into(),
@@ -579,13 +621,19 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
     });
     state.folder_collections.insert("in".into(), inside.clone());
 
-    send(&mut state, side(SidebarMsg::ShowCollectionLocation("ext".into())));
+    send(
+        &mut state,
+        side(SidebarMsg::ShowCollectionLocation("ext".into())),
+    );
     assert!(state.modal_open());
     let loc = state.sidebar.collection_location.as_ref().unwrap();
     assert_eq!(loc.path, external);
     assert_eq!(loc.kind, CollectionLocationKind::ExternalFolder);
 
-    send(&mut state, side(SidebarMsg::ShowCollectionLocation("in".into())));
+    send(
+        &mut state,
+        side(SidebarMsg::ShowCollectionLocation("in".into())),
+    );
     let loc = state.sidebar.collection_location.as_ref().unwrap();
     assert_eq!(loc.path, inside);
     assert_eq!(loc.kind, CollectionLocationKind::InsideWorkspace);

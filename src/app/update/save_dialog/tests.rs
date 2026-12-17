@@ -17,7 +17,9 @@ fn app() -> (AppState, TempDir) {
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
         };
-        storage::create_collection(&state.db(), &collection).unwrap();
+        let root = state.workspace_dir.join("collections").join(id);
+        storage::collection_folder::create(&root, id).unwrap();
+        state.folder_collections.insert(id.into(), root);
         state.collections.push(collection);
     }
     (state, dir)
@@ -131,8 +133,13 @@ fn a_tab_whose_collection_is_gone_asks_where_to_save() {
         state.save_dialog.is_some(),
         "the save asks instead of writing an orphan"
     );
-    let stored = storage::get_requests(&state.db(), "api").unwrap();
-    assert_eq!(stored.len(), 1, "only the first save was written");
+    let root = state.folder_collections["api"].clone();
+    let stored = storage::collection_folder::read(&root).unwrap();
+    assert_eq!(
+        stored.collections[0].all_requests().len(),
+        1,
+        "only the first save was written"
+    );
 }
 
 #[test]

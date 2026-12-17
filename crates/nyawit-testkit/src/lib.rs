@@ -253,6 +253,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         oauth_access_token: String::new(),
         oauth_refresh_token: String::new(),
         oauth_expires_at: None,
+        examples: Vec::new(),
     }
 }
 
@@ -332,6 +333,7 @@ pub fn full_saved_request() -> SavedRequest {
         oauth_access_token: String::new(),
         oauth_refresh_token: String::new(),
         oauth_expires_at: None,
+        examples: Vec::new(),
     }
 }
 

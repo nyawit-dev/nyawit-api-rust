@@ -206,6 +206,21 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             let tab = state.tabs.active_tab_mut();
             tab.failure_details_open = !tab.failure_details_open;
         }
+        ResponseMsg::SaveAsExample => save_as_example(state),
+        ResponseMsg::ExampleNameChanged(name) => {
+            if let Some(dialog) = state.example_dialog.as_mut() {
+                dialog.name = name;
+            }
+        }
+        ResponseMsg::ExampleDescriptionChanged(description) => {
+            if let Some(dialog) = state.example_dialog.as_mut() {
+                dialog.description = description;
+            }
+        }
+        ResponseMsg::ExampleSaveConfirmed => confirm_example(state),
+        ResponseMsg::ExampleDialogClosed => state.example_dialog = None,
+        ResponseMsg::ExampleDeleted => delete_example(state),
+        ResponseMsg::ExampleTried => try_example(state),
         ResponseMsg::SearchOpen => {
             let tab = state.tabs.active_tab_mut();
             if tab.is_loading || tab.response.as_ref().is_none_or(|r| r.error.is_some()) {
@@ -761,4 +776,213 @@ mod console_tests {
         assert!(tab.script_logs.is_empty());
         assert_eq!(tab.console_editor.text(), "");
     }
+}
+
+/// Bruno's Save Response: opens the name dialog for an example on the
+/// active tab's saved request. An unsaved tab has nowhere to keep it.
+fn save_as_example(state: &mut AppState) {
+    let tab = state.tabs.active_tab();
+    let Some((collection_id, request_id)) = tab.saved_as.clone() else {
+        state.status_message =
+            Some("Save the request first: examples live on the saved request".to_owned());
+        return;
+    };
+    if tab.response.as_ref().is_none_or(|r| r.error.is_some()) {
+        return;
+    }
+    let count = state
+        .requests
+        .get(&collection_id)
+        .and_then(|requests| requests.iter().find(|r| r.id == request_id))
+        .map_or(0, |request| request.examples.len());
+    state.example_dialog = Some(crate::state::sidebar::ExampleDialog {
+        collection_id,
+        request_id,
+        index: None,
+        name: if count == 0 {
+            "example".to_owned()
+        } else {
+            format!("example {}", count + 1)
+        },
+        description: String::new(),
+    });
+}
+
+/// The example the open dialog names, cloned out of state.
+fn dialog_example(
+    state: &AppState,
+) -> Option<(
+    crate::state::sidebar::ExampleDialog,
+    crate::domain::collection::RequestExample,
+)> {
+    let dialog = state.example_dialog.clone()?;
+    let index = dialog.index?;
+    let example = state
+        .requests
+        .get(&dialog.collection_id)?
+        .iter()
+        .find(|r| r.id == dialog.request_id)?
+        .examples
+        .get(index)?
+        .clone();
+    Some((dialog, example))
+}
+
+fn confirm_example(state: &mut AppState) {
+    let Some(dialog) = state.example_dialog.take() else {
+        return;
+    };
+    let name = dialog.name.trim().to_owned();
+    if name.is_empty() {
+        state.example_dialog = Some(dialog);
+        return;
+    }
+    match dialog.index {
+        Some(index) => {
+            if let Some(example) = state
+                .requests
+                .get_mut(&dialog.collection_id)
+                .and_then(|requests| requests.iter_mut().find(|r| r.id == dialog.request_id))
+                .and_then(|request| request.examples.get_mut(index))
+            {
+                example.name = name;
+                example.description.clone_from(&dialog.description);
+            }
+            sync_tab_examples(state, &dialog);
+            crate::app::boot::persist_workspace_folders(state);
+            state.status_message = Some("Example renamed".to_owned());
+        }
+        None => {
+            let Some(mut example) = example_from_tab(state, name) else {
+                return;
+            };
+            example.description.clone_from(&dialog.description);
+            if let Some(request) = state
+                .requests
+                .get_mut(&dialog.collection_id)
+                .and_then(|requests| requests.iter_mut().find(|r| r.id == dialog.request_id))
+            {
+                request.examples.push(example);
+            }
+            sync_tab_examples(state, &dialog);
+            crate::app::boot::persist_workspace_folders(state);
+            state.status_message = Some("Example saved".to_owned());
+        }
+    }
+}
+
+fn delete_example(state: &mut AppState) {
+    let Some(dialog) = state.example_dialog.take() else {
+        return;
+    };
+    if let Some(index) = dialog.index
+        && let Some(request) = state
+            .requests
+            .get_mut(&dialog.collection_id)
+            .and_then(|requests| requests.iter_mut().find(|r| r.id == dialog.request_id))
+        && index < request.examples.len()
+    {
+        request.examples.remove(index);
+    }
+    sync_tab_examples(state, &dialog);
+    crate::app::boot::persist_workspace_folders(state);
+    state.status_message = Some("Example deleted".to_owned());
+}
+
+/// Bruno's Try: the example's request in a transient tab that is not
+/// saved anywhere and changes neither the request nor the example.
+fn try_example(state: &mut AppState) {
+    let Some((dialog, example)) = dialog_example(state) else {
+        return;
+    };
+    state.example_dialog = None;
+    let mut request = crate::domain::collection::SavedRequest::new_in(
+        dialog.collection_id.clone(),
+        example.name.clone(),
+    );
+    request.method = example.request.method.clone();
+    request.url.clone_from(&example.request.url);
+    request.headers.clone_from(&example.request.headers);
+    request.params.clone_from(&example.request.params);
+    request.body_type = example.request.body_type.clone();
+    request.body.clone_from(&example.request.body);
+    let mut tab = RequestTabState::from_saved(&request);
+    tab.saved_as = None;
+    tab.modified = false;
+    state.tabs.tabs.push(tab);
+    state.tabs.active = state.tabs.tabs.len() - 1;
+}
+
+fn sync_tab_examples(state: &mut AppState, dialog: &crate::state::sidebar::ExampleDialog) {
+    let examples = state
+        .requests
+        .get(&dialog.collection_id)
+        .and_then(|requests| requests.iter().find(|r| r.id == dialog.request_id))
+        .map_or_default(|request| request.examples.clone());
+    for tab in &mut state.tabs.tabs {
+        if tab.saved_as.as_ref() == Some(&(dialog.collection_id.clone(), dialog.request_id.clone()))
+        {
+            tab.examples.clone_from(&examples);
+        }
+    }
+}
+
+/// The active tab's request and response as one example, as Bruno
+/// captures them.
+fn example_from_tab(
+    state: &AppState,
+    name: String,
+) -> Option<crate::domain::collection::RequestExample> {
+    use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
+    use crate::domain::request::{BodyType, KeyValue};
+    let tab = state.tabs.active_tab();
+    let response = tab.response.as_ref().filter(|r| r.error.is_none())?;
+    let mut headers: Vec<KeyValue> = response
+        .headers
+        .iter()
+        .map(|(key, value)| KeyValue {
+            id: uuid::Uuid::new_v4().to_string(),
+            key: key.clone(),
+            value: value.clone(),
+            enabled: true,
+        })
+        .collect();
+    headers.sort_by(|a, b| a.key.cmp(&b.key));
+    let content_type = response
+        .headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("content-type"))
+        .map_or_default(|(_, value)| value.to_ascii_lowercase());
+    let body_type = if content_type.contains("json") {
+        "json"
+    } else if content_type.contains("xml") {
+        "xml"
+    } else if content_type.contains("html") {
+        "html"
+    } else {
+        "text"
+    };
+    Some(RequestExample {
+        name,
+        description: String::new(),
+        request: ExampleRequest {
+            method: tab.method.clone(),
+            url: tab.url.clone(),
+            headers: tab.headers.clone(),
+            params: tab.params.clone(),
+            body_type: tab.body_type.clone(),
+            body: if tab.body_type == BodyType::None {
+                String::new()
+            } else {
+                tab.body_editor.content()
+            },
+        },
+        response: ExampleResponse {
+            status: response.status,
+            status_text: response.status_text.clone(),
+            headers,
+            body_type: body_type.to_owned(),
+            body: response.body.clone(),
+        },
+    })
 }
