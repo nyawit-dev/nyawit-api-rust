@@ -1,0 +1,18 @@
+info:
+  name: "Update Item 1 PUT"
+  type: http
+  seq: 5
+http:
+  method: PUT
+  url: "{{url}}api/items/1"
+  headers:
+    - name: "C"
+      value: "o"
+    - name: "a"
+      value: "p"
+  body:
+    type: json
+    data: |-
+      {"name":"Renamed","price":1}
+  auth:
+    type: none

@@ -1,0 +1,11 @@
+info:
+  name: "Cookies"
+  type: http
+  seq: 22
+http:
+  method: GET
+  url: "{{url}}cookies"
+  body:
+    type: none
+  auth:
+    type: none

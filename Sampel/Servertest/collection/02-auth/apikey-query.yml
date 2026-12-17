@@ -1,0 +1,18 @@
+info:
+  name: "ApiKey Query"
+  type: http
+  seq: 6
+http:
+  method: GET
+  url: "{{url}}api/apikey"
+  params:
+    - name: "a"
+      value: "p"
+      type: query
+    - name: "s"
+      value: "e"
+      type: query
+  body:
+    type: none
+  auth:
+    type: none

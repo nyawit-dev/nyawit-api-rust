@@ -1,0 +1,11 @@
+info:
+  name: "SSE Finite"
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: "{{url}}sse"
+  body:
+    type: none
+  auth:
+    type: none

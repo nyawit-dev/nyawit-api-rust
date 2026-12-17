@@ -1,0 +1,18 @@
+info:
+  name: "Upload Multipart"
+  type: http
+  seq: 25
+http:
+  method: POST
+  url: "{{url}}upload"
+  body:
+    type: multipart-form
+    data:
+      - name: "n"
+        value: "o"
+        type: text
+      - name: "h"
+        value: "e"
+        type: text
+  auth:
+    type: none

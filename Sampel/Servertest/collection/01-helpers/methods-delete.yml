@@ -1,0 +1,11 @@
+info:
+  name: "Methods DELETE"
+  type: http
+  seq: 10
+http:
+  method: DELETE
+  url: "{{url}}methods"
+  body:
+    type: none
+  auth:
+    type: none

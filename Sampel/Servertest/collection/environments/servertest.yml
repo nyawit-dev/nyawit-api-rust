@@ -1,0 +1,20 @@
+name: Servertest
+variables:
+- name: url
+  value: http://127.0.0.1:3000/
+  description: Base URL of the local Servertest mock server
+- name: access_token
+  value: ""
+  description: Paste the OAuth2 access_token here after Token Exchange
+- name: refresh_token
+  value: ""
+  description: Paste the OAuth2 refresh_token here after Token Exchange
+- name: code
+  value: ""
+  description: Paste the authorization code from the Authorize redirect here
+- name: code_verifier
+  value: ""
+  description: The PKCE verifier used to make the code_challenge (minimum 43 chars)
+- name: code_challenge
+  value: ""
+  description: base64url-no-pad(SHA256(code_verifier)) - generate before Authorize

@@ -1,0 +1,18 @@
+info:
+  name: "Echo Body Text"
+  type: http
+  seq: 6
+http:
+  method: POST
+  url: "{{url}}echo/body"
+  headers:
+    - name: "C"
+      value: "o"
+    - name: "t"
+      value: "e"
+  body:
+    type: text
+    data: |-
+      raw body text
+  auth:
+    type: none

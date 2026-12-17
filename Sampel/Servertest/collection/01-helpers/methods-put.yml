@@ -1,0 +1,11 @@
+info:
+  name: "Methods PUT"
+  type: http
+  seq: 9
+http:
+  method: PUT
+  url: "{{url}}methods"
+  body:
+    type: none
+  auth:
+    type: none

@@ -1,0 +1,11 @@
+info:
+  name: "Delete Item 1 (seed!)"
+  type: http
+  seq: 7
+http:
+  method: DELETE
+  url: "{{url}}api/items/1"
+  body:
+    type: none
+  auth:
+    type: none

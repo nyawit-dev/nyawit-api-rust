@@ -1,0 +1,16 @@
+info:
+  name: "Gzip"
+  type: http
+  seq: 24
+http:
+  method: GET
+  url: "{{url}}gzip"
+  headers:
+    - name: "A"
+      value: "c"
+    - name: "g"
+      value: "z"
+  body:
+    type: none
+  auth:
+    type: none

@@ -1,0 +1,22 @@
+info:
+  name: "Token Exchange"
+  type: http
+  seq: 2
+http:
+  method: POST
+  url: "{{url}}oauth/token"
+  body:
+    type: form-urlencoded
+    data:
+      - name: "grant_type"
+        value: "authorization_code"
+      - name: "code"
+        value: "{{code}}"
+      - name: "code_verifier"
+        value: "{{code_verifier}}"
+      - name: "client_id"
+        value: "testclient"
+      - name: "redirect_uri"
+        value: "http://127.0.0.1:3000/callback"
+  auth:
+    type: none

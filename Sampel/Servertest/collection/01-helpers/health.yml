@@ -1,0 +1,11 @@
+info:
+  name: "Health"
+  type: http
+  seq: 2
+http:
+  method: GET
+  url: "{{url}}health"
+  body:
+    type: none
+  auth:
+    type: none

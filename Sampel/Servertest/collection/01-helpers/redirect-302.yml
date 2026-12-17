@@ -1,0 +1,11 @@
+info:
+  name: "Redirect 302"
+  type: http
+  seq: 23
+http:
+  method: GET
+  url: "{{url}}redirect/302"
+  body:
+    type: none
+  auth:
+    type: none

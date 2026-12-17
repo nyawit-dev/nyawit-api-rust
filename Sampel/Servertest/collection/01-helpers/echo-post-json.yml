@@ -1,0 +1,18 @@
+info:
+  name: "Echo POST JSON"
+  type: http
+  seq: 4
+http:
+  method: POST
+  url: "{{url}}echo"
+  headers:
+    - name: "C"
+      value: "o"
+    - name: "a"
+      value: "p"
+  body:
+    type: json
+    data: |-
+      {"hello":"world","n":42}
+  auth:
+    type: none
