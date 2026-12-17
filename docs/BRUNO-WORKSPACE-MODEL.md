@@ -56,7 +56,8 @@ entries may live inside or outside it.
 - Collections can live inside a workspace folder
   (`collections/<slug-id>/` native, or manifest-listed Bruno
   folders) or as standalone registered folders opened beside the
-  workspace (`CollectionFolderRegistry`).
+  workspace (`CollectionFolderRegistry`, managed from the Collections
+  panel's "New" menu).
 - Environments resolve as: workspace global scope (id `global`,
   loads per workspace) → collection variables → the collection's
   folder environments → the explicitly active environment
@@ -71,11 +72,10 @@ entries may live inside or outside it.
    standalone folder like Bruno's "open collection" flow — or does
    the workspace folder stay the default home, with external
    collection folders as the exception?
-2. Servertest specifically: keep it nested in the "test api"
-   workspace folder (`collections/servertest` + manifest entry),
-   or move it to a standalone folder (the repo copy at
-   `Sampel/Servertest/collection/` already is one) registered as an
-   opened collection folder?
+2. **Servertest (decided):** use the standalone folder at
+   `Sampel/Servertest/collection/` registered as an opened external
+   collection folder (`CollectionFolderRegistry`), rather than keeping
+   a nested copy inside the `"test api"` workspace folder.
 3. Should a collection's folder environment be *auto-applied*
    (current Nyawit behaviour after `4334227`) or follow Bruno's
    *default environment* fallback (only when no recent selection

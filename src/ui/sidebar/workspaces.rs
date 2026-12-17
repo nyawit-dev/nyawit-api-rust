@@ -16,8 +16,6 @@ use crate::ui::theme::{
 };
 
 const MENU_WIDTH: f32 = 300.0;
-/// The rename/delete icon buttons at a row's end.
-const ROW_ACTION: f32 = 28.0;
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
@@ -93,58 +91,23 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
             deletable && workspace.id != active_id,
         ));
     }
-    let separator = container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| {
-        container::Style {
-            background: Some(Background::Color(t.on_raised.border)),
-            ..Default::default()
-        }
-    });
+    let separator = || {
+        container(Space::new().width(Length::Fill).height(HAIRLINE)).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(t.on_raised.border)),
+                ..Default::default()
+            }
+        })
+    };
     rows = rows
-        .push(container(separator).padding([SPACE_XS, 0.0]))
+        .push(container(separator()).padding([SPACE_XS, 0.0]))
         .push(new_workspace_row(t))
         .push(git_row(
             t,
             "Open workspace…",
             WorkspaceMsg::OpenFolderRequested,
-        ));
-    // Bruno-style collection folders opened beside the workspace, most
-    // recently opened first; forgetting one never touches its files.
-    rows = rows.push(
-        container(
-            text("COLLECTION FOLDERS")
-                .size(TEXT_CAPTION)
-                .font(UI_FONT_MEDIUM)
-                .color(t.on_raised.text_muted),
-        )
-        .padding(Padding {
-            top: SPACE_XS,
-            right: SPACE_MD,
-            bottom: SPACE_XS,
-            left: SPACE_MD,
-        }),
-    );
-    let active_folder = state
-        .collection_folders
-        .active()
-        .map(|info| info.path.clone());
-    for folder in state.collection_folders.recent() {
-        rows = rows.push(collection_folder_row(
-            t,
-            folder,
-            active_folder.as_deref() == Some(folder.path.as_path()),
-        ));
-    }
-    rows = rows
-        .push(git_row(
-            t,
-            "Open collection folder…",
-            WorkspaceMsg::CollectionFolderPick,
         ))
-        .push(git_row(
-            t,
-            "Convert active collection to folder…",
-            WorkspaceMsg::CollectionConvertPick,
-        ))
+        .push(container(separator()).padding([SPACE_XS, 0.0]))
         .push(git_row(
             t,
             "Git: init collection repo",
@@ -214,8 +177,8 @@ fn workspace_row(
         .width(Length::Fill)
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
-        .style(move |_, status| row_style(t, status));
-    let rename = row_action(
+        .style(move |_, status| menu::item_style(t, status));
+    let rename = menu::row_action(
         t,
         icons::edit(),
         format!("Rename '{}'", workspace.name),
@@ -225,7 +188,7 @@ fn workspace_row(
     // An external workspace (opened by folder) closes instead of
     // deleting — close forgets it and leaves every file in place.
     let delete: Element<'static, Message> = if deletable && workspace.dir.is_absolute() {
-        row_action(
+        menu::row_action(
             t,
             icons::close(),
             format!("Close '{}' (files stay)", workspace.name),
@@ -233,7 +196,7 @@ fn workspace_row(
             false,
         )
     } else if deletable {
-        row_action(
+        menu::row_action(
             t,
             icons::trash(),
             format!("Delete '{}'", workspace.name),
@@ -241,7 +204,7 @@ fn workspace_row(
             true,
         )
     } else {
-        Space::new().width(ROW_ACTION).into()
+        Space::new().width(menu::ROW_ACTION).into()
     };
     let pin_label = if workspace.pinned { "Pinned" } else { "Pin" };
     let pin = button(
@@ -260,7 +223,7 @@ fn workspace_row(
         workspace.id.clone(),
     )))
     .padding(Padding::from([0.0, SPACE_XS]))
-    .style(move |_, status| row_style(t, status));
+    .style(move |_, status| menu::item_style(t, status));
     row![switch, pin, rename, delete]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center)
@@ -279,54 +242,7 @@ fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
         .width(Length::Fill)
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
-        .style(move |_, status| row_style(t, status))
-        .into()
-}
-
-/// One registered collection folder: clicking opens it (the active one
-/// is checked), the trash forgets it — the folder's files and git
-/// history stay exactly where they are.
-fn collection_folder_row(
-    t: &'static Tokens,
-    folder: &nyawit_store::CollectionFolderInfo,
-    active: bool,
-) -> Element<'static, Message> {
-    let mut content = row![
-        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
-        text(folder.name.clone())
-            .size(TEXT_SM + 1.0)
-            .font(if active {
-                UI_FONT_MEDIUM
-            } else {
-                crate::ui::theme::UI_FONT
-            })
-            .color(t.text)
-            .width(Length::Fill)
-            .wrapping(iced_core::text::Wrapping::None),
-    ]
-    .spacing(SPACE_MD)
-    .align_y(Alignment::Center);
-    if active {
-        content = content.push(icons::check().size(TEXT_SM).color(t.accent_text));
-    }
-    let open = button(container(content).center_y(Length::Fill))
-        .on_press(Message::Workspace(WorkspaceMsg::CollectionFolderOpen(
-            folder.path.clone(),
-        )))
-        .width(Length::Fill)
-        .height(CONTROL_LG)
-        .padding(Padding::from([0.0, SPACE_MD]))
-        .style(move |_, status| row_style(t, status));
-    let forget = row_action(
-        t,
-        icons::trash(),
-        format!("Forget '{}'", folder.name),
-        Message::Workspace(WorkspaceMsg::CollectionFolderRemove(folder.path.clone())),
-        true,
-    );
-    row![open, forget]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center)
+        .style(move |_, status| menu::item_style(t, status))
         .into()
 }
 
@@ -342,62 +258,8 @@ fn git_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'stati
         .width(Length::Fill)
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
-        .style(move |_, status| row_style(t, status))
+        .style(move |_, status| menu::item_style(t, status))
         .into()
-}
-
-/// A menu row's hover fill, as in the standard menu panel.
-fn row_style(t: &Tokens, status: iced::widget::button::Status) -> iced::widget::button::Style {
-    use iced::widget::button::Status;
-    iced::widget::button::Style {
-        background: matches!(status, Status::Hovered | Status::Pressed)
-            .then_some(Background::Color(t.on_raised.hover)),
-        text_color: t.text,
-        border: Border {
-            radius: RADIUS_SM.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
-
-/// A small icon button on the raised menu surface.
-fn row_action(
-    t: &'static Tokens,
-    icon: iced::widget::Text<'static>,
-    label: String,
-    on_press: Message,
-    danger: bool,
-) -> Element<'static, Message> {
-    let btn = button(
-        container(icon.size(ICON_MD))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .on_press(on_press)
-    .width(ROW_ACTION)
-    .height(ROW_ACTION)
-    .padding(0)
-    .style(move |_, status| {
-        use iced::widget::button::Status;
-        let hovered = matches!(status, Status::Hovered | Status::Pressed);
-        iced::widget::button::Style {
-            background: hovered.then_some(Background::Color(t.on_raised.hover)),
-            text_color: if danger && hovered {
-                t.on_raised.status.error
-            } else if hovered {
-                t.text
-            } else {
-                t.on_raised.text_muted
-            },
-            border: Border {
-                radius: RADIUS_SM.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    });
-    tooltip(t, btn, label, None)
 }
 
 #[cfg(test)]
@@ -457,6 +319,8 @@ mod tests {
         let position = |name: &str| shown.iter().position(|t| t == name);
         assert!(position("WORKSPACES").is_some(), "{shown:?}");
         assert!(position("New workspace…").is_some(), "{shown:?}");
+        assert!(position("COLLECTION FOLDERS").is_none(), "{shown:?}");
+        assert!(position("Open collection folder…").is_none(), "{shown:?}");
         // Work was opened last, so it lists before Default.
         let work_at = shown.iter().rposition(|t| t == "Work").unwrap();
         let default_at = position("Default").expect("Default is listed");
