@@ -184,6 +184,7 @@ fn request_close(state: &mut AppState, id: String) {
     if state.close_confirm_tab.is_some() {
         return;
     }
+    super::app_msg::refresh_modified_flags(state);
     match state.tabs.tabs.iter().find(|t| t.id == id) {
         Some(tab) if tab.modified => state.close_confirm_tab = Some(id),
         Some(_) => state.tabs.close(&id),

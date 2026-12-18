@@ -146,6 +146,7 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         // quit prompt comes back for them instead of quitting halfway.
         if state.quit_pending {
             state.quit_pending = false;
+            super::app_msg::refresh_modified_flags(state);
             if state.tabs.tabs.iter().any(|tab| tab.modified) {
                 state.quit_confirm = true;
             }

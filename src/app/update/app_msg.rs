@@ -72,6 +72,31 @@ fn nothing_left_to_write(state: &AppState) -> bool {
     !state.git.jobs.is_busy()
 }
 
+/// Recomputes every saved tab's dirty flag from its content against the
+/// request on disk. The flag alone is not proof of an edit: it is set by
+/// handlers that cannot tell a real change from a same-value one, and it
+/// is persisted in the session, so a tab restored exactly as saved could
+/// still carry it and ask to save on every close. Tabs with no saved
+/// request behind them (drafts, example tabs, an example's transient Try
+/// tab) keep their flag: there is nothing on disk to compare against.
+pub(super) fn refresh_modified_flags(state: &mut AppState) {
+    let saved: Vec<(String, SavedRequest)> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter_map(|tab| {
+            let link = tab.saved_as.as_ref()?;
+            let request = crate::app::tree::saved_request(&state.requests, link)?;
+            Some((tab.id.clone(), request.clone()))
+        })
+        .collect();
+    for (tab_id, request) in saved {
+        if let Some(tab) = state.tabs.get_mut(&tab_id) {
+            tab.modified = !tab.matches_saved(Some(&request));
+        }
+    }
+}
+
 /// Shown once when workspace files changed on disk but a tab has unsaved
 /// edits, so reloading would overwrite them. The watcher re-reports the
 /// change while it stays unloaded; the handler compares against this text
@@ -303,6 +328,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if state.quit_confirm || state.close_confirm_tab.is_some() {
                 return Task::none();
             }
+            refresh_modified_flags(state);
             let dirty: Vec<String> = state
                 .tabs
                 .tabs
@@ -338,6 +364,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         }
         AppMsg::QuitSaveAll => {
             state.quit_confirm = false;
+            refresh_modified_flags(state);
             let dirty: Vec<String> = state
                 .tabs
                 .tabs
@@ -1091,5 +1118,61 @@ mod exit_tests {
             !nothing_left_to_write(&state),
             "a git job may be writing the working tree"
         );
+    }
+
+    /// A workspace with one saved request open in a tab, as after boot.
+    fn state_with_open_request(label: &str) -> (AppState, TempDir) {
+        let dir = TempDir::new(label);
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let mut request = SavedRequest::new_in("col".to_owned(), "Health".to_owned());
+        request.id = "req".to_owned();
+        request.url = "{{url}}/api/health?verbose=1".to_owned();
+        state
+            .requests
+            .insert("col".to_owned(), vec![request.clone()]);
+        state.tabs.open_request(&request);
+        (state, dir)
+    }
+
+    fn close_window(state: &mut AppState) {
+        let _ = crate::app::update::update(
+            state,
+            Message::App(AppMsg::WindowCloseRequested(iced::window::Id::unique())),
+        );
+    }
+
+    #[test]
+    fn closing_without_changes_never_asks_to_save() {
+        let (mut state, _dir) = state_with_open_request("close-clean");
+        // The reported bug: the tab carries a stale dirty flag (set by a
+        // same-value edit, or restored from the saved session) although
+        // its content is exactly what is on disk.
+        state.tabs.active_tab_mut().modified = true;
+
+        close_window(&mut state);
+
+        assert!(!state.quit_confirm, "no quit prompt for an unchanged tab");
+        assert_eq!(state.close_confirm_tab, None, "no close prompt either");
+        assert!(
+            !state.tabs.active_tab().modified,
+            "the stale flag is cleared against the file on disk"
+        );
+    }
+
+    #[test]
+    fn closing_with_a_real_edit_still_asks_to_save() {
+        let (mut state, _dir) = state_with_open_request("close-dirty");
+        let tab = state.tabs.active_tab_mut();
+        tab.set_url("{{url}}/api/changed".to_owned());
+        tab.modified = true;
+
+        close_window(&mut state);
+
+        assert_eq!(
+            state.close_confirm_tab.as_deref(),
+            Some(state.tabs.active_tab().id.as_str()),
+            "a real edit still gets the save prompt"
+        );
+        assert!(state.tabs.active_tab().modified);
     }
 }
