@@ -1179,6 +1179,9 @@ pub enum AppMsg {
     /// `boot::take_boot_result` (it is neither `Clone` nor `Debug`, so it
     /// cannot ride in the message itself).
     BootLoaded,
+    /// The background search index finished scanning request metadata;
+    /// the palette searches it beside the requests already in memory.
+    IndexReady(Vec<crate::app::lazy::IndexEntry>),
     /// The workspace folder's YAML files changed on disk (an edit in
     /// another editor, a `git pull` in a terminal). Carries the folder the
     /// watcher was watching, so a change from a workspace that is no

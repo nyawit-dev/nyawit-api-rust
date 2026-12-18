@@ -964,10 +964,14 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
         assert!(
             back.groups
                 .iter()
-                .any(|g| g.name == "catalog" && g.parent_id == auth.id),
+                .any(|g| g.name == "Catalog" && g.parent_id == auth.id),
             "{order:?}: {:?}",
             back.groups
         );
-        assert_eq!(back.requests[&auth.id].len(), 4, "{order:?}");
+        // Requests in the moved folder load lazily; hydrate to count.
+        let auth_id = auth.id.clone();
+        let mut back = back;
+        crate::app::lazy::ensure_collection(&mut back, &auth_id);
+        assert_eq!(back.requests[&auth_id].len(), 4, "{order:?}");
     }
 }

@@ -93,6 +93,8 @@ fn run(state: &mut AppState) -> Task<Message> {
         return Task::none();
     }
     let collection_id = dialog.collection_id.clone();
+    // The runner sends every request: the whole collection loads first.
+    crate::app::lazy::ensure_collection(state, &collection_id);
     let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
         return Task::none();
     };

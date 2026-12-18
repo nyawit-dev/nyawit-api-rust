@@ -25,15 +25,16 @@
 //! previous write managed but the new tree no longer contains are
 //! removed, so a deleted request leaves no orphan file behind.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::collection::{Collection, RequestExample, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::{Group, ImportedCollection, ImportedGroup};
+use nyawit_core::domain::request::HttpMethod;
 use nyawit_formats::import::{
-    ExportOptions, ImportOutcome, bruno, export_opencollection_tree, import_project,
+    ExportOptions, ImportOutcome, bru, bruno, export_opencollection_tree, import_project,
 };
 
 /// Bruno's collection manifest marker at the folder root.
@@ -494,6 +495,1256 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
     Ok(outcome)
 }
 
+/// A shallow read of a collection folder: the manifest and environments
+/// in full, the root requests as stubs, and the first-level folders as
+/// group stubs whose children are not loaded yet. This is the lazy-load
+/// entry point: opening a large collection costs one directory listing
+/// plus a light metadata scan of the root request files, not a parse of
+/// every request in the tree.
+#[derive(Debug, Clone)]
+pub struct ShallowRead {
+    /// The collection (name and variables from the manifest), its root
+    /// request stubs, its first-level group stubs (empty children), and
+    /// the environments in full. Ids are the stable ids [`read`] gives
+    /// the same items.
+    pub outcome: ImportOutcome,
+    /// Ids of the group stubs in `outcome` whose children are not
+    /// loaded; [`read_level`] loads one such folder at a time.
+    pub unloaded_groups: Vec<String>,
+    /// Ids of the root request stubs in `outcome`: name, method, URL and
+    /// example names are real, everything else is default until
+    /// [`read_request_full`] loads the request.
+    pub stub_requests: Vec<String>,
+    /// Request id to the relative path of its source file in the folder
+    /// (`login.yml` at the root), for every stub in `stub_requests`.
+    /// The source file's name need not be the slug of the request name,
+    /// so a scoped write preserves these paths (see [`write_scoped`]).
+    pub stub_paths: HashMap<String, String>,
+    /// A legacy `.bru` folder with no `opencollection.yml` yet: the
+    /// migration case, where the caller may prefer a full [`read`] and
+    /// a migrating [`write`] over lazy loading.
+    pub legacy_bru: bool,
+}
+
+/// One directory level of a collection folder, lazily read: the direct
+/// child folders as group stubs and the direct child requests as stubs.
+#[derive(Debug, Clone)]
+pub struct LazyLevel {
+    /// Child folder stubs, in display order (folder `seq` when the
+    /// folder carries one, then name), children not loaded.
+    pub groups: Vec<Group>,
+    /// Child request stubs in `seq`/name order, with the stable ids
+    /// [`read`] gives the same requests.
+    pub requests: Vec<SavedRequest>,
+    /// Ids of `groups`, whose children are not loaded yet.
+    pub unloaded_groups: Vec<String>,
+    /// Ids of `requests`, which are stubs until [`read_request_full`].
+    pub stub_requests: Vec<String>,
+    /// Request id to the relative path of its source file in the
+    /// collection folder (for example `04-auth/login.yml`).
+    pub stub_paths: HashMap<String, String>,
+}
+
+/// The search-index metadata of one request in a collection folder,
+/// from the same light scan the stubs use: no body, auth or headers
+/// are parsed to produce it.
+#[derive(Debug, Clone)]
+pub struct RequestMeta {
+    /// The stable id [`read`] gives this request.
+    pub id: String,
+    /// Folder names from the collection root down to the request's
+    /// folder, root-first; empty for a root request.
+    pub chain: Vec<String>,
+    pub name: String,
+    /// The HTTP method as written on the wire (`GET`, `POST`, …).
+    pub method: String,
+    /// The URL as written in the file; query params declared beside it
+    /// are not reconciled into it until the request loads in full.
+    pub url: String,
+    /// Which request of this name in its folder this is, in `seq`/name
+    /// order — the occurrence [`read_request_full`] takes.
+    pub occurrence: usize,
+}
+
+/// Whether the folder at `root` is a legacy `.bru` collection: `.bru`
+/// request files and no `opencollection.yml`, the same detection the
+/// project importer uses. Only directory entries are listed (the walk
+/// stops at the first `.bru` request); no file is read.
+fn is_legacy_bru(root: &Path) -> bool {
+    fn walk(dir: &Path, is_root: bool) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if is_root && name == "environments" {
+                    continue;
+                }
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && walk(&path, false)
+                {
+                    return true;
+                }
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("bru")
+                && !matches!(name.as_str(), "collection.bru" | "folder.bru")
+            {
+                return true;
+            }
+        }
+        false
+    }
+    if root.join(OPENCOLLECTION_YML).is_file() {
+        return false;
+    }
+    walk(root, true)
+}
+
+/// A chain segment the app may hand back: one directory name, never a
+/// path. Anything else is refused rather than resolved outside `root`.
+fn valid_chain(chain: &[String]) -> bool {
+    chain.iter().all(|segment| {
+        !segment.is_empty() && segment != "." && segment != ".." && !segment.contains(['/', '\\'])
+    })
+}
+
+fn chain_dir(root: &Path, chain: &[String]) -> PathBuf {
+    let mut dir = root.to_path_buf();
+    for segment in chain {
+        dir.push(segment);
+    }
+    dir
+}
+
+/// One request file as the light scan sees it, before ids are stamped.
+struct StubFile {
+    name: String,
+    method: HttpMethod,
+    url: String,
+    /// The ordering key the full importer sorts siblings by: YAML
+    /// `(seq - 1).max(0)` with a missing `seq` as 0, `.bru` the raw
+    /// `meta.seq` with a missing one last.
+    seq_key: i64,
+    example_names: Vec<String>,
+    path: PathBuf,
+    rel_path: String,
+}
+
+/// One request of a scanned directory, in display order.
+struct ScannedRequest {
+    id: String,
+    occurrence: usize,
+    sort_order: i64,
+    stub: StubFile,
+}
+
+/// One child folder of a scanned directory, in display order.
+struct ScannedGroup {
+    id: String,
+    name: String,
+    sort_order: i64,
+}
+
+struct DirScan {
+    groups: Vec<ScannedGroup>,
+    requests: Vec<ScannedRequest>,
+}
+
+/// Maps `items` in parallel when there are enough of them to pay for
+/// the threads, preserving input order: reading and light-scanning a
+/// directory full of request files is mostly filesystem waiting.
+fn parallel_scan<T, R>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    const PARALLEL_FROM: usize = 64;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(8);
+    if items.len() < PARALLEL_FROM || threads < 2 {
+        return items.iter().map(&map).collect();
+    }
+    let chunk = items.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk)
+            .map(|part| scope.spawn(|| part.iter().map(&map).collect::<Vec<R>>()))
+            .collect();
+        let mut out = Vec::with_capacity(items.len());
+        for handle in handles {
+            out.extend(handle.join().expect("a scan worker panicked"));
+        }
+        out
+    })
+}
+
+/// Whether `name` is a request file in this format, as the project
+/// importer filters them: YAML requests are `.yml`/`.yaml` beside the
+/// markers, legacy requests are `.bru` beside the defaults files.
+fn is_request_file(name: &str, chain: &[String], legacy_bru: bool) -> bool {
+    if legacy_bru {
+        name.ends_with(".bru") && !matches!(name, "collection.bru" | "folder.bru")
+    } else {
+        (name.ends_with(".yml") || name.ends_with(".yaml"))
+            && !matches!(name, "folder.yml" | "folder.yaml")
+            && !(chain.is_empty() && name == OPENCOLLECTION_YML)
+    }
+}
+
+/// The `seq` ordering key of the folder at `dir`, from its `folder.yml`
+/// `info.seq` or `folder.bru` `meta.seq`; a folder carrying neither
+/// sorts after the sequenced ones, by name.
+fn folder_seq_key(dir: &Path, legacy_bru: bool) -> i64 {
+    if legacy_bru {
+        let Ok(text) = fs::read_to_string(dir.join("folder.bru")) else {
+            return i64::MAX;
+        };
+        return bru::meta_of(&text).2.unwrap_or(i64::MAX);
+    }
+    for name in ["folder.yml", "folder.yaml"] {
+        if let Ok(text) = fs::read_to_string(dir.join(name)) {
+            return scan_yaml_head(&text)
+                .seq
+                .map_or(i64::MAX, |seq| (seq - 1).max(0));
+        }
+    }
+    i64::MAX
+}
+
+/// Scans one directory of the collection at `root` — the folder at
+/// `chain` — without descending: child folders as group stubs in
+/// folder-`seq`/name order (or name order alone when `group_seqs` is
+/// off, as the background index wants), child requests as stubs in the
+/// order the full importer inserts them, so ids, occurrences and
+/// `sort_order`s match [`read`]. Directories `scan_folder` skips are
+/// skipped here too, `environments` at the root included; every other
+/// child directory is a group stub, even an empty one with no
+/// `folder.yml` (the full read drops those, a lazy listing shows the
+/// folder that is on disk). A request file that isn't UTF-8 or holds
+/// no importable http/graphql request is skipped, as in [`read`].
+#[allow(clippy::too_many_lines)]
+fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -> Result<DirScan> {
+    let dir = chain_dir(root, chain);
+    let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
+        .map_err(|e| CollectionFolderError::io("read", &dir, e))?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    let mut group_names: Vec<String> = Vec::new();
+    let mut request_paths: Vec<PathBuf> = Vec::new();
+    for path in entries {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        if path.is_dir() {
+            if chain.is_empty() && name == "environments" {
+                continue;
+            }
+            if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
+                group_names.push(name);
+            }
+        } else if is_request_file(&name, chain, legacy_bru) {
+            request_paths.push(path);
+        }
+    }
+
+    let mut groups: Vec<(i64, String)> = group_names
+        .into_iter()
+        .map(|name| {
+            let seq = if group_seqs {
+                folder_seq_key(&dir.join(&name), legacy_bru)
+            } else {
+                i64::MAX
+            };
+            (seq, name)
+        })
+        .collect();
+    groups.sort();
+    let groups = groups
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, name))| {
+            let mut group_chain = chain.to_vec();
+            group_chain.push(name.clone());
+            ScannedGroup {
+                // Directory names are unique among siblings, so the
+                // same-named occurrence the full read counts is 0.
+                id: group_id(root, &group_chain, 0),
+                name,
+                sort_order: i64::try_from(index).unwrap_or(i64::MAX),
+            }
+        })
+        .collect();
+
+    let scanned = parallel_scan(&request_paths, |path| {
+        let text = fs::read_to_string(path).ok()?;
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let rel_path = if chain.is_empty() {
+            name
+        } else {
+            format!("{}/{name}", chain.join("/"))
+        };
+        let stub = scan_stub_file(&text, legacy_bru);
+        if stub.is_none() && !legacy_bru {
+            // A YAML file the light scan cannot classify may be a
+            // broken request: the full read refuses the whole folder
+            // for one, and a lazy listing must not silently hide it
+            // where a later save could delete it as stale. Valid YAML
+            // that simply is not a request stays skipped, as in read.
+            if let Err(e) = serde_yaml::from_str::<serde_yaml::Value>(&text) {
+                return Some(Err(CollectionFolderError::Unreadable {
+                    path: path.display().to_string(),
+                    why: e.to_string(),
+                }));
+            }
+        }
+        stub.map(|mut stub| {
+            path.clone_into(&mut stub.path);
+            stub.rel_path = rel_path;
+            Ok(stub)
+        })
+    });
+    let mut stubs: Vec<StubFile> = Vec::new();
+    for stub in scanned.into_iter().flatten() {
+        stubs.push(stub?);
+    }
+    // The full importer's sibling order: YAML by `seq` then name (file
+    // order breaking exact ties, as its stable sort does), `.bru` by
+    // `meta.seq` then path.
+    if legacy_bru {
+        stubs.sort_by(|a, b| a.seq_key.cmp(&b.seq_key).then_with(|| a.path.cmp(&b.path)));
+    } else {
+        stubs.sort_by(|a, b| {
+            a.seq_key
+                .cmp(&b.seq_key)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let requests = stubs
+        .into_iter()
+        .enumerate()
+        .map(|(index, stub)| {
+            let occurrence = seen.iter().filter(|name| **name == stub.name).count();
+            seen.push(stub.name.clone());
+            ScannedRequest {
+                id: request_id(root, chain, &stub.name, occurrence),
+                occurrence,
+                sort_order: i64::try_from(index).unwrap_or(i64::MAX),
+                stub,
+            }
+        })
+        .collect();
+    Ok(DirScan { groups, requests })
+}
+
+/// A stub [`SavedRequest`] from a scanned file: identity, name, method,
+/// URL and example names are real; the rest is the empty-request
+/// default until the request loads in full.
+fn stub_request(
+    scanned: &ScannedRequest,
+    collection_id: &str,
+    group_id: Option<&str>,
+) -> SavedRequest {
+    let mut request = SavedRequest::new_in_group(
+        collection_id.to_owned(),
+        group_id.map(str::to_owned),
+        scanned.stub.name.clone(),
+        scanned.sort_order,
+    );
+    scanned.id.clone_into(&mut request.id);
+    request.method = scanned.stub.method.clone();
+    scanned.stub.url.clone_into(&mut request.url);
+    request.examples = scanned
+        .stub
+        .example_names
+        .iter()
+        .map(|name| RequestExample {
+            name: name.clone(),
+            ..RequestExample::default()
+        })
+        .collect();
+    request
+}
+
+/// The manifest-and-environments outcome a shallow read starts from:
+/// [`empty_outcome`] over just the marker files and `environments/`,
+/// plus a legacy folder's `collection.bru` variables, with stable ids
+/// stamped. A just-created or subfolder-only collection therefore
+/// reads exactly as [`read`] reads it.
+fn shallow_outcome(root: &Path, legacy_bru: bool) -> ImportOutcome {
+    fn collect_envs(dir: &Path, prefix: &str, out: &mut Vec<(String, String)>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            if path.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
+                    collect_envs(&path, &format!("{prefix}{name}/"), out);
+                }
+            } else if matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yml" | "yaml" | "bru")
+            ) && let Ok(text) = fs::read_to_string(&path)
+            {
+                out.push((format!("{prefix}{name}"), text));
+            }
+        }
+    }
+    let mut files: Vec<(String, String)> = Vec::new();
+    for name in [OPENCOLLECTION_YML, BRUNO_JSON] {
+        if let Ok(text) = fs::read_to_string(root.join(name)) {
+            files.push((name.to_owned(), text));
+        }
+    }
+    collect_envs(&root.join("environments"), "environments/", &mut files);
+    let mut outcome = empty_outcome(root, &files);
+    if legacy_bru && let Ok(text) = fs::read_to_string(root.join("collection.bru")) {
+        // Collection variables from `collection.bru`'s defaults, as the
+        // `.bru` project importer reads them; folder variables deeper
+        // in the tree are not merged in a shallow read.
+        let name = outcome.collections[0].collection.name.clone();
+        let mut warnings = Vec::new();
+        let defaults = bru::defaults_of(&text, &name, &mut warnings);
+        for (key, value) in defaults.variables {
+            outcome.collections[0]
+                .collection
+                .variables
+                .insert(key, value);
+        }
+    }
+    outcome.collections[0].collection.id = collection_id(root);
+    for env in &mut outcome.environments {
+        env.id = environment_id(root, &env.name);
+    }
+    outcome
+}
+
+/// Reads the collection folder at `root` shallowly for lazy loading:
+/// the manifest (collection name and variables) and `environments/` in
+/// full, root requests as stubs, first-level folders as group stubs
+/// with unloaded children. Nothing below the first level is read
+/// beyond directory names (the legacy-`.bru` detection). An empty
+/// folder reads as the empty collection [`read`] returns, and a folder
+/// whose requests all live in subfolders reads fine too — the group
+/// stubs are there to expand.
+pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
+    if !is_collection_folder(root) {
+        return Err(CollectionFolderError::NotCollectionFolder(
+            root.to_path_buf(),
+        ));
+    }
+    let legacy_bru = is_legacy_bru(root);
+    let mut outcome = shallow_outcome(root, legacy_bru);
+    let collection_id = outcome.collections[0].collection.id.clone();
+    let scan = scan_dir(root, &[], legacy_bru, true)?;
+    let unloaded_groups: Vec<String> = scan.groups.iter().map(|group| group.id.clone()).collect();
+    let stub_requests: Vec<String> = scan
+        .requests
+        .iter()
+        .map(|request| request.id.clone())
+        .collect();
+    let stub_paths: HashMap<String, String> = scan
+        .requests
+        .iter()
+        .map(|request| (request.id.clone(), request.stub.rel_path.clone()))
+        .collect();
+    outcome.collections[0].requests = scan
+        .requests
+        .iter()
+        .map(|request| stub_request(request, &collection_id, None))
+        .collect();
+    outcome.collections[0].groups = scan
+        .groups
+        .into_iter()
+        .map(|group| ImportedGroup {
+            id: group.id,
+            parent_id: collection_id.clone(),
+            parent_is_collection: true,
+            name: group.name,
+            sort_order: group.sort_order,
+            requests: Vec::new(),
+            groups: Vec::new(),
+        })
+        .collect();
+    Ok(ShallowRead {
+        outcome,
+        unloaded_groups,
+        stub_requests,
+        stub_paths,
+        legacy_bru,
+    })
+}
+
+/// Reads one directory level of the collection at `root` for lazy
+/// loading: the direct children of the folder at `chain` (folder names
+/// root-first, empty for the root itself, whose level matches
+/// [`read_shallow`]'s stubs without the manifest and environments).
+/// `parent_group_id` is the id of the group at `chain`, or `None` at
+/// the root, where child groups parent to `collection_id` and child
+/// requests carry no group.
+pub fn read_level(
+    root: &Path,
+    collection_id: &str,
+    parent_group_id: Option<&str>,
+    chain: &[String],
+) -> Result<LazyLevel> {
+    if !valid_chain(chain) {
+        return Err(CollectionFolderError::Unreadable {
+            path: root.display().to_string(),
+            why: format!(
+                "{} is not a folder chain in the collection",
+                chain.join("/")
+            ),
+        });
+    }
+    let legacy_bru = is_legacy_bru(root);
+    let scan = scan_dir(root, chain, legacy_bru, true)?;
+    let unloaded_groups: Vec<String> = scan.groups.iter().map(|group| group.id.clone()).collect();
+    let stub_requests: Vec<String> = scan
+        .requests
+        .iter()
+        .map(|request| request.id.clone())
+        .collect();
+    let stub_paths: HashMap<String, String> = scan
+        .requests
+        .iter()
+        .map(|request| (request.id.clone(), request.stub.rel_path.clone()))
+        .collect();
+    let groups = scan
+        .groups
+        .into_iter()
+        .map(|group| Group {
+            id: group.id,
+            parent_id: parent_group_id.unwrap_or(collection_id).to_owned(),
+            parent_is_collection: parent_group_id.is_none(),
+            name: group.name,
+            sort_order: group.sort_order,
+        })
+        .collect();
+    let requests = scan
+        .requests
+        .iter()
+        .map(|request| stub_request(request, collection_id, parent_group_id))
+        .collect();
+    Ok(LazyLevel {
+        groups,
+        requests,
+        unloaded_groups,
+        stub_requests,
+        stub_paths,
+    })
+}
+
+/// Loads one request in full: the file in the folder at `chain` whose
+/// request name is `name`, the `occurrence`-th of that name in
+/// `seq`/name order — the stub's identity. The file parses through the
+/// real importer (YAML through `import_yaml`; `.bru` through
+/// `bru::request_of` with the `collection.bru` and chained `folder.bru`
+/// defaults the project importer inherits), so body, auth, headers,
+/// scripts and examples are all real. The caller stamps id, collection
+/// and group; `sort_order` is the file's `seq` as the importer reads
+/// it. `None` when no such request file is there.
+pub fn read_request_full(
+    root: &Path,
+    chain: &[String],
+    name: &str,
+    occurrence: usize,
+) -> Result<Option<SavedRequest>> {
+    if !valid_chain(chain) {
+        return Ok(None);
+    }
+    let legacy_bru = is_legacy_bru(root);
+    let Ok(scan) = scan_dir(root, chain, legacy_bru, false) else {
+        return Ok(None);
+    };
+    let Some(found) = scan
+        .requests
+        .iter()
+        .find(|request| request.stub.name == name && request.occurrence == occurrence)
+    else {
+        return Ok(None);
+    };
+    let path = found.stub.path.clone();
+    let text =
+        fs::read_to_string(&path).map_err(|e| CollectionFolderError::io("read", &path, e))?;
+    if legacy_bru {
+        // Inherited defaults root-first, as the `.bru` project importer
+        // merges them: `collection.bru`, then each `folder.bru` down
+        // the chain to the request's own folder.
+        let manifest_name = fs::read_to_string(root.join(BRUNO_JSON))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|manifest| {
+                manifest
+                    .get("name")
+                    .and_then(|name| name.as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default();
+        let mut warnings = Vec::new();
+        let mut defaults = fs::read_to_string(root.join("collection.bru")).map_or_else(
+            |_| bru::Defaults::default(),
+            |text| bru::defaults_of(&text, &manifest_name, &mut warnings),
+        );
+        for depth in 1..=chain.len() {
+            let dir = chain_dir(root, &chain[..depth]);
+            if let Ok(text) = fs::read_to_string(dir.join("folder.bru")) {
+                let child = bru::defaults_of(&text, &chain[..depth].join("/"), &mut warnings);
+                defaults = bru::merge_defaults(&defaults, child);
+            }
+        }
+        return Ok(bru::request_of(&text, "", None, &defaults, &mut warnings));
+    }
+    let outcome = bruno::import_yaml(&text).map_err(|why| CollectionFolderError::Unreadable {
+        path: path.display().to_string(),
+        why,
+    })?;
+    let mut requests: Vec<SavedRequest> = outcome
+        .collections
+        .into_iter()
+        .flat_map(|collection| collection.requests)
+        .collect();
+    if requests.is_empty() {
+        return Ok(None);
+    }
+    let index = requests
+        .iter()
+        .position(|request| request.name == name)
+        .unwrap_or(0);
+    Ok(Some(requests.swap_remove(index)))
+}
+
+/// The search-index metadata of every request in the collection folder
+/// at `root`, from the light stub scan of each directory — no request
+/// is parsed in full. Ids, chains and occurrences are the ones
+/// [`read`] and [`read_request_full`] use, so an index hit loads
+/// directly. An unreadable folder (no marker, missing, not a
+/// directory) indexes as empty; an unreadable subfolder is skipped.
+pub fn index_metadata(root: &Path) -> Vec<RequestMeta> {
+    fn walk(root: &Path, chain: &[String], legacy_bru: bool, out: &mut Vec<RequestMeta>) {
+        let Ok(scan) = scan_dir(root, chain, legacy_bru, false) else {
+            return;
+        };
+        for request in &scan.requests {
+            out.push(RequestMeta {
+                id: request.id.clone(),
+                chain: chain.to_vec(),
+                name: request.stub.name.clone(),
+                method: request.stub.method.as_str().to_owned(),
+                url: request.stub.url.clone(),
+                occurrence: request.occurrence,
+            });
+        }
+        for group in &scan.groups {
+            let mut child = chain.to_vec();
+            child.push(group.name.clone());
+            walk(root, &child, legacy_bru, out);
+        }
+    }
+    if !is_collection_folder(root) {
+        return Vec::new();
+    }
+    let legacy_bru = is_legacy_bru(root);
+    let mut out = Vec::new();
+    walk(root, &[], legacy_bru, &mut out);
+    out
+}
+
+/// The light metadata scan of one request file's text: name, method,
+/// URL, `seq` ordering key and example names, without parsing body,
+/// auth, headers or scripts. `None` for a file the full importer would
+/// skip (no http/graphql request, or a request kind Nyawit API can't
+/// import).
+fn scan_stub_file(text: &str, legacy_bru: bool) -> Option<StubFile> {
+    if legacy_bru {
+        scan_bru_stub(text)
+    } else {
+        scan_yaml_stub(text)
+    }
+}
+
+/// The `.bru` light scan: the `meta` block, the method block's URL and
+/// the `example` blocks' names, through the block splitter alone —
+/// body, auth, headers and scripts are never converted.
+fn scan_bru_stub(text: &str) -> Option<StubFile> {
+    let blocks = bru::parse_blocks(text);
+    let row = |block: &bru::Block, key: &str| {
+        bru::dictionary(&block.text)
+            .into_iter()
+            .find(|(name, _, enabled)| *enabled && name == key)
+            .map(|(_, value, _)| value)
+    };
+    let meta = blocks.iter().find(|block| block.name == "meta");
+    let name = meta
+        .and_then(|block| row(block, "name"))
+        .unwrap_or_default();
+    let kind = meta
+        .and_then(|block| row(block, "type"))
+        .unwrap_or_default();
+    if !matches!(kind.as_str(), "" | "http" | "graphql") {
+        return None;
+    }
+    let seq = meta
+        .and_then(|block| row(block, "seq"))
+        .and_then(|seq| seq.parse::<i64>().ok());
+    let method_block = blocks.iter().find(|block| {
+        matches!(
+            block.name.as_str(),
+            "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+        )
+    })?;
+    let method = match method_block.name.as_str() {
+        "post" => HttpMethod::Post,
+        "put" => HttpMethod::Put,
+        "patch" => HttpMethod::Patch,
+        "delete" => HttpMethod::Delete,
+        "head" => HttpMethod::Head,
+        "options" => HttpMethod::Options,
+        _ => HttpMethod::Get,
+    };
+    let url = row(method_block, "url").unwrap_or_default();
+    let example_names = blocks
+        .iter()
+        .filter(|block| block.name == "example")
+        .map(|block| row(block, "name").unwrap_or_default())
+        .collect();
+    Some(StubFile {
+        name: if name.trim().is_empty() {
+            "Untitled".to_owned()
+        } else {
+            name
+        },
+        method,
+        url,
+        seq_key: seq.unwrap_or(i64::MAX),
+        example_names,
+        path: PathBuf::new(),
+        rel_path: String::new(),
+    })
+}
+
+/// What the YAML light scan lifts from one file's head: `info` fields,
+/// the `http`/`graphql` method and URL, and example names. The scan is
+/// line-based over the block YAML Bruno writes (flow mappings for
+/// `info`/`http` and a flow `examples` list are read too); it tracks
+/// indentation so nested rows — header names, example request headers,
+/// body text — are never mistaken for the fields it wants.
+#[derive(Default)]
+struct YamlHead {
+    name: String,
+    kind: String,
+    seq: Option<i64>,
+    http: Option<YamlEndpoint>,
+    graphql: Option<YamlEndpoint>,
+    /// The `http` key was present but null, which the full importer
+    /// skips outright rather than falling back to `graphql`.
+    http_null: bool,
+    examples: Option<Vec<String>>,
+    http_examples: Option<Vec<String>>,
+    has_items: bool,
+}
+
+#[derive(Default)]
+struct YamlEndpoint {
+    method: Option<String>,
+    url: Option<String>,
+}
+
+/// The examples list being scanned: item names so far and the item in
+/// progress, keyed by the dash and item-key indentation so only an
+/// item's own `name` row counts.
+#[derive(Default)]
+struct ExampleScan {
+    dash_indent: Option<usize>,
+    item_key_indent: usize,
+    current: Option<Option<String>>,
+    names: Vec<String>,
+}
+
+impl ExampleScan {
+    fn start_item(&mut self, indent: usize, content: &str) {
+        self.finish_item();
+        self.dash_indent = Some(indent);
+        // The item's keys align where its first key starts, after
+        // `- `; a bare dash puts them two columns in.
+        let after_dash = content[1..].len() - content[1..].trim_start().len();
+        self.item_key_indent = indent + 1 + after_dash.max(1);
+        self.current = Some(None);
+        let first = content[1..].trim_start();
+        if let Some((key, rest)) = split_yaml_key(first)
+            && key == "name"
+        {
+            self.current = Some(Some(yaml_scalar(rest)));
+        }
+    }
+
+    fn feed(&mut self, indent: usize, content: &str) {
+        if self.current.is_some()
+            && self.current.as_ref().is_some_and(Option::is_none)
+            && indent == self.item_key_indent
+            && let Some((key, rest)) = split_yaml_key(content)
+            && key == "name"
+        {
+            self.current = Some(Some(yaml_scalar(rest)));
+        }
+    }
+
+    fn finish_item(&mut self) {
+        if let Some(name) = self.current.take() {
+            self.names.push(name.unwrap_or_default());
+        }
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        self.finish_item();
+        self.names
+    }
+}
+
+/// Which top-level section the YAML scan is inside.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum YamlSection {
+    Info,
+    Http,
+    Graphql,
+    Examples,
+    HttpExamples,
+    Other,
+}
+
+/// Scans the head fields of one `OpenCollection` YAML file. See
+/// [`YamlHead`] for what is lifted and what is deliberately not read.
+#[allow(clippy::too_many_lines)]
+fn scan_yaml_head(text: &str) -> YamlHead {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut head = YamlHead::default();
+    let mut section = YamlSection::Other;
+    let mut child_indent: Option<usize> = None;
+    let mut examples = ExampleScan::default();
+    // Closes an examples list being scanned into its slot on `head`.
+    macro_rules! close_examples {
+        () => {
+            if matches!(section, YamlSection::Examples | YamlSection::HttpExamples) {
+                let names = std::mem::take(&mut examples).finish();
+                if section == YamlSection::Examples {
+                    head.examples = Some(names);
+                } else {
+                    head.http_examples = Some(names);
+                }
+            }
+        };
+    }
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let content = line[indent..].trim_end();
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        if indent == 0 {
+            close_examples!();
+            child_indent = None;
+            if content == "---" || content == "..." || is_yaml_dash(content) {
+                section = YamlSection::Other;
+                continue;
+            }
+            let Some((key, rest)) = split_yaml_key(content) else {
+                section = YamlSection::Other;
+                continue;
+            };
+            section = match key.as_str() {
+                "info" => {
+                    if let Some(pairs) = flow_pairs(rest) {
+                        apply_info_pairs(&mut head, &pairs);
+                    }
+                    YamlSection::Info
+                }
+                "http" | "graphql" => {
+                    let null = is_yaml_explicit_null(rest);
+                    let endpoint = if key == "http" {
+                        head.http_null = null;
+                        head.http.get_or_insert_with(YamlEndpoint::default)
+                    } else {
+                        head.graphql.get_or_insert_with(YamlEndpoint::default)
+                    };
+                    if let Some(pairs) = flow_pairs(rest) {
+                        apply_endpoint_pairs(endpoint, &pairs);
+                    }
+                    if key == "http" {
+                        YamlSection::Http
+                    } else {
+                        YamlSection::Graphql
+                    }
+                }
+                "examples" => {
+                    if let Some(names) = flow_example_names(rest) {
+                        head.examples = Some(names);
+                        YamlSection::Other
+                    } else if is_yaml_explicit_null(rest) {
+                        head.examples = Some(Vec::new());
+                        YamlSection::Other
+                    } else {
+                        YamlSection::Examples
+                    }
+                }
+                "items" => {
+                    head.has_items = true;
+                    YamlSection::Other
+                }
+                _ => YamlSection::Other,
+            };
+            continue;
+        }
+        match section {
+            YamlSection::Info | YamlSection::Http | YamlSection::Graphql => {
+                let child = *child_indent.get_or_insert(indent);
+                if indent != child || is_yaml_dash(content) {
+                    continue;
+                }
+                let Some((key, rest)) = split_yaml_key(content) else {
+                    continue;
+                };
+                match section {
+                    YamlSection::Info => apply_info_field(&mut head, &key, rest),
+                    YamlSection::Http if key == "examples" => {
+                        if let Some(names) = flow_example_names(rest) {
+                            head.http_examples = Some(names);
+                        } else if is_yaml_explicit_null(rest) {
+                            head.http_examples = Some(Vec::new());
+                        } else {
+                            section = YamlSection::HttpExamples;
+                        }
+                    }
+                    YamlSection::Http => {
+                        let endpoint = head.http.get_or_insert_with(YamlEndpoint::default);
+                        apply_endpoint_field(endpoint, &key, rest);
+                    }
+                    _ => {
+                        let endpoint = head.graphql.get_or_insert_with(YamlEndpoint::default);
+                        apply_endpoint_field(endpoint, &key, rest);
+                    }
+                }
+            }
+            YamlSection::Examples | YamlSection::HttpExamples => {
+                // A row back at the `http` child indent ends an
+                // `http.examples` list and is an `http` field again.
+                if section == YamlSection::HttpExamples
+                    && child_indent.is_some_and(|child| indent <= child)
+                    && !is_yaml_dash(content)
+                {
+                    close_examples!();
+                    section = YamlSection::Http;
+                    if let Some((key, rest)) = split_yaml_key(content) {
+                        let endpoint = head.http.get_or_insert_with(YamlEndpoint::default);
+                        apply_endpoint_field(endpoint, &key, rest);
+                    }
+                    continue;
+                }
+                if is_yaml_dash(content) && examples.dash_indent.is_none_or(|dash| indent == dash) {
+                    examples.start_item(indent, content);
+                } else if examples.dash_indent.is_some() {
+                    examples.feed(indent, content);
+                }
+            }
+            YamlSection::Other => {}
+        }
+    }
+    close_examples!();
+    head
+}
+
+fn apply_info_pairs(head: &mut YamlHead, pairs: &[(String, String)]) {
+    for (key, value) in pairs {
+        apply_info_field(head, key, value);
+    }
+}
+
+fn apply_info_field(head: &mut YamlHead, key: &str, rest: &str) {
+    match key {
+        "name" => head.name = yaml_scalar(rest),
+        "type" => head.kind = yaml_scalar(rest),
+        "seq" => head.seq = yaml_seq(rest),
+        _ => {}
+    }
+}
+
+fn apply_endpoint_pairs(endpoint: &mut YamlEndpoint, pairs: &[(String, String)]) {
+    for (key, value) in pairs {
+        apply_endpoint_field(endpoint, key, value);
+    }
+}
+
+fn apply_endpoint_field(endpoint: &mut YamlEndpoint, key: &str, rest: &str) {
+    match key {
+        "method" => endpoint.method = Some(yaml_scalar(rest)),
+        "url" => endpoint.url = Some(yaml_scalar(rest)),
+        _ => {}
+    }
+}
+
+/// The YAML light scan as a stub, or `None` where the full importer
+/// would skip the file: a bundled `items` document (its requests are
+/// not one file's stub), a kind Nyawit API can't import, or no
+/// http/graphql block at all.
+fn scan_yaml_stub(text: &str) -> Option<StubFile> {
+    let head = scan_yaml_head(text);
+    if head.has_items || !matches!(head.kind.as_str(), "" | "http" | "graphql") {
+        return None;
+    }
+    let (endpoint, examples) = if head.http_null {
+        return None;
+    } else if let Some(http) = &head.http {
+        (http, head.examples.or(head.http_examples))
+    } else if let Some(graphql) = &head.graphql {
+        (graphql, head.examples)
+    } else {
+        return None;
+    };
+    let method = endpoint
+        .method
+        .as_deref()
+        .and_then(|method| method.parse::<HttpMethod>().ok())
+        .unwrap_or(HttpMethod::Get);
+    Some(StubFile {
+        name: if head.name.is_empty() {
+            "Untitled".to_owned()
+        } else {
+            head.name
+        },
+        method,
+        url: endpoint.url.clone().unwrap_or_default(),
+        seq_key: head.seq.map_or(0, |seq| (seq - 1).max(0)),
+        example_names: examples.unwrap_or_default(),
+        path: PathBuf::new(),
+        rel_path: String::new(),
+    })
+}
+
+fn is_yaml_dash(content: &str) -> bool {
+    content == "-" || content.starts_with("- ")
+}
+
+/// Splits a YAML mapping row into key and raw value text. The colon
+/// must end the row or be followed by a space, as YAML requires, so a
+/// plain scalar holding a colon is not mistaken for a row.
+fn split_yaml_key(content: &str) -> Option<(String, &str)> {
+    let bytes = content.as_bytes();
+    if matches!(bytes.first(), Some(b'"' | b'\'')) {
+        let quote = bytes[0] as char;
+        let mut escaped = false;
+        for (index, ch) in content.char_indices().skip(1) {
+            if escaped {
+                escaped = false;
+            } else if quote == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == quote {
+                let rest = content[index + ch.len_utf8()..].trim_start();
+                let rest = rest.strip_prefix(':')?;
+                if rest.is_empty() || rest.starts_with([' ', '\t']) {
+                    return Some((yaml_scalar(&content[..index + ch.len_utf8()]), rest.trim()));
+                }
+                return None;
+            }
+        }
+        return None;
+    }
+    for (index, ch) in content.char_indices() {
+        if ch == ':'
+            && (index + 1 == content.len() || content[index + 1..].starts_with([' ', '\t']))
+        {
+            let key = content[..index].trim();
+            if key.is_empty() {
+                return None;
+            }
+            return Some((key.to_owned(), content[index + 1..].trim()));
+        }
+    }
+    None
+}
+
+/// Whether a raw YAML value is null (`~`, `null`, or nothing).
+fn is_yaml_null(rest: &str) -> bool {
+    let rest = rest.trim();
+    rest.is_empty() || matches!(rest, "~" | "null" | "Null" | "NULL")
+}
+
+/// Whether a section value is explicitly null: an empty value after
+/// `http:` or `examples:` is the block that follows, not a null.
+fn is_yaml_explicit_null(rest: &str) -> bool {
+    matches!(rest.trim(), "~" | "null" | "Null" | "NULL")
+}
+
+/// A raw YAML scalar as its string value: quoted scalars unescaped,
+/// plain scalars trimmed with any trailing comment dropped, null as
+/// empty — the values the full importer reads for these fields.
+fn yaml_scalar(rest: &str) -> String {
+    let mut rest = rest.trim();
+    // An anchor or tag in front of the value is not part of it.
+    for prefix in ['&', '!'] {
+        if rest.starts_with(prefix)
+            && let Some((_, value)) = rest.split_once(char::is_whitespace)
+        {
+            rest = value.trim_start();
+        }
+    }
+    if is_yaml_null(rest) {
+        return String::new();
+    }
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = quoted.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => break,
+                '\\' => match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => out.push('\r'),
+                    Some('0') => out.push('\0'),
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if let Some(ch) =
+                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                        {
+                            out.push(ch);
+                        }
+                    }
+                    Some(other) => out.push(other),
+                    None => break,
+                },
+                other => out.push(other),
+            }
+        }
+        return out;
+    }
+    if let Some(quoted) = rest.strip_prefix('\'') {
+        let mut out = String::new();
+        let mut chars = quoted.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    chars.next();
+                    out.push('\'');
+                } else {
+                    break;
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        return out;
+    }
+    let plain = match rest.find(" #") {
+        Some(index) => &rest[..index],
+        None => rest,
+    };
+    plain.trim().to_owned()
+}
+
+/// A `seq` value as the full importer reads it: a plain integer only —
+/// a quoted or fractional `seq` is no `seq` there either.
+fn yaml_seq(rest: &str) -> Option<i64> {
+    let rest = rest.trim();
+    let plain = match rest.find(" #") {
+        Some(index) => &rest[..index],
+        None => rest,
+    };
+    plain.trim().parse::<i64>().ok()
+}
+
+/// Splits flow text at top-level commas, respecting quotes and
+/// nested `{}`/`[]`.
+fn split_flow_items(text: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut start = 0;
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if q == '"' && ch == '\\' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+            }
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    items.push(text[start..index].trim().to_owned());
+                    start = index + 1;
+                }
+                _ => {}
+            },
+        }
+    }
+    let last = text[start..].trim();
+    if !last.is_empty() {
+        items.push(last.to_owned());
+    }
+    items
+}
+
+/// The pairs of a flow mapping value (`{name: Login, seq: 1}`), or
+/// `None` when the value is not one.
+fn flow_pairs(rest: &str) -> Option<Vec<(String, String)>> {
+    let inner = rest.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut pairs = Vec::new();
+    for item in split_flow_items(inner) {
+        // Flow rows may write the colon tight against a quoted key,
+        // JSON-style; `split_yaml_key` covers the spaced form.
+        if let Some((key, value)) = split_yaml_key(&item) {
+            pairs.push((key, value.to_owned()));
+        } else if let Some((key, value)) = item.split_once(':') {
+            pairs.push((yaml_scalar(key), value.trim().to_owned()));
+        }
+    }
+    Some(pairs)
+}
+
+/// The example names of a flow `examples` list
+/// (`[{name: Success}, …]`), or `None` when the value is not one.
+fn flow_example_names(rest: &str) -> Option<Vec<String>> {
+    let inner = rest.trim().strip_prefix('[')?.strip_suffix(']')?;
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    Some(
+        split_flow_items(inner)
+            .iter()
+            .map(|item| {
+                flow_pairs(item)
+                    .and_then(|pairs| {
+                        pairs
+                            .into_iter()
+                            .find(|(key, _)| key == "name")
+                            .map(|(_, value)| yaml_scalar(&value))
+                    })
+                    .unwrap_or_default()
+            })
+            .collect(),
+    )
+}
+
 /// Writes one collection (flat `groups`/`requests`, as the app holds
 /// them) into the folder at `root`, as a pure `OpenCollection` tree. Only
 /// files whose content changed are rewritten; managed YAML files the new
@@ -521,11 +1772,73 @@ pub fn write(
     environments: Option<&[AppEnvironment]>,
     options: ExportOptions,
 ) -> Result<usize> {
+    write_scoped(
+        root,
+        collection,
+        groups,
+        requests,
+        environments,
+        options,
+        None,
+        &BTreeSet::new(),
+    )
+}
+
+/// [`write`] scoped to the directories a lazy load has actually loaded,
+/// for saving a collection whose deeper folders are still stubs.
+///
+/// `loaded_dirs` is the set of loaded directory paths relative to
+/// `root` (`""` for the root itself, `04-auth` for a folder, `/`
+/// between levels); `None` is the unscoped [`write`]. With `Some`, only
+/// tree files whose parent directory is loaded are written, and only
+/// stale managed files in a loaded directory are removed — files in
+/// directories not yet loaded are not touched at all, so the stub tree
+/// the caller holds cannot delete or rewrite what it has not read. The
+/// root `opencollection.yml` and, when `environments` is `Some`,
+/// `environments/*` are always in scope. A child group stub's
+/// `folder.yml` lives in the child's own (unloaded) directory, so it is
+/// naturally left alone until that folder loads.
+///
+/// `preserve_paths` names relative file paths that must survive as they
+/// are even inside a loaded directory: a tree file at a preserved path
+/// is not written, and stale cleanup never removes a preserved path.
+/// The caller excludes request stubs from `requests` and preserves
+/// their source paths (the `stub_paths` of [`read_shallow`] /
+/// [`read_level`]), so saving a loaded folder neither overwrites a
+/// not-yet-loaded request's file — whose name need not be the slug of
+/// its request name — nor deletes it as stale, and no slug duplicate
+/// appears beside it.
+#[allow(clippy::too_many_arguments)]
+pub fn write_scoped(
+    root: &Path,
+    collection: &Collection,
+    groups: &[Group],
+    requests: &[SavedRequest],
+    environments: Option<&[AppEnvironment]>,
+    options: ExportOptions,
+    loaded_dirs: Option<&BTreeSet<String>>,
+    preserve_paths: &BTreeSet<String>,
+) -> Result<usize> {
     if !root.is_dir() {
         return Err(CollectionFolderError::NotCollectionFolder(
             root.to_path_buf(),
         ));
     }
+    // Relative paths are compared with `/` separators and no trailing
+    // slash, whatever spelling the caller collected them in.
+    let normalize = |path: &String| path.replace('\\', "/").trim_end_matches('/').to_owned();
+    let loaded_dirs: Option<BTreeSet<String>> =
+        loaded_dirs.map(|dirs| dirs.iter().map(normalize).collect());
+    let preserve_paths: BTreeSet<String> = preserve_paths.iter().map(normalize).collect();
+    let in_scope = |relative: &str| match &loaded_dirs {
+        None => true,
+        Some(dirs) => {
+            relative == OPENCOLLECTION_YML
+                || (environments.is_some() && relative.starts_with("environments/"))
+                || dirs.contains(relative.rsplit_once('/').map_or("", |(parent, _)| parent))
+        }
+    };
+
     let owned_requests: Vec<SavedRequest> = requests
         .iter()
         .filter(|request| request.collection_id == collection.id)
@@ -549,6 +1862,9 @@ pub fn write(
 
     let mut changed = 0;
     for (relative, text) in &tree {
+        if !in_scope(relative) || preserve_paths.contains(relative) {
+            continue;
+        }
         let path = root.join(relative);
         let existing = fs::read_to_string(&path).unwrap_or_default();
         if existing != *text {
@@ -561,6 +1877,9 @@ pub fn write(
         }
     }
     for stale in old_set.difference(&new_set) {
+        if !in_scope(stale) || preserve_paths.contains(stale) {
+            continue;
+        }
         let path = root.join(stale);
         fs::remove_file(&path).map_err(|e| CollectionFolderError::io("remove", &path, e))?;
         changed += 1;
@@ -568,6 +1887,7 @@ pub fn write(
             path.parent()
                 .map_or_else(|| root.to_path_buf(), Path::to_path_buf),
             root,
+            loaded_dirs.as_ref(),
         );
     }
     // The tree always carries `opencollection.yml`, so the folder is
@@ -576,8 +1896,23 @@ pub fn write(
     Ok(changed)
 }
 
-fn prune_empty_dirs(mut dir: PathBuf, root: &Path) {
-    while dir != root && fs::remove_dir(&dir).is_ok() {
+/// Removes `dir` and its now-empty parents up to `root`. In a scoped
+/// write only loaded directories are pruned: an unloaded ancestor is
+/// left standing even when it has become empty.
+fn prune_empty_dirs(mut dir: PathBuf, root: &Path, loaded_dirs: Option<&BTreeSet<String>>) {
+    while dir != root {
+        if let Some(dirs) = loaded_dirs {
+            let relative = dir.strip_prefix(root).map_or_else(
+                |_| String::new(),
+                |rel| rel.to_string_lossy().replace('\\', "/"),
+            );
+            if !dirs.contains(&relative) {
+                break;
+            }
+        }
+        if fs::remove_dir(&dir).is_err() {
+            break;
+        }
         match dir.parent() {
             Some(parent) => dir = parent.to_path_buf(),
             None => break,
@@ -763,7 +2098,7 @@ mod tests {
         let items = ic
             .all_groups()
             .into_iter()
-            .find(|g| g.name == "items")
+            .find(|g| g.name == "Items")
             .expect("the Items group reads back");
         let listed = ic
             .all_requests()
@@ -891,12 +2226,531 @@ mod tests {
         assert!(reread.environments[0].var_meta["token"].secret);
     }
 
+    /// A nested YAML collection: root requests, two first-level folders
+    /// whose `folder.yml` seq reverses their name order, a deeper
+    /// folder, same-named requests, examples and an environment.
+    fn nested_collection(root: &Path) {
+        fs::create_dir_all(root.join("zeta/deep")).unwrap();
+        fs::create_dir_all(root.join("alpha-dir")).unwrap();
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Demo\nbundled: false\nrequest:\n  variables:\n    - name: baseUrl\n      value: https://x.io\n      description: Where it runs\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("environments/dev.yml"),
+            "name: dev\nvariables:\n  - name: baseUrl\n    value: https://dev.example\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("alpha.yml"),
+            "info:\n  name: Alpha\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/alpha\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("beta.yml"),
+            "info:\n  name: Beta\n  type: http\n  seq: 3\n\nhttp:\n  method: POST\n  url: \"{{baseUrl}}/beta\"\n  headers:\n    - name: Accept\n      value: application/json\n  auth:\n    type: bearer\n    token: \"{{token}}\"\n  body:\n    type: json\n    data: |-\n      {\"b\": 1}\n\nexamples:\n  - name: Success\n    description: ok case\n    request:\n      url: https://x.io/beta\n      method: POST\n      headers:\n        - name: content-type\n          value: application/json\n    response:\n      status: 200\n  - description: bad case\n    name: Failure\n    response:\n      status: 500\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("zeta/folder.yml"),
+            "info:\n  name: zeta\n  type: folder\n  seq: 2\n\nrequest:\n  auth: inherit\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("alpha-dir/folder.yml"),
+            "info:\n  name: alpha-dir\n  type: folder\n  seq: 4\n\nrequest:\n  auth: inherit\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("zeta/inner.yml"),
+            "info:\n  name: Inner\n  type: http\n  seq: 1\n\nhttp:\n  method: PUT\n  url: \"{{baseUrl}}/inner\"\n  auth:\n    type: bearer\n    token: \"{{innerToken}}\"\n  body:\n    type: json\n    data: |-\n      {\"inner\": true}\n",
+        )
+        .unwrap();
+        for (file, seq, which) in [("dup-a.yml", 2, "first"), ("dup-b.yml", 3, "second")] {
+            fs::write(
+                root.join("zeta").join(file),
+                format!(
+                    "info:\n  name: Dup\n  type: http\n  seq: {seq}\n\nhttp:\n  method: GET\n  url: https://x.io/dup\n  body:\n    type: json\n    data: |-\n      {{\"which\": \"{which}\"}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("zeta/deep/folder.yml"),
+            "info:\n  name: deep\n  type: folder\n  seq: 4\n\nrequest:\n  auth: inherit\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("zeta/deep/deeper.yml"),
+            "info:\n  name: Deep\n  type: http\n  seq: 1\n\nhttp:\n  method: DELETE\n  url: https://x.io/deep\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("alpha-dir/in-alpha.yml"),
+            "info:\n  name: In Alpha\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/in-alpha\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn shallow_reads_root_stubs_and_folder_stubs_only() {
+        let dir = TempDir::new("collection-folder-shallow");
+        let root = dir.path().join("demo");
+        nested_collection(&root);
+
+        let shallow = read_shallow(&root).unwrap();
+        assert!(!shallow.legacy_bru);
+        let imported = &shallow.outcome.collections[0];
+        assert_eq!(imported.collection.name, "Demo");
+        assert_eq!(imported.collection.variables["baseUrl"], "https://x.io");
+        assert_eq!(
+            imported.collection.variable_descriptions["baseUrl"],
+            "Where it runs"
+        );
+        assert_eq!(shallow.outcome.environments.len(), 1);
+        assert_eq!(shallow.outcome.environments[0].name, "dev");
+        assert_eq!(
+            shallow.outcome.environments[0].variables["baseUrl"],
+            "https://dev.example"
+        );
+
+        // Root requests are stubs in seq order; nothing below the first
+        // level is loaded.
+        let names: Vec<&str> = imported.requests.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Alpha", "Beta"]);
+        assert_eq!(
+            imported
+                .requests
+                .iter()
+                .map(|r| r.sort_order)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(
+            shallow.stub_requests,
+            imported
+                .requests
+                .iter()
+                .map(|r| r.id.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(shallow.stub_paths[&imported.requests[0].id], "alpha.yml");
+        assert_eq!(shallow.stub_paths[&imported.requests[1].id], "beta.yml");
+        let beta = &imported.requests[1];
+        assert_eq!(beta.method, HttpMethod::Post);
+        assert_eq!(beta.url, "{{baseUrl}}/beta");
+        assert!(beta.body.is_empty(), "a stub carries no body");
+        assert!(beta.headers.is_empty(), "a stub carries no headers");
+        let example_names: Vec<&str> = beta.examples.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(example_names, ["Success", "Failure"]);
+        assert_eq!(
+            beta.examples[0].response.status, 0,
+            "example stubs are names only"
+        );
+
+        // First-level folders are group stubs in folder-seq order,
+        // children unloaded; deeper items do not appear at all.
+        let group_names: Vec<&str> = imported.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(group_names, ["zeta", "alpha-dir"]);
+        assert_eq!(
+            imported
+                .groups
+                .iter()
+                .map(|g| g.sort_order)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(
+            shallow.unloaded_groups,
+            imported
+                .groups
+                .iter()
+                .map(|g| g.id.clone())
+                .collect::<Vec<_>>()
+        );
+        assert!(imported.groups.iter().all(|g| {
+            g.requests.is_empty()
+                && g.groups.is_empty()
+                && g.parent_is_collection
+                && g.parent_id == imported.collection.id
+        }));
+        let all_names: Vec<&str> = imported
+            .all_requests()
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(all_names, ["Alpha", "Beta"]);
+
+        // Stub ids are the full read's ids for the same items.
+        let full = read(&root).unwrap();
+        let full_imported = &full.collections[0];
+        assert_eq!(imported.collection.id, full_imported.collection.id);
+        assert_eq!(shallow.outcome.environments[0].id, full.environments[0].id);
+        for stub in &imported.requests {
+            let same = full_imported
+                .requests
+                .iter()
+                .find(|r| r.name == stub.name)
+                .unwrap();
+            assert_eq!(stub.id, same.id, "{}", stub.name);
+            assert_eq!(stub.sort_order, same.sort_order, "{}", stub.name);
+            assert_eq!(stub.collection_id, same.collection_id);
+            assert_eq!(stub.group_id, same.group_id);
+        }
+        for stub in &imported.groups {
+            let same = full_imported
+                .groups
+                .iter()
+                .find(|g| g.name == stub.name)
+                .unwrap();
+            assert_eq!(stub.id, same.id, "{}", stub.name);
+        }
+    }
+
+    #[test]
+    fn read_level_opens_one_level_and_read_request_full_loads_the_request() {
+        let dir = TempDir::new("collection-folder-level");
+        let root = dir.path().join("demo");
+        nested_collection(&root);
+        let shallow = read_shallow(&root).unwrap();
+        let collection_id = shallow.outcome.collections[0].collection.id.clone();
+        let zeta_id = shallow.outcome.collections[0].groups[0].id.clone();
+
+        // The root level matches the shallow stubs.
+        let root_level = read_level(&root, &collection_id, None, &[]).unwrap();
+        assert_eq!(root_level.stub_requests, shallow.stub_requests);
+        assert_eq!(root_level.unloaded_groups, shallow.unloaded_groups);
+        assert_eq!(root_level.stub_paths, shallow.stub_paths);
+
+        let level =
+            read_level(&root, &collection_id, Some(&zeta_id), &["zeta".to_owned()]).unwrap();
+        let names: Vec<&str> = level.requests.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Inner", "Dup", "Dup"]);
+        assert!(
+            level
+                .requests
+                .iter()
+                .all(|r| r.group_id.as_deref() == Some(zeta_id.as_str()))
+        );
+        assert_eq!(level.stub_paths[&level.requests[0].id], "zeta/inner.yml");
+        assert_ne!(level.requests[1].id, level.requests[2].id);
+        assert_eq!(level.groups.len(), 1);
+        assert_eq!(level.groups[0].name, "deep");
+        assert_eq!(level.groups[0].parent_id, zeta_id);
+        assert!(!level.groups[0].parent_is_collection);
+        assert_eq!(level.unloaded_groups, [level.groups[0].id.clone()]);
+
+        // Level stub ids are the full read's ids, duplicates included.
+        let full = read(&root).unwrap();
+        let full_zeta = full.collections[0]
+            .groups
+            .iter()
+            .find(|g| g.name == "zeta")
+            .unwrap();
+        for (stub, same) in level.requests.iter().zip(&full_zeta.requests) {
+            assert_eq!(stub.id, same.id, "{}", stub.name);
+            assert_eq!(stub.sort_order, same.sort_order, "{}", stub.name);
+        }
+        assert_eq!(level.groups[0].id, full_zeta.groups[0].id);
+
+        // One request loads in full, body and auth included; the
+        // same-named occurrence picks the right file.
+        let inner = read_request_full(&root, &["zeta".to_owned()], "Inner", 0)
+            .unwrap()
+            .expect("Inner loads");
+        assert_eq!(inner.method, HttpMethod::Put);
+        assert_eq!(inner.body, "{\"inner\": true}");
+        assert_eq!(inner.bearer_token, "{{innerToken}}");
+        let first = read_request_full(&root, &["zeta".to_owned()], "Dup", 0)
+            .unwrap()
+            .unwrap();
+        let second = read_request_full(&root, &["zeta".to_owned()], "Dup", 1)
+            .unwrap()
+            .unwrap();
+        assert!(first.body.contains("first"), "{}", first.body);
+        assert!(second.body.contains("second"), "{}", second.body);
+        assert!(
+            read_request_full(&root, &["zeta".to_owned()], "Dup", 2)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            read_request_full(&root, &["zeta".to_owned()], "Missing", 0)
+                .unwrap()
+                .is_none()
+        );
+        let deep = read_request_full(&root, &["zeta".to_owned(), "deep".to_owned()], "Deep", 0)
+            .unwrap()
+            .expect("Deep loads");
+        assert_eq!(deep.method, HttpMethod::Delete);
+    }
+
+    #[test]
+    fn index_metadata_ids_match_the_full_read() {
+        let dir = TempDir::new("collection-folder-index");
+        let root = dir.path().join("demo");
+        nested_collection(&root);
+
+        let meta = index_metadata(&root);
+        let full = read(&root).unwrap();
+        let mut meta_ids: Vec<&str> = meta.iter().map(|m| m.id.as_str()).collect();
+        let mut full_ids: Vec<&str> = full.collections[0]
+            .all_requests()
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
+        meta_ids.sort_unstable();
+        full_ids.sort_unstable();
+        assert_eq!(meta_ids, full_ids);
+        assert_eq!(meta.len(), 7);
+
+        let inner = meta.iter().find(|m| m.name == "Inner").unwrap();
+        assert_eq!(inner.chain, ["zeta"]);
+        assert_eq!(inner.method, "PUT");
+        assert_eq!(inner.url, "{{baseUrl}}/inner");
+        assert_eq!(inner.occurrence, 0);
+        let deep = meta.iter().find(|m| m.name == "Deep").unwrap();
+        assert_eq!(deep.chain, ["zeta", "deep"]);
+        let occurrences: Vec<usize> = meta
+            .iter()
+            .filter(|m| m.name == "Dup")
+            .map(|m| m.occurrence)
+            .collect();
+        assert_eq!(occurrences, [0, 1]);
+        let alpha = meta.iter().find(|m| m.name == "Alpha").unwrap();
+        assert!(alpha.chain.is_empty());
+
+        assert!(index_metadata(&dir.path().join("missing")).is_empty());
+        let foreign = dir.path().join("foreign");
+        fs::create_dir_all(&foreign).unwrap();
+        assert!(index_metadata(&foreign).is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn write_scoped_preserves_stub_files_and_unloaded_directories() {
+        let dir = TempDir::new("collection-folder-write-scoped");
+        let root = dir.path().join("demo");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Demo\nbundled: false\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("alpha.yml"),
+            "info:\n  name: Alpha\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/old\n",
+        )
+        .unwrap();
+        // The stub's source file is not the slug of its request name.
+        fs::write(
+            root.join("custom-name.yml"),
+            "info:\n  name: Stubbed\n  type: http\n  seq: 2\n\nhttp:\n  method: POST\n  url: https://x.io/stubbed\n  body:\n    type: json\n    data: |-\n      {\"keep\": true}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("sub/folder.yml"),
+            "info:\n  name: sub\n  type: folder\n  seq: 3\n\nrequest:\n  auth: inherit\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("sub/inside.yml"),
+            "info:\n  name: Inside\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/inside\n",
+        )
+        .unwrap();
+        // Managed files no tree contains: stale in the loaded root,
+        // untouchable in the unloaded subfolder.
+        fs::write(root.join("notes.yml"), "just: notes\n").unwrap();
+        fs::write(root.join("sub/notes.yml"), "just: notes\n").unwrap();
+        let stub_before = fs::read(root.join("custom-name.yml")).unwrap();
+        let folder_before = fs::read(root.join("sub/folder.yml")).unwrap();
+        let inside_before = fs::read(root.join("sub/inside.yml")).unwrap();
+        let sub_notes_before = fs::read(root.join("sub/notes.yml")).unwrap();
+
+        let shallow = read_shallow(&root).unwrap();
+        let imported = &shallow.outcome.collections[0];
+        let collection = imported.collection.clone();
+        let alpha_stub = imported
+            .requests
+            .iter()
+            .find(|r| r.name == "Alpha")
+            .unwrap()
+            .clone();
+        let stubbed_id = imported
+            .requests
+            .iter()
+            .find(|r| r.name == "Stubbed")
+            .unwrap()
+            .id
+            .clone();
+        // The app loads Alpha in full and changes it, excludes the
+        // Stubbed stub from the requests it passes, and preserves the
+        // stub's source path.
+        let mut alpha = read_request_full(&root, &[], "Alpha", 0).unwrap().unwrap();
+        alpha.id = alpha_stub.id.clone();
+        alpha.collection_id = collection.id.clone();
+        alpha.group_id = None;
+        alpha.sort_order = alpha_stub.sort_order;
+        alpha.url = "https://x.io/new".to_owned();
+        let groups: Vec<Group> = imported.groups.iter().map(Group::from).collect();
+        let loaded: BTreeSet<String> = [String::new()].into_iter().collect();
+        let preserve: BTreeSet<String> = [shallow.stub_paths[&stubbed_id].clone()]
+            .into_iter()
+            .collect();
+        assert_eq!(shallow.stub_paths[&stubbed_id], "custom-name.yml");
+        let changed = write_scoped(
+            &root,
+            &collection,
+            &groups,
+            &[alpha],
+            Some(&[]),
+            ExportOptions::default(),
+            Some(&loaded),
+            &preserve,
+        )
+        .unwrap();
+        assert!(changed >= 1, "the changed root request is written");
+
+        let alpha_yaml = fs::read_to_string(root.join("alpha.yml")).unwrap();
+        assert!(alpha_yaml.contains("https://x.io/new"), "{alpha_yaml}");
+        assert_eq!(
+            fs::read(root.join("custom-name.yml")).unwrap(),
+            stub_before,
+            "the preserved stub file is byte-for-byte intact"
+        );
+        assert!(
+            !root.join("stubbed.yml").exists(),
+            "no slug duplicate appears beside the stub file"
+        );
+        assert_eq!(
+            fs::read(root.join("sub/folder.yml")).unwrap(),
+            folder_before
+        );
+        assert_eq!(
+            fs::read(root.join("sub/inside.yml")).unwrap(),
+            inside_before
+        );
+        assert_eq!(
+            fs::read(root.join("sub/notes.yml")).unwrap(),
+            sub_notes_before,
+            "stale cleanup does not reach unloaded directories"
+        );
+        assert!(
+            !root.join("notes.yml").exists(),
+            "stale cleanup still runs in the loaded root"
+        );
+    }
+
+    #[test]
+    fn shallow_reads_a_legacy_bru_folder_and_full_load_inherits_defaults() {
+        let dir = TempDir::new("collection-folder-shallow-bru");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(root.join("auth")).unwrap();
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("collection.bru"),
+            "vars:pre-request {\n  baseUrl: https://dev.example\n}\n\nauth:bearer {\n  token: {{collectionToken}}\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("login.bru"),
+            "meta {\n  name: Login\n  type: http\n  seq: 1\n}\n\npost {\n  url: {{baseUrl}}/login\n  body: none\n  auth: inherit\n}\n\nexample {\n  name: Success\n  response: {\n    status: {\n      code: 200\n    }\n  }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("auth/folder.bru"),
+            "meta {\n  name: auth\n  seq: 2\n}\n\nheaders {\n  X-Team: core\n}\n\nauth:bearer {\n  token: {{folderToken}}\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("auth/me.bru"),
+            "meta {\n  name: Me\n  type: http\n  seq: 1\n}\n\nget {\n  url: {{baseUrl}}/me\n  body: none\n  auth: inherit\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("environments/dev.bru"),
+            "vars {\n  baseUrl: https://dev.example\n}\n",
+        )
+        .unwrap();
+
+        let shallow = read_shallow(&root).unwrap();
+        assert!(shallow.legacy_bru);
+        let imported = &shallow.outcome.collections[0];
+        assert_eq!(imported.collection.name, "Legacy");
+        assert_eq!(
+            imported.collection.variables["baseUrl"], "https://dev.example",
+            "collection.bru variables ride along"
+        );
+        assert_eq!(imported.requests.len(), 1);
+        assert_eq!(imported.requests[0].name, "Login");
+        assert_eq!(imported.requests[0].method, HttpMethod::Post);
+        assert_eq!(imported.requests[0].examples[0].name, "Success");
+        assert_eq!(shallow.stub_paths[&imported.requests[0].id], "login.bru");
+        assert_eq!(imported.groups.len(), 1);
+        assert_eq!(imported.groups[0].name, "auth");
+        assert_eq!(shallow.outcome.environments[0].name, "dev");
+
+        // The full load inherits folder.bru over collection.bru.
+        let me = read_request_full(&root, &["auth".to_owned()], "Me", 0)
+            .unwrap()
+            .expect("Me loads");
+        assert_eq!(me.bearer_token, "{{folderToken}}");
+        assert!(me.headers.iter().any(|h| h.key == "X-Team"));
+        let login = read_request_full(&root, &[], "Login", 0).unwrap().unwrap();
+        assert_eq!(login.bearer_token, "{{collectionToken}}");
+        assert_eq!(login.examples[0].response.status, 200);
+    }
+
+    #[test]
+    fn shallow_reads_empty_and_subfolder_only_folders() {
+        let dir = TempDir::new("collection-folder-shallow-empty");
+        let root = dir.path().join("empty");
+        create(&root, "Empty").unwrap();
+        let shallow = read_shallow(&root).unwrap();
+        assert!(!shallow.legacy_bru);
+        assert_eq!(shallow.outcome.collections[0].collection.name, "Empty");
+        assert!(shallow.outcome.collections[0].requests.is_empty());
+        assert!(shallow.outcome.collections[0].groups.is_empty());
+        assert!(shallow.unloaded_groups.is_empty());
+        assert!(shallow.stub_requests.is_empty());
+        assert!(shallow.stub_paths.is_empty());
+
+        // Requests only in a subfolder: shallow succeeds with the
+        // folder stub, where a full importer would demand requests.
+        let nested = dir.path().join("nested-only");
+        fs::create_dir_all(nested.join("only")).unwrap();
+        fs::write(
+            nested.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Nested Only\nbundled: false\n",
+        )
+        .unwrap();
+        fs::write(
+            nested.join("only/req.yml"),
+            "info:\n  name: Only\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/only\n",
+        )
+        .unwrap();
+        let shallow = read_shallow(&nested).unwrap();
+        assert!(shallow.outcome.collections[0].requests.is_empty());
+        assert_eq!(shallow.outcome.collections[0].groups.len(), 1);
+        assert_eq!(shallow.outcome.collections[0].groups[0].name, "only");
+        assert_eq!(shallow.unloaded_groups.len(), 1);
+    }
+
     /// Load bench on a synthetic collection the size of a real large one
     /// (1,421 requests in 193 folders, 11 environments), in both the YAML
     /// and legacy `.bru` spellings:
     /// `cargo test -p nyawit-store bench_large_collection_read -- --ignored --nocapture`
     #[test]
     #[ignore = "bench: large synthetic collection read"]
+    #[allow(clippy::too_many_lines)]
     fn bench_large_collection_read() {
         for legacy in [false, true] {
             let dir = TempDir::new(if legacy { "bench-bru" } else { "bench-yaml" });
@@ -985,6 +2839,46 @@ mod tests {
                     "BENCH read {} run {run}: {elapsed:?}",
                     if legacy { ".bru" } else { "yaml" }
                 );
+            }
+            if !legacy {
+                // The lazy path over the same tree: shallow open, one
+                // first-level folder opened, one request loaded in
+                // full. The root holds only the five area folders, so
+                // the shallow read parses no request at all.
+                for run in 1..=3 {
+                    let start = std::time::Instant::now();
+                    let shallow = read_shallow(&root).unwrap();
+                    let shallow_elapsed = start.elapsed();
+                    assert_eq!(shallow.unloaded_groups.len(), 5);
+                    assert!(shallow.stub_requests.is_empty());
+                    assert_eq!(shallow.outcome.environments.len(), 11);
+                    let collection_id = shallow.outcome.collections[0].collection.id.clone();
+                    let area_id = shallow.unloaded_groups[0].clone();
+                    let start = std::time::Instant::now();
+                    let level = read_level(
+                        &root,
+                        &collection_id,
+                        Some(&area_id),
+                        &["area-0".to_owned()],
+                    )
+                    .unwrap();
+                    let level_elapsed = start.elapsed();
+                    assert_eq!(level.unloaded_groups.len(), 39);
+                    let start = std::time::Instant::now();
+                    let request = read_request_full(
+                        &root,
+                        &["area-0".to_owned(), "folder-0".to_owned()],
+                        "Request 0-0",
+                        0,
+                    )
+                    .unwrap()
+                    .expect("the benched request loads");
+                    let full_elapsed = start.elapsed();
+                    assert_eq!(request.name, "Request 0-0");
+                    eprintln!(
+                        "BENCH lazy yaml run {run}: shallow {shallow_elapsed:?}, level {level_elapsed:?}, request_full {full_elapsed:?}"
+                    );
+                }
             }
         }
     }

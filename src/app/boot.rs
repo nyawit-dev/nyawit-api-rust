@@ -106,6 +106,9 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
     };
     Task::batch([
         update_check,
+        // Search metadata indexes in the background, VS Code style: the
+        // tree is already up from the shallow load.
+        super::lazy::index_task(state),
         crate::app::update::git_branch_task(state),
         crate::app::update::git_default_identity_task(),
         frame_task,
@@ -138,6 +141,8 @@ pub(crate) struct LoadedWorkspace {
     pub folder_environments: HashMap<String, PathBuf>,
     pub groups: Vec<crate::domain::group::Group>,
     pub requests: HashMap<String, Vec<SavedRequest>>,
+    /// Which folder contents are still only metadata (lazy loading).
+    pub lazy: super::lazy::LazyCollections,
     pub environments: Vec<crate::domain::environment::AppEnvironment>,
     /// The workspace `.env` file's entries, for `{{process.env.*}}`.
     pub process_env: std::collections::HashMap<String, String>,
@@ -308,10 +313,15 @@ pub(crate) fn load_workspace(
     // saves write them back to the folder, never to the workspace.
     let mut folder_collections: HashMap<String, PathBuf> = HashMap::new();
     let mut folder_environments: HashMap<String, PathBuf> = HashMap::new();
+    // Lazy loading: collection folders read shallow (structure +
+    // metadata); folder contents load when opened, request bodies when
+    // clicked. `lazy` tracks what is still only metadata.
+    let mut lazy = super::lazy::LazyCollections::default();
     if let Some(folders) = folders {
         for info in folders.recent() {
-            match nyawit_store::collection_folder::read(&info.path) {
-                Ok(outcome) => {
+            match nyawit_store::collection_folder::read_shallow(&info.path) {
+                Ok(shallow) => {
+                    let outcome = shallow.outcome;
                     for env in outcome.environments {
                         if !environments.iter().any(|e| e.id == env.id) {
                             folder_environments.insert(env.id.clone(), info.path.clone());
@@ -330,6 +340,23 @@ pub(crate) fn load_workspace(
                         let bucket = requests.entry(imported.collection.id.clone()).or_default();
                         bucket.append(&mut imported.requests);
                         collect_requests(&mut imported.groups, bucket);
+                        lazy.unloaded_groups
+                            .extend(shallow.unloaded_groups.iter().cloned());
+                        lazy.stub_requests
+                            .extend(shallow.stub_requests.iter().cloned());
+                        lazy.stub_paths.extend(
+                            shallow
+                                .stub_paths
+                                .iter()
+                                .map(|(id, path)| (id.clone(), path.clone())),
+                        );
+                        lazy.loaded_dirs
+                            .entry(imported.collection.id.clone())
+                            .or_default()
+                            .insert(String::new());
+                        if shallow.legacy_bru {
+                            lazy.legacy.insert(imported.collection.id.clone());
+                        }
                         collections.push(imported.collection);
                     }
                 }
@@ -356,8 +383,8 @@ pub(crate) fn load_workspace(
             Ok(manifest) => {
                 for reference in &manifest.collections {
                     let path = &reference.path;
-                    let outcome = match nyawit_store::collection_folder::read(path) {
-                        Ok(outcome) => outcome,
+                    let shallow = match nyawit_store::collection_folder::read_shallow(path) {
+                        Ok(shallow) => shallow,
                         Err(e) => {
                             // A listed collection that can't be read must
                             // not be saved over by an empty sidebar.
@@ -371,6 +398,7 @@ pub(crate) fn load_workspace(
                             continue;
                         }
                     };
+                    let outcome = shallow.outcome;
                     for env in outcome.environments {
                         if !environments.iter().any(|e| e.id == env.id) {
                             folder_environments.insert(env.id.clone(), path.clone());
@@ -388,6 +416,23 @@ pub(crate) fn load_workspace(
                         let bucket = requests.entry(imported.collection.id.clone()).or_default();
                         bucket.append(&mut imported.requests);
                         collect_requests(&mut imported.groups, bucket);
+                        lazy.unloaded_groups
+                            .extend(shallow.unloaded_groups.iter().cloned());
+                        lazy.stub_requests
+                            .extend(shallow.stub_requests.iter().cloned());
+                        lazy.stub_paths.extend(
+                            shallow
+                                .stub_paths
+                                .iter()
+                                .map(|(id, path)| (id.clone(), path.clone())),
+                        );
+                        lazy.loaded_dirs
+                            .entry(imported.collection.id.clone())
+                            .or_default()
+                            .insert(String::new());
+                        if shallow.legacy_bru {
+                            lazy.legacy.insert(imported.collection.id.clone());
+                        }
                         collections.push(imported.collection);
                     }
                 }
@@ -536,6 +581,7 @@ pub(crate) fn load_workspace(
         folder_environments,
         groups,
         requests,
+        lazy,
         environments,
         process_env,
         history,
@@ -618,13 +664,25 @@ pub(crate) fn groups_of(
 /// own folder in `OpenCollection` YAML, the workspace's global
 /// environments to `environments/`. Called on a manual save and on
 /// workspace operations that rewrite the tree (switch, git).
-pub(crate) fn persist_workspace_folders(state: &AppState) {
+pub(crate) fn persist_workspace_folders(state: &mut AppState) {
     if state.store.as_ref().is_none_or(|store| !store.writable()) {
         return;
     }
     // Folder collections write to their own folders; a conflicted folder
     // is skipped — the user resolves it first — without blocking others.
-    for (collection_id, root) in &state.folder_collections {
+    let folder_collections: Vec<(String, PathBuf)> = state
+        .folder_collections
+        .iter()
+        .map(|(id, root)| (id.clone(), root.clone()))
+        .collect();
+    for (collection_id, root) in &folder_collections {
+        // A legacy `.bru` collection nobody has touched is not migrated
+        // by a blanket persist: migration is the first real save's job.
+        if state.lazy.legacy.contains(collection_id)
+            && super::lazy::collection_incomplete(state, collection_id)
+        {
+            continue;
+        }
         if crate::services::vcs::has_conflicts(root) {
             log::warn!(
                 "collection folder {} has merge conflicts; not writing over it",
@@ -807,6 +865,7 @@ pub(crate) fn remap_ids(state: &mut AppState, map: &HashMap<String, String>) {
             (id, root)
         })
         .collect();
+    state.lazy.remap(map);
     *state.sidebar.tree_cache.borrow_mut() = Default::default();
 }
 
@@ -815,38 +874,69 @@ pub(crate) fn remap_ids(state: &mut AppState, map: &HashMap<String, String>) {
 /// Bruno writes the request's file when its tab is saved. Auth values go
 /// in as-is: the folder is the collection, with no local overlay holding
 /// the real values back. Callers check for merge conflicts first.
-pub(crate) fn write_folder_collection(state: &AppState, collection_id: &str) -> Result<(), String> {
+pub(crate) fn write_folder_collection(
+    state: &mut AppState,
+    collection_id: &str,
+) -> Result<(), String> {
     let root = state
         .folder_collections
         .get(collection_id)
         .cloned()
         .ok_or_else(|| "not a collection folder".to_string())?;
+    // A legacy `.bru` folder migrates whole on its first write, exactly
+    // as Bruno migrates it: hydrate first, or the YAML tree would leave
+    // unloaded `.bru` files behind that the YAML reader then ignores.
+    if state.lazy.legacy.contains(collection_id) {
+        super::lazy::ensure_collection(state, collection_id);
+    }
     let collection = state
         .collections
         .iter()
         .find(|c| c.id == collection_id)
-        .ok_or_else(|| "collection not found".to_string())?;
+        .ok_or_else(|| "collection not found".to_string())?
+        .clone();
     let groups = groups_of(&state.groups, collection_id);
-    let requests = state
+    // Stubs are not written and their files are preserved: a scoped
+    // save manages only the directories that have been loaded.
+    let requests: Vec<SavedRequest> =
+        state
+            .requests
+            .get(collection_id)
+            .map_or_else(Vec::new, |bucket| {
+                bucket
+                    .iter()
+                    .filter(|r| !state.lazy.stub_requests.contains(&r.id))
+                    .cloned()
+                    .collect()
+            });
+    let preserve: std::collections::BTreeSet<String> = state
         .requests
         .get(collection_id)
-        .cloned()
-        .unwrap_or_default();
+        .map_or_else(Default::default, |bucket| {
+            bucket
+                .iter()
+                .filter(|r| state.lazy.stub_requests.contains(&r.id))
+                .filter_map(|r| state.lazy.stub_paths.get(&r.id).cloned())
+                .collect()
+        });
+    let loaded_dirs = state.lazy.loaded_dirs.get(collection_id).cloned();
     let envs: Vec<crate::domain::environment::AppEnvironment> = state
         .environments
         .iter()
         .filter(|env| state.folder_environments.get(&env.id) == Some(&root))
         .cloned()
         .collect();
-    nyawit_store::collection_folder::write(
+    nyawit_store::collection_folder::write_scoped(
         &root,
-        collection,
+        &collection,
         &groups,
         &requests,
         Some(&envs),
         nyawit_formats::import::ExportOptions {
             include_secrets: true,
         },
+        loaded_dirs.as_ref(),
+        &preserve,
     )
     .map_err(|e| e.to_string())?;
     // Re-baseline the folder watcher on what was just written, so our
@@ -960,6 +1050,17 @@ pub(crate) fn materialize_folder_collection(
     state
         .folder_collections
         .insert(read_back.collection.id.clone(), root);
+    {
+        let group_ids = crate::app::tree::groups_under(state, &read_back.collection.id);
+        let request_ids: Vec<String> = read_back
+            .all_requests()
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
+        state
+            .lazy
+            .forget_collection(&read_back.collection.id, &group_ids, &request_ids);
+    }
     Ok(read_back)
 }
 
@@ -977,7 +1078,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
 
 /// `full` false builds the boot placeholder: registries only, no
 /// workspace read, no store, no data lock.
-fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
+pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
     let (workspaces, registry_error) =
         match nyawit_store::WorkspaceRegistry::load_or_create(&data_dir) {
             Ok(registry) => (registry, None),
@@ -1030,6 +1131,7 @@ fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
             folder_environments: HashMap::new(),
             groups: Vec::new(),
             requests: HashMap::new(),
+            lazy: super::lazy::LazyCollections::default(),
             environments: Vec::new(),
             process_env: HashMap::new(),
             history: Vec::new(),
@@ -1046,6 +1148,7 @@ fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         folder_environments,
         groups,
         requests,
+        lazy,
         environments,
         process_env,
         history,
@@ -1078,6 +1181,7 @@ fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         collections,
         groups,
         requests,
+        lazy,
         history,
         environments,
         process_env,
@@ -1268,7 +1372,7 @@ mod tests {
     #[test]
     fn a_second_window_on_the_same_data_is_read_only_and_says_so() {
         let dir = TempDir::new("boot-second-window");
-        let first = load(dir.path().to_path_buf());
+        let mut first = load(dir.path().to_path_buf());
         let second = load(dir.path().to_path_buf());
 
         assert_eq!(first.storage_error, None);
@@ -1281,7 +1385,7 @@ mod tests {
         // The first window seeds the global environment at boot, so the
         // workspace holds exactly that one environment file — and
         // nothing the read-only second window tried to write.
-        persist_workspace_folders(&first);
+        persist_workspace_folders(&mut first);
         let stored = storage::bruno_workspace::global_environments(&first.workspace_dir);
         assert_eq!(
             stored.len(),
@@ -1323,13 +1427,13 @@ mod tests {
         // Idempotent across boots, in memory and in the workspace
         // files: the second boot loads the seeded copy (files win
         // there) instead of seeding again.
-        let second = load(dir.path().to_path_buf());
+        let mut second = load(dir.path().to_path_buf());
         assert_eq!(
             globals(&second),
             1,
             "booting again doesn't duplicate the seed"
         );
-        persist_workspace_folders(&second);
+        persist_workspace_folders(&mut second);
         let stored = storage::bruno_workspace::global_environments(&second.workspace_dir);
         assert_eq!(
             stored
@@ -1518,9 +1622,11 @@ mod tests {
         };
 
         // An in-memory edit saved through the usual path lands in the
-        // folder's YAML and nowhere in the workspace files.
+        // folder's YAML and nowhere in the workspace files. The request
+        // loads in full first, as clicking it would.
+        crate::app::lazy::load_request(&mut state, &request_id);
         state.requests.get_mut(&collection.id).unwrap()[0].url = "https://x.io/changed".to_owned();
-        persist_workspace_folders(&state);
+        persist_workspace_folders(&mut state);
         let text = std::fs::read_to_string(folder.join("login.yml")).unwrap();
         assert!(text.contains("x.io/changed"), "folder updated: {text}");
         assert!(
@@ -1598,7 +1704,7 @@ mod tests {
             env.variables
                 .insert("baseUrl".to_owned(), "https://changed.example".to_owned());
         }
-        persist_workspace_folders(&state);
+        persist_workspace_folders(&mut state);
         let text = std::fs::read_to_string(folder.join("environments/dev.yml")).unwrap();
         assert!(
             text.contains("changed.example"),

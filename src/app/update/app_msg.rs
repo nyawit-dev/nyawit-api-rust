@@ -87,6 +87,17 @@ pub(super) fn refresh_modified_flags(state: &mut AppState) {
     for tab in &mut state.tabs.tabs {
         crate::app::tree::relink_tab(&state.requests, tab);
     }
+    // A tab restored into a folder nobody opened yet compares against
+    // its real file, not a metadata stub: load those requests first.
+    let links: Vec<(String, String)> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter_map(|tab| tab.saved_as.clone())
+        .collect();
+    for (collection_id, request_id) in links {
+        crate::app::lazy::ensure_request(state, &collection_id, &request_id);
+    }
     let saved: Vec<(String, SavedRequest)> = state
         .tabs
         .tabs
@@ -475,6 +486,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 return crate::app::boot::boot_tasks(state);
             }
             state.boot_loading = false;
+        }
+        AppMsg::IndexReady(entries) => {
+            state.lazy.index = entries;
+            state.lazy.index_ready = true;
         }
         AppMsg::DismissStatus(shown) => {
             if state.status_message.as_deref() == Some(shown.as_str()) {
@@ -941,7 +956,7 @@ mod watcher_tests {
             Message::Sidebar(crate::message::SidebarMsg::NewCollection),
         );
         state.collections[0].name = "Watch Me".into();
-        crate::app::boot::persist_workspace_folders(&state);
+        crate::app::boot::persist_workspace_folders(&mut state);
         state.session_dirty = false;
         let file = std::fs::read_dir(state.workspace_dir.join("collections"))
             .unwrap()

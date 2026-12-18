@@ -31,6 +31,11 @@ pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message
         .iter()
         .filter_map(UnreadableFile::collection_id)
         .collect();
+    // Comparing against a partial tree would read every unloaded
+    // request as changed: load those collections whole first.
+    for then in &base {
+        crate::app::lazy::ensure_collection(state, &then.collection.id);
+    }
     let changed = changed_since(state, &base);
     let (mut collections, elsewhere) = split_claimed(state, &repo_id, loaded.collections);
     collections.retain(|c| !changed.contains(&c.collection.id));

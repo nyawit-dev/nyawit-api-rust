@@ -76,7 +76,7 @@ fn corpus(state: &AppState) -> Corpus<'_> {
         parts.reverse();
         parts.join(" / ")
     };
-    let requests: Vec<RequestItem<'_>> = state
+    let mut requests: Vec<RequestItem<'_>> = state
         .collections
         .iter()
         .flat_map(|c| state.requests.get(&c.id).into_iter().flatten())
@@ -88,6 +88,20 @@ fn corpus(state: &AppState) -> Corpus<'_> {
             path: path(&r.collection_id, r.group_id.as_deref()),
         })
         .collect();
+    // Requests in folders never opened are searchable through the
+    // background metadata index, VS Code style.
+    let in_memory: std::collections::HashSet<&str> = requests.iter().map(|r| r.id).collect();
+    for entry in &state.lazy.index {
+        if !in_memory.contains(entry.request_id.as_str()) {
+            requests.push(RequestItem {
+                id: &entry.request_id,
+                method: &entry.method,
+                name: &entry.name,
+                url: &entry.url,
+                path: entry.path.clone(),
+            });
+        }
+    }
     let request_path = |id: &str| requests.iter().find(|r| r.id == id).map(|r| r.path.clone());
     let tabs = state
         .tabs

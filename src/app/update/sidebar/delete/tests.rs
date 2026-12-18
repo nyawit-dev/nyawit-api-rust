@@ -84,15 +84,13 @@ fn stored_ids(state: &AppState) -> Vec<String> {
     let Some(root) = state.folder_collections.get("acme") else {
         return Vec::new();
     };
-    let mut names: Vec<String> = storage::collection_folder::read(root)
-        .map(|read| {
-            read.collections[0]
-                .all_requests()
-                .into_iter()
-                .map(|r| r.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut names: Vec<String> = storage::collection_folder::read(root).map_or_default(|read| {
+        read.collections[0]
+            .all_requests()
+            .into_iter()
+            .map(|r| r.name.clone())
+            .collect()
+    });
     names.sort();
     names
 }
@@ -261,7 +259,7 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
             .insert(env.id.clone(), state.workspace_dir.clone());
         state.environments.push(env);
     }
-    crate::app::boot::persist_workspace_folders(&state);
+    crate::app::boot::persist_workspace_folders(&mut state);
     let _ = send(&mut state, SidebarMsg::EnvironmentDeleted("dev".into()));
     // Plus the seeded global environment, present since boot.
     assert_eq!(state.environments.len(), 2);
@@ -283,7 +281,7 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
             .unwrap()
             .is_active
     );
-    crate::app::boot::persist_workspace_folders(&state);
+    crate::app::boot::persist_workspace_folders(&mut state);
     let stored = storage::bruno_workspace::global_environments(&state.workspace_dir);
     assert!(
         stored.iter().any(|e| e.name == "dev"),

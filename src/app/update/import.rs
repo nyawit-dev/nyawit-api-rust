@@ -61,6 +61,10 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
         }
 
         ImportMsg::ExportAllCollections => {
+            let ids: Vec<String> = state.collections.iter().map(|c| c.id.clone()).collect();
+            for id in &ids {
+                crate::app::lazy::ensure_collection(state, id);
+            }
             let all: Vec<crate::domain::group::ImportedCollection> = state
                 .collections
                 .iter()
@@ -201,6 +205,8 @@ enum Format {
 /// secrets only when the dialog's switch was on. The project format asks
 /// for a folder; the rest are single files.
 fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task<Message> {
+    // An export carries every request: load the whole collection first.
+    crate::app::lazy::ensure_collection(state, col_id);
     state.export_dialog_collection = None;
     let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
         return Task::none();

@@ -1081,6 +1081,7 @@ fn example_dialog_asked(
 
 /// Bruno's Clone: a "(Copy)" of the example right after it, opened.
 fn clone_example(state: &mut AppState, collection_id: &str, request_id: &str, index: usize) {
+    crate::app::lazy::load_request(state, request_id);
     state.sidebar.context_menu = None;
     let Some(request) = state
         .requests
@@ -1145,6 +1146,8 @@ fn confirm_example(state: &mut AppState) {
     let Some(dialog) = state.example_dialog.take() else {
         return;
     };
+    // Saving an example rewrites its request file: never from a stub.
+    crate::app::lazy::load_request(state, &dialog.request_id);
     let name = dialog.name.trim().to_owned();
     if name.is_empty() {
         state.example_dialog = Some(dialog);
@@ -1193,6 +1196,7 @@ fn delete_example(state: &mut AppState) {
     let Some(dialog) = state.example_dialog.take() else {
         return;
     };
+    crate::app::lazy::load_request(state, &dialog.request_id);
     if let Some(index) = dialog.index
         && let Some(request) = state
             .requests
@@ -1265,8 +1269,7 @@ fn sync_tab_examples(state: &mut AppState, dialog: &crate::state::sidebar::Examp
         .requests
         .get(&dialog.collection_id)
         .and_then(|requests| requests.iter().find(|r| r.id == dialog.request_id))
-        .map(|request| request.examples.clone())
-        .unwrap_or_default();
+        .map_or_default(|request| request.examples.clone());
     for tab in &mut state.tabs.tabs {
         if tab.saved_as.as_ref() == Some(&(dialog.collection_id.clone(), dialog.request_id.clone()))
         {
@@ -1318,8 +1321,7 @@ fn example_from_tab(
         .headers
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|(_, value)| value.to_ascii_lowercase());
     let body_type = if content_type.contains("json") {
         "json"
     } else if content_type.contains("xml") {

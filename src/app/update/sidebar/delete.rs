@@ -52,9 +52,15 @@ fn pending(state: &AppState, target: DeleteTarget) -> Option<PendingDelete> {
     let (name, requests) = match &target {
         DeleteTarget::Collection(id) => {
             let collection = state.collections.iter().find(|c| &c.id == id)?;
+            let indexed = state
+                .lazy
+                .index
+                .iter()
+                .filter(|e| &e.collection_id == id)
+                .count();
             (
                 collection.name.clone(),
-                state.requests.get(id).map_or(0, Vec::len),
+                indexed.max(state.requests.get(id).map_or(0, Vec::len)),
             )
         }
         DeleteTarget::Folder(id) => {
@@ -85,6 +91,12 @@ fn delete_collection(state: &mut AppState, id: &str) {
         .map(|r| r.id.clone())
         .collect();
     detach_tabs(state, &request_ids);
+    {
+        let request_id_list: Vec<String> = request_ids.iter().cloned().collect();
+        state
+            .lazy
+            .forget_collection(id, &group_ids, &request_id_list);
+    }
     state.groups.retain(|g| !group_ids.contains(&g.id));
     state.collections.retain(|c| c.id != id);
     state.requests.remove(id);
@@ -185,6 +197,9 @@ fn is_inside_workspace(root: &std::path::Path, workspace_dir: &std::path::Path) 
 }
 
 fn delete_folder(state: &mut AppState, id: &str) {
+    // Deleting a folder never opened loads its subtree first, or the
+    // scoped save would leave its files behind to resurrect it.
+    crate::app::lazy::ensure_subtree(state, id);
     let group_ids = subtree(state, id);
     let inside = |group: &Option<String>| group.as_ref().is_some_and(|g| group_ids.contains(g));
     let request_ids: HashSet<String> = state
@@ -206,6 +221,8 @@ fn delete_folder(state: &mut AppState, id: &str) {
 }
 
 fn delete_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Message> {
+    // Undo restores the deleted request: it must be whole, not a stub.
+    crate::app::lazy::load_request(state, id);
     let Some(requests) = state.requests.get_mut(collection_id) else {
         return Task::none();
     };

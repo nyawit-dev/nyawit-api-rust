@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod boot;
+pub(crate) mod lazy;
 mod request_ops;
 mod scripting;
 mod session;
@@ -115,6 +116,10 @@ pub struct AppState {
     /// (issue #53). Flat list; tree shape comes from each group's parent.
     pub groups: Vec<crate::domain::group::Group>,
     pub requests: HashMap<String, Vec<SavedRequest>>,
+    /// Which folder contents are still only metadata (lazy loading):
+    /// unopened folders and unclicked requests, plus the background
+    /// search index. See `lazy`.
+    pub lazy: lazy::LazyCollections,
     pub history: Vec<HistorySummary>,
     pub environments: Vec<AppEnvironment>,
     pub http_client: OnceCell<reqwest::Client>,

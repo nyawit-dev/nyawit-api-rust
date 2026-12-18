@@ -218,6 +218,26 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
     state.groups.retain(|g| !old_group_ids.contains(&g.id));
     state.groups.extend(groups);
     state.requests.insert(col.id.clone(), requests);
+    // The inserted collection is whole in memory: no lazy markers, and
+    // every directory counts as loaded for scoped saves.
+    {
+        let group_ids = groups_under(state, &col.id);
+        let request_ids: Vec<String> =
+            state.requests.get(&col.id).map_or_else(Vec::new, |bucket| {
+                bucket.iter().map(|r| r.id.clone()).collect()
+            });
+        state
+            .lazy
+            .forget_collection(&col.id, &group_ids, &request_ids);
+        let dirs: std::collections::BTreeSet<String> = group_ids
+            .iter()
+            .map(|g| crate::app::boot::group_chain(state, Some(g)).join("/"))
+            .chain(std::iter::once(String::new()))
+            .collect();
+        if state.folder_collections.contains_key(&col.id) {
+            state.lazy.loaded_dirs.insert(col.id.clone(), dirs);
+        }
+    }
 
     if exists
         && bruno

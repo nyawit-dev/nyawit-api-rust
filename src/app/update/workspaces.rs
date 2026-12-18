@@ -616,7 +616,10 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
     state.collection_folders = target_folders;
     state.status_message = Some(status);
 
-    let mut tasks = vec![super::git_branch_task(state)];
+    let mut tasks = vec![
+        super::git_branch_task(state),
+        crate::app::lazy::index_task(state),
+    ];
     // The target session's title-bar preference flips the native frame.
     if state.window_prefs.system_title_bar != title_bar_before && !cfg!(target_os = "macos") {
         tasks.push(super::window_decorations_toggle());
@@ -634,11 +637,16 @@ pub(super) fn apply(
     dir: std::path::PathBuf,
 ) {
     let mut loaded = loaded;
+    // Levels that were open before a reload load again, so a restored
+    // or git-updated request does not vanish into an unopened folder.
+    let previous_dirs = state.lazy.loaded_dirs.clone();
     state.collections = loaded.collections;
     state.folder_collections = loaded.folder_collections;
     state.folder_environments = loaded.folder_environments;
     state.groups = loaded.groups;
     state.requests = loaded.requests;
+    state.lazy = loaded.lazy;
+    crate::app::lazy::reload_loaded_levels(state, &previous_dirs);
     state.environments = loaded.environments;
     state.process_env = loaded.process_env;
     state.history = loaded.history;
@@ -721,11 +729,16 @@ pub(super) fn apply_reload(
     dir: std::path::PathBuf,
 ) {
     let active_env = state.active_env().map(|e| e.id.clone());
+    // The reload read shallow; the levels that were open before load
+    // again so expansion survives the external change.
+    let previous_dirs = state.lazy.loaded_dirs.clone();
     state.collections = loaded.collections;
     state.folder_collections = loaded.folder_collections;
     state.folder_environments = loaded.folder_environments;
     state.groups = loaded.groups;
     state.requests = loaded.requests;
+    state.lazy = loaded.lazy;
+    crate::app::lazy::reload_loaded_levels(state, &previous_dirs);
     state.environments = loaded.environments;
     state.process_env = loaded.process_env;
     state.history = loaded.history;
@@ -1285,7 +1298,9 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
             let Some(group) = state.groups.iter().find(|g| g.id == id) else {
                 break;
             };
-            segments.push(nyawit_formats::import::bruno::slug(&group.name));
+            // Folder names are preserved on disk as-is; only the
+            // request file name is slugified.
+            segments.push(group.name.clone());
             group_id = (!group.parent_is_collection).then(|| group.parent_id.clone());
         }
         segments.reverse();
@@ -1648,6 +1663,10 @@ mod tests {
         assert_eq!(state.workspaces.active().name, "Shop");
         assert_eq!(state.collections.len(), 1);
         assert_eq!(state.collections[0].name, "Items API");
+        // The template's requests live in folders, which load lazily:
+        // hydrate the collection to count them all.
+        let template_id = state.collections[0].id.clone();
+        crate::app::lazy::ensure_collection(&mut state, &template_id);
         let requests: usize = state.requests.values().map(Vec::len).sum();
         assert_eq!(requests, 5);
         // The seeded global scope plus the template's two environments
@@ -1669,7 +1688,7 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         create(&mut state, "Team");
         let _ = crate::app::update::update(&mut state, Message::Sidebar(SidebarMsg::NewCollection));
-        crate::app::boot::persist_workspace_folders(&state);
+        crate::app::boot::persist_workspace_folders(&mut state);
         // A teammate's merge left markers in the collection file.
         let collections_dir = state.workspace_dir.join("collections");
         let file = std::fs::read_dir(&collections_dir)
@@ -1729,6 +1748,7 @@ mod tests {
             .filter(|id| state.collections.iter().any(|c| &c.id == id))
             .or_else(|| state.collections.first().map(|c| c.id.clone()))
             .expect("a collection exists");
+        crate::app::lazy::ensure_collection(&mut state, &owner);
         let request_id = state.requests[&owner]
             .first()
             .expect("the collection has a request")

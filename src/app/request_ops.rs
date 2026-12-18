@@ -484,7 +484,7 @@ impl Placement {
 /// The request tab `tab_id` is saved as and where it lives, while that
 /// place still exists. A request missing from a live collection goes back
 /// to its root.
-pub(crate) fn current_placement(state: &AppState, tab_id: &str) -> Option<(String, Placement)> {
+pub(crate) fn current_placement(state: &mut AppState, tab_id: &str) -> Option<(String, Placement)> {
     let (collection_id, request_id) = state
         .tabs
         .tabs
@@ -495,6 +495,9 @@ pub(crate) fn current_placement(state: &AppState, tab_id: &str) -> Option<(Strin
     if !state.collections.iter().any(|c| c.id == collection_id) {
         return None;
     }
+    // A tab restored into a folder nobody opened still saves back to
+    // its own file, not to the collection root.
+    crate::app::lazy::ensure_request(state, &collection_id, &request_id);
     let existing = state
         .requests
         .get(&collection_id)
@@ -546,6 +549,8 @@ pub(crate) fn save_request(
         Some(existing) => *existing = req,
         None => bucket.push(req),
     }
+    state.lazy.stub_requests.remove(&request_id);
+    state.lazy.stub_paths.remove(&request_id);
     // Bruno-style folder collection: Save writes the request's file in
     // its folder now, not at the next session save.
     if state

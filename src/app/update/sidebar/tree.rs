@@ -21,6 +21,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::RequestOpened(id) => open_request(state, &id),
         SidebarMsg::ExamplesToggled(id) => {
+            crate::app::lazy::load_request(state, &id);
             if !state.sidebar.expanded_examples.remove(&id) {
                 state.sidebar.expanded_examples.insert(id);
             }
@@ -195,11 +196,16 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
     if let Some(rest) = id.strip_prefix("example:")
         && let Some((request_id, index)) = rest.rsplit_once(':')
         && let Ok(index) = index.parse::<usize>()
-        && let Some(request) = find_request(&state.requests, request_id)
-        && index < request.examples.len()
     {
-        state.tabs.open_example(request, index);
-        return Task::none();
+        // Examples live in the request file: a stub only knows their
+        // names, so the request loads fully before one opens.
+        crate::app::lazy::load_request(state, request_id);
+        if let Some(request) = find_request(&state.requests, request_id)
+            && index < request.examples.len()
+        {
+            state.tabs.open_example(request, index);
+            return Task::none();
+        }
     }
     let double = state
         .sidebar
@@ -221,6 +227,8 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
             }
         }
         Some(NodeKind::Request) => {
+            // Clicking a request reads its full file.
+            crate::app::lazy::load_request(state, &id);
             let Some(request) = find_request(&state.requests, &id) else {
                 return Task::none();
             };
@@ -237,6 +245,8 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
 
 fn toggle_expanded(state: &mut AppState, id: &str) {
     if !state.sidebar.expanded.remove(id) {
+        // Opening a folder loads its contents, one level, VS Code style.
+        crate::app::lazy::load_group_level(state, id);
         state.sidebar.expanded.insert(id.to_owned());
     }
 }
@@ -251,6 +261,25 @@ fn find_request<'a>(
 }
 
 fn open_request(state: &mut AppState, id: &str) {
+    // From the palette the request may live in a folder never opened:
+    // load its chain, then the request itself.
+    let collection_id = state
+        .lazy
+        .index
+        .iter()
+        .find(|e| e.request_id == id)
+        .map(|e| e.collection_id.clone())
+        .or_else(|| {
+            state
+                .requests
+                .values()
+                .flatten()
+                .find(|r| r.id == id)
+                .map(|r| r.collection_id.clone())
+        });
+    if let Some(collection_id) = collection_id {
+        crate::app::lazy::ensure_request(state, &collection_id, id);
+    }
     let Some(request) = find_request(&state.requests, id) else {
         return;
     };
@@ -312,6 +341,9 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
 }
 
 fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool) {
+    if !parent_is_collection {
+        crate::app::lazy::load_group_level(state, parent_id);
+    }
     let collection_id = if parent_is_collection {
         Some(parent_id.to_owned())
     } else {
@@ -359,6 +391,9 @@ pub(super) fn new_group(
     parent_is_collection: bool,
     name: &str,
 ) {
+    if !parent_is_collection {
+        crate::app::lazy::load_group_level(state, parent_id);
+    }
     let order = workspace::next_group_order(&state.groups, parent_id, parent_is_collection);
     let mut group = Group::new(
         parent_id.to_owned(),
@@ -397,6 +432,7 @@ pub(super) fn new_group(
 /// Duplicates a request next to the original and opens the copy straight
 /// into its rename field: a copy only earns its keep once it has its own name.
 fn clone_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Message> {
+    crate::app::lazy::load_request(state, id);
     let Some(siblings) = state.requests.get(collection_id) else {
         return Task::none();
     };
@@ -446,6 +482,16 @@ fn clone_name(name: &str, existing: &[&str]) -> String {
 }
 
 fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
+    // Renaming rewrites files: a stub or an unopened folder loads first,
+    // or the rename would write metadata over real contents.
+    match &target {
+        RenameTarget::Request { id, .. } => {
+            crate::app::lazy::load_request(state, id);
+        }
+        RenameTarget::Group { id } => crate::app::lazy::ensure_subtree(state, id),
+        RenameTarget::Collection { id } => crate::app::lazy::ensure_collection(state, id),
+        RenameTarget::Environment { .. } => {}
+    }
     let original = match &target {
         RenameTarget::Collection { id } => state
             .collections
@@ -719,6 +765,12 @@ fn apply_name(state: &mut AppState, target: &RenameTarget, name: String) {
 /// changed, keeps open tabs linked to moved requests, and reveals the
 /// destination.
 fn drop_item(state: &mut AppState, dragged: &str, target: &DropTarget) {
+    // Moving rewrites files on both sides: load what moves and where
+    // it lands before planning against partial state.
+    crate::app::lazy::load_request(state, dragged);
+    crate::app::lazy::ensure_subtree(state, dragged);
+    crate::app::lazy::load_group_level(state, &target.id);
+    crate::app::lazy::ensure_subtree(state, &target.id);
     let Some(plan) = workspace::plan_drop(
         &state.collections,
         &state.groups,

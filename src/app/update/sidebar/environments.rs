@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(coll_vars(&state, &collection_id)["host"], "https://other");
 
         // Round-trip through the store + workspace files, like env edits.
-        crate::app::boot::persist_workspace_folders(&state);
+        crate::app::boot::persist_workspace_folders(&mut state);
         drop(state);
         let stored = crate::app::boot::load(dir.path().to_path_buf());
         let vars = coll_vars(&stored, &collection_id);

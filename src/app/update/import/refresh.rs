@@ -76,6 +76,9 @@ fn fetched(state: &mut AppState, generation: u64, outcome: Result<Fetched, Strin
 
 /// What the refresh of collection `id` would do with a fetched document.
 fn prepare(state: &mut AppState, id: &str, outcome: ImportOutcome) -> Result<RefreshPhase, String> {
+    // Merging against a partial tree would read unloaded requests as
+    // deleted locally: load the whole collection first.
+    crate::app::lazy::ensure_collection(state, id);
     let collection = state
         .collections
         .iter()

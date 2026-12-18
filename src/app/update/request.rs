@@ -3445,8 +3445,9 @@ mod close_tab_tests {
     #[test]
     fn a_restart_does_not_save_pending_edits() {
         // There is no autosave and no save-on-exit: an edit that was
-        // never saved with Ctrl+S is simply gone after a restart, as in
-        // Bruno. Saving is always the user's explicit act.
+        // never saved with Ctrl+S is not written to any request file.
+        // The session snapshot restores the tab with its pending edit,
+        // still marked unsaved, as in Bruno.
         let dir = TempDir::new("close-after-restart");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let edit = Message::Request(RequestMsg::UrlChanged("https://typed.test".into()));
@@ -3455,14 +3456,15 @@ mod close_tab_tests {
         crate::app::session::save_before_exit(&mut state);
         drop(state);
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        assert_eq!(state.tabs.active_tab().url, "https://typed.test");
         assert!(
-            !state.tabs.active_tab().modified,
-            "nothing was written on the way out"
+            state.tabs.active_tab().modified,
+            "restored from the session, still unsaved"
         );
         let _ = handle(&mut state, RequestMsg::CloseCurrentTab);
         assert!(
-            state.close_confirm_tab.is_none(),
-            "nothing to lose, nothing to ask"
+            state.close_confirm_tab.is_some(),
+            "closing asks about the pending edit"
         );
     }
 

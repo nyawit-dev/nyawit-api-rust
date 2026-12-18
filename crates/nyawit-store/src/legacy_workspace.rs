@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(manifest.collections.len(), 1);
         let folder = &manifest.collections[0].path;
         assert!(folder.join("opencollection.yml").is_file());
-        let request_yaml = fs::read_to_string(folder.join("invoices/create-invoice.yml")).unwrap();
+        let request_yaml = fs::read_to_string(folder.join("Invoices/create-invoice.yml")).unwrap();
         assert!(!request_yaml.contains("req-1"), "no UUID: {request_yaml}");
         assert!(
             request_yaml.contains("sekret-token"),
