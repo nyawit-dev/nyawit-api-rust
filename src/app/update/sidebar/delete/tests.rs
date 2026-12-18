@@ -84,13 +84,15 @@ fn stored_ids(state: &AppState) -> Vec<String> {
     let Some(root) = state.folder_collections.get("acme") else {
         return Vec::new();
     };
-    let mut names: Vec<String> = storage::collection_folder::read(root).map_or_default(|read| {
-        read.collections[0]
-            .all_requests()
-            .into_iter()
-            .map(|r| r.name.clone())
-            .collect()
-    });
+    let mut names: Vec<String> = storage::collection_folder::read(root)
+        .map(|read| {
+            read.collections[0]
+                .all_requests()
+                .into_iter()
+                .map(|r| r.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     names.sort();
     names
 }

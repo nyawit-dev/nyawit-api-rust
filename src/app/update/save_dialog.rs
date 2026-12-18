@@ -126,7 +126,8 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         .tabs
         .iter()
         .find(|t| t.id == dialog.tab_id)
-        .map_or_default(|t| t.title.clone());
+        .map(|t| t.title.clone())
+        .unwrap_or_default();
     let request_id = crate::app::boot::folder_request_id(
         state,
         &placement.collection_id,

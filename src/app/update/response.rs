@@ -1265,7 +1265,8 @@ fn sync_tab_examples(state: &mut AppState, dialog: &crate::state::sidebar::Examp
         .requests
         .get(&dialog.collection_id)
         .and_then(|requests| requests.iter().find(|r| r.id == dialog.request_id))
-        .map_or_default(|request| request.examples.clone());
+        .map(|request| request.examples.clone())
+        .unwrap_or_default();
     for tab in &mut state.tabs.tabs {
         if tab.saved_as.as_ref() == Some(&(dialog.collection_id.clone(), dialog.request_id.clone()))
         {
@@ -1317,7 +1318,8 @@ fn example_from_tab(
         .headers
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case("content-type"))
-        .map_or_default(|(_, value)| value.to_ascii_lowercase());
+        .map(|(_, value)| value.to_ascii_lowercase())
+        .unwrap_or_default();
     let body_type = if content_type.contains("json") {
         "json"
     } else if content_type.contains("xml") {
