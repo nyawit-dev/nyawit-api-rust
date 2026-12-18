@@ -829,14 +829,13 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     url: dict_get(&request_rows, "url")
                         .unwrap_or_default()
                         .to_owned(),
-                    headers: sub(request, "headers")
-                        .map(|headers| {
-                            dictionary(headers)
-                                .iter()
-                                .map(|(k, v, e)| key_value(k, v, *e))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    headers: match sub(request, "headers") {
+                        Some(headers) => dictionary(headers)
+                            .iter()
+                            .map(|(k, v, e)| key_value(k, v, *e))
+                            .collect(),
+                        None => Vec::new(),
+                    },
                     params: Vec::new(),
                     body_type: match mode {
                         "json" => BodyType::Json,
@@ -857,14 +856,13 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     status_text: dict_get(&status_rows, "text")
                         .unwrap_or_default()
                         .to_owned(),
-                    headers: sub(response, "headers")
-                        .map(|headers| {
-                            dictionary(headers)
-                                .iter()
-                                .map(|(k, v, e)| key_value(k, v, *e))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    headers: match sub(response, "headers") {
+                        Some(headers) => dictionary(headers)
+                            .iter()
+                            .map(|(k, v, e)| key_value(k, v, *e))
+                            .collect(),
+                        None => Vec::new(),
+                    },
                     body_type: dict_get(&response_body_rows, "type")
                         .unwrap_or_default()
                         .to_owned(),

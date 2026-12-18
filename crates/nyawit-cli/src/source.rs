@@ -83,7 +83,7 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
     // A legacy native workspace migrates to the Bruno layout first,
     // with its backup, exactly as opening it in the app does.
     if nyawit_store::legacy_workspace::is_legacy_workspace(dir) {
-        nyawit_store::legacy_workspace::migrate(dir).map_err(|e| e.to_string())?;
+        nyawit_store::legacy_workspace::migrate(dir).map_err(|e| e.clone())?;
     }
     let mut outcome = ImportOutcome::default();
     if nyawit_store::bruno_workspace::is_workspace(dir) {
@@ -192,7 +192,7 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
         ));
     };
     if nyawit_store::legacy_workspace::is_legacy_workspace(&workspace_dir) {
-        nyawit_store::legacy_workspace::migrate(&workspace_dir).map_err(|e| e.to_string())?;
+        nyawit_store::legacy_workspace::migrate(&workspace_dir).map_err(|e| e.clone())?;
     }
     let mut workspace = Workspace {
         collections: Vec::new(),
@@ -239,6 +239,7 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
 }
 
 /// One imported collection into the flat workspace lists.
+#[allow(clippy::items_after_statements)]
 fn flatten(imported: ImportedCollection, workspace: &mut Workspace) {
     workspace.collections.push(imported.collection);
     workspace.requests.extend(imported.requests);

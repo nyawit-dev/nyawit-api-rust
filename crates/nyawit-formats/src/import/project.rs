@@ -2307,11 +2307,12 @@ nope = \"x\"
     }
 
     /// The two-way Bruno contract: a folder in Bruno's own
-    /// OpenCollection shape opens here, is edited and saved, and the
-    /// files stay plain OpenCollection YAML — same structure Bruno
+    /// `OpenCollection` shape opens here, is edited and saved, and the
+    /// files stay plain `OpenCollection` YAML — same structure Bruno
     /// writes, no Nyawit-only fields, no ids — so Bruno opens the
     /// result unchanged, and this importer reads it back identically.
     #[test]
+    #[allow(clippy::too_many_lines, clippy::items_after_statements)]
     fn a_bruno_folder_round_trips_as_plain_opencollection_yaml() {
         let bruno_files: Vec<(String, String)> = [
             (
