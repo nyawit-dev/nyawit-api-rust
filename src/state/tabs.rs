@@ -807,13 +807,41 @@ impl RequestTabState {
     }
 
     /// Whether the tab holds `saved` as it was saved or, given `None`, a
-    /// blank request. The name doesn't count, and params count by content:
-    /// opening a request rebuilds them from its URL under fresh ids.
+    /// blank request. The name doesn't count, and rows count by content:
+    /// params are rebuilt from the URL under fresh ids when a request
+    /// opens, and every header/form/cookie row read back from a
+    /// collection file gets a fresh id too (the file carries none), so
+    /// a tab restored from the session never shares row ids with the
+    /// request on disk even when nothing was edited.
     pub fn matches_saved(&self, saved: Option<&SavedRequest>) -> bool {
         fn rows(rows: &[KeyValue]) -> Vec<(&str, &str, bool)> {
             rows.iter()
                 .map(|r| (r.key.as_str(), r.value.as_str(), r.enabled))
                 .collect()
+        }
+        fn blank_row_ids(request: &mut nyawit_core::domain::model::Request) {
+            for row in request
+                .headers
+                .iter_mut()
+                .chain(&mut request.params)
+                .chain(&mut request.script_cookies)
+            {
+                row.id.clear();
+            }
+            for field in &mut request.body.form {
+                field.id.clear();
+            }
+            for example in &mut request.examples {
+                for row in example
+                    .request
+                    .headers
+                    .iter_mut()
+                    .chain(&mut example.request.params)
+                    .chain(&mut example.response.headers)
+                {
+                    row.id.clear();
+                }
+            }
         }
         let saved = saved
             .cloned()
@@ -829,7 +857,7 @@ impl RequestTabState {
         if self.jwt_algo != saved.jwt_algo {
             return false;
         }
-        let saved = nyawit_core::domain::model::Request::from(saved);
+        let mut saved = nyawit_core::domain::model::Request::from(saved);
         let mut mine = self.to_request();
         mine.id.clone_from(&saved.id);
         mine.collection_id.clone_from(&saved.collection_id);
@@ -838,6 +866,10 @@ impl RequestTabState {
         mine.name.clone_from(&saved.name);
         mine.url.clone_from(&saved.url);
         mine.params.clone_from(&saved.params);
+        // Row ids are session-local (see above): blank them on both
+        // sides so only row content counts.
+        blank_row_ids(&mut mine);
+        blank_row_ids(&mut saved);
         mine == saved
     }
 

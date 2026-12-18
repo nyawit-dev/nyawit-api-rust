@@ -43,6 +43,13 @@ pub(super) fn save_and_close(state: &mut AppState, tab_id: &str) -> Task<Message
 }
 
 fn save_tab(state: &mut AppState, tab_id: &str, close_after_save: bool) -> Task<Message> {
+    // A tab that came from a collection file saves back to that file,
+    // even when its link went stale (moved/renamed file, legacy
+    // session): reattach before deciding it needs a location. The
+    // Name + Location dialog is only for a genuine draft.
+    if let Some(tab) = state.tabs.tabs.iter_mut().find(|t| t.id == tab_id) {
+        crate::app::tree::relink_tab(&state.requests, tab);
+    }
     if let Some((request_id, placement)) = current_placement(state, tab_id) {
         return save_request(state, tab_id, request_id, placement);
     }

@@ -19,6 +19,78 @@ pub fn saved_request<'a>(
     requests.get(collection)?.iter().find(|r| &r.id == request)
 }
 
+/// Reattaches a tab whose saved link no longer resolves to the request
+/// file it came from. Identity is the file's place, so the link breaks
+/// whenever the place changes under it: a session saved against the
+/// legacy UUID format, a collection folder moved on disk, a rename or
+/// move the watcher reloaded. The tab still knows its name and content,
+/// so it reattaches to the request it matches — exact content first,
+/// then name + method + URL, then a unique name — instead of being
+/// treated as an unsaved draft that asks for a location (and, on Save,
+/// writes yet another duplicate beside the original). Same-named
+/// duplicates are no obstacle: identical ones are interchangeable, and
+/// the first content match wins. A tab with no link at all is a genuine
+/// draft and is left alone. Returns whether the link now resolves.
+pub fn relink_tab(
+    requests: &HashMap<String, Vec<SavedRequest>>,
+    tab: &mut crate::state::tabs::RequestTabState,
+) -> bool {
+    let Some(link) = tab.saved_as.clone() else {
+        return false;
+    };
+    if saved_request(requests, &link).is_some() {
+        return true;
+    }
+    // The save dialog names a request after its URL when it has no
+    // other name, so that counts as the tab's name too.
+    let named = |r: &SavedRequest| r.name == tab.title || r.name == tab.url;
+    let mut candidates: Vec<&SavedRequest> =
+        requests.values().flatten().filter(|r| named(r)).collect();
+    // Prefer the collection the link pointed at, when it still exists.
+    candidates.sort_by_key(|r| r.collection_id != link.0);
+    // An edited tab matches nothing exactly; score the same-named
+    // candidates by how much of the tab they already hold, so the edit
+    // lands back in the file it came from even among duplicates that
+    // differ. Identical duplicates tie, and the first of them wins.
+    let rows = |rows: &[crate::domain::request::KeyValue]| {
+        rows.iter()
+            .map(|r| (r.key.clone(), r.value.clone(), r.enabled))
+            .collect::<Vec<_>>()
+    };
+    let score = |r: &SavedRequest| {
+        usize::from(r.url == tab.url)
+            + usize::from(rows(&r.headers) == rows(&tab.headers))
+            + usize::from(r.body == tab.body_editor.content())
+            + usize::from(r.body_type == tab.body_type)
+            + usize::from(r.auth_type == tab.auth_type)
+            + usize::from(r.timeout_ms == tab.timeout_ms)
+    };
+    let exact = candidates.iter().find(|r| tab.matches_saved(Some(r)));
+    let closest = candidates
+        .iter()
+        .filter(|r| r.method == tab.method)
+        .fold(None::<(&&SavedRequest, usize)>, |best, r| {
+            let score = score(r);
+            match best {
+                Some((_, best_score)) if best_score >= score => best,
+                _ => Some((r, score)),
+            }
+        })
+        .map(|(r, _)| r);
+    let unique = match candidates.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    };
+    let found = exact.or(closest).or(unique);
+    match found {
+        Some(request) => {
+            tab.saved_as = Some((request.collection_id.clone(), request.id.clone()));
+            true
+        }
+        None => false,
+    }
+}
+
 /// The root collection owning `group_id`, walking parent links until a group
 /// with `parent_is_collection` is found.
 pub fn root_collection_of(groups: &[Group], group_id: &str) -> Option<String> {

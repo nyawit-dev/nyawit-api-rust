@@ -473,21 +473,12 @@ pub(crate) fn load_workspace(
     }
     // Tabs saved against the legacy format carry UUIDs; identity is the
     // file's place now. A tab whose saved request no longer exists by
-    // id reattaches to the unique request with its name, so a migrated
-    // workspace keeps its open tabs linked to their files.
+    // id reattaches to the request it matches by name and content, so a
+    // migrated workspace keeps its open tabs linked to their files —
+    // same-named duplicates included.
     if let Some(tabs) = &mut tabs {
         for tab in &mut tabs.tabs {
-            let linked = tab.saved_as.as_ref().is_some_and(|(collection, request)| {
-                requests
-                    .get(collection)
-                    .is_some_and(|bucket| bucket.iter().any(|r| &r.id == request))
-            });
-            if !linked && tab.saved_as.is_some() {
-                let mut matches = requests.values().flatten().filter(|r| r.name == tab.title);
-                if let (Some(request), None) = (matches.next(), matches.next()) {
-                    tab.saved_as = Some((request.collection_id.clone(), request.id.clone()));
-                }
-            }
+            crate::app::tree::relink_tab(&requests, tab);
         }
     }
 

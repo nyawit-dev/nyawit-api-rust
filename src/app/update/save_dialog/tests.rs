@@ -143,6 +143,45 @@ fn a_tab_whose_collection_is_gone_asks_where_to_save() {
 }
 
 #[test]
+fn a_restored_tab_with_a_stale_link_saves_to_its_own_file() {
+    // The reported session: same-named duplicates in the collection and
+    // a tab restored with a pre-file-identity link that resolves to
+    // nothing. Save must write back to its file, not ask for a name and
+    // location and write another duplicate.
+    let (mut state, _dir) = app();
+    let cookie = |id: &str| {
+        let mut request =
+            crate::domain::collection::SavedRequest::new_in("api".into(), "{{url}}cookies".into());
+        request.id = id.into();
+        request.url = "{{url}}cookies".into();
+        request
+    };
+    let original = cookie("oc-aaa");
+    state
+        .requests
+        .insert("api".into(), vec![cookie("oc-aaa"), cookie("oc-bbb")]);
+    state.tabs.open_request(&original);
+    let tab = state.tabs.active_tab_mut();
+    tab.saved_as = Some(("legacy-collection".into(), "legacy-request".into()));
+    tab.set_url("{{url}}cookies?fresh=1".into());
+    tab.modified = true;
+
+    send(&mut state, Message::Request(RequestMsg::SaveRequest));
+
+    assert!(
+        state.save_dialog.is_none(),
+        "no Name + Location dialog for a tab that came from a file"
+    );
+    let saved = &state.requests["api"];
+    assert_eq!(saved.len(), 2, "no new duplicate was written");
+    assert!(
+        saved.iter().any(|r| r.url == "{{url}}cookies?fresh=1"),
+        "the edit landed in the collection"
+    );
+    assert!(!state.tabs.active_tab().modified);
+}
+
+#[test]
 fn a_saved_tab_saves_in_place_keeping_its_folder_and_order() {
     let (mut state, _dir) = app();
     let folder = Group::new("api".into(), true, "Users".into(), 0);

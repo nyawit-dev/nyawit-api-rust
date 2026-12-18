@@ -80,6 +80,13 @@ fn nothing_left_to_write(state: &AppState) -> bool {
 /// request behind them (drafts, example tabs, an example's transient Try
 /// tab) keep their flag: there is nothing on disk to compare against.
 pub(super) fn refresh_modified_flags(state: &mut AppState) {
+    // A tab whose file moved or was renamed under it (or whose session
+    // link predates file-place identity) reattaches first, so it is
+    // compared against its own file instead of keeping a stale flag
+    // and asking to save — or for a location — on every close.
+    for tab in &mut state.tabs.tabs {
+        crate::app::tree::relink_tab(&state.requests, tab);
+    }
     let saved: Vec<(String, SavedRequest)> = state
         .tabs
         .tabs
@@ -1156,6 +1163,65 @@ mod exit_tests {
         assert!(
             !state.tabs.active_tab().modified,
             "the stale flag is cleared against the file on disk"
+        );
+    }
+
+    #[test]
+    fn a_restored_tab_with_duplicates_and_a_stale_link_closes_clean() {
+        // The reported session: several same-named "{{url}}cookies"
+        // requests in the collection, the open tab restored from the
+        // session with a link from before file-place identity (so it
+        // resolves to nothing) and a stale dirty flag. Its header row
+        // carries the id from the previous boot; the copies read back
+        // from disk carry fresh row ids, as collection files hold none.
+        let dir = TempDir::new("close-cookies");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let cookie = |id: &str, row_id: &str| {
+            let mut request =
+                SavedRequest::new_in("servertest".to_owned(), "{{url}}cookies".to_owned());
+            request.id = id.to_owned();
+            request.url = "{{url}}cookies".to_owned();
+            request.headers = vec![crate::domain::request::KeyValue {
+                id: row_id.to_owned(),
+                key: "Cookie".to_owned(),
+                value: "session=abc".to_owned(),
+                enabled: true,
+            }];
+            request
+        };
+        let original = cookie("oc-aaa", "row-from-last-boot");
+        state.requests.insert(
+            "servertest".to_owned(),
+            vec![
+                cookie("oc-aaa", "fresh-row-1"),
+                cookie("oc-bbb", "fresh-row-2"),
+                cookie("oc-ccc", "fresh-row-3"),
+            ],
+        );
+        state.tabs.open_request(&original);
+        let tab = state.tabs.active_tab_mut();
+        tab.saved_as = Some((
+            "legacy-collection-uuid".into(),
+            "legacy-request-uuid".into(),
+        ));
+        tab.modified = true;
+        // Through the session snapshot, as a restart restores it.
+        let snap: crate::state::tabs::TabSnapshot = (&*tab).into();
+        let restored = crate::state::tabs::RequestTabState::from_snapshot(snap);
+        state.tabs.tabs = vec![restored];
+        state.tabs.active = 0;
+
+        close_window(&mut state);
+
+        assert!(!state.quit_confirm, "no quit prompt for an unchanged tab");
+        assert_eq!(state.close_confirm_tab, None, "no close prompt either");
+        assert!(state.save_dialog.is_none(), "no location dialog either");
+        let tab = state.tabs.active_tab();
+        assert!(!tab.modified, "the stale flag is cleared against its file");
+        assert_eq!(
+            tab.saved_as.as_ref().map(|(c, _)| c.as_str()),
+            Some("servertest"),
+            "the tab reattached to its collection instead of staying a draft"
         );
     }
 
