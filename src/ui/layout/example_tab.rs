@@ -11,7 +11,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::domain::request::{BodyType, HttpMethod, KeyValue};
-use crate::message::{ExampleKvSection, KvField, Message, RequestMsg, ResponseMsg};
+use crate::message::{ExampleKvSection, KvField, LayoutMsg, Message, RequestMsg, ResponseMsg};
 use crate::state::tabs::{ExampleEdit, RequestTabState};
 use crate::ui::components::button::{BRUNO_ORANGE, Size, Variant, button, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button};
@@ -19,9 +19,10 @@ use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::components::{field, hairline, scroll, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_XL, HAIRLINE, ICON_SM, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    CONTROL_XL, HAIRLINE, ICON_SM, MONO, RADIUS_SM, RADIUS_XS, REQUEST_PANE, SPACE_LG, SPACE_MD,
+    SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
+use crate::ui::widgets::panel_splitter::{Orientation, pane_extent, panel_splitter};
 
 pub(super) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let tab = state.tabs.active_tab();
@@ -29,11 +30,86 @@ pub(super) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
         return Space::new().into();
     };
     if let Some(edit) = &open.edit {
-        return edit_view(tab, edit, t);
+        return edit_view(state, tab, edit, t);
     }
-    column![header(tab, t), panes(tab, t)]
-        .height(Length::Fill)
+    column![
+        header(tab, t),
+        split_panes(state, t, || request_pane(tab, t), || response_pane(tab, t))
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+/// The split geometry the example tab shares with a request tab: the
+/// saved direction picks the axis, the saved size on that axis picks
+/// the request pane's extent.
+fn split_geometry(
+    side_by_side: bool,
+    request_width: Option<f32>,
+    request_height: Option<f32>,
+    size: iced::Size,
+) -> (Orientation, f32) {
+    if side_by_side {
+        (
+            Orientation::SideBySide,
+            pane_extent(request_width, REQUEST_PANE.width, size.width),
+        )
+    } else {
+        (
+            Orientation::Stacked,
+            pane_extent(request_height, REQUEST_PANE.height, size.height),
+        )
+    }
+}
+
+/// Request and response split exactly as a request tab splits them:
+/// the saved direction (left/right or top/bottom), the saved pane
+/// size on that axis, and the draggable splitter between them. The
+/// example tab used to hard-code a 50/50 row, so the split direction
+/// setting did nothing here.
+fn split_panes<'a>(
+    state: &'a AppState,
+    t: &'a Tokens,
+    request: impl Fn() -> Element<'a, Message> + 'a,
+    response: impl Fn() -> Element<'a, Message> + 'a,
+) -> Element<'a, Message> {
+    let side_by_side = state.horizontal_layout;
+    let prefs = state.window_prefs;
+    iced::widget::responsive(move |size| {
+        let (orientation, extent) = split_geometry(
+            side_by_side,
+            prefs.request_width,
+            prefs.request_height,
+            size,
+        );
+        let request = container(request());
+        let response = container(response())
+            .width(Length::Fill)
+            .height(Length::Fill);
+        let split: Element<Message> = if side_by_side {
+            row![
+                request.width(extent - HAIRLINE).height(Length::Fill),
+                vhairline(t),
+                response
+            ]
+            .into()
+        } else {
+            column![
+                request.height(extent - HAIRLINE).width(Length::Fill),
+                hairline(t),
+                response
+            ]
+            .into()
+        };
+        iced::widget::stack![
+            split,
+            panel_splitter(t, extent, orientation, |px| Message::Layout(
+                LayoutMsg::RequestPaneResized(px)
+            )),
+        ]
         .into()
+    })
+    .into()
 }
 
 /// "Request / Example" and its description on the left; `</>`, Edit
@@ -80,20 +156,6 @@ fn header<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
         left: SPACE_XL,
     })
     .width(Length::Fill)
-    .into()
-}
-
-fn panes<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
-    row![
-        container(request_pane(tab, t))
-            .width(Length::FillPortion(1))
-            .height(Length::Fill),
-        vhairline(t),
-        container(response_pane(tab, t))
-            .width(Length::FillPortion(1))
-            .height(Length::Fill),
-    ]
-    .height(Length::Fill)
     .into()
 }
 
@@ -324,6 +386,7 @@ fn headers_table<'a>(t: &'a Tokens, headers: &'a [KeyValue]) -> Element<'a, Mess
 // ── Bruno's inline Edit Example ─────────────────────────────────────
 
 fn edit_view<'a>(
+    state: &'a AppState,
     tab: &'a RequestTabState,
     edit: &'a ExampleEdit,
     t: &'a Tokens,
@@ -369,16 +432,12 @@ fn edit_view<'a>(
     column![
         head,
         hairline(t),
-        row![
-            container(edit_request_pane(edit, t))
-                .width(Length::FillPortion(1))
-                .height(Length::Fill),
-            vhairline(t),
-            container(edit_response_pane(tab, edit, open.show_headers, t))
-                .width(Length::FillPortion(1))
-                .height(Length::Fill),
-        ]
-        .height(Length::Fill),
+        split_panes(
+            state,
+            t,
+            || edit_request_pane(edit, t),
+            || edit_response_pane(tab, edit, open.show_headers, t)
+        ),
     ]
     .height(Length::Fill)
     .into()
@@ -744,5 +803,34 @@ fn plain_editor(t: &Tokens, status: text_editor::Status) -> text_editor::Style {
         placeholder: t.text_muted,
         value: t.text,
         selection: field::selection(t),
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn example_split_follows_the_saved_direction() {
+        let size = iced::Size::new(1000.0, 700.0);
+        // Left/right: the saved request width decides the extent.
+        let (orientation, extent) = split_geometry(true, Some(420.0), Some(260.0), size);
+        assert_eq!(orientation, Orientation::SideBySide);
+        assert_eq!(extent, 420.0);
+        // Top/bottom: the saved request height decides it instead —
+        // the example tab used to ignore this and stay side by side.
+        let (orientation, extent) = split_geometry(false, Some(420.0), Some(260.0), size);
+        assert_eq!(orientation, Orientation::Stacked);
+        assert_eq!(extent, 260.0);
+    }
+
+    #[test]
+    fn example_split_defaults_match_a_request_tab() {
+        let size = iced::Size::new(1000.0, 700.0);
+        assert_eq!(split_geometry(true, None, None, size).1, REQUEST_PANE.width);
+        assert_eq!(
+            split_geometry(false, None, None, size).1,
+            REQUEST_PANE.height
+        );
     }
 }
