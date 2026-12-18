@@ -81,8 +81,13 @@ mod tests {
     /// Stands in for the relaunch: reports the tab URLs on disk at that moment.
     fn relaunch() -> Result<Infallible, String> {
         let dir = DATA_DIR.lock().unwrap().clone().unwrap();
-        let conn = storage::open(&dir).map_err(|e| e.to_string())?;
-        let saved: Option<AppSession> = storage::load_session(&conn)?;
+        // The session lives in the active workspace's state dir.
+        let workspaces =
+            storage::WorkspaceRegistry::load_or_create(&dir).map_err(|e| e.to_string())?;
+        let workspace_dir = workspaces.active_dir();
+        let state_root = crate::app::boot::bruno_state_root(&dir, &workspace_dir);
+        let data = storage::open_app_data_with_state(&workspace_dir, &state_root)?;
+        let saved: Option<AppSession> = storage::load_session(&data.store)?;
         let urls: Vec<String> = saved
             .into_iter()
             .flat_map(|s| s.tabs)

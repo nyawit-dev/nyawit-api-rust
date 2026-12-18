@@ -934,16 +934,19 @@ mod watcher_tests {
     fn externally_renamed_collection() -> (AppState, TempDir) {
         let dir = TempDir::new("watcher-handler");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        state
-            .collections
-            .push(crate::domain::collection::Collection::new(
-                "Watch Me".into(),
-            ));
+        // Create through the real path so the collection is a folder
+        // collection on disk, then name it as the tests expect.
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::NewCollection),
+        );
+        state.collections[0].name = "Watch Me".into();
         crate::app::boot::persist_workspace_folders(&state);
+        state.session_dirty = false;
         let file = std::fs::read_dir(state.workspace_dir.join("collections"))
             .unwrap()
             .flatten()
-            .map(|entry| entry.path().join("collection.nyawit.yaml"))
+            .map(|entry| entry.path().join("opencollection.yml"))
             .find(|path| path.exists())
             .expect("the collection file was written");
         let text = std::fs::read_to_string(&file)
@@ -1083,8 +1086,13 @@ mod watcher_tests {
             "info:\n  name: Login\n  type: http\n  seq: 1\n\nhttp:\n  method: POST\n  url: https://x.io/login\n",
         )
         .unwrap();
+        // The registry is scoped to the active workspace's state dir.
+        let first = crate::app::boot::load(data_dir.clone());
+        let registry_dir =
+            crate::app::boot::collection_registry_dir(&data_dir, &first.workspace_dir);
+        drop(first);
         let mut registry =
-            nyawit_store::CollectionFolderRegistry::load_or_create(&data_dir).unwrap();
+            nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir).unwrap();
         registry.open(&folder, "Demo").unwrap();
         drop(registry);
 
