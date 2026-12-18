@@ -1097,6 +1097,10 @@ pub enum AppMsg {
     /// (or the exit flush in `save_before_exit`).
     SaveSession,
     SpinnerTick,
+    /// The background boot load finished; the loaded state waits in
+    /// `boot::take_boot_result` (it is neither `Clone` nor `Debug`, so it
+    /// cannot ride in the message itself).
+    BootLoaded,
     /// The workspace folder's YAML files changed on disk (an edit in
     /// another editor, a `git pull` in a terminal). Carries the folder the
     /// watcher was watching, so a change from a workspace that is no

@@ -29,6 +29,23 @@ pub(crate) use window::decorations_toggle as window_decorations_toggle;
 mod ws;
 
 pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
+    // While the workspace loads in the background the placeholder state
+    // must not collect edits that the loaded state would then overwrite:
+    // only the load finishing, the spinner, window chrome and closing
+    // get through.
+    if state.boot_loading
+        && !matches!(
+            message,
+            Message::App(
+                crate::message::AppMsg::BootLoaded
+                    | crate::message::AppMsg::SpinnerTick
+                    | crate::message::AppMsg::WindowCloseRequested(_)
+            ) | Message::Window(_)
+                | Message::ModifiersChanged(_)
+        )
+    {
+        return Task::none();
+    }
     let message = shift_click_extends_selection(state.keyboard_modifiers, message);
     if navigates_to_request(&message) {
         // The main area was managing variables (Environments panel):
@@ -91,6 +108,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::WindowCloseRequested(_)
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick
+                | crate::message::AppMsg::BootLoaded
                 | crate::message::AppMsg::WorkspaceFilesChanged { .. }
                 | crate::message::AppMsg::MenuToggled(_)
                 | crate::message::AppMsg::MenuDismissed

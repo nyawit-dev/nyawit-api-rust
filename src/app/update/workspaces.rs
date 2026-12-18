@@ -633,6 +633,7 @@ pub(super) fn apply(
     loaded: crate::app::boot::LoadedWorkspace,
     dir: std::path::PathBuf,
 ) {
+    let mut loaded = loaded;
     state.collections = loaded.collections;
     state.folder_collections = loaded.folder_collections;
     state.folder_environments = loaded.folder_environments;
@@ -641,7 +642,8 @@ pub(super) fn apply(
     state.environments = loaded.environments;
     state.process_env = loaded.process_env;
     state.history = loaded.history;
-    state.tabs = loaded.tabs.unwrap_or_default();
+    state.tabs = crate::app::boot::tabs_from_session(&state.requests, &mut loaded.session)
+        .unwrap_or_default();
     // Store first, then the lock: the old database's last writes land
     // before another window may take the old workspace.
     state.store = loaded.store;

@@ -29,8 +29,57 @@ pub(crate) fn data_dir() -> PathBuf {
 }
 
 pub(crate) fn init() -> (AppState, Task<Message>) {
-    let state = load(data_dir());
+    // The window comes up first, with a loading indicator: reading a
+    // large collection (thousands of files) used to happen before the
+    // first frame, which on Windows reads as "not responding". The full
+    // load runs on a blocking thread; `BootLoaded` swaps the placeholder
+    // for the loaded state. The placeholder holds no store and no data
+    // lock, so nothing can be saved over the real data meanwhile, and
+    // update holds input until the swap.
+    let dir = data_dir();
+    let state = load_inner(dir.clone(), false);
+    let workspace_dir = state.workspace_dir.clone();
+    let name = state.workspaces.active().name.clone();
+    let may_write = state.storage_error.is_none();
+    let folders = state.collection_folders.clone();
+    let state_root = bruno_state_root(&dir, &workspace_dir);
+    let load_task = Task::perform(
+        async move {
+            let loaded = tokio::task::spawn_blocking(move || {
+                load_workspace(
+                    &workspace_dir,
+                    &name,
+                    may_write,
+                    Some(&folders),
+                    &state_root,
+                )
+            })
+            .await;
+            if let Ok(loaded) = loaded {
+                *boot_result().lock().expect("boot result lock") = Some(loaded);
+            }
+        },
+        |()| Message::App(crate::message::AppMsg::BootLoaded),
+    );
+    (state, load_task)
+}
 
+/// Where the background boot load leaves the loaded workspace for the
+/// `BootLoaded` handler: `AppState` is neither `Clone` nor `Debug`, so
+/// it cannot ride in a `Message` (neither `Clone` nor `Debug`).
+fn boot_result() -> &'static std::sync::Mutex<Option<LoadedWorkspace>> {
+    static RESULT: std::sync::OnceLock<std::sync::Mutex<Option<LoadedWorkspace>>> =
+        std::sync::OnceLock::new();
+    RESULT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub(crate) fn take_boot_result() -> Option<LoadedWorkspace> {
+    boot_result().lock().expect("boot result lock").take()
+}
+
+/// The tasks that start once the real state is in: update check, git
+/// branch and identity, and the window frame the session asked for.
+pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
     #[cfg(feature = "self-update")]
     let update_task = Task::perform(
         crate::services::update::check(env!("CARGO_PKG_VERSION")),
@@ -50,18 +99,17 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
     };
     #[cfg(not(feature = "self-update"))]
     let update_check = Task::none();
-    let boot_task = Task::batch([
-        update_check,
-        crate::app::update::git_branch_task(&state),
-        crate::app::update::git_default_identity_task(),
-    ]);
-
     let frame_task = if state.window_prefs.system_title_bar && !cfg!(target_os = "macos") {
         crate::app::update::window_decorations_toggle()
     } else {
         Task::none()
     };
-    (state, Task::batch([boot_task, frame_task]))
+    Task::batch([
+        update_check,
+        crate::app::update::git_branch_task(state),
+        crate::app::update::git_default_identity_task(),
+        frame_task,
+    ])
 }
 
 /// Everything one workspace's database holds, loaded in one snapshot:
@@ -94,11 +142,10 @@ pub(crate) struct LoadedWorkspace {
     /// The workspace `.env` file's entries, for `{{process.env.*}}`.
     pub process_env: std::collections::HashMap<String, String>,
     pub history: Vec<crate::domain::history::HistorySummary>,
-    /// The session's tabs; `None` when it saved none, so the caller starts
-    /// with a fresh tab.
-    pub tabs: Option<TabManager>,
-    /// The saved session, for `restore_settings`; its tabs are already
-    /// taken into `tabs`.
+    /// The saved session, for `restore_settings` and for building the
+    /// tabs from its snapshots on the UI thread (`tabs_from_session`):
+    /// editors hold `Rc` caches and cannot cross from the background
+    /// boot thread.
     pub session: Option<AppSession>,
 }
 
@@ -271,24 +318,18 @@ pub(crate) fn load_workspace(
                             environments.push(env);
                         }
                     }
-                    for imported in outcome.collections {
+                    for mut imported in outcome.collections {
                         if collections.iter().any(|c| c.id == imported.collection.id) {
                             continue;
                         }
                         folder_collections
                             .insert(imported.collection.id.clone(), info.path.clone());
-                        requests
-                            .entry(imported.collection.id.clone())
-                            .or_default()
-                            .extend(imported.requests.iter().cloned());
-                        let mut folder_requests = Vec::new();
-                        collect_requests(&imported.groups, &mut folder_requests);
-                        if let Some(bucket) = requests.get_mut(&imported.collection.id) {
-                            bucket.extend(folder_requests);
-                        }
                         for group in imported.all_groups() {
                             groups.push(crate::domain::group::Group::from(group));
                         }
+                        let bucket = requests.entry(imported.collection.id.clone()).or_default();
+                        bucket.append(&mut imported.requests);
+                        collect_requests(&mut imported.groups, bucket);
                         collections.push(imported.collection);
                     }
                 }
@@ -336,23 +377,17 @@ pub(crate) fn load_workspace(
                             environments.push(env);
                         }
                     }
-                    for imported in outcome.collections {
+                    for mut imported in outcome.collections {
                         if collections.iter().any(|c| c.id == imported.collection.id) {
                             continue;
                         }
                         folder_collections.insert(imported.collection.id.clone(), path.clone());
-                        requests
-                            .entry(imported.collection.id.clone())
-                            .or_default()
-                            .extend(imported.requests.iter().cloned());
-                        let mut folder_requests = Vec::new();
-                        collect_requests(&imported.groups, &mut folder_requests);
-                        if let Some(bucket) = requests.get_mut(&imported.collection.id) {
-                            bucket.extend(folder_requests);
-                        }
                         for group in imported.all_groups() {
                             groups.push(crate::domain::group::Group::from(group));
                         }
+                        let bucket = requests.entry(imported.collection.id.clone()).or_default();
+                        bucket.append(&mut imported.requests);
+                        collect_requests(&mut imported.groups, bucket);
                         collections.push(imported.collection);
                     }
                 }
@@ -452,33 +487,11 @@ pub(crate) fn load_workspace(
     if let Some(sess) = &session {
         crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     }
-    let mut tabs = None;
-    if let Some(sess) = session.as_mut() {
-        let restored: Vec<_> = std::mem::take(&mut sess.tabs)
-            .into_iter()
-            .map(RequestTabState::from_snapshot)
-            .collect();
-        if !restored.is_empty() {
-            let active = sess.active_tab.min(restored.len() - 1);
-            tabs = Some(TabManager {
-                tabs: restored,
-                active,
-            });
-        }
-        if let Some(env_id) = &sess.active_env_id {
-            for env in &mut environments {
-                env.is_active = &env.id == env_id;
-            }
-        }
-    }
-    // Tabs saved against the legacy format carry UUIDs; identity is the
-    // file's place now. A tab whose saved request no longer exists by
-    // id reattaches to the request it matches by name and content, so a
-    // migrated workspace keeps its open tabs linked to their files —
-    // same-named duplicates included.
-    if let Some(tabs) = &mut tabs {
-        for tab in &mut tabs.tabs {
-            crate::app::tree::relink_tab(&requests, tab);
+    if let Some(sess) = &session
+        && let Some(env_id) = &sess.active_env_id
+    {
+        for env in &mut environments {
+            env.is_active = &env.id == env_id;
         }
     }
 
@@ -526,16 +539,48 @@ pub(crate) fn load_workspace(
         environments,
         process_env,
         history,
-        tabs,
         session,
     }
 }
 
-/// Every request in an imported group tree, depth-first.
-fn collect_requests(groups: &[crate::domain::group::ImportedGroup], out: &mut Vec<SavedRequest>) {
+/// Builds the session's tabs (editors included) on the calling thread
+/// and relinks them to their files: tabs saved against the legacy
+/// format carry UUIDs, identity is the file's place now, and a tab whose
+/// saved request no longer exists by id reattaches to the request it
+/// matches by name and content — same-named duplicates included.
+pub(crate) fn tabs_from_session(
+    requests: &HashMap<String, Vec<SavedRequest>>,
+    session: &mut Option<AppSession>,
+) -> Option<TabManager> {
+    let sess = session.as_mut()?;
+    let restored: Vec<_> = std::mem::take(&mut sess.tabs)
+        .into_iter()
+        .map(RequestTabState::from_snapshot)
+        .collect();
+    if restored.is_empty() {
+        return None;
+    }
+    let active = sess.active_tab.min(restored.len() - 1);
+    let mut tabs = TabManager {
+        tabs: restored,
+        active,
+    };
+    for tab in &mut tabs.tabs {
+        crate::app::tree::relink_tab(requests, tab);
+    }
+    Some(tabs)
+}
+
+/// Every request in an imported group tree, depth-first, moved out of
+/// the tree: boot discards the tree, so cloning thousands of requests
+/// here would only double the load's memory and time.
+fn collect_requests(
+    groups: &mut [crate::domain::group::ImportedGroup],
+    out: &mut Vec<SavedRequest>,
+) {
     for group in groups {
-        out.extend(group.requests.iter().cloned());
-        collect_requests(&group.groups, out);
+        out.append(&mut group.requests);
+        collect_requests(&mut group.groups, out);
     }
 }
 
@@ -923,7 +968,16 @@ pub(crate) fn materialize_folder_collection(
 /// history, environments, session) and the git repo registry. Separate
 /// from `init` so tests can boot against a scratch dir. Data saved before
 /// workspaces existed becomes the `Default` workspace in place.
+/// The synchronous full load, for tests and benches; the app itself
+/// boots through the background load in `init`.
+#[cfg(test)]
 pub(crate) fn load(data_dir: PathBuf) -> AppState {
+    load_inner(data_dir, true)
+}
+
+/// `full` false builds the boot placeholder: registries only, no
+/// workspace read, no store, no data lock.
+fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
     let (workspaces, registry_error) =
         match nyawit_store::WorkspaceRegistry::load_or_create(&data_dir) {
             Ok(registry) => (registry, None),
@@ -956,13 +1010,32 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
             }
         };
     let state_root = bruno_state_root(&data_dir, &workspace_dir);
-    let loaded = load_workspace(
-        &workspace_dir,
-        &workspaces.active().name.clone(),
-        registry_error.is_none(),
-        Some(&collection_folders),
-        &state_root,
-    );
+    let loaded = if full {
+        load_workspace(
+            &workspace_dir,
+            &workspaces.active().name.clone(),
+            registry_error.is_none(),
+            Some(&collection_folders),
+            &state_root,
+        )
+    } else {
+        LoadedWorkspace {
+            store: None,
+            data_lock: None,
+            read_only: None,
+            storage_error: None,
+            status_message: None,
+            collections: Vec::new(),
+            folder_collections: HashMap::new(),
+            folder_environments: HashMap::new(),
+            groups: Vec::new(),
+            requests: HashMap::new(),
+            environments: Vec::new(),
+            process_env: HashMap::new(),
+            history: Vec::new(),
+            session: None,
+        }
+    };
     let LoadedWorkspace {
         store,
         data_lock,
@@ -976,14 +1049,22 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         environments,
         process_env,
         history,
-        tabs,
-        session,
+        mut session,
         ..
     } = loaded;
+    let tabs = tabs_from_session(&requests, &mut session);
     let storage_error = registry_error.or(storage_error);
 
-    let git_repos = crate::services::repos::load(&data_dir);
-    let git = crate::state::git::GitPanel::load(&data_dir);
+    let git_repos = if full {
+        crate::services::repos::load(&data_dir)
+    } else {
+        Vec::new()
+    };
+    let git = if full {
+        crate::state::git::GitPanel::load(&data_dir)
+    } else {
+        crate::state::git::GitPanel::default()
+    };
     let git_active_repo = collections.first().map_or_else(
         || crate::services::repos::WORKSPACE_ID.to_owned(),
         |c| format!("collection:{}", c.id),
@@ -1069,6 +1150,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         keybinding_drafts: std::collections::BTreeMap::new(),
         keybinding_error: None,
         session_dirty: false,
+        boot_loading: !full,
         watch_generation: std::cell::Cell::new(0),
         quit_confirm: false,
         quit_pending: false,
@@ -1117,6 +1199,45 @@ fn keep_unreadable_session(conn: &FileStore, error: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    /// Boot shows the window before the workspace is read: the
+    /// placeholder holds no store or lock (nothing can be saved over the
+    /// real data), input is held while it is up, and the background
+    /// result then replaces it through `BootLoaded`.
+    #[test]
+    fn boot_placeholder_holds_input_until_the_background_load_lands() {
+        let dir = TempDir::new("boot-placeholder");
+        let mut state = load_inner(dir.path().to_path_buf(), false);
+        assert!(state.boot_loading);
+        assert!(state.store.is_none(), "no store before the load");
+        assert!(state._data_lock.is_none(), "no data lock before the load");
+        assert!(state.collections.is_empty());
+
+        // Input that would edit the placeholder is held.
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::NewCollection),
+        );
+        assert!(state.collections.is_empty(), "held input changed nothing");
+        assert!(state.sidebar.folder_dialog.is_none());
+
+        // The background load lands in the boot result slot; BootLoaded
+        // swaps it in and clears the loading state.
+        let loaded = load_workspace(
+            &state.workspace_dir.clone(),
+            "Default",
+            true,
+            Some(&state.collection_folders.clone()),
+            &bruno_state_root(dir.path(), &state.workspace_dir.clone()),
+        );
+        *boot_result().lock().unwrap() = Some(loaded);
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::App(crate::message::AppMsg::BootLoaded),
+        );
+        assert!(!state.boot_loading, "loading cleared");
+        assert!(state.store.is_some(), "the real store is in");
+    }
 
     #[test]
     fn an_unreadable_session_is_backed_up_before_the_first_save_replaces_it() {

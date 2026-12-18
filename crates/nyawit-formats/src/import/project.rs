@@ -36,6 +36,37 @@ const MARKERS: [&str; 4] = [
     "bruno.json",
 ];
 
+/// Maps `items` in parallel when there are enough of them to pay for the
+/// threads, preserving input order exactly: parsing a large collection
+/// (thousands of request files) is the dominant cost of opening it, and
+/// each file parses independently. Small collections stay on the calling
+/// thread, so nothing changes for them.
+fn parallel_map<T, R>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    const PARALLEL_FROM: usize = 64;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(8);
+    if items.len() < PARALLEL_FROM || threads < 2 {
+        return items.iter().map(&map).collect();
+    }
+    let chunk = items.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk)
+            .map(|part| scope.spawn(|| part.iter().map(&map).collect::<Vec<R>>()))
+            .collect();
+        let mut out = Vec::with_capacity(items.len());
+        for handle in handles {
+            out.extend(handle.join().expect("a parse worker panicked"));
+        }
+        out
+    })
+}
+
 const NATIVE_MANIFEST: &str = "nyawit.collection.yml";
 const LEGACY_MANIFEST: &str = "nyawit.collection.json";
 
@@ -889,16 +920,21 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
     // Requests insert in `info.seq` order within their folder, as
     // Bruno orders siblings — file names do not decide the tree.
     let mut pending: Vec<(Vec<String>, SavedRequest)> = Vec::new();
-    for (path, text) in files {
-        let is_yaml = path.ends_with(".yml") || path.ends_with(".yaml");
-        if !is_yaml
-            || path == "opencollection.yml"
-            || path.starts_with("environments/")
-            || matches!(basename(path), "folder.yml" | "folder.yaml")
-        {
-            continue;
-        }
-        match bruno::import_yaml(text) {
+    let request_files: Vec<&(String, String)> = files
+        .iter()
+        .filter(|(path, _)| {
+            (path.ends_with(".yml") || path.ends_with(".yaml"))
+                && path != "opencollection.yml"
+                && !path.starts_with("environments/")
+                && !matches!(basename(path), "folder.yml" | "folder.yaml")
+        })
+        .collect();
+    // Each request file parses on its own; the merge below stays
+    // sequential and in file order, so warnings and ordering are
+    // exactly what the sequential reader produced.
+    let parsed = parallel_map(&request_files, |(_, text)| bruno::import_yaml(text));
+    for ((path, _), parsed) in request_files.iter().zip(parsed) {
+        match parsed {
             Ok(outcome) => {
                 let before = warnings.len();
                 warnings.extend(outcome.warnings.clone());
@@ -1050,9 +1086,16 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
             .then_with(|| a.0.cmp(&b.0))
     });
     let mut folder_variables: HashMap<String, String> = HashMap::new();
-    for (path, text) in request_files {
-        let dir = parent_dir(path);
-        let defaults = defaults_for(dir);
+    // Inherited defaults are the same for every request in a directory:
+    // merge once per directory, not once per request.
+    let mut defaults_cache: HashMap<String, bru::Defaults> = HashMap::new();
+    let mut jobs: Vec<(&(String, String), bru::Defaults)> = Vec::with_capacity(request_files.len());
+    for file in &request_files {
+        let dir = parent_dir(&file.0);
+        let defaults = defaults_cache
+            .entry(dir.to_owned())
+            .or_insert_with(|| defaults_for(dir))
+            .clone();
         for (key, value) in &defaults.variables {
             if !collection.variables.contains_key(key) {
                 folder_variables
@@ -1060,12 +1103,24 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
                     .or_insert_with(|| value.clone());
             }
         }
-        match bru::request_of(text, &collection.id, None, &defaults, &mut warnings) {
+        jobs.push((file, defaults));
+    }
+    // Parse in parallel, insert sequentially in the sorted order above,
+    // so the tree and the warnings read exactly as before.
+    let collection_id = &collection.id;
+    let parsed = parallel_map(&jobs, |((_, text), defaults)| {
+        let mut file_warnings = Vec::new();
+        let request = bru::request_of(text, collection_id, None, defaults, &mut file_warnings);
+        (request, file_warnings)
+    });
+    for (((path, _), _), (request, file_warnings)) in jobs.iter().zip(parsed) {
+        warnings.extend(file_warnings);
+        match request {
             Some(request) => insert_request(
                 &mut root_groups,
                 &mut root_requests,
                 &collection.id,
-                &path_segments(dir),
+                &path_segments(parent_dir(path)),
                 request,
             ),
             None => warnings.push(format!(

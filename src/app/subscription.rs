@@ -104,7 +104,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     }
     // Only the loading pane's "1.2 s" counter needs rebuilding: its progress
     // bar animates itself, and a background tab's request shows nothing.
-    if state.tabs.active_tab().is_loading {
+    if state.boot_loading || state.tabs.active_tab().is_loading {
         all.push(
             iced::time::every(std::time::Duration::from_millis(100))
                 .map(|_| Message::App(crate::message::AppMsg::SpinnerTick)),

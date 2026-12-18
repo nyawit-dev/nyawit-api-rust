@@ -136,7 +136,8 @@ fn folder_name(root: &Path) -> String {
 /// and VCS directories are skipped, and a file that isn't UTF-8 text is
 /// skipped rather than failing the whole collection.
 fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
-    fn collect(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) -> Result<()> {
+    const PARALLEL_FROM: usize = 64;
+    fn collect(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
             .map_err(|e| CollectionFolderError::io("read", dir, e))?
             .flatten()
@@ -154,20 +155,49 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("yml" | "yaml" | "json" | "bru")
-            ) && let Ok(text) = fs::read_to_string(&path)
-            {
+            ) {
                 let relative = path
                     .strip_prefix(root)
                     .unwrap_or(&path)
                     .to_string_lossy()
                     .replace('\\', "/");
-                out.push((relative, text));
+                out.push((relative, path));
             }
         }
         Ok(())
     }
-    let mut files = Vec::new();
-    collect(root, root, &mut files)?;
+    let mut paths = Vec::new();
+    collect(root, root, &mut paths)?;
+    // Reading thousands of small files one by one is mostly waiting on
+    // the filesystem (on Windows, on the antivirus too): read them in
+    // parallel, keeping walk order, skipping non-UTF-8 as before.
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(8);
+    let read_all = |part: &[(String, PathBuf)]| {
+        part.iter()
+            .filter_map(|(relative, path)| {
+                fs::read_to_string(path)
+                    .ok()
+                    .map(|text| (relative.clone(), text))
+            })
+            .collect::<Vec<(String, String)>>()
+    };
+    if paths.len() < PARALLEL_FROM || threads < 2 {
+        return Ok(read_all(&paths));
+    }
+    let chunk = paths.len().div_ceil(threads);
+    let files = std::thread::scope(|scope| {
+        let handles: Vec<_> = paths
+            .chunks(chunk)
+            .map(|part| scope.spawn(|| read_all(part)))
+            .collect();
+        let mut files = Vec::with_capacity(paths.len());
+        for handle in handles {
+            files.extend(handle.join().expect("a scan worker panicked"));
+        }
+        files
+    });
     Ok(files)
 }
 
@@ -859,6 +889,104 @@ mod tests {
             "https://dev.example"
         );
         assert!(reread.environments[0].var_meta["token"].secret);
+    }
+
+    /// Load bench on a synthetic collection the size of a real large one
+    /// (1,421 requests in 193 folders, 11 environments), in both the YAML
+    /// and legacy `.bru` spellings:
+    /// `cargo test -p nyawit-store bench_large_collection_read -- --ignored --nocapture`
+    #[test]
+    #[ignore = "bench: large synthetic collection read"]
+    fn bench_large_collection_read() {
+        for legacy in [false, true] {
+            let dir = TempDir::new(if legacy { "bench-bru" } else { "bench-yaml" });
+            let root = dir.path().join("big");
+            fs::create_dir_all(root.join("environments")).unwrap();
+            if legacy {
+                fs::write(
+                    root.join("bruno.json"),
+                    r#"{"version":"1","name":"Big","type":"collection"}"#,
+                )
+                .unwrap();
+            } else {
+                fs::write(
+                    root.join(OPENCOLLECTION_YML),
+                    "opencollection: 1.0.0\ninfo:\n  name: Big\nbundled: false\n",
+                )
+                .unwrap();
+            }
+            for env in 0..11 {
+                if legacy {
+                    fs::write(
+                        root.join(format!("environments/env{env}.bru")),
+                        "vars {\n  baseUrl: https://x.io\n  token: abc\n}\n",
+                    )
+                    .unwrap();
+                } else {
+                    fs::write(
+                        root.join(format!("environments/env{env}.yml")),
+                        "name: env\nvariables:\n  - name: baseUrl\n    value: https://x.io\n  - name: token\n    value: abc\n",
+                    )
+                    .unwrap();
+                }
+            }
+            let mut made = 0;
+            for folder in 0..193 {
+                let dir_path = root.join(format!("area-{}/folder-{folder}", folder % 5));
+                fs::create_dir_all(&dir_path).unwrap();
+                if legacy {
+                    fs::write(
+                        dir_path.join("folder.bru"),
+                        format!("meta {{\n  name: folder-{folder}\n  seq: {folder}\n}}\n"),
+                    )
+                    .unwrap();
+                } else {
+                    fs::write(
+                        dir_path.join("folder.yml"),
+                        format!(
+                            "info:\n  name: folder-{folder}\n  type: folder\n\nrequest: {{}}\n"
+                        ),
+                    )
+                    .unwrap();
+                }
+                let count = if folder < 70 { 8 } else { 7 };
+                for i in 0..count {
+                    if made >= 1421 {
+                        break;
+                    }
+                    made += 1;
+                    if legacy {
+                        fs::write(
+                            dir_path.join(format!("request-{i}.bru")),
+                            format!(
+                                "meta {{\n  name: Request {folder}-{i}\n  type: http\n  seq: {i}\n}}\n\nget {{\n  url: {{{{baseUrl}}}}/items/{folder}/{i}\n  body: json\n  auth: bearer\n}}\n\nheaders {{\n  Accept: application/json\n  X-Trace: {{{{trace}}}}\n}}\n\nbody:json {{\n  {{\"id\": {i}, \"name\": \"item-{folder}-{i}\"}}\n}}\n\nauth:bearer {{\n  token: {{{{token}}}}\n}}\n"
+                            ),
+                        )
+                        .unwrap();
+                    } else {
+                        fs::write(
+                            dir_path.join(format!("request-{i}.yml")),
+                            format!(
+                                "info:\n  name: Request {folder}-{i}\n  type: http\n  seq: {i}\n\nhttp:\n  method: GET\n  url: \"{{{{baseUrl}}}}/items/{folder}/{i}\"\n  headers:\n    - name: Accept\n      value: application/json\n    - name: X-Trace\n      value: \"{{{{trace}}}}\"\n  auth:\n    type: bearer\n    token: \"{{{{token}}}}\"\n  body:\n    type: json\n    data: |-\n      {{\"id\": {i}, \"name\": \"item-{folder}-{i}\"}}\n"
+                            ),
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            assert_eq!(made, 1421);
+            for run in 1..=3 {
+                let start = std::time::Instant::now();
+                let outcome = read(&root).unwrap();
+                let elapsed = start.elapsed();
+                assert_eq!(outcome.collections[0].all_requests().len(), 1421);
+                assert_eq!(outcome.environments.len(), 11);
+                eprintln!(
+                    "BENCH read {} run {run}: {elapsed:?}",
+                    if legacy { ".bru" } else { "yaml" }
+                );
+            }
+        }
     }
 
     #[test]

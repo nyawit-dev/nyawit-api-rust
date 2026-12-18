@@ -58,6 +58,17 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         |direction| Message::Window(WindowMsg::DragResize(direction)),
     );
 
+    if state.boot_loading {
+        let dots = ".".repeat(1 + (state.spinner_frame % 3) as usize);
+        let loading = container(
+            Text::new(format!("{}{dots}", t!("dialog.loading_workspace")))
+                .size(crate::ui::theme::TEXT_MD)
+                .color(t.text_muted),
+        )
+        .center(Length::Fill)
+        .style(canvas_style);
+        return iced::widget::stack![root, loading].into();
+    }
     let modal = if state.palette_open {
         crate::ui::command_palette::view(state)
     } else if state.quit_confirm {

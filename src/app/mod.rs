@@ -251,6 +251,10 @@ pub struct AppState {
     /// manual (Ctrl+Shift+S / palette); this flag says a manual save —
     /// or the exit flush — still owes a write.
     pub session_dirty: bool,
+    /// The workspace is still loading in the background (boot shows the
+    /// window first); input is held and a loading indicator shows until
+    /// `BootLoaded` replaces this placeholder state.
+    pub boot_loading: bool,
     /// Bumped after every successful watcher reload and after every
     /// write the app itself makes to a watched folder: part of the
     /// watcher subscription's identity, so the stream restarts with a

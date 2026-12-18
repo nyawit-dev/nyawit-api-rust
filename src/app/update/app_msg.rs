@@ -457,6 +457,25 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         AppMsg::SpinnerTick => {
             state.spinner_frame = state.spinner_frame.wrapping_add(1);
         }
+        AppMsg::BootLoaded => {
+            if let Some(loaded) = crate::app::boot::take_boot_result() {
+                let registry_error = state.storage_error.take();
+                let status = loaded.status_message.clone();
+                let storage_error = registry_error.or_else(|| loaded.storage_error.clone());
+                let dir = state.workspace_dir.clone();
+                super::workspaces::apply(state, loaded, dir);
+                state.storage_error = storage_error;
+                state.status_message = status;
+                state.git_repos = crate::services::repos::load(&state.data_dir);
+                state.git_active_repo = state.collections.first().map_or_else(
+                    || crate::services::repos::WORKSPACE_ID.to_owned(),
+                    |c| format!("collection:{}", c.id),
+                );
+                state.boot_loading = false;
+                return crate::app::boot::boot_tasks(state);
+            }
+            state.boot_loading = false;
+        }
         AppMsg::DismissStatus(shown) => {
             if state.status_message.as_deref() == Some(shown.as_str()) {
                 state.status_message = None;
