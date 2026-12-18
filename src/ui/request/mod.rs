@@ -9,4 +9,5 @@ pub mod sse;
 pub mod tabs;
 pub mod upstream;
 pub mod url_bar;
+pub mod variables;
 pub mod websocket;

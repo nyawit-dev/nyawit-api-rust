@@ -5,6 +5,7 @@ use iced::{
 
 use crate::{
     message::Message,
+    ui::request::variables::{self, VariableSettings},
     ui::theme::{Palette, TEXT_CAPTION, TEXT_SM},
 };
 
@@ -27,6 +28,7 @@ pub fn bulk_panel<'a>(
     content: &'a text_editor::Content,
     on_edited: fn(text_editor::Action) -> Message,
     on_toggle: Message,
+    variables: &VariableSettings,
 ) -> Element<'a, Message> {
     let toolbar = container(
         row![
@@ -45,11 +47,14 @@ pub fn bulk_panel<'a>(
     .style(crate::ui::styles::section_header)
     .width(Length::Fill);
 
-    let editor = text_editor(content)
-        .on_action(on_edited)
-        .height(Length::Fill)
-        .font(crate::ui::theme::MONO)
-        .style(crate::ui::styles::scripts_editor);
+    let editor = variables::highlight(
+        text_editor(content)
+            .on_action(on_edited)
+            .height(Length::Fill)
+            .font(crate::ui::theme::MONO),
+        variables,
+    )
+    .style(crate::ui::styles::scripts_editor);
 
     column![toolbar, editor]
         .spacing(0)

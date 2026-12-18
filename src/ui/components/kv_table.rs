@@ -10,6 +10,7 @@ use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
 use crate::ui::icons;
+use crate::ui::request::variables::{self, VariableSettings};
 use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, LINE_SM, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, TABLE_ROW_HEIGHT, TEXT_SM,
     Tokens, UI_FONT, line,
@@ -20,6 +21,14 @@ const KEY_PORTION: u16 = 35;
 /// Side of the checkbox and delete cells.
 const EDGE_CELL: f32 = CONTROL_LG;
 const CHECKBOX: f32 = 14.0;
+
+/// What every cell of one table shares: the theme and the variable
+/// colouring.
+#[derive(Clone, Copy)]
+struct Table<'a, 'v> {
+    t: &'a Tokens,
+    variables: &'v VariableSettings,
+}
 
 pub struct Row<'a, M> {
     /// What the row's messages carry.
@@ -67,13 +76,18 @@ pub fn kv_table<'a, M: Clone + 'a>(
     actions: Actions<M>,
     placeholder: &'a str,
     help: Option<&'a str>,
+    variables: &VariableSettings,
 ) -> Element<'a, M> {
     let empty = rows.is_empty();
     let mut table = column![];
     for r in rows {
-        table = table.push(data_row(t, r, actions));
+        table = table.push(data_row(Table { t, variables }, r, actions));
     }
-    table = table.push(placeholder_row(t, actions, placeholder));
+    table = table.push(placeholder_row(
+        Table { t, variables },
+        actions,
+        placeholder,
+    ));
     let mut content = column![table];
     if let (true, Some(help)) = (empty, help) {
         content = content.push(
@@ -89,10 +103,15 @@ pub fn kv_table<'a, M: Clone + 'a>(
     content.into()
 }
 
-fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> Element<'a, M> {
+fn data_row<'a, M: Clone + 'a>(
+    table: Table<'a, '_>,
+    r: Row<'a, M>,
+    a: Actions<M>,
+) -> Element<'a, M> {
+    let t = table.t;
     let id = r.id;
     let key = cell(
-        t,
+        table,
         "Key",
         r.key,
         MONO,
@@ -101,7 +120,7 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
         a.paste,
     );
     let value = cell(
-        t,
+        table,
         "Value",
         r.value,
         MONO,
@@ -143,17 +162,18 @@ fn data_row<'a, M: Clone + 'a>(t: &'a Tokens, r: Row<'a, M>, a: Actions<M>) -> E
 }
 
 fn placeholder_row<'a, M: Clone + 'a>(
-    t: &'a Tokens,
+    table: Table<'a, '_>,
     a: Actions<M>,
     placeholder: &'a str,
 ) -> Element<'a, M> {
+    let t = table.t;
     framed(
         t,
         columns(
             t,
             Space::new().width(EDGE_CELL).into(),
             cell(
-                t,
+                table,
                 placeholder,
                 "",
                 UI_FONT,
@@ -162,7 +182,7 @@ fn placeholder_row<'a, M: Clone + 'a>(
                 a.paste,
             ),
             cell(
-                t,
+                table,
                 "Value",
                 "",
                 UI_FONT,
@@ -210,7 +230,7 @@ fn framed<'a, M: 'a>(t: &'a Tokens, content: iced::widget::Row<'a, M>) -> Elemen
 
 /// A borderless input; values too large to edit inline show a preview.
 fn cell<'a, M: Clone + 'a>(
-    t: &'a Tokens,
+    table: Table<'a, '_>,
     placeholder: &'a str,
     value: &'a str,
     font: Font,
@@ -218,6 +238,7 @@ fn cell<'a, M: Clone + 'a>(
     on_input: impl Fn(String) -> M + Copy + 'a,
     paste: fn(M) -> M,
 ) -> Element<'a, M> {
+    let t = table.t;
     if !crate::ui::request::cell::is_inline(value) {
         return crate::ui::request::cell::preview(value, t);
     }
@@ -225,14 +246,25 @@ fn cell<'a, M: Clone + 'a>(
     if let Some(id) = id {
         input = input.id(id);
     }
-    input
+    let input = input
         .on_input(on_input)
         .on_paste(move |s| paste(on_input(s)))
         .font(font)
         .size(TEXT_SM)
         .padding([0.0, SPACE_MD])
-        .style(move |_, status| field::cell(t, status))
-        .into()
+        .style(move |_, status| field::cell(t, status));
+    variables::input(
+        input,
+        value,
+        font,
+        TEXT_SM,
+        Padding {
+            left: SPACE_MD,
+            right: SPACE_MD,
+            ..Padding::ZERO
+        },
+        table.variables,
+    )
 }
 
 fn checkbox_style(

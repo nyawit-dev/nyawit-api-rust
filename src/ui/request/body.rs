@@ -4,13 +4,25 @@ use iced::{
 };
 
 use crate::{
-    domain::request::{BodyType, FormField, FormFieldType},
+    domain::{
+        environment::AppEnvironment,
+        request::{BodyType, FormField, FormFieldType},
+    },
     message::{Message, RequestMsg},
     state::tabs::RequestTabState,
-    ui::{icons, theme::Palette},
+    ui::{
+        icons,
+        request::variables::{self, VariableSettings},
+        theme::{Palette, Tokens},
+    },
 };
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+pub fn view<'a>(
+    tab: &'a RequestTabState,
+    env: Option<&AppEnvironment>,
+    t: &Tokens,
+) -> Element<'a, Message> {
+    let settings = variables::settings(env, t);
     match tab.body_type {
         BodyType::None => container(
             column![
@@ -26,21 +38,27 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .padding([24, 8])
         .into(),
 
-        BodyType::Json | BodyType::Text => tab
-            .body_editor
-            .view()
-            .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+        BodyType::Json | BodyType::Text => variables::code_editor(
+            tab.body_editor
+                .view()
+                .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+            &tab.body_editor,
+            &settings,
+        ),
 
-        BodyType::FormData => form_data_view(tab),
+        BodyType::FormData => form_data_view(tab, &settings),
 
         BodyType::GraphQL => {
             // Postman's layout: query on top, variables underneath. Both panes
             // are code editors, so both keep their own undo history and the
             // shared gutter/theme look.
-            let query_editor: Element<Message> = tab
-                .body_editor
-                .view()
-                .map(|m| Message::Request(RequestMsg::BodyEdited(m)));
+            let query_editor: Element<Message> = variables::code_editor(
+                tab.body_editor
+                    .view()
+                    .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+                &tab.body_editor,
+                &settings,
+            );
             // The completion menu floats over the query editor (the
             // editor fork's LSP overlay, driven by the fetched schema).
             let query: Element<Message> = stack![
@@ -55,10 +73,13 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 ),
             ]
             .into();
-            let variables: Element<Message> = tab
-                .graphql_variables_editor
-                .view()
-                .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m)));
+            let variables: Element<Message> = variables::code_editor(
+                tab.graphql_variables_editor
+                    .view()
+                    .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
+                &tab.graphql_variables_editor,
+                &settings,
+            );
             let fetch_label = if tab.gql_fetching {
                 "Fetching schema…"
             } else if tab.gql_schema.is_some() {
@@ -226,7 +247,10 @@ fn pane_label(label: &'static str) -> Element<'static, Message> {
         .into()
 }
 
-fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
+fn form_data_view<'a>(
+    tab: &'a RequestTabState,
+    settings: &VariableSettings,
+) -> Element<'a, Message> {
     let fields = &tab.form_fields;
     let mut col = column![].spacing(0);
     for (i, field) in fields.iter().enumerate() {
@@ -295,6 +319,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                 [4, 6],
                 Length::Fill,
                 move |s| Message::Request(RequestMsg::FormFieldValueChanged(id.to_owned(), s)),
+                settings,
             )
         };
 
@@ -308,6 +333,7 @@ fn form_data_view(tab: &RequestTabState) -> Element<'_, Message> {
                     [4, 6],
                     120,
                     move |s| Message::Request(RequestMsg::FormFieldKeyChanged(id.to_owned(), s)),
+                    settings,
                 ),
                 value_widget,
                 preview_actions(tab, field),

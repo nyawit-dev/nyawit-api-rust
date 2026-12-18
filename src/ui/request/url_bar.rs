@@ -2,9 +2,6 @@
 //! Send (or Cancel), the "…" menu for import and cURL export, and the
 //! environment chip.
 
-use std::ops::Range;
-
-use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::widget::{Space, column, container, row, text, text_editor, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
@@ -21,6 +18,7 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{Surface, field, status_dot, tooltip};
 use crate::ui::icons;
+use crate::ui::request::variables;
 use crate::ui::theme::{
     CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
 };
@@ -125,20 +123,19 @@ fn url_field<'a>(
     env: Option<&AppEnvironment>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
-    let editor = text_editor(&tab.url_editor)
-        .id(URL_EDITOR_ID)
-        .placeholder(t!("request.url_placeholder").to_string())
-        .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
-        .font(MONO)
-        .size(TEXT_MD)
-        .height(Length::Shrink)
-        .padding([0.0, SPACE_LG])
-        .wrapping(iced_core::text::Wrapping::None)
-        .highlight_with::<Variables>(variable_settings(env, t), |color, _theme| Format {
-            color: Some(*color),
-            font: None,
-        })
-        .style(move |_, _| editor_style(t));
+    let editor = variables::highlight(
+        text_editor(&tab.url_editor)
+            .id(URL_EDITOR_ID)
+            .placeholder(t!("request.url_placeholder").to_string())
+            .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
+            .font(MONO)
+            .size(TEXT_MD)
+            .height(Length::Shrink)
+            .padding([0.0, SPACE_LG])
+            .wrapping(iced_core::text::Wrapping::None),
+        &variables::settings(env, t),
+    )
+    .style(move |_, _| editor_style(t));
     let field = container(
         row![
             lead,
@@ -504,112 +501,6 @@ fn env_entries<'a>(
     entries
 }
 
-/// Colouring for `{{variables}}` in the URL field: a name the resolved
-/// environment (workspace global, the collection's own environments,
-/// or the active one — what a send would use) or a dynamic token
-/// resolves gets the accent, an unknown name the error colour, so a
-/// typo is visible before sending.
-#[derive(Debug, Clone, PartialEq)]
-struct VariableSettings {
-    resolved: Color,
-    unresolved: Color,
-    names: Vec<String>,
-}
-
-fn variable_settings(env: Option<&AppEnvironment>, t: &Tokens) -> VariableSettings {
-    let mut names: Vec<String> =
-        env.map_or_else(Vec::new, |env| env.variables.keys().cloned().collect());
-    names.sort();
-    VariableSettings {
-        resolved: t.accent_text,
-        unresolved: t.status.error,
-        names,
-    }
-}
-
-/// `{{name}}` spans in `line` with whether `name` resolves; mirrors the
-/// template engine: whitespace inside the braces is ignored, a name holds
-/// no braces, unclosed braces stay plain.
-fn variable_spans(line: &str, names: &[String]) -> Vec<(Range<usize>, bool)> {
-    const DYNAMIC: [&str; 6] = [
-        "$guid",
-        "$uuid",
-        "$timestamp",
-        "$timestampMs",
-        "$randomInt",
-        "$randomString",
-    ];
-    let mut spans = Vec::new();
-    let mut rest = line;
-    let mut base = 0usize;
-    while let Some(open) = rest.find("{{") {
-        let after = &rest[open + 2..];
-        let Some(close) = after.find("}}") else { break };
-        let inner = &after[..close];
-        if inner.contains('{') || inner.contains('}') {
-            // Not a placeholder; keep scanning past this opening.
-            base += open + 2;
-            rest = after;
-            continue;
-        }
-        let name = inner.trim();
-        let resolved = DYNAMIC.contains(&name) || names.iter().any(|known| known == name);
-        spans.push((base + open..base + open + 2 + close + 2, resolved));
-        base += open + 2 + close + 2;
-        rest = &rest[open + 2 + close + 2..];
-    }
-    spans
-}
-
-struct Variables {
-    settings: VariableSettings,
-    line: usize,
-}
-
-impl Highlighter for Variables {
-    type Settings = VariableSettings;
-    type Highlight = Color;
-    type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Color)>;
-
-    fn new(settings: &Self::Settings) -> Self {
-        Self {
-            settings: settings.clone(),
-            line: 0,
-        }
-    }
-
-    fn update(&mut self, settings: &Self::Settings) {
-        self.settings = settings.clone();
-        self.line = 0;
-    }
-
-    fn change_line(&mut self, line: usize) {
-        self.line = self.line.min(line);
-    }
-
-    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
-        self.line += 1;
-        variable_spans(line, &self.settings.names)
-            .into_iter()
-            .map(|(range, resolved)| {
-                (
-                    range,
-                    if resolved {
-                        self.settings.resolved
-                    } else {
-                        self.settings.unresolved
-                    },
-                )
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-    }
-
-    fn current_line(&self) -> usize {
-        self.line
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,18 +514,6 @@ mod tests {
             var_meta: Default::default(),
             extends: None,
         }
-    }
-
-    #[test]
-    fn variables_are_spanned_and_classified_by_resolution() {
-        let names = vec!["url".to_owned()];
-        assert_eq!(
-            variable_spans("{{url}}/api/{{missing}}/{{$guid}}", &names),
-            vec![(0..7, true), (12..23, false), (24..33, true)]
-        );
-        assert_eq!(variable_spans("{{ url }}", &names), vec![(0..9, true)]);
-        assert!(variable_spans("{{unclosed", &names).is_empty());
-        assert!(variable_spans("plain", &names).is_empty());
     }
 
     #[test]

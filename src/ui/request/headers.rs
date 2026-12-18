@@ -3,6 +3,7 @@
 
 use iced::Element;
 
+use crate::domain::environment::AppEnvironment;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
@@ -10,6 +11,7 @@ use crate::ui::components::kv_table::{Actions, Row, kv_table};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::scroll;
 use crate::ui::icons;
+use crate::ui::request::variables;
 use crate::ui::theme::{TEXT_SM, Tokens};
 use crate::ui::widgets::kv_table as bulk;
 
@@ -61,6 +63,7 @@ const ACTIONS: Actions<Message> = Actions {
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
+    env: Option<&AppEnvironment>,
     open_menu: Option<MenuId>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
@@ -69,6 +72,7 @@ pub fn view<'a>(
             content,
             |a| Message::Request(RequestMsg::HeadersBulkEdited(a)),
             Message::Request(RequestMsg::HeadersBulkToggle),
+            &variables::settings(env, t),
         );
     }
     let rows =
@@ -85,7 +89,18 @@ pub fn view<'a>(
                 }),
             })
             .collect();
-    scroll::vertical(t, kv_table(t, rows, ACTIONS, "Add header", Some(HELP))).into()
+    scroll::vertical(
+        t,
+        kv_table(
+            t,
+            rows,
+            ACTIONS,
+            "Add header",
+            Some(HELP),
+            &variables::settings(env, t),
+        ),
+    )
+    .into()
 }
 
 fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'a, Message> {

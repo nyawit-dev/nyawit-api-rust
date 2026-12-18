@@ -586,11 +586,19 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 
 fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let tab = state.tabs.active_tab();
+    // Variable highlighting in every field follows the same scoped
+    // resolution the URL bar and a send use.
+    let saved_in = tab
+        .saved_as
+        .as_ref()
+        .map(|(collection_id, _)| collection_id.as_str());
+    let resolved_env = state.scoped_env_for(saved_in);
+    let env = resolved_env.as_ref();
     let content: Element<Message> = match tab.active_request_tab {
-        RequestTab::Params | RequestTab::Settings => request::params::view(tab, t),
-        RequestTab::Headers => request::headers::view(tab, state.chrome.open_menu, t),
-        RequestTab::Body => request::body::view(tab),
-        RequestTab::Auth => request::auth::view(tab),
+        RequestTab::Params | RequestTab::Settings => request::params::view(tab, env, t),
+        RequestTab::Headers => request::headers::view(tab, env, state.chrome.open_menu, t),
+        RequestTab::Body => request::body::view(tab, env, t),
+        RequestTab::Auth => request::auth::view(tab, env, t),
         RequestTab::Scripts => request::scripts::view(tab),
         RequestTab::WebSocket => request::websocket::view(tab),
     };

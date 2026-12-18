@@ -17,7 +17,14 @@ use iced::{
     widget::{container, row, text, text_input},
 };
 
-use crate::{consts::INLINE_LIMIT, message::Message, ui::theme::Palette};
+use crate::{
+    consts::INLINE_LIMIT,
+    message::Message,
+    ui::{
+        request::variables::{self, VariableSettings},
+        theme::{Palette, UI_FONT},
+    },
+};
 
 /// Chars of the leading line shown in a preview.
 const PREVIEW_CHARS: usize = 200;
@@ -37,16 +44,18 @@ pub fn text_cell<'a>(
     padding: impl Into<iced::Padding>,
     width: impl Into<Length>,
     on_input: impl Fn(String) -> Message + Copy + 'a,
+    settings: &VariableSettings,
 ) -> Element<'a, Message> {
     if is_inline(value) {
-        return text_input(placeholder, value)
+        let padding = padding.into();
+        let input = text_input(placeholder, value)
             .on_input(on_input)
             .on_paste(move |s| on_input(s).pasted())
             .size(size)
             .padding(padding)
             .width(width)
-            .style(crate::ui::styles::cell_input)
-            .into();
+            .style(crate::ui::styles::cell_input);
+        return variables::input(input, value, UI_FONT, size, padding, settings);
     }
     // Preview path: bounded head line + size. The full value never enters a
     // widget — head extraction is O(200 chars), the tip slice O(1).
