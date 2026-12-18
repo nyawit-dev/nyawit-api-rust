@@ -19,6 +19,12 @@ pub(crate) fn persist_session(state: &mut AppState) {
     // The workspace folder's YAML files are the source of truth; a save
     // keeps them in step, writing only the files that changed.
     super::boot::persist_workspace_folders(state);
+    write_session(state);
+}
+
+/// The session snapshot alone — open tabs and settings — without
+/// writing any workspace/request files.
+fn write_session(state: &AppState) {
     let Some(store) = state.store.as_ref().filter(|store| store.writable()) else {
         return;
     };
@@ -29,12 +35,14 @@ pub(crate) fn persist_session(state: &mut AppState) {
     );
 }
 
-/// Waits until every already-queued write has landed, for when the
-/// process is about to end (window close, restart into an update).
-/// Closing writes nothing new: unsaved session changes stay unsaved
-/// until the user saves them manually, exactly as in Bruno.
+/// For when the process is about to end (window close, restart into
+/// an update): the session snapshot is written so open tabs restore
+/// on the next launch, as in Bruno, then queued writes are flushed.
+/// Request/workspace files are not written here — unsaved request
+/// edits stay unsaved until the user saves them.
 pub(crate) fn save_before_exit(state: &mut AppState) {
     super::update::finish_rename(state);
+    write_session(state);
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {
@@ -576,7 +584,7 @@ mod manual_save_tests {
     }
 
     #[test]
-    fn closing_the_window_writes_nothing_new() {
+    fn closing_the_window_saves_the_session_for_tab_restore() {
         let dir = TempDir::new("manual-save-quit");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         set_timeout(&mut state, "4321");
@@ -584,14 +592,16 @@ mod manual_save_tests {
 
         save_before_exit(&mut state);
 
-        // No manual save happened, so nothing reached disk: closing the
-        // window is not a save, exactly as in Bruno.
-        let conn = storage::open(dir.path()).unwrap();
-        let saved = storage::load_session(&conn)
+        // The session snapshot reached disk so tabs restore next launch;
+        // it lives in the active workspace's state dir.
+        let workspaces = storage::WorkspaceRegistry::load_or_create(dir.path()).unwrap();
+        let workspace_dir = workspaces.active_dir();
+        let state_root = crate::app::boot::bruno_state_root(dir.path(), &workspace_dir);
+        let data = storage::open_app_data_with_state(&workspace_dir, &state_root).unwrap();
+        let saved = storage::load_session(&data.store)
             .unwrap()
             .map(|s| s.default_timeout_ms);
-        assert_eq!(saved, None);
-        assert!(state.session_dirty, "still unsaved after close");
+        assert_eq!(saved, Some(4321));
     }
 }
 

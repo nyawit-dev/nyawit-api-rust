@@ -6,7 +6,7 @@ use iced::{
 use crate::{
     message::Message,
     ui::request::variables::{self, VariableSettings},
-    ui::theme::{Palette, TEXT_CAPTION, TEXT_SM},
+    ui::theme::{MONO, Palette, SPACE_LG, SPACE_MD, TEXT_CAPTION, TEXT_SM},
 };
 
 pub fn empty_state(message: &str) -> Element<'static, Message> {
@@ -47,14 +47,34 @@ pub fn bulk_panel<'a>(
     .style(crate::ui::styles::section_header)
     .width(Length::Fill);
 
+    let text = content.text();
     let editor = variables::highlight(
         text_editor(content)
             .on_action(on_edited)
             .height(Length::Fill)
-            .font(crate::ui::theme::MONO),
+            .font(MONO)
+            .size(TEXT_SM)
+            .padding([SPACE_MD - 2.0, SPACE_LG]),
         variables,
     )
     .style(crate::ui::styles::scripts_editor);
+    let editor = variables::text_editor(
+        editor,
+        &text,
+        variables::TextEditorGeometry {
+            font: MONO,
+            size: TEXT_SM,
+            padding: iced::Padding {
+                top: SPACE_MD - 2.0,
+                right: SPACE_LG,
+                bottom: SPACE_MD - 2.0,
+                left: SPACE_LG,
+            },
+            wrapping: true,
+        },
+        variables,
+        variables::hover_message,
+    );
 
     column![toolbar, editor]
         .spacing(0)

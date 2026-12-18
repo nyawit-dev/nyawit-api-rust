@@ -69,6 +69,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .style(canvas_style);
         return iced::widget::stack![root, loading].into();
     }
+    let popover = request::variable_popover::view(state, t);
+    let root: Element<Message> = match popover {
+        Some(popover) => iced::widget::stack![root, popover].into(),
+        None => root,
+    };
     let modal = if state.palette_open {
         crate::ui::command_palette::view(state)
     } else if state.quit_confirm {
@@ -403,11 +408,11 @@ fn url_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         .as_ref()
         .map(|(collection_id, _)| collection_id.as_str());
     let scoped_environments = state.scoped_environments(saved_in);
-    let resolved_env = state.scoped_env_for(saved_in);
+    let settings = state.variable_settings(saved_in);
     request::url_bar::view(
         active_tab,
         state.environments.iter().find(|e| e.is_active),
-        resolved_env.as_ref(),
+        &settings,
         &scoped_environments,
         state.chrome.open_menu,
         t,
@@ -603,13 +608,12 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
         .saved_as
         .as_ref()
         .map(|(collection_id, _)| collection_id.as_str());
-    let resolved_env = state.scoped_env_for(saved_in);
-    let env = resolved_env.as_ref();
+    let settings = state.variable_settings(saved_in);
     let content: Element<Message> = match tab.active_request_tab {
-        RequestTab::Params | RequestTab::Settings => request::params::view(tab, env, t),
-        RequestTab::Headers => request::headers::view(tab, env, state.chrome.open_menu, t),
-        RequestTab::Body => request::body::view(tab, env, t),
-        RequestTab::Auth => request::auth::view(tab, env, t),
+        RequestTab::Params | RequestTab::Settings => request::params::view(tab, &settings, t),
+        RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu, t),
+        RequestTab::Body => request::body::view(tab, &settings, t),
+        RequestTab::Auth => request::auth::view(tab, &settings, t),
         RequestTab::Scripts => request::scripts::view(tab),
         RequestTab::WebSocket => request::websocket::view(tab),
     };

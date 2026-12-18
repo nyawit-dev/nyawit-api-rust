@@ -13,13 +13,13 @@
 //! byte-identically to before.
 
 use iced::{
-    Element, Length,
+    Element, Length, Padding,
     widget::{container, row, text, text_input},
 };
 
 use crate::{
     consts::INLINE_LIMIT,
-    message::Message,
+    message::{Message, VariableHoverHit},
     ui::{
         request::variables::{self, VariableSettings},
         theme::{Palette, UI_FONT},
@@ -55,7 +55,15 @@ pub fn text_cell<'a>(
             .padding(padding)
             .width(width)
             .style(crate::ui::styles::cell_input);
-        return variables::input(input, value, UI_FONT, size, padding, settings);
+        return variables::input(
+            input,
+            value,
+            UI_FONT,
+            size,
+            padding,
+            settings,
+            variables::hover_message,
+        );
     }
     // Preview path: bounded head line + size. The full value never enters a
     // widget — head extraction is O(200 chars), the tip slice O(1).
@@ -64,15 +72,21 @@ pub fn text_cell<'a>(
         head.truncate(nl);
     }
     head.push('…');
+    let head_text = variables::input(
+        text(head.clone())
+            .size(size)
+            .color(Palette::text())
+            .width(Length::Fill),
+        &head,
+        UI_FONT,
+        size,
+        Padding::ZERO,
+        settings,
+        variables::hover_message,
+    );
     container(
         row![
-            container(
-                text(head)
-                    .size(size)
-                    .color(Palette::text())
-                    .width(Length::Fill)
-            )
-            .width(Length::Fill),
+            container(head_text).width(Length::Fill),
             text(nyawit_core::text::human_size(value.len()))
                 .size(10)
                 .color(Palette::text_subtle()),
@@ -86,18 +100,32 @@ pub fn text_cell<'a>(
 }
 
 /// A value too large for an inline input: its first line, cut, and its size.
-pub fn preview<'a, M: 'a>(value: &str, t: &'a crate::ui::theme::Tokens) -> Element<'a, M> {
+pub fn preview<'a, M: 'a>(
+    value: &str,
+    t: &'a crate::ui::theme::Tokens,
+    settings: &VariableSettings,
+    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+) -> Element<'a, M> {
     let mut head: String = value.chars().take(PREVIEW_CHARS).collect();
     if let Some(nl) = head.find(['\n', '\r']) {
         head.truncate(nl);
     }
     head.push('…');
-    row![
-        text(head)
+    let head_text = variables::input(
+        text(head.clone())
             .size(crate::ui::theme::TEXT_SM)
             .font(crate::ui::theme::MONO)
             .color(t.text)
             .width(Length::Fill),
+        &head,
+        crate::ui::theme::MONO,
+        crate::ui::theme::TEXT_SM,
+        Padding::ZERO,
+        settings,
+        on_hover,
+    );
+    row![
+        head_text,
         text(nyawit_core::text::human_size(value.len()))
             .size(crate::ui::theme::TEXT_CAPTION)
             .color(t.text_subtle),

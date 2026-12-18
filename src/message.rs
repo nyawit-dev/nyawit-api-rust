@@ -18,6 +18,7 @@ pub enum Message {
     Settings(SettingsMsg),
     Layout(LayoutMsg),
     Window(WindowMsg),
+    Variable(VariableMsg),
     #[cfg(feature = "self-update")]
     Update(UpdateMsg),
     /// Keyboard modifiers changed. Tracked so a Shift+click in a plain
@@ -26,6 +27,83 @@ pub enum Message {
     ModifiersChanged(iced::keyboard::Modifiers),
     /// The collection runner dialog and its run.
     Runner(RunnerMsg),
+}
+
+// ── Variable hover ────────────────────────────────────────────────────────────
+
+/// One `{{variable}}` span under the pointer, in window coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableHoverHit {
+    pub name: String,
+    pub span: iced::Rectangle,
+}
+
+/// Which environment layer supplied a variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VariableEnvironmentKind {
+    Active,
+    Folder,
+    Global,
+}
+
+/// The exact layer that wins variable resolution for one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VariableSource {
+    Environment {
+        id: String,
+        name: String,
+        kind: VariableEnvironmentKind,
+    },
+    Collection {
+        id: String,
+        name: String,
+    },
+    ProcessEnv,
+    Dynamic,
+    Unknown,
+}
+
+/// A variable as resolution sees it: the raw stored value (never the
+/// recursively expanded one, so editing writes back what was stored),
+/// whether it must stay masked, and the layer it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedVariable {
+    pub value: Option<String>,
+    pub secret: bool,
+    pub source: VariableSource,
+}
+
+/// The open variable popover. Transient chrome state, never persisted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableHover {
+    pub name: String,
+    pub span: iced::Rectangle,
+    pub collection_id: Option<String>,
+    pub resolved: ResolvedVariable,
+    pub editing: bool,
+    pub draft: String,
+    /// The pointer is inside the popover card itself, so leaving the
+    /// span underneath must not close it.
+    pub pinned: bool,
+    /// Generation counter: a delayed close only lands if nothing newer
+    /// (another span, entering the card) superseded it.
+    pub seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum VariableMsg {
+    /// The pointer entered a span (`Some`) or left the last span of a
+    /// field (`None`).
+    Hovered(Option<VariableHoverHit>),
+    CardEntered,
+    CardLeft,
+    EditOpened,
+    DraftChanged(String),
+    Save,
+    Cancel,
+    Copy,
+    Close,
+    CloseIfStale(u64),
 }
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────

@@ -670,6 +670,24 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_palette_even_when_a_field_captured_it() {
+        let id = window::Id::unique();
+        let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key::Named::Escape),
+            modified_key: Key::Named(key::Named::Escape),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        assert!(matches!(
+            palette_keys(escape, event::Status::Captured, id),
+            Some(Message::Palette(PaletteMsg::Close))
+        ));
+    }
+
+    #[test]
     fn only_a_loading_active_tab_ticks() {
         let dir = crate::test_support::TempDir::new("loading-tick");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());

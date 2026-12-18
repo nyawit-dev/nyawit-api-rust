@@ -67,6 +67,8 @@ pub struct Chrome {
     /// Why the last update check failed, for a quiet note in Settings.
     #[cfg(feature = "self-update")]
     pub update_check_error: Option<String>,
+    /// The open `{{variable}}` hover popover, if any.
+    pub variable_hover: Option<crate::message::VariableHover>,
 }
 
 /// Where the tab strip is scrolled to, as last reported by the strip.
@@ -394,6 +396,40 @@ impl AppState {
             self.active_env(),
         )
         .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
+    }
+
+    /// Variable colouring/hover settings for a request of
+    /// `collection_id`: the same layers [`Self::scoped_env_for`]
+    /// merges, kept apart so each name knows its winning source.
+    pub(crate) fn variable_settings(
+        &self,
+        collection_id: Option<&str>,
+    ) -> crate::ui::request::variables::VariableSettings {
+        use crate::domain::environment::global_environment;
+        let collection = collection_id.and_then(|id| self.collections.iter().find(|c| c.id == id));
+        let scoped = self.collection_folder_envs(collection_id);
+        crate::ui::request::variables::settings_from_layers(
+            global_environment(&self.environments),
+            collection,
+            &scoped,
+            self.active_env(),
+            &self.process_env,
+            self.tokens(),
+        )
+    }
+
+    /// Where an unknown variable is created from the hover popover:
+    /// the active environment when one is selected, else the global
+    /// scope. Returns its display name for the popover's hint.
+    pub(crate) fn variable_create_target_name(&self) -> String {
+        use crate::domain::environment::{GLOBAL_ENVIRONMENT_NAME, global_environment};
+        if let Some(active) = self.active_env() {
+            return active.name.clone();
+        }
+        global_environment(&self.environments).map_or_else(
+            || GLOBAL_ENVIRONMENT_NAME.to_owned(),
+            |global| global.name.clone(),
+        )
     }
 
     /// The environments offered for a tab of `collection_id`: this

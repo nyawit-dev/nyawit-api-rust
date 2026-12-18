@@ -1490,6 +1490,31 @@ fn native_auth_value(request: &SavedRequest) -> Value {
     }
 }
 
+/// A folder's directory name: the group's own name, case and dots
+/// kept (`CX.API` stays `CX.API`, so migrating a legacy `.bru` folder
+/// writes into the folder that is already there instead of leaving a
+/// lower-case duplicate beside it), with only the characters no
+/// filesystem allows replaced.
+fn folder_segment(name: &str) -> String {
+    let segment: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let segment = segment.trim().trim_end_matches('.').trim();
+    if segment.is_empty() || segment == "." || segment == ".." {
+        "folder".to_owned()
+    } else {
+        segment.to_owned()
+    }
+}
+
 /// The `OpenCollection` tree beside the native files: `folder.yml` per
 /// folder and one `.yml` per request, built with the same value
 /// construction as the bundled YAML export.
@@ -1501,7 +1526,7 @@ fn opencollection_files(
 ) {
     for (seq, group, request) in bruno::ordered(groups, requests) {
         if let Some(group) = group {
-            let dir = format!("{prefix}{}/", bruno::slug(&group.name));
+            let dir = format!("{prefix}{}/", folder_segment(&group.name));
             let folder = json!({
                 "info": { "name": group.name, "type": "folder", "seq": seq },
                 "request": { "auth": "inherit" },
@@ -2009,6 +2034,15 @@ mod tests {
             },
             vec![env],
         )
+    }
+
+    #[test]
+    fn folder_names_keep_their_case_and_dots() {
+        assert_eq!(folder_segment("CX.API"), "CX.API");
+        assert_eq!(folder_segment("04-auth"), "04-auth");
+        assert_eq!(folder_segment("My Folder"), "My Folder");
+        assert_eq!(folder_segment("a/b:c"), "a-b-c");
+        assert_eq!(folder_segment(".."), "folder");
     }
 
     #[test]

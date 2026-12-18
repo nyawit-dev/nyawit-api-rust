@@ -2,12 +2,11 @@
 
 use iced::Element;
 
-use crate::domain::environment::AppEnvironment;
 use crate::message::{Message, RequestMsg};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::kv_table::{Actions, Row, kv_table};
 use crate::ui::components::scroll;
-use crate::ui::request::variables;
+use crate::ui::request::variables::{self, VariableSettings};
 use crate::ui::theme::Tokens;
 use crate::ui::widgets::kv_table as bulk;
 
@@ -21,11 +20,12 @@ const ACTIONS: Actions<Message> = Actions {
     remove: |i| Message::Request(RequestMsg::ParamRemoved(i)),
     append: |field, s| Message::Request(RequestMsg::ParamAppended(field, s)),
     paste: Message::pasted,
+    variable_hover: variables::hover_message,
 };
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
-    env: Option<&AppEnvironment>,
+    settings: &VariableSettings,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     if let Some(content) = &tab.params_bulk {
@@ -33,7 +33,7 @@ pub fn view<'a>(
             content,
             |a| Message::Request(RequestMsg::ParamsBulkEdited(a)),
             Message::Request(RequestMsg::ParamsBulkToggle),
-            &variables::settings(env, t),
+            settings,
         );
     }
     let rows = tab
@@ -49,14 +49,7 @@ pub fn view<'a>(
         .collect();
     scroll::vertical(
         t,
-        kv_table(
-            t,
-            rows,
-            ACTIONS,
-            "Add parameter",
-            Some(HELP),
-            &variables::settings(env, t),
-        ),
+        kv_table(t, rows, ACTIONS, "Add parameter", Some(HELP), settings),
     )
     .into()
 }

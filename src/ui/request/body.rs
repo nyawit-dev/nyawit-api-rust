@@ -4,10 +4,7 @@ use iced::{
 };
 
 use crate::{
-    domain::{
-        environment::AppEnvironment,
-        request::{BodyType, FormField, FormFieldType},
-    },
+    domain::request::{BodyType, FormField, FormFieldType},
     message::{Message, RequestMsg},
     state::tabs::RequestTabState,
     ui::{
@@ -19,10 +16,10 @@ use crate::{
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
-    env: Option<&AppEnvironment>,
+    settings: &VariableSettings,
     t: &Tokens,
 ) -> Element<'a, Message> {
-    let settings = variables::settings(env, t);
+    let _ = t;
     match tab.body_type {
         BodyType::None => container(
             column![
@@ -43,10 +40,11 @@ pub fn view<'a>(
                 .view()
                 .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
             &tab.body_editor,
-            &settings,
+            settings,
+            variables::hover_message,
         ),
 
-        BodyType::FormData => form_data_view(tab, &settings),
+        BodyType::FormData => form_data_view(tab, settings),
 
         BodyType::GraphQL => {
             // Postman's layout: query on top, variables underneath. Both panes
@@ -57,7 +55,8 @@ pub fn view<'a>(
                     .view()
                     .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
                 &tab.body_editor,
-                &settings,
+                settings,
+                variables::hover_message,
             );
             // The completion menu floats over the query editor (the
             // editor fork's LSP overlay, driven by the fetched schema).
@@ -78,7 +77,8 @@ pub fn view<'a>(
                     .view()
                     .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
                 &tab.graphql_variables_editor,
-                &settings,
+                settings,
+                variables::hover_message,
             );
             let fetch_label = if tab.gql_fetching {
                 "Fetching schema…"
@@ -159,15 +159,21 @@ const FORM_VIEWER_HEIGHT: f32 = 240.0;
 fn form_value_viewer<'a>(
     tab: &'a RequestTabState,
     field: &'a FormField,
+    settings: &VariableSettings,
 ) -> Option<Element<'a, Message>> {
     let viewer = tab.form_viewers.get(&field.id)?;
     let count = viewer.page_count();
     let page = viewer.page().min(count - 1);
     let (start, end) = viewer.page_span(&field.value);
     let id = field.id.as_str();
-    let editor: Element<'a, Message> = viewer.editor().view().map(move |editor_message| {
-        Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
-    });
+    let editor: Element<'a, Message> = variables::code_editor(
+        viewer.editor().view().map(move |editor_message| {
+            Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
+        }),
+        viewer.editor(),
+        settings,
+        variables::hover_message,
+    );
 
     let prev = button(icons::arrow_left().size(11).color(Palette::text_muted()))
         .padding([4, 6])
@@ -363,7 +369,7 @@ fn form_data_view<'a>(
         })
         .width(Length::Fill);
         col = col.push(row_el);
-        if let Some(expanded) = form_value_viewer(tab, field) {
+        if let Some(expanded) = form_value_viewer(tab, field, settings) {
             col = col.push(expanded);
         }
     }

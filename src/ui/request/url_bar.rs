@@ -18,7 +18,7 @@ use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{Surface, field, status_dot, tooltip};
 use crate::ui::icons;
-use crate::ui::request::variables;
+use crate::ui::request::variables::{self, VariableSettings};
 use crate::ui::theme::{
     CONTROL_XL, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
 };
@@ -36,7 +36,7 @@ const TIMEOUT_WIDTH: f32 = 104.0;
 pub fn view<'a>(
     tab: &'a RequestTabState,
     env: Option<&'a AppEnvironment>,
-    resolved_env: Option<&AppEnvironment>,
+    settings: &VariableSettings,
     environments: &[&'a AppEnvironment],
     open_menu: Option<MenuId>,
     t: &'a Tokens,
@@ -53,7 +53,7 @@ pub fn view<'a>(
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
-    let mut bar = row![url_field(lead, tab, resolved_env, t)]
+    let mut bar = row![url_field(lead, tab, settings, t)]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
         .padding([SPACE_MD, SPACE_LG]);
@@ -120,7 +120,7 @@ pub fn view<'a>(
 fn url_field<'a>(
     lead: Element<'a, Message>,
     tab: &'a RequestTabState,
-    env: Option<&AppEnvironment>,
+    settings: &VariableSettings,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let editor = variables::highlight(
@@ -133,9 +133,25 @@ fn url_field<'a>(
             .height(Length::Shrink)
             .padding([0.0, SPACE_LG])
             .wrapping(iced_core::text::Wrapping::None),
-        &variables::settings(env, t),
+        settings,
     )
     .style(move |_, _| editor_style(t));
+    let editor = variables::text_editor(
+        editor,
+        &tab.url,
+        variables::TextEditorGeometry {
+            font: MONO,
+            size: TEXT_MD,
+            padding: Padding {
+                left: SPACE_LG,
+                right: SPACE_LG,
+                ..Padding::ZERO
+            },
+            wrapping: false,
+        },
+        settings,
+        variables::hover_message,
+    );
     let field = container(
         row![
             lead,

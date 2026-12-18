@@ -4,7 +4,7 @@ use iced::{
 };
 
 use crate::{
-    domain::{environment::AppEnvironment, request::AuthType},
+    domain::request::AuthType,
     message::{Message, RequestMsg},
     state::tabs::RequestTabState,
     ui::{
@@ -81,10 +81,9 @@ fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
-    env: Option<&AppEnvironment>,
-    t: &Tokens,
+    settings: &VariableSettings,
+    _t: &Tokens,
 ) -> Element<'a, Message> {
-    let settings = variables::settings(env, t);
     let type_picker = row![
         field_label("Type"),
         pick_list(
@@ -103,13 +102,9 @@ pub fn view<'a>(
     let fields: Element<Message> =
         match &tab.auth_type {
             AuthType::Bearer => column![
-                labeled_input(
-                    &settings,
-                    "Token",
-                    "Paste a token",
-                    &tab.bearer_token,
-                    |s| { Message::Request(RequestMsg::BearerTokenChanged(s)) }
-                ),
+                labeled_input(settings, "Token", "Paste a token", &tab.bearer_token, |s| {
+                    Message::Request(RequestMsg::BearerTokenChanged(s))
+                }),
                 hint("Sent as  Authorization: Bearer <token>"),
             ]
             .spacing(6)
@@ -123,12 +118,12 @@ pub fn view<'a>(
                 };
 
                 column![
-                    labeled_input(&settings, "Username", "Username", &tab.basic_user, |s| {
+                    labeled_input(settings, "Username", "Username", &tab.basic_user, |s| {
                         Message::Request(RequestMsg::BasicUserChanged(s))
                     }),
                     row![
                         labeled_input_secure(
-                            &settings,
+                            settings,
                             "Password",
                             "Password",
                             &tab.basic_pass,
@@ -154,11 +149,11 @@ pub fn view<'a>(
             }
 
             AuthType::ApiKey => column![
-                labeled_input(&settings, "Key", "e.g. X-API-Key", &tab.api_key_name, |s| {
+                labeled_input(settings, "Key", "e.g. X-API-Key", &tab.api_key_name, |s| {
                     Message::Request(RequestMsg::ApiKeyNameChanged(s))
                 }),
                 labeled_input(
-                    &settings,
+                    settings,
                     "Value",
                     "Paste the key",
                     &tab.api_key_value,
@@ -186,7 +181,7 @@ pub fn view<'a>(
 
             AuthType::Cookie => column![
                 labeled_input(
-                    &settings,
+                    settings,
                     "Cookie",
                     "name=value; other=value",
                     &tab.cookie_string,
@@ -199,14 +194,14 @@ pub fn view<'a>(
 
             AuthType::JwtUser => column![
                 labeled_input(
-                    &settings,
+                    settings,
                     "Subject",
                     "sub claim, e.g. user-42",
                     &tab.jwt_subject,
                     |s| { Message::Request(RequestMsg::JwtSubjectChanged(s)) }
                 ),
                 labeled_input(
-                    &settings,
+                    settings,
                     "Secret",
                     "HMAC signing secret",
                     &tab.jwt_secret,
@@ -235,32 +230,32 @@ pub fn view<'a>(
                     && !tab.oauth_client_id.trim().is_empty()
                     && !tab.oauth_in_flight;
                 column![
-                labeled_input(&settings,
+                labeled_input(settings,
                     "Auth URL",
                     "https://provider.example/authorize",
                     &tab.oauth_auth_url,
                     |s| { Message::Request(RequestMsg::OAuthAuthUrlChanged(s)) }
                 ),
-                labeled_input(&settings,
+                labeled_input(settings,
                     "Token URL",
                     "https://provider.example/token",
                     &tab.oauth_token_url,
                     |s| { Message::Request(RequestMsg::OAuthTokenUrlChanged(s)) }
                 ),
-                labeled_input(&settings, "Client ID", "Client ID", &tab.oauth_client_id, |s| {
+                labeled_input(settings, "Client ID", "Client ID", &tab.oauth_client_id, |s| {
                     Message::Request(RequestMsg::OAuthClientIdChanged(s))
                 }),
-                labeled_input_secure(&settings,
+                labeled_input_secure(settings,
                     "Client Secret",
                     "Client secret",
                     &tab.oauth_client_secret,
                     true,
                     |s| { Message::Request(RequestMsg::OAuthClientSecretChanged(s)) },
                 ),
-                labeled_input(&settings, "Scopes", "read write", &tab.oauth_scopes, |s| {
+                labeled_input(settings, "Scopes", "read write", &tab.oauth_scopes, |s| {
                     Message::Request(RequestMsg::OAuthScopesChanged(s))
                 }),
-                labeled_input_secure(&settings,
+                labeled_input_secure(settings,
                     "Access Token",
                     "Paste the access token",
                     &tab.oauth_access_token,
@@ -364,22 +359,33 @@ fn labeled_input_secure<'a>(
         .width(Length::Fill)
         .style(styles::field_input);
     // A masked field stays masked: colouring its spans would redraw
-    // the literal text the mask exists to hide.
+    // the literal text the mask exists to hide, so hover maps over
+    // the mask bullets instead.
+    let padding = iced::Padding {
+        top: 6.0,
+        right: 10.0,
+        bottom: 6.0,
+        left: 10.0,
+    };
     let field: Element<'a, Message> = if secure {
-        input.into()
+        variables::secure_input(
+            input,
+            value,
+            UI_FONT,
+            TEXT_SM,
+            padding,
+            settings,
+            variables::hover_message,
+        )
     } else {
         variables::input(
             input,
             value,
             UI_FONT,
             TEXT_SM,
-            iced::Padding {
-                top: 6.0,
-                right: 10.0,
-                bottom: 6.0,
-                left: 10.0,
-            },
+            padding,
             settings,
+            variables::hover_message,
         )
     };
     row![field_label(label), field]

@@ -39,6 +39,19 @@ pub fn modal_layer<'a, Message: Clone + 'a>(
     })
 }
 
+/// Wraps `content` so Escape publishes `on_escape` (and still lets the
+/// event continue to the global handler).
+pub fn escape_catcher<'a, Message: Clone + 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_escape: Message,
+) -> Element<'a, Message> {
+    EscapeCatcher {
+        content: content.into(),
+        on_escape,
+    }
+    .into()
+}
+
 /// Publishes `on_escape` when Escape is pressed anywhere, then lets the
 /// event continue (so the global Esc handler can still cancel a rename).
 struct EscapeCatcher<'a, Message> {

@@ -209,6 +209,17 @@ fn to_iced(color: nyawit_editor::Color) -> Color {
     Color::from_rgba8(color.r, color.g, color.b, f32::from(color.a) / 255.0)
 }
 
+/// One visible line's geometry for the variable overlay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableLine {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
+    pub font_size: f32,
+    pub char_width: f32,
+}
+
 /// Editor Nyawit yang hidup di state tab: state library + fokus + gulir.
 pub struct NyawitEditor {
     state: EditorState,
@@ -270,6 +281,28 @@ impl NyawitEditor {
 
     pub fn content(&self) -> String {
         self.state.text()
+    }
+
+    /// Geometry of every visible line for the variable overlay:
+    /// widget-relative text origin, row height, and character width,
+    /// honouring folds and both scroll offsets.
+    pub fn variable_geometry(&self) -> Vec<VariableLine> {
+        let text = self.state.text();
+        let lines: Vec<&str> = text.split('\n').collect();
+        self.visible
+            .iter()
+            .enumerate()
+            .filter_map(|(row, index)| {
+                lines.get(*index).map(|line| VariableLine {
+                    text: (*line).to_owned(),
+                    x: GUTTER_WIDTH + PADDING - self.scroll_x,
+                    y: TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT - self.scroll_y,
+                    height: EDITOR_LINE_HEIGHT,
+                    font_size: TEXT_MD,
+                    char_width: char_width(),
+                })
+            })
+            .collect()
     }
 
     pub fn has_keyboard_focus(&self) -> bool {

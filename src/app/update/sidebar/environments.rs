@@ -233,7 +233,7 @@ fn save_by_id(state: &mut AppState, id: &str) {
     }
 }
 
-fn save(state: &mut AppState, env: &AppEnvironment) {
+pub(in crate::app) fn save(state: &mut AppState, env: &AppEnvironment) {
     state.write(vec![Change::PutEnvironment(env.clone())]);
     // A folder environment's file lives in its collection folder: write
     // it now, as Bruno writes the environment file when it is edited —

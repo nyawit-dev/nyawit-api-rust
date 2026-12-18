@@ -18,6 +18,7 @@ mod sidebar;
 mod sse;
 #[cfg(feature = "self-update")]
 mod updater;
+mod variables;
 mod window;
 mod workspaces;
 
@@ -53,6 +54,9 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
         // sidebar list stays; picking an environment reopens the editor.
         state.sidebar.close_environment_editor();
     }
+    if clears_variable_hover(&message) {
+        state.chrome.variable_hover = None;
+    }
     let dirty = marks_session_dirty(&message);
     let before = (state.tabs.active, state.tabs.tabs.len());
     let task = dispatch(state, message);
@@ -78,6 +82,9 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 /// Expanded editors DO dirty on content edits (their write-back mutates the
 /// snapshot); navigation/selection/search inside them does not.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
+    if let Message::Variable(variable) = message {
+        return matches!(variable, crate::message::VariableMsg::Save);
+    }
     if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
         return crate::state::tabs::editor_message_edits_content(editor_msg);
     }
@@ -219,6 +226,26 @@ fn navigates_to_request(message: &Message) -> bool {
     )
 }
 
+/// Messages that move the user away from the hovered span (another
+/// tab, panel, environment, or a modal opening): the popover's span
+/// and resolution would be stale, so it closes instead of floating
+/// over the new surface.
+fn clears_variable_hover(message: &Message) -> bool {
+    use crate::message::{AppMsg, PaletteMsg, RequestMsg, SidebarMsg};
+    navigates_to_request(message)
+        || matches!(
+            message,
+            Message::Sidebar(
+                SidebarMsg::PanelSelected(_)
+                    | SidebarMsg::EnvironmentSelected(_)
+                    | SidebarMsg::EnvironmentOpened(_)
+                    | SidebarMsg::CollectionVariablesOpened(_)
+            ) | Message::Palette(PaletteMsg::Open)
+                | Message::App(AppMsg::CycleTab(_))
+                | Message::Request(RequestMsg::TabSelected(_))
+        )
+}
+
 fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
     match message {
         Message::Sidebar(msg) => sidebar::handle(state, msg),
@@ -236,6 +263,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
         Message::Layout(msg) => handle_layout(state, msg),
+        Message::Variable(msg) => variables::handle(state, msg),
         Message::Window(msg) => window::handle(state, msg),
         #[cfg(feature = "self-update")]
         Message::Update(msg) => updater::handle(state, msg),
@@ -456,6 +484,18 @@ mod dirty_tests {
         assert!(marks_session_dirty(&Message::Response(
             ResponseMsg::TabSelected(crate::message::ResponseTab::Headers)
         )));
+    }
+
+    #[test]
+    fn variable_hover_never_dirties_the_session_but_save_does() {
+        use crate::message::VariableMsg;
+        assert!(!marks_session_dirty(&Message::Variable(
+            VariableMsg::Hovered(None)
+        )));
+        assert!(!marks_session_dirty(&Message::Variable(
+            VariableMsg::DraftChanged("x".to_owned())
+        )));
+        assert!(marks_session_dirty(&Message::Variable(VariableMsg::Save)));
     }
 
     #[test]

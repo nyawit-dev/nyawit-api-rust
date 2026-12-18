@@ -5,7 +5,7 @@
 use iced::widget::{Space, checkbox, column, container, hover, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Font, Length, Padding};
 
-use crate::message::KvField;
+use crate::message::{KvField, VariableHoverHit};
 use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::{field, hairline, icon_button, tooltip, vhairline};
@@ -60,6 +60,8 @@ pub struct Actions<M> {
     pub append: fn(KvField, String) -> M,
     /// Marks a cell's edit as a paste.
     pub paste: fn(M) -> M,
+    /// A variable span was hovered (or left) in a cell.
+    pub variable_hover: fn(Option<VariableHoverHit>) -> M,
 }
 
 impl<M> Clone for Actions<M> {
@@ -117,7 +119,7 @@ fn data_row<'a, M: Clone + 'a>(
         MONO,
         Some(input_id(id, KvField::Key)),
         move |s| (a.key)(id.to_owned(), s),
-        a.paste,
+        a,
     );
     let value = cell(
         table,
@@ -126,7 +128,7 @@ fn data_row<'a, M: Clone + 'a>(
         MONO,
         Some(input_id(id, KvField::Value)),
         move |s| (a.value)(id.to_owned(), s),
-        a.paste,
+        a,
     );
     let mut value_cell = row![value].align_y(Alignment::Center);
     if let Some(suffix) = r.suffix {
@@ -179,7 +181,7 @@ fn placeholder_row<'a, M: Clone + 'a>(
                 UI_FONT,
                 None,
                 move |s| (a.append)(KvField::Key, s),
-                a.paste,
+                a,
             ),
             cell(
                 table,
@@ -188,7 +190,7 @@ fn placeholder_row<'a, M: Clone + 'a>(
                 UI_FONT,
                 None,
                 move |s| (a.append)(KvField::Value, s),
-                a.paste,
+                a,
             ),
         ),
     )
@@ -236,11 +238,16 @@ fn cell<'a, M: Clone + 'a>(
     font: Font,
     id: Option<iced::widget::Id>,
     on_input: impl Fn(String) -> M + Copy + 'a,
-    paste: fn(M) -> M,
+    actions: Actions<M>,
 ) -> Element<'a, M> {
     let t = table.t;
     if !crate::ui::request::cell::is_inline(value) {
-        return crate::ui::request::cell::preview(value, t);
+        return crate::ui::request::cell::preview(
+            value,
+            t,
+            table.variables,
+            actions.variable_hover,
+        );
     }
     let mut input = text_input(placeholder, value);
     if let Some(id) = id {
@@ -248,7 +255,7 @@ fn cell<'a, M: Clone + 'a>(
     }
     let input = input
         .on_input(on_input)
-        .on_paste(move |s| paste(on_input(s)))
+        .on_paste(move |s| (actions.paste)(on_input(s)))
         .font(font)
         .size(TEXT_SM)
         .padding([0.0, SPACE_MD])
@@ -264,6 +271,7 @@ fn cell<'a, M: Clone + 'a>(
             ..Padding::ZERO
         },
         table.variables,
+        actions.variable_hover,
     )
 }
 

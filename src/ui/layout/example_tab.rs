@@ -18,9 +18,10 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::components::{field, hairline, scroll, vhairline};
 use crate::ui::icons;
+use crate::ui::request::variables::{self, VariableSettings};
 use crate::ui::theme::{
     CONTROL_XL, HAIRLINE, ICON_SM, MONO, RADIUS_SM, RADIUS_XS, REQUEST_PANE, SPACE_LG, SPACE_MD,
-    SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM,
 };
 use crate::ui::widgets::panel_splitter::{Orientation, pane_extent, panel_splitter};
 
@@ -29,12 +30,21 @@ pub(super) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     let Some(open) = &tab.example else {
         return Space::new().into();
     };
+    let settings = state.variable_settings(Some(&open.collection_id));
     if let Some(edit) = &open.edit {
-        return edit_view(state, tab, edit, t);
+        return edit_view(state, tab, edit, settings, t);
     }
     column![
         header(tab, t),
-        split_panes(state, t, || request_pane(tab, t), || response_pane(tab, t))
+        split_panes(
+            state,
+            t,
+            {
+                let settings = settings.clone();
+                move || request_pane(tab, &settings, t)
+            },
+            move || response_pane(tab, &settings, t),
+        )
     ]
     .height(Length::Fill)
     .into()
@@ -216,17 +226,29 @@ fn url_box<'a>(t: &'a Tokens, content: Element<'a, Message>) -> Element<'a, Mess
 
 /// The example's request: method badge and URL in a bordered box, then
 /// its body under a "Body" label with the body type at the right.
-fn request_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+fn request_pane<'a>(
+    tab: &'a RequestTabState,
+    settings: &VariableSettings,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let open = tab.example.as_ref().expect("example tab");
     let request = &open.example.request;
     let url = url_box(
         t,
         row![
             method_badge(t, request.method.as_str()),
-            text(request.url.as_str())
-                .size(TEXT_MD)
-                .wrapping(iced_core::text::Wrapping::None)
-                .width(Length::Fill),
+            variables::input(
+                text(request.url.as_str())
+                    .size(TEXT_MD)
+                    .wrapping(iced_core::text::Wrapping::None)
+                    .width(Length::Fill),
+                &request.url,
+                UI_FONT,
+                TEXT_MD,
+                Padding::ZERO,
+                settings,
+                variables::hover_message,
+            ),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
@@ -245,9 +267,14 @@ fn request_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mess
     let body: Element<'a, Message> = if request.body.is_empty() {
         text("No Body").size(TEXT_MD).color(t.text_muted).into()
     } else {
-        open.request_body_editor
-            .view()
-            .map(|m| Message::Response(ResponseMsg::ExampleRequestBodyEdited(m)))
+        variables::nyawit_editor(
+            open.request_body_editor
+                .view()
+                .map(|m| Message::Response(ResponseMsg::ExampleRequestBodyEdited(m))),
+            &open.request_body_editor,
+            settings,
+            variables::hover_message,
+        )
     };
     container(
         column![
@@ -292,7 +319,11 @@ fn body_type_of(label: &str) -> BodyType {
 /// The example's response: Response / Headers tabs with the saved
 /// status (Bruno's database mark before it) at the right, then the
 /// highlighted body or the Key/Value header table.
-fn response_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+fn response_pane<'a>(
+    tab: &'a RequestTabState,
+    settings: &VariableSettings,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let open = tab.example.as_ref().expect("example tab");
     let response = &open.example.response;
     let status = if response.status_text.is_empty() {
@@ -329,7 +360,7 @@ fn response_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
             .align_y(Alignment::Center),
         );
     let content: Element<'a, Message> = if open.show_headers {
-        headers_table(t, &response.headers)
+        headers_table(t, &response.headers, settings)
     } else if response.body.is_empty() {
         container(text("No Body").size(TEXT_MD).color(t.text_muted))
             .padding([SPACE_MD, SPACE_LG])
@@ -349,16 +380,35 @@ fn response_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
 
 /// Bruno's read-only header table: a shaded Key | Value head over
 /// bordered rows.
-fn headers_table<'a>(t: &'a Tokens, headers: &'a [KeyValue]) -> Element<'a, Message> {
+fn headers_table<'a>(
+    t: &'a Tokens,
+    headers: &'a [KeyValue],
+    settings: &VariableSettings,
+) -> Element<'a, Message> {
     let cell = |value: &'a str, muted: bool| {
-        container(
+        let content: Element<'a, Message> = if muted {
             text(value)
                 .size(TEXT_SM)
-                .color(if muted { t.text_muted } else { t.text })
-                .wrapping(iced_core::text::Wrapping::WordOrGlyph),
-        )
-        .padding([SPACE_MD - 2.0, SPACE_LG])
-        .width(Length::Fill)
+                .color(t.text_muted)
+                .wrapping(iced_core::text::Wrapping::WordOrGlyph)
+                .into()
+        } else {
+            variables::input(
+                text(value)
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+                value,
+                UI_FONT,
+                TEXT_SM,
+                Padding::ZERO,
+                settings,
+                variables::hover_message,
+            )
+        };
+        container(content)
+            .padding([SPACE_MD - 2.0, SPACE_LG])
+            .width(Length::Fill)
     };
     let mut rows = column![
         container(
@@ -407,6 +457,7 @@ fn edit_view<'a>(
     state: &'a AppState,
     tab: &'a RequestTabState,
     edit: &'a ExampleEdit,
+    settings: VariableSettings,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let open = tab.example.as_ref().expect("example tab");
@@ -453,15 +504,22 @@ fn edit_view<'a>(
         split_panes(
             state,
             t,
-            || edit_request_pane(edit, t),
-            || edit_response_pane(tab, edit, open.show_headers, t)
+            {
+                let settings = settings.clone();
+                move || edit_request_pane(edit, &settings, t)
+            },
+            move || edit_response_pane(tab, edit, open.show_headers, &settings, t)
         ),
     ]
     .height(Length::Fill)
     .into()
 }
 
-fn edit_request_pane<'a>(edit: &'a ExampleEdit, t: &'a Tokens) -> Element<'a, Message> {
+fn edit_request_pane<'a>(
+    edit: &'a ExampleEdit,
+    settings: &VariableSettings,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let method = pick_list(
         HttpMethod::all().to_vec(),
         Some(edit.method.clone()),
@@ -487,6 +545,20 @@ fn edit_request_pane<'a>(edit: &'a ExampleEdit, t: &'a Tokens) -> Element<'a, Me
         .padding([2.0, SPACE_XS])
         .style(move |_, status| field::cell(t, status))
         .width(Length::Fill);
+    let url = variables::input(
+        url,
+        &edit.url,
+        UI_FONT,
+        TEXT_MD,
+        Padding {
+            top: 2.0,
+            right: SPACE_XS,
+            bottom: 2.0,
+            left: SPACE_XS,
+        },
+        settings,
+        variables::hover_message,
+    );
     let url = url_box(
         t,
         row![method, url]
@@ -513,18 +585,28 @@ fn edit_request_pane<'a>(edit: &'a ExampleEdit, t: &'a Tokens) -> Element<'a, Me
     let body: Element<'a, Message> = if edit.body_type == BodyType::None {
         text("No Body").size(TEXT_MD).color(t.text_muted).into()
     } else {
-        container(
+        container(variables::nyawit_editor(
             edit.request_body_editor
                 .view()
                 .map(|m| Message::Response(ResponseMsg::ExampleEditRequestBodyEdited(m))),
-        )
+            &edit.request_body_editor,
+            settings,
+            variables::hover_message,
+        ))
         .height(160.0)
         .into()
     };
     let content = column![
         url,
         section_label(t, "Query parameters"),
-        kv_section(t, edit, ExampleKvSection::Params, "Name", &edit.params),
+        kv_section(
+            t,
+            edit,
+            ExampleKvSection::Params,
+            "Name",
+            &edit.params,
+            settings
+        ),
         section_label(t, "Headers"),
         kv_section(
             t,
@@ -532,6 +614,7 @@ fn edit_request_pane<'a>(edit: &'a ExampleEdit, t: &'a Tokens) -> Element<'a, Me
             ExampleKvSection::RequestHeaders,
             "Key",
             &edit.headers,
+            settings,
         ),
         row![
             text("Body").size(TEXT_MD).font(UI_FONT_MEDIUM),
@@ -559,6 +642,7 @@ fn edit_response_pane<'a>(
     _tab: &'a RequestTabState,
     edit: &'a ExampleEdit,
     show_headers: bool,
+    settings: &VariableSettings,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let statuses: Vec<String> = [
@@ -627,6 +711,7 @@ fn edit_response_pane<'a>(
                 ExampleKvSection::ResponseHeaders,
                 "Key",
                 &edit.response_headers,
+                settings,
             ))
             .padding(Padding {
                 top: SPACE_LG,
@@ -663,6 +748,7 @@ fn kv_section<'a>(
     section: ExampleKvSection,
     key_label: &'a str,
     rows: &'a [KeyValue],
+    settings: &VariableSettings,
 ) -> Element<'a, Message> {
     let bulk_open = edit.bulk.as_ref().is_some_and(|(open, _)| *open == section);
     let bulk_link = row![
@@ -673,15 +759,36 @@ fn kv_section<'a>(
     ]
     .align_y(Alignment::Center);
     if bulk_open {
-        let editor = text_editor(&edit.bulk.as_ref().expect("bulk editor").1)
-            .on_action(move |action| {
-                Message::Response(ResponseMsg::ExampleEditBulkEdited(section, action))
-            })
-            .size(TEXT_SM)
-            .font(MONO)
-            .padding([SPACE_MD - 2.0, SPACE_LG])
-            .height(160.0)
-            .style(move |_, status| plain_editor(t, status));
+        let bulk_text = edit.bulk.as_ref().expect("bulk editor").1.text();
+        let editor = variables::highlight(
+            text_editor(&edit.bulk.as_ref().expect("bulk editor").1)
+                .on_action(move |action| {
+                    Message::Response(ResponseMsg::ExampleEditBulkEdited(section, action))
+                })
+                .size(TEXT_SM)
+                .font(MONO)
+                .padding([SPACE_MD - 2.0, SPACE_LG])
+                .height(160.0),
+            settings,
+        )
+        .style(move |_, status| plain_editor(t, status));
+        let editor = variables::text_editor(
+            editor,
+            &bulk_text,
+            variables::TextEditorGeometry {
+                font: MONO,
+                size: TEXT_SM,
+                padding: Padding {
+                    top: SPACE_MD - 2.0,
+                    right: SPACE_LG,
+                    bottom: SPACE_MD - 2.0,
+                    left: SPACE_LG,
+                },
+                wrapping: true,
+            },
+            settings,
+            variables::hover_message,
+        );
         return column![editor, bulk_link].spacing(SPACE_XS).into();
     }
     let head_cell = |label: &'a str| {
@@ -706,10 +813,10 @@ fn kv_section<'a>(
     ];
     for row_data in rows {
         table = table.push(hairline(t));
-        table = table.push(kv_row(t, section, key_label, row_data));
+        table = table.push(kv_row(t, section, key_label, row_data, settings));
     }
     table = table.push(hairline(t));
-    table = table.push(placeholder_row(t, section, key_label));
+    table = table.push(placeholder_row(t, section, key_label, settings));
     let table = container(table).style(move |_| container::Style {
         border: Border {
             color: t.border,
@@ -726,15 +833,29 @@ fn kv_cell<'a>(
     placeholder: &'a str,
     value: &'a str,
     on_input: impl Fn(String) -> Message + 'a,
+    settings: &VariableSettings,
 ) -> Element<'a, Message> {
-    text_input(placeholder, value)
+    let input = text_input(placeholder, value)
         .on_input(on_input)
         .size(TEXT_SM)
         .font(MONO)
         .padding([SPACE_MD - 2.0, SPACE_LG])
         .style(move |_, status| field::cell(t, status))
-        .width(Length::Fill)
-        .into()
+        .width(Length::Fill);
+    variables::input(
+        input,
+        value,
+        MONO,
+        TEXT_SM,
+        Padding {
+            top: SPACE_MD - 2.0,
+            right: SPACE_LG,
+            bottom: SPACE_MD - 2.0,
+            left: SPACE_LG,
+        },
+        settings,
+        variables::hover_message,
+    )
 }
 
 fn kv_row<'a>(
@@ -742,29 +863,42 @@ fn kv_row<'a>(
     section: ExampleKvSection,
     key_label: &'a str,
     row_data: &'a KeyValue,
+    settings: &VariableSettings,
 ) -> Element<'a, Message> {
     let key_id = row_data.id.clone();
     let value_id = row_data.id.clone();
     let remove_id = row_data.id.clone();
     row![
-        container(kv_cell(t, key_label, &row_data.key, move |value| {
-            Message::Response(ResponseMsg::ExampleEditKvChanged {
-                section,
-                id: key_id.clone(),
-                field: KvField::Key,
-                value,
-            })
-        }))
+        container(kv_cell(
+            t,
+            key_label,
+            &row_data.key,
+            move |value| {
+                Message::Response(ResponseMsg::ExampleEditKvChanged {
+                    section,
+                    id: key_id.clone(),
+                    field: KvField::Key,
+                    value,
+                })
+            },
+            settings
+        ))
         .width(Length::FillPortion(1)),
         vhairline(t),
-        container(kv_cell(t, "Value", &row_data.value, move |value| {
-            Message::Response(ResponseMsg::ExampleEditKvChanged {
-                section,
-                id: value_id.clone(),
-                field: KvField::Value,
-                value,
-            })
-        }))
+        container(kv_cell(
+            t,
+            "Value",
+            &row_data.value,
+            move |value| {
+                Message::Response(ResponseMsg::ExampleEditKvChanged {
+                    section,
+                    id: value_id.clone(),
+                    field: KvField::Value,
+                    value,
+                })
+            },
+            settings
+        ))
         .width(Length::FillPortion(1)),
         container(
             icon_button(t, icons::trash(), IconSize::Small).on_press(Message::Response(
@@ -782,24 +916,37 @@ fn placeholder_row<'a>(
     t: &'a Tokens,
     section: ExampleKvSection,
     key_label: &'a str,
+    settings: &VariableSettings,
 ) -> Element<'a, Message> {
     row![
-        container(kv_cell(t, key_label, "", move |value| {
-            Message::Response(ResponseMsg::ExampleEditKvAppended {
-                section,
-                field: KvField::Key,
-                value,
-            })
-        }))
+        container(kv_cell(
+            t,
+            key_label,
+            "",
+            move |value| {
+                Message::Response(ResponseMsg::ExampleEditKvAppended {
+                    section,
+                    field: KvField::Key,
+                    value,
+                })
+            },
+            settings
+        ))
         .width(Length::FillPortion(1)),
         vhairline(t),
-        container(kv_cell(t, "Value", "", move |value| {
-            Message::Response(ResponseMsg::ExampleEditKvAppended {
-                section,
-                field: KvField::Value,
-                value,
-            })
-        }))
+        container(kv_cell(
+            t,
+            "Value",
+            "",
+            move |value| {
+                Message::Response(ResponseMsg::ExampleEditKvAppended {
+                    section,
+                    field: KvField::Value,
+                    value,
+                })
+            },
+            settings
+        ))
         .width(Length::FillPortion(1)),
         Space::new().width(56.0),
     ]

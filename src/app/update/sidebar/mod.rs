@@ -11,6 +11,7 @@ use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 
 pub(in crate::app) use environments::ensure_editor_open;
+pub(in crate::app) use environments::save as save_environment;
 pub(in crate::app) use tree::finish_rename;
 pub(super) use tree::{NEW_COLLECTION, new_collection};
 
