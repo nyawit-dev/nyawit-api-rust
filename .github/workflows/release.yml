@@ -72,7 +72,11 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "Nyawit API ${{ steps.ver.outputs.tag }}"
           body: |
-            **Nyawit API ${{ steps.ver.outputs.tag }}** (fork of Rustman, MIT)
+            **Nyawit API ${{ steps.ver.outputs.tag }}** (fork of Rustman)
+
+            Sorotan rilis ini: model workspace/collection sepenuhnya seperti Bruno dengan format YAML OpenCollection (project Bruno dibuka langsung, `.bru` lama dimigrasikan ke YAML saat disimpan, tanpa ID/UUID di file project), fungsi sampel/contoh response seperti Bruno, Environments ala Bruno dengan tabel Variable | Value | Description, highlight `{{variabel}}` di URL, params, headers, auth, body, dan form, editor script dan viewer response memakai library nyawit-editor-components, serta load workspace di background dengan parsing paralel agar jendela tidak membeku saat membuka collection besar.
+
+            Lisensi: aplikasi ini me-link nyawit-editor-components (GPL-3.0-or-later), jadi distribusi biner gabungan rilis ini mengikuti kewajiban GPL-3.0-or-later; kode sumbernya tersedia di repositori ini. Bagian warisan Rustman tetap MIT.
 
             Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
 
