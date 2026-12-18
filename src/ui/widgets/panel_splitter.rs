@@ -8,7 +8,7 @@ use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Layout, Shell, layout, mouse, renderer};
 use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size};
 
-use crate::ui::theme::{HAIRLINE, MIN_PANE, TAB_INDICATOR, Tokens};
+use crate::ui::theme::{HAIRLINE, MIN_REQUEST_PANE, MIN_RESPONSE_PANE, TAB_INDICATOR, Tokens};
 
 /// How far from the hairline, either side, a press still grabs it.
 const GRAB: f32 = 3.0;
@@ -21,11 +21,36 @@ pub enum Orientation {
     Stacked,
 }
 
+impl Orientation {
+    /// `(request, response)` minimum extents along this split's axis.
+    fn minima(self) -> (f32, f32) {
+        match self {
+            Orientation::SideBySide => (MIN_REQUEST_PANE.width, MIN_RESPONSE_PANE.width),
+            Orientation::Stacked => (MIN_REQUEST_PANE.height, MIN_RESPONSE_PANE.height),
+        }
+    }
+}
+
 /// The request pane's extent along the split, including its hairline:
-/// the saved size (or `default`), kept so both panes stay usable in `total`.
-pub fn pane_extent(saved: Option<f32>, default: f32, total: f32) -> f32 {
-    let max = (total - MIN_PANE).max(MIN_PANE);
-    saved.unwrap_or(default).clamp(MIN_PANE, max)
+/// the saved size (or `default`), clamped against the area it is laid
+/// out in *now* so both panes stay readable. A saved size from an
+/// older, narrower split (or an extreme legacy ratio) can therefore
+/// never squeeze the request pane until its URL is cut off, nor grow
+/// it until the response is. When `total` cannot hold both minima —
+/// a narrow window — the minima shrink in proportion instead of
+/// overflowing the area.
+pub fn pane_extent(saved: Option<f32>, default: f32, total: f32, orientation: Orientation) -> f32 {
+    let (min_request, min_response) = orientation.minima();
+    let total = total.max(0.0);
+    let scale = (total / (min_request + min_response)).min(1.0);
+    let lo = min_request * scale;
+    // `max(lo)`: at exactly the scaled fit, float rounding can put
+    // `hi` a hair under `lo`, which `clamp` would panic on.
+    let hi = (total - min_response * scale).max(lo);
+    saved
+        .filter(|px| px.is_finite())
+        .unwrap_or(default)
+        .clamp(lo, hi)
 }
 
 pub fn panel_splitter<'a, M: Clone + 'a>(
@@ -190,6 +215,7 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
                     Some(self.along(area, *position) + HAIRLINE),
                     0.0,
                     self.total(area),
+                    self.orientation,
                 );
                 if (extent - self.extent).abs() >= 1.0 {
                     self.extent = extent;
@@ -216,19 +242,67 @@ mod tests {
 
     #[test]
     fn the_default_extent_is_used_until_the_user_drags() {
-        assert!((pane_extent(None, 520.0, 1136.0) - 520.0).abs() < f32::EPSILON);
-        assert!((pane_extent(Some(600.0), 520.0, 1136.0) - 600.0).abs() < f32::EPSILON);
+        let side = Orientation::SideBySide;
+        assert!((pane_extent(None, 520.0, 1136.0, side) - 520.0).abs() < f32::EPSILON);
+        assert!((pane_extent(Some(600.0), 520.0, 1136.0, side) - 600.0).abs() < f32::EPSILON);
+        assert!(
+            (pane_extent(Some(f32::NAN), 520.0, 1136.0, side) - 520.0).abs() < f32::EPSILON,
+            "a non-finite saved size falls back to the default"
+        );
     }
 
     #[test]
-    fn both_panes_keep_their_minimum() {
-        assert!((pane_extent(Some(10.0), 520.0, 1136.0) - MIN_PANE).abs() < f32::EPSILON);
-        assert!(
-            (pane_extent(Some(5000.0), 520.0, 1136.0) - (1136.0 - MIN_PANE)).abs() < f32::EPSILON
+    fn extreme_saved_sizes_are_clamped_side_by_side() {
+        let side = Orientation::SideBySide;
+        // A 5% legacy ratio (or a drag hard left): the request pane
+        // keeps its readable minimum instead of the old 160 px sliver
+        // that cut the method badge and URL off.
+        assert_eq!(
+            pane_extent(Some(1136.0 * 0.05), 520.0, 1136.0, side),
+            MIN_REQUEST_PANE.width
         );
-        assert!(
-            (pane_extent(Some(400.0), 520.0, 200.0) - MIN_PANE).abs() < f32::EPSILON,
-            "a tiny window still shows the request"
+        assert_eq!(pane_extent(Some(10.0), 520.0, 1136.0, side), 320.0);
+        // A 95% ratio: the response keeps its minimum.
+        assert_eq!(
+            pane_extent(Some(1136.0 * 0.95), 520.0, 1136.0, side),
+            1136.0 - MIN_RESPONSE_PANE.width
         );
+        assert_eq!(pane_extent(Some(5000.0), 520.0, 1136.0, side), 856.0);
+    }
+
+    #[test]
+    fn extreme_saved_sizes_are_clamped_stacked() {
+        let stacked = Orientation::Stacked;
+        assert_eq!(
+            pane_extent(Some(748.0 * 0.05), 320.0, 748.0, stacked),
+            MIN_REQUEST_PANE.height
+        );
+        assert_eq!(pane_extent(Some(10.0), 320.0, 748.0, stacked), 240.0);
+        assert_eq!(
+            pane_extent(Some(748.0 * 0.95), 320.0, 748.0, stacked),
+            748.0 - MIN_RESPONSE_PANE.height
+        );
+        assert_eq!(pane_extent(Some(5000.0), 320.0, 748.0, stacked), 548.0);
+        // An in-range saved height is kept as-is.
+        assert_eq!(pane_extent(Some(320.0), 320.0, 748.0, stacked), 320.0);
+    }
+
+    #[test]
+    fn a_narrow_area_shrinks_both_minima_in_proportion() {
+        // 400 px cannot hold 320 + 280: both minima scale by 400/600,
+        // the split stays proportional and never overflows the area,
+        // whatever extreme size was saved.
+        for saved in [Some(10.0), Some(200.0), Some(5000.0), None] {
+            let extent = pane_extent(saved, 520.0, 400.0, Orientation::SideBySide);
+            assert!(
+                (extent - 320.0 * 400.0 / 600.0).abs() < 0.01,
+                "saved {saved:?} gave {extent}"
+            );
+            assert!(extent <= 400.0 && 400.0 - extent > 0.0);
+        }
+        // Same stacked: 330 px against 240 + 200 minima.
+        let extent = pane_extent(Some(10.0), 320.0, 330.0, Orientation::Stacked);
+        assert!((extent - 240.0 * 330.0 / 440.0).abs() < 0.01);
+        assert!(extent <= 330.0 && 330.0 - extent > 0.0);
     }
 }

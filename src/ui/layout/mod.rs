@@ -547,10 +547,15 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
                 Orientation::Stacked,
             )
         };
-        let extent = pane_extent(saved, default, total);
-        let request = container(request_pane(state, t)).style(canvas_style);
+        let extent = pane_extent(saved, default, total, orientation);
+        // Clipped to their own bounds: no pane's content (a long URL,
+        // say) ever paints over its neighbour.
+        let request = container(request_pane(state, t))
+            .style(canvas_style)
+            .clip(true);
         let response = container(response::pane(tab, t))
             .style(canvas_style)
+            .clip(true)
             .width(Length::Fill)
             .height(Length::Fill);
         let split: Element<Message> = if side_by_side {

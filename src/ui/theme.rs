@@ -72,8 +72,14 @@ pub const TAB_STRIP_HEIGHT: f32 = 36.0;
 pub const SIDE_BY_SIDE_MIN_WIDTH: f32 = 1280.0;
 /// Default request pane size: its width side by side, its height stacked.
 pub const REQUEST_PANE: iced::Size = iced::Size::new(520.0, 320.0);
-/// Neither pane can be dragged smaller than this.
-pub const MIN_PANE: f32 = 160.0;
+/// Smallest readable request pane: its width side by side (method badge
+/// plus a usable URL), its height stacked. A saved size or a splitter
+/// drag below this is clamped up when the split is laid out.
+pub const MIN_REQUEST_PANE: iced::Size = iced::Size::new(320.0, 240.0);
+/// Smallest readable response pane, likewise: width side by side,
+/// height stacked. The request pane never grows past the point where
+/// the response would drop below this.
+pub const MIN_RESPONSE_PANE: iced::Size = iced::Size::new(280.0, 200.0);
 /// The panes' area in a 1440 × 900 window, for turning an old split ratio
 /// into a size.
 pub const REFERENCE_PANES: iced::Size = iced::Size::new(1136.0, 748.0);

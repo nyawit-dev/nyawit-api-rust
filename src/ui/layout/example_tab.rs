@@ -52,12 +52,22 @@ fn split_geometry(
     if side_by_side {
         (
             Orientation::SideBySide,
-            pane_extent(request_width, REQUEST_PANE.width, size.width),
+            pane_extent(
+                request_width,
+                REQUEST_PANE.width,
+                size.width,
+                Orientation::SideBySide,
+            ),
         )
     } else {
         (
             Orientation::Stacked,
-            pane_extent(request_height, REQUEST_PANE.height, size.height),
+            pane_extent(
+                request_height,
+                REQUEST_PANE.height,
+                size.height,
+                Orientation::Stacked,
+            ),
         )
     }
 }
@@ -82,8 +92,11 @@ fn split_panes<'a>(
             prefs.request_height,
             size,
         );
-        let request = container(request());
+        // Clipped to their own bounds: the URL text never paints over
+        // (or under) the response pane.
+        let request = container(request()).clip(true);
         let response = container(response())
+            .clip(true)
             .width(Length::Fill)
             .height(Length::Fill);
         let split: Element<Message> = if side_by_side {
@@ -180,7 +193,12 @@ fn method_badge<'a>(t: &'a Tokens, method: &str) -> Element<'a, Message> {
 }
 
 fn url_box<'a>(t: &'a Tokens, content: Element<'a, Message>) -> Element<'a, Message> {
+    // Clipped to the box: the read-only URL is a no-wrap text, which
+    // iced draws at its full text width; without a clip it painted
+    // straight across the splitter into the response pane whenever
+    // the request pane was narrower than the URL.
     container(content)
+        .clip(true)
         .height(CONTROL_XL)
         .padding([0.0, SPACE_MD])
         .align_y(Alignment::Center)
@@ -822,6 +840,25 @@ mod split_tests {
         let (orientation, extent) = split_geometry(false, Some(420.0), Some(260.0), size);
         assert_eq!(orientation, Orientation::Stacked);
         assert_eq!(extent, 260.0);
+    }
+
+    #[test]
+    fn an_extreme_saved_size_never_squeezes_the_example_panes() {
+        let size = iced::Size::new(1000.0, 700.0);
+        // The reported screenshot: a tiny saved width left the example
+        // request pane a sliver and its URL painted across the splitter
+        // into the response pane (the clip now stops that at any width;
+        // this clamp also keeps the pane readable).
+        assert_eq!(split_geometry(true, Some(50.0), None, size).1, 320.0);
+        assert_eq!(split_geometry(true, Some(950.0), None, size).1, 720.0);
+        assert_eq!(split_geometry(false, None, Some(35.0), size).1, 240.0);
+        assert_eq!(split_geometry(false, None, Some(665.0), size).1, 500.0);
+        // A narrow area shrinks both minima in proportion, no overflow.
+        let narrow = iced::Size::new(400.0, 330.0);
+        let extent = split_geometry(true, Some(50.0), None, narrow).1;
+        assert!((extent - 320.0 * 400.0 / 600.0).abs() < 0.01);
+        let extent = split_geometry(false, None, Some(35.0), narrow).1;
+        assert!((extent - 240.0 * 330.0 / 440.0).abs() < 0.01);
     }
 
     #[test]
