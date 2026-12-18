@@ -20,22 +20,110 @@ use nyawit_core::text::human_size;
 /// paste never adds parsing time to iced's own input shaping.
 const ASYNC_IMPORT_LEN: usize = 256 * 1024;
 
-/// The active tab as a cURL command. `{{variables}}` are filled from the
-/// active environment, so the command runs as copied, unless the user
-/// asked to keep them.
-fn export_curl(state: &AppState) -> Result<String, String> {
+/// The Generate Code snippet for `source` at `target`.
+/// `{{variables}}` are filled from the active environment (Bruno's
+/// Interpolate Variables), so the snippet runs as copied, unless the
+/// user asked to keep them.
+fn generate_code(
+    state: &AppState,
+    source: &crate::app::CodegenSource,
+    target: nyawit_formats::codegen::CodeTarget,
+) -> Result<String, String> {
+    use crate::app::CodegenSource;
+    let (request, collection_id) = match source {
+        CodegenSource::ActiveTab => {
+            let tab = state.tabs.active_tab();
+            let collection_id = tab
+                .saved_as
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .or_else(|| tab.example.as_ref().map(|open| open.collection_id.clone()));
+            (tab.to_request(), collection_id)
+        }
+        CodegenSource::Example {
+            collection_id,
+            request_id,
+            index,
+        } => {
+            let example = state
+                .requests
+                .get(collection_id)
+                .and_then(|requests| requests.iter().find(|r| r.id == *request_id))
+                .and_then(|request| request.examples.get(*index))
+                .ok_or_else(|| "Example not found".to_owned())?;
+            let mut saved = crate::domain::collection::SavedRequest::new_in(
+                collection_id.clone(),
+                example.name.clone(),
+            );
+            saved.method = example.request.method.clone();
+            saved.url.clone_from(&example.request.url);
+            saved.headers.clone_from(&example.request.headers);
+            saved.params.clone_from(&example.request.params);
+            saved.body_type = example.request.body_type.clone();
+            saved.body.clone_from(&example.request.body);
+            (saved.into(), Some(collection_id.clone()))
+        }
+    };
     let env = if state.chrome.curl_keep_variables {
         None
     } else {
-        let collection_id = state
-            .tabs
-            .active_tab()
-            .saved_as
-            .as_ref()
-            .map(|(id, _)| id.clone());
         state.scoped_env_for(collection_id.as_deref())
     };
-    curl::export(&state.tabs.active_tab().to_request().resolve(env.as_ref()))
+    nyawit_formats::codegen::generate_target(&request.resolve(env.as_ref()), target)
+}
+
+/// Open Bruno's Generate Code dialog for `source`, at the target last
+/// picked (Shell/curl the first time, as Bruno defaults).
+fn open_codegen(state: &mut AppState, source: crate::app::CodegenSource, title: String) {
+    let target = state
+        .chrome
+        .codegen_target
+        .unwrap_or(nyawit_formats::codegen::CodeTarget::ShellCurl);
+    match generate_code(state, &source, target) {
+        Ok(command) => {
+            state.codegen_dialog = Some(crate::app::CodegenDialog {
+                title,
+                source,
+                target,
+                command,
+            });
+        }
+        Err(err) => state.status_message = Some(err),
+    }
+}
+
+/// The example row menu's Generate Code.
+pub(super) fn open_codegen_example(
+    state: &mut AppState,
+    collection_id: String,
+    request_id: String,
+    index: usize,
+) {
+    open_codegen(
+        state,
+        crate::app::CodegenSource::Example {
+            collection_id,
+            request_id,
+            index,
+        },
+        "Generate Code - Example".to_owned(),
+    );
+}
+
+/// Regenerate the open dialog's snippet after a picker change.
+fn regenerate_codegen(state: &mut AppState) {
+    let Some(dialog) = &state.codegen_dialog else {
+        return;
+    };
+    let (source, target) = (dialog.source.clone(), dialog.target);
+    match generate_code(state, &source, target) {
+        Ok(command) => {
+            if let Some(dialog) = &mut state.codegen_dialog {
+                dialog.command = command;
+            }
+        }
+        Err(err) => state.status_message = Some(err),
+    }
 }
 
 /// Sends the active tab unless its URL is empty, and records what went out
@@ -1059,26 +1147,47 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             };
             tab.body_editor.set_indent_style(style);
         }
-        RequestMsg::ExportCurl => match export_curl(state) {
-            Ok(cmd) => {
-                state.curl_modal_command = cmd;
-                state.curl_modal_open = true;
+        RequestMsg::ExportCurl => {
+            let title = if state.tabs.active_tab().is_example() {
+                "Generate Code - Example"
+            } else {
+                "Generate Code"
+            };
+            open_codegen(
+                state,
+                crate::app::CodegenSource::ActiveTab,
+                title.to_owned(),
+            );
+        }
+        RequestMsg::CodegenLanguageChanged(language) => {
+            if let Some(target) = nyawit_formats::codegen::CodeTarget::first_of(&language) {
+                state.chrome.codegen_target = Some(target);
+                if let Some(dialog) = &mut state.codegen_dialog {
+                    dialog.target = target;
+                }
+                regenerate_codegen(state);
             }
-            Err(err) => state.status_message = Some(err),
-        },
+        }
+        RequestMsg::CodegenTargetChanged(target) => {
+            state.chrome.codegen_target = Some(target);
+            if let Some(dialog) = &mut state.codegen_dialog {
+                dialog.target = target;
+            }
+            regenerate_codegen(state);
+        }
         RequestMsg::CurlKeepVariablesToggled => {
             state.chrome.curl_keep_variables = !state.chrome.curl_keep_variables;
-            match export_curl(state) {
-                Ok(cmd) => state.curl_modal_command = cmd,
-                Err(err) => state.status_message = Some(err),
-            }
+            regenerate_codegen(state);
         }
         RequestMsg::CloseCurlModal => {
-            state.curl_modal_open = false;
+            state.codegen_dialog = None;
         }
         RequestMsg::CopyCurlToClipboard => {
-            let cmd = state.curl_modal_command.clone();
-            state.status_message = Some("cURL command copied!".to_owned());
+            let cmd = state
+                .codegen_dialog
+                .as_ref()
+                .map_or_else(String::new, |dialog| dialog.command.clone());
+            state.status_message = Some("Code copied!".to_owned());
             return iced::clipboard::write::<Message>(cmd);
         }
         RequestMsg::BodyTypeChanged(b) => {
@@ -1428,7 +1537,7 @@ fn toggle_js_comments(text: &str) -> String {
 /// Parse a bulk-edit text block into key/value rows. One entry per line,
 /// `Key: Value` (params also accept `key=value`, and spell line breaks
 /// `%0A`/`%0D`); a leading `#` disables the row.
-fn parse_bulk_kv(text: &str, params: bool) -> Vec<crate::domain::request::KeyValue> {
+pub(super) fn parse_bulk_kv(text: &str, params: bool) -> Vec<crate::domain::request::KeyValue> {
     let unescape = |s: &str| {
         if params {
             unescape_line_breaks(s)
@@ -1468,7 +1577,10 @@ fn parse_bulk_kv(text: &str, params: bool) -> Vec<crate::domain::request::KeyVal
         .collect()
 }
 
-fn serialize_bulk_kv(items: &[crate::domain::request::KeyValue], params: bool) -> String {
+pub(super) fn serialize_bulk_kv(
+    items: &[crate::domain::request::KeyValue],
+    params: bool,
+) -> String {
     let escape = |s: &str| {
         if params {
             escape_line_breaks(s)

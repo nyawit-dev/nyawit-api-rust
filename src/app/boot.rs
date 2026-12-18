@@ -728,9 +728,9 @@ pub(crate) fn remap_ids(state: &mut AppState, map: &HashMap<String, String>) {
             remap(&mut example.request_id);
         }
     }
-    state.sidebar.collapsed_examples = state
+    state.sidebar.expanded_examples = state
         .sidebar
-        .collapsed_examples
+        .expanded_examples
         .drain()
         .map(|mut id| {
             remap(&mut id);
@@ -1047,8 +1047,7 @@ pub(crate) fn load(data_dir: PathBuf) -> AppState {
         git_active_repo,
         git_repo_summaries: Vec::new(),
         git_clone_url: String::new(),
-        curl_modal_open: false,
-        curl_modal_command: String::new(),
+        codegen_dialog: None,
         import_dialog_open: false,
         importing: false,
         url_import: Default::default(),

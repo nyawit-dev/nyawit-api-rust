@@ -25,6 +25,31 @@ pub(crate) mod update;
 
 pub(crate) use boot::data_dir;
 
+/// Bruno's Generate Code dialog: the picked target and the snippet
+/// generated for its source, regenerated on every picker change.
+#[derive(Debug, Clone)]
+pub struct CodegenDialog {
+    /// "Generate Code" for a request, "Generate Code - Example" for
+    /// an example, as Bruno titles them.
+    pub title: String,
+    pub source: CodegenSource,
+    pub target: nyawit_formats::codegen::CodeTarget,
+    pub command: String,
+}
+
+/// What a Generate Code dialog generates from.
+#[derive(Debug, Clone)]
+pub enum CodegenSource {
+    /// The active tab (a request, or an example tab's request).
+    ActiveTab,
+    /// One saved example, from its sidebar menu.
+    Example {
+        collection_id: String,
+        request_id: String,
+        index: usize,
+    },
+}
+
 /// Transient state of the main window's chrome. Never persisted.
 #[derive(Debug, Default)]
 pub struct Chrome {
@@ -34,8 +59,11 @@ pub struct Chrome {
     pub window: Option<iced::Size>,
     /// The tab strip's horizontal scroll, for its edge fades.
     pub strip: StripScroll,
-    /// Copy as cURL keeps `{{variables}}` instead of filling them in.
+    /// Generate Code keeps `{{variables}}` instead of filling them in
+    /// (Bruno's Interpolate Variables, inverted).
     pub curl_keep_variables: bool,
+    /// The Generate Code target last picked, as Bruno remembers it.
+    pub codegen_target: Option<nyawit_formats::codegen::CodeTarget>,
     /// Why the last update check failed, for a quiet note in Settings.
     #[cfg(feature = "self-update")]
     pub update_check_error: Option<String>,
@@ -157,8 +185,8 @@ pub struct AppState {
     pub git_active_repo: String,
     pub git_repo_summaries: Vec<crate::message::RepoSummary>,
     pub git_clone_url: String,
-    pub curl_modal_open: bool,
-    pub curl_modal_command: String,
+    /// Bruno's Generate Code dialog, when open.
+    pub codegen_dialog: Option<CodegenDialog>,
     /// Import-command dialog: clipboard/file import that bypasses text
     /// widgets entirely (pasting megabytes into an input freezes iced's
     /// per-grapheme shaping for minutes — see `URL_GUARD_LEN`).
@@ -285,7 +313,7 @@ impl AppState {
             || self.sidebar.collection_location.is_some()
             || self.sidebar.import_clash.is_some()
             || self.refresh.is_some()
-            || self.curl_modal_open
+            || self.codegen_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
             || self.collab_dialog.is_some()

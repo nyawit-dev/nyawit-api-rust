@@ -676,7 +676,7 @@ pub(super) fn apply(
     state.save_dialog = None;
     state.workspace_dialog = None;
     state.collab_dialog = None;
-    state.curl_modal_open = false;
+    state.codegen_dialog = None;
     state.import_dialog_open = false;
     state.importing = false;
     state.url_import = Default::default();

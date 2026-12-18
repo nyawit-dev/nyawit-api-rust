@@ -33,7 +33,6 @@ pub enum RowKind {
         collection_id: String,
         request_id: String,
         index: usize,
-        status: u16,
     },
     /// Stands in for the children of an open collection or folder that has none.
     Empty {
@@ -170,7 +169,7 @@ impl<'a> Index<'a> {
         }
         for request in requests {
             let examples_expanded = (!request.examples.is_empty())
-                .then(|| !state.sidebar.collapsed_examples.contains(&request.id));
+                .then(|| state.sidebar.expanded_examples.contains(&request.id));
             out.push(Row {
                 id: request.id.clone(),
                 name: request.name.clone(),
@@ -193,7 +192,6 @@ impl<'a> Index<'a> {
                         collection_id: request.collection_id.clone(),
                         request_id: request.id.clone(),
                         index,
-                        status: example.response.status,
                     },
                 });
             }
@@ -223,13 +221,13 @@ pub fn fingerprint(state: &AppState) -> u64 {
         for r in requests {
             (&r.id, &r.group_id, r.sort_order, &r.name, r.method.as_str()).hash(&mut h);
             for example in &r.examples {
-                (&example.name, example.response.status).hash(&mut h);
+                example.name.hash(&mut h);
             }
         }
     }
-    let collapsed_examples = state
+    let expanded_examples = state
         .sidebar
-        .collapsed_examples
+        .expanded_examples
         .iter()
         .map(|id| {
             let mut one = FxHasher::default();
@@ -237,7 +235,7 @@ pub fn fingerprint(state: &AppState) -> u64 {
             one.finish()
         })
         .fold(0, u64::wrapping_add);
-    collapsed_examples.hash(&mut h);
+    expanded_examples.hash(&mut h);
     let expanded = state
         .sidebar
         .expanded

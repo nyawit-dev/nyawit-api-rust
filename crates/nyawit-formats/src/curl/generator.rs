@@ -11,10 +11,10 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let body = body_args(&req.body)?;
     let mut parts = Vec::new();
     match (&req.method, body.is_empty()) {
-        (HttpMethod::Get, true) => {}
         // `--request HEAD` makes curl wait for a body that never comes.
         (HttpMethod::Head, true) => parts.push("--head".to_owned()),
-        // Without `--request`, curl sends any body as a POST.
+        // Bruno's Generate Code always names the method, GET included;
+        // without `--request`, curl would send any body as a POST.
         (method, _) => parts.push(format!("--request {method}")),
     }
     parts.push(format!("--url {}", shell_escape(&req.full_url())));
@@ -35,7 +35,12 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         parts.extend(cookie_arg(cookies));
     }
     parts.extend(body);
-    Ok(format!("curl \\\n  {}", parts.join(" \\\n  ")))
+    let (first, rest) = parts.split_first().expect("the method part");
+    if rest.is_empty() {
+        Ok(format!("curl {first}"))
+    } else {
+        Ok(format!("curl {first} \\\n  {}", rest.join(" \\\n  ")))
+    }
 }
 
 /// An empty value is written `Name;`: curl reads `Name:` as "don't send it".
@@ -236,7 +241,7 @@ mod tests {
         let req = resolved(Auth::None, ResolvedBody::Json("{\"a\":1}".into()));
         assert_eq!(
             export(&req).unwrap(),
-            "curl \\\n  --request POST \\\n  --url 'https://x.io/a?q=a%20b' \\\n  \
+            "curl --request POST \\\n  --url 'https://x.io/a?q=a%20b' \\\n  \
              --header 'X-Tag: 1' \\\n  --data-raw '{\"a\":1}'"
         );
     }
@@ -292,7 +297,7 @@ mod tests {
         let mut req = resolved(Auth::None, ResolvedBody::None);
         req.method = HttpMethod::Head;
         let cmd = export(&req).unwrap();
-        assert!(cmd.starts_with("curl \\\n  --head \\\n  --url "), "{cmd}");
+        assert!(cmd.starts_with("curl --head \\\n  --url "), "{cmd}");
         assert!(!cmd.contains("--request"), "{cmd}");
     }
 

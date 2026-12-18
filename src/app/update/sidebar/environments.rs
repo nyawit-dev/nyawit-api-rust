@@ -573,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn the_curl_dialog_resolves_variables_unless_asked_to_keep_them() {
+    fn the_codegen_dialog_resolves_variables_unless_asked_to_keep_them() {
         let dir = crate::test_support::TempDir::new("curl-vars");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         send(&mut state, SidebarMsg::EnvironmentCreated);
@@ -598,22 +598,14 @@ mod tests {
             crate::message::RequestMsg::UrlChanged("{{base}}/users".into()),
         );
         request(&mut state, crate::message::RequestMsg::ExportCurl);
-        assert!(
-            state
-                .curl_modal_command
-                .contains("https://api.example/users"),
-            "{}",
-            state.curl_modal_command
-        );
+        let command = &state.codegen_dialog.as_ref().unwrap().command;
+        assert!(command.contains("https://api.example/users"), "{command}");
         request(
             &mut state,
             crate::message::RequestMsg::CurlKeepVariablesToggled,
         );
-        assert!(
-            state.curl_modal_command.contains("{{base}}/users"),
-            "{}",
-            state.curl_modal_command
-        );
+        let command = &state.codegen_dialog.as_ref().unwrap().command;
+        assert!(command.contains("{{base}}/users"), "{command}");
     }
 
     fn coll_row(state: &crate::app::AppState, index: usize) -> String {

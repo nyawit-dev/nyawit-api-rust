@@ -5,8 +5,8 @@ use rust_i18n::t;
 
 use crate::app::AppState;
 use crate::message::{
-    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, RunnerMsg, SidebarMsg,
-    WorkspaceMsg,
+    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, ResponseMsg, RunnerMsg,
+    SidebarMsg, WorkspaceMsg,
 };
 use crate::state::sidebar::{DeleteTarget, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
@@ -121,7 +121,66 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 collection_id: collection_id.clone(),
             }));
         }
-        RowKind::Example { .. } | RowKind::Empty { .. } => {}
+        // Bruno's example menu, in its order.
+        RowKind::Example {
+            collection_id,
+            request_id,
+            index,
+        } => {
+            let (collection_id, request_id, index) =
+                (collection_id.clone(), request_id.clone(), *index);
+            entries.push(
+                Item::new(
+                    "Rename",
+                    Message::Response(ResponseMsg::ExampleRenameAsked {
+                        collection_id: collection_id.clone(),
+                        request_id: request_id.clone(),
+                        index,
+                    }),
+                )
+                .icon(icons::edit())
+                .into(),
+            );
+            entries.push(
+                Item::new(
+                    "Clone",
+                    Message::Response(ResponseMsg::ExampleCloneAsked {
+                        collection_id: collection_id.clone(),
+                        request_id: request_id.clone(),
+                        index,
+                    }),
+                )
+                .icon(icons::copy())
+                .into(),
+            );
+            entries.push(
+                Item::new(
+                    "Generate Code",
+                    Message::Response(ResponseMsg::ExampleGenerateCode {
+                        collection_id: collection_id.clone(),
+                        request_id: request_id.clone(),
+                        index,
+                    }),
+                )
+                .icon(icons::code())
+                .into(),
+            );
+            entries.push(Entry::Separator);
+            entries.push(
+                Item::new(
+                    "Delete",
+                    Message::Response(ResponseMsg::ExampleDeleteAsked {
+                        collection_id,
+                        request_id,
+                        index,
+                    }),
+                )
+                .icon(icons::trash())
+                .styled(t.on_raised.status.error, UI_FONT)
+                .into(),
+            );
+        }
+        RowKind::Empty { .. } => {}
     }
     menu::panel(t, entries, ROW_MENU_WIDTH)
 }

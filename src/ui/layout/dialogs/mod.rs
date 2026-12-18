@@ -1,7 +1,7 @@
 //! The app's dialogs on one raised shell: title row, body, right-aligned
 //! footer. Esc and a click on the scrim dismiss them.
 
-use iced::widget::{Space, Text, column, container, row, text};
+use iced::widget::{Space, Text, checkbox, column, container, pick_list, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use rust_i18n::t;
@@ -37,7 +37,8 @@ pub(super) use workspaces::workspace_dialog;
 const NARROW: f32 = 420.0;
 const MEDIUM: f32 = 480.0;
 const WIDE: f32 = 560.0;
-const COMMAND_HEIGHT: f32 = 200.0;
+const COMMAND_HEIGHT: f32 = 320.0;
+const CODEGEN_WIDTH: f32 = 800.0;
 const OPTION_ROW: f32 = 52.0;
 /// The free height above and below a dialog, 11 to 17: the mockup's Save
 /// dialog sits 176 px down a 900 px window.
@@ -556,17 +557,110 @@ pub(super) fn restore_confirm_dialog(state: &AppState) -> Element<'_, Message> {
     .view(t)
 }
 
-pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
+/// Bruno's Generate Code dialog: a language picker with variant
+/// pills, the Interpolate Variables checkbox, and the snippet with a
+/// copy button. No footer; the X (or Esc) closes it.
+pub(super) fn codegen_modal(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
-    let command = state.curl_modal_command.as_str();
+    let Some(dialog) = &state.codegen_dialog else {
+        return Space::new().into();
+    };
+    let command = dialog.command.as_str();
     // A plain text view shapes everything it shows: a huge export gets a
-    // capped preview, while Copy still takes the whole command.
+    // capped preview, while Copy still takes the whole snippet.
     let head = crate::services::format::head_capped(command, crate::consts::EXPORT_PREVIEW_BYTES);
-    let mut body = column![];
+    let languages: Vec<&'static str> = nyawit_formats::codegen::CodeTarget::languages()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let picker = pick_list(
+        languages,
+        Some(dialog.target.language()),
+        |language: &str| Message::Request(RequestMsg::CodegenLanguageChanged(language.to_owned())),
+    )
+    .text_size(TEXT_SM)
+    .padding([5, 10])
+    .style(crate::ui::styles::pick_list)
+    .width(140);
+    let mut controls = row![picker].spacing(SPACE_MD).align_y(Alignment::Center);
+    // Variant pills, only where Bruno offers more than one client.
+    let variants = nyawit_formats::codegen::CodeTarget::languages()
+        .into_iter()
+        .find(|(name, _)| *name == dialog.target.language())
+        .map_or(&[][..], |(_, targets)| targets);
+    if variants.len() > 1 {
+        for target in variants {
+            let active = *target == dialog.target;
+            let pill = button_on(
+                t,
+                Surface::Raised,
+                target.variant(),
+                if active {
+                    Variant::Secondary
+                } else {
+                    Variant::Ghost
+                },
+                Size::Regular,
+            )
+            .on_press(Message::Request(RequestMsg::CodegenTargetChanged(*target)));
+            controls = controls.push(pill);
+        }
+    }
+    let interpolate = checkbox(!state.chrome.curl_keep_variables)
+        .label("Interpolate Variables")
+        .on_toggle(|_| Message::Request(RequestMsg::CurlKeepVariablesToggled))
+        .size(14)
+        .spacing(SPACE_MD)
+        .text_size(TEXT_SM)
+        .style(move |_, status| {
+            use iced::widget::checkbox::Status;
+            let checked = matches!(
+                status,
+                Status::Active { is_checked: true }
+                    | Status::Hovered { is_checked: true }
+                    | Status::Disabled { is_checked: true }
+            );
+            iced::widget::checkbox::Style {
+                background: Background::Color(if checked {
+                    crate::ui::components::button::BRUNO_ORANGE
+                } else {
+                    t.surface
+                }),
+                icon_color: Color::WHITE,
+                border: Border {
+                    color: if checked {
+                        crate::ui::components::button::BRUNO_ORANGE
+                    } else {
+                        t.border_strong
+                    },
+                    width: if checked { 0.0 } else { HAIRLINE },
+                    radius: crate::ui::theme::RADIUS_XS.into(),
+                },
+                text_color: Some(t.text),
+            }
+        });
+    controls = controls
+        .push(Space::new().width(Length::Fill))
+        .push(interpolate);
+    let copy = tooltip(
+        t,
+        icon_button(t, icons::copy(), IconSize::Medium)
+            .on_press(Message::Request(RequestMsg::CopyCurlToClipboard)),
+        "Copy".to_owned(),
+        None,
+    );
+    let shown = scroll::both(
+        t,
+        container(text(head).font(MONO).size(TEXT_SM).color(t.text))
+            .padding([SPACE_MD + 2.0, SPACE_LG]),
+    )
+    .width(Length::Fill)
+    .height(COMMAND_HEIGHT);
+    let mut body = column![controls, Space::new().height(SPACE_LG)];
     if head.len() < command.len() {
         body = body.push(
             text(format!(
-                "Showing {} of {}; Copy takes the full command.",
+                "Showing {} of {}; Copy takes the full snippet.",
                 nyawit_core::text::human_size(head.len()),
                 nyawit_core::text::human_size(command.len()),
             ))
@@ -575,48 +669,25 @@ pub(super) fn curl_modal(state: &AppState) -> Element<'_, Message> {
         );
         body = body.push(Space::new().height(SPACE_MD));
     }
-    let shown = scroll::both(
+    body = body.push(panel(
         t,
-        container(text(head).font(MONO).size(TEXT_SM).color(t.text))
-            .padding([SPACE_MD + 2.0, SPACE_LG]),
-    )
-    .width(Length::Fill)
-    .height(COMMAND_HEIGHT);
-    let keep = crate::ui::settings::setting_row(
-        t,
-        t!("dialog.keep_variables").to_string(),
-        t!("dialog.keep_variables_desc").to_string(),
-        crate::ui::settings::switch(
-            t,
-            state.chrome.curl_keep_variables,
-            Message::Request(RequestMsg::CurlKeepVariablesToggled),
-        ),
-    );
-    body = body
-        .push(panel(t, shown))
-        .push(Space::new().height(SPACE_XL))
-        .push(keep);
-    let copy = button_with_icon(
-        t,
-        icons::copy(),
-        t!("dialog.copy").to_string(),
-        Variant::Primary,
-        Size::Large,
-    )
-    .on_press(Message::Request(RequestMsg::CopyCurlToClipboard));
+        column![
+            row![Space::new().width(Length::Fill), copy]
+                .padding(Padding {
+                    top: SPACE_XS,
+                    right: SPACE_XS,
+                    ..Padding::ZERO
+                })
+                .align_y(Alignment::Center),
+            shown,
+        ],
+    ));
     Dialog {
-        width: WIDE,
-        title: title(t, t!("dialog.copy_as_curl").to_string()),
+        width: CODEGEN_WIDTH,
+        title: title(t, dialog.title.clone()),
         subtitle: None,
         body: body.into(),
-        footer: vec![
-            cancel(
-                t,
-                t!("dialog.close").to_string(),
-                Message::Request(RequestMsg::CloseCurlModal),
-            ),
-            copy.into(),
-        ],
+        footer: vec![],
         dismiss: Message::Request(RequestMsg::CloseCurlModal),
     }
     .view(t)
@@ -688,61 +759,97 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
 static IMPORT_KEY: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::ui::components::tooltip::shortcut("I"));
 
-/// Bruno's response example dialog: saving names a new example;
-/// editing one (from its tab's Edit Example) renames it, edits the
-/// description, or deletes it. Viewing lives in the example tab.
+/// Bruno's example dialogs: Save Response as Example (name and
+/// description, Create Example), Rename Example, and the Delete
+/// Example confirmation. Editing the example itself is the example
+/// tab's inline mode.
 pub(super) fn example_dialog(state: &AppState) -> Element<'_, Message> {
+    use crate::state::sidebar::ExampleDialogMode;
     let t = state.tokens();
     let Some(dialog) = &state.example_dialog else {
         return Space::new().into();
     };
     let send = Message::Response;
-    let name = locations::name_field(t, "Example Name".to_owned(), &dialog.name)
-        .on_input(move |s| send(ResponseMsg::ExampleNameChanged(s)))
-        .on_submit(send(ResponseMsg::ExampleSaveConfirmed));
-    let body = column![
-        locations::translated_label(t, "Example Name*".to_owned()),
-        name,
-        Space::new().height(SPACE_XL),
-        locations::translated_label(t, "Description".to_owned()),
-        locations::name_field(t, "Description".to_owned(), &dialog.description)
-            .on_input(move |s| send(ResponseMsg::ExampleDescriptionChanged(s))),
-    ];
-    let mut footer = vec![cancel(
+    let cancel_button = cancel(
         t,
         t!("dialog.cancel").to_string(),
         send(ResponseMsg::ExampleDialogClosed),
-    )];
-    if dialog.index.is_some() {
-        footer.push(danger(
+    );
+    let bruno_confirm = |label: &str, message: Message| -> Element<'_, Message> {
+        button_on(
             t,
-            "Delete".to_owned(),
-            send(ResponseMsg::ExampleDeleted),
-        ));
-        footer.push(confirm(
-            t,
-            "Save".to_owned(),
-            send(ResponseMsg::ExampleSaveConfirmed),
-        ));
-    } else {
-        footer.push(confirm(
-            t,
-            "Create Example".to_owned(),
-            send(ResponseMsg::ExampleSaveConfirmed),
-        ));
-    }
+            Surface::Raised,
+            label.to_owned(),
+            Variant::Bruno,
+            Size::Large,
+        )
+        .on_press(message)
+        .into()
+    };
+    let (title_text, body, footer): (String, Element<'_, Message>, Vec<Element<'_, Message>>) =
+        match dialog.mode {
+            ExampleDialogMode::Create => {
+                let name = locations::name_field(t, "Example Name".to_owned(), &dialog.name)
+                    .on_input(move |s| send(ResponseMsg::ExampleNameChanged(s)))
+                    .on_submit(send(ResponseMsg::ExampleSaveConfirmed));
+                let body = column![
+                    locations::translated_label(t, "Example Name*".to_owned()),
+                    name,
+                    Space::new().height(SPACE_XL),
+                    locations::translated_label(t, "Description".to_owned()),
+                    locations::name_field(t, "Description".to_owned(), &dialog.description)
+                        .on_input(move |s| send(ResponseMsg::ExampleDescriptionChanged(s))),
+                ];
+                (
+                    "Save Response as Example".to_owned(),
+                    body.into(),
+                    vec![
+                        cancel_button,
+                        bruno_confirm("Create Example", send(ResponseMsg::ExampleSaveConfirmed)),
+                    ],
+                )
+            }
+            ExampleDialogMode::Rename => {
+                let name = locations::name_field(t, "Example Name".to_owned(), &dialog.name)
+                    .on_input(move |s| send(ResponseMsg::ExampleNameChanged(s)))
+                    .on_submit(send(ResponseMsg::ExampleSaveConfirmed));
+                let body = column![
+                    locations::translated_label(t, "Example Name".to_owned()),
+                    name,
+                ];
+                (
+                    "Rename Example".to_owned(),
+                    body.into(),
+                    vec![
+                        cancel_button,
+                        bruno_confirm("Rename", send(ResponseMsg::ExampleSaveConfirmed)),
+                    ],
+                )
+            }
+            ExampleDialogMode::Delete => (
+                "Delete Example".to_owned(),
+                paragraph(
+                    t,
+                    format!(
+                        "Are you sure you want to delete the example {}?",
+                        dialog.name
+                    ),
+                ),
+                vec![
+                    cancel_button,
+                    danger(t, "Delete".to_owned(), send(ResponseMsg::ExampleDeleted)),
+                ],
+            ),
+        };
     Dialog {
-        width: WIDE,
-        title: title(
-            t,
-            if dialog.index.is_some() {
-                "Edit Example".to_owned()
-            } else {
-                "Save Response as Example".to_owned()
-            },
-        ),
+        width: if dialog.mode == ExampleDialogMode::Create {
+            WIDE
+        } else {
+            MEDIUM
+        },
+        title: title(t, title_text),
         subtitle: None,
-        body: body.into(),
+        body,
         footer,
         dismiss: send(ResponseMsg::ExampleDialogClosed),
     }

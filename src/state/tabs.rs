@@ -282,6 +282,95 @@ pub struct ExampleTab {
     pub show_headers: bool,
     /// The example request's body, read-only with syntax highlighting.
     pub request_body_editor: NyawitEditor,
+    /// Bruno's inline Edit Example draft, while editing.
+    pub edit: Option<ExampleEdit>,
+}
+
+/// The draft behind Bruno's inline Edit Example: name and description
+/// over the request (method, URL, query, headers, body) and the
+/// response (status, headers, body), saved or cancelled as a whole.
+pub struct ExampleEdit {
+    pub name: String,
+    pub description_editor: text_editor::Content,
+    pub method: HttpMethod,
+    pub url: String,
+    pub params: Vec<KeyValue>,
+    pub headers: Vec<KeyValue>,
+    pub body_type: BodyType,
+    pub request_body_editor: NyawitEditor,
+    pub status: u16,
+    pub status_text: String,
+    pub response_headers: Vec<KeyValue>,
+    pub response_body_type: String,
+    pub response_body_editor: NyawitEditor,
+    /// The table currently in Bulk Edit, with its text.
+    pub bulk: Option<(crate::message::ExampleKvSection, text_editor::Content)>,
+}
+
+impl ExampleEdit {
+    fn new(example: &crate::domain::collection::RequestExample) -> Self {
+        let request_syntax = body_syntax_for(&example.request.body_type, &example.request.body);
+        let response_syntax = if example.response.body_type == "json" {
+            "json"
+        } else {
+            "txt"
+        };
+        Self {
+            name: example.name.clone(),
+            description_editor: text_editor::Content::with_text(&example.description),
+            method: example.request.method.clone(),
+            url: example.request.url.clone(),
+            params: example.request.params.clone(),
+            headers: example.request.headers.clone(),
+            body_type: example.request.body_type.clone(),
+            request_body_editor: NyawitEditor::new(&example.request.body, request_syntax, false),
+            status: example.response.status,
+            status_text: example.response.status_text.clone(),
+            response_headers: example.response.headers.clone(),
+            response_body_type: example.response.body_type.clone(),
+            response_body_editor: NyawitEditor::new(&example.response.body, response_syntax, false),
+            bulk: None,
+        }
+    }
+
+    /// The draft as the example it saves to.
+    pub fn into_example(self) -> crate::domain::collection::RequestExample {
+        use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
+        let keep = |rows: Vec<KeyValue>| {
+            rows.into_iter()
+                .filter(|row| !row.key.trim().is_empty())
+                .collect()
+        };
+        RequestExample {
+            name: self.name.trim().to_owned(),
+            description: self.description_editor.text(),
+            request: ExampleRequest {
+                method: self.method,
+                url: self.url,
+                headers: keep(self.headers),
+                params: keep(self.params),
+                body_type: self.body_type,
+                body: self.request_body_editor.content(),
+            },
+            response: ExampleResponse {
+                status: self.status,
+                status_text: self.status_text,
+                headers: keep(self.response_headers),
+                body_type: self.response_body_type,
+                body: self.response_body_editor.content(),
+            },
+        }
+    }
+
+    /// One table's rows, by section.
+    pub fn rows_mut(&mut self, section: crate::message::ExampleKvSection) -> &mut Vec<KeyValue> {
+        use crate::message::ExampleKvSection;
+        match section {
+            ExampleKvSection::Params => &mut self.params,
+            ExampleKvSection::RequestHeaders => &mut self.headers,
+            ExampleKvSection::ResponseHeaders => &mut self.response_headers,
+        }
+    }
 }
 
 impl ExampleTab {
@@ -302,7 +391,13 @@ impl ExampleTab {
             example,
             show_headers: false,
             request_body_editor,
+            edit: None,
         }
+    }
+
+    /// Enter Bruno's inline Edit Example with a fresh draft.
+    pub fn begin_edit(&mut self) {
+        self.edit = Some(ExampleEdit::new(&self.example));
     }
 
     /// Takes a fresh copy of the example (renamed, or shifted by a
@@ -421,6 +516,9 @@ pub struct RequestTabState {
     pub revealed: bool,
     pub is_loading: bool,
     pub modified: bool,
+    /// A transient tab Bruno names after its request (an example's Try:
+    /// "Untitled 1"): the strip shows that name, not the URL.
+    pub named_transient: bool,
     pub body_indent_tabs: bool,
     /// Viewer response read-only buatan Nyawit Dev, sama seperti editor
     /// script di atas.
@@ -831,6 +929,7 @@ impl RequestTabState {
             revealed: false,
             is_loading: false,
             modified: false,
+            named_transient: false,
             body_indent_tabs: false,
             response_editor: NyawitEditor::new("", "txt", true),
             response_viewer_lines: 0,
@@ -1239,6 +1338,10 @@ impl RequestTabState {
         self.response_editor.sync_theme();
         if let Some(example) = &mut self.example {
             example.request_body_editor.sync_theme();
+            if let Some(edit) = &mut example.edit {
+                edit.request_body_editor.sync_theme();
+                edit.response_body_editor.sync_theme();
+            }
         }
         self.pre_request_editor.sync_theme();
         self.test_editor.sync_theme();

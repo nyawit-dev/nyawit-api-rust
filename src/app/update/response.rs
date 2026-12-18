@@ -220,8 +220,154 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
         ResponseMsg::ExampleSaveConfirmed => confirm_example(state),
         ResponseMsg::ExampleDialogClosed => state.example_dialog = None,
         ResponseMsg::ExampleDeleted => delete_example(state),
-        ResponseMsg::ExampleTried => try_example(state),
+        ResponseMsg::ExampleTried => return try_example(state),
         ResponseMsg::ExampleEditOpened => edit_example(state),
+        ResponseMsg::ExampleEditCancelled => {
+            if let Some(open) = &mut state.tabs.active_tab_mut().example {
+                open.edit = None;
+            }
+        }
+        ResponseMsg::ExampleEditSaved => save_example_edit(state),
+        ResponseMsg::ExampleEditNameChanged(name) => {
+            if let Some(edit) = example_edit_mut(state) {
+                edit.name = name;
+            }
+        }
+        ResponseMsg::ExampleEditUrlChanged(url) => {
+            if let Some(edit) = example_edit_mut(state) {
+                edit.url = url;
+            }
+        }
+        ResponseMsg::ExampleEditMethodChanged(method) => {
+            if let Some(edit) = example_edit_mut(state) {
+                edit.method = method;
+            }
+        }
+        ResponseMsg::ExampleEditBodyTypeChanged(body_type) => {
+            if let Some(edit) = example_edit_mut(state) {
+                edit.body_type = body_type;
+            }
+        }
+        ResponseMsg::ExampleEditStatusChanged(label) => {
+            if let Some(edit) = example_edit_mut(state)
+                && let Some((code, text)) = label.split_once(' ')
+                && let Ok(code) = code.parse::<u16>()
+            {
+                edit.status = code;
+                text.clone_into(&mut edit.status_text);
+            }
+        }
+        ResponseMsg::ExampleEditKvToggled(section, id) => {
+            if let Some(edit) = example_edit_mut(state)
+                && let Some(row) = edit.rows_mut(section).iter_mut().find(|r| r.id == id)
+            {
+                row.enabled = !row.enabled;
+            }
+        }
+        ResponseMsg::ExampleEditKvChanged {
+            section,
+            id,
+            field,
+            value,
+        } => {
+            if let Some(edit) = example_edit_mut(state)
+                && let Some(row) = edit.rows_mut(section).iter_mut().find(|r| r.id == id)
+            {
+                match field {
+                    crate::message::KvField::Key => row.key = value,
+                    crate::message::KvField::Value => row.value = value,
+                }
+            }
+        }
+        ResponseMsg::ExampleEditKvRemoved(section, id) => {
+            if let Some(edit) = example_edit_mut(state) {
+                edit.rows_mut(section).retain(|r| r.id != id);
+            }
+        }
+        ResponseMsg::ExampleEditKvAppended {
+            section,
+            field,
+            value,
+        } => {
+            if let Some(edit) = example_edit_mut(state) {
+                let mut row = crate::domain::request::KeyValue {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    key: String::new(),
+                    value: String::new(),
+                    enabled: true,
+                };
+                match field {
+                    crate::message::KvField::Key => row.key = value,
+                    crate::message::KvField::Value => row.value = value,
+                }
+                edit.rows_mut(section).push(row);
+            }
+        }
+        ResponseMsg::ExampleEditBulkToggled(section) => toggle_example_bulk(state, section),
+        ResponseMsg::ExampleEditBulkEdited(section, action) => {
+            if let Some(edit) = example_edit_mut(state)
+                && let Some((open_section, editor)) = &mut edit.bulk
+                && *open_section == section
+            {
+                editor.perform(action);
+            }
+        }
+        ResponseMsg::ExampleEditDescriptionEdited(action) => {
+            if let Some(edit) = example_edit_mut(state) {
+                edit.description_editor.perform(action);
+            }
+        }
+        ResponseMsg::ExampleEditRequestBodyEdited(msg) => {
+            if let Some(edit) = example_edit_mut(state) {
+                return edit
+                    .request_body_editor
+                    .update(&msg)
+                    .map(|m| Message::Response(ResponseMsg::ExampleEditRequestBodyEdited(m)));
+            }
+        }
+        ResponseMsg::ExampleEditResponseBodyEdited(msg) => {
+            if let Some(edit) = example_edit_mut(state) {
+                return edit
+                    .response_body_editor
+                    .update(&msg)
+                    .map(|m| Message::Response(ResponseMsg::ExampleEditResponseBodyEdited(m)));
+            }
+        }
+        ResponseMsg::ExampleRenameAsked {
+            collection_id,
+            request_id,
+            index,
+        } => example_dialog_asked(
+            state,
+            collection_id,
+            request_id,
+            index,
+            crate::state::sidebar::ExampleDialogMode::Rename,
+        ),
+        ResponseMsg::ExampleDeleteAsked {
+            collection_id,
+            request_id,
+            index,
+        } => example_dialog_asked(
+            state,
+            collection_id,
+            request_id,
+            index,
+            crate::state::sidebar::ExampleDialogMode::Delete,
+        ),
+        ResponseMsg::ExampleCloneAsked {
+            collection_id,
+            request_id,
+            index,
+        } => clone_example(state, &collection_id, &request_id, index),
+        ResponseMsg::ExampleGenerateCode {
+            collection_id,
+            request_id,
+            index,
+        } => {
+            state.sidebar.context_menu = None;
+            super::request::open_codegen_example(state, collection_id, request_id, index);
+        }
         ResponseMsg::ExamplePaneSelected(headers) => {
             if let Some(example) = &mut state.tabs.active_tab_mut().example {
                 example.show_headers = headers;
@@ -816,6 +962,7 @@ fn save_as_example(state: &mut AppState) {
         collection_id,
         request_id,
         index: None,
+        mode: crate::state::sidebar::ExampleDialogMode::Create,
         name: if count == 0 {
             "example".to_owned()
         } else {
@@ -825,19 +972,151 @@ fn save_as_example(state: &mut AppState) {
     });
 }
 
-/// Bruno's Edit Example: the example dialog over the open example
-/// tab, for rename, description and delete.
+/// Bruno's Edit Example: inline edit mode on the open example tab.
 fn edit_example(state: &mut AppState) {
-    let Some(open) = &state.tabs.active_tab().example else {
+    if let Some(open) = &mut state.tabs.active_tab_mut().example {
+        open.begin_edit();
+    }
+}
+
+/// The active example tab's edit draft, while editing.
+fn example_edit_mut(state: &mut AppState) -> Option<&mut crate::state::tabs::ExampleEdit> {
+    state
+        .tabs
+        .active_tab_mut()
+        .example
+        .as_mut()
+        .and_then(|open| open.edit.as_mut())
+}
+
+/// Bruno's Bulk Edit link: the table becomes `Key: Value` lines and
+/// back, parsed with the same rules as the request tables.
+fn toggle_example_bulk(state: &mut AppState, section: crate::message::ExampleKvSection) {
+    let Some(edit) = example_edit_mut(state) else {
+        return;
+    };
+    let params = section == crate::message::ExampleKvSection::Params;
+    if let Some((open_section, editor)) = edit.bulk.take() {
+        if open_section == section {
+            *edit.rows_mut(section) = super::request::parse_bulk_kv(&editor.text(), params);
+            return;
+        }
+        let open_params = open_section == crate::message::ExampleKvSection::Params;
+        *edit.rows_mut(open_section) = super::request::parse_bulk_kv(&editor.text(), open_params);
+    }
+    let text = super::request::serialize_bulk_kv(edit.rows_mut(section), params);
+    edit.bulk = Some((
+        section,
+        iced::widget::text_editor::Content::with_text(&text),
+    ));
+}
+
+/// Save the inline edit draft over the saved example, as Bruno's
+/// Save does; an empty name keeps editing.
+fn save_example_edit(state: &mut AppState) {
+    let Some(open) = &mut state.tabs.active_tab_mut().example else {
+        return;
+    };
+    let (collection_id, request_id, index) = (
+        open.collection_id.clone(),
+        open.request_id.clone(),
+        open.index,
+    );
+    let Some(edit) = open.edit.take() else {
+        return;
+    };
+    if edit.name.trim().is_empty() {
+        open.edit = Some(edit);
+        state.status_message = Some("Example name is required".to_owned());
+        return;
+    }
+    // A table left in Bulk Edit saves its text, not its stale rows.
+    let mut edit = edit;
+    if let Some((section, editor)) = edit.bulk.take() {
+        let params = section == crate::message::ExampleKvSection::Params;
+        *edit.rows_mut(section) = super::request::parse_bulk_kv(&editor.text(), params);
+    }
+    let example = edit.into_example();
+    if let Some(saved) = state
+        .requests
+        .get_mut(&collection_id)
+        .and_then(|requests| requests.iter_mut().find(|r| r.id == request_id))
+        .and_then(|request| request.examples.get_mut(index))
+    {
+        *saved = example;
+    }
+    let dialog = crate::state::sidebar::ExampleDialog {
+        collection_id,
+        request_id,
+        index: Some(index),
+        mode: crate::state::sidebar::ExampleDialogMode::Rename,
+        name: String::new(),
+        description: String::new(),
+    };
+    sync_tab_examples(state, &dialog);
+    crate::app::boot::persist_workspace_folders(state);
+    state.status_message = Some("Example saved".to_owned());
+}
+
+/// The example row menu's Rename and Delete: Bruno's dialogs for one
+/// saved example.
+fn example_dialog_asked(
+    state: &mut AppState,
+    collection_id: String,
+    request_id: String,
+    index: usize,
+    mode: crate::state::sidebar::ExampleDialogMode,
+) {
+    state.sidebar.context_menu = None;
+    let Some(example) = state
+        .requests
+        .get(&collection_id)
+        .and_then(|requests| requests.iter().find(|r| r.id == request_id))
+        .and_then(|request| request.examples.get(index))
+    else {
         return;
     };
     state.example_dialog = Some(crate::state::sidebar::ExampleDialog {
-        collection_id: open.collection_id.clone(),
-        request_id: open.request_id.clone(),
-        index: Some(open.index),
-        name: open.example.name.clone(),
-        description: open.example.description.clone(),
+        collection_id,
+        request_id,
+        index: Some(index),
+        mode,
+        name: example.name.clone(),
+        description: example.description.clone(),
     });
+}
+
+/// Bruno's Clone: a "(Copy)" of the example right after it, opened.
+fn clone_example(state: &mut AppState, collection_id: &str, request_id: &str, index: usize) {
+    state.sidebar.context_menu = None;
+    let Some(request) = state
+        .requests
+        .get_mut(collection_id)
+        .and_then(|requests| requests.iter_mut().find(|r| r.id == request_id))
+    else {
+        return;
+    };
+    let Some(example) = request.examples.get(index).cloned() else {
+        return;
+    };
+    let mut copy = example;
+    let base = format!("{} (Copy)", copy.name);
+    let mut name = base.clone();
+    let mut n = 2;
+    while request.examples.iter().any(|e| e.name == name) {
+        name = format!("{base} {n}");
+        n += 1;
+    }
+    copy.name = name;
+    request.examples.insert(index + 1, copy);
+    let request = request.clone();
+    state
+        .sidebar
+        .expanded_examples
+        .insert(request_id.to_owned());
+    crate::app::boot::persist_workspace_folders(state);
+    state.tabs.open_example(&request, index + 1);
+    state.status_message = Some("Example cloned".to_owned());
 }
 
 /// The example Try acts on, cloned out of state: the open dialog's
@@ -905,6 +1184,11 @@ fn confirm_example(state: &mut AppState) {
             {
                 request.examples.push(example);
             }
+            // Bruno shows the new example nested under its request.
+            state
+                .sidebar
+                .expanded_examples
+                .insert(dialog.request_id.clone());
             sync_tab_examples(state, &dialog);
             crate::app::boot::persist_workspace_folders(state);
             state.status_message = Some("Example saved".to_owned());
@@ -948,15 +1232,27 @@ fn delete_example(state: &mut AppState) {
     state.status_message = Some("Example deleted".to_owned());
 }
 
-/// Bruno's Try: the example's request in a transient tab that is not
-/// saved anywhere and changes neither the request nor the example.
-fn try_example(state: &mut AppState) {
+/// Bruno's Try: the example's request in a transient tab named after
+/// the request ("Untitled 1"), sent at once; it is not saved anywhere
+/// and changes neither the request nor the example.
+fn try_example(state: &mut AppState) -> Task<Message> {
     let Some((collection_id, example)) = example_source(state) else {
-        return;
+        return Task::none();
     };
     state.example_dialog = None;
-    let mut request =
-        crate::domain::collection::SavedRequest::new_in(collection_id, example.name.clone());
+    let request_name = state
+        .tabs
+        .active_tab()
+        .example
+        .as_ref()
+        .map_or_else(|| example.name.clone(), |open| open.request_name.clone());
+    let mut title = format!("{request_name} 1");
+    let mut n = 2;
+    while state.tabs.tabs.iter().any(|tab| tab.title == title) {
+        title = format!("{request_name} {n}");
+        n += 1;
+    }
+    let mut request = crate::domain::collection::SavedRequest::new_in(collection_id, title);
     request.method = example.request.method.clone();
     request.url.clone_from(&example.request.url);
     request.headers.clone_from(&example.request.headers);
@@ -968,6 +1264,7 @@ fn try_example(state: &mut AppState) {
     tab.modified = false;
     state.tabs.tabs.push(tab);
     state.tabs.active = state.tabs.tabs.len() - 1;
+    Task::done(Message::Request(crate::message::RequestMsg::Send))
 }
 
 fn sync_tab_examples(state: &mut AppState, dialog: &crate::state::sidebar::ExampleDialog) {
@@ -1060,4 +1357,221 @@ fn example_from_tab(
             body: response.body.clone(),
         },
     })
+}
+
+#[cfg(test)]
+mod example_tests {
+    use super::*;
+    use crate::domain::collection::{
+        Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest,
+    };
+    use crate::message::ExampleKvSection;
+    use crate::state::sidebar::ExampleDialogMode;
+    use crate::test_support::TempDir;
+
+    /// A workspace with one saved request carrying one example, open
+    /// in its tab.
+    fn app() -> (AppState, TempDir) {
+        let dir = TempDir::new("example-controls");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.collections.push(Collection {
+            id: "a".into(),
+            name: "a".into(),
+            created_at: 0,
+            source: None,
+            variables: std::collections::BTreeMap::new(),
+            variable_descriptions: std::collections::BTreeMap::new(),
+        });
+        let mut request = SavedRequest::new_in("a".into(), "Untitled".into());
+        request.id = "r1".into();
+        request.examples.push(RequestExample {
+            name: "Success".into(),
+            description: "ok case".into(),
+            request: ExampleRequest {
+                url: "http://127.0.0.1/ping".into(),
+                ..ExampleRequest::default()
+            },
+            response: ExampleResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body_type: "json".into(),
+                body: r#"{"ok":true}"#.into(),
+                ..ExampleResponse::default()
+            },
+        });
+        state.requests.insert("a".into(), vec![request.clone()]);
+        state.tabs.open_example(&request, 0);
+        (state, dir)
+    }
+
+    fn send(state: &mut AppState, msg: ResponseMsg) {
+        let _ = handle(state, msg);
+    }
+
+    fn examples(state: &AppState) -> Vec<String> {
+        state.requests["a"][0]
+            .examples
+            .iter()
+            .map(|e| e.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn clone_opens_a_copy_and_rename_and_delete_use_bruno_dialogs() {
+        let (mut state, _dir) = app();
+        send(
+            &mut state,
+            ResponseMsg::ExampleCloneAsked {
+                collection_id: "a".into(),
+                request_id: "r1".into(),
+                index: 0,
+            },
+        );
+        assert_eq!(examples(&state), ["Success", "Success (Copy)"]);
+        assert_eq!(state.tabs.active_tab().title, "Success (Copy)");
+        assert!(state.sidebar.expanded_examples.contains("r1"));
+
+        send(
+            &mut state,
+            ResponseMsg::ExampleRenameAsked {
+                collection_id: "a".into(),
+                request_id: "r1".into(),
+                index: 1,
+            },
+        );
+        let dialog = state.example_dialog.as_ref().unwrap();
+        assert_eq!(dialog.mode, ExampleDialogMode::Rename);
+        assert_eq!(dialog.name, "Success (Copy)");
+        send(
+            &mut state,
+            ResponseMsg::ExampleNameChanged("Created".into()),
+        );
+        send(&mut state, ResponseMsg::ExampleSaveConfirmed);
+        assert_eq!(examples(&state), ["Success", "Created"]);
+        assert_eq!(state.tabs.active_tab().title, "Created");
+
+        send(
+            &mut state,
+            ResponseMsg::ExampleDeleteAsked {
+                collection_id: "a".into(),
+                request_id: "r1".into(),
+                index: 1,
+            },
+        );
+        assert_eq!(
+            state.example_dialog.as_ref().unwrap().mode,
+            ExampleDialogMode::Delete
+        );
+        send(&mut state, ResponseMsg::ExampleDeleted);
+        assert_eq!(examples(&state), ["Success"]);
+        assert!(
+            state.tabs.tabs.iter().all(|tab| tab.title != "Created"),
+            "the deleted example's tab closes"
+        );
+    }
+
+    #[test]
+    fn inline_edit_saves_name_url_headers_and_status() {
+        let (mut state, _dir) = app();
+        send(&mut state, ResponseMsg::ExampleEditOpened);
+        assert!(
+            state
+                .tabs
+                .active_tab()
+                .example
+                .as_ref()
+                .unwrap()
+                .edit
+                .is_some()
+        );
+        send(
+            &mut state,
+            ResponseMsg::ExampleEditNameChanged("Edited".into()),
+        );
+        send(
+            &mut state,
+            ResponseMsg::ExampleEditUrlChanged("http://127.0.0.1/pong".into()),
+        );
+        send(
+            &mut state,
+            ResponseMsg::ExampleEditStatusChanged("404 Not Found".into()),
+        );
+        send(
+            &mut state,
+            ResponseMsg::ExampleEditKvAppended {
+                section: ExampleKvSection::RequestHeaders,
+                field: crate::message::KvField::Key,
+                value: "X-Test".into(),
+            },
+        );
+        send(&mut state, ResponseMsg::ExampleEditSaved);
+        let example = &state.requests["a"][0].examples[0];
+        assert_eq!(example.name, "Edited");
+        assert_eq!(example.request.url, "http://127.0.0.1/pong");
+        assert_eq!(example.response.status, 404);
+        assert_eq!(example.response.status_text, "Not Found");
+        assert_eq!(example.request.headers[0].key, "X-Test");
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.title, "Edited");
+        assert!(tab.example.as_ref().unwrap().edit.is_none());
+    }
+
+    #[test]
+    fn inline_edit_cancel_discards_the_draft() {
+        let (mut state, _dir) = app();
+        send(&mut state, ResponseMsg::ExampleEditOpened);
+        send(
+            &mut state,
+            ResponseMsg::ExampleEditNameChanged("Nope".into()),
+        );
+        send(&mut state, ResponseMsg::ExampleEditCancelled);
+        assert_eq!(examples(&state), ["Success"]);
+    }
+
+    #[test]
+    fn try_opens_a_transient_tab_named_after_the_request() {
+        let (mut state, _dir) = app();
+        send(&mut state, ResponseMsg::ExampleTried);
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.title, "Untitled 1");
+        assert!(!tab.is_example());
+        assert_eq!(tab.saved_as, None);
+        assert_eq!(tab.url, "http://127.0.0.1/ping");
+    }
+
+    #[test]
+    fn generate_code_from_the_example_tab_opens_the_dialog() {
+        let (mut state, _dir) = app();
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Request(crate::message::RequestMsg::ExportCurl),
+        );
+        let dialog = state.codegen_dialog.as_ref().unwrap();
+        assert_eq!(dialog.title, "Generate Code - Example");
+        assert!(
+            dialog.command.contains("127.0.0.1/ping"),
+            "{}",
+            dialog.command
+        );
+    }
+
+    #[test]
+    fn generate_code_from_the_menu_opens_the_example_dialog() {
+        let (mut state, _dir) = app();
+        send(
+            &mut state,
+            ResponseMsg::ExampleGenerateCode {
+                collection_id: "a".into(),
+                request_id: "r1".into(),
+                index: 0,
+            },
+        );
+        let dialog = state.codegen_dialog.as_ref().unwrap();
+        assert_eq!(dialog.title, "Generate Code - Example");
+        assert!(
+            dialog.command.contains("127.0.0.1/ping"),
+            "{}",
+            dialog.command
+        );
+    }
 }

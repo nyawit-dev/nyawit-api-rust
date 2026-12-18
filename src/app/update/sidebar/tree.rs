@@ -21,8 +21,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::RequestOpened(id) => open_request(state, &id),
         SidebarMsg::ExamplesToggled(id) => {
-            if !state.sidebar.collapsed_examples.remove(&id) {
-                state.sidebar.collapsed_examples.insert(id);
+            if !state.sidebar.expanded_examples.remove(&id) {
+                state.sidebar.expanded_examples.insert(id);
             }
         }
         SidebarMsg::NewCollection => {

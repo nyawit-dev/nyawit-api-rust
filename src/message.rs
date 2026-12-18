@@ -436,8 +436,15 @@ pub enum RequestMsg {
         tab_id: String,
         file: Option<(String, Result<Vec<u8>, String>)>,
     },
+    /// Bruno's `</>`: open the Generate Code dialog for the active tab
+    /// (an example tab generates from its example request).
     ExportCurl,
-    /// The cURL dialog's "keep {{variables}}" toggle.
+    /// The Generate Code dialog's language picker.
+    CodegenLanguageChanged(String),
+    /// The Generate Code dialog's variant pill.
+    CodegenTargetChanged(nyawit_formats::codegen::CodeTarget),
+    /// The Generate Code dialog's "Interpolate Variables" checkbox,
+    /// stored inverted as keep-variables.
     CurlKeepVariablesToggled,
     CloseCurlModal,
     CopyCurlToClipboard,
@@ -565,17 +572,75 @@ pub enum ResponseMsg {
     ExampleSaveConfirmed,
     ExampleDialogClosed,
     ExampleDeleted,
-    /// Bruno's Try: open the example's request in a transient tab.
+    /// Bruno's Try: open the example's request in a transient tab and
+    /// send it at once.
     ExampleTried,
-    /// Bruno's Edit Example on the open example tab: rename,
-    /// description and delete, in the example dialog.
+    /// Bruno's Edit Example on the open example tab: the inline edit
+    /// mode (name, description, request, response) with Cancel/Save.
     ExampleEditOpened,
+    ExampleEditCancelled,
+    ExampleEditSaved,
+    ExampleEditNameChanged(String),
+    ExampleEditUrlChanged(String),
+    ExampleEditMethodChanged(crate::domain::request::HttpMethod),
+    ExampleEditBodyTypeChanged(crate::domain::request::BodyType),
+    /// The status picker's "200 OK" label.
+    ExampleEditStatusChanged(String),
+    ExampleEditKvToggled(ExampleKvSection, String),
+    ExampleEditKvChanged {
+        section: ExampleKvSection,
+        id: String,
+        field: KvField,
+        value: String,
+    },
+    ExampleEditKvRemoved(ExampleKvSection, String),
+    ExampleEditKvAppended {
+        section: ExampleKvSection,
+        field: KvField,
+        value: String,
+    },
+    /// Bruno's Bulk Edit link under an edit-mode table.
+    ExampleEditBulkToggled(ExampleKvSection),
+    ExampleEditBulkEdited(ExampleKvSection, iced::widget::text_editor::Action),
+    ExampleEditDescriptionEdited(iced::widget::text_editor::Action),
+    ExampleEditRequestBodyEdited(crate::ui::widgets::nyawit_editor::Msg),
+    ExampleEditResponseBodyEdited(crate::ui::widgets::nyawit_editor::Msg),
+    /// The example row menu's Rename / Clone / Generate Code / Delete,
+    /// as Bruno lists them.
+    ExampleRenameAsked {
+        collection_id: String,
+        request_id: String,
+        index: usize,
+    },
+    ExampleCloneAsked {
+        collection_id: String,
+        request_id: String,
+        index: usize,
+    },
+    ExampleDeleteAsked {
+        collection_id: String,
+        request_id: String,
+        index: usize,
+    },
+    ExampleGenerateCode {
+        collection_id: String,
+        request_id: String,
+        index: usize,
+    },
     /// The example tab's right pane: response body (`false`) or its
     /// headers (`true`).
     ExamplePaneSelected(bool),
     /// Pointer/selection traffic in the example tab's read-only
     /// request-body editor.
     ExampleRequestBodyEdited(crate::ui::widgets::nyawit_editor::Msg),
+}
+
+/// One key-value table of the example edit mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExampleKvSection {
+    Params,
+    RequestHeaders,
+    ResponseHeaders,
 }
 
 /// A cell of a key-value table's placeholder row.

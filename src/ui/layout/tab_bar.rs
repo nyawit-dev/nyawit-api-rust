@@ -76,7 +76,7 @@ pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
 /// A saved request the user named (saving keeps "New Request" otherwise).
 fn is_named(tab: &RequestTabState) -> bool {
     let title = tab.title.trim();
-    tab.saved_as.is_some() && !title.is_empty() && title != "New Request"
+    (tab.saved_as.is_some() || tab.named_transient) && !title.is_empty() && title != "New Request"
 }
 
 fn method_text(tab: &RequestTabState) -> &str {
@@ -309,7 +309,7 @@ fn tab_view<'a>(
     let method_color = t.method_color(method_text(tab));
     let lead = || -> Element<'a, Message> {
         if tab.is_example() {
-            container(icons::braces().size(ICON_MD).color(t.text_muted))
+            container(icons::example().size(ICON_MD).color(t.text_muted))
                 .width(ICON_MD)
                 .into()
         } else {
@@ -469,7 +469,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             .enumerate()
             .map(|(i, tab)| {
                 let method: Element<'a, Message> = if tab.is_example() {
-                    container(icons::braces().size(ICON_MD).color(t.on_raised.text_muted))
+                    container(icons::example().size(ICON_MD).color(t.on_raised.text_muted))
                         .width(*METHOD_COLUMN)
                         .into()
                 } else {

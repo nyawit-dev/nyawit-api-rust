@@ -199,14 +199,23 @@ pub struct SaveDialog {
     pub close_after_save: bool,
 }
 
-/// Bruno's response-example dialog: saving the current response as a
-/// named example on its request (`index: None`), or viewing one saved
-/// example (rename in place, delete, or Try it in a transient tab).
+/// Which of Bruno's example dialogs is up: Save Response as Example,
+/// Rename Example, or the Delete Example confirmation. Editing the
+/// example itself is the example tab's inline mode, not a dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExampleDialogMode {
+    Create,
+    Rename,
+    Delete,
+}
+
+/// Bruno's response-example dialog (see [`ExampleDialogMode`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExampleDialog {
     pub collection_id: String,
     pub request_id: String,
     pub index: Option<usize>,
+    pub mode: ExampleDialogMode,
     pub name: String,
     pub description: String,
 }
@@ -249,10 +258,10 @@ impl VarRow {
 pub struct SidebarState {
     pub panel: SidebarPanel,
     pub expanded: HashSet<String>,
-    /// Requests whose saved examples are hidden in the tree. Examples
-    /// show by default (Bruno lists them expanded), so only the
-    /// collapsed ones are recorded, by request id.
-    pub collapsed_examples: HashSet<String>,
+    /// Requests whose saved examples show in the tree. Examples are
+    /// collapsed by default, as Bruno lists them behind the request's
+    /// chevron, so only the expanded ones are recorded, by request id.
+    pub expanded_examples: HashSet<String>,
     pub renaming: Option<Rename>,
     pub drag: Option<TreeDrag>,
     /// Tree row whose action menu is open.
@@ -438,7 +447,7 @@ impl Default for SidebarState {
         Self {
             panel: SidebarPanel::Collections,
             expanded: HashSet::new(),
-            collapsed_examples: HashSet::new(),
+            expanded_examples: HashSet::new(),
             renaming: None,
             drag: None,
             context_menu: None,

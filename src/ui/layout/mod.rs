@@ -86,8 +86,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::workspace_dialog(state)
     } else if state.collab_dialog.is_some() {
         dialogs::collab_dialog(state)
-    } else if state.curl_modal_open {
-        dialogs::curl_modal(state)
+    } else if state.codegen_dialog.is_some() {
+        dialogs::codegen_modal(state)
     } else if state.import_dialog_open {
         dialogs::import_dialog(state)
     } else if state.settings_page.is_some() {

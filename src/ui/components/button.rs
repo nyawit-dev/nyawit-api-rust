@@ -22,7 +22,15 @@ pub enum Variant {
     Ghost,
     /// The confirming action of a destructive dialog (Delete, Discard).
     Danger,
+    /// Bruno's orange primary (Try, Save, Rename, Create Example on
+    /// the example surfaces), kept orange whatever theme is active so
+    /// the example UI reads as Bruno's, as ordered.
+    Bruno,
 }
+
+/// Bruno's primary orange and its hover shade.
+pub const BRUNO_ORANGE: Color = Color::from_rgb(0.851, 0.467, 0.024);
+pub const BRUNO_ORANGE_HOVER: Color = Color::from_rgb(0.780, 0.424, 0.020);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
@@ -238,6 +246,15 @@ pub fn style_on(
             Color::WHITE,
             Color::TRANSPARENT,
         ),
+        Variant::Bruno => (
+            Some(if hovered {
+                BRUNO_ORANGE_HOVER
+            } else {
+                BRUNO_ORANGE
+            }),
+            Color::WHITE,
+            Color::TRANSPARENT,
+        ),
     };
     let fade = |c: Color| {
         if disabled {
@@ -248,7 +265,9 @@ pub fn style_on(
     };
     iced::widget::button::Style {
         background: background.map(|c| Background::Color(fade(c))),
-        text_color: if disabled && !matches!(variant, Variant::Primary | Variant::Danger) {
+        text_color: if disabled
+            && !matches!(variant, Variant::Primary | Variant::Danger | Variant::Bruno)
+        {
             t.text_subtle
         } else {
             fade(text_color)

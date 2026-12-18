@@ -260,7 +260,9 @@ fn actions_width(row: &Row) -> f32 {
 
 fn lead_width(row: &Row) -> f32 {
     match row.kind {
-        RowKind::Request { .. } | RowKind::Example { .. } => *METHOD_COLUMN + chevron_gutter(row),
+        RowKind::Request { .. } => *METHOD_COLUMN + chevron_gutter(row),
+        // Bruno's example name follows its icon closely.
+        RowKind::Example { .. } => DISCLOSURE + SPACE_MD,
         _ => INDENT,
     }
 }
@@ -298,11 +300,10 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             ]
             .into()
         }
-        RowKind::Example { status, .. } => text(status.to_string())
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(t.text_muted)
-            .width(*METHOD_COLUMN)
+        // Bruno leads an example row with its document icon, not the
+        // saved status; the name starts where a request's name does.
+        RowKind::Example { .. } => container(icons::example().size(ICON_SM).color(t.text_muted))
+            .width(DISCLOSURE + SPACE_MD)
             .into(),
         RowKind::Empty { .. } => Space::new().into(),
     };

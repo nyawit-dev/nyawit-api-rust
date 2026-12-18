@@ -221,6 +221,23 @@ pub fn play<'a>() -> Text<'a> {
     glyph('\u{e13c}')
 }
 
+/// Bruno's saved-example mark: a document with lines, in the sidebar
+/// row and on the example tab.
+pub fn example<'a>() -> Text<'a> {
+    glyph('\u{e0cc}')
+} // file-text
+/// The stacked-disc mark Bruno puts before an example's saved status.
+pub fn database<'a>() -> Text<'a> {
+    glyph('\u{e0ad}')
+} // database
+/// Bruno's Generate Code mark.
+pub fn code<'a>() -> Text<'a> {
+    glyph('\u{e093}')
+} // code
+pub fn save<'a>() -> Text<'a> {
+    glyph('\u{e14d}')
+} // save
+
 pub fn dot<'a, M: 'a>(color: Color) -> Element<'a, M> {
     container(Space::new())
         .width(8)

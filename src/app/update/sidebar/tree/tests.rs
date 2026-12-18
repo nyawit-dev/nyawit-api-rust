@@ -643,9 +643,9 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
     assert!(state.sidebar.collection_location.is_none());
 }
 
-/// Examples nest under their request expanded by default, as Bruno
-/// lists them; the request's chevron hides and shows them again, and
-/// clicking one opens its read-only tab instead of a dialog.
+/// Examples nest under their request collapsed by default, as Bruno
+/// lists them behind its chevron; the chevron shows and hides them,
+/// and clicking one opens its read-only tab instead of a dialog.
 #[test]
 fn examples_collapse_under_their_request_and_open_in_a_tab() {
     use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
@@ -680,40 +680,41 @@ fn examples_collapse_under_their_request_and_open_in_a_tab() {
     assert!(matches!(
         request_row.kind,
         model::RowKind::Request {
-            examples_expanded: Some(true),
+            examples_expanded: Some(false),
             ..
         }
     ));
     assert!(
-        rows.iter().any(|r| r.id == "example:r1:0"),
-        "example nested under its request by default"
+        !rows.iter().any(|r| r.id == "example:r1:0"),
+        "examples start collapsed, as Bruno lists them"
     );
-    let expanded_fingerprint = model::fingerprint(&state);
+    let collapsed_fingerprint = model::fingerprint(&state);
 
     send(&mut state, side(SidebarMsg::ExamplesToggled("r1".into())));
     let rows = model::rows(&state);
     assert!(
-        !rows.iter().any(|r| r.id == "example:r1:0"),
-        "collapsed examples leave the tree"
+        rows.iter().any(|r| r.id == "example:r1:0"),
+        "the chevron shows the nested example"
     );
     assert!(matches!(
         rows.iter().find(|r| r.id == "r1").unwrap().kind,
         model::RowKind::Request {
-            examples_expanded: Some(false),
+            examples_expanded: Some(true),
             ..
         }
     ));
     assert_ne!(
         model::fingerprint(&state),
-        expanded_fingerprint,
-        "the tree cache notices the collapse"
+        collapsed_fingerprint,
+        "the tree cache notices the expansion"
     );
 
     send(&mut state, side(SidebarMsg::ExamplesToggled("r1".into())));
     assert!(
-        model::rows(&state).iter().any(|r| r.id == "example:r1:0"),
-        "toggling again shows them"
+        !model::rows(&state).iter().any(|r| r.id == "example:r1:0"),
+        "toggling again hides them"
     );
+    send(&mut state, side(SidebarMsg::ExamplesToggled("r1".into())));
 
     // Clicking the example row opens its tab, not the old dialog.
     send(
