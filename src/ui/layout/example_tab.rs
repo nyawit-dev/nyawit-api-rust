@@ -6,9 +6,7 @@
 //! mode: name and description over editable query/headers/body on the
 //! left and status/headers/body on the right, Cancel/Save on top.
 
-use iced::widget::{
-    Space, checkbox, column, container, pick_list, row, text, text_editor, text_input,
-};
+use iced::widget::{Space, column, container, pick_list, row, text, text_editor, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
@@ -22,7 +20,7 @@ use crate::ui::components::{field, hairline, scroll, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_XL, HAIRLINE, ICON_SM, MONO, RADIUS_SM, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL,
-    SPACE_XS, TABLE_ROW_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    SPACE_XS, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
 pub(super) fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
@@ -223,6 +221,7 @@ fn response_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
         format!("{} {}", response.status, response.status_text)
     };
     let bar = TabBar::new(t)
+        .indicator(BRUNO_ORANGE)
         .tab(
             Tab::new(
                 "Response",
@@ -240,9 +239,7 @@ fn response_pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
         )
         .trailing(
             row![
-                icons::database()
-                    .size(ICON_SM)
-                    .color(t.status_color(response.status)),
+                icons::database().size(ICON_SM).color(t.text_muted),
                 text(status)
                     .size(TEXT_SM)
                     .font(UI_FONT_MEDIUM)
@@ -354,7 +351,11 @@ fn edit_view<'a>(
             row![name, cancel, save]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Center),
-            description,
+            row![
+                container(description).width(Length::Fill),
+                Space::new().width(196.0),
+            ]
+            .spacing(SPACE_MD),
         ]
         .spacing(SPACE_MD),
     )
@@ -389,9 +390,20 @@ fn edit_request_pane<'a>(edit: &'a ExampleEdit, t: &'a Tokens) -> Element<'a, Me
         Some(edit.method.clone()),
         |method| Message::Response(ResponseMsg::ExampleEditMethodChanged(method)),
     )
-    .text_size(TEXT_SM)
-    .padding([2, 6])
-    .style(crate::ui::styles::pick_list);
+    .text_size(TEXT_CAPTION)
+    .font(MONO)
+    .width(64)
+    .padding([3, 8])
+    .style(move |_, _| iced::widget::pick_list::Style {
+        text_color: Color::WHITE,
+        placeholder_color: Color::WHITE,
+        handle_color: Color::WHITE,
+        background: Background::Color(t.method_color(edit.method.as_str())),
+        border: Border {
+            radius: RADIUS_XS.into(),
+            ..Default::default()
+        },
+    });
     let url = text_input("URL", &edit.url)
         .on_input(|s| Message::Response(ResponseMsg::ExampleEditUrlChanged(s)))
         .size(TEXT_MD)
@@ -414,7 +426,13 @@ fn edit_request_pane<'a>(edit: &'a ExampleEdit, t: &'a Tokens) -> Element<'a, Me
     )
     .text_size(TEXT_SM)
     .padding([2, 6])
-    .style(crate::ui::styles::pick_list);
+    .style(move |_, _| iced::widget::pick_list::Style {
+        text_color: BRUNO_ORANGE,
+        placeholder_color: BRUNO_ORANGE,
+        handle_color: t.text_muted,
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+    });
     let body: Element<'a, Message> = if edit.body_type == BodyType::None {
         text("No Body").size(TEXT_MD).color(t.text_muted).into()
     } else {
@@ -502,6 +520,7 @@ fn edit_response_pane<'a>(
     .style(crate::ui::styles::pick_list)
     .width(220);
     let bar = TabBar::new(t)
+        .indicator(BRUNO_ORANGE)
         .tab(
             Tab::new(
                 "Response",
@@ -596,11 +615,10 @@ fn kv_section<'a>(
     let mut table = column![
         container(
             row![
-                Space::new().width(TABLE_ROW_HEIGHT),
-                container(head_cell(key_label)).width(Length::FillPortion(2)),
+                container(head_cell(key_label)).width(Length::FillPortion(1)),
                 vhairline(t),
-                container(head_cell("Value")).width(Length::FillPortion(3)),
-                Space::new().width(TABLE_ROW_HEIGHT),
+                container(head_cell("Value")).width(Length::FillPortion(1)),
+                Space::new().width(56.0),
             ]
             .align_y(Alignment::Center),
         )
@@ -648,21 +666,10 @@ fn kv_row<'a>(
     key_label: &'a str,
     row_data: &'a KeyValue,
 ) -> Element<'a, Message> {
-    let id = row_data.id.clone();
-    let check = checkbox(row_data.enabled)
-        .on_toggle(move |_| {
-            Message::Response(ResponseMsg::ExampleEditKvToggled(section, id.clone()))
-        })
-        .size(14)
-        .spacing(0)
-        .style(move |_, status| bruno_checkbox(t, status));
     let key_id = row_data.id.clone();
     let value_id = row_data.id.clone();
     let remove_id = row_data.id.clone();
     row![
-        container(check)
-            .width(TABLE_ROW_HEIGHT)
-            .center_x(TABLE_ROW_HEIGHT),
         container(kv_cell(t, key_label, &row_data.key, move |value| {
             Message::Response(ResponseMsg::ExampleEditKvChanged {
                 section,
@@ -671,7 +678,7 @@ fn kv_row<'a>(
                 value,
             })
         }))
-        .width(Length::FillPortion(2)),
+        .width(Length::FillPortion(1)),
         vhairline(t),
         container(kv_cell(t, "Value", &row_data.value, move |value| {
             Message::Response(ResponseMsg::ExampleEditKvChanged {
@@ -681,14 +688,14 @@ fn kv_row<'a>(
                 value,
             })
         }))
-        .width(Length::FillPortion(3)),
+        .width(Length::FillPortion(1)),
         container(
             icon_button(t, icons::trash(), IconSize::Small).on_press(Message::Response(
                 ResponseMsg::ExampleEditKvRemoved(section, remove_id),
             )),
         )
-        .width(TABLE_ROW_HEIGHT)
-        .center_x(TABLE_ROW_HEIGHT),
+        .width(56.0)
+        .center_x(56.0),
     ]
     .align_y(Alignment::Center)
     .into()
@@ -700,7 +707,6 @@ fn placeholder_row<'a>(
     key_label: &'a str,
 ) -> Element<'a, Message> {
     row![
-        Space::new().width(TABLE_ROW_HEIGHT),
         container(kv_cell(t, key_label, "", move |value| {
             Message::Response(ResponseMsg::ExampleEditKvAppended {
                 section,
@@ -708,7 +714,7 @@ fn placeholder_row<'a>(
                 value,
             })
         }))
-        .width(Length::FillPortion(2)),
+        .width(Length::FillPortion(1)),
         vhairline(t),
         container(kv_cell(t, "Value", "", move |value| {
             Message::Response(ResponseMsg::ExampleEditKvAppended {
@@ -717,39 +723,11 @@ fn placeholder_row<'a>(
                 value,
             })
         }))
-        .width(Length::FillPortion(3)),
-        Space::new().width(TABLE_ROW_HEIGHT),
+        .width(Length::FillPortion(1)),
+        Space::new().width(56.0),
     ]
     .align_y(Alignment::Center)
     .into()
-}
-
-/// Bruno's orange checkbox.
-fn bruno_checkbox(
-    t: &Tokens,
-    status: iced::widget::checkbox::Status,
-) -> iced::widget::checkbox::Style {
-    use iced::widget::checkbox::Status;
-    let checked = matches!(
-        status,
-        Status::Active { is_checked: true }
-            | Status::Hovered { is_checked: true }
-            | Status::Disabled { is_checked: true }
-    );
-    iced::widget::checkbox::Style {
-        background: Background::Color(if checked { BRUNO_ORANGE } else { t.surface }),
-        icon_color: Color::WHITE,
-        border: Border {
-            color: if checked {
-                BRUNO_ORANGE
-            } else {
-                t.border_strong
-            },
-            width: if checked { 0.0 } else { HAIRLINE },
-            radius: RADIUS_XS.into(),
-        },
-        text_color: Some(t.text),
-    }
 }
 
 /// A plain textarea (Bruno's description and Bulk Edit boxes): field

@@ -257,13 +257,6 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                 text.clone_into(&mut edit.status_text);
             }
         }
-        ResponseMsg::ExampleEditKvToggled(section, id) => {
-            if let Some(edit) = example_edit_mut(state)
-                && let Some(row) = edit.rows_mut(section).iter_mut().find(|r| r.id == id)
-            {
-                row.enabled = !row.enabled;
-            }
-        }
         ResponseMsg::ExampleEditKvChanged {
             section,
             id,

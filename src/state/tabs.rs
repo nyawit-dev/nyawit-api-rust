@@ -328,7 +328,11 @@ impl ExampleEdit {
             status_text: example.response.status_text.clone(),
             response_headers: example.response.headers.clone(),
             response_body_type: example.response.body_type.clone(),
-            response_body_editor: NyawitEditor::new(&example.response.body, response_syntax, false),
+            response_body_editor: NyawitEditor::new(
+                &example_display(example).0,
+                response_syntax,
+                false,
+            ),
             bulk: None,
         }
     }
@@ -2841,6 +2845,26 @@ mod example_tab_tests {
             "response body pretty-printed: {}",
             tab.response_editor.content()
         );
+    }
+
+    #[test]
+    fn an_example_opens_read_only_and_edits_only_on_request() {
+        let req = request_with_examples();
+        let mut tabs = TabManager::default();
+        tabs.open_example(&req, 0);
+        assert!(
+            tabs.active_tab().example.as_ref().unwrap().edit.is_none(),
+            "clicking an example shows Bruno's read-only view, not the edit form"
+        );
+        tabs.active_tab_mut().example.as_mut().unwrap().begin_edit();
+        assert!(
+            tabs.active_tab().example.as_ref().unwrap().edit.is_some(),
+            "Edit Example is the separate step into the inline form"
+        );
+        // Reopening (session restore) lands read-only again.
+        let snap: TabSnapshot = tabs.active_tab().into();
+        let restored = RequestTabState::from_snapshot(snap);
+        assert!(restored.example.as_ref().unwrap().edit.is_none());
     }
 
     #[test]

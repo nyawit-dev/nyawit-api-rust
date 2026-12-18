@@ -586,7 +586,6 @@ pub enum ResponseMsg {
     ExampleEditBodyTypeChanged(crate::domain::request::BodyType),
     /// The status picker's "200 OK" label.
     ExampleEditStatusChanged(String),
-    ExampleEditKvToggled(ExampleKvSection, String),
     ExampleEditKvChanged {
         section: ExampleKvSection,
         id: String,

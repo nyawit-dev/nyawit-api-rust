@@ -65,6 +65,7 @@ pub struct TabBar<'a, M> {
     tabs: Vec<Tab<'a, M>>,
     trailing: Option<Element<'a, M>>,
     progress: Option<Instant>,
+    indicator: Option<Color>,
 }
 
 impl<'a, M: Clone + 'a> TabBar<'a, M> {
@@ -74,6 +75,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
             tabs: Vec::new(),
             trailing: None,
             progress: None,
+            indicator: None,
         }
     }
 
@@ -89,6 +91,12 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
 
     /// Show the indeterminate loading bar along the bottom, sweeping since
     /// `started`.
+    /// Active-tab underline colour (Bruno orange on example panes).
+    pub fn indicator(mut self, color: Color) -> Self {
+        self.indicator = Some(color);
+        self
+    }
+
     pub fn progress(mut self, started: Option<Instant>) -> Self {
         self.progress = started;
         self
@@ -106,7 +114,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                 ..Padding::ZERO
             });
         for tab in self.tabs {
-            items = items.push(tab_view(t, tab));
+            items = items.push(tab_view(t, tab, self.indicator));
         }
         items = items.push(Space::new().width(Length::Fill));
         if let Some(trailing) = self.trailing {
@@ -132,7 +140,11 @@ impl<'a, M: Clone + 'a> From<TabBar<'a, M>> for Element<'a, M> {
     }
 }
 
-fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M> {
+fn tab_view<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    tab: Tab<'a, M>,
+    indicator_color: Option<Color>,
+) -> Element<'a, M> {
     let mut label = row![].spacing(SPACE_MD - 2.0).align_y(Alignment::Center);
     if let Some(color) = tab.dot {
         label = label.push(status_dot::dot(color));
@@ -149,7 +161,8 @@ fn tab_view<'a, M: Clone + 'a>(t: &'a Tokens, tab: Tab<'a, M>) -> Element<'a, M>
     let indicator =
         container(Space::new().height(TAB_INDICATOR).width(Length::Fill)).style(move |_| {
             container::Style {
-                background: active.then_some(Background::Color(t.accent)),
+                background: active
+                    .then_some(Background::Color(indicator_color.unwrap_or(t.accent))),
                 ..Default::default()
             }
         });
