@@ -723,7 +723,20 @@ pub(crate) fn remap_ids(state: &mut AppState, map: &HashMap<String, String>) {
             remap(collection);
             remap(request);
         }
+        if let Some(example) = &mut tab.example {
+            remap(&mut example.collection_id);
+            remap(&mut example.request_id);
+        }
     }
+    state.sidebar.collapsed_examples = state
+        .sidebar
+        .collapsed_examples
+        .drain()
+        .map(|mut id| {
+            remap(&mut id);
+            id
+        })
+        .collect();
     state.sidebar.expanded = state
         .sidebar
         .expanded

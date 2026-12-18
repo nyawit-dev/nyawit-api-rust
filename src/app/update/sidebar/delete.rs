@@ -317,6 +317,22 @@ fn undo(state: &mut AppState) {
 /// request; they keep their content as modified drafts. Returns their ids.
 fn detach_tabs(state: &mut AppState, request_ids: &HashSet<String>) -> Vec<String> {
     let mut detached = Vec::new();
+    // Example tabs of a deleted request close with it: the example
+    // they show no longer exists anywhere to edit or try.
+    let example_tabs: Vec<String> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|tab| {
+            tab.example
+                .as_ref()
+                .is_some_and(|e| request_ids.contains(&e.request_id))
+        })
+        .map(|tab| tab.id.clone())
+        .collect();
+    for id in example_tabs {
+        state.tabs.close(&id);
+    }
     for tab in &mut state.tabs.tabs {
         if tab
             .saved_as

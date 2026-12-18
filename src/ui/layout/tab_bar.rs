@@ -23,8 +23,8 @@ use crate::ui::components::{hairline, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::METHOD_COLUMN;
 use crate::ui::theme::{
-    CONTROL_MD, HAIRLINE, ICON_LG, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS,
-    TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
+    CONTROL_MD, HAIRLINE, ICON_LG, ICON_MD, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_ITALIC,
 };
 use crate::ui::tree_label::{Face, Measured};
 
@@ -49,6 +49,10 @@ const MENU_WIDTH: f32 = 400.0;
 /// What a tab is called: a saved request's name, else its URL without the
 /// scheme (which is the same on every tab), else its title.
 pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
+    // An example tab is called by the example's name, never its URL.
+    if tab.is_example() {
+        return tab.title.as_str();
+    }
     let url = tab.url.trim();
     if is_named(tab) || url.is_empty() {
         return tab.title.as_str();
@@ -90,7 +94,7 @@ fn method_text(tab: &RequestTabState) -> &str {
 /// A dot instead of the close button: edits not yet saved, or a request
 /// that was never saved at all.
 pub(crate) fn has_unsaved_changes(tab: &RequestTabState) -> bool {
-    tab.modified || (tab.saved_as.is_none() && !tab.url.trim().is_empty())
+    !tab.is_example() && (tab.modified || (tab.saved_as.is_none() && !tab.url.trim().is_empty()))
 }
 
 /// The tab width for a title `title_width` wide, and the title's budget.
@@ -103,7 +107,7 @@ fn tab_geometry(method_width: f32, title_width: f32) -> (f32, f32) {
 
 fn label_key(tab: &RequestTabState) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (tab_label(tab), method_text(tab)).hash(&mut h);
+    (tab_label(tab), method_text(tab), tab.is_example()).hash(&mut h);
     h.finish()
 }
 
@@ -114,7 +118,12 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
         if tab.strip_label.key == key && key != 0 {
             continue;
         }
-        let method = Measured::new(method_text(tab), TEXT_CAPTION, Face::Mono).width();
+        // An example tab leads with its icon, not a method.
+        let method = if tab.is_example() {
+            ICON_MD
+        } else {
+            Measured::new(method_text(tab), TEXT_CAPTION, Face::Mono).width()
+        };
         let title = Measured::new(tab_label(tab), TEXT_SM, Face::Regular);
         let (width, budget) = tab_geometry(method, title.width());
         let fitted = title.fitted(budget);
@@ -298,26 +307,40 @@ fn tab_view<'a>(
 ) -> Element<'a, Message> {
     let label = &tab.strip_label;
     let method_color = t.method_color(method_text(tab));
-    let content = |end: Element<'a, Message>| {
-        row![
+    let lead = || -> Element<'a, Message> {
+        if tab.is_example() {
+            container(icons::braces().size(ICON_MD).color(t.text_muted))
+                .width(ICON_MD)
+                .into()
+        } else {
             text(method_text(tab))
                 .font(MONO)
                 .size(TEXT_CAPTION)
-                .color(method_color),
-            text(label.text.as_str())
-                .size(TEXT_SM)
-                .wrapping(iced_core::text::Wrapping::None)
-                .width(Length::Fill),
-            end,
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .padding(Padding {
-            left: PAD_LEFT,
-            right: PAD_RIGHT,
-            ..Padding::ZERO
-        })
-        .height(Length::Fill)
+                .color(method_color)
+                .into()
+        }
+    };
+    let title = || {
+        let title = text(label.text.as_str())
+            .size(TEXT_SM)
+            .wrapping(iced_core::text::Wrapping::None)
+            .width(Length::Fill);
+        if tab.is_example() {
+            title.font(UI_FONT_ITALIC)
+        } else {
+            title
+        }
+    };
+    let content = |end: Element<'a, Message>| {
+        row![lead(), title(), end]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                left: PAD_LEFT,
+                right: PAD_RIGHT,
+                ..Padding::ZERO
+            })
+            .height(Length::Fill)
     };
     let rest: Element<'a, Message> = if has_unsaved_changes(tab) {
         container(status_dot::dot(t.text_muted))
@@ -333,7 +356,7 @@ fn tab_view<'a>(
         .width(label.width)
         .height(TAB_STRIP_HEIGHT)
         .style(move |_| tab_style(t, active, index == 0));
-    let card: Element<'a, Message> = if label.cut || is_named(tab) {
+    let card: Element<'a, Message> = if label.cut || is_named(tab) || tab.is_example() {
         tooltip(t, card, tab_hover_text(tab), None)
     } else {
         card.into()
@@ -346,6 +369,9 @@ fn tab_view<'a>(
 
 /// The full title, and for a named request the URL it points at.
 fn tab_hover_text(tab: &RequestTabState) -> String {
+    if let Some(example) = &tab.example {
+        return format!("{} / {}", example.request_name, example.example.name);
+    }
     let url = crate::services::format::head_capped(tab.url.trim(), crate::consts::HOVER_TIP_BYTES);
     if is_named(tab) && !url.is_empty() {
         format!("{}\n{} {url}", tab.title, method_text(tab))
@@ -442,11 +468,18 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             .iter()
             .enumerate()
             .map(|(i, tab)| {
-                let method = text(method_text(tab))
-                    .font(MONO)
-                    .size(TEXT_CAPTION)
-                    .color(t.on_raised.methods.for_method(method_text(tab)))
-                    .width(*METHOD_COLUMN);
+                let method: Element<'a, Message> = if tab.is_example() {
+                    container(icons::braces().size(ICON_MD).color(t.on_raised.text_muted))
+                        .width(*METHOD_COLUMN)
+                        .into()
+                } else {
+                    text(method_text(tab))
+                        .font(MONO)
+                        .size(TEXT_CAPTION)
+                        .color(t.on_raised.methods.for_method(method_text(tab)))
+                        .width(*METHOD_COLUMN)
+                        .into()
+                };
                 Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
                     .lead(method)
                     .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))

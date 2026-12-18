@@ -170,14 +170,14 @@ fn blocks_near(scroll: f32, viewport: f32, rows: usize) -> Range<usize> {
     first / BLOCK..last.min(rows).div_ceil(BLOCK)
 }
 
-/// The request open in the active tab: the tree highlights where you are.
-fn selected_request(state: &AppState) -> Option<&str> {
-    state
-        .tabs
-        .active_tab()
-        .saved_as
-        .as_ref()
-        .map(|(_, id)| id.as_str())
+/// The row open in the active tab: the tree highlights where you are.
+/// An example tab highlights its example row, as Bruno does.
+fn selected_request(state: &AppState) -> Option<String> {
+    let tab = state.tabs.active_tab();
+    if let Some(example) = &tab.example {
+        return Some(format!("example:{}:{}", example.request_id, example.index));
+    }
+    tab.saved_as.as_ref().map(|(_, id)| id.clone())
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {

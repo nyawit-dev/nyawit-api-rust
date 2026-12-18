@@ -642,3 +642,98 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
     assert!(!state.modal_open());
     assert!(state.sidebar.collection_location.is_none());
 }
+
+/// Examples nest under their request expanded by default, as Bruno
+/// lists them; the request's chevron hides and shows them again, and
+/// clicking one opens its read-only tab instead of a dialog.
+#[test]
+fn examples_collapse_under_their_request_and_open_in_a_tab() {
+    use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
+
+    let (mut state, _dir) = app();
+    state
+        .requests
+        .get_mut("a")
+        .unwrap()
+        .iter_mut()
+        .find(|r| r.id == "r1")
+        .unwrap()
+        .examples
+        .push(RequestExample {
+            name: "Success".into(),
+            description: "ok case".into(),
+            request: ExampleRequest {
+                url: "http://127.0.0.1/ping".into(),
+                ..ExampleRequest::default()
+            },
+            response: ExampleResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body_type: "json".into(),
+                body: r#"{"ok":true}"#.into(),
+                ..ExampleResponse::default()
+            },
+        });
+
+    let rows = model::rows(&state);
+    let request_row = rows.iter().find(|r| r.id == "r1").unwrap();
+    assert!(matches!(
+        request_row.kind,
+        model::RowKind::Request {
+            examples_expanded: Some(true),
+            ..
+        }
+    ));
+    assert!(
+        rows.iter().any(|r| r.id == "example:r1:0"),
+        "example nested under its request by default"
+    );
+    let expanded_fingerprint = model::fingerprint(&state);
+
+    send(&mut state, side(SidebarMsg::ExamplesToggled("r1".into())));
+    let rows = model::rows(&state);
+    assert!(
+        !rows.iter().any(|r| r.id == "example:r1:0"),
+        "collapsed examples leave the tree"
+    );
+    assert!(matches!(
+        rows.iter().find(|r| r.id == "r1").unwrap().kind,
+        model::RowKind::Request {
+            examples_expanded: Some(false),
+            ..
+        }
+    ));
+    assert_ne!(
+        model::fingerprint(&state),
+        expanded_fingerprint,
+        "the tree cache notices the collapse"
+    );
+
+    send(&mut state, side(SidebarMsg::ExamplesToggled("r1".into())));
+    assert!(
+        model::rows(&state).iter().any(|r| r.id == "example:r1:0"),
+        "toggling again shows them"
+    );
+
+    // Clicking the example row opens its tab, not the old dialog.
+    send(
+        &mut state,
+        side(SidebarMsg::ItemPressed("example:r1:0".into())),
+    );
+    send(&mut state, side(SidebarMsg::ItemDragEnd));
+    assert!(state.example_dialog.is_none());
+    let tab = state.tabs.active_tab();
+    assert!(tab.is_example());
+    assert_eq!(tab.title, "Success");
+
+    // Clicking it again focuses the same tab.
+    let tab_id = tab.id.clone();
+    let count = state.tabs.tabs.len();
+    send(
+        &mut state,
+        side(SidebarMsg::ItemPressed("example:r1:0".into())),
+    );
+    send(&mut state, side(SidebarMsg::ItemDragEnd));
+    assert_eq!(state.tabs.tabs.len(), count);
+    assert_eq!(state.tabs.active_tab().id, tab_id);
+}

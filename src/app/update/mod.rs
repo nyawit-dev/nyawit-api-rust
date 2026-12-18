@@ -117,6 +117,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::ResponseMsg::SearchNext
                 | crate::message::ResponseMsg::SearchPrev
                 | crate::message::ResponseMsg::ViewerEdited(_)
+                | crate::message::ResponseMsg::ExampleRequestBodyEdited(_)
                 | crate::message::ResponseMsg::ViewerPagePrev
                 | crate::message::ResponseMsg::ViewerPageNext
                 | crate::message::ResponseMsg::ConsoleEdited(_)

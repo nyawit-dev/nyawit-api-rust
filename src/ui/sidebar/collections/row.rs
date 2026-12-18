@@ -45,7 +45,9 @@ pub static METHOD_COLUMN: LazyLock<f32> = LazyLock::new(|| {
 /// What the rows of one frame share.
 pub struct Context<'a> {
     pub t: &'static Tokens,
-    pub selected: Option<&'a str>,
+    /// The highlighted row's id: a request, or the open example's
+    /// `example:<request>:<index>` row.
+    pub selected: Option<String>,
     pub renaming: Option<&'a Rename>,
     pub menu: Option<&'a str>,
     pub drag: Option<Drag<'a>>,
@@ -95,8 +97,8 @@ pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Mes
     }
     let menu_open = cx.menu == Some(row.id.as_str());
     let panel = menu_open.then(|| row_menu(cx.t, row));
-    let selected =
-        cx.selected == Some(row.id.as_str()) && matches!(row.kind, RowKind::Request { .. });
+    let selected = cx.selected.as_deref() == Some(row.id.as_str())
+        && matches!(row.kind, RowKind::Request { .. } | RowKind::Example { .. });
     let base = draggable(cx, index, line, selected);
     let actions = actions_button(cx.t, row, menu_open);
     if cx.drag.is_some() {
@@ -133,7 +135,9 @@ fn draggable(
     } else {
         None
     };
-    let indent = SPACE_MD + row.depth as f32 * INDENT;
+    // A request with examples keeps its method and name where they
+    // were: the chevron takes the indent gutter in front of them.
+    let indent = SPACE_MD + row.depth as f32 * INDENT - chevron_gutter(row);
     let padded = |indent: f32| {
         container(body(t, line))
             .height(Length::Fill)
@@ -227,7 +231,21 @@ pub fn face(row: &Row) -> Face {
 
 /// Room for the label of `row` in a tree `width` px wide.
 pub fn label_budget(row: &Row, width: f32) -> f32 {
-    width - SPACE_MD - row.depth as f32 * INDENT - lead_width(row) - actions_width(row)
+    width - SPACE_MD - row.depth as f32 * INDENT + chevron_gutter(row)
+        - lead_width(row)
+        - actions_width(row)
+}
+
+/// The gutter a request's examples chevron sits in, borrowed from the
+/// row's indent so the method column never moves.
+fn chevron_gutter(row: &Row) -> f32 {
+    match row.kind {
+        RowKind::Request {
+            examples_expanded: Some(_),
+            ..
+        } => DISCLOSURE,
+        _ => 0.0,
+    }
 }
 
 /// Room kept free at the right for the row's buttons.
@@ -242,19 +260,30 @@ fn actions_width(row: &Row) -> f32 {
 
 fn lead_width(row: &Row) -> f32 {
     match row.kind {
-        RowKind::Request { .. } | RowKind::Example { .. } => *METHOD_COLUMN,
+        RowKind::Request { .. } | RowKind::Example { .. } => *METHOD_COLUMN + chevron_gutter(row),
         _ => INDENT,
     }
 }
 
 fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
     let lead: Element<'static, Message> = match &line.row.kind {
-        RowKind::Request { method, .. } => text(method.as_str())
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(t.method_color(method.as_str()))
-            .width(*METHOD_COLUMN)
-            .into(),
+        RowKind::Request {
+            method,
+            examples_expanded,
+            ..
+        } => {
+            let method = text(method.as_str())
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(t.method_color(method.as_str()))
+                .width(*METHOD_COLUMN);
+            match examples_expanded {
+                Some(expanded) => row![examples_chevron(t, line.row.id.clone(), *expanded), method]
+                    .align_y(Alignment::Center)
+                    .into(),
+                None => method.into(),
+            }
+        }
         RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
             let chevron = if *expanded {
                 icons::chevron_down()
@@ -279,6 +308,32 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
     };
     let label = line.label.view(line.fitted.as_deref(), t.text, t);
     row![lead, label].align_y(Alignment::Center).into()
+}
+
+/// The chevron that shows or hides a request's saved examples. Its
+/// press is captured by the button, so the row's own click (open the
+/// request) never sees it.
+fn examples_chevron(
+    t: &'static Tokens,
+    request_id: String,
+    expanded: bool,
+) -> Element<'static, Message> {
+    let chevron = if expanded {
+        icons::chevron_down()
+    } else {
+        icons::chevron_right()
+    };
+    iced::widget::button(
+        container(chevron.size(ICON_SM).color(t.text_muted))
+            .center_x(DISCLOSURE)
+            .center_y(DISCLOSURE),
+    )
+    .on_press(Message::Sidebar(SidebarMsg::ExamplesToggled(request_id)))
+    .padding(0)
+    .width(DISCLOSURE)
+    .height(DISCLOSURE)
+    .style(move |_, status| button::style(t, button::Variant::Ghost, status))
+    .into()
 }
 
 /// The "…" menu button, after a Refresh button on collections imported

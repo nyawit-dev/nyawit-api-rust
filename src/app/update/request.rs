@@ -104,7 +104,9 @@ fn request_close(state: &mut AppState, id: String) {
 }
 
 fn send(state: &mut AppState) -> Task<Message> {
-    if state.tabs.active_tab().url.trim().is_empty() {
+    // An example tab is read-only: Try opens its request in a real
+    // tab first, and only that tab sends.
+    if state.tabs.active_tab().is_example() || state.tabs.active_tab().url.trim().is_empty() {
         return Task::none();
     }
     let task = send_request(state);

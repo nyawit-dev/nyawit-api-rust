@@ -23,6 +23,9 @@ pub enum RowKind {
     Request {
         collection_id: String,
         method: HttpMethod,
+        /// Whether its saved examples show nested under it; `None`
+        /// when it has none, so no chevron is drawn.
+        examples_expanded: Option<bool>,
     },
     /// A saved response example nested under its request, as Bruno
     /// lists examples in the sidebar.
@@ -166,6 +169,8 @@ impl<'a> Index<'a> {
             }
         }
         for request in requests {
+            let examples_expanded = (!request.examples.is_empty())
+                .then(|| !state.sidebar.collapsed_examples.contains(&request.id));
             out.push(Row {
                 id: request.id.clone(),
                 name: request.name.clone(),
@@ -173,8 +178,12 @@ impl<'a> Index<'a> {
                 kind: RowKind::Request {
                     collection_id: request.collection_id.clone(),
                     method: request.method.clone(),
+                    examples_expanded,
                 },
             });
+            if examples_expanded == Some(false) {
+                continue;
+            }
             for (index, example) in request.examples.iter().enumerate() {
                 out.push(Row {
                     id: format!("example:{}:{index}", request.id),
@@ -218,6 +227,17 @@ pub fn fingerprint(state: &AppState) -> u64 {
             }
         }
     }
+    let collapsed_examples = state
+        .sidebar
+        .collapsed_examples
+        .iter()
+        .map(|id| {
+            let mut one = FxHasher::default();
+            id.hash(&mut one);
+            one.finish()
+        })
+        .fold(0, u64::wrapping_add);
+    collapsed_examples.hash(&mut h);
     let expanded = state
         .sidebar
         .expanded

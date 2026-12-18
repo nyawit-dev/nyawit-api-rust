@@ -48,6 +48,9 @@ pub enum SidebarMsg {
     PanelSelected(SidebarPanel),
     /// Open the saved request with this id in a tab.
     RequestOpened(String),
+    /// Show or hide the saved examples nested under the request with
+    /// this id (its chevron in the tree).
+    ExamplesToggled(String),
     NewCollection,
     NewRequestIn {
         parent_id: String,
@@ -564,6 +567,15 @@ pub enum ResponseMsg {
     ExampleDeleted,
     /// Bruno's Try: open the example's request in a transient tab.
     ExampleTried,
+    /// Bruno's Edit Example on the open example tab: rename,
+    /// description and delete, in the example dialog.
+    ExampleEditOpened,
+    /// The example tab's right pane: response body (`false`) or its
+    /// headers (`true`).
+    ExamplePaneSelected(bool),
+    /// Pointer/selection traffic in the example tab's read-only
+    /// request-body editor.
+    ExampleRequestBodyEdited(crate::ui::widgets::nyawit_editor::Msg),
 }
 
 /// A cell of a key-value table's placeholder row.

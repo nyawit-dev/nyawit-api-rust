@@ -688,8 +688,9 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
 static IMPORT_KEY: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::ui::components::tooltip::shortcut("I"));
 
-/// Bruno's response example: saving names it; viewing shows the saved
-/// request and response read-only, with rename, delete and Try.
+/// Bruno's response example dialog: saving names a new example;
+/// editing one (from its tab's Edit Example) renames it, edits the
+/// description, or deletes it. Viewing lives in the example tab.
 pub(super) fn example_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let Some(dialog) = &state.example_dialog else {
@@ -699,7 +700,7 @@ pub(super) fn example_dialog(state: &AppState) -> Element<'_, Message> {
     let name = locations::name_field(t, "Example Name".to_owned(), &dialog.name)
         .on_input(move |s| send(ResponseMsg::ExampleNameChanged(s)))
         .on_submit(send(ResponseMsg::ExampleSaveConfirmed));
-    let mut body = column![
+    let body = column![
         locations::translated_label(t, "Example Name*".to_owned()),
         name,
         Space::new().height(SPACE_XL),
@@ -712,51 +713,15 @@ pub(super) fn example_dialog(state: &AppState) -> Element<'_, Message> {
         t!("dialog.cancel").to_string(),
         send(ResponseMsg::ExampleDialogClosed),
     )];
-    if let Some(index) = dialog.index {
-        if let Some(example) = state
-            .requests
-            .get(&dialog.collection_id)
-            .and_then(|requests| requests.iter().find(|r| r.id == dialog.request_id))
-            .and_then(|request| request.examples.get(index))
-        {
-            let mut lines = vec![
-                format!(
-                    "{} {}",
-                    example.request.method.as_str(),
-                    example.request.url
-                ),
-                format!(
-                    "{} {}",
-                    example.response.status, example.response.status_text
-                ),
-            ];
-            for header in &example.response.headers {
-                lines.push(format!("{}: {}", header.key, header.value));
-            }
-            if !example.response.body.is_empty() {
-                lines.push(String::new());
-                lines.push(example.response.body.clone());
-            }
-            body = body.push(Space::new().height(SPACE_XL)).push(panel(
-                t,
-                container(
-                    text(lines.join("\n"))
-                        .size(TEXT_SM)
-                        .font(MONO)
-                        .color(t.text),
-                )
-                .padding(SPACE_LG),
-            ));
-        }
+    if dialog.index.is_some() {
         footer.push(danger(
             t,
             "Delete".to_owned(),
             send(ResponseMsg::ExampleDeleted),
         ));
-        footer.push(cancel(t, "Try".to_owned(), send(ResponseMsg::ExampleTried)));
         footer.push(confirm(
             t,
-            "Rename".to_owned(),
+            "Save".to_owned(),
             send(ResponseMsg::ExampleSaveConfirmed),
         ));
     } else {
@@ -771,7 +736,7 @@ pub(super) fn example_dialog(state: &AppState) -> Element<'_, Message> {
         title: title(
             t,
             if dialog.index.is_some() {
-                "Response Example".to_owned()
+                "Edit Example".to_owned()
             } else {
                 "Save Response as Example".to_owned()
             },

@@ -13,6 +13,9 @@ use super::sidebar::{NEW_COLLECTION, new_collection};
 
 /// Ctrl+S and the Save button.
 pub(super) fn save(state: &mut AppState) -> Task<Message> {
+    if state.tabs.active_tab().is_example() {
+        return Task::none();
+    }
     let tab_id = state.tabs.active_tab().id.clone();
     save_tab(state, &tab_id, false)
 }

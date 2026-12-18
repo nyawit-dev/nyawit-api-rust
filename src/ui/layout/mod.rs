@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod dialogs;
+mod example_tab;
 mod status_bar;
 mod style;
 mod tab_bar;
@@ -307,7 +308,7 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // editor there is no request history at all: undo belongs to the
     // field being typed in.
     let history = |redo: bool, message: RequestMsg| {
-        (!env_editor && !state.code_editor_keeps_history_key(redo))
+        (!env_editor && !active_tab.is_example() && !state.code_editor_keeps_history_key(redo))
             .then_some(Message::Request(message))
     };
     let undo_delete = (state.sidebar.undo.is_some() && !state.any_visible_code_editor_focused())
@@ -331,6 +332,13 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
             crate::ui::start::view(t)
+        ]
+    } else if active_tab.is_example() {
+        // Bruno's example tab replaces the URL row and both panes
+        // with its own read-only request/response split.
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            example_tab::view(state, t)
         ]
     } else {
         column![
@@ -358,9 +366,9 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     } else {
         app_shortcuts as _
     }));
-    // No send chord over the variables editor: Ctrl+Enter there must
-    // not fire the hidden request tab.
-    let guard = if env_editor {
+    // No send chord over the variables editor or an example tab:
+    // Ctrl+Enter there must not fire a request.
+    let guard = if env_editor || active_tab.is_example() {
         guard.without_send()
     } else {
         guard

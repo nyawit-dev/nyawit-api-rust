@@ -20,6 +20,11 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::RequestOpened(id) => open_request(state, &id),
+        SidebarMsg::ExamplesToggled(id) => {
+            if !state.sidebar.collapsed_examples.remove(&id) {
+                state.sidebar.collapsed_examples.insert(id);
+            }
+        }
         SidebarMsg::NewCollection => {
             new_collection(state, NEW_COLLECTION);
         }
@@ -185,21 +190,15 @@ fn finish_gesture(state: &mut AppState) -> Task<Message> {
 /// Opens a request, or toggles a collection or folder. A second click on the
 /// same row within [`DOUBLE_CLICK`] renames it instead.
 fn click(state: &mut AppState, id: String) -> Task<Message> {
-    // A saved example nested under its request opens its viewer, as in
-    // Bruno; it is not a tree node and never drags.
+    // A saved example nested under its request opens read-only in
+    // its own tab, as in Bruno; it is not a tree node and never drags.
     if let Some(rest) = id.strip_prefix("example:")
         && let Some((request_id, index)) = rest.rsplit_once(':')
         && let Ok(index) = index.parse::<usize>()
         && let Some(request) = find_request(&state.requests, request_id)
-        && let Some(example) = request.examples.get(index)
+        && index < request.examples.len()
     {
-        state.example_dialog = Some(crate::state::sidebar::ExampleDialog {
-            collection_id: request.collection_id.clone(),
-            request_id: request_id.to_owned(),
-            index: Some(index),
-            name: example.name.clone(),
-            description: example.description.clone(),
-        });
+        state.tabs.open_example(request, index);
         return Task::none();
     }
     let double = state
@@ -696,6 +695,13 @@ fn apply_name(state: &mut AppState, target: &RenameTarget, name: String) {
             for tab in &mut state.tabs.tabs {
                 if tab.saved_as.as_ref().is_some_and(|(_, saved)| saved == id) {
                     tab.title.clone_from(&name);
+                }
+                // An open example of this request keeps its breadcrumb
+                // ("Request / Example") in step with the rename.
+                if let Some(example) = &mut tab.example
+                    && example.request_id == *id
+                {
+                    example.request_name.clone_from(&name);
                 }
             }
             if let Some(request) = state

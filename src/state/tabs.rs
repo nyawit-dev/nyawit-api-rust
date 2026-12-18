@@ -266,6 +266,73 @@ pub struct TestResult {
     pub passed: bool,
 }
 
+/// A saved response example open read-only in its own tab, as Bruno
+/// opens examples: the tab's request fields mirror the example's
+/// request (so cURL export and Try see the same thing), `saved_as`
+/// stays `None` so the request itself never resolves to this tab, and
+/// the identity of the example it shows lives here.
+pub struct ExampleTab {
+    pub collection_id: String,
+    pub request_id: String,
+    /// The owning request's name, for the "Request / Example" breadcrumb.
+    pub request_name: String,
+    pub index: usize,
+    pub example: crate::domain::collection::RequestExample,
+    /// The right pane shows response headers instead of the body.
+    pub show_headers: bool,
+    /// The example request's body, read-only with syntax highlighting.
+    pub request_body_editor: NyawitEditor,
+}
+
+impl ExampleTab {
+    pub fn new(
+        collection_id: String,
+        request_id: String,
+        request_name: String,
+        index: usize,
+        example: crate::domain::collection::RequestExample,
+    ) -> Self {
+        let syntax = body_syntax_for(&example.request.body_type, &example.request.body);
+        let request_body_editor = NyawitEditor::new(&example.request.body, syntax, true);
+        Self {
+            collection_id,
+            request_id,
+            request_name,
+            index,
+            example,
+            show_headers: false,
+            request_body_editor,
+        }
+    }
+
+    /// Takes a fresh copy of the example (renamed, or shifted by a
+    /// deletion before it). Returns whether the response half changed,
+    /// so the caller rebuilds the viewer only then and a rename keeps
+    /// the reader's scroll and selection.
+    pub fn refresh(&mut self, example: crate::domain::collection::RequestExample) -> bool {
+        let response_changed = self.example.response != example.response;
+        if self.example.request.body != example.request.body
+            || self.example.request.body_type != example.request.body_type
+        {
+            let syntax = body_syntax_for(&example.request.body_type, &example.request.body);
+            self.request_body_editor = NyawitEditor::new(&example.request.body, syntax, true);
+        }
+        self.example = example;
+        response_changed
+    }
+}
+
+/// What an example tab's response viewer shows: the body pretty-printed
+/// when it is JSON (declared or sniffed), else verbatim, and whether it
+/// highlights as JSON.
+pub fn example_display(example: &crate::domain::collection::RequestExample) -> (String, bool) {
+    let body = &example.response.body;
+    if let Some(pretty) = crate::services::format::pretty_json(body, false) {
+        return (pretty, true);
+    }
+    (body.clone(), example.response.body_type == "json")
+}
+
 pub struct RequestTabState {
     pub id: String,
     pub title: String,
@@ -327,6 +394,9 @@ pub struct RequestTabState {
     pub oauth_expires_at: Option<u64>,
     /// Saved response examples on this request, as Bruno keeps them.
     pub examples: Vec<crate::domain::collection::RequestExample>,
+    /// Set when this tab shows one saved example read-only instead of
+    /// editing a request; see [`ExampleTab`].
+    pub example: Option<ExampleTab>,
     /// A browser `OAuth2` flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
@@ -670,8 +740,14 @@ impl RequestTabState {
     }
 
     /// Never saved, no URL, no edits, no response.
+    /// Whether this tab shows a saved example read-only.
+    pub fn is_example(&self) -> bool {
+        self.example.is_some()
+    }
+
     pub fn is_pristine(&self) -> bool {
-        self.saved_as.is_none()
+        self.example.is_none()
+            && self.saved_as.is_none()
             && self.url.trim().is_empty()
             && !self.modified
             && self.response.is_none()
@@ -738,6 +814,7 @@ impl RequestTabState {
             oauth_refresh_token: String::new(),
             oauth_expires_at: None,
             examples: Vec::new(),
+            example: None,
             oauth_in_flight: false,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
             test_editor: NyawitEditor::new(text.test_script, "js", false),
@@ -1160,6 +1237,9 @@ impl RequestTabState {
         // Editor Nyawit mengikuti mode gelap/terang aplikasi dengan tema
         // Hutan Malam/Siang dari library-nya sendiri.
         self.response_editor.sync_theme();
+        if let Some(example) = &mut self.example {
+            example.request_body_editor.sync_theme();
+        }
         self.pre_request_editor.sync_theme();
         self.test_editor.sync_theme();
         for viewer in self.form_viewers.values_mut() {
@@ -1289,6 +1369,42 @@ impl RequestTabState {
         }
     }
 
+    /// The read-only tab Bruno opens for one saved example of `req`:
+    /// titled with the example's name, its request half in the tab's
+    /// fields, its response in the viewer.
+    pub fn from_example(
+        req: &SavedRequest,
+        index: usize,
+        example: crate::domain::collection::RequestExample,
+    ) -> Self {
+        let (display, is_json) = example_display(&example);
+        let mut tab = Self {
+            title: example.name.clone(),
+            method: example.request.method.clone(),
+            headers: example.request.headers.clone(),
+            params: example.request.params.clone(),
+            body_type: example.request.body_type.clone(),
+            revealed: true,
+            example: Some(ExampleTab::new(
+                req.collection_id.clone(),
+                req.id.clone(),
+                req.name.clone(),
+                index,
+                example.clone(),
+            )),
+            ..Self::from_parts(EditorText {
+                url: example.request.url.clone(),
+                body: &example.request.body,
+                body_syntax: body_syntax_for(&example.request.body_type, &example.request.body),
+                graphql_variables: "",
+                pre_request_script: "",
+                test_script: "",
+            })
+        };
+        tab.set_viewer_content(display, is_json);
+        tab
+    }
+
     /// Shows `req` as saved in place of the request this tab edits. The tab
     /// itself stays: its id (which in-flight responses are routed by), the
     /// open panels, the response and its viewer, a live socket and running
@@ -1376,6 +1492,26 @@ impl RequestTabState {
                 test_script: &snap.test_script,
             })
         }
+        .with_example_snapshot(snap.example)
+    }
+
+    /// Reattaches a snapshot's example identity, rebuilding the
+    /// read-only editors from the stored example.
+    fn with_example_snapshot(mut self, snap: Option<ExampleTabSnapshot>) -> Self {
+        if let Some(snap) = snap {
+            let (display, is_json) = example_display(&snap.example);
+            let mut example = ExampleTab::new(
+                snap.collection_id,
+                snap.request_id,
+                snap.request_name,
+                snap.index,
+                snap.example,
+            );
+            example.show_headers = snap.show_headers;
+            self.example = Some(example);
+            self.set_viewer_content(display, is_json);
+        }
+        self
     }
 }
 
@@ -1852,6 +1988,43 @@ impl TabManager {
         }
         self.reveal_active();
     }
+
+    /// Opens example `index` of `req` in its read-only tab, or focuses
+    /// the tab already showing it (refreshed, in case it was renamed
+    /// since). One tab per example, as in Bruno.
+    pub fn open_example(&mut self, req: &SavedRequest, index: usize) {
+        let Some(example) = req.examples.get(index).cloned() else {
+            return;
+        };
+        if let Some(idx) = self.tabs.iter().position(|t| {
+            t.example.as_ref().is_some_and(|e| {
+                e.collection_id == req.collection_id && e.request_id == req.id && e.index == index
+            })
+        }) {
+            self.active = idx;
+            let tab = &mut self.tabs[idx];
+            tab.title.clone_from(&example.name);
+            let response_changed = match &mut tab.example {
+                Some(open) => {
+                    open.request_name.clone_from(&req.name);
+                    open.refresh(example.clone())
+                }
+                None => false,
+            };
+            if response_changed {
+                let (display, is_json) = example_display(&example);
+                tab.set_viewer_content(display, is_json);
+            }
+        } else if self.shows_start() {
+            self.tabs[0] = RequestTabState::from_example(req, index, example);
+            self.active = 0;
+        } else {
+            self.tabs
+                .push(RequestTabState::from_example(req, index, example));
+            self.active = self.tabs.len() - 1;
+        }
+        self.reveal_active();
+    }
 }
 
 // ── Serialisable snapshot for session persistence ─────────────────────────────
@@ -1914,6 +2087,22 @@ pub struct TabSnapshot {
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<crate::domain::collection::RequestExample>,
+    /// Set when the tab showed a saved example read-only; it reopens
+    /// as that example tab, not as an editable draft of its request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<ExampleTabSnapshot>,
+}
+
+/// The persisted half of an [`ExampleTab`]; its editors rebuild on open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExampleTabSnapshot {
+    pub collection_id: String,
+    pub request_id: String,
+    pub request_name: String,
+    pub index: usize,
+    pub example: crate::domain::collection::RequestExample,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_headers: bool,
 }
 
 /// The timeout field's text for a stored value: empty for the default.
@@ -1966,6 +2155,14 @@ impl From<&RequestTabState> for TabSnapshot {
             modified: t.modified,
             timeout_ms: t.timeout_ms,
             examples: t.examples.clone(),
+            example: t.example.as_ref().map(|e| ExampleTabSnapshot {
+                collection_id: e.collection_id.clone(),
+                request_id: e.request_id.clone(),
+                request_name: e.request_name.clone(),
+                index: e.index,
+                example: e.example.clone(),
+                show_headers: e.show_headers,
+            }),
         }
     }
 }
@@ -2486,5 +2683,100 @@ mod session_round_trip_tests {
         let decoded: TabSnapshot = serde_json::from_value(value).unwrap();
         assert_eq!(decoded.oauth_refresh_token, "");
         assert_eq!(decoded.oauth_expires_at, None);
+    }
+}
+
+#[cfg(test)]
+mod example_tab_tests {
+    use super::*;
+    use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
+
+    fn example(name: &str) -> RequestExample {
+        RequestExample {
+            name: name.to_owned(),
+            description: "ok case".to_owned(),
+            request: ExampleRequest {
+                method: HttpMethod::Get,
+                url: "http://127.0.0.1:18787/ping".to_owned(),
+                ..ExampleRequest::default()
+            },
+            response: ExampleResponse {
+                status: 200,
+                status_text: "OK".to_owned(),
+                body_type: "json".to_owned(),
+                body: r#"{"ok":true}"#.to_owned(),
+                ..ExampleResponse::default()
+            },
+        }
+    }
+
+    fn request_with_examples() -> SavedRequest {
+        let mut req = SavedRequest::new_in("col".to_owned(), "Untitled".to_owned());
+        req.id = "req".to_owned();
+        req.examples = vec![example("Success"), example("Failure")];
+        req
+    }
+
+    #[test]
+    fn opening_an_example_makes_a_read_only_tab_titled_with_its_name() {
+        let req = request_with_examples();
+        let mut tabs = TabManager::default();
+        tabs.open_request(&req);
+        tabs.open_example(&req, 0);
+
+        assert_eq!(tabs.tabs.len(), 2, "request tab plus example tab");
+        let tab = tabs.active_tab();
+        assert!(tab.is_example());
+        assert_eq!(tab.title, "Success");
+        assert_eq!(tab.saved_as, None, "never resolves as the request");
+        assert!(!tab.modified);
+        let open = tab.example.as_ref().unwrap();
+        assert_eq!(open.request_name, "Untitled");
+        assert_eq!(open.index, 0);
+        assert!(
+            tab.response_editor.content().contains("\"ok\": true"),
+            "response body pretty-printed: {}",
+            tab.response_editor.content()
+        );
+    }
+
+    #[test]
+    fn opening_the_same_example_again_focuses_its_tab() {
+        let req = request_with_examples();
+        let mut tabs = TabManager::default();
+        tabs.open_example(&req, 0);
+        tabs.open_example(&req, 1);
+        assert_eq!(tabs.tabs.len(), 2);
+        let first = tabs.tabs[0].id.clone();
+
+        tabs.open_example(&req, 0);
+        assert_eq!(tabs.tabs.len(), 2, "no duplicate example tab");
+        assert_eq!(tabs.active_tab().id, first);
+        assert_eq!(tabs.active_tab().title, "Success");
+
+        // The request itself still opens beside its examples.
+        tabs.open_request(&req);
+        assert_eq!(tabs.tabs.len(), 3);
+        assert!(!tabs.active_tab().is_example());
+    }
+
+    #[test]
+    fn an_example_tab_survives_the_session_round_trip() {
+        let req = request_with_examples();
+        let mut tabs = TabManager::default();
+        tabs.open_example(&req, 1);
+        tabs.active_tab_mut().example.as_mut().unwrap().show_headers = true;
+
+        let snap: TabSnapshot = tabs.active_tab().into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        let restored = RequestTabState::from_snapshot(decoded);
+
+        assert!(restored.is_example(), "reopens as an example tab");
+        assert_eq!(restored.title, "Failure");
+        let open = restored.example.as_ref().unwrap();
+        assert_eq!(open.index, 1);
+        assert!(open.show_headers);
+        assert!(restored.response_editor.content().contains("\"ok\""));
     }
 }

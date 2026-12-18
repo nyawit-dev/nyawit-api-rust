@@ -249,6 +249,10 @@ impl VarRow {
 pub struct SidebarState {
     pub panel: SidebarPanel,
     pub expanded: HashSet<String>,
+    /// Requests whose saved examples are hidden in the tree. Examples
+    /// show by default (Bruno lists them expanded), so only the
+    /// collapsed ones are recorded, by request id.
+    pub collapsed_examples: HashSet<String>,
     pub renaming: Option<Rename>,
     pub drag: Option<TreeDrag>,
     /// Tree row whose action menu is open.
@@ -434,6 +438,7 @@ impl Default for SidebarState {
         Self {
             panel: SidebarPanel::Collections,
             expanded: HashSet::new(),
+            collapsed_examples: HashSet::new(),
             renaming: None,
             drag: None,
             context_menu: None,

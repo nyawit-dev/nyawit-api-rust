@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use iced::font::Weight;
+use iced::font::{Style, Weight};
 use iced::{Color, Font};
 
 pub const MONO: Font = Font::with_name("JetBrains Mono");
@@ -8,6 +8,11 @@ pub const MONO: Font = Font::with_name("JetBrains Mono");
 pub const UI_FONT: Font = Font::with_name("Noto Sans");
 pub const UI_FONT_MEDIUM: Font = Font {
     weight: Weight::Medium,
+    ..UI_FONT
+};
+/// Bruno sets an example tab's name in italic.
+pub const UI_FONT_ITALIC: Font = Font {
+    style: Style::Italic,
     ..UI_FONT
 };
 
