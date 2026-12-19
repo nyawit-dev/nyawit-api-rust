@@ -60,6 +60,20 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::CopyCollectionLocation => return copy_collection_location(state),
         SidebarMsg::OpenCollectionLocationFolder => return open_collection_location_folder(state),
         SidebarMsg::CloseCollectionLocation => state.sidebar.collection_location = None,
+        SidebarMsg::FolderLevelLoaded {
+            group_id,
+            collection_id,
+            chain,
+            root,
+            result,
+        } => crate::app::lazy::finish_load_group_level(
+            state,
+            &group_id,
+            &collection_id,
+            &chain,
+            &root,
+            result,
+        ),
         gesture => return handle_gesture(state, gesture),
     }
     Task::none()
@@ -216,15 +230,16 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
     let kind = workspace::node_kind(&state.collections, &state.groups, &state.requests, &id);
     match kind {
         Some(NodeKind::Collection | NodeKind::Group) => {
-            toggle_expanded(state, &id);
+            let loading = toggle_expanded(state, &id);
             if double {
                 let target = if kind == Some(NodeKind::Collection) {
                     RenameTarget::Collection { id }
                 } else {
                     RenameTarget::Group { id }
                 };
-                return start_rename(state, target);
+                return Task::batch([loading, start_rename(state, target)]);
             }
+            return loading;
         }
         Some(NodeKind::Request) => {
             // Clicking a request reads its full file.
@@ -243,12 +258,19 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
     Task::none()
 }
 
-fn toggle_expanded(state: &mut AppState, id: &str) {
-    if !state.sidebar.expanded.remove(id) {
-        // Opening a folder loads its contents, one level, VS Code style.
-        crate::app::lazy::load_group_level(state, id);
-        state.sidebar.expanded.insert(id.to_owned());
+fn toggle_expanded(state: &mut AppState, id: &str) -> Task<Message> {
+    if state.sidebar.expanded.remove(id) {
+        // Closing while its level is still reading is fine: the read
+        // lands loaded but collapsed.
+        return Task::none();
     }
+    // Opening a folder loads its contents, one level, VS Code style —
+    // off the UI thread, so the click itself never waits on the disk
+    // and a slow folder shows its row spinner instead of a frozen
+    // window. The row expands at once either way.
+    let loading = crate::app::lazy::begin_load_group_level(state, id);
+    state.sidebar.expanded.insert(id.to_owned());
+    loading.unwrap_or_else(Task::none)
 }
 
 /// Takes the requests alone, not the whole state, so a request can open a

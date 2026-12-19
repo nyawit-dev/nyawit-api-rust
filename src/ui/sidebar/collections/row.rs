@@ -12,7 +12,7 @@ use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{Rename, TreeDrag, rename_input_id};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align};
-use crate::ui::components::{button, field, tooltip};
+use crate::ui::components::{button, field, progress, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_SM, ICON_LG, ICON_SM, MONO, ROW_HEIGHT, SPACE_MD, SPACE_XS, TAB_INDICATOR,
@@ -286,7 +286,11 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                 None => method.into(),
             }
         }
-        RowKind::Collection { expanded, .. } | RowKind::Folder { expanded } => {
+        RowKind::Collection { expanded, .. }
+        | RowKind::Folder {
+            expanded,
+            loading: false,
+        } => {
             let chevron = if *expanded {
                 icons::chevron_down()
             } else {
@@ -300,6 +304,17 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             ]
             .into()
         }
+        // A folder still reading its level: the spinner takes the
+        // chevron's exact box, so nothing in the row moves when it
+        // appears or when the children land.
+        RowKind::Folder { loading: true, .. } => row![
+            container(progress::spinner(t))
+                .width(DISCLOSURE)
+                .height(DISCLOSURE)
+                .padding(2.0),
+            Space::new().width(INDENT - DISCLOSURE),
+        ]
+        .into(),
         // Bruno leads an example row with its document icon, not the
         // saved status; the name starts where a request's name does.
         RowKind::Example { .. } => container(icons::example().size(ICON_SM).color(t.text_muted))

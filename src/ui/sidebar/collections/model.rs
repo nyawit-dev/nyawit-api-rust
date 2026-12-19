@@ -13,12 +13,12 @@ use crate::domain::request::HttpMethod;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKind {
     /// `refreshable` when it was imported from a URL.
-    Collection {
-        expanded: bool,
-        refreshable: bool,
-    },
+    Collection { expanded: bool, refreshable: bool },
     Folder {
         expanded: bool,
+        /// Its level is still being read and has taken long enough to
+        /// show the row spinner (see `lazy::SPINNER_DELAY`).
+        loading: bool,
     },
     Request {
         collection_id: String,
@@ -35,9 +35,7 @@ pub enum RowKind {
         index: usize,
     },
     /// Stands in for the children of an open collection or folder that has none.
-    Empty {
-        parent_is_collection: bool,
-    },
+    Empty { parent_is_collection: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +60,7 @@ impl Row {
     pub fn is_open(&self) -> bool {
         matches!(
             self.kind,
-            RowKind::Collection { expanded: true, .. } | RowKind::Folder { expanded: true }
+            RowKind::Collection { expanded: true, .. } | RowKind::Folder { expanded: true, .. }
         )
     }
 }
@@ -145,6 +143,12 @@ impl<'a> Index<'a> {
             self.grouped.get(parent).cloned().unwrap_or_default()
         };
         if folders.is_empty() && requests.is_empty() {
+            // A folder whose level is still reading shows no children
+            // yet — not the empty-folder action, which would flash
+            // and then be replaced by the real rows.
+            if state.lazy.loading_groups.contains_key(parent) {
+                return;
+            }
             out.push(Row {
                 id: parent.to_owned(),
                 name: String::new(),
@@ -161,7 +165,10 @@ impl<'a> Index<'a> {
                 id: folder.id.clone(),
                 name: folder.name.clone(),
                 depth,
-                kind: RowKind::Folder { expanded },
+                kind: RowKind::Folder {
+                    expanded,
+                    loading: crate::app::lazy::spinner_visible(state, &folder.id),
+                },
             });
             if expanded {
                 self.push_children(state, out, &folder.id, false, depth + 1);
@@ -247,6 +254,20 @@ pub fn fingerprint(state: &AppState) -> u64 {
         })
         .fold(0, u64::wrapping_add);
     expanded.hash(&mut h);
+    // Folder loads in flight, and which of them have taken long
+    // enough to show the spinner: the tick that crosses the delay
+    // must rebuild the rows even though nothing else changed.
+    let loading = state
+        .lazy
+        .loading_groups
+        .keys()
+        .map(|id| {
+            let mut one = FxHasher::default();
+            (id, crate::app::lazy::spinner_visible(state, id)).hash(&mut one);
+            one.finish()
+        })
+        .fold(0, u64::wrapping_add);
+    loading.hash(&mut h);
     h.finish()
 }
 

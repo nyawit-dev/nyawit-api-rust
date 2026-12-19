@@ -12,6 +12,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long a folder load may take before its row shows a spinner.
+/// A folder that opens faster than this never flickers an indicator,
+/// the way VS Code's twistie only spins on a slow directory.
+pub const SPINNER_DELAY: Duration = Duration::from_millis(120);
 
 use super::AppState;
 
@@ -20,6 +26,9 @@ use super::AppState;
 pub struct LazyCollections {
     /// Group ids whose children have not been loaded yet.
     pub unloaded_groups: HashSet<String>,
+    /// Groups whose level is being read off the UI thread right now,
+    /// and when the read started (for the delayed row spinner).
+    pub loading_groups: HashMap<String, Instant>,
     /// Request ids present only as a metadata stub (name/method/url).
     pub stub_requests: HashSet<String>,
     /// Source path (relative to the collection root) of each stub, so a
@@ -66,6 +75,7 @@ impl LazyCollections {
     ) {
         for group in group_ids {
             self.unloaded_groups.remove(group);
+            self.loading_groups.remove(group);
         }
         for id in request_ids {
             self.stub_requests.remove(id);
@@ -90,6 +100,14 @@ impl LazyCollections {
             .map(|mut id| {
                 remap(&mut id);
                 id
+            })
+            .collect();
+        self.loading_groups = self
+            .loading_groups
+            .drain()
+            .map(|(mut id, started)| {
+                remap(&mut id);
+                (id, started)
             })
             .collect();
         self.stub_requests = self
@@ -155,9 +173,60 @@ fn chain_of(state: &AppState, group_id: &str) -> Vec<String> {
     super::boot::group_chain(state, Some(group_id))
 }
 
+/// Whether `group_id`'s row should show its loading spinner yet: a
+/// level read is in flight and has taken longer than [`SPINNER_DELAY`],
+/// so a fast folder opens with no indicator flicker.
+pub fn spinner_visible(state: &AppState, group_id: &str) -> bool {
+    state
+        .lazy
+        .loading_groups
+        .get(group_id)
+        .is_some_and(|started| started.elapsed() >= SPINNER_DELAY)
+}
+
+/// Applies one read level to the state. Idempotent: a level a
+/// synchronous load already applied (a rename racing the background
+/// read) adds nothing twice.
+fn apply_level(
+    state: &mut AppState,
+    group_id: &str,
+    collection_id: &str,
+    chain: &[String],
+    level: nyawit_store::collection_folder::LazyLevel,
+) {
+    state.lazy.unloaded_groups.remove(group_id);
+    state.lazy.loading_groups.remove(group_id);
+    state
+        .lazy
+        .loaded_dirs
+        .entry(collection_id.to_owned())
+        .or_default()
+        .insert(chain.join("/"));
+    let known_groups: HashSet<String> = state.groups.iter().map(|g| g.id.clone()).collect();
+    for group in level.groups {
+        if !known_groups.contains(&group.id) {
+            state.groups.push(group);
+        }
+    }
+    state.lazy.unloaded_groups.extend(level.unloaded_groups);
+    state.lazy.stub_requests.extend(level.stub_requests);
+    state.lazy.stub_paths.extend(level.stub_paths);
+    let bucket = state.requests.entry(collection_id.to_owned()).or_default();
+    let known: HashSet<String> = bucket.iter().map(|r| r.id.clone()).collect();
+    for request in level.requests {
+        if !known.contains(&request.id) {
+            bucket.push(request);
+        }
+    }
+    *state.sidebar.tree_cache.borrow_mut() = Default::default();
+}
+
 /// Loads the direct children of an unloaded group (one level: subfolder
-/// stubs and request stubs). No-op when the group is already loaded or
-/// is not a folder collection's.
+/// stubs and request stubs), synchronously. No-op when the group is
+/// already loaded or is not a folder collection's. The sidebar's own
+/// folder click goes through [`begin_load_group_level`] instead, so
+/// the window never waits on the disk; this stays for the operations
+/// that need the level before they can proceed.
 pub fn load_group_level(state: &mut AppState, group_id: &str) {
     if !state.lazy.unloaded_groups.contains(group_id) {
         return;
@@ -171,30 +240,90 @@ pub fn load_group_level(state: &mut AppState, group_id: &str) {
     let chain = chain_of(state, group_id);
     match nyawit_store::collection_folder::read_level(&root, &collection_id, Some(group_id), &chain)
     {
-        Ok(level) => {
-            state.lazy.unloaded_groups.remove(group_id);
-            state
-                .lazy
-                .loaded_dirs
-                .entry(collection_id.clone())
-                .or_default()
-                .insert(chain.join("/"));
-            for group in level.groups {
-                if !state.groups.iter().any(|g| g.id == group.id) {
-                    state.groups.push(group);
-                }
-            }
-            state.lazy.unloaded_groups.extend(level.unloaded_groups);
-            state.lazy.stub_requests.extend(level.stub_requests);
-            state.lazy.stub_paths.extend(level.stub_paths);
-            let bucket = state.requests.entry(collection_id).or_default();
-            for request in level.requests {
-                if !bucket.iter().any(|r| r.id == request.id) {
-                    bucket.push(request);
-                }
-            }
-            *state.sidebar.tree_cache.borrow_mut() = Default::default();
+        Ok(level) => apply_level(state, group_id, &collection_id, &chain, level),
+        Err(e) => {
+            state.lazy.loading_groups.remove(group_id);
+            log::warn!("couldn't load folder {}: {e}", chain.join("/"));
+            state.status_message = Some(format!("Couldn't open the folder: {e}"));
         }
+    }
+}
+
+/// Starts reading an unloaded group's level off the UI thread, the
+/// folder click's path: the row expands at once, a spinner joins it
+/// after [`SPINNER_DELAY`] if the disk is slow, and the children land
+/// as `SidebarMsg::FolderLevelLoaded`. `None` when there is nothing
+/// to read (already loaded, already reading, or not a folder
+/// collection's group).
+pub fn begin_load_group_level(
+    state: &mut AppState,
+    group_id: &str,
+) -> Option<iced::Task<crate::message::Message>> {
+    if !state.lazy.unloaded_groups.contains(group_id)
+        || state.lazy.loading_groups.contains_key(group_id)
+    {
+        return None;
+    }
+    let collection_id = crate::app::tree::root_collection_of(&state.groups, group_id)?;
+    let root = state.folder_collections.get(&collection_id).cloned()?;
+    let chain = chain_of(state, group_id);
+    state
+        .lazy
+        .loading_groups
+        .insert(group_id.to_owned(), Instant::now());
+    let group_id = group_id.to_owned();
+    Some(iced::Task::perform(
+        async move {
+            let read_root = root.clone();
+            let read_collection = collection_id.clone();
+            let read_group = group_id.clone();
+            let read_chain = chain.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                nyawit_store::collection_folder::read_level(
+                    &read_root,
+                    &read_collection,
+                    Some(&read_group),
+                    &read_chain,
+                )
+                .map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            crate::message::Message::Sidebar(crate::message::SidebarMsg::FolderLevelLoaded {
+                group_id,
+                collection_id,
+                chain,
+                root,
+                result,
+            })
+        },
+        |message| message,
+    ))
+}
+
+/// Lands a level [`begin_load_group_level`] read. A result whose
+/// workspace or collection has moved on meanwhile (a switch, a
+/// watcher reload, a delete) is dropped rather than applied to
+/// whatever now carries the id.
+pub fn finish_load_group_level(
+    state: &mut AppState,
+    group_id: &str,
+    collection_id: &str,
+    chain: &[String],
+    root: &std::path::Path,
+    result: Result<nyawit_store::collection_folder::LazyLevel, String>,
+) {
+    state.lazy.loading_groups.remove(group_id);
+    let still_there = state.groups.iter().any(|g| g.id == group_id)
+        && state
+            .folder_collections
+            .get(collection_id)
+            .is_some_and(|current| current == root);
+    if !still_there {
+        return;
+    }
+    match result {
+        Ok(level) => apply_level(state, group_id, collection_id, chain, level),
         Err(e) => {
             log::warn!("couldn't load folder {}: {e}", chain.join("/"));
             state.status_message = Some(format!("Couldn't open the folder: {e}"));
@@ -690,6 +819,72 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.body, "{\"deep\": true}");
         assert!(!state.lazy.stub_requests.contains(&deep_req));
+    }
+
+    #[test]
+    fn a_folder_loads_in_the_background_and_the_spinner_waits_its_delay() {
+        let data = TempDir::new("lazy-async-data");
+        let dir = TempDir::new("lazy-async");
+        let root = dir.path().join("demo");
+        fixture(&root);
+        let mut state = shallow_state(data.path(), &root);
+        let alpha = group_id(&state, "alpha");
+        let collection_id = state.collections[0].id.clone();
+
+        // The click only marks the folder loading and hands back a
+        // task: no children yet, and no spinner before the delay, so
+        // a fast folder never flickers one.
+        let task = begin_load_group_level(&mut state, &alpha);
+        assert!(task.is_some(), "the read is scheduled");
+        assert!(state.lazy.loading_groups.contains_key(&alpha));
+        assert!(!spinner_visible(&state, &alpha), "no spinner yet");
+        assert_eq!(request_names(&state), ["Root Req"]);
+        // A second click while reading schedules nothing new.
+        assert!(begin_load_group_level(&mut state, &alpha).is_none());
+
+        // Past the delay the spinner shows; the level then lands and
+        // the loading state clears with the children in place.
+        state.lazy.loading_groups.insert(
+            alpha.clone(),
+            Instant::now() - SPINNER_DELAY - Duration::from_millis(1),
+        );
+        assert!(spinner_visible(&state, &alpha));
+        let level = nyawit_store::collection_folder::read_level(
+            &root,
+            &collection_id,
+            Some(&alpha),
+            &["alpha".to_owned()],
+        )
+        .unwrap();
+        finish_load_group_level(
+            &mut state,
+            &alpha,
+            &collection_id,
+            &["alpha".to_owned()],
+            &root,
+            Ok(level),
+        );
+        assert!(state.lazy.loading_groups.is_empty());
+        assert!(!state.lazy.unloaded_groups.contains(&alpha));
+        let mut names = request_names(&state);
+        names.sort();
+        assert_eq!(names, ["In Alpha", "Root Req"]);
+
+        // A result for a collection that moved on is dropped, not
+        // applied to whatever carries the id now.
+        let deep = group_id(&state, "deep");
+        assert!(begin_load_group_level(&mut state, &deep).is_some());
+        finish_load_group_level(
+            &mut state,
+            &deep,
+            &collection_id,
+            &["alpha".to_owned(), "deep".to_owned()],
+            Path::new("/somewhere/else"),
+            Err("gone".to_owned()),
+        );
+        assert!(state.lazy.loading_groups.is_empty());
+        assert!(state.lazy.unloaded_groups.contains(&deep));
+        assert!(state.status_message.is_none(), "dropped silently");
     }
 
     #[test]

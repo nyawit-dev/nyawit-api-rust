@@ -728,19 +728,27 @@ fn folder_seq_key(dir: &Path, legacy_bru: bool) -> i64 {
 #[allow(clippy::too_many_lines)]
 fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -> Result<DirScan> {
     let dir = chain_dir(root, chain);
-    let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
+    // The entry's own file type, not a stat per path: on Windows a
+    // stat per file in a big folder is the slow part of opening it.
+    let mut entries: Vec<(PathBuf, bool)> = fs::read_dir(&dir)
         .map_err(|e| CollectionFolderError::io("read", &dir, e))?
         .flatten()
-        .map(|entry| entry.path())
+        .map(|entry| {
+            let path = entry.path();
+            let is_dir = entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_dir() || (kind.is_symlink() && path.is_dir()));
+            (path, is_dir)
+        })
         .collect();
     entries.sort();
     let mut group_names: Vec<String> = Vec::new();
     let mut request_paths: Vec<PathBuf> = Vec::new();
-    for path in entries {
+    for (path, is_dir) in entries {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        if path.is_dir() {
+        if is_dir {
             if chain.is_empty() && name == "environments" {
                 continue;
             }
@@ -752,17 +760,16 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         }
     }
 
-    let mut groups: Vec<(i64, String)> = group_names
-        .into_iter()
-        .map(|name| {
-            let seq = if group_seqs {
-                folder_seq_key(&dir.join(&name), legacy_bru)
-            } else {
-                i64::MAX
-            };
-            (seq, name)
-        })
-        .collect();
+    // Each subfolder's `seq` is a file read of its own; a folder with
+    // many subfolders reads them in parallel, like the requests.
+    let seqs = parallel_scan(&group_names, |name| {
+        if group_seqs {
+            folder_seq_key(&dir.join(name), legacy_bru)
+        } else {
+            i64::MAX
+        }
+    });
+    let mut groups: Vec<(i64, String)> = seqs.into_iter().zip(group_names).collect();
     groups.sort();
     let groups = groups
         .into_iter()
@@ -827,13 +834,14 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
                 .then_with(|| a.path.cmp(&b.path))
         });
     }
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
     let requests = stubs
         .into_iter()
         .enumerate()
         .map(|(index, stub)| {
-            let occurrence = seen.iter().filter(|name| **name == stub.name).count();
-            seen.push(stub.name.clone());
+            let count = seen.entry(stub.name.clone()).or_default();
+            let occurrence = *count;
+            *count += 1;
             ScannedRequest {
                 id: request_id(root, chain, &stub.name, occurrence),
                 occurrence,
@@ -2880,6 +2888,73 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Opening one folder that itself holds many requests with real
+    /// bodies and saved examples — the click a user feels:
+    /// `cargo test -p nyawit-store bench_big_folder_open -- --ignored --nocapture`
+    #[test]
+    #[ignore = "bench: opening one big folder level"]
+    fn bench_big_folder_open() {
+        let dir = TempDir::new("bench-big-folder");
+        let root = dir.path().join("big");
+        let folder = root.join("CX.API");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Big\nbundled: false\n",
+        )
+        .unwrap();
+        fs::write(
+            folder.join("folder.yml"),
+            "info:\n  name: CX.API\n  type: folder\n  seq: 1\n",
+        )
+        .unwrap();
+        // 40 subfolders beside 400 requests with ~8 KB bodies and a
+        // saved example each, like a real API folder.
+        for sub in 0..40 {
+            let sub_dir = folder.join(format!("sub-{sub}"));
+            fs::create_dir_all(&sub_dir).unwrap();
+            fs::write(
+                sub_dir.join("folder.yml"),
+                format!("info:\n  name: sub-{sub}\n  type: folder\n  seq: {sub}\n"),
+            )
+            .unwrap();
+        }
+        let body = (0..120)
+            .map(|i| format!("      \"field{i}\": \"value-{i}-xxxxxxxxxxxxxxxxxxxx\""))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        for i in 0..400 {
+            fs::write(
+                folder.join(format!("request-{i}.yml")),
+                format!(
+                    "info:\n  name: Request {i}\n  type: http\n  seq: {i}\n\nhttp:\n  method: POST\n  url: \"{{{{cx_api_base_url}}}}/items/{i}\"\n  headers:\n    - name: Accept\n      value: application/json\n  body:\n    type: json\n    data: |-\n      {{\n{body}\n      }}\n\nexamples:\n  - name: Success\n    response:\n      status: 200\n      body:\n        type: json\n        data: |-\n          {{\n{body}\n          }}\n"
+                ),
+            )
+            .unwrap();
+        }
+        let shallow = read_shallow(&root).unwrap();
+        let collection_id = shallow.outcome.collections[0].collection.id.clone();
+        let group_id = shallow.unloaded_groups[0].clone();
+        for run in 1..=5 {
+            let start = std::time::Instant::now();
+            let level = read_level(
+                &root,
+                &collection_id,
+                Some(&group_id),
+                &["CX.API".to_owned()],
+            )
+            .unwrap();
+            eprintln!(
+                "BENCH big folder open run {run}: {:?} ({} requests, {} subfolders)",
+                start.elapsed(),
+                level.requests.len(),
+                level.groups.len()
+            );
+            assert_eq!(level.requests.len(), 400);
+            assert_eq!(level.groups.len(), 40);
         }
     }
 

@@ -196,6 +196,15 @@ pub enum SidebarMsg {
     CloseCollectionLocation,
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
+    /// A folder level read off the UI thread after the folder was
+    /// opened; `Err` carries why it could not be read.
+    FolderLevelLoaded {
+        group_id: String,
+        collection_id: String,
+        chain: Vec<String>,
+        root: std::path::PathBuf,
+        result: Result<nyawit_store::collection_folder::LazyLevel, String>,
+    },
     /// Open the history entry with this id in a tab.
     HistoryEntryOpened(String),
     /// The entry `HistoryEntryOpened` asked for; `None` when it was deleted meanwhile.
