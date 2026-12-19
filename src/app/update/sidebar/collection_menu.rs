@@ -170,6 +170,36 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             }
             Task::none()
         }
+        SidebarMsg::SettingsDescriptionChanged(value) => {
+            if let Some(settings) = &mut state.sidebar.collection_settings {
+                settings.description = value;
+            }
+            Task::none()
+        }
+        SidebarMsg::SettingsTagInputChanged(value) => {
+            if let Some(settings) = &mut state.sidebar.collection_settings {
+                settings.tag_input = value;
+            }
+            Task::none()
+        }
+        SidebarMsg::SettingsTagAdded => {
+            if let Some(settings) = &mut state.sidebar.collection_settings {
+                let tag = settings.tag_input.trim().to_owned();
+                if !tag.is_empty() && !settings.tags.contains(&tag) {
+                    settings.tags.push(tag);
+                }
+                settings.tag_input.clear();
+            }
+            Task::none()
+        }
+        SidebarMsg::SettingsTagRemoved(index) => {
+            if let Some(settings) = &mut state.sidebar.collection_settings
+                && index < settings.tags.len()
+            {
+                settings.tags.remove(index);
+            }
+            Task::none()
+        }
         SidebarMsg::SettingsSaved => settings_saved(state),
         SidebarMsg::SettingsClosed => {
             state.sidebar.collection_settings = None;
@@ -1219,81 +1249,114 @@ fn info_opened(state: &mut AppState, id: &str) -> Task<Message> {
 fn settings_opened(state: &mut AppState, id: &str) -> Task<Message> {
     state.sidebar.context_menu = None;
     state.chrome.open_menu = None;
-    // A folder's Settings is its collection's, as Bruno opens the
-    // collection tab from either row.
-    let collection_id = if state.collections.iter().any(|c| c.id == id) {
-        id.to_owned()
-    } else if let Some(root) = workspace::root_collection_of(&state.groups, id) {
-        root
-    } else {
-        return Task::none();
-    };
-    let docs = state
-        .folder_collections
-        .get(&collection_id)
-        .map_or_default(|root| collection_docs(root));
+    // Bruno gives a folder its own Docs/Settings (tags included), so
+    // the dialog targets the folder when a folder row asked, and the
+    // collection when a collection row did.
+    let (collection_id, group_id, docs, description, tags) =
+        if let Some(collection) = state.collections.iter().find(|c| c.id == id) {
+            (
+                collection.id.clone(),
+                None,
+                collection.docs.clone(),
+                collection.description.clone(),
+                collection.tags.clone(),
+            )
+        } else if let Some(group) = state.groups.iter().find(|g| g.id == id) {
+            let Some(root) = workspace::root_collection_of(&state.groups, id) else {
+                return Task::none();
+            };
+            (
+                root,
+                Some(group.id.clone()),
+                group.docs.clone(),
+                group.description.clone(),
+                group.tags.clone(),
+            )
+        } else {
+            return Task::none();
+        };
     state.sidebar.collection_settings = Some(CollectionSettings {
         collection_id,
+        group_id,
         tab: SettingsTab::Overview,
         docs_original: docs.clone(),
         docs_editor: iced::widget::text_editor::Content::with_text(&docs),
         docs,
+        description,
+        tags,
+        tag_input: String::new(),
     });
     Task::none()
-}
-
-/// The marker's `docs`, where Bruno keeps collection documentation.
-fn collection_docs(root: &Path) -> String {
-    let yml = root.join(nyawit_store::collection_folder::OPENCOLLECTION_YML);
-    let Ok(text) = std::fs::read_to_string(&yml) else {
-        return String::new();
-    };
-    let doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
-    doc.get("docs")
-        .and_then(|docs| docs.as_str())
-        .unwrap_or_default()
-        .to_owned()
 }
 
 fn settings_saved(state: &mut AppState) -> Task<Message> {
     let Some(settings) = state.sidebar.collection_settings.clone() else {
         return Task::none();
     };
-    if settings.docs != settings.docs_original {
-        let Some(root) = state
-            .folder_collections
-            .get(&settings.collection_id)
-            .cloned()
-        else {
-            state.status_message =
-                Some("Documentation needs a collection folder on disk".to_owned());
-            return Task::none();
-        };
-        let yml = root.join(nyawit_store::collection_folder::OPENCOLLECTION_YML);
-        let written = (|| -> Result<(), String> {
-            let text = std::fs::read_to_string(&yml).map_err(|e| e.to_string())?;
-            let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
-            if settings.docs.trim().is_empty() {
-                if let Some(map) = doc.as_object_mut() {
-                    map.remove("docs");
-                }
-            } else {
-                doc["docs"] = serde_json::Value::String(settings.docs.clone());
+    // The model is the source of truth now: docs/tags/description land
+    // on the collection or folder, and the folder write renders them
+    // in Bruno's shape (docs object, info.tags) — deleting the docs
+    // here deletes them from the file too.
+    let changed = if let Some(group_id) = &settings.group_id {
+        match state.groups.iter_mut().find(|g| &g.id == group_id) {
+            Some(group) => {
+                let changed = group.docs != settings.docs
+                    || group.description != settings.description
+                    || group.tags != settings.tags;
+                group.docs.clone_from(&settings.docs);
+                group.description.clone_from(&settings.description);
+                group.tags.clone_from(&settings.tags);
+                changed
             }
-            let text = serde_yaml::to_string(&doc).map_err(|e| e.to_string())?;
-            std::fs::write(&yml, text).map_err(|e| e.to_string())
-        })();
-        match written {
+            None => false,
+        }
+    } else {
+        match state
+            .collections
+            .iter_mut()
+            .find(|c| c.id == settings.collection_id)
+        {
+            Some(collection) => {
+                let changed = collection.docs != settings.docs
+                    || collection.description != settings.description
+                    || collection.tags != settings.tags;
+                collection.docs.clone_from(&settings.docs);
+                collection.description.clone_from(&settings.description);
+                collection.tags.clone_from(&settings.tags);
+                changed
+            }
+            None => false,
+        }
+    };
+    if !changed {
+        return Task::none();
+    }
+    if state
+        .folder_collections
+        .contains_key(&settings.collection_id)
+    {
+        match crate::app::boot::write_folder_collection(state, &settings.collection_id) {
             Ok(()) => {
                 if let Some(open) = &mut state.sidebar.collection_settings {
                     open.docs_original.clone_from(&open.docs);
                 }
-                state.status_message = Some("Collection documentation saved".to_owned());
+                state.status_message = Some(
+                    if settings.group_id.is_some() {
+                        "Folder documentation and tags saved"
+                    } else {
+                        "Collection documentation and tags saved"
+                    }
+                    .to_owned(),
+                );
             }
             Err(e) => {
-                state.status_message = Some(format!("Couldn't save the documentation: {e}"));
+                state.status_message = Some(format!("Couldn't save: {e}"));
             }
         }
+    } else {
+        state.status_message = Some(
+            "Documentation and tags kept in the workspace; no collection folder on disk".to_owned(),
+        );
     }
     Task::none()
 }

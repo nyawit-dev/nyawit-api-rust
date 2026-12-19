@@ -737,6 +737,14 @@ pub struct RunnerDialogState {
     pub data_rows: Vec<DataRow>,
     /// Why the last run could not finish (or was stopped), if it could not.
     pub note: Option<String>,
+    /// Bruno's runner Filters: include/exclude tags (effective tags,
+    /// folder tags inherited).
+    pub include_tags: Vec<String>,
+    pub exclude_tags: Vec<String>,
+    pub include_input: String,
+    pub exclude_input: String,
+    /// Bruno's GUI refuses a tag that does not exist; the refusal.
+    pub tag_error: Option<String>,
     cancel: Option<CancellationToken>,
 }
 
@@ -753,6 +761,11 @@ impl RunnerDialogState {
             data_file_name: None,
             data_rows: Vec::new(),
             note: None,
+            include_tags: Vec::new(),
+            exclude_tags: Vec::new(),
+            include_input: String::new(),
+            exclude_input: String::new(),
+            tag_error: None,
             cancel: None,
         }
     }

@@ -32,6 +32,25 @@ const MASK: &str = "•••";
 /// module docs describe. Which environments ride along is the caller's
 /// choice, as in Bruno: none unless asked for.
 pub fn generate(collections: &[ImportedCollection], environments: &[AppEnvironment]) -> String {
+    generate_filtered(collections, environments, &[], &[])
+}
+
+/// [`generate`] with Bruno's docs tag filter: include is OR over a
+/// request's effective tags (its own plus ancestor folders'),
+/// exclude drops any match, matching is case-sensitive. Collection
+/// docs stay even when no request matches; folders emptied by the
+/// filter are dropped, as Bruno's `docs generate --tags` does.
+pub fn generate_filtered(
+    collections: &[ImportedCollection],
+    environments: &[AppEnvironment],
+    include_tags: &[String],
+    exclude_tags: &[String],
+) -> String {
+    let filtered: Vec<ImportedCollection> = collections
+        .iter()
+        .map(|collection| filter_collection(collection, include_tags, exclude_tags))
+        .collect();
+    let collections = &filtered[..];
     let title = match collections {
         [only] => format!("{} — API Documentation", only.collection.name),
         _ => "API Documentation".to_owned(),
@@ -92,6 +111,268 @@ impl Ids {
     }
 }
 
+fn filter_collection(
+    collection: &ImportedCollection,
+    include: &[String],
+    exclude: &[String],
+) -> ImportedCollection {
+    fn keep(
+        request: &SavedRequest,
+        ancestors: &[&[String]],
+        include: &[String],
+        exclude: &[String],
+    ) -> bool {
+        let effective = nyawit_core::domain::tags::effective_tags(&request.tags, ancestors);
+        nyawit_core::domain::tags::tags_match(&effective, include, exclude)
+    }
+    fn filter_group(
+        group: &ImportedGroup,
+        ancestors: &mut Vec<Vec<String>>,
+        include: &[String],
+        exclude: &[String],
+        filtering: bool,
+    ) -> Option<ImportedGroup> {
+        ancestors.push(group.tags.clone());
+        let refs: Vec<&[String]> = ancestors.iter().map(Vec::as_slice).collect();
+        let requests: Vec<SavedRequest> = group
+            .requests
+            .iter()
+            .filter(|request| keep(request, &refs, include, exclude))
+            .cloned()
+            .collect();
+        let groups: Vec<ImportedGroup> = group
+            .groups
+            .iter()
+            .filter_map(|child| filter_group(child, ancestors, include, exclude, filtering))
+            .collect();
+        ancestors.pop();
+        if filtering && requests.is_empty() && groups.is_empty() {
+            return None;
+        }
+        let mut out = group.clone();
+        out.requests = requests;
+        out.groups = groups;
+        Some(out)
+    }
+    let filtering = !nyawit_core::domain::tags::normalize_tags(include.iter().map(String::as_str))
+        .is_empty()
+        || !nyawit_core::domain::tags::normalize_tags(exclude.iter().map(String::as_str))
+            .is_empty();
+    let mut out = collection.clone();
+    out.requests = collection
+        .requests
+        .iter()
+        .filter(|request| keep(request, &[], include, exclude))
+        .cloned()
+        .collect();
+    out.groups = collection
+        .groups
+        .iter()
+        .filter_map(|g| filter_group(g, &mut Vec::new(), include, exclude, filtering))
+        .collect();
+    out
+}
+
+/// Tags as chips, when there are any.
+fn tags_line(out: &mut String, tags: &[String]) {
+    let tags = nyawit_core::domain::tags::normalize_tags(tags.iter().map(String::as_str));
+    if tags.is_empty() {
+        return;
+    }
+    out.push_str("<p class=\"tags\">");
+    for tag in &tags {
+        let _ = write!(out, "<span class=\"tag\">{}</span> ", escape(tag));
+    }
+    out.push_str("</p>\n");
+}
+
+/// A description paragraph plus rendered markdown docs.
+fn docs_block(out: &mut String, description: &str, docs: &str) {
+    if !description.trim().is_empty() {
+        let _ = writeln!(out, "<p class=\"description\">{}</p>", escape(description));
+    }
+    if !docs.trim().is_empty() {
+        out.push_str("<div class=\"docs\">\n");
+        out.push_str(&markdown_html(docs));
+        out.push_str("</div>\n");
+    }
+}
+
+/// Markdown to safe HTML: headings, paragraphs, lists, quotes, code
+/// fences, rules, and inline code/bold/italic/links. Raw HTML in the
+/// source is escaped, never passed through, and link targets are
+/// limited to http(s)/mailto/anchors.
+pub fn markdown_html(markdown: &str) -> String {
+    let mut out = String::new();
+    let mut paragraph: Vec<String> = Vec::new();
+    let mut list: Option<bool> = None; // ordered?
+    let mut code: Option<Vec<String>> = None;
+    let flush_paragraph = |out: &mut String, paragraph: &mut Vec<String>| {
+        if !paragraph.is_empty() {
+            let _ = writeln!(out, "<p>{}</p>", inline_html(&paragraph.join(" ")));
+            paragraph.clear();
+        }
+    };
+    let close_list = |out: &mut String, list: &mut Option<bool>| {
+        if let Some(ordered) = list.take() {
+            out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
+        }
+    };
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if let Some(lines) = &mut code {
+            if trimmed.starts_with("```") {
+                let body = lines.join("\n");
+                let _ = writeln!(out, "<pre><code>{}</code></pre>", escape(&body));
+                code = None;
+            } else {
+                lines.push(line.to_owned());
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
+            code = Some(Vec::new());
+            continue;
+        }
+        if trimmed.is_empty() {
+            flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
+            continue;
+        }
+        if let Some(level) = heading_level(trimmed) {
+            flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
+            let text = trimmed[level + 1..].trim().trim_end_matches('#').trim();
+            let _ = writeln!(
+                out,
+                "<h{}>{}</h{}>",
+                level + 2,
+                inline_html(text),
+                level + 2
+            );
+            continue;
+        }
+        if matches!(trimmed, "---" | "***" | "___") {
+            flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
+            out.push_str("<hr>\n");
+            continue;
+        }
+        if let Some(item) = list_item(trimmed) {
+            flush_paragraph(&mut out, &mut paragraph);
+            let ordered = item.0;
+            if list != Some(ordered) {
+                close_list(&mut out, &mut list);
+                out.push_str(if ordered { "<ol>\n" } else { "<ul>\n" });
+                list = Some(ordered);
+            }
+            let _ = writeln!(out, "<li>{}</li>", inline_html(item.1));
+            continue;
+        }
+        if let Some(quote) = trimmed.strip_prefix('>') {
+            flush_paragraph(&mut out, &mut paragraph);
+            close_list(&mut out, &mut list);
+            let _ = writeln!(
+                out,
+                "<blockquote>{}</blockquote>",
+                inline_html(quote.trim())
+            );
+            continue;
+        }
+        close_list(&mut out, &mut list);
+        paragraph.push(trimmed.to_owned());
+    }
+    if let Some(lines) = code {
+        let body = lines.join("\n");
+        let _ = writeln!(out, "<pre><code>{}</code></pre>", escape(&body));
+    }
+    flush_paragraph(&mut out, &mut paragraph);
+    close_list(&mut out, &mut list);
+    out
+}
+
+fn heading_level(line: &str) -> Option<usize> {
+    let level = line.bytes().take_while(|b| *b == b'#').count();
+    (1..=4)
+        .contains(&level)
+        .then(|| line[level..].starts_with(' ').then_some(level))
+        .flatten()
+}
+
+fn list_item(line: &str) -> Option<(bool, &str)> {
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(item) = line.strip_prefix(marker) {
+            return Some((false, item.trim()));
+        }
+    }
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && line[digits..].starts_with(". ") {
+        return Some((true, line[digits + 2..].trim()));
+    }
+    None
+}
+
+/// Inline markdown over escaped text: `code`, **bold**, *italic*,
+/// [label](url). Anything unrecognized stays literal.
+fn inline_html(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('`')
+            && let Some(end) = after.find('`')
+        {
+            let _ = write!(out, "<code>{}</code>", escape(&after[..end]));
+            rest = &after[end + 1..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**")
+            && let Some(end) = after.find("**")
+        {
+            let _ = write!(out, "<strong>{}</strong>", inline_html(&after[..end]));
+            rest = &after[end + 2..];
+            continue;
+        }
+        if (rest.starts_with('*') || rest.starts_with('_'))
+            && let Some(end) = rest[1..].find(rest.as_bytes()[0] as char)
+            && end > 0
+        {
+            let _ = write!(out, "<em>{}</em>", inline_html(&rest[1..1 + end]));
+            rest = &rest[end + 2..];
+            continue;
+        }
+        if rest.starts_with('[')
+            && let Some(close) = rest.find("](")
+            && let Some(end) = rest[close + 2..].find(')')
+        {
+            let label = &rest[1..close];
+            let url = rest[close + 2..close + 2 + end].trim();
+            if url.starts_with("https://")
+                || url.starts_with("http://")
+                || url.starts_with("mailto:")
+                || url.starts_with('#')
+            {
+                let _ = write!(
+                    out,
+                    "<a href=\"{}\">{}</a>",
+                    escape(url),
+                    inline_html(label)
+                );
+            } else {
+                out.push_str(&inline_html(label));
+            }
+            rest = &rest[close + 2 + end + 1..];
+            continue;
+        }
+        let mut chars = rest.chars();
+        let c = chars.next().expect("non-empty");
+        out.push_str(&escape(&c.to_string()));
+        rest = chars.as_str();
+    }
+    out
+}
+
 fn nav_collection(out: &mut String, collection: &ImportedCollection, ids: &mut Ids) {
     let id = ids.take("collection");
     let _ = writeln!(
@@ -142,6 +423,12 @@ fn collection_section(out: &mut String, collection: &ImportedCollection, ids: &m
         "<section class=\"collection\" id=\"{id}\"><h2>{}</h2>",
         escape(&collection.collection.name)
     );
+    tags_line(out, &collection.collection.tags);
+    docs_block(
+        out,
+        &collection.collection.description,
+        &collection.collection.docs,
+    );
     if !collection.collection.variables.is_empty() {
         out.push_str("<h3>Collection variables</h3>\n<table>\n<tr><th>Name</th><th>Value</th><th>Description</th></tr>\n");
         for (name, value) in &collection.collection.variables {
@@ -180,6 +467,8 @@ fn group_section(out: &mut String, group: &ImportedGroup, level: u8, ids: &mut I
         "<section class=\"folder\" id=\"{id}\"><h{level}>{}</h{level}>",
         escape(&group.name)
     );
+    tags_line(out, &group.tags);
+    docs_block(out, &group.description, &group.docs);
     for request in &group.requests {
         request_section(out, request, ids);
     }
@@ -201,6 +490,8 @@ fn request_section(out: &mut String, request: &SavedRequest, ids: &mut Ids) {
         request.method.as_str(),
         escape(&redact_url(&request.url))
     );
+    tags_line(out, &request.tags);
+    docs_block(out, &request.description, &request.docs);
     rows_table(out, "Query parameters", &request.params);
     rows_table(out, "Headers", &request.headers);
     auth_table(out, request);
@@ -538,10 +829,11 @@ fn environments_section(out: &mut String, environments: &[AppEnvironment]) {
 /// What a reader may search by: name, method and URL, lower-cased.
 fn search_text(request: &SavedRequest) -> String {
     format!(
-        "{} {} {}",
+        "{} {} {} {}",
         request.name,
         request.method.as_str(),
-        redact_url(&request.url)
+        redact_url(&request.url),
+        request.tags.join(" ")
     )
     .to_ascii_lowercase()
 }
@@ -684,6 +976,8 @@ th{background:var(--panel)}tr.disabled{opacity:.55}\
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px;word-break:break-all}\
 pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;\
 overflow:auto}pre code{word-break:normal}\
+.tags{margin:4px 0}.tag{font-size:12px;border:1px solid var(--line);border-radius:10px;padding:1px 8px;background:var(--panel)}\
+.docs{margin:8px 0}.description{color:var(--muted)}\
 .badge{font-size:11px;border:1px solid var(--line);border-radius:8px;padding:0 6px;\
 color:var(--muted)}\
 details.example{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:12px 0}\
@@ -723,6 +1017,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn synthetic() -> (Vec<ImportedCollection>, Vec<AppEnvironment>) {
         let mut list = SavedRequest::new_in("c1".into(), "List <Users> & Co".into());
         list.method = HttpMethod::Get;
@@ -812,6 +1107,9 @@ mod tests {
                 parent_is_collection: true,
                 name: "users".into(),
                 sort_order: 0,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
                 requests: vec![list],
                 groups: vec![ImportedGroup {
                     id: "g2".into(),
@@ -819,6 +1117,9 @@ mod tests {
                     parent_is_collection: false,
                     name: "admin".into(),
                     sort_order: 0,
+                    docs: String::new(),
+                    description: String::new(),
+                    tags: Vec::new(),
                     requests: vec![upload],
                     groups: Vec::new(),
                 }],
@@ -949,6 +1250,70 @@ mod tests {
         assert!(html.contains("No requests yet."));
         assert!(!html.contains("id=\"environments\""));
         assert!(generate(&[], &[]).contains("No collections to document."));
+    }
+
+    #[test]
+    fn docs_tags_and_tag_filter_render_like_bruno() {
+        let mut collection = Collection::new("Toko".into());
+        collection.id = "c1".into();
+        collection.docs = "# Koleksi Toko\n\n<script>alert(1)</script>".into();
+        collection.tags = vec!["audit".into()];
+        let mut req =
+            SavedRequest::new_in_group("c1".into(), Some("g1".into()), "Get Users".into(), 0);
+        req.url = "https://x.io/users".into();
+        req.docs = "## Catatan\n\n- item **penting**".into();
+        req.tags = vec!["smoke".into(), "regression".into()];
+        let mut other =
+            SavedRequest::new_in_group("c1".into(), Some("g1".into()), "Other".into(), 1);
+        other.url = "https://x.io/other".into();
+        let ic = ImportedCollection {
+            collection,
+            requests: Vec::new(),
+            groups: vec![ImportedGroup {
+                id: "g1".into(),
+                parent_id: "c1".into(),
+                parent_is_collection: true,
+                name: "users".into(),
+                sort_order: 0,
+                docs: "# Folder users".into(),
+                description: String::new(),
+                tags: vec!["folder-tag".into()],
+                requests: vec![req, other],
+                groups: Vec::new(),
+            }],
+        };
+        let html = generate(std::slice::from_ref(&ic), &[]);
+        assert!(html.contains("Koleksi Toko"), "{html}");
+        assert!(html.contains("Folder users"));
+        assert!(html.contains("Catatan"));
+        assert!(html.contains("<strong>penting</strong>"));
+        assert!(html.contains("smoke") && html.contains("folder-tag"));
+        assert!(!html.contains("<script>alert"), "raw HTML escaped");
+
+        // Folder tags are inherited; exclude wins; case-sensitive.
+        let by_folder = generate_filtered(
+            std::slice::from_ref(&ic),
+            &[],
+            &["folder-tag".to_owned()],
+            &[],
+        );
+        assert!(by_folder.contains("Get Users") && by_folder.contains("Other"));
+        let excluded = generate_filtered(
+            std::slice::from_ref(&ic),
+            &[],
+            &["smoke".to_owned()],
+            &["regression".to_owned()],
+        );
+        assert!(!excluded.contains("Get Users"));
+        assert!(excluded.contains("Koleksi Toko"), "collection docs stay");
+        let wrong_case =
+            generate_filtered(std::slice::from_ref(&ic), &[], &["SMOKE".to_owned()], &[]);
+        assert!(!wrong_case.contains("Get Users"));
+        assert!(wrong_case.contains("Koleksi Toko"));
+        assert!(
+            !wrong_case.contains("Folder users"),
+            "emptied folder dropped"
+        );
     }
 
     #[test]

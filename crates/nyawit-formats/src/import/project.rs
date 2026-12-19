@@ -86,10 +86,19 @@ pub fn export_opencollection_tree(
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     let mut root = json!({
         "opencollection": "1.0.0",
-        "info": { "name": collection.collection.name },
+        "info": bruno::info_value(
+            &collection.collection.name,
+            None,
+            None,
+            &collection.collection.tags,
+            &collection.collection.description,
+        ),
         "bundled": false,
         "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
     });
+    if let Some(docs) = bruno::docs_object(&collection.collection.docs) {
+        root["docs"] = docs;
+    }
     // Collection-scope variables ride in the root's request defaults,
     // where Bruno keeps collection variables, descriptions included.
     if !collection.collection.variables.is_empty() {
@@ -179,11 +188,16 @@ pub fn export_project(
     let collection = &*collection;
     let mut files: BTreeMap<String, String> = BTreeMap::new();
 
+    let mut folder_meta: Vec<Value> = Vec::new();
+    collect_folder_meta(&collection.groups, &[], &mut folder_meta);
     let manifest = json!({
         "schema_version": "1.0",
         "id": collection.collection.id,
         "name": collection.collection.name,
-        "description": "",
+        "description": collection.collection.description,
+        "docs": collection.collection.docs,
+        "tags": collection.collection.tags,
+        "folders": folder_meta,
     });
     insert_file(&mut files, NATIVE_MANIFEST.to_owned(), yaml_text(&manifest));
 
@@ -199,12 +213,21 @@ pub fn export_project(
         insert_file(&mut files, path, native_request_yaml(request, &folder));
     }
 
-    let root = json!({
+    let mut root = json!({
         "opencollection": "1.0.0",
-        "info": { "name": collection.collection.name },
+        "info": bruno::info_value(
+            &collection.collection.name,
+            None,
+            None,
+            &collection.collection.tags,
+            &collection.collection.description,
+        ),
         "bundled": false,
         "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
     });
+    if let Some(docs) = bruno::docs_object(&collection.collection.docs) {
+        root["docs"] = docs;
+    }
     insert_file(
         &mut files,
         "opencollection.yml".to_owned(),
@@ -336,6 +359,9 @@ fn insert_into(
                 parent_is_collection,
                 name,
                 sort_order: i64::try_from(groups.len()).unwrap_or(i64::MAX),
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
                 requests: Vec::new(),
                 groups: Vec::new(),
             });
@@ -376,6 +402,9 @@ fn ensure_groups(groups: &mut Vec<ImportedGroup>, collection_id: &str, segments:
                     parent_is_collection,
                     name,
                     sort_order: i64::try_from(groups.len()).unwrap_or(i64::MAX),
+                    docs: String::new(),
+                    description: String::new(),
+                    tags: Vec::new(),
                     requests: Vec::new(),
                     groups: Vec::new(),
                 });
@@ -387,6 +416,56 @@ fn ensure_groups(groups: &mut Vec<ImportedGroup>, collection_id: &str, segments:
         ensure_into(&mut group.groups, &group_id, false, &segments[1..]);
     }
     ensure_into(groups, collection_id, true, segments);
+}
+
+/// Folder docs/description/tags by path, for the native manifest
+/// (the native tree has no per-folder file to hold them).
+fn collect_folder_meta(groups: &[ImportedGroup], prefix: &[String], out: &mut Vec<Value>) {
+    for group in groups {
+        let mut segments = prefix.to_vec();
+        segments.push(group.name.clone());
+        if !group.docs.is_empty() || !group.description.is_empty() || !group.tags.is_empty() {
+            out.push(json!({
+                "path": segments.join("/"),
+                "docs": group.docs,
+                "description": group.description,
+                "tags": group.tags,
+            }));
+        }
+        collect_folder_meta(&group.groups, &segments, out);
+    }
+}
+
+/// Attaches docs/description/tags to the group at `segments`,
+/// creating the chain when it is not there yet.
+fn set_group_meta(
+    groups: &mut Vec<ImportedGroup>,
+    collection_id: &str,
+    segments: &[String],
+    docs: String,
+    description: String,
+    tags: Vec<String>,
+) {
+    fn find<'a>(
+        groups: &'a mut [ImportedGroup],
+        segments: &[String],
+    ) -> Option<&'a mut ImportedGroup> {
+        let group = groups.iter_mut().find(|g| g.name == segments[0])?;
+        if segments.len() == 1 {
+            Some(group)
+        } else {
+            find(&mut group.groups, &segments[1..])
+        }
+    }
+    if segments.is_empty() {
+        return;
+    }
+    ensure_groups(groups, collection_id, segments);
+    if let Some(group) = find(groups, segments) {
+        group.docs = docs;
+        group.description = description;
+        group.tags = tags;
+    }
 }
 
 fn count_requests(requests: &[SavedRequest], groups: &[ImportedGroup]) -> usize {
@@ -481,13 +560,15 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     };
     // The manifest's id is ignored: the imported collection is a new one,
     // as with every other importer.
-    let collection = Collection::new(name);
+    let mut collection = Collection::new(name);
+    collection.description = bruno::docs_text(manifest.get("description"));
+    collection.docs = bruno::docs_text(manifest.get("docs"));
+    collection.tags = bruno::info_tags(&manifest);
 
     let mut root_requests: Vec<SavedRequest> = Vec::new();
     let mut root_groups: Vec<ImportedGroup> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut assertions = 0usize;
-    let mut docs = 0usize;
 
     for (path, text) in files {
         if !path.starts_with("requests/")
@@ -498,7 +579,6 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
         match parse_native_request(text, &collection.id) {
             Ok(parsed) => {
                 assertions += parsed.assertions;
-                docs += parsed.docs;
                 warnings.extend(parsed.warnings);
                 insert_request(
                     &mut root_groups,
@@ -511,10 +591,28 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
             Err(e) => warnings.push(format!("skipped {path}: {e}")),
         }
     }
-    if assertions + docs > 0 {
+    if assertions > 0 {
         warnings.push(format!(
-            "{assertions} assertions in a shape Nyawit API can't read and {docs} docs couldn't be imported"
+            "{assertions} assertions in a shape Nyawit API can't read couldn't be imported"
         ));
+    }
+    if let Some(folders) = manifest.get("folders").and_then(Value::as_array) {
+        for folder in folders {
+            let segments: Vec<String> = field_text(folder, "path")
+                .split('/')
+                .map(str::trim)
+                .filter(|segment| !segment.is_empty())
+                .map(str::to_owned)
+                .collect();
+            set_group_meta(
+                &mut root_groups,
+                &collection.id,
+                &segments,
+                bruno::docs_text(folder.get("docs")),
+                bruno::docs_text(folder.get("description")),
+                bruno::info_tags(folder),
+            );
+        }
     }
     if count_requests(&root_requests, &root_groups) == 0 {
         return Err(
@@ -535,7 +633,6 @@ struct ParsedNative {
     request: SavedRequest,
     folder: Vec<String>,
     assertions: usize,
-    docs: usize,
     warnings: Vec<String>,
 }
 
@@ -607,15 +704,14 @@ fn parse_native_request(text: &str, collection_id: &str) -> Result<ParsedNative,
                     operator
                 },
                 value: field_text(row, "value"),
-                enabled: row.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                enabled: row.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+                    && row.get("disabled").and_then(Value::as_bool) != Some(true),
             });
         }
     }
-    let docs = if field_text(&root, "docs").trim().is_empty() {
-        0
-    } else {
-        1
-    };
+    req.docs = bruno::docs_text(root.get("docs"));
+    req.description = bruno::docs_text(root.get("description"));
+    req.tags = bruno::info_tags(&root);
     let folder = field_text(&root, "folder")
         .split('/')
         .map(str::trim)
@@ -626,7 +722,6 @@ fn parse_native_request(text: &str, collection_id: &str) -> Result<ParsedNative,
         request: req,
         folder,
         assertions,
-        docs,
         warnings,
     })
 }
@@ -957,6 +1052,17 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
         .or_else(|| (!from_manifest.trim().is_empty()).then_some(from_manifest))
         .unwrap_or_else(|| "Imported from Bruno".to_owned());
     let mut collection = Collection::new(name);
+    // Collection docs/description/tags from the root marker, in
+    // Bruno's shapes (docs object or legacy scalar).
+    if let Some((_, text)) = files.iter().find(|(path, _)| path == "opencollection.yml")
+        && let Ok(root) = yaml::to_json(text)
+    {
+        collection.docs = bruno::docs_text(root.get("docs"));
+        if let Some(info) = root.get("info") {
+            collection.tags = bruno::info_tags(info);
+            collection.description = bruno::info_description(info);
+        }
+    }
     // Collection-scope variables from the root's request defaults.
     if let Some((_, text)) = files.iter().find(|(path, _)| path == "opencollection.yml")
         && let Ok(root) = yaml::to_json(text)
@@ -985,10 +1091,21 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
     let mut warnings: Vec<String> = Vec::new();
     let mut request_variables: HashMap<String, String> = HashMap::new();
 
-    for (path, _) in files {
+    for (path, text) in files {
         if basename(path) == "folder.yml" || basename(path) == "folder.yaml" {
             let segments = path_segments(parent_dir(path));
             ensure_groups(&mut root_groups, &collection.id, &segments);
+            if let Ok(doc) = yaml::to_json(text) {
+                let info = doc.get("info").cloned().unwrap_or(Value::Null);
+                set_group_meta(
+                    &mut root_groups,
+                    &collection.id,
+                    &segments,
+                    bruno::docs_text(doc.get("docs")),
+                    bruno::info_description(&info),
+                    bruno::info_tags(&info),
+                );
+            }
         }
     }
 
@@ -1104,6 +1221,11 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
         from_manifest
     };
     let mut collection = Collection::new(name);
+    collection.docs.clone_from(&collection_defaults.docs);
+    collection
+        .description
+        .clone_from(&collection_defaults.description);
+    collection.tags.clone_from(&collection_defaults.tags);
     for (key, value) in &collection_defaults.variables {
         collection.variables.insert(key.clone(), value.clone());
     }
@@ -1144,6 +1266,16 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
     folder_dirs.sort();
     for (_, dir) in &folder_dirs {
         ensure_groups(&mut root_groups, &collection.id, &path_segments(dir));
+        if let Some(defaults) = folder_defaults.get(dir) {
+            set_group_meta(
+                &mut root_groups,
+                &collection.id,
+                &path_segments(dir),
+                defaults.docs.clone(),
+                defaults.description.clone(),
+                defaults.tags.clone(),
+            );
+        }
     }
 
     // Requests in seq order within each directory, so the tree reads
@@ -1482,7 +1614,9 @@ fn native_request_yaml(request: &SavedRequest, folder: &str) -> String {
             "follow_redirects": true,
             "verify_tls": true,
         },
-        "docs": "",
+        "docs": request.docs,
+        "description": request.description,
+        "tags": request.tags,
         "pre_request_script": request.pre_request_script,
         "post_response_script": request.test_script,
         "folder": folder,
@@ -1652,10 +1786,19 @@ fn opencollection_files(
     for (seq, group, request) in bruno::ordered(groups, requests) {
         if let Some(group) = group {
             let dir = format!("{prefix}{}/", folder_segment(&group.name));
-            let folder = json!({
-                "info": { "name": group.name, "type": "folder", "seq": seq },
+            let mut folder = json!({
+                "info": bruno::info_value(
+                    &group.name,
+                    Some("folder"),
+                    Some(seq),
+                    &group.tags,
+                    &group.description,
+                ),
                 "request": { "auth": "inherit" },
             });
+            if let Some(docs) = bruno::docs_object(&group.docs) {
+                folder["docs"] = docs;
+            }
             insert_file(
                 files,
                 format!("{dir}folder.yml"),
@@ -1996,8 +2139,11 @@ mod tests {
         assert_eq!(pair.basic_user, "ada");
         assert_eq!(pair.basic_pass, "hunter2");
 
-        // One aggregate warning for everything assertions/docs lost, and a
-        // per-file warning for the broken request.
+        // Docs are stored now; one aggregate warning for the assertions
+        // in a shape that can't be read, and a per-file warning for the
+        // broken request.
+        assert_eq!(login.docs, "# how login works");
+        assert_eq!(pair.docs, "pair docs");
         let aggregate: Vec<&String> = outcome
             .warnings
             .iter()
@@ -2005,7 +2151,7 @@ mod tests {
             .collect();
         assert_eq!(aggregate.len(), 1, "{:?}", outcome.warnings);
         assert!(
-            aggregate[0].contains("3 assertions in a shape") && aggregate[0].contains("2 docs"),
+            aggregate[0].contains("3 assertions in a shape"),
             "{}",
             aggregate[0]
         );
@@ -2034,6 +2180,124 @@ mod tests {
         assert_eq!(only_toml.variables["apiKey"], "k");
         assert_eq!(only_toml.variables["secretKey"], "s");
         assert!(outcome.environments.iter().all(|env| !env.is_active));
+    }
+
+    /// The exact shapes Bruno 4.4.0 writes (observed in its GUI):
+    /// collection/folder docs are `{content, type}`, request docs a
+    /// scalar, tags under `info.tags`, disabled assertions flagged.
+    fn bruno_tree_files() -> Vec<(String, String)> {
+        vec![
+            (
+                "opencollection.yml".into(),
+                "opencollection: 1.0.0\ninfo:\n  name: Toko API\n  tags:\n    - audit\n  description: Koleksi toko\nbundled: false\ndocs:\n  content: |-\n    # Koleksi Toko\n\n    Dokumentasi **collection**.\n  type: text/markdown\n".into(),
+            ),
+            (
+                "users/folder.yml".into(),
+                "info:\n  name: users\n  type: folder\n  seq: 1\n  tags:\n    - folder-tag\nrequest:\n  auth: inherit\ndocs:\n  content: |-\n    # Folder users\n\n    Semua endpoint **users**.\n  type: text/markdown\n".into(),
+            ),
+            (
+                "users/get-users.yml".into(),
+                "info:\n  name: Get Users\n  type: http\n  seq: 1\n  tags:\n    - smoke\n    - regression\nhttp:\n  method: GET\n  url: https://x.io/users\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.ok\n      operator: isTruthy\n      disabled: true\ndocs: |\n  # Get Users\n\n  Isi **penting**.\n".into(),
+            ),
+        ]
+    }
+
+    #[test]
+    fn bruno_tree_docs_tags_and_disabled_assertions_round_trip() {
+        let outcome = import_project(&bruno_tree_files()).expect("imports");
+        let ic = &outcome.collections[0];
+        assert_eq!(ic.collection.tags, ["audit"]);
+        assert_eq!(ic.collection.description, "Koleksi toko");
+        assert!(ic.collection.docs.contains("# Koleksi Toko"));
+        let users = group(&ic.groups, "users");
+        assert_eq!(users.tags, ["folder-tag"]);
+        assert!(users.docs.contains("Semua endpoint"));
+        let req = find(ic, "Get Users");
+        assert_eq!(req.tags, ["smoke", "regression"]);
+        assert!(req.docs.contains("Isi **penting**."));
+        assert_eq!(req.assertions.len(), 2);
+        assert!(req.assertions[0].enabled);
+        assert!(!req.assertions[1].enabled, "disabled stays disabled");
+
+        // Save (export tree) keeps Bruno's shapes, and re-importing
+        // the saved tree loses nothing.
+        let files = export_opencollection_tree(ic, &[], ExportOptions::default());
+        let text_of = |path: &str| {
+            files
+                .iter()
+                .find(|(p, _)| p == path)
+                .map_or_else(|| panic!("no {path} in {files:?}"), |(_, t)| t.clone())
+        };
+        let root_yml = text_of("opencollection.yml");
+        assert!(root_yml.contains("content:"), "{root_yml}");
+        assert!(root_yml.contains("type: text/markdown"), "{root_yml}");
+        assert!(root_yml.contains("- audit"), "{root_yml}");
+        let folder_yml = text_of("users/folder.yml");
+        assert!(folder_yml.contains("- folder-tag"), "{folder_yml}");
+        assert!(folder_yml.contains("type: text/markdown"), "{folder_yml}");
+        let req_yml = text_of("users/get-users.yml");
+        assert!(req_yml.contains("- smoke"), "{req_yml}");
+        assert!(req_yml.contains("disabled: true"), "{req_yml}");
+        // Request docs stay a scalar, not an object.
+        assert!(!req_yml.contains("content:"), "{req_yml}");
+
+        let back = import_project(&files).expect("saved tree imports");
+        let back_ic = &back.collections[0];
+        assert_eq!(back_ic.collection.tags, ["audit"]);
+        assert!(back_ic.collection.docs.contains("# Koleksi Toko"));
+        assert_eq!(group(&back_ic.groups, "users").tags, ["folder-tag"]);
+        let back_req = find(back_ic, "Get Users");
+        assert_eq!(back_req.tags, ["smoke", "regression"]);
+        assert_eq!(back_req.assertions, req.assertions);
+        assert!(back_req.docs.contains("Isi **penting**."));
+    }
+
+    #[test]
+    fn bru_docs_tags_and_disabled_assertions_migrate_to_yaml() {
+        // Written by Bruno 4.4.0's own .bru writer (jsonToBru /
+        // jsonToCollectionBru), captured verbatim in shape.
+        let files = vec![
+            (
+                "collection.bru".to_owned(),
+                "meta {\n  name: BruStage7\n  type: collection\n  tags: [\n    audit\n]\n}\n\nauth {\n  mode: none\n}\n\ndocs {\n  # Koleksi bru\n}\n".to_owned(),
+            ),
+            (
+                "users/folder.bru".to_owned(),
+                "meta {\n  name: users\n  type: folder\n  seq: 1\n  tags: [\n    folder-tag\n]\n}\n\nauth {\n  mode: inherit\n}\n\ndocs {\n  # Folder users bru\n}\n".to_owned(),
+            ),
+            (
+                "users/get-users.bru".to_owned(),
+                "meta {\n  name: Get Users\n  type: http\n  seq: 1\n  tags: [\n    smoke\n    regression\n]\n}\n\nget {\n  url: http://127.0.0.1:18777/users\n  body: none\n  auth: none\n}\n\nassert {\n  res.status: eq 200\n  ~res.body.ok: isTruthy\n}\n\ndocs {\n  # Docs request bru\n\n  Isi **penting**.\n}\n".to_owned(),
+            ),
+        ];
+        let outcome = import_project(&files).expect("bru imports");
+        let ic = &outcome.collections[0];
+        assert_eq!(ic.collection.tags, ["audit"]);
+        assert!(ic.collection.docs.contains("# Koleksi bru"));
+        assert_eq!(group(&ic.groups, "users").tags, ["folder-tag"]);
+        assert!(
+            group(&ic.groups, "users")
+                .docs
+                .contains("# Folder users bru")
+        );
+        let req = find(ic, "Get Users");
+        assert_eq!(req.tags, ["smoke", "regression"]);
+        assert!(req.docs.contains("Isi **penting**."));
+        assert_eq!(req.assertions.len(), 2);
+        assert!(req.assertions[0].enabled);
+        assert!(!req.assertions[1].enabled);
+
+        // Migration save: YAML tree in Bruno's shape, nothing lost.
+        let tree = export_opencollection_tree(ic, &[], ExportOptions::default());
+        let back = import_project(&tree).expect("migrated tree imports");
+        let back_ic = &back.collections[0];
+        assert_eq!(back_ic.collection.tags, ["audit"]);
+        assert!(back_ic.collection.docs.contains("# Koleksi bru"));
+        assert_eq!(group(&back_ic.groups, "users").tags, ["folder-tag"]);
+        let back_req = find(back_ic, "Get Users");
+        assert_eq!(back_req.tags, ["smoke", "regression"]);
+        assert_eq!(back_req.assertions, req.assertions);
+        assert!(back_req.docs.contains("Isi **penting**."));
     }
 
     #[test]
@@ -2120,6 +2384,9 @@ mod tests {
             parent_is_collection: false,
             name: "01-customer".to_owned(),
             sort_order: 0,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
             requests: vec![bearer],
             groups: Vec::new(),
         };
@@ -2130,6 +2397,9 @@ mod tests {
                 parent_is_collection: true,
                 name: "04-auth".to_owned(),
                 sort_order: 0,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
                 requests: vec![login, oauth, form],
                 groups: Vec::new(),
             },
@@ -2139,6 +2409,9 @@ mod tests {
                 parent_is_collection: true,
                 name: "07-display-api".to_owned(),
                 sort_order: 1,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
                 requests: Vec::new(),
                 groups: vec![customer],
             },

@@ -16,6 +16,9 @@ fn app() -> (AppState, TempDir) {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         };
         let root = state.workspace_dir.join("collections").join(id);
         storage::collection_folder::create(&root, id).unwrap();

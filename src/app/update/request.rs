@@ -694,6 +694,42 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.modified = true;
             }
         }
+        RequestMsg::DocsEdited(msg) => {
+            if msg.edits_content() {
+                tab.modified = true;
+            }
+            let task = tab.docs_editor.update(&msg);
+            tab.docs = tab.docs_editor.content();
+            return for_tab(&tab.id, task, RequestMsg::DocsEdited);
+        }
+        RequestMsg::DocsEditToggled => {
+            tab.docs_editing = !tab.docs_editing;
+            if tab.docs_editing && tab.docs_editor.content() != tab.docs {
+                tab.docs_editor =
+                    crate::ui::widgets::nyawit_editor::NyawitEditor::new(&tab.docs, "md", false);
+            }
+        }
+        RequestMsg::DescriptionChanged(value) => {
+            tab.description = value;
+            tab.modified = true;
+        }
+        RequestMsg::TagInputChanged(value) => {
+            tab.tag_input = value;
+        }
+        RequestMsg::TagAdded => {
+            let tag = tab.tag_input.trim().to_owned();
+            if !tag.is_empty() && !tab.tags.contains(&tag) {
+                tab.tags.push(tag);
+                tab.modified = true;
+            }
+            tab.tag_input.clear();
+        }
+        RequestMsg::TagRemoved(index) => {
+            if index < tab.tags.len() {
+                tab.tags.remove(index);
+                tab.modified = true;
+            }
+        }
         RequestMsg::PreRequestScriptEdited(msg) => {
             if msg.edits_content() {
                 tab.modified = true;
@@ -1468,7 +1504,11 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         // Coalesced by the field's own text: compare what the input shows,
         // not the parsed value an in-progress entry has not produced yet.
         M::TimeoutEdited(v) => field(&tab.timeout_input, v, K::Timeout),
-        M::HeaderAdded | M::ParamAdded | M::AssertionAdded => Discrete(Keeps::Fields),
+        M::HeaderAdded | M::ParamAdded | M::AssertionAdded | M::TagAdded => Discrete(Keeps::Fields),
+        M::TagRemoved(index) => picked(*index < tab.tags.len(), Keeps::Fields),
+        M::DescriptionChanged(v) => field(&tab.description, v, K::Description),
+        M::TagInputChanged(v) => field(&tab.tag_input, v, K::TagInput),
+        M::DocsEdited(_) | M::DocsEditToggled => Break,
         M::AssertionRemoved(index) | M::AssertionToggled(index) => {
             picked(*index < tab.assertions.len(), Keeps::Fields)
         }

@@ -306,6 +306,9 @@ mod tests {
             parent_is_collection: true,
             name: name.into(),
             sort_order: 0,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
             requests,
             groups: Vec::new(),
         }

@@ -748,11 +748,7 @@ impl Importer {
         sort_order: i64,
     ) -> ImportedGroup {
         let id = uuid::Uuid::new_v4().to_string();
-        warn_description(
-            &mut self.warnings,
-            &folder.name,
-            folder.description.as_ref(),
-        );
+        let description = description_text(folder.description.as_ref());
         let auth = self.auth(folder.auth.as_ref(), parent.auth, &folder.name);
         let (own_pre, own_test) = scripts(folder.event.as_ref(), &folder.name, &mut self.warnings);
         let mut pre_scripts = parent.pre_scripts.to_vec();
@@ -771,6 +767,9 @@ impl Importer {
             parent_is_collection: parent.group_id.is_none(),
             name: folder.name.clone(),
             sort_order,
+            docs: String::new(),
+            description,
+            tags: Vec::new(),
             requests,
             groups,
             id,
@@ -2861,7 +2860,6 @@ mod import_export_tests {
         for warning in [
             "\"Roundtrip API\" has a description, which Nyawit API can't store, so it was not imported",
             "\"Ping\" has a description, which Nyawit API can't store, so it was not imported",
-            "\"Admin\" has a description, which Nyawit API can't store, so it was not imported",
             "\"Ping\" has descriptions on its headers or parameters, which Nyawit API can't store, so they were not imported",
             "\"Ping\" has saved response examples, which Nyawit API can't store, so they were not imported",
             "collection variable \"legacy_host\" is disabled, and environments can't hold disabled variables, so it was not imported",
@@ -2872,6 +2870,13 @@ mod import_export_tests {
                 outcome.warnings
             );
         }
+        // Folder descriptions are stored on the group now, not warned.
+        let admin = outcome.collections[0]
+            .all_groups()
+            .into_iter()
+            .find(|g| g.name == "Admin")
+            .expect("Admin folder");
+        assert!(!admin.description.is_empty());
         // Empty descriptions (the v2.0 fixture is full of them) stay quiet.
         let outcome = import(&fixture("postman-v2.0-users.json")).unwrap();
         assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);

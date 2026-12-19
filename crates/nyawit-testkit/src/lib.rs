@@ -293,6 +293,9 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         oauth1_include_body_hash: false,
         examples: Vec::new(),
         assertions: Vec::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     }
 }
 
@@ -404,6 +407,9 @@ pub fn full_saved_request() -> SavedRequest {
         oauth1_include_body_hash: true,
         examples: Vec::new(),
         assertions: Vec::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     }
 }
 
@@ -569,6 +575,9 @@ pub fn sample_collection() -> ImportedCollection {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         },
         requests: vec![root_first, root_second],
         groups: vec![
@@ -578,6 +587,9 @@ pub fn sample_collection() -> ImportedCollection {
                 parent_is_collection: true,
                 name: "Catalog".into(),
                 sort_order: 0,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
                 requests: vec![catalog_req],
                 groups: vec![ImportedGroup {
                     id: "grp-products".into(),
@@ -585,6 +597,9 @@ pub fn sample_collection() -> ImportedCollection {
                     parent_is_collection: false,
                     name: "Products".into(),
                     sort_order: 0,
+                    docs: String::new(),
+                    description: String::new(),
+                    tags: Vec::new(),
                     requests: vec![full, upload],
                     groups: Vec::new(),
                 }],
@@ -595,6 +610,9 @@ pub fn sample_collection() -> ImportedCollection {
                 parent_is_collection: true,
                 name: "Empty folder".into(),
                 sort_order: 1,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
                 requests: Vec::new(),
                 groups: Vec::new(),
             },
@@ -614,6 +632,9 @@ pub fn second_collection() -> ImportedCollection {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         },
         requests: vec![req],
         groups: Vec::new(),

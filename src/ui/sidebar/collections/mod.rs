@@ -306,6 +306,9 @@ mod tests {
             source: None,
             variables: Default::default(),
             variable_descriptions: Default::default(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }];
         let requests = (0..REQUESTS).map(|i| {
             SavedRequest::new_in_group(

@@ -436,11 +436,17 @@ impl SettingsTab {
 #[derive(Debug, Clone)]
 pub struct CollectionSettings {
     pub collection_id: String,
+    /// `Some` when the dialog edits a folder (Bruno's folder Docs /
+    /// Settings), `None` for the collection itself.
+    pub group_id: Option<String>,
     pub tab: SettingsTab,
-    /// The Overview documentation draft (the marker's `docs`).
+    /// The documentation draft (collection/folder `docs`).
     pub docs: String,
     pub docs_editor: iced::widget::text_editor::Content,
     pub docs_original: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    pub tag_input: String,
 }
 
 /// Where a collection lives on disk, for the Collection Location dialog.

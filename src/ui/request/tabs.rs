@@ -19,18 +19,22 @@ use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
 
-const TABS: [RequestTab; 6] = [
+const TABS: [RequestTab; 8] = [
     RequestTab::Params,
     RequestTab::Headers,
     RequestTab::Body,
     RequestTab::Auth,
     RequestTab::Assert,
     RequestTab::Scripts,
+    RequestTab::Docs,
+    RequestTab::Settings,
 ];
 
 /// `Tab::new` borrows its label for `'static`, but `t!` returns an owned
 /// string, so each locale's label is leaked once into these cells.
-static TAB_LABELS_EN: [OnceLock<&'static str>; 6] = [
+static TAB_LABELS_EN: [OnceLock<&'static str>; 8] = [
+    OnceLock::new(),
+    OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
@@ -38,7 +42,9 @@ static TAB_LABELS_EN: [OnceLock<&'static str>; 6] = [
     OnceLock::new(),
     OnceLock::new(),
 ];
-static TAB_LABELS_ID: [OnceLock<&'static str>; 6] = [
+static TAB_LABELS_ID: [OnceLock<&'static str>; 8] = [
+    OnceLock::new(),
+    OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
@@ -48,8 +54,8 @@ static TAB_LABELS_ID: [OnceLock<&'static str>; 6] = [
 ];
 
 fn tab_label(kind: &RequestTab) -> &'static str {
-    // Only the six TABS kinds are ever labelled here; the Settings and
-    // WebSocket variants exist for other surfaces and keep English names.
+    // Docs/Settings keep English names, as Bruno labels them; the
+    // WebSocket variant exists for other surfaces.
     let index = match kind {
         RequestTab::Params => 0,
         RequestTab::Headers => 1,
@@ -57,6 +63,7 @@ fn tab_label(kind: &RequestTab) -> &'static str {
         RequestTab::Auth => 3,
         RequestTab::Assert => 4,
         RequestTab::Scripts => 5,
+        RequestTab::Docs => return "Docs",
         RequestTab::Settings => return "Settings",
         RequestTab::WebSocket => return "WebSocket",
     };
@@ -76,7 +83,9 @@ fn tab_label(kind: &RequestTab) -> &'static str {
                 RequestTab::Assert => t!("request.tab.assert").to_string(),
                 RequestTab::Scripts => t!("request.tab.scripts").to_string(),
                 // Unreachable: the index match above returns for these.
-                RequestTab::Settings | RequestTab::WebSocket => unreachable!(),
+                RequestTab::Docs | RequestTab::Settings | RequestTab::WebSocket => {
+                    unreachable!()
+                }
             }
             .into_boxed_str(),
         )
@@ -143,6 +152,10 @@ fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
             .filter(|h| h.enabled && !h.key.is_empty())
             .count(),
         RequestTab::Assert => tab.assertions.iter().filter(|a| a.enabled).count(),
+        // Bruno marks a Docs tab that holds documentation with a dot;
+        // the count badge is this bar's nearest equivalent.
+        RequestTab::Docs => usize::from(!tab.docs.trim().is_empty()),
+        RequestTab::Settings => tab.tags.len(),
         _ => 0,
     }
 }

@@ -21,6 +21,9 @@ Options:
   --insecure         Accept invalid TLS certificates
   --no-scripts       Don't run pre-request and test scripts
   --tests-only       Only run requests that have a test script or an assertion
+  --tags <A,B>       Only run requests with any of these tags (a request's
+                     own plus its folders'; Bruno's --tags, repeatable)
+  --exclude-tags <A,B>  Leave out requests with any of these tags
   --bail             Stop after the first failed request
   --delay <MS>       Wait this long between requests
   --csv-file-path <PATH>   Run once per CSV row (header names the variables)
@@ -43,6 +46,8 @@ Docs options (Bruno's `bru docs generate`):
   --envs <A,B>         Environments to include (comma-separated)
   --all-envs           Include every environment
   --exclude-envs <A,B> Environments to leave out
+  --tags <A,B>         Only document requests with any of these tags
+  --exclude-tags <A,B> Leave out requests with any of these tags
   --data-dir <DIR>     Where the app keeps its data [default: the app's]
 
 The docs page is one standalone HTML file: no CDN, no scripts to load,
@@ -72,8 +77,7 @@ pub(crate) enum Command {
     Version,
 }
 
-/// `docs generate`: Bruno's spellings, minus `--tags` (requests carry no
-/// tags here) and `--git-link`.
+/// `docs generate`: Bruno's spellings, minus `--git-link`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DocsOptions {
     pub(crate) source: Option<String>,
@@ -81,6 +85,8 @@ pub(crate) struct DocsOptions {
     pub(crate) envs: Vec<String>,
     pub(crate) exclude_envs: Vec<String>,
     pub(crate) all_envs: bool,
+    pub(crate) tags: Vec<String>,
+    pub(crate) exclude_tags: Vec<String>,
     pub(crate) data_dir: Option<PathBuf>,
 }
 
@@ -94,6 +100,8 @@ pub(crate) struct RunOptions {
     pub(crate) insecure: bool,
     pub(crate) scripts: bool,
     pub(crate) tests_only: bool,
+    pub(crate) tags: Vec<String>,
+    pub(crate) exclude_tags: Vec<String>,
     pub(crate) bail: bool,
     pub(crate) delay: Duration,
     pub(crate) csv_file: Option<PathBuf>,
@@ -141,6 +149,8 @@ impl Default for RunOptions {
             insecure: false,
             scripts: true,
             tests_only: false,
+            tags: Vec::new(),
+            exclude_tags: Vec::new(),
             bail: false,
             delay: Duration::ZERO,
             csv_file: None,
@@ -200,6 +210,8 @@ fn parse_docs(mut args: impl Iterator<Item = String>) -> Result<DocsOptions, Str
             "--envs" => options.envs.extend(names(&value()?)),
             "--exclude-envs" => options.exclude_envs.extend(names(&value()?)),
             "--all-envs" => options.all_envs = true,
+            "--tags" => options.tags.extend(names(&value()?)),
+            "--exclude-tags" => options.exclude_tags.extend(names(&value()?)),
             "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),
             flag if flag.starts_with('-') => return Err(format!("unknown option '{flag}'")),
             _ if options.source.is_none() => options.source = Some(flag),
@@ -256,6 +268,8 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
             "--insecure" => options.insecure = true,
             "--no-scripts" => options.scripts = false,
             "--tests-only" => options.tests_only = true,
+            "--tags" => options.tags.extend(names(&value()?)),
+            "--exclude-tags" => options.exclude_tags.extend(names(&value()?)),
             "--bail" => options.bail = true,
             "--json" => options.json = true,
             "--reporter-json" => options.reporter_json = Some(PathBuf::from(value()?)),
@@ -381,6 +395,38 @@ mod tests {
         assert_eq!(options.output, Some(PathBuf::from("r.json")));
         assert_eq!(options.format, ReportFormat::Json);
         assert_eq!(options.iteration_count, 1);
+    }
+
+    #[test]
+    fn tag_filters_parse_for_run_and_docs() {
+        let options = run(&[
+            "col",
+            "--tags",
+            "smoke,regression",
+            "--tags=folder-tag",
+            "--exclude-tags",
+            "slow",
+        ])
+        .unwrap();
+        assert_eq!(options.tags, ["smoke", "regression", "folder-tag"]);
+        assert_eq!(options.exclude_tags, ["slow"]);
+        let args = [
+            "docs",
+            "generate",
+            "col",
+            "--tags=smoke",
+            "--exclude-tags",
+            "slow",
+        ]
+        .into_iter()
+        .map(str::to_owned);
+        match parse(args).unwrap() {
+            Command::Docs(options) => {
+                assert_eq!(options.tags, ["smoke"]);
+                assert_eq!(options.exclude_tags, ["slow"]);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

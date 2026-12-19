@@ -11,7 +11,7 @@ mod import;
 mod palette;
 mod request;
 mod response;
-mod runner;
+pub(crate) mod runner;
 mod save_dialog;
 mod settings;
 mod sidebar;

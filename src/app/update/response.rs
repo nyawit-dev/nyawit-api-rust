@@ -1378,6 +1378,9 @@ mod example_tests {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         });
         let mut request = SavedRequest::new_in("a".into(), "Untitled".into());
         request.id = "r1".into();

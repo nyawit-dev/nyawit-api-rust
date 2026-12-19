@@ -895,6 +895,9 @@ mod tests {
             source: None,
             variables: Default::default(),
             variable_descriptions: Default::default(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }];
         state
             .folder_collections
@@ -992,6 +995,9 @@ mod tests {
             source: None,
             variables: BTreeMap::from([("base_url".to_owned(), url)]),
             variable_descriptions: BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }];
         state.environments = vec![
             AppEnvironment {
@@ -1288,6 +1294,9 @@ mod tests {
             parent_is_collection: false,
             name: id.into(),
             sort_order: 0,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         };
         state.groups = vec![group("a", "b"), group("b", "a")];
         let placement = Placement {

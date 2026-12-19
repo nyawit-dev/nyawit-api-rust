@@ -14,6 +14,15 @@ pub struct Group {
     pub name: String,
     /// Manual order among siblings; lower sorts first.
     pub sort_order: i64,
+    /// Markdown documentation (Bruno's folder Docs), absent when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
+    /// Short description (`info.description`), absent when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Folder tags, inherited by every request under the folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl Group {
@@ -30,6 +39,9 @@ impl Group {
             parent_is_collection,
             name,
             sort_order,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }
     }
 }
@@ -42,6 +54,12 @@ pub struct ImportedGroup {
     pub parent_is_collection: bool,
     pub name: String,
     pub sort_order: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub requests: Vec<SavedRequest>,
     pub groups: Vec<ImportedGroup>,
 }
@@ -55,6 +73,9 @@ impl From<&ImportedGroup> for Group {
             parent_is_collection: g.parent_is_collection,
             name: g.name.clone(),
             sort_order: g.sort_order,
+            docs: g.docs.clone(),
+            description: g.description.clone(),
+            tags: g.tags.clone(),
         }
     }
 }
@@ -109,6 +130,130 @@ impl ImportedCollection {
         out
     }
 
+    /// Every request with its effective tags (own plus ancestor
+    /// folders'), depth-first — Bruno's runner/docs tag filter input.
+    pub fn requests_with_effective_tags(&self) -> Vec<(&SavedRequest, Vec<String>)> {
+        fn walk<'a>(
+            g: &'a ImportedGroup,
+            ancestors: &mut Vec<&'a [String]>,
+            out: &mut Vec<(&'a SavedRequest, Vec<String>)>,
+        ) {
+            ancestors.push(&g.tags);
+            for request in &g.requests {
+                out.push((
+                    request,
+                    super::tags::effective_tags(&request.tags, ancestors),
+                ));
+            }
+            for child in &g.groups {
+                walk(child, ancestors, out);
+            }
+            ancestors.pop();
+        }
+        let mut out: Vec<(&SavedRequest, Vec<String>)> = self
+            .requests
+            .iter()
+            .map(|r| {
+                (
+                    r,
+                    super::tags::normalize_tags(r.tags.iter().map(String::as_str)),
+                )
+            })
+            .collect();
+        let mut ancestors = Vec::new();
+        for g in &self.groups {
+            walk(g, &mut ancestors, &mut out);
+        }
+        out
+    }
+
+    /// Keeps only the requests whose effective tags (own + folder
+    /// ancestors, plus `base` tags inherited from above this tree —
+    /// a folder Run's ancestors) pass the include/exclude filter,
+    /// Bruno's runner semantics. Folders left empty stay, harmless.
+    pub fn retain_by_tags(&mut self, include: &[String], exclude: &[String], base: &[String]) {
+        fn walk(
+            g: &mut ImportedGroup,
+            ancestors: &mut Vec<Vec<String>>,
+            include: &[String],
+            exclude: &[String],
+        ) {
+            ancestors.push(g.tags.clone());
+            let refs: Vec<&[String]> = ancestors.iter().map(Vec::as_slice).collect();
+            g.requests.retain(|r| {
+                super::tags::tags_match(
+                    &super::tags::effective_tags(&r.tags, &refs),
+                    include,
+                    exclude,
+                )
+            });
+            for child in &mut g.groups {
+                walk(child, ancestors, include, exclude);
+            }
+            ancestors.pop();
+        }
+        self.requests.retain(|r| {
+            super::tags::tags_match(
+                &super::tags::effective_tags(&r.tags, &[base]),
+                include,
+                exclude,
+            )
+        });
+        let mut ancestors = vec![base.to_vec()];
+        for g in &mut self.groups {
+            walk(g, &mut ancestors, include, exclude);
+        }
+    }
+
+    /// Tags of the folders above `group_id` (not its own), outermost
+    /// first — what a folder Run inherits from its ancestors.
+    pub fn ancestor_tags_of(&self, group_id: &str) -> Vec<String> {
+        fn walk(g: &ImportedGroup, group_id: &str, trail: &mut Vec<String>) -> bool {
+            if g.id == group_id {
+                return true;
+            }
+            let mark = trail.len();
+            for tag in &g.tags {
+                if !trail.contains(tag) {
+                    trail.push(tag.clone());
+                }
+            }
+            if g.groups.iter().any(|c| walk(c, group_id, trail)) {
+                return true;
+            }
+            trail.truncate(mark);
+            false
+        }
+        let mut trail = Vec::new();
+        for g in &self.groups {
+            if walk(g, group_id, &mut trail) {
+                break;
+            }
+        }
+        trail
+    }
+
+    /// Every distinct tag in the collection (requests and folders),
+    /// normalized, in first-seen order.
+    pub fn all_tags(&self) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        let push = |tags: &[String], seen: &mut Vec<String>| {
+            for tag in super::tags::normalize_tags(tags.iter().map(String::as_str)) {
+                if !seen.contains(&tag) {
+                    seen.push(tag);
+                }
+            }
+        };
+        push(&self.collection.tags, &mut seen);
+        for group in self.all_groups() {
+            push(&group.tags, &mut seen);
+        }
+        for request in self.all_requests() {
+            push(&request.tags, &mut seen);
+        }
+        seen
+    }
+
     /// [`Self::all_requests`], mutably, in the same order.
     pub fn all_requests_mut(&mut self) -> Vec<&mut SavedRequest> {
         fn walk<'a>(g: &'a mut ImportedGroup, out: &mut Vec<&'a mut SavedRequest>) {
@@ -145,6 +290,9 @@ fn subtree(
             parent_is_collection: g.parent_is_collection,
             name: g.name.clone(),
             sort_order: g.sort_order,
+            docs: g.docs.clone(),
+            description: g.description.clone(),
+            tags: g.tags.clone(),
             requests: direct_requests(requests, &g.id, false),
             groups: subtree(groups, requests, &g.id, false),
         })
@@ -178,6 +326,9 @@ mod tests {
             parent_is_collection,
             name: id.into(),
             sort_order: order,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }
     }
 
@@ -211,6 +362,9 @@ mod tests {
             source: None,
             variables: Default::default(),
             variable_descriptions: Default::default(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         };
         let tree = ImportedCollection::from_parts(collection, &groups, &requests);
 

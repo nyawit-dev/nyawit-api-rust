@@ -36,6 +36,15 @@ pub struct Collection {
     /// and undescribed collections stay byte-identical.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variable_descriptions: BTreeMap<String, String>,
+    /// Markdown documentation (Bruno's collection Docs), absent when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
+    /// Short description (`info.description`), absent when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Tags (`info.tags`), normalized; absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// The document a collection was imported from, and what the last fetch of
@@ -93,6 +102,9 @@ impl Collection {
             source: None,
             variables: BTreeMap::new(),
             variable_descriptions: BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }
     }
 }
@@ -274,6 +286,15 @@ pub struct SavedRequest {
     /// and the value it is compared with. Absent when none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assertions: Vec<Assertion>,
+    /// Markdown documentation (Bruno's request Docs tab), absent when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
+    /// Short description (`info.description`), absent when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Tags edited in Bruno's request Settings, absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// One declarative assertion on a request, Bruno's Assert-tab row. The
@@ -482,6 +503,9 @@ impl SavedRequest {
             oauth1_include_body_hash: false,
             examples: Vec::new(),
             assertions: Vec::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }
     }
 }

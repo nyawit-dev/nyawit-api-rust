@@ -45,6 +45,12 @@ pub struct Request {
     pub examples: Vec<super::collection::RequestExample>,
     /// Declarative assertions (Bruno's Assert tab), run after the response.
     pub assertions: Vec<super::collection::Assertion>,
+    /// Markdown documentation (Bruno's Docs tab).
+    pub docs: String,
+    /// Short description (`info.description`).
+    pub description: String,
+    /// Tags (Bruno's request Settings).
+    pub tags: Vec<String>,
 }
 
 /// The pre-request and test scripts.
@@ -810,6 +816,9 @@ impl From<SavedRequest> for Request {
             timeout_ms: r.timeout_ms,
             examples: r.examples,
             assertions: r.assertions,
+            docs: r.docs,
+            description: r.description,
+            tags: r.tags,
         }
     }
 }
@@ -898,6 +907,9 @@ impl From<Request> for SavedRequest {
             oauth1_include_body_hash: oauth1.include_body_hash,
             examples: r.examples,
             assertions: r.assertions,
+            docs: r.docs,
+            description: r.description,
+            tags: r.tags,
         }
     }
 }

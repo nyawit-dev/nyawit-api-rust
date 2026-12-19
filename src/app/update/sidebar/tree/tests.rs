@@ -20,6 +20,9 @@ fn app() -> (AppState, TempDir) {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         };
         state.collections.push(collection.clone());
         state.sidebar.expanded.insert(cid.into());
@@ -557,6 +560,9 @@ fn bench_tree_view() {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         });
         state.sidebar.expanded.insert(cid.clone());
         for g in 0..5 {
@@ -607,6 +613,9 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
         source: None,
         variables: Default::default(),
         variable_descriptions: Default::default(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     });
     state
         .folder_collections
@@ -618,6 +627,9 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
         source: None,
         variables: Default::default(),
         variable_descriptions: Default::default(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     });
     state.folder_collections.insert("in".into(), inside.clone());
 

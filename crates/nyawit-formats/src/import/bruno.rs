@@ -3,9 +3,11 @@
 //! Bruno itself now writes; legacy `.bru` trees are read by
 //! [`super::bru`] and migrate to YAML on save.
 //!
-//! Nyawit API
-//! requests have no documentation or tags fields and only pre-request and
-//! test scripts, so `docs` and tags are reported as warnings and Bruno's
+//! Docs, description and tags at collection, folder and request level
+//! round-trip in Bruno's shapes (scalar `docs` on a request, a
+//! `{content, type: text/markdown}` object on a folder/collection,
+//! `info.tags`/`info.description`). Nyawit API has only pre-request and
+//! test scripts, so Bruno's
 //! post-response script and tests share the test script. A request
 //! `settings.timeout` round-trips as the per-request timeout; the other
 //! settings (`followRedirects`, `encodeUrl`, `maxRedirects`) have no Nyawit
@@ -347,12 +349,73 @@ fn environment_with(
     }
 }
 
-fn warn_docs(warnings: &mut Vec<String>, name: &str, docs: &str) {
-    if !docs.trim().is_empty() {
-        warnings.push(format!(
-            "\"{name}\" has documentation, which Nyawit API requests can't store, so it was not imported"
-        ));
+/// Docs text from either Bruno shape: a scalar (request) or a
+/// `{content, type}` object (folder/collection). A description may
+/// likewise be a string or `{content}`.
+pub(super) fn docs_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Object(map)) => map
+            .get("content")
+            .map_or_default(|content| text_of(Some(content))),
+        other => text_of(other),
     }
+}
+
+/// `info.tags`: a list of strings (non-strings dropped, as Bruno's
+/// normalize does) or a legacy comma-separated string.
+pub(super) fn info_tags(info: &Value) -> Vec<String> {
+    let raw: Vec<String> = match field(info, "tags") {
+        Some(Value::Array(tags)) => tags
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        Some(Value::String(tags)) => tags.split(',').map(str::to_owned).collect(),
+        _ => Vec::new(),
+    };
+    nyawit_core::domain::tags::normalize_tags(raw.iter().map(String::as_str))
+}
+
+/// `info.description`, falling back to `info.summary` (kept, not lost,
+/// when only the summary was written).
+pub(super) fn info_description(info: &Value) -> String {
+    let description = docs_text(field(info, "description"));
+    if description.is_empty() {
+        docs_text(field(info, "summary"))
+    } else {
+        description
+    }
+}
+
+/// The `info` object Bruno writes, with tags/description when present.
+pub(super) fn info_value(
+    name: &str,
+    kind: Option<&str>,
+    seq: Option<i64>,
+    tags: &[String],
+    description: &str,
+) -> Value {
+    let mut info = json!({ "name": name });
+    if let Some(kind) = kind {
+        info["type"] = json!(kind);
+    }
+    if let Some(seq) = seq {
+        info["seq"] = json!(seq);
+    }
+    let tags = nyawit_core::domain::tags::normalize_tags(tags.iter().map(String::as_str));
+    if !tags.is_empty() {
+        info["tags"] = json!(tags);
+    }
+    if !description.is_empty() {
+        info["description"] = json!(description);
+    }
+    info
+}
+
+/// Folder/collection docs as Bruno writes them, or `None` when blank
+/// (Bruno omits docs whose trimmed content is empty).
+pub(super) fn docs_object(docs: &str) -> Option<Value> {
+    (!docs.trim().is_empty()).then(|| json!({ "content": docs, "type": "text/markdown" }))
 }
 
 fn warn_unsupported_auth(warnings: &mut Vec<String>, name: &str, kind: &str) {
@@ -368,20 +431,6 @@ fn warn_unsupported_auth(warnings: &mut Vec<String>, name: &str, kind: &str) {
     warnings.push(format!(
         "\"{name}\" uses {kind} auth, which Nyawit API can't send, so it was imported without auth"
     ));
-}
-
-fn warn_tags(warnings: &mut Vec<String>, name: &str, tags: &[String]) {
-    let tags: Vec<&str> = tags
-        .iter()
-        .map(|tag| tag.trim())
-        .filter(|tag| !tag.is_empty())
-        .collect();
-    if !tags.is_empty() {
-        warnings.push(format!(
-            "\"{name}\" has tags ({}), which Nyawit API requests can't store, so they were not imported",
-            tags.join(", ")
-        ));
-    }
 }
 
 /// The `settings` rows that differ from Bruno's defaults, as `key: value`
@@ -918,15 +967,10 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
             collection_variables.entry(name).or_insert(value);
         }
     }
-    if let Some(docs) = field(&root, "docs") {
-        warn_docs(
-            &mut warnings,
-            &collection.name.clone(),
-            &text_of(Some(docs)),
-        );
-    }
     if !single_request {
-        warn_yaml_info(&mut warnings, &collection.name.clone(), &info);
+        collection.docs = docs_text(field(&root, "docs"));
+        collection.tags = info_tags(&info);
+        collection.description = info_description(&info);
     }
 
     let environments = yaml_environments(&root);
@@ -979,22 +1023,6 @@ fn yaml_timeout(rows: &[(String, String)]) -> Option<u64> {
         .find(|(key, _)| key == "timeout")
         .and_then(|(_, value)| value.trim().parse::<u64>().ok())
         .filter(|timeout| *timeout > 0)
-}
-
-/// Warn about the `info` fields Nyawit API can't store: tags and a
-/// description.
-fn warn_yaml_info(warnings: &mut Vec<String>, name: &str, info: &Value) {
-    let tags: Vec<String> = match field(info, "tags") {
-        Some(Value::Array(tags)) => tags.iter().map(|tag| text_of(Some(tag))).collect(),
-        Some(Value::String(tags)) => tags.split(',').map(str::to_owned).collect(),
-        _ => Vec::new(),
-    };
-    warn_tags(warnings, name, &tags);
-    for key in ["description", "summary"] {
-        if let Some(text) = field(info, key) {
-            warn_docs(warnings, name, &text_of(Some(text)));
-        }
-    }
 }
 
 impl YamlImporter {
@@ -1090,10 +1118,9 @@ impl YamlImporter {
             self.folder_variables.entry(key).or_insert(value);
         }
         let inside = self.defaults(&defaults, item, inherited);
-        if let Some(docs) = field(item, "docs") {
-            warn_docs(&mut self.warnings, &name, &text_of(Some(docs)));
-        }
-        warn_yaml_info(&mut self.warnings, &name, info);
+        let docs = docs_text(field(item, "docs"));
+        let tags = info_tags(info);
+        let description = info_description(info);
         let children = field(item, "items")
             .and_then(Value::as_array)
             .cloned()
@@ -1104,6 +1131,9 @@ impl YamlImporter {
             parent_is_collection: parent_id.is_none(),
             name,
             sort_order,
+            docs,
+            description,
+            tags,
             requests,
             groups,
             id,
@@ -1167,10 +1197,9 @@ impl YamlImporter {
         req.pre_request_script = join_scripts(&inherited.pre_scripts, &pre);
         req.test_script = join_scripts(&inherited.post_scripts, &post);
         req.assertions = yaml_assertions(item);
-        if let Some(docs) = field(item, "docs") {
-            warn_docs(&mut self.warnings, &name, &text_of(Some(docs)));
-        }
-        warn_yaml_info(&mut self.warnings, &name, &info);
+        req.docs = docs_text(field(item, "docs"));
+        req.tags = info_tags(&info);
+        req.description = info_description(&info);
         let settings_rows =
             yaml_settings_rows(field(item, "settings").or_else(|| field(&http, "settings")));
         warn_settings(&mut self.warnings, &name, &settings_rows);
@@ -1604,6 +1633,7 @@ fn oauth1_private_key_type<F: Fn(&str) -> String>(
 
 /// The auth an `oauth2` value sets: the full flow config when one is
 /// present, else the saved token degraded to what sends it.
+#[allow(clippy::too_many_lines)]
 fn yaml_oauth2_auth<F1, F2>(
     value: &Value,
     nested: &Value,
@@ -2031,9 +2061,18 @@ pub fn export_yaml_with_environments(
     let collection = options.apply(collection);
     let mut root = json!({
         "opencollection": "1.0.0",
-        "info": { "name": collection.collection.name },
+        "info": info_value(
+            &collection.collection.name,
+            None,
+            None,
+            &collection.collection.tags,
+            &collection.collection.description,
+        ),
         "items": yaml_items(&collection.groups, &collection.requests),
     });
+    if let Some(docs) = docs_object(&collection.collection.docs) {
+        root["docs"] = docs;
+    }
     if !collection.collection.variables.is_empty() {
         let variables: Vec<Value> = collection
             .collection
@@ -2100,10 +2139,22 @@ fn yaml_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value>
     ordered(groups, requests)
         .into_iter()
         .map(|(seq, group, request)| match (group, request) {
-            (Some(group), _) => json!({
-                "info": { "name": group.name, "type": "folder", "seq": seq },
-                "items": yaml_items(&group.groups, &group.requests),
-            }),
+            (Some(group), _) => {
+                let mut item = json!({
+                    "info": info_value(
+                        &group.name,
+                        Some("folder"),
+                        Some(seq),
+                        &group.tags,
+                        &group.description,
+                    ),
+                    "items": yaml_items(&group.groups, &group.requests),
+                });
+                if let Some(docs) = docs_object(&group.docs) {
+                    item["docs"] = docs;
+                }
+                item
+            }
             (_, Some(request)) => yaml_request(request, seq),
             (None, None) => unreachable!("ordered yields a group or a request"),
         })
@@ -2514,7 +2565,7 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
     }
 
     let mut item = json!({
-        "info": { "name": req.name, "type": "http", "seq": seq },
+        "info": info_value(&req.name, Some("http"), Some(seq), &req.tags, &req.description),
         "http": http,
         // Bruno writes the request settings at the top level, defaults
         // included; timeout 0 is the app-wide default.
@@ -2559,6 +2610,9 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
     }
     if !req.examples.is_empty() {
         item["examples"] = yaml_examples_value(&req.examples);
+    }
+    if !req.docs.trim().is_empty() {
+        item["docs"] = json!(req.docs);
     }
     item
 }
@@ -2887,10 +2941,6 @@ http:
         let ic = &outcome.collections[0];
         let warnings = outcome.warnings.join("\n");
         for expected in [
-            "tags (audit)",
-            "tags (folder-tag)",
-            "tags (nested)",
-            "documentation",
             "followRedirects: false",
             "encodeUrl: false",
             "file body",
@@ -2918,6 +2968,17 @@ http:
         assert_eq!(examples[0].name, "ok");
         assert_eq!(examples[0].response.status, 200);
         assert_eq!(request(ic, "First").timeout_ms, None);
+        // Docs/tags/description have a home now: stored, not warned.
+        assert_eq!(ic.collection.tags, ["audit"]);
+        assert_eq!(
+            ic.collection.description,
+            "Collection description that cannot be stored."
+        );
+        assert_eq!(ic.groups[0].tags, ["folder-tag"]);
+        assert_eq!(request(ic, "Nested Basic").tags, ["nested"]);
+        assert_eq!(request(ic, "Nested Basic").docs, "Nested documentation.");
+        assert!(!warnings.contains("tags ("), "{warnings}");
+        assert!(!warnings.contains("documentation"), "{warnings}");
 
         // Folders and requests interleave by seq, at the top and inside Mid.
         assert_eq!(request(ic, "First").sort_order, 0);
@@ -3016,6 +3077,13 @@ http:
         let back = import_yaml(&text).expect("export imports");
         let back_ic = &back.collections[0];
         assert_eq!(back_ic.groups[0].sort_order, 1);
+        assert_eq!(back_ic.collection.tags, ["audit"]);
+        assert_eq!(back_ic.groups[0].tags, ["folder-tag"]);
+        assert_eq!(request(back_ic, "Nested Basic").tags, ["nested"]);
+        assert_eq!(
+            request(back_ic, "Nested Basic").docs,
+            "Nested documentation."
+        );
         for want in ic.all_requests() {
             if want.name == "Cookie Auth" {
                 continue;
@@ -3317,6 +3385,9 @@ http:
                 source: None,
                 variables: std::collections::BTreeMap::new(),
                 variable_descriptions: std::collections::BTreeMap::new(),
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
             },
             requests: vec![oauth, jwt],
             groups: Vec::new(),

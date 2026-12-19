@@ -82,6 +82,9 @@ fn collection() -> (Collection, Vec<SavedRequest>) {
         source: None,
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     };
     let requests = vec![
         request(&collection, "Healthy", "/ok", 0),

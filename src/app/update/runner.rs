@@ -14,6 +14,10 @@ use crate::services::runner::{self, ReportKind, RunnerDialogState};
 pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
     match msg {
         RunnerMsg::Opened(collection_id) => {
+            // The Filters validate tags and count requests, so the
+            // whole collection loads when the runner opens (it would
+            // on Run anyway).
+            crate::app::lazy::ensure_collection(state, &collection_id);
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
                 return Task::none();
             };
@@ -32,6 +36,7 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             collection_id,
             group_id,
         } => {
+            crate::app::lazy::ensure_collection(state, &collection_id);
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
                 return Task::none();
             };
@@ -45,6 +50,38 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             state.runner_dialog = Some(dialog);
             state.export_dialog_collection = Some(collection_id);
             state.sidebar.context_menu = None;
+            Task::none()
+        }
+        RunnerMsg::IncludeTagInputChanged(value) => {
+            if let Some(dialog) = &mut state.runner_dialog {
+                dialog.include_input = value;
+                dialog.tag_error = None;
+            }
+            Task::none()
+        }
+        RunnerMsg::ExcludeTagInputChanged(value) => {
+            if let Some(dialog) = &mut state.runner_dialog {
+                dialog.exclude_input = value;
+                dialog.tag_error = None;
+            }
+            Task::none()
+        }
+        RunnerMsg::IncludeTagAdded => add_filter_tag(state, true),
+        RunnerMsg::ExcludeTagAdded => add_filter_tag(state, false),
+        RunnerMsg::IncludeTagRemoved(index) => {
+            if let Some(dialog) = &mut state.runner_dialog
+                && index < dialog.include_tags.len()
+            {
+                dialog.include_tags.remove(index);
+            }
+            Task::none()
+        }
+        RunnerMsg::ExcludeTagRemoved(index) => {
+            if let Some(dialog) = &mut state.runner_dialog
+                && index < dialog.exclude_tags.len()
+            {
+                dialog.exclude_tags.remove(index);
+            }
             Task::none()
         }
         RunnerMsg::RunRequested => run(state),
@@ -117,6 +154,81 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
     }
 }
 
+/// Keeps only the folder `group_id` (with its subtree) in `groups`.
+fn prune_to_group(groups: &mut Vec<crate::domain::group::ImportedGroup>, group_id: &str) -> bool {
+    if let Some(index) = groups.iter().position(|g| g.id == group_id) {
+        let folder = groups.remove(index);
+        *groups = vec![folder];
+        return true;
+    }
+    groups
+        .iter_mut()
+        .any(|g| prune_to_group(&mut g.groups, group_id))
+}
+
+/// The collection (or folder subtree) the open dialog would run,
+/// for tag validation and the selected count.
+pub(crate) fn scoped_collection(
+    state: &AppState,
+) -> Option<crate::domain::group::ImportedCollection> {
+    let dialog = state.runner_dialog.as_ref()?;
+    let collection = state
+        .collections
+        .iter()
+        .find(|c| c.id == dialog.collection_id)?;
+    let mut imported = crate::app::tree::collection_from_state(state, collection);
+    if let Some(group_id) = &dialog.group_id {
+        // Ancestor folder tags are inherited by the subtree, so they
+        // ride on the pruned folder for validation and counting.
+        let base = imported.ancestor_tags_of(group_id);
+        imported.requests.clear();
+        prune_to_group(&mut imported.groups, group_id);
+        if let Some(folder) = imported.groups.first_mut() {
+            for tag in base {
+                if !folder.tags.contains(&tag) {
+                    folder.tags.push(tag);
+                }
+            }
+        }
+    }
+    Some(imported)
+}
+
+/// Bruno's GUI refuses a filter tag that does not exist in the
+/// collection ("Tag does not exist"); the CLI just runs zero. The
+/// dialog follows the GUI.
+fn add_filter_tag(state: &mut AppState, include: bool) -> Task<Message> {
+    let Some(dialog) = &state.runner_dialog else {
+        return Task::none();
+    };
+    let tag = if include {
+        dialog.include_input.trim().to_owned()
+    } else {
+        dialog.exclude_input.trim().to_owned()
+    };
+    if tag.is_empty() {
+        return Task::none();
+    }
+    let known = scoped_collection(state).is_some_and(|c| c.all_tags().contains(&tag));
+    if let Some(dialog) = &mut state.runner_dialog {
+        if !known {
+            dialog.tag_error = Some("Tag does not exist".to_owned());
+            return Task::none();
+        }
+        dialog.tag_error = None;
+        let (tags, input) = if include {
+            (&mut dialog.include_tags, &mut dialog.include_input)
+        } else {
+            (&mut dialog.exclude_tags, &mut dialog.exclude_input)
+        };
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+        input.clear();
+    }
+    Task::none()
+}
+
 /// Starts the open dialog's collection as one task, from the saved requests
 /// (never from a tab), with the active environment cloned in so the scripts'
 /// changes carry from request to request and land back in it at the end.
@@ -130,24 +242,23 @@ fn run(state: &mut AppState) -> Task<Message> {
     let collection_id = dialog.collection_id.clone();
     let group_id = dialog.group_id.clone();
     let data_rows = dialog.data_rows.clone();
+    let include_tags = dialog.include_tags.clone();
+    let exclude_tags = dialog.exclude_tags.clone();
     // The runner sends every request: the whole collection loads first.
     crate::app::lazy::ensure_collection(state, &collection_id);
     let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
         return Task::none();
     };
     let mut imported = crate::app::tree::collection_from_state(state, collection);
+    let mut base_tags: Vec<String> = Vec::new();
     if let Some(group_id) = &group_id {
+        base_tags = imported.ancestor_tags_of(group_id);
         // Bruno's folder Run sends the folder's subtree alone.
-        fn prune(groups: &mut Vec<crate::domain::group::ImportedGroup>, group_id: &str) -> bool {
-            if let Some(index) = groups.iter().position(|g| g.id == group_id) {
-                let folder = groups.remove(index);
-                *groups = vec![folder];
-                return true;
-            }
-            groups.iter_mut().any(|g| prune(&mut g.groups, group_id))
-        }
         imported.requests.clear();
-        prune(&mut imported.groups, group_id);
+        prune_to_group(&mut imported.groups, group_id);
+    }
+    if !include_tags.is_empty() || !exclude_tags.is_empty() {
+        imported.retain_by_tags(&include_tags, &exclude_tags, &base_tags);
     }
     let global = Scripts {
         pre_request: state.global_pre_request_editor.text(),

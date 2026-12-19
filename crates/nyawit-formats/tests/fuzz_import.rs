@@ -968,6 +968,9 @@ fn random_collection(rng: &mut Rng) -> ImportedCollection {
         source: None,
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     };
     let requests = (0..rng.below(4)).map(|i| random_request(rng, i)).collect();
     let groups = (0..rng.below(3))
@@ -977,6 +980,9 @@ fn random_collection(rng: &mut Rng) -> ImportedCollection {
             parent_is_collection: true,
             name: plain(rng),
             sort_order: 0,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
             requests: (0..rng.below(3))
                 .map(|i| random_request(rng, 10 + i))
                 .collect(),

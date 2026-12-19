@@ -620,12 +620,14 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
         .map(|(collection_id, _)| collection_id.as_str());
     let settings = state.variable_settings(saved_in);
     let content: Element<Message> = match tab.active_request_tab {
-        RequestTab::Params | RequestTab::Settings => request::params::view(tab, &settings, t),
+        RequestTab::Params => request::params::view(tab, &settings, t),
         RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu, t),
         RequestTab::Body => request::body::view(tab, &settings, t),
         RequestTab::Auth => request::auth::view(tab, &settings, t),
         RequestTab::Assert => request::assert::view(tab, t),
         RequestTab::Scripts => request::scripts::view(tab),
+        RequestTab::Docs => request::docs::view(tab, t),
+        RequestTab::Settings => request::settings::view(tab, t),
         RequestTab::WebSocket => request::websocket::view(tab),
     };
     let mut pane = column![];

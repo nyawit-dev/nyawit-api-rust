@@ -205,6 +205,10 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
         if let Some(existing) = state.collections.iter_mut().find(|c| c.id == col.id) {
             col.name.clone_into(&mut existing.name);
             existing.source.clone_from(&col.source);
+            existing.docs.clone_from(&col.docs);
+            existing.description.clone_from(&col.description);
+            existing.tags.clone_from(&col.tags);
+            existing.variables.clone_from(&col.variables);
         }
     } else {
         state.collections.push(col.clone());
@@ -610,6 +614,9 @@ mod drop_tests {
             source: None,
             variables: std::collections::BTreeMap::new(),
             variable_descriptions: std::collections::BTreeMap::new(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }
     }
 
@@ -620,6 +627,9 @@ mod drop_tests {
             parent_is_collection,
             name: id.to_owned(),
             sort_order: order,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         }
     }
 

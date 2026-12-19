@@ -330,6 +330,9 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
         source: None,
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     };
     if state
         .store

@@ -59,6 +59,51 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
                 ));
         }
         body = body.push(data_row);
+        // Bruno's Filters: Include Tags / Exclude Tags, matching
+        // effective tags (folder tags inherited).
+        body = body
+            .push(paragraph(t, "Filters".to_owned()))
+            .push(paragraph(t, "Include Tags".to_owned()))
+            .push(crate::ui::request::settings::tags_editor(
+                t,
+                "e.g. Production ready",
+                &snapshot.include_tags,
+                &snapshot.include_input,
+                |value| Message::Runner(RunnerMsg::IncludeTagInputChanged(value)),
+                send(RunnerMsg::IncludeTagAdded),
+                |index| Message::Runner(RunnerMsg::IncludeTagRemoved(index)),
+            ))
+            .push(paragraph(t, "Exclude Tags".to_owned()))
+            .push(crate::ui::request::settings::tags_editor(
+                t,
+                "e.g. Work in progress",
+                &snapshot.exclude_tags,
+                &snapshot.exclude_input,
+                |value| Message::Runner(RunnerMsg::ExcludeTagInputChanged(value)),
+                send(RunnerMsg::ExcludeTagAdded),
+                |index| Message::Runner(RunnerMsg::ExcludeTagRemoved(index)),
+            ));
+        if let Some(error) = &snapshot.tag_error {
+            body = body.push(note(error.clone(), t.on_raised.status.error));
+        }
+        if let Some(scoped) = crate::app::update::runner::scoped_collection(state) {
+            let total = scoped.all_requests().len();
+            let selected = scoped
+                .requests_with_effective_tags()
+                .iter()
+                .filter(|(_, tags)| {
+                    nyawit_core::domain::tags::tags_match(
+                        tags,
+                        &snapshot.include_tags,
+                        &snapshot.exclude_tags,
+                    )
+                })
+                .count();
+            body = body.push(paragraph(
+                t,
+                format!("{selected} of {total} requests selected"),
+            ));
+        }
     }
     if snapshot.running {
         body = body.push(paragraph(t, t!("dialog.running").to_string()));

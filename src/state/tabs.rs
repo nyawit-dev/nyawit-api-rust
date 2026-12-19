@@ -527,6 +527,18 @@ pub struct RequestTabState {
     pub examples: Vec<crate::domain::collection::RequestExample>,
     /// Declarative assertions (Bruno's Assert tab).
     pub assertions: Vec<crate::domain::collection::Assertion>,
+    /// Markdown documentation (Bruno's Docs tab).
+    pub docs: String,
+    /// Short description (`info.description`).
+    pub description: String,
+    /// Tags (Bruno's request Settings).
+    pub tags: Vec<String>,
+    /// The Docs markdown editor; `docs` mirrors its content.
+    pub docs_editor: NyawitEditor,
+    /// Docs shows the editor (true) or the preview (false), as Bruno.
+    pub docs_editing: bool,
+    /// The tag being typed in Settings.
+    pub tag_input: String,
     /// Set when this tab shows one saved example read-only instead of
     /// editing a request; see [`ExampleTab`].
     pub example: Option<ExampleTab>,
@@ -659,6 +671,8 @@ pub enum EditKind {
     Body,
     /// The per-request timeout field.
     Timeout,
+    Description,
+    TagInput,
 }
 
 /// What a checkpoint keeps besides the request line, params, headers, auth
@@ -734,6 +748,9 @@ pub struct EditSnapshot {
     timeout_ms: Option<u64>,
     body_type: BodyType,
     assertions: Vec<crate::domain::collection::Assertion>,
+    docs: String,
+    description: String,
+    tags: Vec<String>,
     form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
 }
@@ -996,6 +1013,9 @@ impl RequestTabState {
             timeout_ms: self.timeout_ms,
             examples: self.examples.clone(),
             assertions: self.assertions.clone(),
+            docs: self.docs.clone(),
+            description: self.description.clone(),
+            tags: self.tags.clone(),
         }
     }
 
@@ -1172,6 +1192,12 @@ impl RequestTabState {
             oauth1_include_body_hash: false,
             examples: Vec::new(),
             assertions: Vec::new(),
+            docs: text.docs.to_owned(),
+            description: String::new(),
+            tags: Vec::new(),
+            docs_editor: NyawitEditor::new(text.docs, "md", false),
+            docs_editing: false,
+            tag_input: String::new(),
             example: None,
             oauth_in_flight: false,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
@@ -1289,6 +1315,9 @@ impl RequestTabState {
             timeout_ms: self.timeout_ms,
             body_type: self.body_type.clone(),
             assertions: self.assertions.clone(),
+            docs: self.docs.clone(),
+            description: self.description.clone(),
+            tags: self.tags.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
             body: (keeps == Keeps::Body).then(|| {
                 Box::new(BodySnapshot {
@@ -1395,10 +1424,16 @@ impl RequestTabState {
             timeout_ms,
             body_type,
             assertions: replace(&mut self.assertions, s.assertions),
+            docs: replace(&mut self.docs, s.docs),
+            description: replace(&mut self.description, s.description),
+            tags: replace(&mut self.tags, s.tags),
             form_fields,
             body,
         };
         self.url_editor = text_editor::Content::with_text(&self.url);
+        if self.docs_editor.content() != self.docs {
+            self.docs_editor = NyawitEditor::new(&self.docs, "md", false);
+        }
         replaced
     }
 
@@ -1833,6 +1868,8 @@ impl RequestTabState {
             oauth1_include_body_hash: req.oauth1_include_body_hash,
             examples: req.examples.clone(),
             assertions: req.assertions.clone(),
+            description: req.description.clone(),
+            tags: req.tags.clone(),
             timeout_ms: req.timeout_ms,
             timeout_input: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
@@ -1843,6 +1880,7 @@ impl RequestTabState {
                 graphql_variables: &req.graphql_variables,
                 pre_request_script: &req.pre_request_script,
                 test_script: &req.test_script,
+                docs: &req.docs,
             })
         }
     }
@@ -1877,6 +1915,7 @@ impl RequestTabState {
                 graphql_variables: "",
                 pre_request_script: "",
                 test_script: "",
+                docs: "",
             })
         };
         tab.set_viewer_content(display, is_json);
@@ -1957,6 +1996,8 @@ impl RequestTabState {
             oauth_expires_at: snap.oauth_expires_at,
             examples: snap.examples,
             assertions: snap.assertions,
+            description: snap.description,
+            tags: snap.tags,
             timeout_ms: snap.timeout_ms,
             timeout_input: timeout_text(snap.timeout_ms),
             saved_as: snap.saved_as,
@@ -1970,6 +2011,7 @@ impl RequestTabState {
                 graphql_variables: &snap.graphql_variables,
                 pre_request_script: &snap.pre_request_script,
                 test_script: &snap.test_script,
+                docs: &snap.docs,
             })
         }
         .with_example_snapshot(snap.example)
@@ -2003,6 +2045,7 @@ struct EditorText<'a> {
     graphql_variables: &'a str,
     pre_request_script: &'a str,
     test_script: &'a str,
+    docs: &'a str,
 }
 
 impl EditorText<'static> {
@@ -2013,6 +2056,7 @@ impl EditorText<'static> {
         graphql_variables: "",
         pre_request_script: "",
         test_script: "",
+        docs: "",
     };
 }
 
@@ -2569,6 +2613,12 @@ pub struct TabSnapshot {
     pub examples: Vec<crate::domain::collection::RequestExample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assertions: Vec<crate::domain::collection::Assertion>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub docs: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Set when the tab showed a saved example read-only; it reopens
     /// as that example tab, not as an editable draft of its request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2638,6 +2688,9 @@ impl From<&RequestTabState> for TabSnapshot {
             timeout_ms: t.timeout_ms,
             examples: t.examples.clone(),
             assertions: t.assertions.clone(),
+            docs: t.docs.clone(),
+            description: t.description.clone(),
+            tags: t.tags.clone(),
             example: t.example.as_ref().map(|e| ExampleTabSnapshot {
                 collection_id: e.collection_id.clone(),
                 request_id: e.request_id.clone(),

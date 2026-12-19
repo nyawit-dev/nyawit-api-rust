@@ -132,28 +132,33 @@ fn iteration_rows(options: &RunOptions) -> Result<Vec<DataRow>, String> {
 /// Writes every report file the options asked for.
 fn write_reports(options: &RunOptions, outcomes: &[Outcome]) -> Result<(), String> {
     if let Some(path) = &options.reporter_json {
-        write_file(path, |file| report::reporter_json(file, &outcomes))?;
+        write_file(path, |file| report::reporter_json(file, outcomes))?;
     }
     if let Some(path) = &options.html {
-        write_file(path, |file| report::html(file, &outcomes))?;
+        write_file(path, |file| report::html(file, outcomes))?;
     }
     if let Some(path) = &options.junit {
-        write_file(path, |file| report::junit(file, &outcomes))?;
+        write_file(path, |file| report::junit(file, outcomes))?;
     }
     if let Some(path) = &options.output {
         match options.format {
             ReportFormat::Json => {
-                write_file(path, |file| report::reporter_json(file, &outcomes))?;
+                write_file(path, |file| report::reporter_json(file, outcomes))?;
             }
-            ReportFormat::Html => write_file(path, |file| report::html(file, &outcomes))?,
-            ReportFormat::Junit => write_file(path, |file| report::junit(file, &outcomes))?,
+            ReportFormat::Html => write_file(path, |file| report::html(file, outcomes))?,
+            ReportFormat::Junit => write_file(path, |file| report::junit(file, outcomes))?,
         }
     }
     Ok(())
 }
 
 /// The requests to send, with their collection variables, after the
-/// `--request` and `--tests-only` filters.
+/// `--request`, `--tests-only` and tag filters. Tags match Bruno:
+/// effective tags are the request's own plus its ancestor folders',
+/// include is OR, exclude drops, case-sensitive. An empty result from
+/// a tag filter is not an error — Bruno's CLI runs zero requests and
+/// exits 0 — while an empty collection/`--request` miss still is.
+#[allow(clippy::type_complexity)]
 fn select_requests<'a>(
     collections: &'a [nyawit_core::domain::group::ImportedCollection],
     options: &RunOptions,
@@ -168,9 +173,16 @@ fn select_requests<'a>(
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             collection
-                .all_requests()
+                .requests_with_effective_tags()
                 .into_iter()
-                .map(move |r| (r, variables.clone()))
+                .filter(move |(_, effective)| {
+                    nyawit_core::domain::tags::tags_match(
+                        effective,
+                        &options.tags,
+                        &options.exclude_tags,
+                    )
+                })
+                .map(move |(r, _)| (r, variables.clone()))
         })
         .filter(|(r, _)| {
             options
@@ -184,6 +196,13 @@ fn select_requests<'a>(
                 || r.assertions.iter().any(|a| a.enabled)
         })
         .collect();
+    if requests.is_empty()
+        && options.request.is_none()
+        && (!options.tags.is_empty() || !options.exclude_tags.is_empty())
+        && collections.iter().any(|c| !c.all_requests().is_empty())
+    {
+        return Ok(requests);
+    }
     if requests.is_empty() {
         return Err(match &options.request {
             Some(wanted) => format!("no request is called '{wanted}'"),
@@ -202,6 +221,7 @@ fn select_requests<'a>(
 /// `bru.getVar('name')` read them; names a later row doesn't carry are
 /// dropped again. Everything scripts set otherwise carries across
 /// requests and iterations, as Bruno's runtime variables do.
+#[allow(clippy::too_many_lines)]
 fn run(options: &RunOptions) -> Result<usize, String> {
     let rows = iteration_rows(options)?;
     let loaded = source::load(options)?;
@@ -342,7 +362,12 @@ fn docs(options: &DocsOptions) -> Result<std::path::PathBuf, String> {
         .filter(|env| !options.exclude_envs.contains(&env.name))
         .cloned()
         .collect();
-    let page = nyawit_formats::docs::generate(&loaded.collections, &environments);
+    let page = nyawit_formats::docs::generate_filtered(
+        &loaded.collections,
+        &environments,
+        &options.tags,
+        &options.exclude_tags,
+    );
     let path = options.output.clone().unwrap_or_else(|| {
         let name = loaded.collections[0]
             .collection

@@ -438,6 +438,7 @@ pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
 /// The empty-collection outcome for a folder that holds markers (and
 /// maybe environments) but no requests yet — the project importer
 /// refuses those, but a just-created collection folder is exactly that.
+#[allow(clippy::too_many_lines)]
 fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     let name = files
         .iter()
@@ -490,9 +491,41 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
             }
         }
     }
+    let mut collection = Collection::new(name);
+    if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
+        && let Ok(manifest) = serde_yaml::from_str::<serde_json::Value>(text)
+    {
+        collection.docs = match manifest.get("docs") {
+            Some(serde_json::Value::Object(map)) => map
+                .get("content")
+                .and_then(|c| c.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            Some(serde_json::Value::String(docs)) => docs.clone(),
+            _ => String::new(),
+        };
+        if let Some(info) = manifest.get("info") {
+            if let Some(tags) = info.get("tags").and_then(|t| t.as_array()) {
+                collection.tags = nyawit_core::domain::tags::normalize_tags(
+                    tags.iter().filter_map(|t| t.as_str()),
+                );
+            }
+            collection.description = info
+                .get("description")
+                .or_else(|| info.get("summary"))
+                .map_or_default(|d| match d {
+                    serde_json::Value::Object(map) => map
+                        .get("content")
+                        .and_then(|c| c.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    serde_json::Value::String(text) => text.clone(),
+                    _ => String::new(),
+                });
+        }
+    }
     // Collection variables from the root's request defaults, as the
     // project importer reads them for a folder with requests.
-    let mut collection = Collection::new(name);
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
         && let Ok(manifest) = serde_yaml::from_str::<serde_json::Value>(text)
         && let Some(variables) = manifest
@@ -826,6 +859,8 @@ struct StubFile {
     /// `meta.seq` with a missing one last.
     seq_key: i64,
     example_names: Vec<String>,
+    /// `info.tags` / `meta` tags, so tag filters work on stubs too.
+    tags: Vec<String>,
     path: PathBuf,
     rel_path: String,
 }
@@ -843,6 +878,9 @@ struct ScannedGroup {
     id: String,
     name: String,
     sort_order: i64,
+    docs: String,
+    description: String,
+    tags: Vec<String>,
 }
 
 struct DirScan {
@@ -912,6 +950,56 @@ fn folder_seq_key(dir: &Path, legacy_bru: bool) -> i64 {
     i64::MAX
 }
 
+/// A child folder's docs/description/tags from its `folder.yml`
+/// (Bruno's object docs + `info.tags`) or `folder.bru`.
+fn folder_meta(dir: &Path, legacy_bru: bool) -> (String, String, Vec<String>) {
+    if legacy_bru {
+        let Ok(text) = fs::read_to_string(dir.join("folder.bru")) else {
+            return Default::default();
+        };
+        let mut warnings = Vec::new();
+        let defaults = bru::defaults_of(&text, "", &mut warnings);
+        return (defaults.docs, defaults.description, defaults.tags);
+    }
+    for name in ["folder.yml", "folder.yaml"] {
+        if let Ok(text) = fs::read_to_string(dir.join(name))
+            && let Ok(doc) = serde_yaml::from_str::<serde_json::Value>(&text)
+        {
+            let docs = match doc.get("docs") {
+                Some(serde_json::Value::Object(map)) => map
+                    .get("content")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                Some(serde_json::Value::String(docs)) => docs.clone(),
+                _ => String::new(),
+            };
+            let info = doc.get("info");
+            let tags = info
+                .and_then(|info| info.get("tags"))
+                .and_then(|tags| tags.as_array())
+                .map_or_default(|tags| {
+                    nyawit_core::domain::tags::normalize_tags(
+                        tags.iter().filter_map(|tag| tag.as_str()),
+                    )
+                });
+            let description = info
+                .and_then(|info| info.get("description").or_else(|| info.get("summary")))
+                .map_or_default(|d| match d {
+                    serde_json::Value::Object(map) => map
+                        .get("content")
+                        .and_then(|c| c.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    serde_json::Value::String(text) => text.clone(),
+                    _ => String::new(),
+                });
+            return (docs, description, tags);
+        }
+    }
+    Default::default()
+}
+
 /// Scans one directory of the collection at `root` — the folder at
 /// `chain` — without descending: child folders as group stubs in
 /// folder-`seq`/name order (or name order alone when `group_seqs` is
@@ -975,12 +1063,16 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         .map(|(index, (_, name))| {
             let mut group_chain = chain.to_vec();
             group_chain.push(name.clone());
+            let (docs, description, tags) = folder_meta(&dir.join(&name), legacy_bru);
             ScannedGroup {
                 // Directory names are unique among siblings, so the
                 // same-named occurrence the full read counts is 0.
                 id: group_id(root, &group_chain, 0),
                 name,
                 sort_order: i64::try_from(index).unwrap_or(i64::MAX),
+                docs,
+                description,
+                tags,
             }
         })
         .collect();
@@ -1068,6 +1160,7 @@ fn stub_request(
     scanned.id.clone_into(&mut request.id);
     request.method = scanned.stub.method.clone();
     scanned.stub.url.clone_into(&mut request.url);
+    request.tags.clone_from(&scanned.stub.tags);
     request.examples = scanned
         .stub
         .example_names
@@ -1124,6 +1217,9 @@ fn shallow_outcome(root: &Path, legacy_bru: bool) -> ImportOutcome {
         let name = outcome.collections[0].collection.name.clone();
         let mut warnings = Vec::new();
         let defaults = bru::defaults_of(&text, &name, &mut warnings);
+        outcome.collections[0].collection.docs = defaults.docs;
+        outcome.collections[0].collection.description = defaults.description;
+        outcome.collections[0].collection.tags = defaults.tags;
         for (key, value) in defaults.variables {
             outcome.collections[0]
                 .collection
@@ -1181,6 +1277,9 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
             parent_is_collection: true,
             name: group.name,
             sort_order: group.sort_order,
+            docs: group.docs,
+            description: group.description,
+            tags: group.tags,
             requests: Vec::new(),
             groups: Vec::new(),
         })
@@ -1238,6 +1337,9 @@ pub fn read_level(
             parent_is_collection: parent_group_id.is_none(),
             name: group.name,
             sort_order: group.sort_order,
+            docs: group.docs,
+            description: group.description,
+            tags: group.tags,
         })
         .collect();
     let requests = scan
@@ -1437,6 +1539,7 @@ fn scan_bru_stub(text: &str) -> Option<StubFile> {
         url,
         seq_key: seq.unwrap_or(i64::MAX),
         example_names,
+        tags: bru::meta_tags(text),
         path: PathBuf::new(),
         rel_path: String::new(),
     })
@@ -1452,6 +1555,7 @@ fn scan_bru_stub(text: &str) -> Option<StubFile> {
 struct YamlHead {
     name: String,
     kind: String,
+    tags: Vec<String>,
     seq: Option<i64>,
     http: Option<YamlEndpoint>,
     graphql: Option<YamlEndpoint>,
@@ -1540,6 +1644,7 @@ fn scan_yaml_head(text: &str) -> YamlHead {
     let mut section = YamlSection::Other;
     let mut child_indent: Option<usize> = None;
     let mut examples = ExampleScan::default();
+    let mut in_tags = false;
     // Closes an examples list being scanned into its slot on `head`.
     macro_rules! close_examples {
         () => {
@@ -1562,6 +1667,7 @@ fn scan_yaml_head(text: &str) -> YamlHead {
         if indent == 0 {
             close_examples!();
             child_indent = None;
+            in_tags = false;
             if content == "---" || content == "..." || is_yaml_dash(content) {
                 section = YamlSection::Other;
                 continue;
@@ -1616,8 +1722,18 @@ fn scan_yaml_head(text: &str) -> YamlHead {
         match section {
             YamlSection::Info | YamlSection::Http | YamlSection::Graphql => {
                 let child = *child_indent.get_or_insert(indent);
+                if section == YamlSection::Info && in_tags && is_yaml_dash(content) {
+                    let item = content[1..].trim();
+                    if !item.is_empty() {
+                        head.tags.push(yaml_scalar(item));
+                    }
+                    continue;
+                }
                 if indent != child || is_yaml_dash(content) {
                     continue;
+                }
+                if section == YamlSection::Info {
+                    in_tags = split_yaml_key(content).is_some_and(|(key, _)| key == "tags");
                 }
                 let Some((key, rest)) = split_yaml_key(content) else {
                     continue;
@@ -1682,6 +1798,18 @@ fn apply_info_field(head: &mut YamlHead, key: &str, rest: &str) {
         "name" => head.name = yaml_scalar(rest),
         "type" => head.kind = yaml_scalar(rest),
         "seq" => head.seq = yaml_seq(rest),
+        "tags" => {
+            let rest = rest.trim();
+            if let Some(inner) = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+                head.tags = inner
+                    .split(',')
+                    .map(|tag| yaml_scalar(tag.trim()))
+                    .filter(|tag| !tag.is_empty())
+                    .collect();
+            } else if !rest.is_empty() {
+                head.tags = vec![yaml_scalar(rest)];
+            }
+        }
         _ => {}
     }
 }
@@ -1733,6 +1861,7 @@ fn scan_yaml_stub(text: &str) -> Option<StubFile> {
         url: endpoint.url.clone().unwrap_or_default(),
         seq_key: head.seq.map_or(0, |seq| (seq - 1).max(0)),
         example_names: examples.unwrap_or_default(),
+        tags: nyawit_core::domain::tags::normalize_tags(head.tags.iter().map(String::as_str)),
         path: PathBuf::new(),
         rel_path: String::new(),
     })
@@ -2060,9 +2189,10 @@ pub fn write_scoped(
             .filter(|(path, _)| !path.starts_with("environments/"))
             .collect()
     };
-    // The regenerated marker must not drop what only the marker
-    // holds: Bruno's collection docs and Ignore entries beyond the
-    // defaults.
+    // The regenerated marker must not drop Ignore entries beyond
+    // the defaults. Collection docs/tags now live in the model and
+    // are regenerated from it, so deleting them in the UI deletes
+    // them here too.
     let tree: Vec<(String, String)> = tree
         .into_iter()
         .map(|(path, text)| {
@@ -2115,8 +2245,8 @@ pub fn write_scoped(
     Ok(changed)
 }
 
-/// Carries the existing marker's `docs` and extra `ignore` entries
-/// into the regenerated marker text.
+/// Carries the existing marker's extra `ignore` entries into the
+/// regenerated marker text.
 fn merge_marker_extras(root: &Path, regenerated: &str) -> String {
     let existing = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap_or_default();
     if existing.is_empty() {
@@ -2129,10 +2259,6 @@ fn merge_marker_extras(root: &Path, regenerated: &str) -> String {
         return regenerated.to_owned();
     };
     let mut changed = false;
-    if let Some(docs) = old.get("docs").filter(|d| !d.is_null()) {
-        new["docs"] = docs.clone();
-        changed = true;
-    }
     if let Some(ignore) = old
         .pointer("/extensions/bruno/ignore")
         .and_then(serde_json::Value::as_array)
@@ -2223,6 +2349,91 @@ mod tests {
         request.body_type = BodyType::Json;
         request.body = "{\"u\": \"ada\"}".to_owned();
         request
+    }
+
+    #[test]
+    fn bruno_docs_tags_and_assertions_survive_a_save() {
+        // Bruno 4.4.0's own file shapes, as its GUI wrote them.
+        let dir = TempDir::new("collection-folder-docs-tags");
+        let root = dir.path().join("toko");
+        fs::create_dir_all(root.join("users")).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Toko API\n  tags:\n    - audit\nbundled: false\ndocs:\n  content: |-\n    # Koleksi Toko\n  type: text/markdown\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("users/folder.yml"),
+            "info:\n  name: users\n  type: folder\n  seq: 1\n  tags:\n    - folder-tag\nrequest:\n  auth: inherit\ndocs:\n  content: |-\n    # Folder users\n  type: text/markdown\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("users/get-users.yml"),
+            "info:\n  name: Get Users\n  type: http\n  seq: 1\n  tags:\n    - smoke\n    - regression\nhttp:\n  method: GET\n  url: https://x.io/users\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.ok\n      operator: isTruthy\n      disabled: true\ndocs: |\n  # Get Users\n",
+        )
+        .unwrap();
+
+        // Lazy shallow read already carries folder meta + stub tags.
+        let shallow = read_shallow(&root).unwrap();
+        let shallow_ic = &shallow.outcome.collections[0];
+        assert_eq!(shallow_ic.collection.tags, ["audit"]);
+        assert!(shallow_ic.collection.docs.contains("# Koleksi Toko"));
+        assert_eq!(shallow_ic.groups[0].tags, ["folder-tag"]);
+        assert!(shallow_ic.groups[0].docs.contains("# Folder users"));
+
+        let outcome = read(&root).unwrap();
+        let imported = &outcome.collections[0];
+        let req = imported.all_requests()[0].clone();
+        assert_eq!(req.tags, ["smoke", "regression"]);
+        assert_eq!(req.assertions.len(), 2);
+        assert!(!req.assertions[1].enabled);
+        let groups: Vec<Group> = imported.all_groups().into_iter().map(Group::from).collect();
+        write(
+            &root,
+            &imported.collection,
+            &groups,
+            std::slice::from_ref(&req),
+            None,
+            ExportOptions::default(),
+        )
+        .unwrap();
+
+        // Saving from Nyawit does not strip Bruno's docs/tags, and
+        // keeps Bruno's shapes (docs object at collection/folder,
+        // scalar at request, disabled assertion flagged).
+        let marker = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap();
+        assert!(marker.contains("content:"), "{marker}");
+        assert!(marker.contains("type: text/markdown"), "{marker}");
+        assert!(marker.contains("- audit"), "{marker}");
+        let folder = fs::read_to_string(root.join("users/folder.yml")).unwrap();
+        assert!(folder.contains("- folder-tag"), "{folder}");
+        assert!(folder.contains("# Folder users"), "{folder}");
+        let request_file = fs::read_to_string(root.join("users/get-users.yml")).unwrap();
+        assert!(request_file.contains("- smoke"), "{request_file}");
+        assert!(request_file.contains("disabled: true"), "{request_file}");
+        assert!(!request_file.contains("content:"), "{request_file}");
+
+        let back = read(&root).unwrap();
+        let back_ic = &back.collections[0];
+        assert_eq!(back_ic.collection.tags, ["audit"]);
+        assert_eq!(back_ic.groups[0].tags, ["folder-tag"]);
+        assert_eq!(back_ic.all_requests()[0].tags, ["smoke", "regression"]);
+        assert_eq!(back_ic.all_requests()[0].assertions, req.assertions);
+
+        // Deleting collection docs in the model deletes them on disk.
+        let mut collection = imported.collection.clone();
+        collection.docs.clear();
+        write(
+            &root,
+            &collection,
+            &groups,
+            std::slice::from_ref(&req),
+            None,
+            ExportOptions::default(),
+        )
+        .unwrap();
+        let marker = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap();
+        assert!(!marker.contains("Koleksi Toko"), "{marker}");
     }
 
     #[test]
@@ -2453,6 +2664,9 @@ mod tests {
                 parent_is_collection: g.parent_is_collection,
                 name: g.name.clone(),
                 sort_order: g.sort_order,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
             })
             .collect();
 

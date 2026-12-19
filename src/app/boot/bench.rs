@@ -378,6 +378,9 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
         source: None,
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     };
     let mut groups = Vec::new();
     let mut requests = Vec::with_capacity(count);
@@ -388,6 +391,9 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             parent_is_collection: true,
             name: format!("Folder {f}"),
             sort_order: i64::try_from(f).unwrap_or(i64::MAX),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
         };
         let mut group_requests = Vec::new();
         for i in (f..count).step_by(SYNTH_FOLDERS) {
@@ -401,6 +407,9 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             parent_is_collection: group.parent_is_collection,
             name: group.name,
             sort_order: group.sort_order,
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
             requests: group_requests,
             groups: Vec::new(),
         });

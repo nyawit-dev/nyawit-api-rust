@@ -563,6 +563,7 @@ impl AppState {
             RequestTab::Scripts => {
                 tab.pre_request_editor.has_keyboard_focus() || tab.test_editor.has_keyboard_focus()
             }
+            RequestTab::Docs => tab.docs_editing && tab.docs_editor.has_keyboard_focus(),
             _ => false,
         };
         let response_panel_focused = matches!(tab.active_response_tab, ResponseTab::Body)

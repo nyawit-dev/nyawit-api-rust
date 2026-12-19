@@ -86,6 +86,19 @@ pub fn section_header(_theme: &iced::Theme) -> iced::widget::container::Style {
     }
 }
 
+/// A tag chip: raised surface, hairline border, small radius.
+pub fn chip(_theme: &iced::Theme) -> iced::widget::container::Style {
+    iced::widget::container::Style {
+        background: Some(Background::Color(Palette::surface_high())),
+        border: Border {
+            color: Palette::border_subtle(),
+            width: 1.0,
+            radius: crate::ui::theme::RADIUS_XS.into(),
+        },
+        ..Default::default()
+    }
+}
+
 // ── Tooltips ──────────────────────────────────────────────────────────────────
 
 /// The bubble every hover tooltip sits in: raised surface, hairline border,

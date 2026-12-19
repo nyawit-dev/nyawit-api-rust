@@ -205,6 +205,12 @@ pub struct Defaults {
     pub variables: Vec<(String, String)>,
     pub pre_scripts: Vec<String>,
     pub post_scripts: Vec<String>,
+    /// The folder/collection's own docs, description and tags
+    /// (`docs {}` block, `meta` rows) — not inherited by requests,
+    /// except tags, which Bruno's runner/docs filter inherits.
+    pub docs: String,
+    pub description: String,
+    pub tags: Vec<String>,
 }
 
 /// An auth block's verdict: set this auth, or inherit the parent's.
@@ -614,6 +620,9 @@ pub fn defaults_of(text: &str, name: &str, warnings: &mut Vec<String>) -> Defaul
             _ => {}
         }
     }
+    defaults.docs = docs_of(&blocks);
+    defaults.tags = meta_tags(text);
+    defaults.description = meta_description(text);
     defaults.auth = auth_of(&blocks, None, name, warnings);
     let (pre, post) = scripts_of(&blocks);
     if !pre.is_empty() {
@@ -649,6 +658,15 @@ pub fn merge_defaults(parent: &Defaults, child: Defaults) -> Defaults {
     }
     merged.pre_scripts.extend(child.pre_scripts);
     merged.post_scripts.extend(child.post_scripts);
+    if !child.docs.is_empty() {
+        merged.docs = child.docs;
+    }
+    if !child.description.is_empty() {
+        merged.description = child.description;
+    }
+    if !child.tags.is_empty() {
+        merged.tags = child.tags;
+    }
     merged
 }
 
@@ -742,6 +760,85 @@ pub fn environment_of(text: &str, name: &str) -> AppEnvironment {
         var_meta,
         extends: None,
     }
+}
+
+/// The `meta` block's tags, as Bruno's writer spells them:
+/// `tags: [\n  smoke\n  regression\n]`, one per line (a single-line
+/// comma/space list and a plain `tags: smoke` also read).
+pub fn meta_tags(text: &str) -> Vec<String> {
+    for block in parse_blocks(text) {
+        if block.name != "meta" {
+            continue;
+        }
+        let mut tags: Vec<String> = Vec::new();
+        let mut in_list = false;
+        for line in block.text.lines() {
+            let line = line.trim();
+            if in_list {
+                if line.starts_with(']') {
+                    break;
+                }
+                let tag = line
+                    .trim_end_matches(',')
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'');
+                if !tag.is_empty() {
+                    tags.push(tag.to_owned());
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("tags:") {
+                let rest = rest.trim();
+                if let Some(list) = rest.strip_prefix('[') {
+                    let list = list.trim();
+                    if let Some(inner) = list.strip_suffix(']') {
+                        tags.extend(
+                            inner
+                                .split(|c: char| c == ',' || c.is_whitespace())
+                                .filter(|tag| !tag.is_empty())
+                                .map(str::to_owned),
+                        );
+                    } else {
+                        if !list.is_empty() {
+                            tags.push(list.trim_end_matches(',').to_owned());
+                        }
+                        in_list = true;
+                    }
+                } else if !rest.is_empty() {
+                    tags.extend(
+                        rest.split(|c: char| c == ',' || c.is_whitespace())
+                            .filter(|tag| !tag.is_empty())
+                            .map(str::to_owned),
+                    );
+                }
+            }
+        }
+        return nyawit_core::domain::tags::normalize_tags(tags.iter().map(String::as_str));
+    }
+    Vec::new()
+}
+
+/// The `meta` block's description (or summary) row.
+fn meta_description(text: &str) -> String {
+    for block in parse_blocks(text) {
+        if block.name == "meta" {
+            let rows = dictionary(&block.text);
+            return dict_get(&rows, "description")
+                .or_else(|| dict_get(&rows, "summary"))
+                .unwrap_or_default()
+                .to_owned();
+        }
+    }
+    String::new()
+}
+
+/// The `docs {}` block's text, dedented as Bruno stores it.
+fn docs_of(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .find(|block| block.name == "docs")
+        .map_or_else(String::new, |block| dedent(&block.text))
 }
 
 /// The `meta` block's `(name, type, seq)`.
@@ -960,10 +1057,8 @@ pub fn request_of(
                 })
                 .collect();
         }
-        if block.name == "docs" && !dedent(&block.text).trim().is_empty() {
-            warnings.push(format!(
-                "\"{name}\" has documentation, which Nyawit API requests don't carry, so it was not imported"
-            ));
+        if block.name == "docs" {
+            req.docs = dedent(&block.text);
         }
         if block.name == "settings" {
             let rows = dictionary(&block.text);
@@ -986,6 +1081,8 @@ pub fn request_of(
         }
     }
     req.test_script = join_scripts(&defaults.post_scripts, &post_own);
+    req.tags = meta_tags(text);
+    req.description = meta_description(text);
     req.examples = examples_of(&blocks);
     Some(req)
 }

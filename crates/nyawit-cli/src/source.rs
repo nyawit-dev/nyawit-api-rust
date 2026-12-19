@@ -262,6 +262,9 @@ fn flatten(imported: ImportedCollection, workspace: &mut Workspace) {
                 parent_is_collection: group.parent_is_collection,
                 name: group.name,
                 sort_order: group.sort_order,
+                docs: group.docs,
+                description: group.description,
+                tags: group.tags,
             });
             workspace.requests.extend(group.requests);
             walk(group.groups, workspace);

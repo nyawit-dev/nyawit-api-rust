@@ -27,6 +27,9 @@ fn workspace(state: &mut AppState) -> (String, String) {
         source: None,
         variables: std::collections::BTreeMap::new(),
         variable_descriptions: std::collections::BTreeMap::new(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     };
     let users = Group::new("acme".into(), true, "Users".into(), 0);
     let admins = Group::new(users.id.clone(), false, "Admins".into(), 0);
@@ -315,6 +318,9 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
         source: None,
         variables: Default::default(),
         variable_descriptions: Default::default(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     });
     state
         .folder_collections
@@ -375,6 +381,9 @@ fn deleting_an_external_folder_collection_unlinks_it_without_deleting_files_on_d
         source: None,
         variables: Default::default(),
         variable_descriptions: Default::default(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
     });
     state
         .folder_collections

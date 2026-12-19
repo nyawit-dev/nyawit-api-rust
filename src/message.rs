@@ -179,6 +179,10 @@ pub enum SidebarMsg {
     SettingsOpened(String),
     SettingsTabChanged(crate::state::sidebar::SettingsTab),
     SettingsDocsChanged(iced::widget::text_editor::Action),
+    SettingsDescriptionChanged(String),
+    SettingsTagInputChanged(String),
+    SettingsTagAdded,
+    SettingsTagRemoved(usize),
     SettingsSaved,
     SettingsClosed,
     ShareOpened(String),
@@ -583,6 +587,14 @@ pub enum RequestMsg {
     AssertionExpressionChanged(usize, String),
     AssertionOperatorChanged(usize, String),
     AssertionValueChanged(usize, String),
+    // Docs (Bruno's Docs tab: markdown preview, Edit for the editor)
+    DocsEdited(crate::ui::widgets::nyawit_editor::Msg),
+    DocsEditToggled,
+    DescriptionChanged(String),
+    // Tags (Bruno edits them in request Settings)
+    TagInputChanged(String),
+    TagAdded,
+    TagRemoved(usize),
     // Scripts
     PreRequestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
     TestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
@@ -737,6 +749,7 @@ pub enum RequestTab {
     Auth,
     Assert,
     Scripts,
+    Docs,
     Settings,
     WebSocket,
 }
@@ -1450,6 +1463,13 @@ pub enum RunnerMsg {
     DataFilePicked(Result<(String, Vec<nyawit_core::data_file::DataRow>), String>),
     /// Drop the chosen data file.
     ClearDataFile,
+    /// Bruno's runner Filters (Include/Exclude Tags).
+    IncludeTagInputChanged(String),
+    IncludeTagAdded,
+    IncludeTagRemoved(usize),
+    ExcludeTagInputChanged(String),
+    ExcludeTagAdded,
+    ExcludeTagRemoved(usize),
     /// Stop the run after the request currently in flight.
     CancelRequested,
     /// A run finished, under the generation it started with; `Err` when it

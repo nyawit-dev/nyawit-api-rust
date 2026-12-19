@@ -159,6 +159,9 @@ pub fn load(root: &Path) -> Result<LegacyWorkspaceData, String> {
                 parent_is_collection: false,
                 name: file.name,
                 sort_order: file.sort_order,
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
             });
         } else {
             let file: RequestFile = parse_file(&full)?;

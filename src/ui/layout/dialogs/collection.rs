@@ -526,7 +526,14 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
         .collections
         .iter()
         .find(|c| c.id == settings.collection_id);
-    let name = collection.map_or("", |c| c.name.as_str());
+    let group = settings
+        .group_id
+        .as_ref()
+        .and_then(|id| state.groups.iter().find(|g| &g.id == id));
+    let name = group.map_or_else(
+        || collection.map_or("", |c| c.name.as_str()),
+        |g| g.name.as_str(),
+    );
     let mut tabs = column![].spacing(SPACE_XS);
     for tab in SettingsTab::ALL {
         let mark = if settings.tab == tab { "● " } else { "" };
@@ -568,9 +575,24 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
                 .size(TEXT_SM)
                 .color(t.on_raised.text_muted),
                 Space::new().height(SPACE_LG),
+                label(t, "Tags"),
+                crate::ui::request::settings::tags_editor(
+                    t,
+                    "e.g. Production ready",
+                    &settings.tags,
+                    &settings.tag_input,
+                    |value| side(SidebarMsg::SettingsTagInputChanged(value)),
+                    side(SidebarMsg::SettingsTagAdded),
+                    |index| side(SidebarMsg::SettingsTagRemoved(index)),
+                ),
+                Space::new().height(SPACE_MD),
+                label(t, "Description"),
+                name_field(t, "Short description", &settings.description)
+                    .on_input(|value| side(SidebarMsg::SettingsDescriptionChanged(value))),
+                Space::new().height(SPACE_MD),
                 label(t, "Documentation"),
                 text_editor(&settings.docs_editor)
-                    .placeholder("Markdown documentation for this collection…")
+                    .placeholder("Markdown documentation…")
                     .on_action(|a| side(SidebarMsg::SettingsDocsChanged(a)))
                     .height(160.0)
                     .padding(SPACE_MD)
@@ -624,7 +646,14 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
     .spacing(SPACE_XL);
     Dialog {
         width: WIDE + 160.0,
-        title: title(t, "Collection"),
+        title: title(
+            t,
+            if settings.group_id.is_some() {
+                "Folder"
+            } else {
+                "Collection"
+            },
+        ),
         subtitle: Some(paragraph(t, name.to_owned())),
         body: body.into(),
         footer: vec![
