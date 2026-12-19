@@ -1,6 +1,7 @@
 pub mod bruno_workspace;
 pub mod collection_folder;
 pub mod collection_registry;
+pub mod env_secrets;
 pub mod file_store;
 pub mod legacy_workspace;
 pub mod templates;

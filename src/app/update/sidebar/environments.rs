@@ -234,6 +234,9 @@ fn save_by_id(state: &mut AppState, id: &str) {
 }
 
 pub(in crate::app) fn save(state: &mut AppState, env: &AppEnvironment) {
+    // Secret values go to local app data now, with the edit — the
+    // environment file written below carries only the name.
+    crate::app::boot::sync_env_secrets(state);
     state.write(vec![Change::PutEnvironment(env.clone())]);
     // A folder environment's file lives in its collection folder: write
     // it now, as Bruno writes the environment file when it is edited —
@@ -484,10 +487,142 @@ mod tests {
         assert!(shown, "the rows show the new value");
         drop(state);
         let stored = crate::app::boot::load(dir.path().to_path_buf());
-        // A credential-named variable is a secret in the file: its
-        // value does not come back after a restart, as in Bruno.
-        assert_eq!(env_vars(&stored, &id)["token"], "");
+        // A credential-named variable is a secret in the file (name
+        // only), and its value comes back after a restart from local
+        // app data, as in Bruno.
+        assert_eq!(env_vars(&stored, &id)["token"], "fresh");
         assert_eq!(env_vars(&stored, &id)["base"], "https://y");
+    }
+
+    /// Stage: secret values survive a restart from local app data,
+    /// while the environment file in the workspace carries only the
+    /// name with `secret: true` — and the restored value resolves for
+    /// sending, still masked.
+    #[test]
+    fn secret_values_survive_restart_without_entering_the_project() {
+        let (mut state, dir, id) = editing(&[
+            ("base", "https://x"),
+            ("apiKey", "s3cret-value"),
+            ("marked", "marked-value"),
+        ]);
+        // `marked` is secret by metadata (as a Bruno file declares
+        // it); `apiKey` by the credential-name rule.
+        state
+            .environments
+            .iter_mut()
+            .find(|e| e.id == id)
+            .unwrap()
+            .var_meta
+            .insert(
+                "marked".into(),
+                crate::domain::environment::EnvVarMeta {
+                    secret: true,
+                    ..Default::default()
+                },
+            );
+        send(&mut state, SidebarMsg::EnvironmentSelected(id.clone()));
+        crate::app::boot::persist_workspace_folders(&mut state);
+
+        // The project file: names and `secret: true`, never values.
+        let env_dir = state.workspace_dir.join("environments");
+        let mut project_text = String::new();
+        for entry in std::fs::read_dir(&env_dir).unwrap().flatten() {
+            project_text.push_str(&std::fs::read_to_string(entry.path()).unwrap());
+        }
+        assert!(!project_text.contains("s3cret-value"), "{project_text}");
+        assert!(!project_text.contains("marked-value"), "{project_text}");
+        assert!(project_text.contains("secret: true"), "{project_text}");
+        assert!(project_text.contains("https://x"), "{project_text}");
+
+        // The values live in app data under the data directory's
+        // state root, never in the workspace's project files
+        // (environments/, collections/). For the default workspace the
+        // workspace folder is the app-data directory itself, so the
+        // state root sits beside the project folders there, guarded
+        // by its own .gitignore.
+        let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir);
+        assert!(state_root.starts_with(state.data_dir.join("state")));
+        assert!(!state_root.starts_with(state.workspace_dir.join("environments")));
+        assert!(!state_root.starts_with(state.workspace_dir.join("collections")));
+        let stored = nyawit_store::env_secrets::load(&state_root).unwrap();
+        assert_eq!(stored.len(), 2, "{stored:?}");
+
+        // Restart: load everything from disk again.
+        drop(state);
+        let rebooted = crate::app::boot::load(dir.path().to_path_buf());
+        let vars = env_vars(&rebooted, &id);
+        assert_eq!(vars["apiKey"], "s3cret-value");
+        assert_eq!(vars["marked"], "marked-value");
+        assert_eq!(vars["base"], "https://x");
+        // Restored secrets resolve for sending and stay masked.
+        let resolved = rebooted.variable_settings(None).resolve("apiKey");
+        assert_eq!(resolved.value.as_deref(), Some("s3cret-value"));
+        assert!(resolved.secret, "still masked after restart");
+    }
+
+    /// Renaming a secret variable and deleting its environment drop
+    /// the stored values; nothing orphaned resurrects later.
+    #[test]
+    fn renaming_or_deleting_drops_stored_secrets() {
+        let (mut state, dir, id) = editing(&[("apiKey", "s3cret-value")]);
+        let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir);
+        assert_eq!(
+            nyawit_store::env_secrets::load(&state_root).unwrap().len(),
+            1
+        );
+
+        // Rename away from the credential name: the stored secret goes.
+        let first = row(&state, 0);
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), first.clone(), "api_key".into()),
+        );
+        let stored = nyawit_store::env_secrets::load(&state_root).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].variable, "api_key", "the rename carries it");
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarRemoved(id.clone(), first),
+        );
+        assert!(
+            nyawit_store::env_secrets::load(&state_root)
+                .unwrap()
+                .is_empty(),
+            "removing the variable drops its secret"
+        );
+
+        // Set it again, then delete the whole environment.
+        send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
+        let row_id = row(&state, 0);
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), row_id.clone(), "token".into()),
+        );
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarValueChanged(id.clone(), row_id, "tok-value".into()),
+        );
+        assert_eq!(
+            nyawit_store::env_secrets::load(&state_root).unwrap().len(),
+            1
+        );
+        send(&mut state, SidebarMsg::EnvironmentDeleted(id));
+        assert!(
+            nyawit_store::env_secrets::load(&state_root)
+                .unwrap()
+                .is_empty(),
+            "deleting the environment drops its secrets"
+        );
+        drop(state);
+        let rebooted = crate::app::boot::load(dir.path().to_path_buf());
+        assert!(
+            rebooted
+                .environments
+                .iter()
+                .all(|e| !e.variables.values().any(|v| v == "tok-value")),
+            "nothing resurrects after restart"
+        );
     }
 
     #[test]

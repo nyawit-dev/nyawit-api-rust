@@ -327,6 +327,7 @@ fn persist_env(
     if let Some(active) = state.environments.iter_mut().find(|e| e.id == env.id) {
         active.variables.clone_from(&env.variables);
     }
+    crate::app::boot::sync_env_secrets(state);
 }
 
 /// Asks for a CSV/JSON data file and parses it into iteration rows, off

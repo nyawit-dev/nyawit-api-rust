@@ -2099,6 +2099,8 @@ fn flow_example_names(rest: &str) -> Option<Vec<String>> {
 /// export rule: credential values are blanked unless
 /// `options.include_secrets` — a folder meant to be committed must not
 /// leak them, so callers writing to a shared folder keep the default.
+/// Environment secret values are the exception: they never enter the
+/// folder at all, whatever the options say.
 pub fn write(
     root: &Path,
     collection: &Collection,
@@ -2180,8 +2182,32 @@ pub fn write_scoped(
         .cloned()
         .collect();
     let imported = ImportedCollection::from_parts(collection.clone(), groups, &owned_requests);
-    let no_envs: &[AppEnvironment] = &[];
-    let tree = export_opencollection_tree(&imported, environments.unwrap_or(no_envs), options);
+    // Environment secrets never enter the folder, whatever the export
+    // options say about request credentials: Bruno writes a secret
+    // variable as a name with `secret: true` and keeps the value in
+    // local app data (see `env_secrets`), so the folder stays safe to
+    // commit. The blanked copy is what the exporter sees.
+    let blanked: Vec<AppEnvironment> = environments
+        .unwrap_or(&[])
+        .iter()
+        .map(|env| {
+            let mut env = env.clone();
+            let secrets: Vec<String> = env
+                .variables
+                .iter()
+                .filter(|(name, value)| crate::env_secrets::is_secret_variable(&env, name, value))
+                .map(|(name, _)| name.clone())
+                .collect();
+            for name in secrets {
+                env.var_meta.entry(name.clone()).or_default().secret = true;
+                if let Some(value) = env.variables.get_mut(&name) {
+                    value.clear();
+                }
+            }
+            env
+        })
+        .collect();
+    let tree = export_opencollection_tree(&imported, &blanked, options);
     let tree: Vec<(String, String)> = if environments.is_some() {
         tree
     } else {
@@ -2468,6 +2494,53 @@ mod tests {
             read(&foreign),
             Err(CollectionFolderError::NotCollectionFolder(_))
         ));
+    }
+
+    /// Environment secrets stay out of the folder even when the caller
+    /// keeps request credentials: the file carries the name with
+    /// `secret: true`, the value lives in local app data.
+    #[test]
+    fn environment_secrets_never_enter_the_folder() {
+        let dir = TempDir::new("collection-folder-env-secrets");
+        let root = dir.path().join("demo");
+        create(&root, "Demo").unwrap();
+        let mut collection = Collection::new("Demo".to_owned());
+        collection.id = "col".to_owned();
+        let mut env = sample_env();
+        env.variables
+            .insert("apiKey".to_owned(), "s3cret-value".to_owned());
+        env.variables
+            .insert("token".to_owned(), "cred-value".to_owned());
+        env.var_meta.insert(
+            "apiKey".to_owned(),
+            nyawit_core::domain::environment::EnvVarMeta {
+                secret: true,
+                ..Default::default()
+            },
+        );
+        write(
+            &root,
+            &collection,
+            &[],
+            &[],
+            Some(&[env]),
+            ExportOptions {
+                include_secrets: true,
+            },
+        )
+        .unwrap();
+        let text = fs::read_to_string(root.join("environments/dev.yml")).unwrap();
+        assert!(!text.contains("s3cret-value"), "{text}");
+        assert!(!text.contains("cred-value"), "{text}");
+        assert!(text.contains("secret: true"), "{text}");
+        assert!(text.contains("https://dev.example"), "{text}");
+
+        let outcome = read(&root).unwrap();
+        let env = &outcome.environments[0];
+        assert_eq!(env.variables["apiKey"], "");
+        assert!(env.var_meta["apiKey"].secret);
+        assert_eq!(env.variables["token"], "");
+        assert!(env.var_meta["token"].secret);
     }
 
     #[test]

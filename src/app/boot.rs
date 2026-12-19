@@ -540,6 +540,21 @@ pub(crate) fn load_workspace(
         }
     }
 
+    // Environment secret values come back from local app data: the
+    // environment files carry only the name with `secret: true`, as
+    // Bruno writes them, so a restart fills the blanks from the store
+    // under the state root — never from the project folder.
+    if let Err(e) = nyawit_store::env_secrets::restore(
+        state_root,
+        dir,
+        &mut environments,
+        &folder_environments,
+        dir,
+    ) {
+        log::warn!("couldn't restore environment secrets: {e}");
+        status_message = Some(format!("Environment secrets couldn't be restored: {e}"));
+    }
+
     // Environment inheritance (`extends`, Bruno-style): flatten each
     // environment against its same-scope siblings — parents first, the
     // child winning. Runtime only; the files keep their `extends` links.
@@ -664,10 +679,73 @@ pub(crate) fn groups_of(
 /// own folder in `OpenCollection` YAML, the workspace's global
 /// environments to `environments/`. Called on a manual save and on
 /// workspace operations that rewrite the tree (switch, git).
+/// Stores the current environment secret values in local app data
+/// (outside the workspace and collection folders), replacing what
+/// these environments held there before. Read-only windows never
+/// write: another window owns the data. Failures are logged, not
+/// fatal — the project files are already safe either way.
+pub(crate) fn sync_env_secrets(state: &AppState) {
+    if state.store.as_ref().is_none_or(|store| !store.writable()) {
+        return;
+    }
+    let state_root = bruno_state_root(&state.data_dir, &state.workspace_dir);
+    if let Err(e) = nyawit_store::env_secrets::sync(
+        &state_root,
+        &state.workspace_dir,
+        &state.environments,
+        &state.folder_environments,
+        &state.workspace_dir,
+    ) {
+        log::warn!("couldn't store environment secrets: {e}");
+    }
+}
+
+/// Drops a deleted environment's stored secrets. Undo brings the
+/// environment back in memory and the next sync stores them again.
+pub(crate) fn forget_env_secrets(
+    state: &AppState,
+    env: &crate::domain::environment::AppEnvironment,
+) {
+    if state.store.as_ref().is_none_or(|store| !store.writable()) {
+        return;
+    }
+    let state_root = bruno_state_root(&state.data_dir, &state.workspace_dir);
+    let owner = state
+        .folder_environments
+        .get(&env.id)
+        .unwrap_or(&state.workspace_dir);
+    if let Err(e) = nyawit_store::env_secrets::forget_environment(
+        &state_root,
+        &state.workspace_dir,
+        owner,
+        &env.name,
+    ) {
+        log::warn!("couldn't drop environment secrets: {e}");
+    }
+}
+
+/// Moves a renamed environment's stored secrets to its new name.
+pub(crate) fn rename_env_secrets(state: &AppState, owner: &std::path::Path, old: &str, new: &str) {
+    if state.store.as_ref().is_none_or(|store| !store.writable()) {
+        return;
+    }
+    let state_root = bruno_state_root(&state.data_dir, &state.workspace_dir);
+    if let Err(e) = nyawit_store::env_secrets::rename_environment(
+        &state_root,
+        &state.workspace_dir,
+        owner,
+        old,
+        new,
+    ) {
+        log::warn!("couldn't move environment secrets: {e}");
+    }
+}
+
 pub(crate) fn persist_workspace_folders(state: &mut AppState) {
     if state.store.as_ref().is_none_or(|store| !store.writable()) {
         return;
     }
+    sync_env_secrets(state);
     // Folder collections write to their own folders; a conflicted folder
     // is skipped — the user resolves it first — without blocking others.
     let folder_collections: Vec<(String, PathBuf)> = state
@@ -1714,6 +1792,61 @@ mod tests {
             !yaml_files(&state.workspace_dir).contains("changed.example"),
             "still nothing in the workspace files"
         );
+    }
+
+    /// A collection folder environment's secret: the value set in the
+    /// app persists in local app data keyed to that folder, the
+    /// folder's environment file keeps only the name, and a restart
+    /// restores the value.
+    #[test]
+    fn a_folder_environments_secret_survives_restart_outside_the_folder() {
+        let dir = TempDir::new("boot-folder-env-secret");
+        let data_dir = dir.path().join("data");
+        let folder = dir.path().join("shared").join("demo");
+        nyawit_store::collection_folder::create(&folder, "Demo").unwrap();
+        std::fs::create_dir_all(folder.join("environments")).unwrap();
+        std::fs::write(
+            folder.join("environments/dev.yml"),
+            "name: dev\nvariables:\n  - name: apiKey\n    secret: true\n",
+        )
+        .unwrap();
+        let mut registry = nyawit_store::CollectionFolderRegistry::load_or_create(
+            &bruno_state_root(&data_dir, &data_dir),
+        )
+        .unwrap();
+        registry.open(&folder, "Demo").unwrap();
+        drop(registry);
+
+        let mut state = load(data_dir.clone());
+        let env = state
+            .environments
+            .iter_mut()
+            .find(|e| e.name == "dev")
+            .expect("the folder environment merged");
+        assert_eq!(env.variables["apiKey"], "", "no value yet on this machine");
+        env.variables
+            .insert("apiKey".to_owned(), "folder-s3cret".to_owned());
+        persist_workspace_folders(&mut state);
+
+        let text = std::fs::read_to_string(folder.join("environments/dev.yml")).unwrap();
+        assert!(!text.contains("folder-s3cret"), "{text}");
+        assert!(text.contains("secret: true"), "{text}");
+        let stored = nyawit_store::env_secrets::load(&bruno_state_root(
+            &state.data_dir,
+            &state.workspace_dir,
+        ))
+        .unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].owner, folder.to_string_lossy().replace('\\', "/"));
+
+        drop(state);
+        let rebooted = load(data_dir);
+        let env = rebooted
+            .environments
+            .iter()
+            .find(|e| e.name == "dev")
+            .expect("the folder environment after restart");
+        assert_eq!(env.variables["apiKey"], "folder-s3cret");
     }
 
     /// Converting a workspace-native collection writes its folder,

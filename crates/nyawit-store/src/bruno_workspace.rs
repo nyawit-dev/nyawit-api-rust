@@ -373,7 +373,7 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
     if !root.join(".gitignore").exists() {
         atomic_write(
             &root.join(".gitignore"),
-            "# Secrets\n.env*\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db",
+            "# Secrets\n.env*\n\n# Local app state (session, history, secret values)\nstate/\n.nyawit/\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db",
         )?;
     }
     write_manifest(

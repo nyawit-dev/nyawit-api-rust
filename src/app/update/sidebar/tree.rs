@@ -699,6 +699,7 @@ pub(in crate::app) fn finish_rename(state: &mut AppState) {
                     && let Some(root) = state.folder_environments.get(id).cloned()
                     && let Some(env) = state.environments.iter().find(|e| &e.id == id)
                 {
+                    crate::app::boot::rename_env_secrets(state, &root, &original, &env.name);
                     let new_id = nyawit_store::collection_folder::environment_id(&root, &env.name);
                     if new_id != *id {
                         map.insert(id.clone(), new_id);

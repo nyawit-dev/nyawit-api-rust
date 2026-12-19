@@ -297,6 +297,7 @@ fn delete_environment(state: &mut AppState, id: &str) -> Task<Message> {
         super::environments::ensure_editor_open(state);
     }
     close_menu_if(state, |menu| menu == id);
+    crate::app::boot::forget_env_secrets(state, &env);
     state.write(vec![Change::DeleteEnvironment { id: id.to_owned() }]);
     crate::app::boot::persist_workspace_folders(state);
     offer_undo(state, Deleted::Environment { env, index })

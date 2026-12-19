@@ -64,6 +64,9 @@ pub(crate) fn save_env_changes(state: &AppState, env_id: Option<&str>, outcome: 
             .iter()
             .find(|e| Some(e.id.as_str()) == env_id)
     {
+        // A secret a script set (bru.setEnvVar) persists like a manual
+        // edit: value in local app data, name only in the file.
+        super::boot::sync_env_secrets(state);
         state.write(vec![Change::PutEnvironment(env.clone())]);
     }
 }

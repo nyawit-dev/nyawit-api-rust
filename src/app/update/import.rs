@@ -147,6 +147,7 @@ fn add(state: &mut AppState, outcome: ImportOutcome) {
         }
         state.environments.push(env);
     }
+    crate::app::boot::sync_env_secrets(state);
     if added_global_env {
         let globals: Vec<_> = state
             .environments
@@ -841,6 +842,11 @@ mod tests {
         collection.requests[0].bearer_token = "s3cret-token".into();
         crate::app::tree::insert_collection(&mut state, collection);
         let id = state.collections[0].id.clone();
+        // An environment secret restored from local app data must not
+        // leak into generated docs either.
+        state.environments[0]
+            .variables
+            .insert("apiKey".into(), "env-s3cret".into());
         state.sidebar.export_include_secrets = true;
         // The composition generate_docs saves, without the file picker.
         let imported =
@@ -852,6 +858,7 @@ mod tests {
             .collect();
         let page = nyawit_formats::docs::generate(&[imported], &environments);
         assert!(!page.contains("s3cret-token"), "docs never carry secrets");
+        assert!(!page.contains("env-s3cret"), "docs never carry env secrets");
         assert!(page.contains("•••"));
     }
 

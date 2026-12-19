@@ -61,8 +61,14 @@ written into the workspace or collection folders, so Bruno reads them
 as its own.
 
 Environment secrets follow Bruno: a secret variable is written as a
-name with `secret: true` and no value. The value must be filled in on
-each machine; it is not stored in the file.
+name with `secret: true` and no value. The value is filled in on each
+machine and kept in that machine's app data (the per-workspace state
+root's `.nyawit/env-secrets.json`, owner-only permissions, keyed by
+workspace + owning folder + environment + variable), so it survives a
+restart without ever entering the project files, exports (unless the
+export dialog's explicit "Include secrets" switch is on), generated
+docs, or git. Unlike Bruno's store it is not encrypted — plain JSON
+protected by file permissions only.
 
 ## Legacy formats
 
