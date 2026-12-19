@@ -1,5 +1,6 @@
 //! The collection runner dialog: run a collection's saved requests in
-//! order, see how each went, and save the HTML or `JUnit` report.
+//! order — once per data-file row when one is chosen — see how each went,
+//! and save the HTML, `JUnit` or JSON report.
 
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Color, Element, Length};
@@ -29,6 +30,36 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
     let close = send(RunnerMsg::Closed);
 
     let mut body = column![paragraph(t, t!("dialog.runner_intro").to_string(),)].spacing(SPACE_MD);
+    if !snapshot.running {
+        let mut data_row = row![cancel(
+            t,
+            t!("dialog.data_file").to_string(),
+            send(RunnerMsg::PickDataFile),
+        )]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center);
+        if let Some(name) = &snapshot.data_file_name {
+            data_row = data_row
+                .push(paragraph(
+                    t,
+                    format!(
+                        "{name} — {} {}",
+                        snapshot.data_rows.len(),
+                        if snapshot.data_rows.len() == 1 {
+                            "iteration"
+                        } else {
+                            "iterations"
+                        }
+                    ),
+                ))
+                .push(cancel(
+                    t,
+                    t!("dialog.clear_data_file").to_string(),
+                    send(RunnerMsg::ClearDataFile),
+                ));
+        }
+        body = body.push(data_row);
+    }
     if snapshot.running {
         body = body.push(paragraph(t, t!("dialog.running").to_string()));
     }
@@ -84,6 +115,11 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
                 t!("dialog.export_junit").to_string(),
                 send(RunnerMsg::ExportReport(ReportKind::Junit)),
             ));
+            footer.push(cancel(
+                t,
+                t!("dialog.export_json").to_string(),
+                send(RunnerMsg::ExportReport(ReportKind::Json)),
+            ));
         }
         footer.push(confirm(
             t,
@@ -119,6 +155,7 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
 fn table<'a>(t: &'a Tokens, outcomes: &[RunOutcome]) -> Element<'a, Message> {
     let mut rows = column![
         row![
+            cell(t, "#", Length::Fixed(36.0), t.on_raised.text_muted),
             cell(
                 t,
                 t!("sidebar.rename.placeholder").as_ref(),
@@ -178,13 +215,33 @@ fn outcome_row<'a>(t: &'a Tokens, outcome: &RunOutcome) -> Element<'a, Message> 
     } else {
         ("FAIL", t.on_raised.status.error)
     };
-    let failed_tests: Vec<&str> = outcome
+    let failed_tests: Vec<String> = outcome
         .tests
         .iter()
         .filter(|test| !test.passed)
-        .map(|test| test.name.as_str())
+        .map(|test| test.name.clone())
+        .chain(
+            outcome
+                .assertions
+                .iter()
+                .filter(|assertion| !assertion.passed)
+                .map(|assertion| {
+                    format!(
+                        "{} {} {}",
+                        assertion.expression, assertion.operator, assertion.value
+                    )
+                    .trim()
+                    .to_owned()
+                }),
+        )
         .collect();
     let mut row = row![
+        cell(
+            t,
+            format!("{}", outcome.iteration + 1).as_str(),
+            Length::Fixed(36.0),
+            t.on_raised.text_muted
+        ),
         cell(t, outcome.name.as_str(), Length::FillPortion(2), t.text),
         cell(
             t,
@@ -248,6 +305,7 @@ mod tests {
 
     fn outcome(passed: bool) -> RunOutcome {
         RunOutcome {
+            iteration: 0,
             name: "List items".into(),
             method: "GET".into(),
             url: "https://x.io/items?a&b".into(),
@@ -257,6 +315,7 @@ mod tests {
             tests: vec![TestOutcome {
                 name: "ok".into(),
                 passed,
+                error: None,
             }],
             assertions: Vec::new(),
             passed,
@@ -274,6 +333,16 @@ mod tests {
         let _ = super::runner_dialog(&state);
 
         state.runner_dialog = Some(runner::RunnerDialogState::new("c".into(), "Shop".into()));
+        let _ = super::runner_dialog(&state);
+        // With a data file chosen, its name and iteration count show.
+        state
+            .runner_dialog
+            .as_mut()
+            .expect("the dialog is open")
+            .set_data_file(
+                "data.csv".into(),
+                nyawit_core::data_file::parse_csv("name\nalice\nbob\n").unwrap(),
+            );
         let _ = super::runner_dialog(&state);
 
         let (generation, _) = state

@@ -1,6 +1,7 @@
 //! In-app collection runner: send a collection's saved requests one after
 //! another (the CLI's loop, from the stored requests rather than any tab),
-//! and turn the outcomes into HTML and `JUnit` reports.
+//! once per data-file row when one is chosen, and turn the outcomes into
+//! HTML, `JUnit` and JSON reports.
 //!
 //! The report writers are adapted from `nyawit-cli`'s `report.rs`, which is
 //! a binary crate and cannot be imported here; the CLI is unchanged.
@@ -13,9 +14,9 @@
 //! a newer run) cannot overwrite the dialog that replaced it: closing drops
 //! the state, and a reopened dialog draws a fresh generation.
 
-use std::fmt::Write as _;
 use std::time::Duration;
 
+use nyawit_core::data_file::{DataRow, value_text};
 use nyawit_core::domain::environment::{AppEnvironment, merged_variables};
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::{Request, Scripts};
@@ -26,9 +27,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::services::http::ReqwestTransport;
 
+/// One counted check of a request: `(label, passed, error)`.
+type Check = (String, bool, Option<String>);
+
 /// How one request in a run went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunOutcome {
+    /// Which data-file iteration sent it, counting from 0.
+    pub iteration: usize,
     pub name: String,
     pub method: String,
     /// The URL as sent, query included, with credentials masked.
@@ -49,6 +55,8 @@ pub struct RunOutcome {
 pub struct TestOutcome {
     pub name: String,
     pub passed: bool,
+    /// Why it failed, when the script said.
+    pub error: Option<String>,
 }
 
 /// One declarative assertion of a run request.
@@ -58,12 +66,23 @@ pub struct AssertionOutcome {
     pub operator: String,
     pub value: String,
     pub passed: bool,
+    /// Why it failed, when there is a reason worth showing.
+    pub error: Option<String>,
+}
+
+impl AssertionOutcome {
+    /// `res.status eq 200`, as Bruno's reports name an assertion.
+    fn label(&self) -> String {
+        format!("{} {} {}", self.expression, self.operator, self.value)
+            .trim()
+            .to_owned()
+    }
 }
 
 impl RunOutcome {
     /// A request fails when nothing came back, a script failed, its status
     /// is 400 or more, or one of its tests failed (the CLI's rule).
-    fn from_run(name: &str, run: Run) -> Self {
+    fn from_run(iteration: usize, name: &str, run: Run) -> Self {
         let response = run.response.unwrap_or_default();
         let error = response.error.or(run.pre_request.error).or(run.tests.error);
         let tests: Vec<TestOutcome> = run
@@ -73,6 +92,7 @@ impl RunOutcome {
             .map(|t| TestOutcome {
                 name: t.name,
                 passed: t.passed,
+                error: t.error,
             })
             .collect();
         let assertions: Vec<AssertionOutcome> = run
@@ -84,9 +104,11 @@ impl RunOutcome {
                 operator: a.operator,
                 value: a.value,
                 passed: a.passed,
+                error: a.error,
             })
             .collect();
         Self {
+            iteration,
             name: name.to_owned(),
             method: run.request.method.as_str().to_owned(),
             url: redact_url(&run.url),
@@ -100,6 +122,46 @@ impl RunOutcome {
             error,
             tests,
             assertions,
+        }
+    }
+}
+
+impl RunOutcome {
+    /// The checks a report counts for this request: its assertions and
+    /// tests, each as `(label, passed, error)`. A request with no checks —
+    /// or one that failed for a reason no check names, like a 500 with
+    /// passing tests — also carries itself as a check, so the failure is
+    /// counted and named rather than lost between the tests. (The CLI's
+    /// rule, in its `report.rs`.)
+    fn checks(&self) -> Vec<Check> {
+        let mut checks: Vec<Check> = self
+            .assertions
+            .iter()
+            .map(|a| (a.label(), a.passed, a.error.clone()))
+            .chain(
+                self.tests
+                    .iter()
+                    .map(|t| (t.name.clone(), t.passed, t.error.clone())),
+            )
+            .collect();
+        if checks.is_empty() || (!self.passed && checks.iter().all(|(_, passed, _)| *passed)) {
+            checks.push((self.name.clone(), self.passed, self.failure_reason()));
+        }
+        checks
+    }
+
+    /// Why the request itself failed, when it did.
+    fn failure_reason(&self) -> Option<String> {
+        if self.passed {
+            None
+        } else if let Some(error) = &self.error {
+            Some(error.clone())
+        } else if self.status == 0 {
+            Some("no response".to_owned())
+        } else if self.status >= 400 {
+            Some(format!("HTTP status {}", self.status))
+        } else {
+            Some("one or more tests failed".to_owned())
         }
     }
 }
@@ -122,14 +184,24 @@ pub struct CollectionRun {
 /// over `timeout`, as on a single send. Stopping `cancel` ends the run
 /// between requests, keeping the outcomes gathered so far.
 ///
+/// With `data_rows` non-empty the whole run repeats once per row, as a
+/// Bruno data file drives `bru run`: the row's variables overlay every
+/// other layer for `{{variables}}` and seed the script runtime, so
+/// `bru.getVar` reads them typed. Row names the next row doesn't carry are
+/// dropped, row values are never written back into the active environment,
+/// and after the run the row names leave the shared engine again so they
+/// don't leak into later single sends.
+///
 /// Each collection resolves with its own merged scope — `global_env` (the
 /// global-scope environment, if stored), then the collection's variables,
-/// then `env`, the active environment — rebuilt per collection from the
-/// active environment as the scripts have left it so far. Scripts run
-/// against that merged view and carry over within the collection; what
-/// they set is written back into `env` alone (the value the run returns),
-/// never the global or collection layers, so persisting the result cannot
-/// leak another scope's variables into the active environment.
+/// then `env`, the active environment — rebuilt per collection and
+/// iteration from the active environment as the scripts have left it so
+/// far. Scripts run against that merged view and carry over within the
+/// collection; what they set is written back into `env` alone (the value
+/// the run returns), never the global or collection layers, so persisting
+/// the result cannot leak another scope's variables into the active
+/// environment.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_collection(
     client: reqwest::Client,
     collections: Vec<ImportedCollection>,
@@ -138,70 +210,109 @@ pub async fn run_collection(
     global_env: Option<AppEnvironment>,
     timeout: Duration,
     cancel: CancellationToken,
+    data_rows: Vec<DataRow>,
 ) -> CollectionRun {
     let mut env = env;
     let mut outcomes = Vec::new();
     let mut cancelled = false;
-    'outer: for collection in &collections {
-        let mut scoped = merged_variables(
-            &collection.collection.variables,
-            global_env.as_ref(),
-            env.as_ref(),
-        );
-        for saved in collection.all_requests() {
-            if cancel.is_cancelled() {
-                cancelled = true;
-                break 'outer;
+    let rows: Vec<DataRow> = if data_rows.is_empty() {
+        vec![DataRow::default()]
+    } else {
+        data_rows
+    };
+    let mut previous_row_names: Vec<String> = Vec::new();
+    'outer: for (iteration, row) in rows.iter().enumerate() {
+        for name in &previous_row_names {
+            if !row.vars.iter().any(|(key, _)| key == name) {
+                Engine::shared().remove_runtime_var(name);
             }
-            let request = Request::from(saved.clone());
-            let per_request = request
-                .timeout_ms
-                .filter(|ms| *ms > 0)
-                .map_or(timeout, Duration::from_millis);
-            let runner = Runner::new(
-                ReqwestTransport::new(client.clone()),
-                SendOptions {
-                    timeout: per_request,
-                    ..SendOptions::default()
-                },
+        }
+        for (name, value) in &row.vars {
+            Engine::shared().set_runtime_var(name, value.clone());
+        }
+        previous_row_names = row.vars.iter().map(|(name, _)| name.clone()).collect();
+        for collection in &collections {
+            let mut scoped = merged_variables(
+                &collection.collection.variables,
+                global_env.as_ref(),
+                env.as_ref(),
             );
-            let before = scoped.as_ref().map(|e| e.variables.clone());
-            let scopes = nyawit_core::script::VarScopes {
-                collection: collection
-                    .collection
-                    .variables
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-                ..Default::default()
-            };
-            let run = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => None,
-                run = runner.run_scoped(
-                    Engine::shared(),
-                    global,
-                    request,
-                    scoped.as_mut(),
-                    &scopes,
-                ) => Some(run),
-            };
-            let Some(run) = run else {
-                cancelled = true;
-                break 'outer;
-            };
-            // Write back only what the scripts changed in the merged view;
-            // the lower layers' variables stay theirs.
-            if let (Some(scoped_now), Some(before), Some(active)) = (&scoped, &before, env.as_mut())
-            {
-                for (name, value) in &scoped_now.variables {
-                    if before.get(name) != Some(value) {
-                        active.variables.insert(name.clone(), value.clone());
-                    }
+            if !row.vars.is_empty() {
+                let scoped = scoped.get_or_insert_with(|| AppEnvironment {
+                    id: "runner-data".to_owned(),
+                    name: "runner-data".to_owned(),
+                    variables: Default::default(),
+                    is_active: true,
+                    var_meta: Default::default(),
+                    extends: None,
+                });
+                for (name, value) in &row.vars {
+                    scoped.variables.insert(name.clone(), value_text(value));
                 }
             }
-            outcomes.push(RunOutcome::from_run(&saved.name, run));
+            for saved in collection.all_requests() {
+                if cancel.is_cancelled() {
+                    cancelled = true;
+                    break 'outer;
+                }
+                let request = Request::from(saved.clone());
+                let per_request = request
+                    .timeout_ms
+                    .filter(|ms| *ms > 0)
+                    .map_or(timeout, Duration::from_millis);
+                let runner = Runner::new(
+                    ReqwestTransport::new(client.clone()),
+                    SendOptions {
+                        timeout: per_request,
+                        ..SendOptions::default()
+                    },
+                );
+                let before = scoped.as_ref().map(|e| e.variables.clone());
+                let scopes = nyawit_core::script::VarScopes {
+                    collection: collection
+                        .collection
+                        .variables
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                    ..Default::default()
+                };
+                let run = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => None,
+                    run = runner.run_scoped(
+                        Engine::shared(),
+                        global,
+                        request,
+                        scoped.as_mut(),
+                        &scopes,
+                    ) => Some(run),
+                };
+                let Some(run) = run else {
+                    cancelled = true;
+                    break 'outer;
+                };
+                // Write back only what the scripts changed in the merged
+                // view; the lower layers' variables stay theirs, and a
+                // data row's variables are the row's, never the
+                // environment's.
+                if let (Some(scoped_now), Some(before), Some(active)) =
+                    (&scoped, &before, env.as_mut())
+                {
+                    for (name, value) in &scoped_now.variables {
+                        if before.get(name) != Some(value)
+                            && !row.vars.iter().any(|(key, _)| key == name)
+                        {
+                            active.variables.insert(name.clone(), value.clone());
+                        }
+                    }
+                }
+                outcomes.push(RunOutcome::from_run(iteration, &saved.name, run));
+            }
         }
+    }
+    for name in &previous_row_names {
+        Engine::shared().remove_runtime_var(name);
     }
     CollectionRun {
         outcomes,
@@ -215,6 +326,7 @@ pub async fn run_collection(
 pub enum ReportKind {
     Html,
     Junit,
+    Json,
 }
 
 impl ReportKind {
@@ -222,6 +334,7 @@ impl ReportKind {
         match self {
             ReportKind::Html => "html",
             ReportKind::Junit => "xml",
+            ReportKind::Json => "json",
         }
     }
 }
@@ -229,6 +342,94 @@ impl ReportKind {
 /// How many outcomes failed.
 pub fn failure_count(outcomes: &[RunOutcome]) -> usize {
     outcomes.iter().filter(|o| !o.passed).count()
+}
+
+/// How many iterations the outcomes span (0 for an empty run).
+fn iteration_count(outcomes: &[RunOutcome]) -> usize {
+    outcomes.iter().map(|o| o.iteration + 1).max().unwrap_or(0)
+}
+
+/// The JSON report, in Bruno's `--reporter-json` shape: one entry per iteration
+/// with its `results` and `summary` counts. Fields Bruno fills from the
+/// wire that a run doesn't keep (request/response headers and bodies) are
+/// left out rather than invented; the counts, statuses and test results
+/// match Bruno's meanings, except that a request also fails here on a
+/// status of 400 or more, as everywhere in Nyawit API.
+fn reporter_json_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::Result<()> {
+    let iterations: Vec<serde_json::Value> = (0..iteration_count(outcomes))
+        .map(|iteration| {
+            let results: Vec<&RunOutcome> = outcomes
+                .iter()
+                .filter(|o| o.iteration == iteration)
+                .collect();
+            serde_json::json!({
+                "iterationIndex": iteration,
+                "results": results.iter().map(|o| result_json(o)).collect::<Vec<_>>(),
+                "summary": summary_json(&results),
+            })
+        })
+        .collect();
+    serde_json::to_writer_pretty(&mut *out, &iterations)?;
+    writeln!(out)
+}
+
+fn result_json(outcome: &RunOutcome) -> serde_json::Value {
+    serde_json::json!({
+        "name": outcome.name,
+        "iterationIndex": outcome.iteration,
+        "request": { "method": outcome.method, "url": outcome.url },
+        "response": {
+            "status": outcome.status,
+            "responseTime": outcome.duration_ms,
+            "duration": outcome.duration_ms,
+        },
+        "error": outcome.error,
+        "status": if outcome.passed { "pass" } else { "fail" },
+        "assertionResults": outcome.assertions.iter().map(|a| serde_json::json!({
+            "lhsExpr": a.expression,
+            "rhsExpr": format!("{} {}", a.operator, a.value).trim(),
+            "rhsOperand": a.value,
+            "operator": a.operator,
+            "status": if a.passed { "pass" } else { "fail" },
+            "error": a.error,
+        })).collect::<Vec<_>>(),
+        "testResults": outcome.tests.iter().map(|t| serde_json::json!({
+            "description": t.name,
+            "status": if t.passed { "pass" } else { "fail" },
+            "error": t.error,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn summary_json(results: &[&RunOutcome]) -> serde_json::Value {
+    let count = |pick: fn(&RunOutcome) -> (usize, usize)| {
+        results.iter().fold((0, 0), |(total, passed), outcome| {
+            let (t, p) = pick(outcome);
+            (total + t, passed + p)
+        })
+    };
+    let (total_tests, passed_tests) =
+        count(|o| (o.tests.len(), o.tests.iter().filter(|t| t.passed).count()));
+    let (total_assertions, passed_assertions) = count(|o| {
+        (
+            o.assertions.len(),
+            o.assertions.iter().filter(|a| a.passed).count(),
+        )
+    });
+    let passed_requests = results.iter().filter(|o| o.passed).count();
+    serde_json::json!({
+        "totalRequests": results.len(),
+        "passedRequests": passed_requests,
+        "failedRequests": results.len() - passed_requests,
+        "errorRequests": results.iter().filter(|o| o.error.is_some()).count(),
+        "skippedRequests": 0,
+        "totalAssertions": total_assertions,
+        "passedAssertions": passed_assertions,
+        "failedAssertions": total_assertions - passed_assertions,
+        "totalTests": total_tests,
+        "passedTests": passed_tests,
+        "failedTests": total_tests - passed_tests,
+    })
 }
 
 /// Escapes the five characters that are special in both HTML and XML.
@@ -257,144 +458,250 @@ fn seconds(ms: u64) -> String {
     format!("{:.3}", ms as f64 / 1000.0)
 }
 
-/// Why a request is reported as failed, for the `JUnit` `<failure>` message.
-fn failure_message(outcome: &RunOutcome) -> String {
-    if let Some(error) = &outcome.error {
-        error.clone()
-    } else if outcome.status == 0 {
-        "no response".to_owned()
-    } else if outcome.status >= 400 {
-        format!("HTTP status {}", outcome.status)
-    } else {
-        "one or more tests failed".to_owned()
-    }
-}
+/// The HTML report's fixed head: doctype, title and styles.
+const HTML_HEAD: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Nyawit API report</title>\n  <style>\n    body { font-family: sans-serif; margin: 2rem; }\n    table { border-collapse: collapse; }\n    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }\n    .pass { color: #080; } .fail { color: #c00; }\n    .checks { margin: .2rem 0; padding-left: 1.2rem; }\n  </style>\n</head>\n<body>\n";
 
-/// A standalone HTML page with one table row per request: name, method, URL,
-/// status, duration and pass/fail. Every value is escaped before it is
-/// written.
-pub fn write_html_report(outcomes: &[RunOutcome]) -> String {
+/// A standalone HTML page — no scripts, nothing fetched — with a summary
+/// and one section per iteration: a table row per request (name, method,
+/// URL, status, duration, result) and its tests and assertions under it.
+/// Every value is escaped before it is written.
+fn html_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::Result<()> {
     let failed = failure_count(outcomes);
-    let noun = if outcomes.len() == 1 {
-        "request"
-    } else {
-        "requests"
-    };
-    let mut out = String::new();
-    let _ = writeln!(out, "<!DOCTYPE html>");
-    let _ = writeln!(out, "<html lang=\"en\">");
-    let _ = writeln!(out, "<head>");
-    let _ = writeln!(out, "  <meta charset=\"utf-8\">");
-    let _ = writeln!(out, "  <title>Nyawit API report</title>");
-    let _ = writeln!(out, "  <style>");
-    let _ = writeln!(out, "    body {{ font-family: sans-serif; margin: 2rem; }}");
-    let _ = writeln!(out, "    table {{ border-collapse: collapse; }}");
-    let _ = writeln!(
+    let iterations = iteration_count(outcomes);
+    let (total_tests, passed_tests) = outcomes.iter().fold((0, 0), |(total, passed), o| {
+        (
+            total + o.tests.len() + o.assertions.len(),
+            passed
+                + o.tests.iter().filter(|t| t.passed).count()
+                + o.assertions.iter().filter(|a| a.passed).count(),
+        )
+    });
+    write!(out, "{HTML_HEAD}")?;
+    writeln!(out, "  <h1>Nyawit API report</h1>")?;
+    writeln!(
         out,
-        "    th, td {{ border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }}"
-    );
-    let _ = writeln!(out, "    .pass {{ color: #080; }} .fail {{ color: #c00; }}");
-    let _ = writeln!(out, "  </style>");
-    let _ = writeln!(out, "</head>");
-    let _ = writeln!(out, "<body>");
-    let _ = writeln!(out, "  <h1>Nyawit API report</h1>");
-    let _ = writeln!(
-        out,
-        "  <p>{} {}, {} failed</p>",
+        "  <p>{} requests in {} {}, {} failed; {}/{} tests and assertions passed</p>",
         outcomes.len(),
-        noun,
-        failed
-    );
-    let _ = writeln!(out, "  <table>");
-    let _ = writeln!(out, "    <thead>");
-    let _ = writeln!(
-        out,
-        "      <tr><th>Name</th><th>Method</th><th>URL</th><th>Status</th><th>Duration</th><th>Result</th></tr>"
-    );
-    let _ = writeln!(out, "    </thead>");
-    let _ = writeln!(out, "    <tbody>");
-    for outcome in outcomes {
-        let status = if outcome.status == 0 {
-            String::new()
+        iterations,
+        if iterations == 1 {
+            "iteration"
         } else {
-            outcome.status.to_string()
-        };
-        let duration = if outcome.status == 0 {
-            String::new()
-        } else {
-            format!("{} ms", outcome.duration_ms)
-        };
-        let (class, result) = if outcome.passed {
-            ("pass", "PASS")
-        } else {
-            ("fail", "FAIL")
-        };
-        let _ = writeln!(out, "      <tr>");
-        let _ = writeln!(out, "        <td>{}</td>", escape(&outcome.name));
-        let _ = writeln!(out, "        <td>{}</td>", escape(&outcome.method));
-        let _ = writeln!(out, "        <td>{}</td>", escape(&outcome.url));
-        let _ = writeln!(out, "        <td>{}</td>", escape(&status));
-        let _ = writeln!(out, "        <td>{}</td>", escape(&duration));
-        let _ = writeln!(out, "        <td class=\"{class}\">{result}</td>");
-        let _ = writeln!(out, "      </tr>");
-    }
-    let _ = writeln!(out, "    </tbody>");
-    let _ = writeln!(out, "  </table>");
-    let _ = writeln!(out, "</body>");
-    let _ = writeln!(out, "</html>");
-    out
-}
-
-/// A `JUnit` XML report: one `<testsuite>` holding a `<testcase>` per request,
-/// each failed one carrying a `<failure>`. Counts and times are on both the
-/// `<testsuites>` and `<testsuite>` elements. All text is XML escaped.
-pub fn write_junit_report(outcomes: &[RunOutcome]) -> String {
-    let failed = failure_count(outcomes);
-    let total: u64 = outcomes.iter().map(|o| o.duration_ms).sum();
-    let mut out = String::new();
-    let _ = writeln!(out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-    let _ = writeln!(
-        out,
-        "<testsuites tests=\"{}\" failures=\"{}\" errors=\"0\" time=\"{}\">",
-        outcomes.len(),
+            "iterations"
+        },
         failed,
-        seconds(total)
-    );
-    let _ = writeln!(
-        out,
-        "  <testsuite name=\"Nyawit API\" tests=\"{}\" failures=\"{}\" errors=\"0\" skipped=\"0\" time=\"{}\">",
-        outcomes.len(),
-        failed,
-        seconds(total)
-    );
-    for outcome in outcomes {
-        let _ = writeln!(
-            out,
-            "    <testcase name=\"{}\" classname=\"{}\" time=\"{}\">",
-            escape(&outcome.name),
-            escape(&outcome.method),
-            seconds(outcome.duration_ms)
-        );
-        if !outcome.passed {
-            let message = failure_message(outcome);
-            let mut details = message.clone();
-            for test in outcome.tests.iter().filter(|t| !t.passed) {
-                details.push_str("\nfailed: ");
-                details.push_str(&test.name);
-            }
-            let _ = writeln!(
-                out,
-                "      <failure message=\"{}\" type=\"failure\">",
-                escape(&message)
-            );
-            let _ = writeln!(out, "        {}", escape(&details));
-            let _ = writeln!(out, "      </failure>");
+        passed_tests,
+        total_tests
+    )?;
+    for iteration in 0..iterations {
+        if iterations > 1 {
+            writeln!(out, "  <h2>Iteration {}</h2>", iteration + 1)?;
         }
-        let _ = writeln!(out, "    </testcase>");
+        writeln!(out, "  <table>")?;
+        writeln!(out, "    <thead>")?;
+        writeln!(
+            out,
+            "      <tr><th>Name</th><th>Method</th><th>URL</th><th>Status</th><th>Duration</th><th>Result</th></tr>"
+        )?;
+        writeln!(out, "    </thead>")?;
+        writeln!(out, "    <tbody>")?;
+        for outcome in outcomes.iter().filter(|o| o.iteration == iteration) {
+            let status = if outcome.status == 0 {
+                String::new()
+            } else {
+                outcome.status.to_string()
+            };
+            let duration = if outcome.status == 0 {
+                String::new()
+            } else {
+                format!("{} ms", outcome.duration_ms)
+            };
+            let (class, result) = if outcome.passed {
+                ("pass", "PASS")
+            } else {
+                ("fail", "FAIL")
+            };
+            writeln!(out, "      <tr>")?;
+            writeln!(out, "        <td>{}</td>", escape(&outcome.name))?;
+            writeln!(out, "        <td>{}</td>", escape(&outcome.method))?;
+            writeln!(out, "        <td>{}</td>", escape(&outcome.url))?;
+            writeln!(out, "        <td>{}</td>", escape(&status))?;
+            writeln!(out, "        <td>{}</td>", escape(&duration))?;
+            writeln!(out, "        <td class=\"{class}\">{result}</td>")?;
+            writeln!(out, "      </tr>")?;
+            if !outcome.tests.is_empty()
+                || !outcome.assertions.is_empty()
+                || outcome.error.is_some()
+            {
+                writeln!(out, "      <tr><td colspan=\"6\">")?;
+                writeln!(out, "        <ul class=\"checks\">")?;
+                if let Some(error) = &outcome.error {
+                    writeln!(out, "          <li class=\"fail\">{}</li>", escape(error))?;
+                }
+                for assertion in &outcome.assertions {
+                    check_item(
+                        out,
+                        &format!("assertion: {}", assertion.label()),
+                        assertion.passed,
+                        assertion.error.as_deref(),
+                    )?;
+                }
+                for test in &outcome.tests {
+                    check_item(out, &test.name, test.passed, test.error.as_deref())?;
+                }
+                writeln!(out, "        </ul>")?;
+                writeln!(out, "      </td></tr>")?;
+            }
+        }
+        writeln!(out, "    </tbody>")?;
+        writeln!(out, "  </table>")?;
     }
-    let _ = writeln!(out, "  </testsuite>");
-    let _ = writeln!(out, "</testsuites>");
-    out
+    writeln!(out, "</body>")?;
+    writeln!(out, "</html>")?;
+    Ok(())
+}
+
+fn check_item(
+    out: &mut impl std::io::Write,
+    label: &str,
+    passed: bool,
+    error: Option<&str>,
+) -> std::io::Result<()> {
+    let (class, mark) = if passed {
+        ("pass", "✓")
+    } else {
+        ("fail", "✕")
+    };
+    match error {
+        Some(error) if !passed => writeln!(
+            out,
+            "          <li class=\"{class}\">{mark} {} — {}</li>",
+            escape(label),
+            escape(error)
+        ),
+        _ => writeln!(
+            out,
+            "          <li class=\"{class}\">{mark} {}</li>",
+            escape(label)
+        ),
+    }
+}
+
+/// A `JUnit` XML report in Bruno's shape: one `<testsuite>` per request per
+/// iteration, holding a `<testcase>` per assertion and test (plus the
+/// request itself when it has no checks, or failed for a reason no check
+/// names — see `RunOutcome::checks`). Suite names carry the iteration when
+/// there is more than one, so CI tools don't merge the rows. Counts and
+/// times are on the root and each suite; all text is XML escaped.
+fn junit_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::Result<()> {
+    let iterations = iteration_count(outcomes);
+    let suites: Vec<(&RunOutcome, Vec<Check>)> = outcomes.iter().map(|o| (o, o.checks())).collect();
+    let total_tests: usize = suites.iter().map(|(_, checks)| checks.len()).sum();
+    let total_failures: usize = suites
+        .iter()
+        .flat_map(|(_, checks)| checks.iter())
+        .filter(|(_, passed, _)| !passed)
+        .count();
+    let total_ms: u64 = outcomes.iter().map(|o| o.duration_ms).sum();
+    writeln!(out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")?;
+    writeln!(
+        out,
+        "<testsuites tests=\"{total_tests}\" failures=\"{total_failures}\" errors=\"0\" time=\"{}\">",
+        seconds(total_ms)
+    )?;
+    for (outcome, checks) in &suites {
+        let failures = checks.iter().filter(|(_, passed, _)| !passed).count();
+        let name = if iterations > 1 {
+            format!("{} (iteration {})", outcome.name, outcome.iteration + 1)
+        } else {
+            outcome.name.clone()
+        };
+        writeln!(
+            out,
+            "  <testsuite name=\"{}\" errors=\"0\" failures=\"{failures}\" skipped=\"0\" tests=\"{}\" time=\"{}\">",
+            escape(&name),
+            checks.len(),
+            seconds(outcome.duration_ms)
+        )?;
+        writeln!(out, "    <properties>")?;
+        writeln!(
+            out,
+            "      <property name=\"iteration\" value=\"{}\"/>",
+            outcome.iteration + 1
+        )?;
+        writeln!(
+            out,
+            "      <property name=\"method\" value=\"{}\"/>",
+            escape(&outcome.method)
+        )?;
+        writeln!(
+            out,
+            "      <property name=\"url\" value=\"{}\"/>",
+            escape(&outcome.url)
+        )?;
+        writeln!(
+            out,
+            "      <property name=\"status\" value=\"{}\"/>",
+            outcome.status
+        )?;
+        writeln!(out, "    </properties>")?;
+        // Bruno divides the request's time among its cases.
+        #[allow(clippy::cast_possible_truncation)]
+        let case_ms = outcome.duration_ms / checks.len().max(1) as u64;
+        for (label, passed, error) in checks {
+            if *passed {
+                writeln!(
+                    out,
+                    "    <testcase name=\"{}\" classname=\"{}\" time=\"{}\"/>",
+                    escape(label),
+                    escape(&outcome.name),
+                    seconds(case_ms)
+                )?;
+            } else {
+                let message = error
+                    .clone()
+                    .or_else(|| outcome.failure_reason())
+                    .unwrap_or_else(|| "failed".to_owned());
+                writeln!(
+                    out,
+                    "    <testcase name=\"{}\" classname=\"{}\" time=\"{}\">",
+                    escape(label),
+                    escape(&outcome.name),
+                    seconds(case_ms)
+                )?;
+                writeln!(
+                    out,
+                    "      <failure message=\"{}\" type=\"failure\">{}</failure>",
+                    escape(&message),
+                    escape(&message)
+                )?;
+                writeln!(out, "    </testcase>")?;
+            }
+        }
+        writeln!(out, "  </testsuite>")?;
+    }
+    writeln!(out, "</testsuites>")?;
+    Ok(())
+}
+
+/// The JSON report text (Bruno's `--reporter-json` shape).
+pub fn write_json_report(outcomes: &[RunOutcome]) -> String {
+    let mut out = Vec::new();
+    let _ = reporter_json_to(&mut out, outcomes);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The HTML report text: a standalone page, a section per iteration.
+pub fn write_html_report(outcomes: &[RunOutcome]) -> String {
+    let mut out = Vec::new();
+    let _ = html_to(&mut out, outcomes);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The `JUnit` XML report text: a suite per request per iteration.
+pub fn write_junit_report(outcomes: &[RunOutcome]) -> String {
+    let mut out = Vec::new();
+    let _ = junit_to(&mut out, outcomes);
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 // ── The dialog's state ────────────────────────────────────────────────────────
@@ -421,6 +728,11 @@ pub struct RunnerDialogState {
     pub generation: u64,
     pub running: bool,
     pub outcomes: Vec<RunOutcome>,
+    /// The chosen data file's name, when one drives the run's iterations.
+    pub data_file_name: Option<String>,
+    /// The chosen data file's rows: one iteration each, empty for a plain
+    /// single run.
+    pub data_rows: Vec<DataRow>,
     /// Why the last run could not finish (or was stopped), if it could not.
     pub note: Option<String>,
     cancel: Option<CancellationToken>,
@@ -435,9 +747,24 @@ impl RunnerDialogState {
             generation: next_generation(),
             running: false,
             outcomes: Vec::new(),
+            data_file_name: None,
+            data_rows: Vec::new(),
             note: None,
             cancel: None,
         }
+    }
+
+    /// Chooses the data file that drives the next run's iterations.
+    pub fn set_data_file(&mut self, name: String, rows: Vec<DataRow>) {
+        self.data_file_name = Some(name);
+        self.data_rows = rows;
+        self.note = None;
+    }
+
+    /// Drops the chosen data file: the next run is a single iteration.
+    pub fn clear_data_file(&mut self) {
+        self.data_file_name = None;
+        self.data_rows.clear();
     }
 
     /// Marks a run started and returns its generation and cancel token.
@@ -492,10 +819,12 @@ mod tests {
             .map(|(name, passed)| TestOutcome {
                 name: (*name).to_owned(),
                 passed: *passed,
+                error: (!passed).then(|| "expected 500 to equal 200".to_owned()),
             })
             .collect();
         let error = error.map(Into::into);
         RunOutcome {
+            iteration: 0,
             name: "List items".into(),
             method: "GET".into(),
             url: "https://x.io/items".into(),
@@ -551,7 +880,9 @@ mod tests {
 
         assert!(printed.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
         assert!(printed.contains("<testsuites tests=\"1\" failures=\"1\""));
-        assert!(printed.contains("<testsuite name=\"Nyawit API\" tests=\"1\" failures=\"1\""));
+        assert!(
+            printed.contains("<testsuite name=\"A&amp;B &lt;it&gt;\" errors=\"0\" failures=\"1\"")
+        );
         assert!(printed.contains("name=\"A&amp;B &lt;it&gt;\""));
         assert!(printed.contains("<testcase name="));
         assert!(printed.contains("<failure message=\"HTTP status 500\" type=\"failure\">"));
@@ -570,8 +901,128 @@ mod tests {
 
     #[test]
     fn an_empty_run_reports_zero_requests() {
-        assert!(write_html_report(&[]).contains("0 requests, 0 failed"));
+        assert!(write_html_report(&[]).contains("0 requests in 0 iterations, 0 failed"));
         assert!(write_junit_report(&[]).contains("tests=\"0\" failures=\"0\""));
+    }
+
+    #[test]
+    fn reports_group_data_iterations() {
+        let mut first = outcome(200, None, &[("ok", true)]);
+        let mut second = outcome(500, None, &[("ok", false)]);
+        second.iteration = 1;
+        first.assertions = vec![AssertionOutcome {
+            expression: "res.status".into(),
+            operator: "eq".into(),
+            value: "200".into(),
+            passed: true,
+            error: None,
+        }];
+        let outcomes = [first, second];
+        let html = write_html_report(&outcomes);
+        assert!(html.contains("<h2>Iteration 2</h2>"), "{html}");
+        assert!(html.contains("assertion: res.status eq 200"), "{html}");
+        let junit = write_junit_report(&outcomes);
+        assert!(
+            junit.contains("<testsuites tests=\"3\" failures=\"1\""),
+            "{junit}"
+        );
+        assert!(
+            junit.contains("name=\"List items (iteration 2)\""),
+            "{junit}"
+        );
+        let report: serde_json::Value =
+            serde_json::from_str(&write_json_report(&outcomes)).unwrap();
+        assert_eq!(report.as_array().unwrap().len(), 2);
+        assert_eq!(report[1]["summary"]["failedRequests"], 1);
+        assert_eq!(
+            report[0]["results"][0]["assertionResults"][0]["status"],
+            "pass"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_data_file_drives_iterations_without_polluting_the_env() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        use nyawit_core::domain::collection::{Collection, SavedRequest};
+        use nyawit_core::script::{Effect, ScriptHost, ScriptInput};
+
+        // A local server answering 200 to everything, recording the paths.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, paths) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 4096];
+                let read = stream.read(&mut buf).unwrap();
+                let head = String::from_utf8_lossy(&buf[..read]).into_owned();
+                sent.send(head.lines().next().unwrap_or_default().to_owned())
+                    .unwrap();
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+            }
+        });
+
+        let collection = Collection::new("Shop".into());
+        let mut request = SavedRequest::new_in(collection.id.clone(), "Echo".into());
+        request.url = "{{base}}/echo/{{name}}".into();
+        request.test_script =
+            "test('row', () => expect(bru.getVar('name')).to.be.a('string'));".into();
+        let imported = ImportedCollection {
+            collection,
+            requests: vec![request],
+            groups: Vec::new(),
+        };
+        let env = AppEnvironment {
+            id: "env".into(),
+            name: "Local".into(),
+            variables: [("base".to_owned(), base)].into(),
+            is_active: true,
+            var_meta: Default::default(),
+            extends: None,
+        };
+        let rows = nyawit_core::data_file::parse_csv("name\nalice\nbob\n").unwrap();
+        let run = run_collection(
+            reqwest::Client::new(),
+            vec![imported],
+            &Scripts::default(),
+            Some(env),
+            None,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+            rows,
+        )
+        .await;
+
+        assert!(!run.cancelled);
+        assert_eq!(run.outcomes.len(), 2);
+        assert_eq!(
+            (run.outcomes[0].iteration, run.outcomes[1].iteration),
+            (0, 1)
+        );
+        assert!(run.outcomes.iter().all(|o| o.passed), "{:?}", run.outcomes);
+        let paths: Vec<String> = paths.try_iter().collect();
+        assert!(paths[0].starts_with("GET /echo/alice "), "{paths:?}");
+        assert!(paths[1].starts_with("GET /echo/bob "), "{paths:?}");
+        // The row variable never landed in the active environment, and it
+        // left the shared script runtime when the run ended.
+        let env = run.env.expect("the env comes back");
+        assert!(!env.variables.contains_key("name"), "{:?}", env.variables);
+        let effects = Engine::shared()
+            .run(
+                "test('gone', () => expect(bru.getVar('name')).to.be.undefined);",
+                ScriptInput::default(),
+            )
+            .unwrap();
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Test { passed: true, .. }]
+        ));
     }
 
     #[test]

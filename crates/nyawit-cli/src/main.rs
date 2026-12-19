@@ -20,7 +20,9 @@ use nyawit_core::script::{
 use nyawit_http::{ReqwestTransport, TlsOptions, try_build_client};
 use nyawit_script::Engine;
 
-use crate::args::{Command, RunOptions, USAGE};
+use nyawit_core::data_file::{self, DataKind, DataRow};
+
+use crate::args::{Command, ReportFormat, RunOptions, USAGE};
 use crate::report::Outcome;
 
 fn main() -> ExitCode {
@@ -102,12 +104,51 @@ fn write_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> R
     write(&mut file).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// Sends the requests in order, reporting each as it finishes, and returns
-/// how many failed.
-fn run(options: &RunOptions) -> Result<usize, String> {
-    let loaded = source::load(options)?;
-    let requests: Vec<(&SavedRequest, Vec<(String, String)>)> = loaded
-        .collections
+/// The iteration rows: a data file's rows when one is given (Bruno's
+/// `--csv-file-path` / `--json-file-path`), else `--iteration-count` empty
+/// rows. A data file that can't be read or parsed is an error before
+/// anything is sent.
+fn iteration_rows(options: &RunOptions) -> Result<Vec<DataRow>, String> {
+    let (path, kind) = match (&options.csv_file, &options.json_file) {
+        (Some(path), None) => (path, DataKind::Csv),
+        (None, Some(path)) => (path, DataKind::Json),
+        _ => return Ok(vec![DataRow::default(); options.iteration_count]),
+    };
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read the data file {}: {e}", path.display()))?;
+    data_file::parse(kind, &text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Writes every report file the options asked for.
+fn write_reports(options: &RunOptions, outcomes: &[Outcome]) -> Result<(), String> {
+    if let Some(path) = &options.reporter_json {
+        write_file(path, |file| report::reporter_json(file, &outcomes))?;
+    }
+    if let Some(path) = &options.html {
+        write_file(path, |file| report::html(file, &outcomes))?;
+    }
+    if let Some(path) = &options.junit {
+        write_file(path, |file| report::junit(file, &outcomes))?;
+    }
+    if let Some(path) = &options.output {
+        match options.format {
+            ReportFormat::Json => {
+                write_file(path, |file| report::reporter_json(file, &outcomes))?;
+            }
+            ReportFormat::Html => write_file(path, |file| report::html(file, &outcomes))?,
+            ReportFormat::Junit => write_file(path, |file| report::junit(file, &outcomes))?,
+        }
+    }
+    Ok(())
+}
+
+/// The requests to send, with their collection variables, after the
+/// `--request` and `--tests-only` filters.
+fn select_requests<'a>(
+    collections: &'a [nyawit_core::domain::group::ImportedCollection],
+    options: &RunOptions,
+) -> Result<Vec<(&'a SavedRequest, Vec<(String, String)>)>, String> {
+    let requests: Vec<(&SavedRequest, Vec<(String, String)>)> = collections
         .iter()
         .flat_map(|collection| {
             let variables: Vec<(String, String)> = collection
@@ -127,13 +168,39 @@ fn run(options: &RunOptions) -> Result<usize, String> {
                 .as_ref()
                 .is_none_or(|wanted| r.id == *wanted || r.name == *wanted)
         })
+        .filter(|(r, _)| {
+            !options.tests_only
+                || !r.test_script.trim().is_empty()
+                || r.assertions.iter().any(|a| a.enabled)
+        })
         .collect();
     if requests.is_empty() {
         return Err(match &options.request {
             Some(wanted) => format!("no request is called '{wanted}'"),
+            None if options.tests_only => "no request has a test script or an assertion".to_owned(),
             None => "the collection has no requests".to_owned(),
         });
     }
+
+    Ok(requests)
+}
+
+/// Sends the requests in order, once per iteration, reporting each as it
+/// finishes, and returns how many failed. A data row's variables overlay
+/// the environment for its iteration (over `--env` and `--var`, as in
+/// Bruno) and seed the script runtime, so both `{{name}}` and
+/// `bru.getVar('name')` read them; names a later row doesn't carry are
+/// dropped again. Everything scripts set otherwise carries across
+/// requests and iterations, as Bruno's runtime variables do.
+fn run(options: &RunOptions) -> Result<usize, String> {
+    let rows = iteration_rows(options)?;
+    let loaded = source::load(options)?;
+    let source::Loaded {
+        collections,
+        global,
+        env: loaded_env,
+    } = loaded;
+    let requests = select_requests(&collections, options)?;
 
     let client = try_build_client(&TlsOptions {
         accept_invalid_certs: options.insecure,
@@ -156,46 +223,76 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         enabled: options.scripts,
         engine: Engine::new(),
     };
-    let mut env = loaded.env;
+    let mut env = loaded_env;
     let mut out = io::stdout().lock();
-    let mut outcomes = Vec::with_capacity(requests.len());
+    let mut outcomes = Vec::with_capacity(requests.len() * rows.len());
     let mut collection_vars_by_id: std::collections::HashMap<String, Vec<(String, String)>> =
         std::collections::HashMap::new();
-    for (saved, initial_vars) in requests {
-        let mut collection_vars = collection_vars_by_id
-            .get(&saved.collection_id)
-            .cloned()
-            .unwrap_or(initial_vars);
-        let request = Request::from(saved.clone());
-        let scopes = VarScopes {
-            collection: collection_vars.clone(),
-            ..VarScopes::default()
-        };
-        let run = runtime.block_on(runner.run_scoped(
-            &host,
-            &loaded.global,
-            request,
-            Some(&mut env),
-            &scopes,
-        ));
-        // Collection variables a script set carry to the next request.
-        for (name, value) in run
-            .pre_request
-            .collection_var_changes
-            .iter()
-            .chain(run.tests.collection_var_changes.iter())
-        {
-            collection_vars.retain(|(key, _)| key != name);
-            if let Some(value) = value {
-                collection_vars.push((name.clone(), value.clone()));
+    let mut previous_row_names: Vec<String> = Vec::new();
+    let mut sent_any = false;
+    'iterations: for (iteration, row) in rows.iter().enumerate() {
+        for name in &previous_row_names {
+            if !row.vars.iter().any(|(key, _)| key == name) {
+                env.variables.remove(name);
+                host.engine.remove_runtime_var(name);
             }
         }
-        collection_vars_by_id.insert(saved.collection_id.clone(), collection_vars);
-        let outcome = Outcome::new(&saved.name, run);
-        if !options.json {
-            report::line(&mut out, &outcome).map_err(output_error)?;
+        for (name, value) in &row.vars {
+            env.variables
+                .insert(name.clone(), data_file::value_text(value));
+            host.engine.set_runtime_var(name, value.clone());
         }
-        outcomes.push(outcome);
+        previous_row_names = row.vars.iter().map(|(name, _)| name.clone()).collect();
+        if rows.len() > 1 && !options.json {
+            writeln!(out, "\nIteration: {}", iteration + 1).map_err(output_error)?;
+        }
+        for (saved, initial_vars) in &requests {
+            if sent_any && !options.delay.is_zero() {
+                std::thread::sleep(options.delay);
+            }
+            sent_any = true;
+            let mut collection_vars = collection_vars_by_id
+                .get(&saved.collection_id)
+                .cloned()
+                .unwrap_or_else(|| initial_vars.clone());
+            let request = Request::from((*saved).clone());
+            let scopes = VarScopes {
+                collection: collection_vars.clone(),
+                ..VarScopes::default()
+            };
+            let run = runtime.block_on(runner.run_scoped(
+                &host,
+                &global,
+                request,
+                Some(&mut env),
+                &scopes,
+            ));
+            // Collection variables a script set carry to the next request.
+            for (name, value) in run
+                .pre_request
+                .collection_var_changes
+                .iter()
+                .chain(run.tests.collection_var_changes.iter())
+            {
+                collection_vars.retain(|(key, _)| key != name);
+                if let Some(value) = value {
+                    collection_vars.push((name.clone(), value.clone()));
+                }
+            }
+            collection_vars_by_id.insert(saved.collection_id.clone(), collection_vars);
+            let outcome = Outcome::new(iteration, &saved.name, run);
+            if !options.json {
+                report::line(&mut out, &outcome).map_err(output_error)?;
+            }
+            let failed = !outcome.passed;
+            outcomes.push(outcome);
+            if options.bail && failed {
+                if !options.json {
+                    writeln!(out, "Bailed after the first failure.").map_err(output_error)?;
+                }
+                break 'iterations;
+            }
+        }
     }
     if options.json {
         report::json(&mut out, &outcomes)
@@ -204,11 +301,6 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     }
     .map_err(output_error)?;
     out.flush().map_err(output_error)?;
-    if let Some(path) = &options.html {
-        write_file(path, |file| report::html(file, &outcomes))?;
-    }
-    if let Some(path) = &options.junit {
-        write_file(path, |file| report::junit(file, &outcomes))?;
-    }
+    write_reports(options, &outcomes)?;
     Ok(report::failures(&outcomes))
 }

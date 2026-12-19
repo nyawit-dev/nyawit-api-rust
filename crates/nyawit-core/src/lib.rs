@@ -4,6 +4,7 @@
 //! I/O.
 
 pub mod auth_sign;
+pub mod data_file;
 pub mod domain;
 pub mod jwt;
 pub mod oauth;

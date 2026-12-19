@@ -172,7 +172,9 @@ target/release/nyawit-cli run api.postman_collection.json --var base_url=https:/
 - `--request <NAME>` sends only the requests with that name or id.
 - Pre-request and test scripts run, plus the app's global scripts for a saved collection. What one request's scripts set, the next one reads. `--no-scripts` turns them off.
 - `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `nyawit-cli --help` lists everything.
-- A request fails when no response came back, its status is 400 or more, or a test failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
+- Reports, with Bruno's option names: `--reporter-json <PATH>`, `--reporter-html <PATH>` and `--reporter-junit <PATH>` write each format (the JSON is Bruno's per-iteration shape, the JUnit one suite per request per iteration, the HTML a standalone page with a section per iteration), and `-o <PATH> -f json|junit|html` writes one of them. `--html`/`--junit` still work as aliases.
+- Data-driven runs, as in Bruno: `--csv-file-path <PATH>` runs the collection once per CSV row (the header names the variables) and `--json-file-path <PATH>` once per object of a JSON array; `--iteration-count <N>` repeats it N times instead. A row's variables are available as `{{variables}}` and through `bru.getVar` for that iteration. `--bail` stops at the first failure, `--tests-only` skips requests without tests or assertions, and `--delay <MS>` waits between requests. The app's collection runner dialog takes the same CSV/JSON data file and exports the same three reports.
+- A request fails when no response came back, its status is 400 or more, or a test or assertion failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
 Each release ships `nyawit-cli` next to the app downloads as `nyawit-cli-<arch>-<os>` archives.
 

@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
-use nyawit_core::domain::collection::{Collection, SavedRequest};
+use nyawit_core::domain::collection::{Assertion, Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::request::{HttpMethod, KeyValue};
@@ -50,7 +50,7 @@ fn answer(mut stream: TcpStream, heads: &Sender<String>) {
             break String::from_utf8_lossy(&raw[..end]).into_owned();
         }
     };
-    let status = if head.starts_with("GET /fail ") {
+    let status = if head.contains("/fail") {
         "500 Internal Server Error"
     } else {
         "200 OK"
@@ -637,4 +637,226 @@ fn a_bruno_workspace_folder_runs_its_collections_with_folder_env_and_dotenv() {
         "{}",
         heads[0]
     );
+}
+
+/// Two requests that read the iteration's row both ways: `{{name}}` in the
+/// URL and `bru.getVar` in the test script, plus a declarative assertion.
+fn data_collection_file(dir: &TempDir) -> String {
+    let (collection, _) = collection();
+    let mut echo = request(&collection, "Echo", "/echo/{{name}}/{{n}}", 0);
+    echo.test_script = "test('row vars', () => { \
+        expect(bru.getVar('name')).to.be.a('string'); \
+        expect(bru.getVar('name').length).to.be.above(0); });"
+        .into();
+    echo.assertions = vec![Assertion {
+        expression: "res.status".into(),
+        operator: "eq".into(),
+        value: "200".into(),
+        enabled: true,
+    }];
+    let mut second = request(&collection, "Second", "/second/{{name}}", 1);
+    second.test_script = "test('second ok', () => expect(res.getStatus()).to.equal(200));".into();
+    let path = dir.path().join("data-shop.json");
+    let file = ImportedCollection {
+        collection,
+        requests: vec![echo, second],
+        groups: Vec::new(),
+    };
+    std::fs::write(&path, native_export(&file, ExportOptions::default())).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn csv_data_runs_every_request_once_per_row_and_reports_each_iteration() {
+    let dir = TempDir::new("cli-csv");
+    let file = data_collection_file(&dir);
+    let (base, server) = serve();
+    let csv = dir.path().join("data.csv");
+    std::fs::write(&csv, "name,n\nalice,1\nfail,2\ncarol,3\n").unwrap();
+    let junit = dir.path().join("report.xml");
+    let html = dir.path().join("report.html");
+    let json = dir.path().join("report.json");
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--csv-file-path",
+        &csv.to_string_lossy(),
+        "--reporter-junit",
+        &junit.to_string_lossy(),
+        "--reporter-html",
+        &html.to_string_lossy(),
+        "--reporter-json",
+        &json.to_string_lossy(),
+    ]);
+
+    let sent = heads(&server);
+    assert_eq!(sent.len(), 6, "{sent:?}");
+    assert!(sent[0].starts_with("GET /echo/alice/1 "), "{}", sent[0]);
+    assert!(sent[1].starts_with("GET /second/alice "), "{}", sent[1]);
+    assert!(sent[2].starts_with("GET /echo/fail/2 "), "{}", sent[2]);
+    assert!(sent[5].starts_with("GET /second/carol "), "{}", sent[5]);
+    // The middle row's requests answer 500: a failure, not a usage error.
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(printed.contains("Iteration: 2"), "{printed}");
+    assert!(
+        printed.ends_with("6 requests in 3 iterations, 2 failed\n"),
+        "{printed}"
+    );
+
+    // JUnit: a suite per request per iteration, a case per test/assertion.
+    // 3 iterations x (2 + 1) checks = 9; the failing row fails its assertion
+    // and Second's test (Echo's row-vars test still passes).
+    let xml = std::fs::read_to_string(&junit).unwrap();
+    assert!(
+        xml.contains("<testsuites tests=\"9\" failures=\"2\""),
+        "{xml}"
+    );
+    assert_eq!(xml.matches("<testsuite ").count(), 6, "{xml}");
+    assert!(xml.contains("name=\"Echo (iteration 2)\""), "{xml}");
+    assert!(
+        xml.contains("<testcase name=\"res.status eq 200\""),
+        "{xml}"
+    );
+    assert!(xml.contains("<failure "), "{xml}");
+
+    let html_text = std::fs::read_to_string(&html).unwrap();
+    for needle in [
+        "Iteration 1",
+        "Iteration 3",
+        "/echo/alice/1",
+        "/second/fail",
+        "assertion: res.status eq 200",
+        "6 requests in 3 iterations, 2 failed",
+    ] {
+        assert!(html_text.contains(needle), "{needle} missing:\n{html_text}");
+    }
+
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    let iterations = report.as_array().unwrap();
+    assert_eq!(iterations.len(), 3);
+    assert_eq!(iterations[1]["iterationIndex"], 1);
+    assert_eq!(iterations[1]["summary"]["totalRequests"], 2);
+    assert_eq!(iterations[1]["summary"]["failedRequests"], 2);
+    assert_eq!(iterations[0]["summary"]["passedTests"], 2);
+    assert_eq!(iterations[0]["results"][0]["status"], "pass");
+    assert_eq!(iterations[1]["results"][0]["status"], "fail");
+}
+
+#[test]
+fn json_data_keeps_types_for_get_var_and_output_format_writes_junit() {
+    let dir = TempDir::new("cli-json-data");
+    let file = data_collection_file(&dir);
+    let (base, server) = serve();
+    let data = dir.path().join("data.json");
+    std::fs::write(&data, r#"[{"name":"dave","n":10},{"name":"erin","n":20}]"#).unwrap();
+    let junit = dir.path().join("out.xml");
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--env-var",
+        &format!("base={base}"),
+        "--json-file-path",
+        &data.to_string_lossy(),
+        "-o",
+        &junit.to_string_lossy(),
+        "-f",
+        "junit",
+    ]);
+
+    let sent = heads(&server);
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert!(sent[0].starts_with("GET /echo/dave/10 "), "{}", sent[0]);
+    assert!(sent[2].starts_with("GET /echo/erin/20 "), "{}", sent[2]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let xml = std::fs::read_to_string(&junit).unwrap();
+    assert!(
+        xml.contains("<testsuites tests=\"6\" failures=\"0\""),
+        "{xml}"
+    );
+}
+
+#[test]
+fn bail_stops_the_run_and_a_bad_data_file_runs_nothing() {
+    let dir = TempDir::new("cli-bail");
+    let file = data_collection_file(&dir);
+    let (base, server) = serve();
+    let csv = dir.path().join("data.csv");
+    std::fs::write(&csv, "name,n\nfail,1\nalice,2\n").unwrap();
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--csv-file-path",
+        &csv.to_string_lossy(),
+        "--bail",
+    ]);
+    assert_eq!(heads(&server).len(), 1);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Bailed"), "{}", stdout(&output));
+
+    let missing = dir.path().join("nope.csv");
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--csv-file-path",
+        &missing.to_string_lossy(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("cannot read the data file"),
+        "{}",
+        stderr(&output)
+    );
+
+    let empty = dir.path().join("empty.json");
+    std::fs::write(&empty, "[]").unwrap();
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--json-file-path",
+        &empty.to_string_lossy(),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("no iterations"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn iteration_count_repeats_the_collection() {
+    let dir = TempDir::new("cli-iterations");
+    let file = collection_file(&dir);
+    let (base, server) = serve();
+
+    let output = cli(&[
+        "run",
+        &file,
+        "--var",
+        &format!("base={base}"),
+        "--request",
+        "Healthy",
+        "--iteration-count",
+        "3",
+        "--json",
+    ]);
+
+    assert_eq!(heads(&server).len(), 3);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["iterations"], 3);
+    assert_eq!(report["total"], 3);
+    assert_eq!(report["requests"][2]["iteration"], 2);
 }

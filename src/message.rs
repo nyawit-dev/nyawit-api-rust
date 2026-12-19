@@ -1353,6 +1353,13 @@ pub enum RunnerMsg {
     Opened(String),
     /// Send the open dialog's collection from the beginning.
     RunRequested,
+    /// Ask for a CSV/JSON data file to drive the run's iterations.
+    PickDataFile,
+    /// The picked data file, read and parsed: its name and rows, or why
+    /// it couldn't be used.
+    DataFilePicked(Result<(String, Vec<nyawit_core::data_file::DataRow>), String>),
+    /// Drop the chosen data file.
+    ClearDataFile,
     /// Stop the run after the request currently in flight.
     CancelRequested,
     /// A run finished, under the generation it started with; `Err` when it

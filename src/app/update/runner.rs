@@ -29,6 +29,22 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             Task::none()
         }
         RunnerMsg::RunRequested => run(state),
+        RunnerMsg::PickDataFile => pick_data_file(),
+        RunnerMsg::DataFilePicked(result) => {
+            if let Some(dialog) = &mut state.runner_dialog {
+                match result {
+                    Ok((name, rows)) => dialog.set_data_file(name, rows),
+                    Err(error) => dialog.note = Some(error),
+                }
+            }
+            Task::none()
+        }
+        RunnerMsg::ClearDataFile => {
+            if let Some(dialog) = &mut state.runner_dialog {
+                dialog.clear_data_file();
+            }
+            Task::none()
+        }
         RunnerMsg::CancelRequested => {
             if let Some(dialog) = &state.runner_dialog {
                 dialog.request_cancel();
@@ -93,6 +109,7 @@ fn run(state: &mut AppState) -> Task<Message> {
         return Task::none();
     }
     let collection_id = dialog.collection_id.clone();
+    let data_rows = dialog.data_rows.clone();
     // The runner sends every request: the whole collection loads first.
     crate::app::lazy::ensure_collection(state, &collection_id);
     let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
@@ -135,6 +152,7 @@ fn run(state: &mut AppState) -> Task<Message> {
                 global_env,
                 timeout,
                 cancel,
+                data_rows,
             )
             .await
         },
@@ -167,6 +185,41 @@ fn persist_env(
     }
 }
 
+/// Asks for a CSV/JSON data file and parses it into iteration rows, off
+/// the UI thread. Cancelling is silent; a file that can't be read or
+/// parsed lands as the dialog's note.
+fn pick_data_file() -> Task<Message> {
+    Task::perform(
+        async {
+            let file = rfd::AsyncFileDialog::new()
+                .add_filter("CSV | JSON", &["csv", "json"])
+                .set_title("Choose a data file (one iteration per row)")
+                .pick_file()
+                .await?;
+            let path = file.path().to_path_buf();
+            let name = file.file_name();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    let kind = nyawit_core::data_file::DataKind::from_path(&path)
+                        .ok_or_else(|| format!("{name} is not a .csv or .json data file"))?;
+                    let text = std::fs::read_to_string(&path)
+                        .map_err(|e| format!("Couldn't read {name}: {e}"))?;
+                    let rows = nyawit_core::data_file::parse(kind, &text)
+                        .map_err(|e| format!("{name}: {e}"))?;
+                    Ok((name, rows))
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|outcome| outcome),
+            )
+        },
+        |outcome| match outcome {
+            Some(result) => Message::Runner(RunnerMsg::DataFilePicked(result)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
 /// Asks where to save the finished run's report and writes it there.
 /// Cancelling the dialog is silent; a failed write is reported.
 fn export_report(state: &AppState, kind: ReportKind) -> Task<Message> {
@@ -179,6 +232,7 @@ fn export_report(state: &AppState, kind: ReportKind) -> Task<Message> {
     let content = match kind {
         ReportKind::Html => runner::write_html_report(&dialog.outcomes),
         ReportKind::Junit => runner::write_junit_report(&dialog.outcomes),
+        ReportKind::Json => runner::write_json_report(&dialog.outcomes),
     };
     let file_name = format!(
         "{}-report.{}",
@@ -193,6 +247,7 @@ fn export_report(state: &AppState, kind: ReportKind) -> Task<Message> {
                     match kind {
                         ReportKind::Html => "HTML",
                         ReportKind::Junit => "JUnit XML",
+                        ReportKind::Json => "JSON",
                     },
                     &[kind.extension()],
                 )
@@ -266,6 +321,28 @@ mod tests {
         );
         assert_eq!(state.export_dialog_collection.as_deref(), Some(id.as_str()));
         assert!(state.modal_open());
+
+        // A picked data file lands in the dialog; clearing drops it.
+        let rows = nyawit_core::data_file::parse_csv("name\nalice\nbob\n").unwrap();
+        let _ = handle(
+            &mut state,
+            RunnerMsg::DataFilePicked(Ok(("data.csv".into(), rows))),
+        );
+        let dialog = state.runner_dialog.as_ref().expect("the dialog is open");
+        assert_eq!(dialog.data_file_name.as_deref(), Some("data.csv"));
+        assert_eq!(dialog.data_rows.len(), 2);
+        let _ = handle(&mut state, RunnerMsg::ClearDataFile);
+        let dialog = state.runner_dialog.as_ref().expect("the dialog is open");
+        assert!(dialog.data_file_name.is_none() && dialog.data_rows.is_empty());
+        // A data file that couldn't be used lands as the note.
+        let _ = handle(
+            &mut state,
+            RunnerMsg::DataFilePicked(Err("data.csv: no iterations".into())),
+        );
+        assert_eq!(
+            state.runner_dialog.as_ref().unwrap().note.as_deref(),
+            Some("data.csv: no iterations")
+        );
 
         // Closing while nothing runs clears the modal slot again.
         let _ = handle(&mut state, RunnerMsg::Closed);

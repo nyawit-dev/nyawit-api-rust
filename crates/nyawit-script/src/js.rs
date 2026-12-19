@@ -52,6 +52,25 @@ impl Engine {
         SHARED.get_or_init(Engine::new)
     }
 
+    /// Sets a runtime variable from outside a script, as `bru.setVar`
+    /// would: a data-driven run seeds each iteration's row this way, so
+    /// `bru.getVar` reads the row's values with their JSON types.
+    pub fn set_runtime_var(&self, name: &str, value: Value) {
+        if let Ok(mut vars) = self.runtime_vars.lock() {
+            vars.insert(name.to_owned(), value);
+        }
+    }
+
+    /// Removes a runtime variable from outside a script, as
+    /// `bru.deleteVar` would: a data-driven run drops the previous row's
+    /// names the next row doesn't carry, and the app's shared engine drops
+    /// a finished run's row names so they don't leak into later sends.
+    pub fn remove_runtime_var(&self, name: &str) {
+        if let Ok(mut vars) = self.runtime_vars.lock() {
+            vars.remove(name);
+        }
+    }
+
     /// The input as the prelude reads it, runtime variables included.
     fn input_json(&self, input: &ScriptInput) -> Value {
         let pairs = |pairs: &[(String, String)]| -> Value {
@@ -513,6 +532,35 @@ mod tests {
         let effects = engine
             .run(
                 "test('kept', () => expect(bru.getVar('saved')).to.equal(7));",
+                input(),
+            )
+            .unwrap();
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Test { passed: true, .. }]
+        ));
+    }
+
+    #[test]
+    fn runtime_vars_seeded_from_outside_read_back_typed() {
+        let engine = Engine::new();
+        engine.set_runtime_var("name", json!("alice"));
+        engine.set_runtime_var("n", json!(3));
+        let effects = engine
+            .run(
+                "test('row', () => { expect(bru.getVar('name')).to.equal('alice'); \
+                 expect(bru.getVar('n')).to.equal(3); });",
+                input(),
+            )
+            .unwrap();
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Test { passed: true, .. }]
+        ));
+        engine.remove_runtime_var("name");
+        let effects = engine
+            .run(
+                "test('gone', () => expect(bru.getVar('name')).to.be.undefined);",
                 input(),
             )
             .unwrap();
