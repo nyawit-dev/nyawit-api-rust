@@ -12,7 +12,7 @@ use crate::domain::headers::Headers;
 use crate::domain::model::{Request, Scripts};
 use crate::domain::resolved::ResolvedRequest;
 use crate::domain::response::{HttpResponse, Redirect};
-use crate::script::{ScriptHost, ScriptsOutcome, prepare, run_tests};
+use crate::script::{ScriptHost, ScriptsOutcome, VarScopes, prepare_scoped, run_tests_scoped};
 
 /// How a request is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,10 +161,29 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
         &self,
         host: &impl ScriptHost,
         global: &Scripts,
+        request: Request,
+        env: Option<&mut AppEnvironment>,
+    ) -> Run {
+        self.run_scoped(host, global, request, env, &VarScopes::default())
+            .await
+    }
+
+    /// [`Self::run`] with the variable scopes beside the environment.
+    pub async fn run_scoped(
+        &self,
+        host: &impl ScriptHost,
+        global: &Scripts,
         mut request: Request,
         mut env: Option<&mut AppEnvironment>,
+        scopes: &VarScopes,
     ) -> Run {
-        let pre_request = prepare(host, &global.pre_request, &mut request, env.as_deref_mut());
+        let pre_request = prepare_scoped(
+            host,
+            &global.pre_request,
+            &mut request,
+            env.as_deref_mut(),
+            scopes,
+        );
         let sent = request.resolve(env.as_deref());
         let url = sent.full_url();
         if pre_request.error.is_some() {
@@ -177,7 +196,7 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
             };
         }
         let response = HttpResponse::from(self.execute(sent).await);
-        let tests = run_tests(host, &global.test, &request, &response, env);
+        let tests = run_tests_scoped(host, &global.test, &request, &response, env, scopes);
         Run {
             request,
             url,
@@ -444,6 +463,7 @@ mod tests {
                     vec![Effect::Test {
                         name: "status".into(),
                         passed: true,
+                        error: None,
                     }],
                 ),
             ],
@@ -467,7 +487,8 @@ mod tests {
             run.tests.tests,
             [TestResult {
                 name: "status".into(),
-                passed: true
+                passed: true,
+                error: None,
             }]
         );
         assert!(run.pre_request.env_changed);

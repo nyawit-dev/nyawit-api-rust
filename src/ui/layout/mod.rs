@@ -614,6 +614,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> 
         RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu, t),
         RequestTab::Body => request::body::view(tab, &settings, t),
         RequestTab::Auth => request::auth::view(tab, &settings, t),
+        RequestTab::Assert => request::assert::view(tab, t),
         RequestTab::Scripts => request::scripts::view(tab),
         RequestTab::WebSocket => request::websocket::view(tab),
     };

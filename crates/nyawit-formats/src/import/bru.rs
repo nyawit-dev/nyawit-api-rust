@@ -17,7 +17,9 @@
 use std::collections::HashMap;
 
 use nyawit_core::domain::{
-    collection::{Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest},
+    collection::{
+        Assertion, Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest,
+    },
     environment::{AppEnvironment, EnvVarMeta},
     group::ImportedCollection,
     request::{
@@ -508,6 +510,40 @@ fn auth_of(
     None
 }
 
+/// Bruno's assertion operators, as an `assert` block's value starts with.
+fn is_assertion_operator(word: &str) -> bool {
+    matches!(
+        word,
+        "eq" | "neq"
+            | "gt"
+            | "gte"
+            | "lt"
+            | "lte"
+            | "in"
+            | "notIn"
+            | "contains"
+            | "notContains"
+            | "length"
+            | "matches"
+            | "notMatches"
+            | "startsWith"
+            | "endsWith"
+            | "between"
+            | "isEmpty"
+            | "isNotEmpty"
+            | "isNull"
+            | "isUndefined"
+            | "isDefined"
+            | "isTruthy"
+            | "isFalsy"
+            | "isJson"
+            | "isNumber"
+            | "isString"
+            | "isBoolean"
+            | "isArray"
+    )
+}
+
 fn scripts_of(blocks: &[Block]) -> (String, String) {
     let mut pre = String::new();
     let mut post = String::new();
@@ -900,23 +936,29 @@ pub fn request_of(
     let pre_vars = vars_script(&blocks, "vars:pre-request");
     let post_vars = vars_script(&blocks, "vars:post-response");
     req.pre_request_script = join_scripts(&defaults.pre_scripts, &join_scripts(&[pre_vars], &pre));
-    let mut post_own = join_scripts(&[post], &post_vars);
+    let post_own = join_scripts(&[post], &post_vars);
     for block in &blocks {
         if block.name == "assert" {
-            let rows: Vec<String> = dictionary(&block.text)
+            // `res.status: eq 200` rows; a `~` row is disabled. The value
+            // carries the operator as its first word, as Bruno writes it.
+            req.assertions = dictionary(&block.text)
                 .iter()
-                .filter(|(_, _, enabled)| *enabled)
-                .map(|(key, value, _)| format!("// Bruno assertion: {key} {value}"))
+                .map(|(key, value, enabled)| {
+                    let (operator, rest) = match value.split_once(' ') {
+                        Some((operator, rest)) if is_assertion_operator(operator) => {
+                            (operator.to_owned(), rest.to_owned())
+                        }
+                        _ if is_assertion_operator(value) => (value.clone(), String::new()),
+                        _ => ("eq".to_owned(), value.clone()),
+                    };
+                    Assertion {
+                        expression: key.clone(),
+                        operator,
+                        value: rest,
+                        enabled: *enabled,
+                    }
+                })
                 .collect();
-            if !rows.is_empty() {
-                warnings.push(format!(
-                    "\"{name}\" has Bruno assertions, which were kept as comments in its test script"
-                ));
-                if !post_own.is_empty() {
-                    post_own.push('\n');
-                }
-                post_own.push_str(&rows.join("\n"));
-            }
         }
         if block.name == "docs" && !dedent(&block.text).trim().is_empty() {
             warnings.push(format!(

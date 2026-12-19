@@ -655,6 +655,45 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let task = tab.graphql_variables_editor.update(&msg);
             return for_tab(&tab.id, task, RequestMsg::GraphQLVariablesEdited);
         }
+        RequestMsg::AssertionAdded => {
+            tab.assertions
+                .push(crate::domain::collection::Assertion::new(
+                    "res.status".into(),
+                    "eq".into(),
+                    "200".into(),
+                ));
+            tab.modified = true;
+        }
+        RequestMsg::AssertionRemoved(index) => {
+            if index < tab.assertions.len() {
+                tab.assertions.remove(index);
+                tab.modified = true;
+            }
+        }
+        RequestMsg::AssertionToggled(index) => {
+            if let Some(assertion) = tab.assertions.get_mut(index) {
+                assertion.enabled = !assertion.enabled;
+                tab.modified = true;
+            }
+        }
+        RequestMsg::AssertionExpressionChanged(index, value) => {
+            if let Some(assertion) = tab.assertions.get_mut(index) {
+                assertion.expression = value;
+                tab.modified = true;
+            }
+        }
+        RequestMsg::AssertionOperatorChanged(index, value) => {
+            if let Some(assertion) = tab.assertions.get_mut(index) {
+                assertion.operator = value;
+                tab.modified = true;
+            }
+        }
+        RequestMsg::AssertionValueChanged(index, value) => {
+            if let Some(assertion) = tab.assertions.get_mut(index) {
+                assertion.value = value;
+                tab.modified = true;
+            }
+        }
         RequestMsg::PreRequestScriptEdited(msg) => {
             if msg.edits_content() {
                 tab.modified = true;
@@ -1429,7 +1468,21 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         // Coalesced by the field's own text: compare what the input shows,
         // not the parsed value an in-progress entry has not produced yet.
         M::TimeoutEdited(v) => field(&tab.timeout_input, v, K::Timeout),
-        M::HeaderAdded | M::ParamAdded => Discrete(Keeps::Fields),
+        M::HeaderAdded | M::ParamAdded | M::AssertionAdded => Discrete(Keeps::Fields),
+        M::AssertionRemoved(index) | M::AssertionToggled(index) => {
+            picked(*index < tab.assertions.len(), Keeps::Fields)
+        }
+        M::AssertionExpressionChanged(index, v) => tab.assertions.get(*index).map_or(Skip, |a| {
+            field(&a.expression, v, K::AssertionExpression(*index))
+        }),
+        M::AssertionOperatorChanged(index, v) => picked(
+            tab.assertions.get(*index).is_some_and(|a| a.operator != *v),
+            Keeps::Fields,
+        ),
+        M::AssertionValueChanged(index, v) => tab
+            .assertions
+            .get(*index)
+            .map_or(Skip, |a| field(&a.value, v, K::AssertionValue(*index))),
         M::HeaderRemoved(id) | M::HeaderToggled(id) => {
             picked(row(&tab.headers, id).is_some(), Keeps::Fields)
         }

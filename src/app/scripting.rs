@@ -3,10 +3,57 @@
 
 pub(crate) use nyawit_script::Engine;
 
-use nyawit_core::script::ScriptsOutcome;
+use nyawit_core::script::{ScriptsOutcome, VarScopes};
 use nyawit_core::store::Change;
 
 use super::AppState;
+
+/// The variable scopes beside the environment for a request of
+/// `collection_id`: its collection variables, which scripts read with
+/// `bru.getCollectionVar`. Folder and request variables are merged into
+/// those on import, so those scopes stay empty.
+pub(crate) fn scopes_for(state: &AppState, collection_id: Option<&str>) -> VarScopes {
+    VarScopes {
+        collection: collection_id
+            .and_then(|id| state.collections.iter().find(|c| c.id == id))
+            .map_or_else(Vec::new, |c| {
+                c.variables
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            }),
+        ..VarScopes::default()
+    }
+}
+
+/// Applies the collection variables a script set (`bru.setCollectionVar`)
+/// to the collection and saves it, as a manual edit would.
+pub(crate) fn apply_collection_var_changes(
+    state: &mut AppState,
+    collection_id: Option<&str>,
+    outcome: &ScriptsOutcome,
+) {
+    if outcome.collection_var_changes.is_empty() {
+        return;
+    }
+    let Some(collection) =
+        collection_id.and_then(|id| state.collections.iter_mut().find(|c| c.id == id))
+    else {
+        return;
+    };
+    for (name, value) in &outcome.collection_var_changes {
+        match value {
+            Some(value) => {
+                collection.variables.insert(name.clone(), value.clone());
+            }
+            None => {
+                collection.variables.remove(name);
+            }
+        }
+    }
+    let collection = collection.clone();
+    state.write(vec![Change::PutCollection(collection)]);
+}
 
 /// Saves environment `env_id` once a script has changed it, as a manual edit
 /// would.

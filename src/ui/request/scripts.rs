@@ -22,12 +22,12 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     column![
         script_section_header(
             "Pre-request Script",
-            "Runs before each request · env(), set_header()"
+            "JavaScript, as in Bruno · bru.getEnvVar(), req.setHeader(), await bru.sendRequest()"
         ),
         container(pre_request).height(Length::FillPortion(1)),
         script_section_header(
             "Test Script",
-            "Runs after response · use test(name, condition)"
+            "JavaScript · test(name, () => { expect(res.status).to.equal(200); })"
         ),
         container(test).height(Length::FillPortion(1)),
     ]

@@ -258,6 +258,7 @@ mod tests {
                 name: "ok".into(),
                 passed,
             }],
+            assertions: Vec::new(),
             passed,
         }
     }

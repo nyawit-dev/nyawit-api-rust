@@ -43,6 +43,8 @@ pub struct Request {
     /// Saved response examples carried with the request, as Bruno
     /// keeps them on it.
     pub examples: Vec<super::collection::RequestExample>,
+    /// Declarative assertions (Bruno's Assert tab), run after the response.
+    pub assertions: Vec<super::collection::Assertion>,
 }
 
 /// The pre-request and test scripts.
@@ -807,6 +809,7 @@ impl From<SavedRequest> for Request {
             },
             timeout_ms: r.timeout_ms,
             examples: r.examples,
+            assertions: r.assertions,
         }
     }
 }
@@ -894,6 +897,7 @@ impl From<Request> for SavedRequest {
             oauth_password: oauth2.password,
             oauth1_include_body_hash: oauth1.include_body_hash,
             examples: r.examples,
+            assertions: r.assertions,
         }
     }
 }

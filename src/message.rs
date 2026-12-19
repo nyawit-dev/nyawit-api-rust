@@ -495,6 +495,13 @@ pub enum RequestMsg {
         pasted_path: Option<String>,
         file: Result<PickedFile, String>,
     },
+    // Assert (Bruno's declarative assertions, by row index)
+    AssertionAdded,
+    AssertionRemoved(usize),
+    AssertionToggled(usize),
+    AssertionExpressionChanged(usize, String),
+    AssertionOperatorChanged(usize, String),
+    AssertionValueChanged(usize, String),
     // Scripts
     PreRequestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
     TestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
@@ -647,6 +654,7 @@ pub enum RequestTab {
     Headers,
     Body,
     Auth,
+    Assert,
     Scripts,
     Settings,
     WebSocket,

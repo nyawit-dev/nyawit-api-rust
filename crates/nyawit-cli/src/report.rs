@@ -18,6 +18,7 @@ pub(crate) struct Outcome {
     /// Why nothing came back, or why a script didn't run to the end.
     pub(crate) error: Option<String>,
     pub(crate) tests: Vec<TestOutcome>,
+    pub(crate) assertions: Vec<AssertionOutcome>,
     pub(crate) passed: bool,
 }
 
@@ -25,6 +26,18 @@ pub(crate) struct Outcome {
 pub(crate) struct TestOutcome {
     pub(crate) name: String,
     pub(crate) passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct AssertionOutcome {
+    pub(crate) expression: String,
+    pub(crate) operator: String,
+    pub(crate) value: String,
+    pub(crate) passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
 }
 
 impl Outcome {
@@ -41,6 +54,19 @@ impl Outcome {
             .map(|t| TestOutcome {
                 name: t.name,
                 passed: t.passed,
+                error: t.error,
+            })
+            .collect();
+        let assertions: Vec<AssertionOutcome> = run
+            .tests
+            .assertions
+            .into_iter()
+            .map(|a| AssertionOutcome {
+                expression: a.expression,
+                operator: a.operator,
+                value: a.value,
+                passed: a.passed,
+                error: a.error,
             })
             .collect();
         Self {
@@ -50,9 +76,13 @@ impl Outcome {
             status: response.status,
             duration_ms: response.duration_ms,
             size: response.body_size,
-            passed: error.is_none() && response.status < 400 && tests.iter().all(|t| t.passed),
+            passed: error.is_none()
+                && response.status < 400
+                && tests.iter().all(|t| t.passed)
+                && assertions.iter().all(|a| a.passed),
             error,
             tests,
+            assertions,
         }
     }
 }
@@ -79,7 +109,20 @@ pub(crate) fn line(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
         None => writeln!(out)?,
     }
     for test in outcome.tests.iter().filter(|t| !t.passed) {
-        writeln!(out, "{:>29}failed: {}", "", test.name)?;
+        match &test.error {
+            Some(error) => writeln!(out, "{:>29}failed: {} ({error})", "", test.name)?,
+            None => writeln!(out, "{:>29}failed: {}", "", test.name)?,
+        }
+    }
+    for assertion in outcome.assertions.iter().filter(|a| !a.passed) {
+        let what = format!(
+            "{} {} {}",
+            assertion.expression, assertion.operator, assertion.value
+        );
+        match &assertion.error {
+            Some(error) => writeln!(out, "{:>29}assertion failed: {} ({error})", "", what.trim())?,
+            None => writeln!(out, "{:>29}assertion failed: {}", "", what.trim())?,
+        }
     }
     Ok(())
 }
@@ -258,6 +301,14 @@ pub(crate) fn junit(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()
                 details.push_str("\nfailed: ");
                 details.push_str(&test.name);
             }
+            for assertion in outcome.assertions.iter().filter(|a| !a.passed) {
+                details.push_str("\nassertion failed: ");
+                details.push_str(&assertion.expression);
+                details.push(' ');
+                details.push_str(&assertion.operator);
+                details.push(' ');
+                details.push_str(&assertion.value);
+            }
             writeln!(
                 out,
                 "      <failure message=\"{}\" type=\"failure\">",
@@ -304,6 +355,7 @@ mod tests {
                     .map(|(name, passed)| TestResult {
                         name: (*name).to_owned(),
                         passed: *passed,
+                        error: None,
                     })
                     .collect(),
                 ..ScriptsOutcome::default()

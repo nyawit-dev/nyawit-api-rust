@@ -264,6 +264,8 @@ pub enum ResponsePreview {
 pub struct TestResult {
     pub name: String,
     pub passed: bool,
+    /// Why it failed, when the script said (an `expect` message).
+    pub error: Option<String>,
 }
 
 /// A saved response example open read-only in its own tab, as Bruno
@@ -523,6 +525,8 @@ pub struct RequestTabState {
     pub oauth1_include_body_hash: bool,
     /// Saved response examples on this request, as Bruno keeps them.
     pub examples: Vec<crate::domain::collection::RequestExample>,
+    /// Declarative assertions (Bruno's Assert tab).
+    pub assertions: Vec<crate::domain::collection::Assertion>,
     /// Set when this tab shows one saved example read-only instead of
     /// editing a request; see [`ExampleTab`].
     pub example: Option<ExampleTab>,
@@ -582,6 +586,8 @@ pub struct RequestTabState {
     pub response_preview: ResponsePreview,
     /// Results of the last test-script run against this tab's response.
     pub test_results: Vec<TestResult>,
+    /// Results of the last declarative-assertion run, in row order.
+    pub assertion_results: Vec<nyawit_core::script::AssertionResult>,
     /// Set if the pre-request or test script itself failed to run (syntax
     /// error, unknown function, etc.) — distinct from a test *assertion*
     /// failing, which shows up as a normal failed `TestResult` instead.
@@ -624,6 +630,8 @@ pub enum EditKind {
     /// A row's field, by the row's id.
     HeaderKey(String),
     HeaderValue(String),
+    AssertionExpression(usize),
+    AssertionValue(usize),
     ParamKey(String),
     ParamValue(String),
     HeadersBulk,
@@ -725,6 +733,7 @@ pub struct EditSnapshot {
     oauth1_include_body_hash: bool,
     timeout_ms: Option<u64>,
     body_type: BodyType,
+    assertions: Vec<crate::domain::collection::Assertion>,
     form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
 }
@@ -986,6 +995,7 @@ impl RequestTabState {
             },
             timeout_ms: self.timeout_ms,
             examples: self.examples.clone(),
+            assertions: self.assertions.clone(),
         }
     }
 
@@ -1161,6 +1171,7 @@ impl RequestTabState {
             oauth_password: String::new(),
             oauth1_include_body_hash: false,
             examples: Vec::new(),
+            assertions: Vec::new(),
             example: None,
             oauth_in_flight: false,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
@@ -1192,6 +1203,7 @@ impl RequestTabState {
             viewer_processing: false,
             response_preview: ResponsePreview::default(),
             test_results: Vec::new(),
+            assertion_results: Vec::new(),
             script_error: None,
             script_logs: Vec::new(),
             console_editor: text_editor::Content::new(),
@@ -1276,6 +1288,7 @@ impl RequestTabState {
             oauth1_include_body_hash: self.oauth1_include_body_hash,
             timeout_ms: self.timeout_ms,
             body_type: self.body_type.clone(),
+            assertions: self.assertions.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
             body: (keeps == Keeps::Body).then(|| {
                 Box::new(BodySnapshot {
@@ -1381,6 +1394,7 @@ impl RequestTabState {
             ),
             timeout_ms,
             body_type,
+            assertions: replace(&mut self.assertions, s.assertions),
             form_fields,
             body,
         };
@@ -1818,6 +1832,7 @@ impl RequestTabState {
             oauth_password: req.oauth_password.clone(),
             oauth1_include_body_hash: req.oauth1_include_body_hash,
             examples: req.examples.clone(),
+            assertions: req.assertions.clone(),
             timeout_ms: req.timeout_ms,
             timeout_input: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
@@ -1896,6 +1911,7 @@ impl RequestTabState {
         self.viewer_processing = old.viewer_processing;
         self.response_preview = old.response_preview;
         self.test_results = old.test_results;
+        self.assertion_results = old.assertion_results;
         self.script_error = old.script_error;
         self.script_logs = old.script_logs;
         self.console_editor = old.console_editor;
@@ -1940,6 +1956,7 @@ impl RequestTabState {
             oauth_refresh_token: snap.oauth_refresh_token,
             oauth_expires_at: snap.oauth_expires_at,
             examples: snap.examples,
+            assertions: snap.assertions,
             timeout_ms: snap.timeout_ms,
             timeout_input: timeout_text(snap.timeout_ms),
             saved_as: snap.saved_as,
@@ -2550,6 +2567,8 @@ pub struct TabSnapshot {
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<crate::domain::collection::RequestExample>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assertions: Vec<crate::domain::collection::Assertion>,
     /// Set when the tab showed a saved example read-only; it reopens
     /// as that example tab, not as an editable draft of its request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2618,6 +2637,7 @@ impl From<&RequestTabState> for TabSnapshot {
             modified: t.modified,
             timeout_ms: t.timeout_ms,
             examples: t.examples.clone(),
+            assertions: t.assertions.clone(),
             example: t.example.as_ref().map(|e| ExampleTabSnapshot {
                 collection_id: e.collection_id.clone(),
                 request_id: e.request_id.clone(),

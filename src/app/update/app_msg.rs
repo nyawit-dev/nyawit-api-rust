@@ -1,9 +1,9 @@
 use iced::Task;
-use nyawit_core::script::run_tests;
+use nyawit_core::script::run_tests_scoped;
 use nyawit_core::store::HistoryStore;
 
 use crate::app::AppState;
-use crate::app::scripting::{Engine, save_env_changes};
+use crate::app::scripting::{Engine, apply_collection_var_changes, save_env_changes, scopes_for};
 use crate::app::session::{persist_session, save_before_exit};
 use crate::domain::collection::SavedRequest;
 use crate::domain::history::HistoryEntry;
@@ -180,6 +180,13 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             tab.set_response(response, timeout_ms);
 
             let global_test_script = state.global_test_editor.text();
+            let collection_id = state
+                .tabs
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.saved_as.as_ref().map(|(id, _)| id.clone()));
+            let scopes = scopes_for(state, collection_id.as_deref());
             let env = state
                 .environments
                 .iter_mut()
@@ -193,8 +200,16 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             else {
                 return Task::none();
             };
-            let scripts = run_tests(&Engine, &global_test_script, &request, response, env);
+            let scripts = run_tests_scoped(
+                Engine::shared(),
+                &global_test_script,
+                &request,
+                response,
+                env,
+                &scopes,
+            );
             save_env_changes(state, env_id.as_deref(), &scripts);
+            apply_collection_var_changes(state, collection_id.as_deref(), &scripts);
 
             // What was sent, under an id of its own: the tab's id would make
             // every entry from one tab reopen that tab.
@@ -225,8 +240,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 .map(|test| TestResult {
                     name: test.name,
                     passed: test.passed,
+                    error: test.error,
                 })
                 .collect();
+            t.assertion_results = scripts.assertions;
             t.script_error = scripts.error;
             t.extend_script_logs(scripts.logs);
 
@@ -836,7 +853,13 @@ mod response_tests {
         for (label, script) in [("no scripts", ""), ("one global test", "test(\"g\", true)")] {
             let start = std::time::Instant::now();
             for _ in 0..runs {
-                std::hint::black_box(run_tests(&Engine, script, &request, &response, None));
+                std::hint::black_box(nyawit_core::script::run_tests(
+                    Engine::shared(),
+                    script,
+                    &request,
+                    &response,
+                    None,
+                ));
             }
             println!("{label}: {:?} per response", start.elapsed() / runs);
         }

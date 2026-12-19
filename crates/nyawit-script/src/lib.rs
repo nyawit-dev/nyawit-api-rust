@@ -1,103 +1,15 @@
-//! `nyawit-engine` as a [`ScriptHost`], for the app and the CLI alike.
+//! Pre-request and test scripts for Nyawit API, for the app and the CLI
+//! alike.
+//!
+//! Scripts are JavaScript with Bruno's API — `bru`, `req`, `res`,
+//! `test(name, fn)`, chai-style `expect`, `console.log` — run by `QuickJS`,
+//! the engine Bruno's own sandbox runs. Declarative assertions (Bruno's
+//! Assert tab) evaluate in the same context. Scripts in the legacy
+//! nyawit-engine language (`set_env(...)`, `test(name, condition)`) still
+//! run: a script carrying JavaScript/Bruno markers is JavaScript, one
+//! without is tried as legacy first.
 
-use nyawit_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
-use nyawit_engine::{HostInput, ResponseInput};
+mod js;
+mod legacy;
 
-/// Runs scripts in Nyawit API's scripting language.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Engine;
-
-impl ScriptHost for Engine {
-    fn run(&self, source: &str, input: ScriptInput) -> Result<Vec<Effect>, ScriptError> {
-        let input = HostInput {
-            env_vars: input.env,
-            headers: input.headers,
-            cookies: input.cookies,
-            body: input.body,
-            url: input.url,
-            response: input.response.map(|r| ResponseInput {
-                status: r.status,
-                body: r.body,
-            }),
-        };
-        let outcome =
-            nyawit_engine::run(source, input).map_err(|e| ScriptError::new(e.to_string()))?;
-        Ok(outcome.effects.into_iter().map(effect).collect())
-    }
-}
-
-fn effect(effect: nyawit_engine::Effect) -> Effect {
-    match effect {
-        nyawit_engine::Effect::SetEnv(name, value) => Effect::SetEnv { name, value },
-        nyawit_engine::Effect::SetHeader(name, value) => Effect::SetHeader { name, value },
-        nyawit_engine::Effect::SetBody(body) => Effect::SetBody(body),
-        nyawit_engine::Effect::Test { name, passed } => Effect::Test { name, passed },
-        nyawit_engine::Effect::Log(text) => Effect::Log(text),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use nyawit_core::script::ScriptResponse;
-
-    use super::*;
-
-    #[test]
-    fn effects_come_back_in_order() {
-        let effects = Engine
-            .run(
-                "set_env(\"a\", \"1\")\nset_header(\"X-A\", \"2\")\nset_body(\"b\")\ntest(\"t\", true)\nprint(\"hi\")",
-                ScriptInput::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            effects,
-            [
-                Effect::SetEnv {
-                    name: "a".into(),
-                    value: "1".into()
-                },
-                Effect::SetHeader {
-                    name: "X-A".into(),
-                    value: "2".into()
-                },
-                Effect::SetBody("b".into()),
-                Effect::Test {
-                    name: "t".into(),
-                    passed: true
-                },
-                Effect::Log("hi".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn scripts_read_their_input() {
-        let input = ScriptInput {
-            env: vec![("token".into(), "t0k".into())],
-            response: Some(ScriptResponse {
-                status: 201,
-                body: "{\"id\": 7}".into(),
-            }),
-            ..ScriptInput::default()
-        };
-        let effects = Engine
-            .run(
-                "test(\"created\", response.status == 201)\ntest(\"token\", env(\"token\") == \"t0k\")",
-                input,
-            )
-            .unwrap();
-        assert!(
-            effects
-                .iter()
-                .all(|e| matches!(e, Effect::Test { passed: true, .. })),
-            "{effects:?}"
-        );
-    }
-
-    #[test]
-    fn a_broken_script_is_an_error_worded_for_the_user() {
-        let err = Engine.run("set_env(", ScriptInput::default()).unwrap_err();
-        assert!(!err.to_string().is_empty());
-    }
-}
+pub use js::Engine;

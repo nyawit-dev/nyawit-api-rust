@@ -4,7 +4,7 @@ use iced::Task;
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::model::{Auth, Request};
 use nyawit_core::run::{Runner, SendOptions};
-use nyawit_core::script::prepare;
+use nyawit_core::script::prepare_scoped;
 use nyawit_core::store::{Change, WorkspaceStore};
 use nyawit_core::template::unresolved_tokens;
 
@@ -388,14 +388,17 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         .saved_as
         .as_ref()
         .map(|(id, _)| id.clone());
+    let scopes = scripting::scopes_for(state, tab_collection_id.as_deref());
     let env = state.environments.iter_mut().find(|e| e.is_active);
     let env_id = env.as_ref().map(|e| e.id.clone());
-    let scripts = prepare(&Engine, &global_script, &mut model, env);
+    let scripts = prepare_scoped(Engine::shared(), &global_script, &mut model, env, &scopes);
     scripting::save_env_changes(state, env_id.as_deref(), &scripts);
+    scripting::apply_collection_var_changes(state, tab_collection_id.as_deref(), &scripts);
     let tab = state.tabs.active_tab_mut();
     tab.set_script_logs(scripts.logs);
     tab.script_error.clone_from(&scripts.error);
     tab.test_results.clear();
+    tab.assertion_results.clear();
     if let Some(error) = scripts.error {
         fail_before_sending(state, error);
         return Task::none();
@@ -776,6 +779,7 @@ mod tests {
         tab.test_results = vec![crate::state::tabs::TestResult {
             name: "old".into(),
             passed: true,
+            error: None,
         }];
 
         let _ = send_request(&mut state);

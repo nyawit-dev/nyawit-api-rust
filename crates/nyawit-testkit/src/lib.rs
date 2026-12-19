@@ -292,6 +292,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         oauth_password: String::new(),
         oauth1_include_body_hash: false,
         examples: Vec::new(),
+        assertions: Vec::new(),
     }
 }
 
@@ -402,6 +403,7 @@ pub fn full_saved_request() -> SavedRequest {
         oauth_password: "ownerpass".into(),
         oauth1_include_body_hash: true,
         examples: Vec::new(),
+        assertions: Vec::new(),
     }
 }
 

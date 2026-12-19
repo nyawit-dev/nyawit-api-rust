@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{Value, json};
 
 use nyawit_core::domain::{
-    collection::{Collection, SavedRequest},
+    collection::{Assertion, Collection, SavedRequest},
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
@@ -513,7 +513,7 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     }
     if assertions + docs > 0 {
         warnings.push(format!(
-            "{assertions} assertions and {docs} docs couldn't be imported because Nyawit API requests can't store them"
+            "{assertions} assertions in a shape Nyawit API can't read and {docs} docs couldn't be imported"
         ));
     }
     if count_requests(&root_requests, &root_groups) == 0 {
@@ -588,10 +588,29 @@ fn parse_native_request(text: &str, collection_id: &str) -> Result<ParsedNative,
         req.timeout_ms = Some(timeout);
     }
 
-    let assertions = root
-        .get("assertions")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+    // Assertions in Nyawit's own shape (expression/operator/value) are
+    // kept; any other shape is counted as lost, as before.
+    let mut assertions = 0usize;
+    if let Some(rows) = root.get("assertions").and_then(Value::as_array) {
+        for row in rows {
+            let expression = field_text(row, "expression");
+            if expression.is_empty() {
+                assertions += 1;
+                continue;
+            }
+            let operator = field_text(row, "operator");
+            req.assertions.push(Assertion {
+                expression,
+                operator: if operator.is_empty() {
+                    "eq".to_owned()
+                } else {
+                    operator
+                },
+                value: field_text(row, "value"),
+                enabled: row.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            });
+        }
+    }
     let docs = if field_text(&root, "docs").trim().is_empty() {
         0
     } else {
@@ -1438,7 +1457,12 @@ fn native_request_yaml(request: &SavedRequest, folder: &str) -> String {
         "query": rows_json(&request.params),
         "body": native_body_value(request),
         "auth": native_auth_value(request),
-        "assertions": [],
+        "assertions": request.assertions.iter().map(|a| json!({
+            "expression": a.expression,
+            "operator": a.operator,
+            "value": a.value,
+            "enabled": a.enabled,
+        })).collect::<Vec<_>>(),
         "options": {
             "timeout_ms": request.timeout_ms.unwrap_or(30_000),
             "follow_redirects": true,
@@ -1963,11 +1987,11 @@ mod tests {
         let aggregate: Vec<&String> = outcome
             .warnings
             .iter()
-            .filter(|w| w.contains("assertions and"))
+            .filter(|w| w.contains("assertions in a shape"))
             .collect();
         assert_eq!(aggregate.len(), 1, "{:?}", outcome.warnings);
         assert!(
-            aggregate[0].contains("3 assertions and 2 docs"),
+            aggregate[0].contains("3 assertions in a shape") && aggregate[0].contains("2 docs"),
             "{}",
             aggregate[0]
         );

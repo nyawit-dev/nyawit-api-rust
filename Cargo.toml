@@ -34,6 +34,11 @@ nyawit-update = { path = "crates/nyawit-update" }
 #   [patch."https://github.com/nyawit-dev/nyawit-engine"]
 #   nyawit-engine = { path = "../rust-man-org/nyawit-engine" }
 nyawit-engine = { git = "https://github.com/nyawit-dev/nyawit-engine", tag = "v0.2.0" }
+# JavaScript scripting (Bruno-compatible API): QuickJS, the engine Bruno's
+# own sandbox runs, through its Rust bindings. MIT, like QuickJS itself.
+rquickjs = "0.15"
+# The blocking HTTP client behind `bru.sendRequest` in scripts.
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 
 # nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.

@@ -8,37 +8,99 @@
 use std::error::Error;
 use std::fmt;
 
+use crate::domain::collection::Assertion;
 use crate::domain::environment::AppEnvironment;
 use crate::domain::model::{BodyKind, Request};
+use crate::domain::request::HttpMethod;
 use crate::domain::request::KeyValue;
 use crate::domain::response::HttpResponse;
+
+/// The variable scopes beside the environment that a script reads, as
+/// Bruno names them: the collection's variables, the folder's and the
+/// request's own. Nyawit API stores collection variables; folder and
+/// request variables are merged into those on import, so those two are
+/// normally empty and `bru.getFolderVar`/`getRequestVar` answer
+/// `undefined` — the scopes exist so the API is whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VarScopes {
+    pub collection: Vec<(String, String)>,
+    pub folder: Vec<(String, String)>,
+    pub request: Vec<(String, String)>,
+}
 
 /// What a script can read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScriptInput {
     pub env: Vec<(String, String)>,
+    pub scopes: VarScopes,
     /// The request's enabled headers before it is sent; the response's after.
     pub headers: Vec<(String, String)>,
+    /// The request's enabled headers in both phases, for `req.getHeaders()`
+    /// after the response (when `headers` holds the response's).
+    pub request_headers: Vec<(String, String)>,
     pub cookies: Vec<(String, String)>,
     /// The request body, in both phases.
     pub body: String,
     pub url: String,
+    /// The request's method as it goes on the wire (`GET`, `POST`, …).
+    pub method: String,
+    /// The request's name, for `req.getName()`.
+    pub name: String,
     pub response: Option<ScriptResponse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptResponse {
     pub status: u16,
+    pub status_text: String,
     pub body: String,
+    /// How long the response took, for `res.responseTime`.
+    pub response_time_ms: u64,
 }
 
 /// Something a script asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    SetEnv { name: String, value: String },
-    SetHeader { name: String, value: String },
+    SetEnv {
+        name: String,
+        value: String,
+    },
+    /// `bru.deleteEnvVar`: the environment variable goes.
+    DeleteEnv {
+        name: String,
+    },
+    /// `bru.setVar` / `deleteVar`: a runtime variable (`None` deletes).
+    /// It rides the environment for `{{variable}}` resolution during the
+    /// run without marking it changed, so it is not saved as an
+    /// environment variable on its own.
+    SetVar {
+        name: String,
+        value: Option<String>,
+    },
+    /// `bru.setCollectionVar` / `deleteCollectionVar` (`None` deletes).
+    SetCollectionVar {
+        name: String,
+        value: Option<String>,
+    },
+    SetHeader {
+        name: String,
+        value: String,
+    },
+    /// `req.deleteHeader`.
+    DeleteHeader {
+        name: String,
+    },
     SetBody(String),
-    Test { name: String, passed: bool },
+    /// `req.setUrl`.
+    SetUrl(String),
+    /// `req.setMethod`, as typed; an unknown method is ignored on apply.
+    SetMethod(String),
+    Test {
+        name: String,
+        passed: bool,
+        /// Why it failed, when the script said (an `expect` message).
+        error: Option<String>,
+    },
     Log(String),
 }
 
@@ -63,6 +125,23 @@ impl Error for ScriptError {}
 /// Something that runs a script and reports what it asked for.
 pub trait ScriptHost {
     fn run(&self, source: &str, input: ScriptInput) -> Result<Vec<Effect>, ScriptError>;
+
+    /// Evaluates declarative assertions against the response in `input`.
+    /// A host that can't run them answers none.
+    fn assertions(&self, _assertions: &[Assertion], _input: ScriptInput) -> Vec<AssertionResult> {
+        Vec::new()
+    }
+}
+
+/// How one declarative assertion went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssertionResult {
+    pub expression: String,
+    pub operator: String,
+    pub value: String,
+    pub passed: bool,
+    /// Why it failed, when there is a reason worth showing.
+    pub error: Option<String>,
 }
 
 /// Which script ran: a phase's global script or the request's own.
@@ -97,6 +176,8 @@ pub struct ScriptLog {
 pub struct TestResult {
     pub name: String,
     pub passed: bool,
+    /// Why it failed, when the script said.
+    pub error: Option<String>,
 }
 
 /// What a phase's scripts did, together.
@@ -106,7 +187,18 @@ pub struct ScriptsOutcome {
     pub headers: Vec<(String, String)>,
     /// The body last set, to send instead of the request's.
     pub body: Option<String>,
+    /// The URL last set by `req.setUrl`, to send to instead.
+    pub url: Option<String>,
+    /// The method last set by `req.setMethod`.
+    pub method: Option<String>,
+    /// Headers `req.deleteHeader` removed, in order.
+    pub removed_headers: Vec<String>,
+    /// Collection variables set or deleted (`None`), in order, for the
+    /// caller to keep: the collection itself is the caller's to save.
+    pub collection_var_changes: Vec<(String, Option<String>)>,
     pub tests: Vec<TestResult>,
+    /// The declarative assertions' results (test phase only).
+    pub assertions: Vec<AssertionResult>,
     /// What the scripts printed, a failed script's earlier ones included.
     pub logs: Vec<ScriptLog>,
     /// Whether a script changed the environment, which then needs saving.
@@ -120,8 +212,21 @@ impl ScriptsOutcome {
     /// Sets the headers the scripts set on `request`, and makes the body
     /// they set the one it sends.
     fn apply_to(&self, request: &mut Request) {
+        for name in &self.removed_headers {
+            request
+                .headers
+                .retain(|row| !(row.enabled && row.key.eq_ignore_ascii_case(name)));
+        }
         for (name, value) in &self.headers {
             set_header(&mut request.headers, name, value);
+        }
+        if let Some(url) = &self.url {
+            request.url.clone_from(url);
+        }
+        if let Some(method) = &self.method
+            && let Ok(method) = method.parse::<HttpMethod>()
+        {
+            request.method = method;
         }
         if let Some(body) = &self.body {
             request.body.text.clone_from(body);
@@ -163,12 +268,26 @@ impl ScriptInput {
     /// What a pre-request script reads: the request about to be resolved,
     /// so `{{variables}}` are still unfilled, and the body it would send.
     pub fn pre_request(request: &Request, env: Option<&AppEnvironment>) -> Self {
+        Self::pre_request_scoped(request, env, &VarScopes::default())
+    }
+
+    /// [`Self::pre_request`] with the variable scopes beside the
+    /// environment.
+    pub fn pre_request_scoped(
+        request: &Request,
+        env: Option<&AppEnvironment>,
+        scopes: &VarScopes,
+    ) -> Self {
         Self {
             env: env_pairs(env),
+            scopes: scopes.clone(),
             headers: enabled_pairs(&request.headers),
+            request_headers: enabled_pairs(&request.headers),
             cookies: cookie_pairs(request),
             body: request.resolve(None).body.sent_text(),
             url: request.url.clone(),
+            method: request.method.as_str().to_owned(),
+            name: request.name.clone(),
             response: None,
         }
     }
@@ -176,7 +295,7 @@ impl ScriptInput {
     /// Test scripts read the response's headers, but the request's body and
     /// URL as `env` fills them in: `body()` answers "what did I send".
     pub fn test(request: &Request, env: Option<&AppEnvironment>, response: &HttpResponse) -> Self {
-        Sent::of(request, env).input(request, env, response)
+        Sent::of(request, env).input(request, env, response, &VarScopes::default())
     }
 }
 
@@ -200,20 +319,27 @@ impl Sent {
         request: &Request,
         env: Option<&AppEnvironment>,
         response: &HttpResponse,
+        scopes: &VarScopes,
     ) -> ScriptInput {
         ScriptInput {
             env: env_pairs(env),
+            scopes: scopes.clone(),
             headers: response
                 .headers
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            request_headers: enabled_pairs(&request.headers),
             cookies: cookie_pairs(request),
             body: self.body.clone(),
             url: self.url.clone(),
+            method: request.method.as_str().to_owned(),
+            name: request.name.clone(),
             response: Some(ScriptResponse {
                 status: response.status,
+                status_text: response.status_text.clone(),
                 body: response.body.clone(),
+                response_time_ms: response.duration_ms,
             }),
         }
     }
@@ -228,7 +354,19 @@ pub fn prepare(
     request: &mut Request,
     env: Option<&mut AppEnvironment>,
 ) -> ScriptsOutcome {
-    let outcome = run_pre_request(host, global, request, env);
+    prepare_scoped(host, global, request, env, &VarScopes::default())
+}
+
+/// [`prepare`] with the variable scopes beside the environment, which the
+/// scripts read through `bru.getCollectionVar` and friends.
+pub fn prepare_scoped(
+    host: &impl ScriptHost,
+    global: &str,
+    request: &mut Request,
+    env: Option<&mut AppEnvironment>,
+    scopes: &VarScopes,
+) -> ScriptsOutcome {
+    let outcome = run_pre_request(host, global, request, env, scopes);
     if outcome.error.is_none() {
         outcome.apply_to(request);
     }
@@ -242,6 +380,7 @@ fn run_pre_request(
     global: &str,
     request: &Request,
     env: Option<&mut AppEnvironment>,
+    scopes: &VarScopes,
 ) -> ScriptsOutcome {
     let scripts = [
         (ScriptSource::GlobalPreRequest, global),
@@ -251,17 +390,27 @@ fn run_pre_request(
         ),
     ];
     run_scripts(host, &scripts, env, |done, env| {
-        if done.headers.is_empty() && done.body.is_none() {
-            return ScriptInput::pre_request(request, env);
+        let scopes = scopes_after(scopes, done);
+        if done.headers.is_empty()
+            && done.body.is_none()
+            && done.url.is_none()
+            && done.method.is_none()
+            && done.removed_headers.is_empty()
+        {
+            return ScriptInput::pre_request_scoped(request, env, &scopes);
         }
         let mut so_far = request.clone();
         done.apply_to(&mut so_far);
-        ScriptInput::pre_request(&so_far, env)
+        ScriptInput::pre_request_scoped(&so_far, env, &scopes)
     })
 }
 
-/// Runs the global test script, then `request`'s own, against `response`.
-/// `request` is the one that was sent, as [`prepare`] left it.
+/// Runs the global test script, then `request`'s own, against `response`,
+/// then the request's declarative assertions. `request` is the one that
+/// was sent, as [`prepare`] left it. (Bruno runs assertions before its
+/// tests script but after its post-response script; Nyawit API keeps those
+/// two scripts as one, so assertions run after it and read whatever it
+/// set.)
 pub fn run_tests(
     host: &impl ScriptHost,
     global: &str,
@@ -269,15 +418,56 @@ pub fn run_tests(
     response: &HttpResponse,
     env: Option<&mut AppEnvironment>,
 ) -> ScriptsOutcome {
+    run_tests_scoped(host, global, request, response, env, &VarScopes::default())
+}
+
+/// [`run_tests`] with the variable scopes beside the environment.
+pub fn run_tests_scoped(
+    host: &impl ScriptHost,
+    global: &str,
+    request: &Request,
+    response: &HttpResponse,
+    env: Option<&mut AppEnvironment>,
+    scopes: &VarScopes,
+) -> ScriptsOutcome {
     let scripts = [
         (ScriptSource::GlobalTest, global),
         (ScriptSource::Test, request.scripts.test.as_str()),
     ];
     // As sent, before a test script changes a variable it was sent with.
     let sent = Sent::of(request, env.as_deref());
-    run_scripts(host, &scripts, env, |_, env| {
-        sent.input(request, env, response)
-    })
+    let mut env = env;
+    let mut outcome = run_scripts(host, &scripts, env.as_deref_mut(), |done, env| {
+        sent.input(request, env, response, &scopes_after(scopes, done))
+    });
+    if outcome.error.is_none() && request.assertions.iter().any(|a| a.enabled) {
+        // Assertions see the environment as the test scripts left it, so
+        // `bru.getEnvVar` and `{{var}}` in a value read the same pairs.
+        let input = sent.input(
+            request,
+            env.as_deref(),
+            response,
+            &scopes_after(scopes, &outcome),
+        );
+        outcome.assertions = host.assertions(&request.assertions, input);
+    }
+    outcome
+}
+
+/// `scopes` with the collection-variable changes `done` made applied, so
+/// the next script (and the assertions) read them.
+fn scopes_after(scopes: &VarScopes, done: &ScriptsOutcome) -> VarScopes {
+    if done.collection_var_changes.is_empty() {
+        return scopes.clone();
+    }
+    let mut out = scopes.clone();
+    for (name, value) in &done.collection_var_changes {
+        out.collection.retain(|(key, _)| key != name);
+        if let Some(value) = value {
+            out.collection.push((name.clone(), value.clone()));
+        }
+    }
+    out
 }
 
 /// Runs the non-blank `scripts` in order until one fails, each with the
@@ -306,9 +496,42 @@ fn run_scripts(
                         outcome.env_changed = true;
                     }
                 }
+                Effect::DeleteEnv { name } => {
+                    if let Some(env) = env.as_deref_mut()
+                        && env.variables.remove(&name).is_some()
+                    {
+                        outcome.env_changed = true;
+                    }
+                }
+                Effect::SetVar { name, value } => {
+                    if let Some(env) = env.as_deref_mut() {
+                        match value {
+                            Some(value) => {
+                                env.variables.insert(name, value);
+                            }
+                            None => {
+                                env.variables.remove(&name);
+                            }
+                        }
+                    }
+                }
+                Effect::SetCollectionVar { name, value } => {
+                    outcome.collection_var_changes.push((name, value));
+                }
                 Effect::SetHeader { name, value } => outcome.headers.push((name, value)),
+                Effect::DeleteHeader { name } => outcome.removed_headers.push(name),
                 Effect::SetBody(body) => outcome.body = Some(body),
-                Effect::Test { name, passed } => outcome.tests.push(TestResult { name, passed }),
+                Effect::SetUrl(url) => outcome.url = Some(url),
+                Effect::SetMethod(method) => outcome.method = Some(method),
+                Effect::Test {
+                    name,
+                    passed,
+                    error,
+                } => outcome.tests.push(TestResult {
+                    name,
+                    passed,
+                    error,
+                }),
                 Effect::Log(text) => outcome.logs.push(ScriptLog {
                     source: script,
                     text,
@@ -361,6 +584,7 @@ pub(crate) mod tests {
     pub(crate) struct FakeHost {
         pub(crate) effects: Vec<(&'static str, Vec<Effect>)>,
         pub(crate) inputs: RefCell<Vec<(String, ScriptInput)>>,
+        pub(crate) assertion_inputs: RefCell<Vec<ScriptInput>>,
     }
 
     impl ScriptHost for FakeHost {
@@ -374,6 +598,21 @@ pub(crate) mod tests {
                 .iter()
                 .find(|(name, _)| *name == source)
                 .map_or_else(Vec::new, |(_, effects)| effects.clone()))
+        }
+
+        fn assertions(&self, assertions: &[Assertion], input: ScriptInput) -> Vec<AssertionResult> {
+            self.assertion_inputs.borrow_mut().push(input);
+            assertions
+                .iter()
+                .filter(|a| a.enabled)
+                .map(|a| AssertionResult {
+                    expression: a.expression.clone(),
+                    operator: a.operator.clone(),
+                    value: a.value.clone(),
+                    passed: true,
+                    error: None,
+                })
+                .collect()
         }
     }
 
@@ -558,7 +797,13 @@ pub(crate) mod tests {
         };
         let mut env = env();
 
-        let outcome = run_pre_request(&host, "global", &request("own", ""), Some(&mut env));
+        let outcome = run_pre_request(
+            &host,
+            "global",
+            &request("own", ""),
+            Some(&mut env),
+            &VarScopes::default(),
+        );
 
         let inputs = host.inputs.borrow();
         let (_, own) = &inputs[1];
@@ -588,7 +833,13 @@ pub(crate) mod tests {
         };
         let mut env = env();
 
-        let outcome = run_pre_request(&host, "global", &request("fail", ""), Some(&mut env));
+        let outcome = run_pre_request(
+            &host,
+            "global",
+            &request("fail", ""),
+            Some(&mut env),
+            &VarScopes::default(),
+        );
         assert_eq!(
             outcome.error.as_deref(),
             Some("Pre-request script error: line 1: boom")
@@ -645,7 +896,13 @@ pub(crate) mod tests {
             effects: vec![("own", vec![set_env("token", "new")])],
             ..FakeHost::default()
         };
-        let outcome = run_pre_request(&host, "  \n", &request("own", ""), None);
+        let outcome = run_pre_request(
+            &host,
+            "  \n",
+            &request("own", ""),
+            None,
+            &VarScopes::default(),
+        );
         assert_eq!(host.inputs.borrow().len(), 1);
         assert!(!outcome.env_changed);
     }
@@ -658,6 +915,7 @@ pub(crate) mod tests {
                 vec![Effect::Test {
                     name: "ok".into(),
                     passed: true,
+                    error: None,
                 }],
             )],
             ..FakeHost::default()
@@ -678,14 +936,17 @@ pub(crate) mod tests {
             input.response,
             Some(ScriptResponse {
                 status: 201,
-                body: "made".into()
+                status_text: String::new(),
+                body: "made".into(),
+                response_time_ms: 0,
             })
         );
         assert_eq!(
             outcome.tests,
             [TestResult {
                 name: "ok".into(),
-                passed: true
+                passed: true,
+                error: None,
             }]
         );
     }
@@ -738,6 +999,35 @@ pub(crate) mod tests {
         assert_eq!(
             (request.headers[0].key.as_str(), request.headers[0].enabled),
             ("X-A", true)
+        );
+    }
+
+    /// Assertions read the environment as the test scripts left it, not an
+    /// empty one: `{{token}}` and `bru.getEnvVar` see the fresh value.
+    #[test]
+    fn assertions_see_the_environment_after_the_test_script() {
+        let host = FakeHost {
+            effects: vec![("own-test", vec![set_env("token", "fresh")])],
+            ..FakeHost::default()
+        };
+        let mut sent = request("", "own-test");
+        sent.assertions = vec![Assertion::new(
+            "res.status".into(),
+            "eq".into(),
+            "{{token}}".into(),
+        )];
+        let mut environment = env();
+        let outcome = run_tests(
+            &host,
+            "",
+            &sent,
+            &HttpResponse::default(),
+            Some(&mut environment),
+        );
+        assert_eq!(outcome.assertions.len(), 1);
+        assert_eq!(
+            host.assertion_inputs.borrow()[0].env,
+            pairs(&[("token", "fresh")])
         );
     }
 }

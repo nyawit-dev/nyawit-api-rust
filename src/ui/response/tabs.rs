@@ -86,18 +86,25 @@ fn count(tab: &RequestTabState, kind: &ResponseTab) -> usize {
                 .filter(|k| k.eq_ignore_ascii_case("set-cookie"))
                 .count()
         }),
-        ResponseTab::Tests => tab.test_results.len(),
+        ResponseTab::Tests => tab.test_results.len() + tab.assertion_results.len(),
         ResponseTab::Body => 0,
     }
 }
 
 /// Green when every test passed, red when any failed or a script errored.
 fn tests_dot(tab: &RequestTabState, kind: &ResponseTab, t: &Tokens) -> Option<iced::Color> {
-    if *kind != ResponseTab::Tests || (tab.test_results.is_empty() && tab.script_error.is_none()) {
+    if *kind != ResponseTab::Tests
+        || (tab.test_results.is_empty()
+            && tab.assertion_results.is_empty()
+            && tab.script_error.is_none())
+    {
         return None;
     }
     Some(
-        if tab.script_error.is_some() || tab.test_results.iter().any(|r| !r.passed) {
+        if tab.script_error.is_some()
+            || tab.test_results.iter().any(|r| !r.passed)
+            || tab.assertion_results.iter().any(|r| !r.passed)
+        {
             t.status.error
         } else {
             t.status.success

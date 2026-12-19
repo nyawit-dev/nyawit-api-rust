@@ -39,7 +39,8 @@ pub struct RunOutcome {
     /// Why nothing came back, or why a script didn't run to the end.
     pub error: Option<String>,
     pub tests: Vec<TestOutcome>,
-    /// No error, a status under 400, and every test passed.
+    pub assertions: Vec<AssertionOutcome>,
+    /// No error, a status under 400, and every test and assertion passed.
     pub passed: bool,
 }
 
@@ -47,6 +48,15 @@ pub struct RunOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestOutcome {
     pub name: String,
+    pub passed: bool,
+}
+
+/// One declarative assertion of a run request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssertionOutcome {
+    pub expression: String,
+    pub operator: String,
+    pub value: String,
     pub passed: bool,
 }
 
@@ -65,6 +75,17 @@ impl RunOutcome {
                 passed: t.passed,
             })
             .collect();
+        let assertions: Vec<AssertionOutcome> = run
+            .tests
+            .assertions
+            .into_iter()
+            .map(|a| AssertionOutcome {
+                expression: a.expression,
+                operator: a.operator,
+                value: a.value,
+                passed: a.passed,
+            })
+            .collect();
         Self {
             name: name.to_owned(),
             method: run.request.method.as_str().to_owned(),
@@ -74,9 +95,11 @@ impl RunOutcome {
             passed: error.is_none()
                 && response.status > 0
                 && response.status < 400
-                && tests.iter().all(|t| t.passed),
+                && tests.iter().all(|t| t.passed)
+                && assertions.iter().all(|a| a.passed),
             error,
             tests,
+            assertions,
         }
     }
 }
@@ -143,10 +166,25 @@ pub async fn run_collection(
                 },
             );
             let before = scoped.as_ref().map(|e| e.variables.clone());
+            let scopes = nyawit_core::script::VarScopes {
+                collection: collection
+                    .collection
+                    .variables
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+                ..Default::default()
+            };
             let run = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
-                run = runner.run(&Engine, global, request, scoped.as_mut()) => Some(run),
+                run = runner.run_scoped(
+                    Engine::shared(),
+                    global,
+                    request,
+                    scoped.as_mut(),
+                    &scopes,
+                ) => Some(run),
             };
             let Some(run) = run else {
                 cancelled = true;
@@ -466,6 +504,7 @@ mod tests {
             passed: error.is_none() && status > 0 && status < 400 && tests.iter().all(|t| t.passed),
             error,
             tests,
+            assertions: Vec::new(),
         }
     }
 

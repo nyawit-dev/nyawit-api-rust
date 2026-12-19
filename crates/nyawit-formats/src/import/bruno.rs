@@ -24,7 +24,9 @@ use std::str::FromStr;
 use serde_json::{Value, json};
 
 use nyawit_core::domain::{
-    collection::{Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest},
+    collection::{
+        Assertion, Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest,
+    },
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
@@ -876,7 +878,14 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
     };
 
     let defaults = field(&root, "request").cloned().unwrap_or(Value::Null);
-    let inherited = importer.defaults(&defaults, &root, &Inherited::default());
+    // A single request file's own runtime scripts are the request's, not
+    // collection defaults it also inherits: reading them as both ran
+    // every script twice.
+    let inherited = if single_request {
+        Inherited::default()
+    } else {
+        importer.defaults(&defaults, &root, &Inherited::default())
+    };
     // Collection-scope variables (`request.variables` at the root, as
     // Bruno's collection defaults carry them) belong to the collection
     // itself — the middle variable layer — with their descriptions.
@@ -1157,6 +1166,7 @@ impl YamlImporter {
         let (pre, post) = self.scripts(item, &name);
         req.pre_request_script = join_scripts(&inherited.pre_scripts, &pre);
         req.test_script = join_scripts(&inherited.post_scripts, &post);
+        req.assertions = yaml_assertions(item);
         if let Some(docs) = field(item, "docs") {
             warn_docs(&mut self.warnings, &name, &text_of(Some(docs)));
         }
@@ -1169,8 +1179,8 @@ impl YamlImporter {
         Some(req)
     }
 
-    /// The pre-request and post-response/test scripts of an item, with its
-    /// assertions kept as comments after the tests.
+    /// The pre-request and post-response/test scripts of an item. Its
+    /// declarative assertions are read separately ([`yaml_assertions`]).
     #[allow(clippy::too_many_lines)]
     fn scripts(&mut self, item: &Value, name: &str) -> (String, String) {
         let runtime = field(item, "runtime").cloned().unwrap_or(Value::Null);
@@ -1264,30 +1274,38 @@ impl YamlImporter {
         }
         pre_vars.extend(pre);
         pre = pre_vars;
-        if let Some(assertions) = field(&runtime, "assertions").and_then(Value::as_array) {
-            let rows: Vec<String> = assertions
-                .iter()
-                .filter(|a| a.get("disabled").and_then(Value::as_bool) != Some(true))
-                .map(|a| {
-                    format!(
-                        "// Bruno assertion: {} {} {}",
-                        text_of(field(a, "expression")),
-                        text_of(field(a, "operator")),
-                        text_of(field(a, "value"))
-                    )
-                })
-                .collect();
-            if !rows.is_empty() {
-                if !name.is_empty() {
-                    self.warnings.push(format!(
-                        "\"{name}\" has Bruno assertions, which were kept as comments in its test script"
-                    ));
-                }
-                post.push(rows.join("\n"));
-            }
-        }
         (join_scripts(&pre, ""), join_scripts(&post, ""))
     }
+}
+
+/// An item's declarative assertions (`runtime.assertions`), Bruno's
+/// Assert-tab rows: expression, operator, value, `disabled: true` when
+/// off. A row without an expression is dropped.
+fn yaml_assertions(item: &Value) -> Vec<Assertion> {
+    let runtime = field(item, "runtime").cloned().unwrap_or(Value::Null);
+    let Some(assertions) = field(&runtime, "assertions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    assertions
+        .iter()
+        .filter_map(|a| {
+            let expression = text_of(field(a, "expression"));
+            if expression.is_empty() {
+                return None;
+            }
+            let operator = text_of(field(a, "operator"));
+            Some(Assertion {
+                expression,
+                operator: if operator.is_empty() {
+                    "eq".to_owned()
+                } else {
+                    operator
+                },
+                value: text_of(field(a, "value")),
+                enabled: a.get("disabled").and_then(Value::as_bool) != Some(true),
+            })
+        })
+        .collect()
 }
 
 /// Whether a runtime phase runs after the response.
@@ -2515,8 +2533,29 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
     if !req.test_script.is_empty() {
         scripts.push(json!({ "type": "tests", "code": req.test_script }));
     }
-    if !scripts.is_empty() {
-        item["runtime"] = json!({ "scripts": scripts });
+    let assertions: Vec<Value> = req
+        .assertions
+        .iter()
+        .map(|a| {
+            let mut row = json!({ "expression": a.expression, "operator": a.operator });
+            if !a.value.is_empty() {
+                row["value"] = json!(a.value);
+            }
+            if !a.enabled {
+                row["disabled"] = json!(true);
+            }
+            row
+        })
+        .collect();
+    if !scripts.is_empty() || !assertions.is_empty() {
+        let mut runtime = json!({});
+        if !scripts.is_empty() {
+            runtime["scripts"] = json!(scripts);
+        }
+        if !assertions.is_empty() {
+            runtime["assertions"] = json!(assertions);
+        }
+        item["runtime"] = runtime;
     }
     if !req.examples.is_empty() {
         item["examples"] = yaml_examples_value(&req.examples);
@@ -2793,6 +2832,34 @@ http:
     }
 
     #[test]
+    fn scripts_and_assertions_round_trip_through_yaml() {
+        let mut req = SavedRequest::new_in("c".into(), "Ping".into());
+        req.url = "https://x.io/ping".into();
+        req.pre_request_script = "bru.setVar('a', 1);".into();
+        req.test_script = "test('ok', () => expect(res.status).to.equal(200));".into();
+        req.assertions = vec![
+            Assertion::new("res.status".into(), "eq".into(), "200".into()),
+            Assertion::new("res.body.ok".into(), "isTruthy".into(), String::new()),
+            Assertion {
+                enabled: false,
+                ..Assertion::new("res.status".into(), "eq".into(), "500".into())
+            },
+        ];
+        let collection = ImportedCollection {
+            collection: Collection::new("C".into()),
+            requests: vec![req.clone()],
+            groups: Vec::new(),
+        };
+        let text = export_yaml(&collection, WITH_SECRETS);
+        assert!(text.contains("assertions:"), "{text}");
+        let outcome = import_yaml(&text).expect("imports");
+        let back = &outcome.collections[0].requests[0];
+        assert_eq!(back.pre_request_script, req.pre_request_script);
+        assert_eq!(back.test_script, req.test_script);
+        assert_eq!(back.assertions, req.assertions);
+    }
+
+    #[test]
     fn a_yaml_export_imports_back_with_its_tree_and_environments() {
         let outcome = import_yaml(&fixture("bruno-opencollection.yml")).expect("imports");
         let ic = &outcome.collections[0];
@@ -2892,10 +2959,14 @@ http:
                 .test_script
                 .contains("bru.setEnvVar(\"savedToken\", res.body.token);")
         );
-        assert!(
-            nested
-                .test_script
-                .contains("// Bruno assertion: res.status eq 200")
+        assert_eq!(
+            nested.assertions,
+            [Assertion {
+                expression: "res.status".into(),
+                operator: "eq".into(),
+                value: "200".into(),
+                enabled: true,
+            }]
         );
 
         let digest = request(ic, "Digest File");

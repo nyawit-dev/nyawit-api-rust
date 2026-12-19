@@ -1,6 +1,6 @@
 [package]
 name = "nyawit-script"
-description = "Nyawit API's pre-request and test scripts, run by nyawit-engine"
+description = "Nyawit API's pre-request and test scripts: JavaScript with Bruno's API, and the legacy nyawit-engine language"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,6 +10,13 @@ publish.workspace = true
 [dependencies]
 nyawit-core.workspace = true
 nyawit-engine.workspace = true
+rquickjs.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+nyawit-http.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

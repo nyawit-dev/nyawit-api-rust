@@ -269,6 +269,70 @@ pub struct SavedRequest {
     /// request's YAML file under `examples:`. Absent when none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<RequestExample>,
+    /// Declarative assertions, as Bruno's Assert tab holds them: an
+    /// expression (`res.status`), an operator (`eq`, `gt`, `isTruthy`, …)
+    /// and the value it is compared with. Absent when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assertions: Vec<Assertion>,
+}
+
+/// One declarative assertion on a request, Bruno's Assert-tab row. The
+/// expression is JavaScript over `res`/`req`/`bru` and the variables in
+/// scope; `operator` is one of Bruno's (`eq`, `neq`, `gt`, `gte`, `lt`,
+/// `lte`, `in`, `notIn`, `contains`, `notContains`, `length`, `matches`,
+/// `notMatches`, `startsWith`, `endsWith`, `between`, and the unary
+/// `isEmpty` … `isArray`); `value` is the right-hand side as typed, empty
+/// for the unary operators.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assertion {
+    pub expression: String,
+    pub operator: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    /// A disabled assertion is kept but not run. Absent (enabled) in the
+    /// file unless it is off, as Bruno writes `disabled: true`.
+    #[serde(default = "enabled_by_default", skip_serializing_if = "is_enabled")]
+    pub enabled: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_enabled(enabled: &bool) -> bool {
+    *enabled
+}
+
+impl Assertion {
+    /// An enabled assertion, as the Assert tab's new row starts.
+    pub fn new(expression: String, operator: String, value: String) -> Self {
+        Self {
+            expression,
+            operator,
+            value,
+            enabled: true,
+        }
+    }
+
+    /// Whether `operator` takes no value (Bruno's unary operators).
+    pub fn is_unary(&self) -> bool {
+        matches!(
+            self.operator.as_str(),
+            "isEmpty"
+                | "isNotEmpty"
+                | "isNull"
+                | "isUndefined"
+                | "isDefined"
+                | "isTruthy"
+                | "isFalsy"
+                | "isJson"
+                | "isNumber"
+                | "isString"
+                | "isBoolean"
+                | "isArray"
+        )
+    }
 }
 
 /// One saved response example on a request (Bruno's response examples):
@@ -417,6 +481,7 @@ impl SavedRequest {
             oauth_password: String::new(),
             oauth1_include_body_hash: false,
             examples: Vec::new(),
+            assertions: Vec::new(),
         }
     }
 }

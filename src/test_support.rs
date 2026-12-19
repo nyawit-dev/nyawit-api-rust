@@ -154,6 +154,7 @@ pub fn full_tab() -> TabSnapshot {
         oauth_refresh_token: r.oauth_refresh_token,
         oauth_expires_at: r.oauth_expires_at,
         examples: r.examples.clone(),
+        assertions: r.assertions.clone(),
         example: None,
         pre_request_script: r.pre_request_script,
         test_script: r.test_script,
@@ -206,6 +207,7 @@ pub fn scratch_tab() -> TabSnapshot {
         modified: false,
         timeout_ms: None,
         examples: Vec::new(),
+        assertions: Vec::new(),
         example: None,
     }
 }

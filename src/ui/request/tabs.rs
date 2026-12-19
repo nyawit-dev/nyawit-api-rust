@@ -19,24 +19,27 @@ use crate::ui::components::{icon_button, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
 
-const TABS: [RequestTab; 5] = [
+const TABS: [RequestTab; 6] = [
     RequestTab::Params,
     RequestTab::Headers,
     RequestTab::Body,
     RequestTab::Auth,
+    RequestTab::Assert,
     RequestTab::Scripts,
 ];
 
 /// `Tab::new` borrows its label for `'static`, but `t!` returns an owned
 /// string, so each locale's label is leaked once into these cells.
-static TAB_LABELS_EN: [OnceLock<&'static str>; 5] = [
+static TAB_LABELS_EN: [OnceLock<&'static str>; 6] = [
+    OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
 ];
-static TAB_LABELS_ID: [OnceLock<&'static str>; 5] = [
+static TAB_LABELS_ID: [OnceLock<&'static str>; 6] = [
+    OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
     OnceLock::new(),
@@ -45,14 +48,15 @@ static TAB_LABELS_ID: [OnceLock<&'static str>; 5] = [
 ];
 
 fn tab_label(kind: &RequestTab) -> &'static str {
-    // Only the five TABS kinds are ever labelled here; the Settings and
+    // Only the six TABS kinds are ever labelled here; the Settings and
     // WebSocket variants exist for other surfaces and keep English names.
     let index = match kind {
         RequestTab::Params => 0,
         RequestTab::Headers => 1,
         RequestTab::Body => 2,
         RequestTab::Auth => 3,
-        RequestTab::Scripts => 4,
+        RequestTab::Assert => 4,
+        RequestTab::Scripts => 5,
         RequestTab::Settings => return "Settings",
         RequestTab::WebSocket => return "WebSocket",
     };
@@ -69,6 +73,7 @@ fn tab_label(kind: &RequestTab) -> &'static str {
                 RequestTab::Headers => t!("request.tab.headers").to_string(),
                 RequestTab::Body => t!("request.tab.body").to_string(),
                 RequestTab::Auth => t!("request.tab.auth").to_string(),
+                RequestTab::Assert => t!("request.tab.assert").to_string(),
                 RequestTab::Scripts => t!("request.tab.scripts").to_string(),
                 // Unreachable: the index match above returns for these.
                 RequestTab::Settings | RequestTab::WebSocket => unreachable!(),
@@ -137,6 +142,7 @@ fn count(tab: &RequestTabState, kind: &RequestTab) -> usize {
             .iter()
             .filter(|h| h.enabled && !h.key.is_empty())
             .count(),
+        RequestTab::Assert => tab.assertions.iter().filter(|a| a.enabled).count(),
         _ => 0,
     }
 }

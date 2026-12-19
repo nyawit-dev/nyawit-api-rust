@@ -10,11 +10,13 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use nyawit_core::domain::collection::Assertion;
 use nyawit_core::domain::collection::SavedRequest;
-use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::Request;
 use nyawit_core::run::{Runner, SendOptions};
-use nyawit_core::script::{Effect, ScriptError, ScriptHost, ScriptInput};
+use nyawit_core::script::{
+    AssertionResult, Effect, ScriptError, ScriptHost, ScriptInput, VarScopes,
+};
 use nyawit_http::{ReqwestTransport, TlsOptions, try_build_client};
 use nyawit_script::Engine;
 
@@ -67,17 +69,28 @@ impl log::Log for StderrLog {
     fn flush(&self) {}
 }
 
-/// The scripting engine, or nothing with `--no-scripts`.
+/// The scripting engine, or nothing with `--no-scripts`. One engine for
+/// the whole run, so `bru.setVar` runtime variables carry between
+/// requests, as Bruno's do.
 struct Scripting {
     enabled: bool,
+    engine: Engine,
 }
 
 impl ScriptHost for Scripting {
     fn run(&self, source: &str, input: ScriptInput) -> Result<Vec<Effect>, ScriptError> {
         if self.enabled {
-            Engine.run(source, input)
+            self.engine.run(source, input)
         } else {
             Ok(Vec::new())
+        }
+    }
+
+    fn assertions(&self, assertions: &[Assertion], input: ScriptInput) -> Vec<AssertionResult> {
+        if self.enabled {
+            self.engine.assertions(assertions, input)
+        } else {
+            Vec::new()
         }
     }
 }
@@ -93,11 +106,22 @@ fn write_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> R
 /// how many failed.
 fn run(options: &RunOptions) -> Result<usize, String> {
     let loaded = source::load(options)?;
-    let requests: Vec<&SavedRequest> = loaded
+    let requests: Vec<(&SavedRequest, Vec<(String, String)>)> = loaded
         .collections
         .iter()
-        .flat_map(ImportedCollection::all_requests)
-        .filter(|r| {
+        .flat_map(|collection| {
+            let variables: Vec<(String, String)> = collection
+                .collection
+                .variables
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            collection
+                .all_requests()
+                .into_iter()
+                .map(move |r| (r, variables.clone()))
+        })
+        .filter(|(r, _)| {
             options
                 .request
                 .as_ref()
@@ -130,13 +154,43 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     let output_error = |e: io::Error| format!("cannot write the results: {e}");
     let host = Scripting {
         enabled: options.scripts,
+        engine: Engine::new(),
     };
     let mut env = loaded.env;
     let mut out = io::stdout().lock();
     let mut outcomes = Vec::with_capacity(requests.len());
-    for saved in requests {
+    let mut collection_vars_by_id: std::collections::HashMap<String, Vec<(String, String)>> =
+        std::collections::HashMap::new();
+    for (saved, initial_vars) in requests {
+        let mut collection_vars = collection_vars_by_id
+            .get(&saved.collection_id)
+            .cloned()
+            .unwrap_or(initial_vars);
         let request = Request::from(saved.clone());
-        let run = runtime.block_on(runner.run(&host, &loaded.global, request, Some(&mut env)));
+        let scopes = VarScopes {
+            collection: collection_vars.clone(),
+            ..VarScopes::default()
+        };
+        let run = runtime.block_on(runner.run_scoped(
+            &host,
+            &loaded.global,
+            request,
+            Some(&mut env),
+            &scopes,
+        ));
+        // Collection variables a script set carry to the next request.
+        for (name, value) in run
+            .pre_request
+            .collection_var_changes
+            .iter()
+            .chain(run.tests.collection_var_changes.iter())
+        {
+            collection_vars.retain(|(key, _)| key != name);
+            if let Some(value) = value {
+                collection_vars.push((name.clone(), value.clone()));
+            }
+        }
+        collection_vars_by_id.insert(saved.collection_id.clone(), collection_vars);
         let outcome = Outcome::new(&saved.name, run);
         if !options.json {
             report::line(&mut out, &outcome).map_err(output_error)?;

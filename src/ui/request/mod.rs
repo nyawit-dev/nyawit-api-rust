@@ -1,3 +1,4 @@
+pub mod assert;
 pub mod auth;
 pub mod body;
 pub mod cell;
