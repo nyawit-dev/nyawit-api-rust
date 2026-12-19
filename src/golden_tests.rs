@@ -228,6 +228,19 @@ fn legacy_saved_request_reads_with_defaults() {
 }
 
 #[test]
+fn pre_enterprise_auth_saved_request_reads_with_empty_auth_fields() {
+    // The full request as Dec 2026 wrote it, before Digest/NTLM/AWS
+    // SigV4/OAuth1 and the OAuth2 grant fields existed.
+    let r: SavedRequest = decode("legacy/saved_request_full_2026_12.json");
+    assert_eq!(r.digest_user, "");
+    assert_eq!(r.ntlm_domain, "");
+    assert_eq!(r.aws_access_key_id, "");
+    assert_eq!(r.oauth1_consumer_key, "");
+    assert_eq!(r.oauth_grant, "");
+    assert!(!r.oauth1_include_body_hash);
+}
+
+#[test]
 fn legacy_saved_request_resaves_to_golden() {
     let r: SavedRequest = decode("legacy/saved_request_2026_08.json");
     assert_golden("legacy_saved_request_2026_08.resaved.json", &as_written(&r));
@@ -565,7 +578,42 @@ fn legacy_git_collection_with_secrets_keeps_them() {
     let mut loaded = vcs::load_collections_from(repo.path()).unwrap().collections;
     assert_eq!(loaded.len(), 1);
     vcs::keep_local_secrets(&mut loaded[0], &[]);
-    assert_is_sample_collection(&loaded[0]);
+    // The legacy file predates the enterprise-auth fields, so they
+    // load empty; everything else, secrets included, is the sample.
+    let mut expected = sample_collection();
+    for req in expected.all_requests_mut() {
+        req.digest_user.clear();
+        req.digest_pass.clear();
+        req.ntlm_user.clear();
+        req.ntlm_pass.clear();
+        req.ntlm_domain.clear();
+        req.aws_access_key_id.clear();
+        req.aws_secret_access_key.clear();
+        req.aws_session_token.clear();
+        req.aws_service.clear();
+        req.aws_region.clear();
+        req.aws_profile_name.clear();
+        req.oauth1_consumer_key.clear();
+        req.oauth1_consumer_secret.clear();
+        req.oauth1_access_token.clear();
+        req.oauth1_access_token_secret.clear();
+        req.oauth1_callback_url.clear();
+        req.oauth1_verifier.clear();
+        req.oauth1_signature_method.clear();
+        req.oauth1_private_key.clear();
+        req.oauth1_private_key_type.clear();
+        req.oauth1_timestamp.clear();
+        req.oauth1_nonce.clear();
+        req.oauth1_version.clear();
+        req.oauth1_realm.clear();
+        req.oauth1_placement.clear();
+        req.oauth_grant.clear();
+        req.oauth_credentials_placement.clear();
+        req.oauth_username.clear();
+        req.oauth_password.clear();
+        req.oauth1_include_body_hash = false;
+    }
+    assert_matches_sample(&loaded[0], &expected);
 }
 
 #[test]

@@ -685,6 +685,51 @@ fn apply_native_auth(
             req.oauth_client_secret = text("client_secret");
             req.oauth_scopes = scopes_text(auth.get("scopes"));
             req.oauth_access_token = first_text(auth, &["access_token", "accessToken", "token"]);
+            req.oauth_grant = text("grant");
+            req.oauth_credentials_placement = text("credentials_placement");
+            req.oauth_username = text("username");
+            req.oauth_password = text("password");
+        }
+        "digest" => {
+            req.auth_type = AuthType::Digest;
+            req.digest_user = first_text(auth, &["username", "user"]);
+            req.digest_pass = first_text(auth, &["password", "pass"]);
+        }
+        "ntlm" => {
+            req.auth_type = AuthType::Ntlm;
+            req.ntlm_user = first_text(auth, &["username", "user"]);
+            req.ntlm_pass = first_text(auth, &["password", "pass"]);
+            req.ntlm_domain = text("domain");
+        }
+        "awsv4" => {
+            req.auth_type = AuthType::AwsV4;
+            req.aws_access_key_id = text("access_key_id");
+            req.aws_secret_access_key = text("secret_access_key");
+            req.aws_session_token = text("session_token");
+            req.aws_service = text("service");
+            req.aws_region = text("region");
+            req.aws_profile_name = text("profile_name");
+        }
+        "oauth1" => {
+            req.auth_type = AuthType::OAuth1;
+            req.oauth1_consumer_key = text("consumer_key");
+            req.oauth1_consumer_secret = text("consumer_secret");
+            req.oauth1_access_token = text("access_token");
+            req.oauth1_access_token_secret = text("access_token_secret");
+            req.oauth1_callback_url = text("callback_url");
+            req.oauth1_verifier = text("verifier");
+            req.oauth1_signature_method = text("signature_method");
+            req.oauth1_private_key = text("private_key");
+            req.oauth1_private_key_type = text("private_key_type");
+            req.oauth1_timestamp = text("timestamp");
+            req.oauth1_nonce = text("nonce");
+            req.oauth1_version = text("version");
+            req.oauth1_realm = text("realm");
+            req.oauth1_placement = text("placement");
+            req.oauth1_include_body_hash = auth
+                .get("include_body_hash")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         }
         "jwt" | "jwt-user" | "jwtuser" => {
             req.auth_type = AuthType::JwtUser;
@@ -1480,6 +1525,48 @@ fn native_auth_value(request: &SavedRequest) -> Value {
             "client_secret": request.oauth_client_secret,
             "scopes": request.oauth_scopes,
             "access_token": request.oauth_access_token,
+            "grant": request.oauth_grant,
+            "credentials_placement": request.oauth_credentials_placement,
+            "username": request.oauth_username,
+            "password": request.oauth_password,
+        }),
+        AuthType::Digest => json!({
+            "kind": "digest",
+            "username": request.digest_user,
+            "password": request.digest_pass,
+        }),
+        AuthType::Ntlm => json!({
+            "kind": "ntlm",
+            "username": request.ntlm_user,
+            "password": request.ntlm_pass,
+            "domain": request.ntlm_domain,
+        }),
+        AuthType::AwsV4 => json!({
+            "kind": "awsv4",
+            "access_key_id": request.aws_access_key_id,
+            "secret_access_key": request.aws_secret_access_key,
+            "session_token": request.aws_session_token,
+            "service": request.aws_service,
+            "region": request.aws_region,
+            "profile_name": request.aws_profile_name,
+        }),
+        AuthType::OAuth1 => json!({
+            "kind": "oauth1",
+            "consumer_key": request.oauth1_consumer_key,
+            "consumer_secret": request.oauth1_consumer_secret,
+            "access_token": request.oauth1_access_token,
+            "access_token_secret": request.oauth1_access_token_secret,
+            "callback_url": request.oauth1_callback_url,
+            "verifier": request.oauth1_verifier,
+            "signature_method": request.oauth1_signature_method,
+            "private_key": request.oauth1_private_key,
+            "private_key_type": request.oauth1_private_key_type,
+            "timestamp": request.oauth1_timestamp,
+            "nonce": request.oauth1_nonce,
+            "version": request.oauth1_version,
+            "realm": request.oauth1_realm,
+            "placement": request.oauth1_placement,
+            "include_body_hash": request.oauth1_include_body_hash,
         }),
         AuthType::JwtUser => json!({
             "kind": "jwt",

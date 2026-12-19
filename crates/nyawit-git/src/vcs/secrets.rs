@@ -39,6 +39,24 @@ fn merge(theirs: &mut SavedRequest, mine: &SavedRequest) {
     keep(&mut theirs.oauth_client_secret, &mine.oauth_client_secret);
     keep(&mut theirs.oauth_access_token, &mine.oauth_access_token);
     keep(&mut theirs.oauth_refresh_token, &mine.oauth_refresh_token);
+    keep(&mut theirs.digest_pass, &mine.digest_pass);
+    keep(&mut theirs.ntlm_pass, &mine.ntlm_pass);
+    keep(
+        &mut theirs.aws_secret_access_key,
+        &mine.aws_secret_access_key,
+    );
+    keep(&mut theirs.aws_session_token, &mine.aws_session_token);
+    keep(
+        &mut theirs.oauth1_consumer_secret,
+        &mine.oauth1_consumer_secret,
+    );
+    keep(&mut theirs.oauth1_access_token, &mine.oauth1_access_token);
+    keep(
+        &mut theirs.oauth1_access_token_secret,
+        &mine.oauth1_access_token_secret,
+    );
+    keep(&mut theirs.oauth1_private_key, &mine.oauth1_private_key);
+    keep(&mut theirs.oauth_password, &mine.oauth_password);
     if theirs.oauth_expires_at.is_none() {
         theirs.oauth_expires_at = mine.oauth_expires_at;
     }

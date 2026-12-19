@@ -357,6 +357,44 @@ impl PickedFile {
     }
 }
 
+/// One enterprise-auth text field (Digest, NTLM, AWS `SigV4`, OAuth 1.0,
+/// and the `OAuth2` grant fields), edited through
+/// [`RequestMsg::AuthFieldChanged`] instead of a variant per field.
+/// `OAuth1IncludeBodyHash` carries `"true"`/`"false"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthField {
+    DigestUser,
+    DigestPass,
+    NtlmUser,
+    NtlmPass,
+    NtlmDomain,
+    AwsAccessKeyId,
+    AwsSecretAccessKey,
+    AwsSessionToken,
+    AwsService,
+    AwsRegion,
+    AwsProfileName,
+    Oauth1ConsumerKey,
+    Oauth1ConsumerSecret,
+    Oauth1AccessToken,
+    Oauth1AccessTokenSecret,
+    Oauth1CallbackUrl,
+    Oauth1Verifier,
+    Oauth1SignatureMethod,
+    Oauth1PrivateKey,
+    Oauth1PrivateKeyType,
+    Oauth1Timestamp,
+    Oauth1Nonce,
+    Oauth1Version,
+    Oauth1Realm,
+    Oauth1Placement,
+    OauthGrant,
+    OauthCredentialsPlacement,
+    OauthUsername,
+    OauthPassword,
+    OAuth1IncludeBodyHash,
+}
+
 #[derive(Debug, Clone)]
 pub enum RequestMsg {
     UrlChanged(String),
@@ -442,6 +480,8 @@ pub enum RequestMsg {
     OAuthClientSecretChanged(String),
     OAuthScopesChanged(String),
     OAuthAccessTokenChanged(String),
+    /// An enterprise-auth field edited; see [`AuthField`].
+    AuthFieldChanged(AuthField, String),
     // Form file upload
     FormFieldTypeToggled(String),
     FormFieldPickFile(String),

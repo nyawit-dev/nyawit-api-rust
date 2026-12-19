@@ -430,6 +430,10 @@ struct PostmanAuth {
     basic: Option<AuthSettings>,
     apikey: Option<AuthSettings>,
     jwt: Option<AuthSettings>,
+    digest: Option<AuthSettings>,
+    ntlm: Option<AuthSettings>,
+    awsv4: Option<AuthSettings>,
+    oauth1: Option<AuthSettings>,
 }
 
 /// One scheme's settings: v2.1 writes a `[{"key", "value"}]` list, v2.0 a
@@ -1114,11 +1118,38 @@ enum Auth {
         secret: String,
         subject: String,
     },
+    Digest {
+        user: String,
+        pass: String,
+    },
+    Ntlm {
+        user: String,
+        pass: String,
+        domain: String,
+    },
+    AwsV4 {
+        access_key_id: String,
+        secret_access_key: String,
+        session_token: String,
+        service: String,
+        region: String,
+    },
+    OAuth1 {
+        consumer_key: String,
+        consumer_secret: String,
+        access_token: String,
+        access_token_secret: String,
+        signature_method: String,
+        timestamp: String,
+        nonce: String,
+        version: String,
+        realm: String,
+    },
 }
 
 impl Auth {
     /// `auth` as Nyawit API sends it, or `None` for a scheme it can't send
-    /// (oauth2, digest, awsv4, …).
+    /// (oauth2's browser flow, edgegrid, …).
     fn from_postman(auth: &PostmanAuth) -> Option<Self> {
         let setting = |settings: &Option<AuthSettings>, key: &str| {
             settings
@@ -1145,6 +1176,33 @@ impl Auth {
                 },
             }),
             "jwt" => jwt_from_postman(auth.jwt.as_ref()),
+            "digest" => Some(Self::Digest {
+                user: setting(&auth.digest, "username"),
+                pass: setting(&auth.digest, "password"),
+            }),
+            "ntlm" => Some(Self::Ntlm {
+                user: setting(&auth.ntlm, "username"),
+                pass: setting(&auth.ntlm, "password"),
+                domain: setting(&auth.ntlm, "domain"),
+            }),
+            "awsv4" => Some(Self::AwsV4 {
+                access_key_id: setting(&auth.awsv4, "accessKey"),
+                secret_access_key: setting(&auth.awsv4, "secretKey"),
+                session_token: setting(&auth.awsv4, "sessionToken"),
+                service: setting(&auth.awsv4, "service"),
+                region: setting(&auth.awsv4, "region"),
+            }),
+            "oauth1" => Some(Self::OAuth1 {
+                consumer_key: setting(&auth.oauth1, "consumerKey"),
+                consumer_secret: setting(&auth.oauth1, "consumerSecret"),
+                access_token: setting(&auth.oauth1, "token"),
+                access_token_secret: setting(&auth.oauth1, "tokenSecret"),
+                signature_method: setting(&auth.oauth1, "signatureMethod"),
+                timestamp: setting(&auth.oauth1, "timestamp"),
+                nonce: setting(&auth.oauth1, "nonce"),
+                version: setting(&auth.oauth1, "version"),
+                realm: setting(&auth.oauth1, "realm"),
+            }),
             _ => None,
         }
     }
@@ -1175,6 +1233,53 @@ impl Auth {
                 req.jwt_secret = secret;
                 req.jwt_subject = subject;
                 AuthType::JwtUser
+            }
+            Self::Digest { user, pass } => {
+                req.digest_user = user;
+                req.digest_pass = pass;
+                AuthType::Digest
+            }
+            Self::Ntlm { user, pass, domain } => {
+                req.ntlm_user = user;
+                req.ntlm_pass = pass;
+                req.ntlm_domain = domain;
+                AuthType::Ntlm
+            }
+            Self::AwsV4 {
+                access_key_id,
+                secret_access_key,
+                session_token,
+                service,
+                region,
+            } => {
+                req.aws_access_key_id = access_key_id;
+                req.aws_secret_access_key = secret_access_key;
+                req.aws_session_token = session_token;
+                req.aws_service = service;
+                req.aws_region = region;
+                AuthType::AwsV4
+            }
+            Self::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                access_token,
+                access_token_secret,
+                signature_method,
+                timestamp,
+                nonce,
+                version,
+                realm,
+            } => {
+                req.oauth1_consumer_key = consumer_key;
+                req.oauth1_consumer_secret = consumer_secret;
+                req.oauth1_access_token = access_token;
+                req.oauth1_access_token_secret = access_token_secret;
+                req.oauth1_signature_method = signature_method;
+                req.oauth1_timestamp = timestamp;
+                req.oauth1_nonce = nonce;
+                req.oauth1_version = version;
+                req.oauth1_realm = realm;
+                AuthType::OAuth1
             }
         };
     }
@@ -1496,6 +1601,45 @@ fn export_auth(req: &SavedRequest) -> Value {
                 setting("payload", &json!({ "sub": req.jwt_subject }).to_string()),
                 setting("addTokenTo", "header"),
                 setting("headerPrefix", "Bearer"),
+            ],
+        }),
+        AuthType::Digest => json!({
+            "type": "digest",
+            "digest": [
+                setting("username", &req.digest_user),
+                setting("password", &req.digest_pass),
+            ],
+        }),
+        AuthType::Ntlm => json!({
+            "type": "ntlm",
+            "ntlm": [
+                setting("username", &req.ntlm_user),
+                setting("password", &req.ntlm_pass),
+                setting("domain", &req.ntlm_domain),
+            ],
+        }),
+        AuthType::AwsV4 => json!({
+            "type": "awsv4",
+            "awsv4": [
+                setting("accessKey", &req.aws_access_key_id),
+                setting("secretKey", &req.aws_secret_access_key),
+                setting("region", &req.aws_region),
+                setting("service", &req.aws_service),
+                setting("sessionToken", &req.aws_session_token),
+            ],
+        }),
+        AuthType::OAuth1 => json!({
+            "type": "oauth1",
+            "oauth1": [
+                setting("consumerKey", &req.oauth1_consumer_key),
+                setting("consumerSecret", &req.oauth1_consumer_secret),
+                setting("token", &req.oauth1_access_token),
+                setting("tokenSecret", &req.oauth1_access_token_secret),
+                setting("signatureMethod", &req.oauth1_signature_method),
+                setting("timestamp", &req.oauth1_timestamp),
+                setting("nonce", &req.oauth1_nonce),
+                setting("version", &req.oauth1_version),
+                setting("realm", &req.oauth1_realm),
             ],
         }),
         AuthType::OAuth2 => json!({
@@ -2258,6 +2402,26 @@ mod import_export_tests {
                 r.oauth_client_id.as_str(),
                 r.oauth_client_secret.as_str(),
             ],
+            AuthType::Digest => vec![r.digest_user.as_str(), r.digest_pass.as_str()],
+            AuthType::Ntlm => vec![
+                r.ntlm_user.as_str(),
+                r.ntlm_pass.as_str(),
+                r.ntlm_domain.as_str(),
+            ],
+            AuthType::AwsV4 => vec![
+                r.aws_access_key_id.as_str(),
+                r.aws_secret_access_key.as_str(),
+                r.aws_session_token.as_str(),
+                r.aws_service.as_str(),
+                r.aws_region.as_str(),
+            ],
+            AuthType::OAuth1 => vec![
+                r.oauth1_consumer_key.as_str(),
+                r.oauth1_consumer_secret.as_str(),
+                r.oauth1_access_token.as_str(),
+                r.oauth1_access_token_secret.as_str(),
+                r.oauth1_signature_method.as_str(),
+            ],
         };
         (r.auth_type.clone(), settings)
     }
@@ -2282,6 +2446,10 @@ mod import_export_tests {
             AuthType::Basic,
             AuthType::ApiKey,
             AuthType::JwtUser,
+            AuthType::Digest,
+            AuthType::Ntlm,
+            AuthType::AwsV4,
+            AuthType::OAuth1,
         ] {
             assert!(covered.contains(&auth), "{auth:?} not exercised");
         }
@@ -2412,10 +2580,20 @@ mod import_export_tests {
         }"#;
         let (ic, warnings) = convert(serde_json::from_str(text).unwrap());
         assert_eq!(ic.all_requests().len(), 4);
-        assert!(
+        assert_eq!(
             ic.all_requests()
                 .iter()
-                .all(|r| r.auth_type == AuthType::None)
+                .filter(|r| r.auth_type == AuthType::None)
+                .count(),
+            3
+        );
+        assert_eq!(
+            ic.all_requests()
+                .iter()
+                .find(|r| r.name == "Inside")
+                .unwrap()
+                .auth_type,
+            AuthType::AwsV4
         );
         let dropped = |item: &str, kind: &str| {
             format!(
@@ -2426,7 +2604,6 @@ mod import_export_tests {
             warnings,
             [
                 dropped("OAuth", "oauth2"),
-                dropped("Signed", "awsv4"),
                 dropped("RS256", "jwt"),
                 dropped("Claims", "jwt"),
             ]

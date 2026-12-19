@@ -45,6 +45,8 @@ flate2 = "1"
 futures-util = "0.3"
 git2 = { version = "0.21", features = ["vendored-libgit2", "vendored-openssl"] }
 hmac = "0.13"
+md-5 = "0.11"
+sha1 = "0.11"
 log = "0.4"
 # gRPC client (reflection + dynamic unary calls; see nyawit-http::grpc).
 # The 0.13 line keeps the prost codec inside tonic itself; 0.14 splits it

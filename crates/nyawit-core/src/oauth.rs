@@ -242,6 +242,12 @@ static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// through the `uuid` crate Nyawit already depends on; only if both were
 /// unavailable, a SHA-256 over the time, the pid and a counter — unique
 /// per call, but predictable, so it stays a last resort.
+/// Random bytes for nonces and challenges (Digest cnonce, OAuth 1.0
+/// nonce, the NTLM client challenge).
+pub fn random_bytes() -> [u8; 32] {
+    random_bytes_32()
+}
+
 fn random_bytes_32() -> [u8; 32] {
     let mut buf = [0u8; 32];
     if fill_os_random(&mut buf) {

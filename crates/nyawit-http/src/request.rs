@@ -16,6 +16,9 @@ use crate::response::ACCEPTED_ENCODINGS;
 /// A request ready to send.
 pub(crate) struct Built {
     pub(crate) request: reqwest::Request,
+    /// The resolved auth, for signing and challenge schemes the header
+    /// alone does not settle.
+    pub(crate) auth: Auth<String>,
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
@@ -41,6 +44,7 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
         .map_err(SendError::Transport)?;
     Ok(Built {
         request,
+        auth,
         has_payload,
     })
 }

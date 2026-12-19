@@ -174,6 +174,96 @@ pub struct SavedRequest {
     /// [`crate::secrets::strip_secrets`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_expires_at: Option<u64>,
+    /// Digest username. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_user: String,
+    /// Digest password. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_pass: String,
+    /// NTLM username. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_user: String,
+    /// NTLM password. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_pass: String,
+    /// NTLM domain (may be empty). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_domain: String,
+    /// AWS `SigV4` access key id. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_access_key_id: String,
+    /// AWS `SigV4` secret access key. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_secret_access_key: String,
+    /// AWS `SigV4` session token. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_session_token: String,
+    /// AWS `SigV4` service (e.g. `execute-api`). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_service: String,
+    /// AWS `SigV4` region (e.g. `us-east-1`). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_region: String,
+    /// AWS `SigV4` profile name in `~/.aws/credentials`. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_profile_name: String,
+    /// OAuth 1.0 consumer key. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_key: String,
+    /// OAuth 1.0 consumer secret. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_secret: String,
+    /// OAuth 1.0 access token. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token: String,
+    /// OAuth 1.0 access token secret. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token_secret: String,
+    /// OAuth 1.0 callback URL. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_callback_url: String,
+    /// OAuth 1.0 verifier. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_verifier: String,
+    /// OAuth 1.0 signature method (empty means `HMAC-SHA1`, Bruno's default). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_signature_method: String,
+    /// OAuth 1.0 private key (RSA methods; kept for round-trip). A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key: String,
+    /// OAuth 1.0 private key type: `text` or `file`. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key_type: String,
+    /// OAuth 1.0 timestamp override (empty means now). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_timestamp: String,
+    /// OAuth 1.0 nonce override (empty means generated). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_nonce: String,
+    /// OAuth 1.0 version (empty means `1.0`). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_version: String,
+    /// OAuth 1.0 realm. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_realm: String,
+    /// OAuth 1.0 placement: `header` (default), `query` or `body`. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_placement: String,
+    /// `OAuth2` grant: empty/`authorization_code`, `client_credentials` or `password`. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_grant: String,
+    /// `OAuth2` credentials placement: `basic_auth_header` (Bruno's default) or `body`. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_credentials_placement: String,
+    /// `OAuth2` resource-owner username (password grant). Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_username: String,
+    /// `OAuth2` resource-owner password. A credential: stripped like `oauth_client_secret`.. Empty (and absent from the file) unless set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_password: String,
+    /// OAuth 1.0 `oauth_body_hash` inclusion. Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oauth1_include_body_hash: bool,
     /// Saved response examples, as Bruno keeps them on the request:
     /// named snapshots of a request and its response, written to the
     /// request's YAML file under `examples:`. Absent when none.
@@ -296,6 +386,36 @@ impl SavedRequest {
             oauth_access_token: String::new(),
             oauth_refresh_token: String::new(),
             oauth_expires_at: None,
+            digest_user: String::new(),
+            digest_pass: String::new(),
+            ntlm_user: String::new(),
+            ntlm_pass: String::new(),
+            ntlm_domain: String::new(),
+            aws_access_key_id: String::new(),
+            aws_secret_access_key: String::new(),
+            aws_session_token: String::new(),
+            aws_service: String::new(),
+            aws_region: String::new(),
+            aws_profile_name: String::new(),
+            oauth1_consumer_key: String::new(),
+            oauth1_consumer_secret: String::new(),
+            oauth1_access_token: String::new(),
+            oauth1_access_token_secret: String::new(),
+            oauth1_callback_url: String::new(),
+            oauth1_verifier: String::new(),
+            oauth1_signature_method: String::new(),
+            oauth1_private_key: String::new(),
+            oauth1_private_key_type: String::new(),
+            oauth1_timestamp: String::new(),
+            oauth1_nonce: String::new(),
+            oauth1_version: String::new(),
+            oauth1_realm: String::new(),
+            oauth1_placement: String::new(),
+            oauth_grant: String::new(),
+            oauth_credentials_placement: String::new(),
+            oauth_username: String::new(),
+            oauth_password: String::new(),
+            oauth1_include_body_hash: false,
             examples: Vec::new(),
         }
     }

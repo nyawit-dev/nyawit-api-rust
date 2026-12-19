@@ -920,6 +920,10 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.oauth_access_token = v;
             tab.modified = true;
         }
+        RequestMsg::AuthFieldChanged(field, v) => {
+            tab.set_auth_field(field, v);
+            tab.modified = true;
+        }
         RequestMsg::OAuthGetToken => {
             // Plain (unwrapped) OAuthGetToken is handled before the tab
             // borrow in `apply` (see `oauth_get_token`); reaching here means
@@ -1459,6 +1463,7 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::OAuthClientSecretChanged(v) => field(&tab.oauth_client_secret, v, K::OAuthClientSecret),
         M::OAuthScopesChanged(v) => field(&tab.oauth_scopes, v, K::OAuthScopes),
         M::OAuthAccessTokenChanged(v) => field(&tab.oauth_access_token, v, K::OAuthAccessToken),
+        M::AuthFieldChanged(f, v) => field(tab.auth_field(*f), v, K::AuthField(*f)),
         M::OAuthTokenReceived(Ok(token)) => {
             picked(tab.oauth_access_token != token.access_token, Keeps::Fields)
         }
@@ -3098,6 +3103,7 @@ fn apply_parsed_command(
         body,
         cookies,
         form,
+        auth: curl_auth,
         mut notes,
     } = parsed;
 
@@ -3132,7 +3138,7 @@ fn apply_parsed_command(
         }
     }
 
-    let has_auth = apply_auth(tab, &mut headers, &cookies);
+    let has_auth = apply_auth(tab, &mut headers, &cookies, curl_auth);
 
     let content_type = headers.get("content-type").map(str::to_ascii_lowercase);
     if !headers.is_empty() {
@@ -3191,14 +3197,53 @@ fn apply_parsed_command(
     Applied { notes, uploads }
 }
 
-/// Move a recognized `Authorization` header and the command's cookies into
-/// the auth tab. Returns whether an `Authorization` header was taken.
+/// Move a recognized `Authorization` header, a challenge/signing
+/// scheme (`--digest`/`--ntlm`/`--aws-sigv4`) and the command's cookies
+/// into the auth tab. Returns whether auth was taken.
 fn apply_auth(
     tab: &mut RequestTabState,
     headers: &mut curl::Headers,
     cookies: &[(String, String)],
+    curl_auth: Option<curl::CurlAuth>,
 ) -> bool {
     use crate::domain::request::AuthType;
+
+    if let Some(curl_auth) = curl_auth {
+        match curl_auth {
+            curl::CurlAuth::Digest { user, pass } => {
+                tab.auth_type = AuthType::Digest;
+                tab.digest_user = user;
+                tab.digest_pass = pass;
+            }
+            curl::CurlAuth::Ntlm { user, pass, domain } => {
+                tab.auth_type = AuthType::Ntlm;
+                tab.ntlm_user = user;
+                tab.ntlm_pass = pass;
+                tab.ntlm_domain = domain;
+            }
+            curl::CurlAuth::AwsV4 {
+                access_key_id,
+                secret_access_key,
+                region,
+                service,
+            } => {
+                tab.auth_type = AuthType::AwsV4;
+                tab.aws_access_key_id = access_key_id;
+                tab.aws_secret_access_key = secret_access_key;
+                tab.aws_region = region;
+                tab.aws_service = service;
+            }
+        }
+        if !cookies.is_empty() {
+            let cookie_string = cookies
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            headers.push("Cookie", cookie_string);
+        }
+        return true;
+    }
 
     let auth = headers.get("authorization").and_then(detect_auth);
     let has_auth = auth.is_some();

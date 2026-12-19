@@ -120,6 +120,10 @@ pub enum AuthKind {
     Cookie,
     Jwt,
     OAuth2,
+    Digest,
+    Ntlm,
+    AwsV4,
+    OAuth1,
 }
 
 /// The auth as edited: the active scheme plus what every scheme holds.
@@ -132,6 +136,59 @@ pub struct AuthSettings {
     pub cookie: CookieAuth,
     pub jwt: JwtAuth,
     pub oauth2: OAuth2Auth,
+    pub digest: DigestAuth,
+    pub ntlm: NtlmAuth,
+    pub aws_v4: AwsV4Auth,
+    pub oauth1: OAuth1Auth,
+}
+
+/// HTTP Digest credentials (RFC 7616); the challenge is answered when sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DigestAuth {
+    pub user: String,
+    pub pass: String,
+}
+
+/// NTLM credentials; the handshake runs when sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NtlmAuth {
+    pub user: String,
+    pub pass: String,
+    pub domain: String,
+}
+
+/// AWS Signature Version 4 signing settings, as Bruno holds them. A
+/// `profile_name` reads credentials from `~/.aws/credentials` when sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AwsV4Auth {
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub session_token: String,
+    pub service: String,
+    pub region: String,
+    pub profile_name: String,
+}
+
+/// OAuth 1.0 settings, as Bruno holds them. Empty `signature_method`,
+/// `version` and `placement` mean Bruno's defaults (`HMAC-SHA1`, `1.0`,
+/// `header`); empty `timestamp`/`nonce` are generated when sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OAuth1Auth {
+    pub consumer_key: String,
+    pub consumer_secret: String,
+    pub access_token: String,
+    pub access_token_secret: String,
+    pub callback_url: String,
+    pub verifier: String,
+    pub signature_method: String,
+    pub private_key: String,
+    pub private_key_type: String,
+    pub timestamp: String,
+    pub nonce: String,
+    pub version: String,
+    pub realm: String,
+    pub placement: String,
+    pub include_body_hash: bool,
 }
 
 /// HTTP Basic credentials.
@@ -186,6 +243,16 @@ pub struct OAuth2Auth {
     /// When `access_token` expires, in seconds since the Unix epoch;
     /// `None` when unknown.
     pub expires_at: Option<u64>,
+    /// The grant: empty/`authorization_code` (browser flow),
+    /// `client_credentials` or `password` (token fetched when sent).
+    pub grant: String,
+    /// Where client credentials go in the token request:
+    /// `basic_auth_header` (Bruno's default) or `body`.
+    pub credentials_placement: String,
+    /// Resource-owner username (password grant).
+    pub username: String,
+    /// Resource-owner password (password grant).
+    pub password: String,
 }
 
 /// The auth that is sent, over borrowed (`&str`) or resolved (`String`) text.
@@ -213,12 +280,58 @@ pub enum Auth<S> {
     },
     OAuth2 {
         access_token: S,
+        /// See [`OAuth2Auth::grant`]; a non-browser grant fetches its
+        /// token from `token_url` when sent.
+        grant: S,
+        token_url: S,
+        client_id: S,
+        client_secret: S,
+        scopes: S,
+        credentials_placement: S,
+        username: S,
+        password: S,
+        expires_at: Option<u64>,
+    },
+    Digest {
+        user: S,
+        pass: S,
+    },
+    Ntlm {
+        user: S,
+        pass: S,
+        domain: S,
+    },
+    AwsV4 {
+        access_key_id: S,
+        secret_access_key: S,
+        session_token: S,
+        service: S,
+        region: S,
+        profile_name: S,
+    },
+    OAuth1 {
+        consumer_key: S,
+        consumer_secret: S,
+        access_token: S,
+        access_token_secret: S,
+        callback_url: S,
+        verifier: S,
+        signature_method: S,
+        private_key: S,
+        private_key_type: S,
+        timestamp: S,
+        nonce: S,
+        version: S,
+        realm: S,
+        placement: S,
+        include_body_hash: bool,
     },
 }
 
 impl<S> Auth<S> {
     /// The same auth with `f` applied to every text field, e.g. to expand
     /// `{{variables}}`.
+    #[allow(clippy::too_many_lines)]
     pub fn map<T>(self, mut f: impl FnMut(S) -> T) -> Auth<T> {
         match self {
             Self::None => Auth::None,
@@ -243,8 +356,85 @@ impl<S> Auth<S> {
                 secret: f(secret),
                 subject: f(subject),
             },
-            Self::OAuth2 { access_token } => Auth::OAuth2 {
+            Self::OAuth2 {
+                access_token,
+                grant,
+                token_url,
+                client_id,
+                client_secret,
+                scopes,
+                credentials_placement,
+                username,
+                password,
+                expires_at,
+            } => Auth::OAuth2 {
                 access_token: f(access_token),
+                grant: f(grant),
+                token_url: f(token_url),
+                client_id: f(client_id),
+                client_secret: f(client_secret),
+                scopes: f(scopes),
+                credentials_placement: f(credentials_placement),
+                username: f(username),
+                password: f(password),
+                expires_at,
+            },
+            Self::Digest { user, pass } => Auth::Digest {
+                user: f(user),
+                pass: f(pass),
+            },
+            Self::Ntlm { user, pass, domain } => Auth::Ntlm {
+                user: f(user),
+                pass: f(pass),
+                domain: f(domain),
+            },
+            Self::AwsV4 {
+                access_key_id,
+                secret_access_key,
+                session_token,
+                service,
+                region,
+                profile_name,
+            } => Auth::AwsV4 {
+                access_key_id: f(access_key_id),
+                secret_access_key: f(secret_access_key),
+                session_token: f(session_token),
+                service: f(service),
+                region: f(region),
+                profile_name: f(profile_name),
+            },
+            Self::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                access_token,
+                access_token_secret,
+                callback_url,
+                verifier,
+                signature_method,
+                private_key,
+                private_key_type,
+                timestamp,
+                nonce,
+                version,
+                realm,
+                placement,
+                include_body_hash,
+            } => Auth::OAuth1 {
+                consumer_key: f(consumer_key),
+                consumer_secret: f(consumer_secret),
+                access_token: f(access_token),
+                access_token_secret: f(access_token_secret),
+                callback_url: f(callback_url),
+                verifier: f(verifier),
+                signature_method: f(signature_method),
+                private_key: f(private_key),
+                private_key_type: f(private_key_type),
+                timestamp: f(timestamp),
+                nonce: f(nonce),
+                version: f(version),
+                realm: f(realm),
+                placement: f(placement),
+                include_body_hash,
             },
         }
     }
@@ -274,7 +464,7 @@ impl Auth<String> {
                 "Authorization",
                 format!("Bearer {}", make_jwt(subject, secret)),
             ),
-            Self::OAuth2 { access_token } if !access_token.is_empty() => {
+            Self::OAuth2 { access_token, .. } if !access_token.is_empty() => {
                 ("Authorization", format!("Bearer {access_token}"))
             }
             _ => return None,
@@ -285,81 +475,148 @@ impl Auth<String> {
 impl AuthSettings {
     /// The auth of the active scheme.
     pub fn effective(&self) -> Auth<&str> {
-        select_auth(
-            self.active,
-            AuthFields {
+        match self.active {
+            AuthKind::None => Auth::None,
+            AuthKind::Basic => Auth::Basic {
                 user: &self.basic.user,
                 pass: &self.basic.pass,
-                token: &self.bearer.token,
-                key_name: &self.api_key.name,
-                key_value: &self.api_key.value,
-                key_location: self.api_key.location,
-                cookies: &self.cookie.cookies,
-                jwt_secret: &self.jwt.secret,
-                jwt_subject: &self.jwt.subject,
-                oauth_access_token: &self.oauth2.access_token,
             },
-        )
-    }
-}
-
-/// Every scheme's settings, borrowed, for picking the active one.
-#[derive(Clone, Copy)]
-struct AuthFields<'a> {
-    user: &'a str,
-    pass: &'a str,
-    token: &'a str,
-    key_name: &'a str,
-    key_value: &'a str,
-    key_location: ApiKeyLocation,
-    cookies: &'a str,
-    jwt_secret: &'a str,
-    jwt_subject: &'a str,
-    oauth_access_token: &'a str,
-}
-
-fn select_auth(kind: AuthKind, f: AuthFields<'_>) -> Auth<&str> {
-    match kind {
-        AuthKind::None => Auth::None,
-        AuthKind::Basic => Auth::Basic {
-            user: f.user,
-            pass: f.pass,
-        },
-        AuthKind::Bearer => Auth::Bearer { token: f.token },
-        AuthKind::ApiKey => Auth::ApiKey {
-            name: f.key_name,
-            value: f.key_value,
-            location: f.key_location,
-        },
-        AuthKind::Cookie => Auth::Cookie { cookies: f.cookies },
-        AuthKind::Jwt => Auth::Jwt {
-            secret: f.jwt_secret,
-            subject: f.jwt_subject,
-        },
-        AuthKind::OAuth2 => Auth::OAuth2 {
-            access_token: f.oauth_access_token,
-        },
+            AuthKind::Bearer => Auth::Bearer {
+                token: &self.bearer.token,
+            },
+            AuthKind::ApiKey => Auth::ApiKey {
+                name: &self.api_key.name,
+                value: &self.api_key.value,
+                location: self.api_key.location,
+            },
+            AuthKind::Cookie => Auth::Cookie {
+                cookies: &self.cookie.cookies,
+            },
+            AuthKind::Jwt => Auth::Jwt {
+                secret: &self.jwt.secret,
+                subject: &self.jwt.subject,
+            },
+            AuthKind::OAuth2 => Auth::OAuth2 {
+                access_token: &self.oauth2.access_token,
+                grant: &self.oauth2.grant,
+                token_url: &self.oauth2.token_url,
+                client_id: &self.oauth2.client_id,
+                client_secret: &self.oauth2.client_secret,
+                scopes: &self.oauth2.scopes,
+                credentials_placement: &self.oauth2.credentials_placement,
+                username: &self.oauth2.username,
+                password: &self.oauth2.password,
+                expires_at: self.oauth2.expires_at,
+            },
+            AuthKind::Digest => Auth::Digest {
+                user: &self.digest.user,
+                pass: &self.digest.pass,
+            },
+            AuthKind::Ntlm => Auth::Ntlm {
+                user: &self.ntlm.user,
+                pass: &self.ntlm.pass,
+                domain: &self.ntlm.domain,
+            },
+            AuthKind::AwsV4 => Auth::AwsV4 {
+                access_key_id: &self.aws_v4.access_key_id,
+                secret_access_key: &self.aws_v4.secret_access_key,
+                session_token: &self.aws_v4.session_token,
+                service: &self.aws_v4.service,
+                region: &self.aws_v4.region,
+                profile_name: &self.aws_v4.profile_name,
+            },
+            AuthKind::OAuth1 => Auth::OAuth1 {
+                consumer_key: &self.oauth1.consumer_key,
+                consumer_secret: &self.oauth1.consumer_secret,
+                access_token: &self.oauth1.access_token,
+                access_token_secret: &self.oauth1.access_token_secret,
+                callback_url: &self.oauth1.callback_url,
+                verifier: &self.oauth1.verifier,
+                signature_method: &self.oauth1.signature_method,
+                private_key: &self.oauth1.private_key,
+                private_key_type: &self.oauth1.private_key_type,
+                timestamp: &self.oauth1.timestamp,
+                nonce: &self.oauth1.nonce,
+                version: &self.oauth1.version,
+                realm: &self.oauth1.realm,
+                placement: &self.oauth1.placement,
+                include_body_hash: self.oauth1.include_body_hash,
+            },
+        }
     }
 }
 
 impl SavedRequest {
     /// The auth of the active scheme; see [`AuthSettings::effective`].
     pub fn effective_auth(&self) -> Auth<&str> {
-        select_auth(
-            AuthKind::from(self.auth_type.clone()),
-            AuthFields {
+        match AuthKind::from(self.auth_type.clone()) {
+            AuthKind::None => Auth::None,
+            AuthKind::Basic => Auth::Basic {
                 user: &self.basic_user,
                 pass: &self.basic_pass,
-                token: &self.bearer_token,
-                key_name: &self.api_key_name,
-                key_value: &self.api_key_value,
-                key_location: self.api_key_location,
-                cookies: &self.cookie_string,
-                jwt_secret: &self.jwt_secret,
-                jwt_subject: &self.jwt_subject,
-                oauth_access_token: &self.oauth_access_token,
             },
-        )
+            AuthKind::Bearer => Auth::Bearer {
+                token: &self.bearer_token,
+            },
+            AuthKind::ApiKey => Auth::ApiKey {
+                name: &self.api_key_name,
+                value: &self.api_key_value,
+                location: self.api_key_location,
+            },
+            AuthKind::Cookie => Auth::Cookie {
+                cookies: &self.cookie_string,
+            },
+            AuthKind::Jwt => Auth::Jwt {
+                secret: &self.jwt_secret,
+                subject: &self.jwt_subject,
+            },
+            AuthKind::OAuth2 => Auth::OAuth2 {
+                access_token: &self.oauth_access_token,
+                grant: &self.oauth_grant,
+                token_url: &self.oauth_token_url,
+                client_id: &self.oauth_client_id,
+                client_secret: &self.oauth_client_secret,
+                scopes: &self.oauth_scopes,
+                credentials_placement: &self.oauth_credentials_placement,
+                username: &self.oauth_username,
+                password: &self.oauth_password,
+                expires_at: self.oauth_expires_at,
+            },
+            AuthKind::Digest => Auth::Digest {
+                user: &self.digest_user,
+                pass: &self.digest_pass,
+            },
+            AuthKind::Ntlm => Auth::Ntlm {
+                user: &self.ntlm_user,
+                pass: &self.ntlm_pass,
+                domain: &self.ntlm_domain,
+            },
+            AuthKind::AwsV4 => Auth::AwsV4 {
+                access_key_id: &self.aws_access_key_id,
+                secret_access_key: &self.aws_secret_access_key,
+                session_token: &self.aws_session_token,
+                service: &self.aws_service,
+                region: &self.aws_region,
+                profile_name: &self.aws_profile_name,
+            },
+            AuthKind::OAuth1 => Auth::OAuth1 {
+                consumer_key: &self.oauth1_consumer_key,
+                consumer_secret: &self.oauth1_consumer_secret,
+                access_token: &self.oauth1_access_token,
+                access_token_secret: &self.oauth1_access_token_secret,
+                callback_url: &self.oauth1_callback_url,
+                verifier: &self.oauth1_verifier,
+                signature_method: &self.oauth1_signature_method,
+                private_key: &self.oauth1_private_key,
+                private_key_type: &self.oauth1_private_key_type,
+                timestamp: &self.oauth1_timestamp,
+                nonce: &self.oauth1_nonce,
+                version: &self.oauth1_version,
+                realm: &self.oauth1_realm,
+                placement: &self.oauth1_placement,
+                include_body_hash: self.oauth1_include_body_hash,
+            },
+        }
     }
 
     /// The body of the active kind; see [`BodySettings::effective`].
@@ -387,6 +644,10 @@ impl Default for AuthSettings {
             cookie: CookieAuth::default(),
             jwt: JwtAuth::default(),
             oauth2: OAuth2Auth::default(),
+            digest: DigestAuth::default(),
+            ntlm: NtlmAuth::default(),
+            aws_v4: AwsV4Auth::default(),
+            oauth1: OAuth1Auth::default(),
         }
     }
 }
@@ -425,6 +686,10 @@ impl From<AuthType> for AuthKind {
             AuthType::Cookie => Self::Cookie,
             AuthType::JwtUser => Self::Jwt,
             AuthType::OAuth2 => Self::OAuth2,
+            AuthType::Digest => Self::Digest,
+            AuthType::Ntlm => Self::Ntlm,
+            AuthType::AwsV4 => Self::AwsV4,
+            AuthType::OAuth1 => Self::OAuth1,
         }
     }
 }
@@ -439,6 +704,10 @@ impl From<AuthKind> for AuthType {
             AuthKind::Cookie => Self::Cookie,
             AuthKind::Jwt => Self::JwtUser,
             AuthKind::OAuth2 => Self::OAuth2,
+            AuthKind::Digest => Self::Digest,
+            AuthKind::Ntlm => Self::Ntlm,
+            AuthKind::AwsV4 => Self::AwsV4,
+            AuthKind::OAuth1 => Self::OAuth1,
         }
     }
 }
@@ -491,6 +760,44 @@ impl From<SavedRequest> for Request {
                     access_token: r.oauth_access_token,
                     refresh_token: r.oauth_refresh_token,
                     expires_at: r.oauth_expires_at,
+                    grant: r.oauth_grant,
+                    credentials_placement: r.oauth_credentials_placement,
+                    username: r.oauth_username,
+                    password: r.oauth_password,
+                },
+                digest: DigestAuth {
+                    user: r.digest_user,
+                    pass: r.digest_pass,
+                },
+                ntlm: NtlmAuth {
+                    user: r.ntlm_user,
+                    pass: r.ntlm_pass,
+                    domain: r.ntlm_domain,
+                },
+                aws_v4: AwsV4Auth {
+                    access_key_id: r.aws_access_key_id,
+                    secret_access_key: r.aws_secret_access_key,
+                    session_token: r.aws_session_token,
+                    service: r.aws_service,
+                    region: r.aws_region,
+                    profile_name: r.aws_profile_name,
+                },
+                oauth1: OAuth1Auth {
+                    consumer_key: r.oauth1_consumer_key,
+                    consumer_secret: r.oauth1_consumer_secret,
+                    access_token: r.oauth1_access_token,
+                    access_token_secret: r.oauth1_access_token_secret,
+                    callback_url: r.oauth1_callback_url,
+                    verifier: r.oauth1_verifier,
+                    signature_method: r.oauth1_signature_method,
+                    private_key: r.oauth1_private_key,
+                    private_key_type: r.oauth1_private_key_type,
+                    timestamp: r.oauth1_timestamp,
+                    nonce: r.oauth1_nonce,
+                    version: r.oauth1_version,
+                    realm: r.oauth1_realm,
+                    placement: r.oauth1_placement,
+                    include_body_hash: r.oauth1_include_body_hash,
                 },
             },
             script_cookies: r.cookies,
@@ -514,6 +821,10 @@ impl From<Request> for SavedRequest {
             cookie,
             jwt,
             oauth2,
+            digest,
+            ntlm,
+            aws_v4,
+            oauth1,
         } = r.auth;
         Self {
             id: r.id.into(),
@@ -552,6 +863,36 @@ impl From<Request> for SavedRequest {
             oauth_access_token: oauth2.access_token,
             oauth_refresh_token: oauth2.refresh_token,
             oauth_expires_at: oauth2.expires_at,
+            digest_user: digest.user,
+            digest_pass: digest.pass,
+            ntlm_user: ntlm.user,
+            ntlm_pass: ntlm.pass,
+            ntlm_domain: ntlm.domain,
+            aws_access_key_id: aws_v4.access_key_id,
+            aws_secret_access_key: aws_v4.secret_access_key,
+            aws_session_token: aws_v4.session_token,
+            aws_service: aws_v4.service,
+            aws_region: aws_v4.region,
+            aws_profile_name: aws_v4.profile_name,
+            oauth1_consumer_key: oauth1.consumer_key,
+            oauth1_consumer_secret: oauth1.consumer_secret,
+            oauth1_access_token: oauth1.access_token,
+            oauth1_access_token_secret: oauth1.access_token_secret,
+            oauth1_callback_url: oauth1.callback_url,
+            oauth1_verifier: oauth1.verifier,
+            oauth1_signature_method: oauth1.signature_method,
+            oauth1_private_key: oauth1.private_key,
+            oauth1_private_key_type: oauth1.private_key_type,
+            oauth1_timestamp: oauth1.timestamp,
+            oauth1_nonce: oauth1.nonce,
+            oauth1_version: oauth1.version,
+            oauth1_realm: oauth1.realm,
+            oauth1_placement: oauth1.placement,
+            oauth_grant: oauth2.grant,
+            oauth_credentials_placement: oauth2.credentials_placement,
+            oauth_username: oauth2.username,
+            oauth_password: oauth2.password,
+            oauth1_include_body_hash: oauth1.include_body_hash,
             examples: r.examples,
         }
     }
@@ -607,6 +948,66 @@ struct SavedRequestRef<'a> {
     oauth_refresh_token: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     oauth_expires_at: Option<u64>,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    digest_user: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    digest_pass: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    ntlm_user: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    ntlm_pass: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    ntlm_domain: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    aws_access_key_id: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    aws_secret_access_key: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    aws_session_token: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    aws_service: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    aws_region: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    aws_profile_name: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_consumer_key: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_consumer_secret: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_access_token: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_access_token_secret: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_callback_url: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_verifier: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_signature_method: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_private_key: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_private_key_type: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_timestamp: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_nonce: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_version: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_realm: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth1_placement: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_grant: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_credentials_placement: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_username: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_password: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    oauth1_include_body_hash: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -654,6 +1055,36 @@ impl Serialize for Request {
             oauth_access_token: &auth.oauth2.access_token,
             oauth_refresh_token: &auth.oauth2.refresh_token,
             oauth_expires_at: auth.oauth2.expires_at,
+            digest_user: &auth.digest.user,
+            digest_pass: &auth.digest.pass,
+            ntlm_user: &auth.ntlm.user,
+            ntlm_pass: &auth.ntlm.pass,
+            ntlm_domain: &auth.ntlm.domain,
+            aws_access_key_id: &auth.aws_v4.access_key_id,
+            aws_secret_access_key: &auth.aws_v4.secret_access_key,
+            aws_session_token: &auth.aws_v4.session_token,
+            aws_service: &auth.aws_v4.service,
+            aws_region: &auth.aws_v4.region,
+            aws_profile_name: &auth.aws_v4.profile_name,
+            oauth1_consumer_key: &auth.oauth1.consumer_key,
+            oauth1_consumer_secret: &auth.oauth1.consumer_secret,
+            oauth1_access_token: &auth.oauth1.access_token,
+            oauth1_access_token_secret: &auth.oauth1.access_token_secret,
+            oauth1_callback_url: &auth.oauth1.callback_url,
+            oauth1_verifier: &auth.oauth1.verifier,
+            oauth1_signature_method: &auth.oauth1.signature_method,
+            oauth1_private_key: &auth.oauth1.private_key,
+            oauth1_private_key_type: &auth.oauth1.private_key_type,
+            oauth1_timestamp: &auth.oauth1.timestamp,
+            oauth1_nonce: &auth.oauth1.nonce,
+            oauth1_version: &auth.oauth1.version,
+            oauth1_realm: &auth.oauth1.realm,
+            oauth1_placement: &auth.oauth1.placement,
+            oauth_grant: &auth.oauth2.grant,
+            oauth_credentials_placement: &auth.oauth2.credentials_placement,
+            oauth_username: &auth.oauth2.username,
+            oauth_password: &auth.oauth2.password,
+            oauth1_include_body_hash: auth.oauth1.include_body_hash,
         }
         .serialize(serializer)
     }
@@ -692,6 +1123,44 @@ mod tests {
                 access_token: "atok".into(),
                 refresh_token: "rtok".into(),
                 expires_at: Some(1_800_000_000),
+                grant: "client_credentials".into(),
+                credentials_placement: "body".into(),
+                username: "owner".into(),
+                password: "ownerpass".into(),
+            },
+            digest: DigestAuth {
+                user: "du".into(),
+                pass: "dp".into(),
+            },
+            ntlm: NtlmAuth {
+                user: "nu".into(),
+                pass: "np".into(),
+                domain: "CORP".into(),
+            },
+            aws_v4: AwsV4Auth {
+                access_key_id: "AKID".into(),
+                secret_access_key: "awssecret".into(),
+                session_token: "awstoken".into(),
+                service: "execute-api".into(),
+                region: "eu-west-1".into(),
+                profile_name: "work".into(),
+            },
+            oauth1: OAuth1Auth {
+                consumer_key: "ck".into(),
+                consumer_secret: "cs".into(),
+                access_token: "o1tok".into(),
+                access_token_secret: "o1secret".into(),
+                callback_url: "https://app/cb".into(),
+                verifier: "ver".into(),
+                signature_method: "HMAC-SHA256".into(),
+                private_key: "pk".into(),
+                private_key_type: "text".into(),
+                timestamp: "123".into(),
+                nonce: "nn".into(),
+                version: "1.0".into(),
+                realm: "realm".into(),
+                placement: "query".into(),
+                include_body_hash: true,
             },
         }
     }
@@ -729,6 +1198,61 @@ mod tests {
                 AuthKind::OAuth2,
                 Auth::OAuth2 {
                     access_token: "atok",
+                    grant: "client_credentials",
+                    token_url: "https://idp/token",
+                    client_id: "cid",
+                    client_secret: "csecret",
+                    scopes: "read write",
+                    credentials_placement: "body",
+                    username: "owner",
+                    password: "ownerpass",
+                    expires_at: Some(1_800_000_000),
+                },
+            ),
+            (
+                AuthKind::Digest,
+                Auth::Digest {
+                    user: "du",
+                    pass: "dp",
+                },
+            ),
+            (
+                AuthKind::Ntlm,
+                Auth::Ntlm {
+                    user: "nu",
+                    pass: "np",
+                    domain: "CORP",
+                },
+            ),
+            (
+                AuthKind::AwsV4,
+                Auth::AwsV4 {
+                    access_key_id: "AKID",
+                    secret_access_key: "awssecret",
+                    session_token: "awstoken",
+                    service: "execute-api",
+                    region: "eu-west-1",
+                    profile_name: "work",
+                },
+            ),
+            (
+                AuthKind::OAuth1,
+                Auth::OAuth1 {
+                    consumer_key: "ck",
+                    consumer_secret: "cs",
+                    access_token: "o1tok",
+                    access_token_secret: "o1secret",
+                    callback_url: "https://app/cb",
+                    verifier: "ver",
+                    signature_method: "HMAC-SHA256",
+                    private_key: "pk",
+                    private_key_type: "text",
+                    timestamp: "123",
+                    nonce: "nn",
+                    version: "1.0",
+                    realm: "realm",
+                    placement: "query",
+                    include_body_hash: true,
                 },
             ),
         ];
@@ -792,6 +1316,10 @@ mod tests {
             AuthKind::Cookie,
             AuthKind::Jwt,
             AuthKind::OAuth2,
+            AuthKind::Digest,
+            AuthKind::Ntlm,
+            AuthKind::AwsV4,
+            AuthKind::OAuth1,
         ] {
             assert_eq!(AuthKind::from(AuthType::from(kind)), kind);
         }
@@ -868,12 +1396,22 @@ mod tests {
                 access_token: "atok".into(),
                 refresh_token: "rtok".into(),
                 expires_at: Some(1_800_000_000),
+                ..OAuth2Auth::default()
             }
         );
         assert_eq!(
             model.auth.effective(),
             Auth::OAuth2 {
-                access_token: "atok"
+                access_token: "atok",
+                grant: "",
+                token_url: "https://idp.example/token",
+                client_id: "cid",
+                client_secret: "csecret",
+                scopes: "read write",
+                credentials_placement: "",
+                username: "",
+                password: "",
+                expires_at: Some(1_800_000_000),
             }
         );
 

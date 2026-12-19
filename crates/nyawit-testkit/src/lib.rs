@@ -166,6 +166,10 @@ pub fn every_auth_type() -> Vec<AuthType> {
         AuthType::JwtUser,
         AuthType::Cookie,
         AuthType::OAuth2,
+        AuthType::Digest,
+        AuthType::Ntlm,
+        AuthType::AwsV4,
+        AuthType::OAuth1,
     ];
     for a in &all {
         match a {
@@ -175,7 +179,11 @@ pub fn every_auth_type() -> Vec<AuthType> {
             | AuthType::ApiKey
             | AuthType::JwtUser
             | AuthType::Cookie
-            | AuthType::OAuth2 => {}
+            | AuthType::OAuth2
+            | AuthType::Digest
+            | AuthType::Ntlm
+            | AuthType::AwsV4
+            | AuthType::OAuth1 => {}
         }
     }
     all.to_vec()
@@ -253,6 +261,36 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         oauth_access_token: String::new(),
         oauth_refresh_token: String::new(),
         oauth_expires_at: None,
+        digest_user: String::new(),
+        digest_pass: String::new(),
+        ntlm_user: String::new(),
+        ntlm_pass: String::new(),
+        ntlm_domain: String::new(),
+        aws_access_key_id: String::new(),
+        aws_secret_access_key: String::new(),
+        aws_session_token: String::new(),
+        aws_service: String::new(),
+        aws_region: String::new(),
+        aws_profile_name: String::new(),
+        oauth1_consumer_key: String::new(),
+        oauth1_consumer_secret: String::new(),
+        oauth1_access_token: String::new(),
+        oauth1_access_token_secret: String::new(),
+        oauth1_callback_url: String::new(),
+        oauth1_verifier: String::new(),
+        oauth1_signature_method: String::new(),
+        oauth1_private_key: String::new(),
+        oauth1_private_key_type: String::new(),
+        oauth1_timestamp: String::new(),
+        oauth1_nonce: String::new(),
+        oauth1_version: String::new(),
+        oauth1_realm: String::new(),
+        oauth1_placement: String::new(),
+        oauth_grant: String::new(),
+        oauth_credentials_placement: String::new(),
+        oauth_username: String::new(),
+        oauth_password: String::new(),
+        oauth1_include_body_hash: false,
         examples: Vec::new(),
     }
 }
@@ -333,13 +371,44 @@ pub fn full_saved_request() -> SavedRequest {
         oauth_access_token: String::new(),
         oauth_refresh_token: String::new(),
         oauth_expires_at: None,
+        digest_user: "digest-user".into(),
+        digest_pass: "digest-pass".into(),
+        ntlm_user: "ntlm-user".into(),
+        ntlm_pass: "ntlm-pass".into(),
+        ntlm_domain: "CORP".into(),
+        aws_access_key_id: "AKIDEXAMPLE".into(),
+        aws_secret_access_key: "aws-secret".into(),
+        aws_session_token: "aws-token".into(),
+        aws_service: "execute-api".into(),
+        aws_region: "eu-west-1".into(),
+        aws_profile_name: "work".into(),
+        oauth1_consumer_key: "ck".into(),
+        oauth1_consumer_secret: "cs".into(),
+        oauth1_access_token: "o1tok".into(),
+        oauth1_access_token_secret: "o1secret".into(),
+        oauth1_callback_url: "https://app/cb".into(),
+        oauth1_verifier: "ver".into(),
+        oauth1_signature_method: "HMAC-SHA256".into(),
+        oauth1_private_key: "pk".into(),
+        oauth1_private_key_type: "text".into(),
+        oauth1_timestamp: "123".into(),
+        oauth1_nonce: "nn".into(),
+        oauth1_version: "1.0".into(),
+        oauth1_realm: "realm".into(),
+        oauth1_placement: "query".into(),
+        oauth_grant: "client_credentials".into(),
+        oauth_credentials_placement: "body".into(),
+        oauth_username: "owner".into(),
+        oauth_password: "ownerpass".into(),
+        oauth1_include_body_hash: true,
         examples: Vec::new(),
     }
 }
 
-/// Eight requests: one per HTTP method (GET repeats for `OAuth2`), covering
+/// Twelve requests: one per HTTP method (GET repeats), covering
 /// every auth type, every body type and both API-key locations, each with
 /// the fields its kind uses.
+#[allow(clippy::too_many_lines)]
 pub fn request_variants() -> Vec<SavedRequest> {
     let mut none = blank_request("req-get", "List products");
     none.url = "{{base_url}}/products?page=1".into();
@@ -412,6 +481,37 @@ pub fn request_variants() -> Vec<SavedRequest> {
     oauth2.oauth_refresh_token = "rt-456".into();
     oauth2.oauth_expires_at = Some(1_900_000_000);
 
+    let mut digest = blank_request("req-digest", "Digest check");
+    digest.url = "{{base_url}}/digest".into();
+    digest.auth_type = AuthType::Digest;
+    digest.digest_user = "digest-user".into();
+    digest.digest_pass = "digest-pass".into();
+
+    let mut ntlm = blank_request("req-ntlm", "NTLM check");
+    ntlm.url = "{{base_url}}/ntlm".into();
+    ntlm.auth_type = AuthType::Ntlm;
+    ntlm.ntlm_user = "ntlm-user".into();
+    ntlm.ntlm_pass = "ntlm-pass".into();
+    ntlm.ntlm_domain = "CORP".into();
+
+    let mut awsv4 = blank_request("req-awsv4", "AWS SigV4 check");
+    awsv4.url = "https://api.execute-api.eu-west-1.amazonaws.com/items".into();
+    awsv4.auth_type = AuthType::AwsV4;
+    awsv4.aws_access_key_id = "AKIDEXAMPLE".into();
+    awsv4.aws_secret_access_key = "aws-secret".into();
+    awsv4.aws_session_token = "aws-token".into();
+    awsv4.aws_service = "execute-api".into();
+    awsv4.aws_region = "eu-west-1".into();
+
+    let mut oauth1 = blank_request("req-oauth1", "OAuth1 check");
+    oauth1.url = "{{base_url}}/oauth1".into();
+    oauth1.auth_type = AuthType::OAuth1;
+    oauth1.oauth1_consumer_key = "ck".into();
+    oauth1.oauth1_consumer_secret = "cs".into();
+    oauth1.oauth1_access_token = "o1tok".into();
+    oauth1.oauth1_access_token_secret = "o1secret".into();
+    oauth1.oauth1_signature_method = "HMAC-SHA1".into();
+
     let mut out = vec![
         none,
         basic,
@@ -421,6 +521,10 @@ pub fn request_variants() -> Vec<SavedRequest> {
         cookie,
         api_key_query,
         oauth2,
+        digest,
+        ntlm,
+        awsv4,
+        oauth1,
     ];
     for (i, r) in out.iter_mut().enumerate() {
         r.sort_order = i64::try_from(i).expect("a handful of variants");

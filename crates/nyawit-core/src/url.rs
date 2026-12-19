@@ -41,7 +41,7 @@ fn push_escape(out: &mut String, b: u8) {
 
 /// `s` with `+` and `%XX` escapes decoded. A malformed escape, or one that
 /// isn't part of a UTF-8 character, stays as written.
-pub(crate) fn decode_query_component(s: &str) -> String {
+pub fn decode_query_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find(['%', '+']) {

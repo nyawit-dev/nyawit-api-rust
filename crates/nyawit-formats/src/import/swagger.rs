@@ -328,6 +328,9 @@ fn apply_scheme(
             } else if scheme.eq_ignore_ascii_case("bearer") {
                 req.auth_type = AuthType::Bearer;
                 Ok(None)
+            } else if scheme.eq_ignore_ascii_case("digest") {
+                req.auth_type = AuthType::Digest;
+                Ok(None)
             } else if scheme.is_empty() {
                 Err(unsupported("an HTTP scheme with no name".to_owned()))
             } else {
@@ -358,7 +361,7 @@ fn apply_scheme(
             Ok(None)
         }
         "oauth2" => {
-            let (auth_url, token_url, flow_scopes) = oauth2_parts(definition);
+            let (auth_url, token_url, flow_scopes, grant) = oauth2_parts(definition);
             req.auth_type = AuthType::OAuth2;
             req.oauth_auth_url = auth_url;
             req.oauth_token_url = token_url;
@@ -368,6 +371,7 @@ fn apply_scheme(
             // The requirement's scopes are the ones this operation needs;
             // only when it names none (as this app's own export writes) fall
             // back to the scopes the flow declares.
+            req.oauth_grant = grant;
             req.oauth_scopes = if required_scopes.is_empty() {
                 flow_scopes.join(" ")
             } else {
@@ -395,24 +399,29 @@ fn apply_scheme(
     }
 }
 
-/// An `OAuth2` scheme's `(authorizationUrl, tokenUrl, scopes)`. OpenAPI 3 puts
-/// them in `flows`, one set per flow; Swagger 2 puts them on the scheme
-/// itself. The authorization-code flow wins, then implicit, password and
-/// client-credentials, with later flows only filling gaps the earlier ones
-/// left (as this app's exporter, which writes only authorizationCode, needs).
-fn oauth2_parts(definition: &Value) -> (String, String, Vec<String>) {
+/// An `OAuth2` scheme's `(authorizationUrl, tokenUrl, scopes, grant)`.
+/// OpenAPI 3 puts them in `flows`, one set per flow; Swagger 2 puts them
+/// on the scheme itself. The authorization-code flow wins, then password
+/// and client-credentials (implicit maps to authorization code, the
+/// browser flow this app runs), with later flows only filling gaps the
+/// earlier ones left.
+fn oauth2_parts(definition: &Value) -> (String, String, Vec<String>, String) {
     let mut auth_url = String::new();
     let mut token_url = String::new();
     let mut scopes: Vec<String> = Vec::new();
+    let mut grant = String::new();
     match definition.get("flows").and_then(Value::as_object) {
         Some(flows) => {
-            for flow_name in [
-                "authorizationCode",
-                "implicit",
-                "password",
-                "clientCredentials",
+            for (flow_name, grant_name) in [
+                ("authorizationCode", ""),
+                ("password", "password"),
+                ("clientCredentials", "client_credentials"),
+                ("implicit", ""),
             ] {
                 if let Some(flow) = flows.get(flow_name) {
+                    if grant.is_empty() && auth_url.is_empty() && token_url.is_empty() {
+                        grant_name.clone_into(&mut grant);
+                    }
                     fill_oauth2(flow, &mut auth_url, &mut token_url, &mut scopes);
                 }
             }
@@ -420,9 +429,16 @@ fn oauth2_parts(definition: &Value) -> (String, String, Vec<String>) {
                 fill_oauth2(flow, &mut auth_url, &mut token_url, &mut scopes);
             }
         }
-        None => fill_oauth2(definition, &mut auth_url, &mut token_url, &mut scopes),
+        None => {
+            grant = match definition.get("flow").and_then(Value::as_str) {
+                Some("password") => "password".to_owned(),
+                Some("application") => "client_credentials".to_owned(),
+                _ => String::new(),
+            };
+            fill_oauth2(definition, &mut auth_url, &mut token_url, &mut scopes);
+        }
     }
-    (auth_url, token_url, scopes)
+    (auth_url, token_url, scopes, grant)
 }
 
 /// Fill whichever of `auth_url` / `token_url` / `scopes` `flow` still lacks
@@ -949,21 +965,13 @@ paths:
         let outcome = super::import(spec).unwrap();
         let requests = &outcome.collections[0].requests;
         assert_eq!(by_summary(requests, "Missing").auth_type, AuthType::None);
-        assert_eq!(by_summary(requests, "Digest").auth_type, AuthType::None);
-        assert_eq!(outcome.warnings.len(), 2, "{:?}", outcome.warnings);
+        assert_eq!(by_summary(requests, "Digest").auth_type, AuthType::Digest);
+        assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
         assert!(
             outcome
                 .warnings
                 .iter()
                 .any(|w| w.contains("missingAuth") && w.contains("GET /missing")),
-            "{:?}",
-            outcome.warnings
-        );
-        assert!(
-            outcome
-                .warnings
-                .iter()
-                .any(|w| w.contains("digestAuth") && w.contains("can't send")),
             "{:?}",
             outcome.warnings
         );

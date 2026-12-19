@@ -93,6 +93,66 @@ pub async fn refresh(
     send_token_form(client, token_url, &form).await
 }
 
+/// Fetches a token for the `client_credentials` or `password` grant,
+/// as Bruno does when a request with that grant is sent: credentials
+/// in the `Authorization: Basic …` header unless
+/// `credentials_placement` is `body`, the scope when one is set, and
+/// the resource-owner username/password for the password grant.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_grant_token(
+    client: &Client,
+    grant: &str,
+    token_url: &str,
+    client_id: &str,
+    client_secret: &str,
+    scopes: &str,
+    credentials_placement: &str,
+    username: &str,
+    password: &str,
+) -> Result<TokenResponse, String> {
+    if token_url.trim().is_empty() {
+        return Err(format!("OAuth2 {grant}: Access Token URL is required"));
+    }
+    if client_id.trim().is_empty() {
+        return Err(format!("OAuth2 {grant}: Client ID is required"));
+    }
+    let mut form = vec![("grant_type".to_owned(), grant.to_owned())];
+    if grant == "password" {
+        form.push(("username".to_owned(), username.to_owned()));
+        form.push(("password".to_owned(), password.to_owned()));
+    }
+    if !scopes.trim().is_empty() {
+        form.push(("scope".to_owned(), scopes.to_owned()));
+    }
+    let in_body = credentials_placement.eq_ignore_ascii_case("body");
+    if in_body {
+        form.push(("client_id".to_owned(), client_id.to_owned()));
+        if !client_secret.is_empty() {
+            form.push(("client_secret".to_owned(), client_secret.to_owned()));
+        }
+    }
+    let mut request = client
+        .post(token_url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
+        .body(encode_form(&form));
+    if !in_body {
+        use base64::{Engine as _, engine::general_purpose};
+        let encoded = general_purpose::STANDARD.encode(format!("{client_id}:{client_secret}"));
+        request = request.header("Authorization", format!("Basic {encoded}"));
+    }
+    let response = request.send().await.map_err(|err| err.to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("token endpoint returned {status}: {body}"));
+    }
+    response
+        .json::<TokenResponse>()
+        .await
+        .map_err(|err| format!("invalid token response: {err}"))
+}
+
 async fn send_token_form(
     client: &Client,
     token_url: &str,

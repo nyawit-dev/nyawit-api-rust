@@ -207,6 +207,7 @@ pub struct Defaults {
 
 /// An auth block's verdict: set this auth, or inherit the parent's.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // transient import value
 pub enum AuthSetting {
     Set(Auth),
     Inherit,
@@ -234,10 +235,49 @@ pub enum Auth {
         scopes: String,
         access_token: String,
         refresh_token: String,
+        grant: String,
+        credentials_placement: String,
+        username: String,
+        password: String,
+    },
+    Digest {
+        user: String,
+        pass: String,
+    },
+    Ntlm {
+        user: String,
+        pass: String,
+        domain: String,
+    },
+    AwsV4 {
+        access_key_id: String,
+        secret_access_key: String,
+        session_token: String,
+        service: String,
+        region: String,
+        profile_name: String,
+    },
+    OAuth1 {
+        consumer_key: String,
+        consumer_secret: String,
+        access_token: String,
+        access_token_secret: String,
+        callback_url: String,
+        verifier: String,
+        signature_method: String,
+        private_key: String,
+        private_key_type: String,
+        timestamp: String,
+        nonce: String,
+        version: String,
+        realm: String,
+        placement: String,
+        include_body_hash: bool,
     },
 }
 
 impl Auth {
+    #[allow(clippy::too_many_lines)]
     fn apply_to(self, req: &mut SavedRequest) {
         match self {
             Self::None => req.auth_type = AuthType::None,
@@ -268,6 +308,10 @@ impl Auth {
                 scopes,
                 access_token,
                 refresh_token,
+                grant,
+                credentials_placement,
+                username,
+                password,
             } => {
                 req.oauth_token_url = token_url;
                 req.oauth_auth_url = auth_url;
@@ -276,7 +320,72 @@ impl Auth {
                 req.oauth_scopes = scopes;
                 req.oauth_access_token = access_token;
                 req.oauth_refresh_token = refresh_token;
+                req.oauth_grant = grant;
+                req.oauth_credentials_placement = credentials_placement;
+                req.oauth_username = username;
+                req.oauth_password = password;
                 req.auth_type = AuthType::OAuth2;
+            }
+            Self::Digest { user, pass } => {
+                req.digest_user = user;
+                req.digest_pass = pass;
+                req.auth_type = AuthType::Digest;
+            }
+            Self::Ntlm { user, pass, domain } => {
+                req.ntlm_user = user;
+                req.ntlm_pass = pass;
+                req.ntlm_domain = domain;
+                req.auth_type = AuthType::Ntlm;
+            }
+            Self::AwsV4 {
+                access_key_id,
+                secret_access_key,
+                session_token,
+                service,
+                region,
+                profile_name,
+            } => {
+                req.aws_access_key_id = access_key_id;
+                req.aws_secret_access_key = secret_access_key;
+                req.aws_session_token = session_token;
+                req.aws_service = service;
+                req.aws_region = region;
+                req.aws_profile_name = profile_name;
+                req.auth_type = AuthType::AwsV4;
+            }
+            Self::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                access_token,
+                access_token_secret,
+                callback_url,
+                verifier,
+                signature_method,
+                private_key,
+                private_key_type,
+                timestamp,
+                nonce,
+                version,
+                realm,
+                placement,
+                include_body_hash,
+            } => {
+                req.oauth1_consumer_key = consumer_key;
+                req.oauth1_consumer_secret = consumer_secret;
+                req.oauth1_access_token = access_token;
+                req.oauth1_access_token_secret = access_token_secret;
+                req.oauth1_callback_url = callback_url;
+                req.oauth1_verifier = verifier;
+                req.oauth1_signature_method = signature_method;
+                req.oauth1_private_key = private_key;
+                req.oauth1_private_key_type = private_key_type;
+                req.oauth1_timestamp = timestamp;
+                req.oauth1_nonce = nonce;
+                req.oauth1_version = version;
+                req.oauth1_realm = realm;
+                req.oauth1_placement = placement;
+                req.oauth1_include_body_hash = include_body_hash;
+                req.auth_type = AuthType::OAuth1;
             }
         }
     }
@@ -285,6 +394,7 @@ impl Auth {
 /// The `auth:*` block among `blocks`, resolved. `declared` is the
 /// `auth:` row of the method block (`inherit`, `bearer`, …); warnings
 /// name schemes Nyawit API can't send, as the YAML importer does.
+#[allow(clippy::too_many_lines)]
 fn auth_of(
     blocks: &[Block],
     declared: Option<&str>,
@@ -316,15 +426,75 @@ fn auth_of(
                     ApiKeyLocation::Header
                 },
             },
-            "auth:oauth2" => Auth::OAuth2 {
-                token_url: get("access_token_url"),
-                auth_url: get("authorization_url"),
-                client_id: get("client_id"),
-                client_secret: get("client_secret"),
-                scopes: get("scope"),
-                access_token: get("access_token"),
-                refresh_token: get("refresh_token"),
+            "auth:digest" => Auth::Digest {
+                user: get("username"),
+                pass: get("password"),
             },
+            "auth:ntlm" => Auth::Ntlm {
+                user: get("username"),
+                pass: get("password"),
+                domain: get("domain"),
+            },
+            "auth:awsv4" => Auth::AwsV4 {
+                access_key_id: get("accessKeyId"),
+                secret_access_key: get("secretAccessKey"),
+                session_token: get("sessionToken"),
+                service: get("service"),
+                region: get("region"),
+                profile_name: get("profileName"),
+            },
+            "auth:oauth1" => {
+                let private_key = get("private_key");
+                let (private_key, private_key_type) = match private_key
+                    .strip_prefix("@file(")
+                    .and_then(|v| v.strip_suffix(')'))
+                {
+                    Some(path) => (path.to_owned(), "file".to_owned()),
+                    None => (private_key, "text".to_owned()),
+                };
+                Auth::OAuth1 {
+                    consumer_key: get("consumer_key"),
+                    consumer_secret: get("consumer_secret"),
+                    access_token: get("access_token"),
+                    access_token_secret: get("token_secret"),
+                    callback_url: get("callback_url"),
+                    verifier: get("verifier"),
+                    signature_method: get("signature_method"),
+                    private_key,
+                    private_key_type,
+                    timestamp: get("timestamp"),
+                    nonce: get("nonce"),
+                    version: get("version"),
+                    realm: get("realm"),
+                    placement: get("placement"),
+                    include_body_hash: get("include_body_hash") == "true",
+                }
+            }
+            "auth:oauth2" => {
+                // Bruno's .bru reader defaults credentials_placement
+                // to `body` when the row is absent or empty.
+                let placement = get("credentials_placement");
+                Auth::OAuth2 {
+                    token_url: get("access_token_url"),
+                    auth_url: get("authorization_url"),
+                    client_id: get("client_id"),
+                    client_secret: get("client_secret"),
+                    scopes: get("scope"),
+                    access_token: get("access_token"),
+                    refresh_token: get("refresh_token"),
+                    grant: match get("grant_type").as_str() {
+                        "authorization_code" => String::new(),
+                        other => other.to_owned(),
+                    },
+                    credentials_placement: if placement.is_empty() {
+                        "body".to_owned()
+                    } else {
+                        placement
+                    },
+                    username: get("username"),
+                    password: get("password"),
+                }
+            }
             other => {
                 let kind = other.trim_start_matches("auth:");
                 warnings.push(format!(
@@ -944,6 +1114,54 @@ settings {
         assert!(req.test_script.contains("expect(res.getStatus())"));
         assert_eq!(req.timeout_ms, Some(5000));
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn enterprise_auth_blocks_read_as_bruno_writes_them() {
+        let read = |auth: &str, block: &str| {
+            let mut warnings = Vec::new();
+            let text = format!(
+                "meta {{\n  name: X\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: https://x.io\n  body: none\n  auth: {auth}\n}}\n\n{block}\n"
+            );
+            let req = request_of(&text, "col", None, &Defaults::default(), &mut warnings).unwrap();
+            assert!(warnings.is_empty(), "{auth}: {warnings:?}");
+            req
+        };
+        let digest = read("digest", "auth:digest {\n  username: du\n  password: dp\n}");
+        assert_eq!(digest.auth_type, AuthType::Digest);
+        assert_eq!(digest.digest_user, "du");
+
+        let ntlm = read(
+            "ntlm",
+            "auth:ntlm {\n  username: nu\n  password: np\n  domain: CORP\n}",
+        );
+        assert_eq!(ntlm.auth_type, AuthType::Ntlm);
+        assert_eq!(ntlm.ntlm_domain, "CORP");
+
+        let aws = read(
+            "awsv4",
+            "auth:awsv4 {\n  accessKeyId: AKID\n  secretAccessKey: s\n  sessionToken: t\n  service: execute-api\n  region: eu-west-1\n  profileName: work\n}",
+        );
+        assert_eq!(aws.auth_type, AuthType::AwsV4);
+        assert_eq!(aws.aws_region, "eu-west-1");
+        assert_eq!(aws.aws_profile_name, "work");
+
+        let oauth1 = read(
+            "oauth1",
+            "auth:oauth1 {\n  consumer_key: ck\n  consumer_secret: cs\n  access_token: tok\n  token_secret: ts\n  signature_method: HMAC-SHA1\n  placement: query\n  include_body_hash: true\n}",
+        );
+        assert_eq!(oauth1.auth_type, AuthType::OAuth1);
+        assert_eq!(oauth1.oauth1_access_token_secret, "ts");
+        assert!(oauth1.oauth1_include_body_hash);
+
+        let cc = read(
+            "oauth2",
+            "auth:oauth2 {\n  grant_type: client_credentials\n  access_token_url: https://idp/token\n  client_id: cid\n  client_secret: csecret\n  scope: read\n}",
+        );
+        assert_eq!(cc.auth_type, AuthType::OAuth2);
+        assert_eq!(cc.oauth_grant, "client_credentials");
+        // Bruno's .bru reader defaults the placement to body.
+        assert_eq!(cc.oauth_credentials_placement, "body");
     }
 
     #[test]

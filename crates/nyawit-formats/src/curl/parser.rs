@@ -5,7 +5,7 @@
 //! applies each argument the way curl would — `-d` pieces join with `&`, `-G`
 //! moves them into the query, `-u` becomes Basic auth, an explicit `-H`
 //! overrides the headers curl adds itself — and records what it could not
-//! carry over (a body read from `@file`, digest auth, a proxy) as notes.
+//! carry over (a body read from `@file`, negotiate auth, a proxy) as notes.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -29,8 +29,32 @@ pub struct ParsedCurl {
     /// form-encoded, so decoding `+` or `%2B` would corrupt base64 values.
     pub cookies: Vec<(String, String)>,
     pub form: Vec<CurlForm>,
+    /// `--digest` / `--ntlm` / `--aws-sigv4` with their `-u` credentials:
+    /// schemes that sign or answer a challenge instead of sending a
+    /// header, so they cannot ride in `header`.
+    pub auth: Option<CurlAuth>,
     /// Parts of the command that could not be imported, phrased for the user.
     pub notes: Vec<String>,
+}
+
+/// A challenge/signing auth scheme from a curl command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CurlAuth {
+    Digest {
+        user: String,
+        pass: String,
+    },
+    Ntlm {
+        user: String,
+        pass: String,
+        domain: String,
+    },
+    AwsV4 {
+        access_key_id: String,
+        secret_access_key: String,
+        region: String,
+        service: String,
+    },
 }
 
 /// One `-F` field.
@@ -126,7 +150,11 @@ struct Builder {
     user_agent: Option<String>,
     referer: Option<String>,
     basic: Option<String>,
-    /// `--digest` and the like, which import as Basic auth if at all.
+    /// `--digest` or `--ntlm`, answered with the `-u` credentials.
+    auth_scheme: Option<String>,
+    /// `--aws-sigv4 aws:amz:region:service`, signed with `-u key:secret`.
+    aws_sigv4: Option<String>,
+    /// `--negotiate` and the like, which import as Basic auth if at all.
     unsupported_auth: Option<String>,
     bearer: Option<String>,
     body: Option<String>,
@@ -192,10 +220,13 @@ impl Builder {
                 self.note(format!("The proxy {value} isn't applied."));
             }
             "cert" | "key" => self.note("Client certificates (--cert/--key) aren't supported.".to_owned()),
-            "digest" | "ntlm" | "ntlm-wb" | "negotiate" | "anyauth" => {
+            "digest" | "ntlm" => {
+                self.auth_scheme.get_or_insert(name);
+            }
+            "ntlm-wb" | "negotiate" | "anyauth" => {
                 self.unsupported_auth.get_or_insert(name);
             }
-            "aws-sigv4" => self.note("AWS SigV4 signing isn't supported.".to_owned()),
+            "aws-sigv4" => self.aws_sigv4 = Some(value),
             "config" => self.note(format!("Options in config file {value} weren't read.")),
             "unix-socket" | "abstract-unix-socket" => {
                 self.note(format!("Unix socket {value} isn't supported; the request goes over TCP."));
@@ -349,8 +380,41 @@ impl Builder {
         self.headers.contains(name) || self.removed.contains(&name.to_ascii_lowercase())
     }
 
+    #[allow(clippy::too_many_lines)]
     fn finish(mut self) -> ParsedCurl {
         let mut url = self.url();
+        // Challenge/signing schemes take the `-u` credentials as their
+        // own instead of a Basic header.
+        let credentials = |basic: Option<String>| {
+            let basic = basic.unwrap_or_default();
+            match basic.split_once(':') {
+                Some((user, pass)) => (user.to_owned(), pass.to_owned()),
+                None => (basic, String::new()),
+            }
+        };
+        let mut auth = None;
+        if let Some(spec) = self.aws_sigv4.take() {
+            let parts: Vec<&str> = spec.split(':').collect();
+            let (access_key_id, secret_access_key) = credentials(self.basic.take());
+            auth = Some(CurlAuth::AwsV4 {
+                access_key_id,
+                secret_access_key,
+                region: parts.get(2).copied().unwrap_or_default().to_owned(),
+                service: parts.get(3).copied().unwrap_or_default().to_owned(),
+            });
+        } else if let Some(scheme) = self.auth_scheme.take() {
+            let (user, pass) = credentials(self.basic.take());
+            auth = Some(if scheme == "ntlm" {
+                // curl spells it `DOMAIN\user`.
+                let (domain, user) = match user.split_once('\\') {
+                    Some((domain, user)) => (domain.to_owned(), user.to_owned()),
+                    None => (String::new(), user),
+                };
+                CurlAuth::Ntlm { user, pass, domain }
+            } else {
+                CurlAuth::Digest { user, pass }
+            });
+        }
         if let Some(scheme) = self.unsupported_auth.take() {
             let fallback = if self.basic.is_some() {
                 "; the credentials were imported as Basic auth"
@@ -446,6 +510,7 @@ impl Builder {
             body: self.body,
             cookies: self.cookies.pairs,
             form: self.form,
+            auth,
             notes: self.notes,
         }
     }
@@ -636,12 +701,48 @@ mod tests {
     #[test]
     fn unsupported_auth_mentions_basic_only_with_credentials() {
         assert_eq!(
-            parse("curl --digest https://x.io").notes,
-            ["--digest auth isn't supported."]
+            parse("curl --negotiate https://x.io").notes,
+            ["--negotiate auth isn't supported."]
         );
         assert_eq!(
-            parse("curl --digest -u me:pw https://x.io").notes,
-            ["--digest auth isn't supported; the credentials were imported as Basic auth."]
+            parse("curl --negotiate -u me:pw https://x.io").notes,
+            ["--negotiate auth isn't supported; the credentials were imported as Basic auth."]
+        );
+    }
+
+    #[test]
+    fn challenge_and_signing_auth_import_as_themselves() {
+        let digest = parse("curl --digest -u me:pw https://x.io");
+        assert_eq!(
+            digest.auth,
+            Some(CurlAuth::Digest {
+                user: "me".to_owned(),
+                pass: "pw".to_owned(),
+            })
+        );
+        assert!(digest.header.get("authorization").is_none());
+        assert!(digest.notes.is_empty(), "{:?}", digest.notes);
+
+        let ntlm = parse(r"curl --ntlm -u 'CORP\me:pw' https://x.io");
+        assert_eq!(
+            ntlm.auth,
+            Some(CurlAuth::Ntlm {
+                user: "me".to_owned(),
+                pass: "pw".to_owned(),
+                domain: "CORP".to_owned(),
+            })
+        );
+
+        let aws =
+            parse("curl --aws-sigv4 aws:amz:eu-west-1:execute-api -u AKID:secret https://x.io");
+        assert_eq!(
+            aws.auth,
+            Some(CurlAuth::AwsV4 {
+                access_key_id: "AKID".to_owned(),
+                secret_access_key: "secret".to_owned(),
+                region: "eu-west-1".to_owned(),
+                service: "execute-api".to_owned(),
+            })
         );
     }
 
@@ -970,7 +1071,8 @@ mod tests {
     #[test]
     fn notes_for_unsupported_options() {
         let p = parse("curl -k --digest -u a:b -x http://proxy:8080 https://x.io");
-        assert_eq!(p.notes.len(), 3, "{:?}", p.notes);
+        assert_eq!(p.notes.len(), 2, "{:?}", p.notes);
+        assert!(matches!(p.auth, Some(CurlAuth::Digest { .. })));
         assert_eq!(p.url.as_deref(), Some("https://x.io"));
     }
 }

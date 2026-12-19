@@ -13,6 +13,9 @@ pub(crate) enum SendError {
     ApiKeyHeader(String),
     #[error("{0}")]
     GraphQl(String),
+    /// An auth scheme that could not sign or answer its challenge.
+    #[error("{0}")]
+    Auth(String),
     #[error("File field '{0}' has no data — pick a file first")]
     MissingFile(String),
     #[error("Base64 decode: {0}")]

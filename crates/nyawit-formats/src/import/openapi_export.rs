@@ -342,24 +342,46 @@ fn security_of(requests: &[&SavedRequest]) -> (Value, HashMap<String, String>) {
                 );
                 "cookieAuth".to_owned()
             }
+            AuthType::Digest => {
+                schemes
+                    .entry("digestAuth".to_owned())
+                    .or_insert_with(|| json!({ "type": "http", "scheme": "digest" }));
+                "digestAuth".to_owned()
+            }
+            // NTLM, AWS SigV4 and OAuth 1.0 have no OpenAPI security
+            // scheme; the operation exports without one rather than
+            // claiming a scheme it does not use.
+            AuthType::Ntlm | AuthType::AwsV4 | AuthType::OAuth1 => continue,
             AuthType::OAuth2 => {
                 let scopes: Map<String, Value> = req
                     .oauth_scopes
                     .split_whitespace()
                     .map(|scope| (scope.to_owned(), json!("")))
                     .collect();
-                schemes.entry("oauth2Auth".to_owned()).or_insert_with(|| {
-                    json!({
-                        "type": "oauth2",
-                        "flows": {
-                            "authorizationCode": {
-                                "authorizationUrl": req.oauth_auth_url,
-                                "tokenUrl": req.oauth_token_url,
-                                "scopes": scopes,
-                            }
+                let flow = match req.oauth_grant.as_str() {
+                    "client_credentials" => json!({
+                        "clientCredentials": {
+                            "tokenUrl": req.oauth_token_url,
+                            "scopes": scopes,
                         }
-                    })
-                });
+                    }),
+                    "password" => json!({
+                        "password": {
+                            "tokenUrl": req.oauth_token_url,
+                            "scopes": scopes,
+                        }
+                    }),
+                    _ => json!({
+                        "authorizationCode": {
+                            "authorizationUrl": req.oauth_auth_url,
+                            "tokenUrl": req.oauth_token_url,
+                            "scopes": scopes,
+                        }
+                    }),
+                };
+                schemes
+                    .entry("oauth2Auth".to_owned())
+                    .or_insert_with(|| json!({ "type": "oauth2", "flows": flow }));
                 "oauth2Auth".to_owned()
             }
         };

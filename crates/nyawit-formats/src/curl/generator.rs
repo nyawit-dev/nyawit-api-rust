@@ -24,6 +24,7 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         auth.as_ref()
             .and_then(|(name, value)| auth_arg(&req.auth, name, value)),
     );
+    parts.extend(challenge_args(&req.auth));
     // Nyawit API sends the auth's header in place of any row with its name.
     parts.extend(
         req.headers
@@ -63,6 +64,43 @@ fn auth_arg(auth: &Auth<String>, name: &str, value: &str) -> Option<String> {
         )),
         Auth::Cookie { .. } => None,
         _ => Some(header_arg(name, value)),
+    }
+}
+
+/// The options for schemes with no header to copy: curl answers the
+/// Digest/NTLM challenge and signs `SigV4` itself. OAuth 1.0 and an
+/// `OAuth2` grant fetch have no curl spelling and export without auth.
+fn challenge_args(auth: &Auth<String>) -> Vec<String> {
+    let user =
+        |user: &str, pass: &str| format!("--user {}", shell_escape(&format!("{user}:{pass}")));
+    match auth {
+        Auth::Digest { user: u, pass } => vec!["--digest".to_owned(), user(u, pass)],
+        Auth::Ntlm {
+            user: u,
+            pass,
+            domain,
+        } => {
+            let u = if domain.is_empty() {
+                u.clone()
+            } else {
+                format!("{domain}\\{u}")
+            };
+            vec!["--ntlm".to_owned(), user(&u, pass)]
+        }
+        Auth::AwsV4 {
+            access_key_id,
+            secret_access_key,
+            region,
+            service,
+            ..
+        } => vec![
+            format!(
+                "--aws-sigv4 {}",
+                shell_escape(&format!("aws:amz:{region}:{service}"))
+            ),
+            user(access_key_id, secret_access_key),
+        ],
+        _ => Vec::new(),
     }
 }
 
@@ -277,6 +315,32 @@ mod tests {
                     pass: "pw".into(),
                 },
                 "--user me:pw",
+            ),
+            (
+                Auth::Digest {
+                    user: "me".into(),
+                    pass: "pw".into(),
+                },
+                "--digest",
+            ),
+            (
+                Auth::Ntlm {
+                    user: "me".into(),
+                    pass: "pw".into(),
+                    domain: "CORP".into(),
+                },
+                "--ntlm",
+            ),
+            (
+                Auth::AwsV4 {
+                    access_key_id: "AKID".into(),
+                    secret_access_key: "secret".into(),
+                    session_token: String::new(),
+                    service: "execute-api".into(),
+                    region: "eu-west-1".into(),
+                    profile_name: String::new(),
+                },
+                "--aws-sigv4 aws:amz:eu-west-1:execute-api",
             ),
             (
                 Auth::Jwt {

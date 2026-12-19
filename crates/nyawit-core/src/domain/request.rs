@@ -84,6 +84,10 @@ pub enum AuthType {
     JwtUser,
     Cookie,
     OAuth2,
+    Digest,
+    Ntlm,
+    AwsV4,
+    OAuth1,
 }
 
 impl AuthType {
@@ -97,6 +101,10 @@ impl AuthType {
             Self::JwtUser => "jwt-user",
             Self::Cookie => "cookie",
             Self::OAuth2 => "oauth2",
+            Self::Digest => "digest",
+            Self::Ntlm => "ntlm",
+            Self::AwsV4 => "awsv4",
+            Self::OAuth1 => "oauth1",
         }
     }
 }
@@ -113,6 +121,10 @@ impl FromStr for AuthType {
             "jwt-user" => Self::JwtUser,
             "cookie" => Self::Cookie,
             "oauth2" => Self::OAuth2,
+            "digest" => Self::Digest,
+            "ntlm" => Self::Ntlm,
+            "awsv4" => Self::AwsV4,
+            "oauth1" => Self::OAuth1,
             _ => Self::None,
         })
     }
