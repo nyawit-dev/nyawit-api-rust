@@ -60,6 +60,8 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             export_collection(state, &col_id, Format::Project)
         }
 
+        ImportMsg::GenerateDocs(col_id) => generate_docs(state, &col_id),
+
         ImportMsg::ExportAllCollections => {
             let ids: Vec<String> = state.collections.iter().map(|c| c.id.clone()).collect();
             for id in &ids {
@@ -347,6 +349,33 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
         }
     };
     Some((collection.name.clone(), text))
+}
+
+/// Bruno's Generate Docs from the collection menu: the whole
+/// collection plus the environments scoped to it, as one standalone
+/// HTML page. Credentials are masked by the generator itself — the
+/// export dialog's include-secrets switch never applies here.
+fn generate_docs(state: &mut AppState, col_id: &str) -> Task<Message> {
+    crate::app::lazy::ensure_collection(state, col_id);
+    state.sidebar.context_menu = None;
+    let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
+        return Task::none();
+    };
+    let name = collection.name.clone();
+    let imported = crate::app::tree::collection_from_state(state, collection);
+    let environments: Vec<_> = state
+        .scoped_environments(Some(col_id))
+        .into_iter()
+        .cloned()
+        .collect();
+    let page = nyawit_formats::docs::generate(&[imported], &environments);
+    save_text(
+        format!("{name}-documentation.html"),
+        "Generate Docs",
+        "HTML",
+        &["html"],
+        page,
+    )
 }
 
 fn pick_collection_file() -> Task<Message> {
@@ -689,6 +718,29 @@ mod tests {
             !state.sidebar.export_include_secrets,
             "every export starts with secrets left out"
         );
+    }
+
+    #[test]
+    fn generated_docs_mask_secrets_even_with_the_export_switch_on() {
+        let dir = TempDir::new("generate-docs");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let mut collection = crate::test_support::sample_collection();
+        collection.requests[0].auth_type = crate::domain::request::AuthType::Bearer;
+        collection.requests[0].bearer_token = "s3cret-token".into();
+        crate::app::tree::insert_collection(&mut state, collection);
+        let id = state.collections[0].id.clone();
+        state.sidebar.export_include_secrets = true;
+        // The composition generate_docs saves, without the file picker.
+        let imported =
+            crate::app::tree::collection_from_state(&state, &state.collections[0].clone());
+        let environments: Vec<_> = state
+            .scoped_environments(Some(&id))
+            .into_iter()
+            .cloned()
+            .collect();
+        let page = nyawit_formats::docs::generate(&[imported], &environments);
+        assert!(!page.contains("s3cret-token"), "docs never carry secrets");
+        assert!(page.contains("•••"));
     }
 
     #[test]

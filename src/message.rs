@@ -1098,6 +1098,9 @@ pub enum ImportMsg {
     /// Export dialog: Bruno `OpenCollection` `.yml` file.
     ExportCollectionBrunoYaml(String),
     ExportAllCollections,
+    /// Collection menu: Generate Docs — the standalone HTML page,
+    /// credentials masked, saved where the picker says.
+    GenerateDocs(String),
     CollectionsImported(crate::services::import::ImportOutcome),
     /// Start card: fill in the sample request and send it.
     SampleRequested,

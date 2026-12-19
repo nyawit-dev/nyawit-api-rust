@@ -69,6 +69,14 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 );
                 entries.push(
                     Item::new(
+                        t!("sidebar.collections.menu.generate_docs").to_string(),
+                        Message::Import(ImportMsg::GenerateDocs(id.clone())),
+                    )
+                    .icon(icons::globe())
+                    .into(),
+                );
+                entries.push(
+                    Item::new(
                         t!("sidebar.collections.menu.show_location").to_string(),
                         side(SidebarMsg::ShowCollectionLocation(id.clone())),
                     )

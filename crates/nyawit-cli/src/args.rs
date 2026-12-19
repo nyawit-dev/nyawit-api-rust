@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub(crate) const USAGE: &str = "\
 Usage: nyawit-cli run <SOURCE> [OPTIONS]
+       nyawit-cli docs generate [SOURCE] [OPTIONS]
 
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
@@ -36,6 +37,18 @@ Options:
   -h, --help         Print this help
   -V, --version      Print the version
 
+Docs options (Bruno's `bru docs generate`):
+  -o, --output <PATH>  Where to write the page [default:
+                       <collection>-documentation.html]
+  --envs <A,B>         Environments to include (comma-separated)
+  --all-envs           Include every environment
+  --exclude-envs <A,B> Environments to leave out
+  --data-dir <DIR>     Where the app keeps its data [default: the app's]
+
+The docs page is one standalone HTML file: no CDN, no scripts to load,
+credential values masked. SOURCE defaults to the current folder, as in
+Bruno. Environments ride along only when asked for, as in Bruno.
+
 A data file's row variables are available as {{variables}} and through
 bru.getVar for that iteration, over --env and --var. Variables that scripts
 set carry over to the requests after them, across iterations too. A request
@@ -54,8 +67,21 @@ pub(crate) enum ReportFormat {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Run(Box<RunOptions>),
+    Docs(Box<DocsOptions>),
     Help,
     Version,
+}
+
+/// `docs generate`: Bruno's spellings, minus `--tags` (requests carry no
+/// tags here) and `--git-link`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DocsOptions {
+    pub(crate) source: Option<String>,
+    pub(crate) output: Option<PathBuf>,
+    pub(crate) envs: Vec<String>,
+    pub(crate) exclude_envs: Vec<String>,
+    pub(crate) all_envs: bool,
+    pub(crate) data_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,6 +122,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     let mut args = args.into_iter();
     match args.next().as_deref() {
         Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
+        Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
@@ -136,6 +163,50 @@ fn millis(flag: &str, value: &str) -> Result<Duration, String> {
         .parse::<u64>()
         .map(Duration::from_millis)
         .map_err(|_| format!("{flag} takes milliseconds, not '{value}'"))
+}
+
+/// A comma-separated option's names, as Bruno reads `--envs a,b`.
+fn names(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn parse_docs(mut args: impl Iterator<Item = String>) -> Result<DocsOptions, String> {
+    match args.next().as_deref() {
+        Some("generate") => {}
+        Some(other) => return Err(format!("unknown docs command '{other}'; use 'generate'")),
+        None => return Err("missing docs command; use 'generate'".to_owned()),
+    }
+    let mut options = DocsOptions::default();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => {
+                (flag.to_owned(), Some(value.to_owned()))
+            }
+            _ => (arg, None),
+        };
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| args.next())
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match flag.as_str() {
+            "-o" | "--output" => options.output = Some(PathBuf::from(value()?)),
+            "--envs" => options.envs.extend(names(&value()?)),
+            "--exclude-envs" => options.exclude_envs.extend(names(&value()?)),
+            "--all-envs" => options.all_envs = true,
+            "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),
+            flag if flag.starts_with('-') => return Err(format!("unknown option '{flag}'")),
+            _ if options.source.is_none() => options.source = Some(flag),
+            extra => return Err(format!("unexpected argument '{extra}'")),
+        }
+    }
+    Ok(options)
 }
 
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, String> {
@@ -359,6 +430,46 @@ mod tests {
             "--format needs --output to write the report to"
         );
         assert_eq!(parse(Vec::new()).unwrap_err(), "missing command");
+    }
+
+    #[test]
+    fn docs_generate_reads_brunos_spellings() {
+        let docs = |args: &[&str]| -> Result<DocsOptions, String> {
+            match parse(args.iter().map(|a| (*a).to_owned())) {
+                Ok(Command::Docs(options)) => Ok(*options),
+                other => panic!("{other:?}"),
+            }
+        };
+        // Bare, as in a collection folder: source and output default.
+        assert_eq!(docs(&["docs", "generate"]).unwrap(), DocsOptions::default());
+        let options = docs(&[
+            "docs",
+            "generate",
+            "collection",
+            "-o",
+            "docs/api.html",
+            "--envs",
+            "staging,prod",
+            "--exclude-envs=prod",
+            "--all-envs",
+            "--data-dir",
+            "/tmp/rm",
+        ])
+        .unwrap();
+        assert_eq!(options.source.as_deref(), Some("collection"));
+        assert_eq!(options.output, Some(PathBuf::from("docs/api.html")));
+        assert_eq!(options.envs, ["staging", "prod"]);
+        assert_eq!(options.exclude_envs, ["prod"]);
+        assert!(options.all_envs);
+        assert_eq!(options.data_dir, Some(PathBuf::from("/tmp/rm")));
+        assert_eq!(
+            parse(["docs".to_owned()]).unwrap_err(),
+            "missing docs command; use 'generate'"
+        );
+        assert_eq!(
+            parse(["docs".to_owned(), "build".to_owned()]).unwrap_err(),
+            "unknown docs command 'build'; use 'generate'"
+        );
         assert_eq!(parse(["--help".to_owned()]).unwrap(), Command::Help);
     }
 }

@@ -22,7 +22,7 @@ use nyawit_script::Engine;
 
 use nyawit_core::data_file::{self, DataKind, DataRow};
 
-use crate::args::{Command, ReportFormat, RunOptions, USAGE};
+use crate::args::{Command, DocsOptions, ReportFormat, RunOptions, USAGE};
 use crate::report::Outcome;
 
 fn main() -> ExitCode {
@@ -33,6 +33,16 @@ fn main() -> ExitCode {
         Ok(Command::Run(options)) => match run(&options) {
             Ok(0) => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("nyawit-cli: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Docs(options)) => match docs(&options) {
+            Ok(path) => {
+                println!("Documentation generated: {}", path.display());
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("nyawit-cli: {e}");
                 ExitCode::from(2)
@@ -199,6 +209,7 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         collections,
         global,
         env: loaded_env,
+        ..
     } = loaded;
     let requests = select_requests(&collections, options)?;
 
@@ -303,4 +314,49 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     out.flush().map_err(output_error)?;
     write_reports(options, &outcomes)?;
     Ok(report::failures(&outcomes))
+}
+
+/// `docs generate`: the standalone HTML page for the source's
+/// collections, environments only when asked for (`--envs`/`--all-envs`,
+/// minus `--exclude-envs`), as Bruno reads them. The page masks every
+/// credential value; see `nyawit_formats::docs`.
+fn docs(options: &DocsOptions) -> Result<std::path::PathBuf, String> {
+    let load_options = RunOptions {
+        source: options.source.clone().unwrap_or_else(|| ".".to_owned()),
+        data_dir: options.data_dir.clone(),
+        ..RunOptions::default()
+    };
+    let loaded = source::load(&load_options)?;
+    if loaded.collections.is_empty() {
+        return Err("the source has no collections to document".to_owned());
+    }
+    for wanted in options.envs.iter().chain(&options.exclude_envs) {
+        if !loaded.environments.iter().any(|env| &env.name == wanted) {
+            return Err(format!("no environment is called '{wanted}'"));
+        }
+    }
+    let environments: Vec<_> = loaded
+        .environments
+        .iter()
+        .filter(|env| options.all_envs || options.envs.contains(&env.name))
+        .filter(|env| !options.exclude_envs.contains(&env.name))
+        .cloned()
+        .collect();
+    let page = nyawit_formats::docs::generate(&loaded.collections, &environments);
+    let path = options.output.clone().unwrap_or_else(|| {
+        let name = loaded.collections[0]
+            .collection
+            .name
+            .replace(['/', '\\'], "-");
+        std::path::PathBuf::from(format!("{name}-documentation.html"))
+    });
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    std::fs::write(&path, page).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
 }

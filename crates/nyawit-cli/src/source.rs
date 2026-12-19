@@ -13,6 +13,10 @@ use crate::args::RunOptions;
 /// The collections to run and the environment to run them with.
 pub(crate) struct Loaded {
     pub(crate) collections: Vec<ImportedCollection>,
+    /// Every environment the source carries, as defined — for `docs
+    /// generate`, which documents them (masked) rather than resolving
+    /// with them. Never carries `process.env.*` entries.
+    pub(crate) environments: Vec<AppEnvironment>,
     /// The app's global scripts, for a collection saved in the app.
     pub(crate) global: Scripts,
     /// The `--env` environment, or an empty one, with the `--var`s set and
@@ -55,6 +59,10 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
             extends: None,
         },
     };
+    let environments = match &saved {
+        Some((ws, _)) if !from_file => ws.environments.clone(),
+        _ => outcome.environments.clone(),
+    };
     let outcome_envs = outcome.environments;
     let all_envs: Vec<AppEnvironment> = outcome_envs
         .iter()
@@ -69,6 +77,7 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
     let process = dotenv_in(&data_dir(options));
     Ok(Loaded {
         collections: outcome.collections,
+        environments,
         global,
         env: nyawit_core::domain::environment::with_process_env(&env, &process),
     })
@@ -114,6 +123,7 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
     for warning in &outcome.warnings {
         eprintln!("nyawit-cli: {}: {warning}", dir.display());
     }
+    let environments = outcome.environments.clone();
     let all_envs = outcome.environments.clone();
     let flattened_all: Vec<AppEnvironment> = all_envs
         .iter()
@@ -142,6 +152,7 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
     let process = dotenv_in(dir);
     Ok(Loaded {
         collections: outcome.collections,
+        environments,
         global: Scripts::default(),
         env: nyawit_core::domain::environment::with_process_env(&env, &process),
     })
