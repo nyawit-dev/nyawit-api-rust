@@ -329,6 +329,14 @@ impl AppState {
             || self.workspace_dialog.is_some()
             || self.collab_dialog.is_some()
             || self.settings_page.is_some()
+            || self.sidebar.create_collection.is_some()
+            || self.sidebar.new_file.is_some()
+            || self.sidebar.share_collection.is_some()
+            || self.sidebar.remove_collection.is_some()
+            || self.sidebar.move_workspace.is_some()
+            || self.sidebar.info_dialog.is_some()
+            || self.sidebar.openapi_dialog.is_some()
+            || self.sidebar.collection_settings.is_some()
     }
 
     /// The timeout requests are sent with: the typed one, or the stock one

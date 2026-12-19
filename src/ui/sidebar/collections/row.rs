@@ -98,7 +98,10 @@ pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Mes
     let menu_open = cx.menu == Some(row.id.as_str());
     let panel = menu_open.then(|| row_menu(cx.t, row));
     let selected = cx.selected.as_deref() == Some(row.id.as_str())
-        && matches!(row.kind, RowKind::Request { .. } | RowKind::Example { .. });
+        && matches!(
+            row.kind,
+            RowKind::Request { .. } | RowKind::Example { .. } | RowKind::File { .. }
+        );
     let base = draggable(cx, index, line, selected);
     let actions = actions_button(cx.t, row, menu_open);
     if cx.drag.is_some() {
@@ -262,7 +265,7 @@ fn lead_width(row: &Row) -> f32 {
     match row.kind {
         RowKind::Request { .. } => *METHOD_COLUMN + chevron_gutter(row),
         // Bruno's example name follows its icon closely.
-        RowKind::Example { .. } => DISCLOSURE + SPACE_MD,
+        RowKind::Example { .. } | RowKind::File { .. } => DISCLOSURE + SPACE_MD,
         _ => INDENT,
     }
 }
@@ -290,6 +293,7 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         | RowKind::Folder {
             expanded,
             loading: false,
+            ..
         } => {
             let chevron = if *expanded {
                 icons::chevron_down()
@@ -320,9 +324,29 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         RowKind::Example { .. } => container(icons::example().size(ICON_SM).color(t.text_muted))
             .width(DISCLOSURE + SPACE_MD)
             .into(),
+        RowKind::File { kind, .. } => {
+            let (icon, color) = match kind {
+                nyawit_store::collection_folder::CollectionFileKind::App => {
+                    (icons::example(), t.text_muted)
+                }
+                nyawit_store::collection_folder::CollectionFileKind::Js => {
+                    (icons::code(), t.status.warning)
+                }
+            };
+            container(icon.size(ICON_SM).color(color))
+                .width(DISCLOSURE + SPACE_MD)
+                .into()
+        }
         RowKind::Empty { .. } => Space::new().into(),
     };
-    let label = line.label.view(line.fitted.as_deref(), t.text, t);
+    let label_color = match &line.row.kind {
+        RowKind::File {
+            kind: nyawit_store::collection_folder::CollectionFileKind::Js,
+            ..
+        } => t.status.warning,
+        _ => t.text,
+    };
+    let label = line.label.view(line.fitted.as_deref(), label_color, t);
     row![lead, label].align_y(Alignment::Center).into()
 }
 

@@ -97,7 +97,7 @@ pub static COMMANDS: [Command; 26] = [
         Message::Import(ImportMsg::ExportAllCollections)
     }),
     command("New Collection", None, icons::folder_plus, || {
-        Message::Sidebar(SidebarMsg::NewCollection)
+        Message::Sidebar(SidebarMsg::CreateCollectionOpened)
     }),
     command("New Environment", None, icons::environments, || {
         Message::Sidebar(SidebarMsg::EnvironmentCreated)

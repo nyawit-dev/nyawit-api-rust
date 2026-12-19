@@ -351,6 +351,118 @@ fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, S
     Some((collection.name.clone(), text))
 }
 
+/// Bruno's Share ▸ Export ▸ Proceed: the four cards Bruno offers.
+/// Secrets follow the export rule (blanked) in every format.
+pub(super) fn share_export(
+    state: &mut AppState,
+    col_id: &str,
+    format: crate::state::sidebar::ShareFormat,
+) -> Task<Message> {
+    use crate::state::sidebar::ShareFormat;
+    crate::app::lazy::ensure_collection(state, col_id);
+    let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
+        return Task::none();
+    };
+    let name = collection.name.clone();
+    let imported = crate::app::tree::collection_from_state(state, collection);
+    let options = crate::services::import::ExportOptions::default();
+    match format {
+        ShareFormat::Zip => {
+            let mut files = crate::services::import::export_opencollection_tree(
+                &imported,
+                &state.environments,
+                options,
+            );
+            // App and JS files ride along, as they do in Bruno's ZIP.
+            if let Some(root) = state.folder_collections.get(col_id) {
+                for entry in nyawit_store::collection_folder::scan_collection_files(root) {
+                    if let Ok(text) = std::fs::read_to_string(root.join(&entry.relative))
+                        && !files.iter().any(|(path, _)| path == &entry.relative)
+                    {
+                        files.push((entry.relative, text));
+                    }
+                }
+            }
+            save_zip(format!("{name}.zip"), files)
+        }
+        ShareFormat::SingleYaml => save_text(
+            format!("{name}.yml"),
+            "Export Bruno OpenCollection",
+            "YAML",
+            &["yml", "yaml"],
+            crate::services::import::export_yaml_with_environments(
+                &imported,
+                &state.environments,
+                options,
+            ),
+        ),
+        ShareFormat::Postman => save_json(
+            format!("{name}.postman_collection.json"),
+            "Export Postman Collection",
+            crate::services::import::postman::export_with_environments(
+                &imported,
+                &state.environments,
+                options,
+            ),
+        ),
+        ShareFormat::OpenApi => save_text(
+            format!("{name}.openapi.yml"),
+            "Export OpenAPI Specification",
+            "YAML",
+            &["yml", "yaml"],
+            crate::services::import::openapi_export_yaml(&imported, options),
+        ),
+    }
+}
+
+fn save_zip(file_name: String, files: Vec<(String, String)>) -> Task<Message> {
+    Task::perform(
+        async move {
+            let file = rfd::AsyncFileDialog::new()
+                .set_file_name(&file_name)
+                .add_filter("ZIP", &["zip"])
+                .set_title("Export Bruno Collection (ZIP)")
+                .save_file()
+                .await?;
+            let path = file.path().to_path_buf();
+            let written = tokio::task::spawn_blocking({
+                let path = path.clone();
+                move || write_zip(&path, &files)
+            })
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|r| r);
+            Some(
+                written
+                    .map(|()| path.display().to_string())
+                    .map_err(|e| format!("{}: {e}", path.display())),
+            )
+        },
+        |outcome| match outcome {
+            Some(Ok(path)) => Message::Import(ImportMsg::ExportDone(path)),
+            Some(Err(e)) => Message::Import(ImportMsg::ExportFailed(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+fn write_zip(path: &std::path::Path, files: &[(String, String)]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut bytes = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (relative, content) in files {
+            zip.start_file(relative, options)
+                .map_err(std::io::Error::other)?;
+            zip.write_all(content.as_bytes())?;
+        }
+        zip.finish().map_err(std::io::Error::other)?;
+    }
+    write_atomically(path, &bytes)
+}
+
 /// Bruno's Generate Docs from the collection menu: the whole
 /// collection plus the environments scoped to it, as one standalone
 /// HTML page. Credentials are masked by the generator itself — the

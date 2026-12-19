@@ -25,10 +25,23 @@ pub fn folder_name_input_id() -> iced::widget::Id {
 /// The tree row a rename applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RenameTarget {
-    Collection { id: String },
-    Group { id: String },
-    Request { id: String, collection_id: String },
-    Environment { id: String },
+    Collection {
+        id: String,
+    },
+    Group {
+        id: String,
+    },
+    Request {
+        id: String,
+        collection_id: String,
+    },
+    Environment {
+        id: String,
+    },
+    /// A Bruno app / JS file row, by its `CollectionFile` id.
+    File {
+        id: String,
+    },
 }
 
 impl RenameTarget {
@@ -37,7 +50,8 @@ impl RenameTarget {
             RenameTarget::Collection { id }
             | RenameTarget::Group { id }
             | RenameTarget::Request { id, .. }
-            | RenameTarget::Environment { id } => id,
+            | RenameTarget::Environment { id }
+            | RenameTarget::File { id } => id,
         }
     }
 }
@@ -94,8 +108,11 @@ impl TreeDrag {
 /// A collection or folder, whose deletion takes everything inside with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteTarget {
+    #[allow(dead_code)] // Bruno's Remove replaced collection Delete in the menu
     Collection(String),
     Folder(String),
+    /// A Bruno app / JS file row, by its `CollectionFile` id.
+    File(String),
 }
 
 /// A deletion waiting for confirmation, with what it takes along.
@@ -169,6 +186,261 @@ pub struct ImportClash {
     /// the summary once the last collection is in.
     pub imported: usize,
     pub warnings: Vec<String>,
+}
+
+/// Bruno's Create Collection dialog (also its Clone Collection dialog,
+/// which is the same form prefilled with "<name> copy"): a name, the
+/// parent location it is created under, the folder name derived from
+/// the name (editable through the pencil), and — behind Options — the
+/// file format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateCollectionDialog {
+    /// The collection being cloned, when this is Clone Collection.
+    pub clone_of: Option<String>,
+    pub name: String,
+    /// Parent directory the collection folder is created in, as shown.
+    pub location: String,
+    pub folder_name: String,
+    /// The folder name was typed by hand: it no longer follows `name`.
+    pub folder_edited: bool,
+    /// The pencil was clicked: the folder name is an input, not a label.
+    pub folder_editing: bool,
+    /// Options ▸ Show Advanced Options: the File Format picker shows.
+    pub advanced: bool,
+    pub format: nyawit_store::collection_folder::CollectionFileFormat,
+    /// "Collection name is required", shown after a Create attempt.
+    pub name_error: bool,
+    /// Any other refusal (bad location, folder taken by a file, …).
+    pub error: Option<String>,
+}
+
+impl CreateCollectionDialog {
+    /// Bruno's folder-name derivation: the name as typed, with the
+    /// characters a folder name cannot hold replaced by `-`.
+    pub fn derive_folder_name(name: &str) -> String {
+        name.chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+                    || c.is_control()
+                {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .trim_matches('.')
+            .to_owned()
+    }
+
+    /// Why Create would refuse right now, in Bruno's words where it has
+    /// them; `None` when the form is good to create.
+    pub fn validation(&self) -> Option<String> {
+        if self.name.trim().is_empty() {
+            return Some("Collection name is required".to_owned());
+        }
+        if self.location.trim().is_empty() {
+            return Some("Location is required".to_owned());
+        }
+        if self.folder_name.trim().is_empty() {
+            return Some("Folder name is required".to_owned());
+        }
+        if self.folder_name.contains(['/', '\\']) {
+            return Some("Folder name cannot contain path separators".to_owned());
+        }
+        None
+    }
+}
+
+/// Which of Bruno's small name dialogs is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewFileKind {
+    /// New App: a standalone app file in the collection/folder.
+    App,
+    /// New JS File (Bruno's "New Script" dialog, `.js` suffix shown).
+    Js,
+    /// New Folder (Bruno's dialog, not an inline row).
+    Folder,
+}
+
+/// Bruno's New App / New Script / New Folder name dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFileDialog {
+    pub kind: NewFileKind,
+    pub parent_id: String,
+    pub parent_is_collection: bool,
+    pub name: String,
+    pub error: Option<String>,
+}
+
+/// One Bruno app / JS file listed in the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionFile {
+    /// `file:<collection_id>:<relative path>` — unique in the tree.
+    pub id: String,
+    pub collection_id: String,
+    /// The collection or folder row it sits under.
+    pub parent_id: String,
+    pub parent_is_collection: bool,
+    pub name: String,
+    /// Path relative to the collection root, `/`-separated.
+    pub relative: String,
+    pub kind: nyawit_store::collection_folder::CollectionFileKind,
+}
+
+impl CollectionFile {
+    pub fn make_id(collection_id: &str, relative: &str) -> String {
+        format!("file:{collection_id}:{relative}")
+    }
+}
+
+/// The main-area editor for one app / JS file: Bruno's Code view, with
+/// the app's Preview beside it.
+#[derive(Debug, Clone)]
+pub struct FileEditor {
+    pub file_id: String,
+    #[allow(dead_code)]
+    pub collection_id: String,
+    pub name: String,
+    pub path: std::path::PathBuf,
+    pub kind: nyawit_store::collection_folder::CollectionFileKind,
+    /// The editable code: an app's `code`, or the JS file's whole text.
+    pub content: String,
+    pub editor: iced::widget::text_editor::Content,
+    pub original: String,
+    /// App only: Preview instead of Code.
+    pub preview: bool,
+}
+
+impl FileEditor {
+    pub fn dirty(&self) -> bool {
+        self.content != self.original
+    }
+}
+
+/// Bruno's Share Collection dialog tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareTab {
+    Git,
+    Export,
+    Embed,
+}
+
+/// Bruno's Share ▸ Export choices, in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareFormat {
+    /// Bruno Collection (ZIP), Bruno's recommended card.
+    Zip,
+    /// Single File (YAML).
+    SingleYaml,
+    Postman,
+    OpenApi,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareDialog {
+    pub collection_id: String,
+    pub tab: ShareTab,
+    pub format: ShareFormat,
+}
+
+/// Bruno's Remove Collection confirmation: closing, not deleting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveCollection {
+    pub collection_id: String,
+    pub name: String,
+    pub path: std::path::PathBuf,
+}
+
+/// Bruno's Move into Workspace confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveWorkspace {
+    pub collection_id: String,
+    pub name: String,
+    pub path: std::path::PathBuf,
+    pub destination: std::path::PathBuf,
+    pub workspace_name: String,
+}
+
+/// Bruno's Info dialog for a folder/request/app/JS row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InfoDialog {
+    pub title: String,
+    pub lines: Vec<(String, String)>,
+}
+
+/// Bruno's Connect to OpenAPI Spec, as a dialog: a spec file or URL
+/// whose operations are synced into the collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenApiDialog {
+    pub collection_id: String,
+    /// `false` = File, `true` = URL (Bruno's tab order is Workspace,
+    /// URL, File; a workspace spec list is the one piece not modelled).
+    pub by_url: bool,
+    pub url: String,
+    pub error: Option<String>,
+}
+
+/// The collection Settings view's tabs, Bruno's order. Overview and
+/// Vars are fully editable here; the rest name what Bruno holds there
+/// and what this build does with it today (see the view).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    Overview,
+    Headers,
+    Vars,
+    Auth,
+    Script,
+    Tests,
+    Presets,
+    Proxy,
+    ClientCertificates,
+    Secrets,
+    Protobuf,
+}
+
+impl SettingsTab {
+    pub const ALL: [SettingsTab; 11] = [
+        SettingsTab::Overview,
+        SettingsTab::Headers,
+        SettingsTab::Vars,
+        SettingsTab::Auth,
+        SettingsTab::Script,
+        SettingsTab::Tests,
+        SettingsTab::Presets,
+        SettingsTab::Proxy,
+        SettingsTab::ClientCertificates,
+        SettingsTab::Secrets,
+        SettingsTab::Protobuf,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Overview => "Overview",
+            SettingsTab::Headers => "Headers",
+            SettingsTab::Vars => "Vars",
+            SettingsTab::Auth => "Auth",
+            SettingsTab::Script => "Script",
+            SettingsTab::Tests => "Tests",
+            SettingsTab::Presets => "Presets",
+            SettingsTab::Proxy => "Proxy",
+            SettingsTab::ClientCertificates => "Client Certificates",
+            SettingsTab::Secrets => "Secrets",
+            SettingsTab::Protobuf => "Protobuf",
+        }
+    }
+}
+
+/// Bruno's collection Settings (its "Collection" tab), as a dialog.
+#[derive(Debug, Clone)]
+pub struct CollectionSettings {
+    pub collection_id: String,
+    pub tab: SettingsTab,
+    /// The Overview documentation draft (the marker's `docs`).
+    pub docs: String,
+    pub docs_editor: iced::widget::text_editor::Content,
+    pub docs_original: String,
 }
 
 /// Where a collection lives on disk, for the Collection Location dialog.
@@ -291,6 +563,17 @@ pub struct SidebarState {
     pub tree_scroll: f32,
     pub history_cache: RefCell<HistoryCache>,
     pub folder_dialog: Option<FolderDialog>,
+    pub create_collection: Option<CreateCollectionDialog>,
+    pub new_file: Option<NewFileDialog>,
+    pub share_collection: Option<ShareDialog>,
+    pub remove_collection: Option<RemoveCollection>,
+    pub move_workspace: Option<MoveWorkspace>,
+    pub info_dialog: Option<InfoDialog>,
+    pub openapi_dialog: Option<OpenApiDialog>,
+    pub collection_settings: Option<CollectionSettings>,
+    /// App / JS files found in the open collection folders.
+    pub collection_files: Vec<CollectionFile>,
+    pub file_editor: Option<FileEditor>,
     pub confirm_delete: Option<PendingDelete>,
     pub collection_location: Option<CollectionLocation>,
     pub import_clash: Option<ImportClash>,
@@ -462,6 +745,16 @@ impl Default for SidebarState {
             tree_scroll: 0.0,
             history_cache: RefCell::default(),
             folder_dialog: None,
+            create_collection: None,
+            new_file: None,
+            share_collection: None,
+            remove_collection: None,
+            move_workspace: None,
+            info_dialog: None,
+            openapi_dialog: None,
+            collection_settings: None,
+            collection_files: Vec::new(),
+            file_editor: None,
             confirm_delete: None,
             collection_location: None,
             import_clash: None,

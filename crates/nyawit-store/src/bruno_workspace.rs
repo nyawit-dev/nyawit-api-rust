@@ -863,7 +863,10 @@ mod tests {
                 folder.join("opencollection.yml").is_file(),
                 "collection root manifest: {folder:?}"
             );
-            assert!(folder.join("environments").is_dir());
+            assert!(
+                !folder.join("environments").exists(),
+                "Bruno creates no environments folder"
+            );
         }
         assert!(
             root.join("environments/local.yml").is_file(),

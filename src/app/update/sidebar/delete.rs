@@ -27,6 +27,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             match state.sidebar.confirm_delete.take().map(|p| p.target) {
                 Some(DeleteTarget::Collection(id)) => delete_collection(state, &id),
                 Some(DeleteTarget::Folder(id)) => delete_folder(state, &id),
+                Some(DeleteTarget::File(id)) => delete_file(state, &id),
                 None => {}
             }
         }
@@ -62,6 +63,14 @@ fn pending(state: &AppState, target: DeleteTarget) -> Option<PendingDelete> {
                 collection.name.clone(),
                 indexed.max(state.requests.get(id).map_or(0, Vec::len)),
             )
+        }
+        DeleteTarget::File(id) => {
+            let file = state
+                .sidebar
+                .collection_files
+                .iter()
+                .find(|f| &f.id == id)?;
+            (file.name.clone(), 0)
         }
         DeleteTarget::Folder(id) => {
             let folder = state.groups.iter().find(|g| &g.id == id)?;
@@ -194,6 +203,35 @@ fn is_inside_workspace(root: &std::path::Path, workspace_dir: &std::path::Path) 
         return r.starts_with(&w);
     }
     root.starts_with(workspace_dir)
+}
+
+fn delete_file(state: &mut AppState, id: &str) {
+    let Some(file) = state
+        .sidebar
+        .collection_files
+        .iter()
+        .find(|f| f.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    if let Some(root) = state.folder_collections.get(&file.collection_id) {
+        let path = root.join(&file.relative);
+        if let Err(e) = std::fs::remove_file(&path) {
+            state.status_message = Some(format!("Couldn't delete {}: {e}", path.display()));
+            return;
+        }
+    }
+    if state
+        .sidebar
+        .file_editor
+        .as_ref()
+        .is_some_and(|editor| editor.file_id == id)
+    {
+        state.sidebar.file_editor = None;
+    }
+    super::collection_menu::refresh_collection_files(state);
+    state.status_message = Some(format!("Deleted '{}'", file.name));
 }
 
 fn delete_folder(state: &mut AppState, id: &str) {

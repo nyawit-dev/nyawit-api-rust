@@ -188,7 +188,7 @@ fn empty_state(t: &'static Tokens) -> Element<'static, Message> {
         Variant::Secondary,
         Size::Regular,
     )
-    .on_press(Message::Sidebar(SidebarMsg::NewCollection));
+    .on_press(Message::Sidebar(SidebarMsg::CreateCollectionOpened));
     let import = button_with_icon(
         t,
         icons::import(),

@@ -129,11 +129,91 @@ pub enum SidebarMsg {
     /// Show or hide the saved examples nested under the request with
     /// this id (its chevron in the tree).
     ExamplesToggled(String),
+    #[allow(dead_code)] // kept for tests / internal flows
     NewCollection,
+    /// Bruno's Create Collection dialog.
+    CreateCollectionOpened,
+    /// Bruno's Clone Collection: the Create dialog prefilled.
+    CloneCollectionOpened(String),
+    CreateCollectionNameChanged(String),
+    CreateCollectionLocationChanged(String),
+    CreateCollectionBrowse,
+    CreateCollectionLocationPicked(Option<std::path::PathBuf>),
+    CreateCollectionFolderNameChanged(String),
+    CreateCollectionFolderEditToggled,
+    CreateCollectionFolderReset,
+    CreateCollectionOptionsToggled,
+    CreateCollectionFormatChanged(nyawit_store::collection_folder::CollectionFileFormat),
+    CreateCollectionConfirmed,
+    CreateCollectionCancelled,
+    /// Bruno's New App / New JS File / New Folder name dialog.
+    NewFileOpened {
+        kind: crate::state::sidebar::NewFileKind,
+        parent_id: String,
+        parent_is_collection: bool,
+    },
+    NewFileNameChanged(String),
+    NewFileConfirmed,
+    NewFileCancelled,
+    /// An app / JS file row was clicked: open its editor.
+    FileOpened(String),
+    FileContentChanged(iced::widget::text_editor::Action),
+    FileSaved,
+    FilePreviewToggled(bool),
+    /// App Preview in the system browser (no HTML engine in-process).
+    FilePreviewInBrowser,
+    FileEditorClosed,
+    /// Bruno's Clone / Copy on a folder, request, app or JS row.
+    CloneItem(String),
+    CopyItem(String),
+    /// Collapse a collection and everything under it (Bruno's Collapse).
+    CollapseCollection(String),
+    /// Reveal a row's file/folder in the OS file manager.
+    RevealItem(String),
+    /// Open a terminal in a collection/folder's directory (Ctrl+T).
+    OpenTerminal(String),
+    /// Bruno's folder Ignore: leave it out of the collection.
+    IgnoreFolder(String),
+    InfoOpened(String),
+    InfoClosed,
+    SettingsOpened(String),
+    SettingsTabChanged(crate::state::sidebar::SettingsTab),
+    SettingsDocsChanged(iced::widget::text_editor::Action),
+    SettingsSaved,
+    SettingsClosed,
+    ShareOpened(String),
+    ShareTabChanged(crate::state::sidebar::ShareTab),
+    ShareFormatChanged(crate::state::sidebar::ShareFormat),
+    ShareProceed,
+    ShareGitInit,
+    ShareEmbedCopy,
+    ShareClosed,
+    /// Bruno's Remove: close the collection, files stay on disk.
+    RemoveCollectionAsked(String),
+    RemoveCollectionConfirmed,
+    RemoveCollectionCancelled,
+    MoveWorkspaceConfirmed,
+    MoveWorkspaceCancelled,
+    OpenApiOpened(String),
+    OpenApiTabChanged(bool),
+    OpenApiUrlChanged(String),
+    OpenApiConnect,
+    OpenApiFilePicked(Result<(String, String), String>),
+    OpenApiClosed,
+    /// Bruno's request-menu Generate Code / Create Example.
+    GenerateCodeRequest {
+        collection_id: String,
+        request_id: String,
+    },
+    CreateExampleRequest {
+        collection_id: String,
+        request_id: String,
+    },
     NewRequestIn {
         parent_id: String,
         parent_is_collection: bool,
     },
+    #[allow(dead_code)] // kept for tests / internal flows
     NewGroupIn {
         parent_id: String,
         parent_is_collection: bool,
@@ -187,6 +267,7 @@ pub enum SidebarMsg {
     /// collection folder into the active Bruno workspace's `collections/`.
     MoveToWorkspace(String),
     /// Show a collection's folder location on disk (path, copy, open folder).
+    #[allow(dead_code)] // kept for tests / internal flows
     ShowCollectionLocation(String),
     /// Copy the shown collection location path to the clipboard.
     CopyCollectionLocation,
@@ -1089,6 +1170,7 @@ pub enum ClashChoice {
 pub enum ImportMsg {
     /// Pick a collection file (Bruno, Postman, OpenAPI, HTTPie or Nyawit API) to import.
     ImportCollectionFile,
+    #[allow(dead_code)] // kept for tests / internal flows
     OpenExportDialog(String),
     CloseExportDialog,
     /// The Export dialog's "Include secrets" switch.
@@ -1354,6 +1436,11 @@ pub enum UpdateMsg {
 pub enum RunnerMsg {
     /// Open the runner dialog on the collection with this id.
     Opened(String),
+    /// Open the runner on one folder of a collection (Bruno's folder Run).
+    OpenedFolder {
+        collection_id: String,
+        group_id: String,
+    },
     /// Send the open dialog's collection from the beginning.
     RunRequested,
     /// Ask for a CSV/JSON data file to drive the run's iterations.

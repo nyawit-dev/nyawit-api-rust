@@ -81,10 +81,38 @@ pub fn is_collection_folder(root: &Path) -> bool {
     root.join(BRUNO_JSON).is_file() || root.join(OPENCOLLECTION_YML).is_file()
 }
 
+/// The on-disk format a new collection is created in, Bruno's
+/// Create Collection "File Format" advanced option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CollectionFileFormat {
+    /// `OpenCollection` YAML (`opencollection.yml`), Bruno's default.
+    #[default]
+    OpenCollection,
+    /// The legacy BRU format (`bruno.json` + `.bru` files). Reading it
+    /// back works as for any legacy folder; the first save migrates it
+    /// to YAML, the same migration Bruno offers.
+    Bru,
+}
+
+impl CollectionFileFormat {
+    /// Bruno's label for the format in its dropdown.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenCollection => "OpenCollection (YAML)",
+            Self::Bru => "BRU Format (.bru)",
+        }
+    }
+}
+
 /// Creates a new collection folder at `root` (with parents), unless one
 /// is already there. A non-empty folder without a marker is refused: it
 /// may be someone else's project, and Bruno would not claim it either.
 pub fn create(root: &Path, name: &str) -> Result<()> {
+    create_with_format(root, name, CollectionFileFormat::OpenCollection)
+}
+
+/// [`create`] in the format Bruno's advanced options chose.
+pub fn create_with_format(root: &Path, name: &str, format: CollectionFileFormat) -> Result<()> {
     if is_collection_folder(root) {
         return Ok(());
     }
@@ -97,20 +125,32 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
         return Err(CollectionFolderError::ForeignFolder(root.to_path_buf()));
     }
     fs::create_dir_all(root).map_err(|e| CollectionFolderError::io("create", root, e))?;
-    // The YAML root marker Bruno now writes; `bruno.json` is the legacy
-    // spelling, still read but no longer created.
-    let manifest = serde_json::json!({
-        "opencollection": "1.0.0",
-        "info": { "name": name },
-        "bundled": false,
-        "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
-    });
-    atomic_write(
-        &root.join(OPENCOLLECTION_YML),
-        &serde_yaml::to_string(&manifest).expect("plain data always serializes"),
-    )?;
-    fs::create_dir_all(root.join("environments"))
-        .map_err(|e| CollectionFolderError::io("create", &root.join("environments"), e))?;
+    match format {
+        CollectionFileFormat::OpenCollection => {
+            let manifest = serde_json::json!({
+                "opencollection": "1.0.0",
+                "info": { "name": name },
+                "bundled": false,
+                "extensions": { "bruno": { "ignore": ["node_modules", ".git"] } },
+            });
+            atomic_write(
+                &root.join(OPENCOLLECTION_YML),
+                &serde_yaml::to_string(&manifest).expect("plain data always serializes"),
+            )?;
+        }
+        CollectionFileFormat::Bru => {
+            let manifest = serde_json::json!({
+                "version": "1",
+                "name": name,
+                "type": "collection",
+                "ignore": ["node_modules", ".git"],
+            });
+            atomic_write(
+                &root.join(BRUNO_JSON),
+                &serde_json::to_string_pretty(&manifest).expect("plain data always serializes"),
+            )?;
+        }
+    }
     // Bruno drops this .gitignore into every collection it creates.
     if !root.join(".gitignore").exists() {
         atomic_write(
@@ -222,7 +262,8 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("yml" | "yaml" | "bru")
-            ) {
+            ) && !is_app_file(&path)
+            {
                 out.insert(
                     path.strip_prefix(root)
                         .unwrap_or(&path)
@@ -235,6 +276,163 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
     let mut files = BTreeSet::new();
     collect(root, root, &mut files);
     files
+}
+
+/// Whether the YAML file at `path` is a Bruno app (`info.type: app`):
+/// a standalone HTML/JS file in the collection, not a request. Apps are
+/// not the tree exporter's to write, so a save must never remove one as
+/// stale — they are excluded from the managed set.
+fn is_app_file(path: &Path) -> bool {
+    if !matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("yml" | "yaml")
+    ) {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    app_name_of(&text).is_some()
+}
+
+/// The app name a YAML document declares, when it is a Bruno app file
+/// (`info: {name, type: app}`); `None` for anything else.
+pub fn app_name_of(text: &str) -> Option<String> {
+    let doc: serde_json::Value = serde_yaml::from_str(text).ok()?;
+    let info = doc.get("info")?;
+    if info.get("type").and_then(|t| t.as_str()) != Some("app") {
+        return None;
+    }
+    Some(
+        info.get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+    )
+}
+
+/// One non-request file living in a collection folder, as Bruno lists
+/// it in the tree beside folders and requests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionFileEntry {
+    /// Path relative to the collection root, `/`-separated.
+    pub relative: String,
+    /// Display name: the app's `info.name`, or the JS file's name.
+    pub name: String,
+    pub kind: CollectionFileKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollectionFileKind {
+    /// A Bruno app (`info.type: app` YAML with HTML/JS `code`).
+    App,
+    /// A standalone `.js` script file.
+    Js,
+}
+
+/// Every app and JS file in the collection folder at `root`, in walk
+/// order. Hidden/VCS directories and `environments/` are skipped, as
+/// they are for requests.
+pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
+    fn collect(dir: &Path, root: &Path, out: &mut Vec<CollectionFileEntry>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            if path.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && !(dir == root && name == "environments")
+                {
+                    collect(&path, root, out);
+                }
+                continue;
+            }
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            match path.extension().and_then(|ext| ext.to_str()) {
+                Some("js") => out.push(CollectionFileEntry {
+                    relative,
+                    name,
+                    kind: CollectionFileKind::Js,
+                }),
+                Some("yml" | "yaml") => {
+                    if let Ok(text) = fs::read_to_string(&path)
+                        && let Some(app) = app_name_of(&text)
+                    {
+                        out.push(CollectionFileEntry {
+                            relative,
+                            name: if app.trim().is_empty() {
+                                path.file_stem()
+                                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                            } else {
+                                app
+                            },
+                            kind: CollectionFileKind::App,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(root, root, &mut out);
+    out
+}
+
+/// Bruno's folder "Ignore": adds `relative` (a folder path relative to
+/// the collection root) to the marker's ignore list, so the folder is
+/// left out of the collection from then on. The files stay on disk.
+pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
+    let yml = root.join(OPENCOLLECTION_YML);
+    if yml.is_file() {
+        let text =
+            fs::read_to_string(&yml).map_err(|e| CollectionFolderError::io("read", &yml, e))?;
+        let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+        let ignore = doc
+            .pointer_mut("/extensions/bruno/ignore")
+            .and_then(|v| v.as_array_mut());
+        match ignore {
+            Some(list) => {
+                if !list.iter().any(|v| v.as_str() == Some(relative)) {
+                    list.push(serde_json::Value::String(relative.to_owned()));
+                }
+            }
+            None => {
+                doc["extensions"] = serde_json::json!({
+                    "bruno": { "ignore": ["node_modules", ".git", relative] }
+                });
+            }
+        }
+        let text = serde_yaml::to_string(&doc).expect("plain data always serializes");
+        return atomic_write(&yml, &text);
+    }
+    let json = root.join(BRUNO_JSON);
+    let text =
+        fs::read_to_string(&json).map_err(|e| CollectionFolderError::io("read", &json, e))?;
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let list = doc
+        .get_mut("ignore")
+        .and_then(|v| v.as_array_mut())
+        .map(|list| {
+            if !list.iter().any(|v| v.as_str() == Some(relative)) {
+                list.push(serde_json::Value::String(relative.to_owned()));
+            }
+        });
+    if list.is_none() {
+        doc["ignore"] = serde_json::json!(["node_modules", ".git", relative]);
+    }
+    let text = serde_json::to_string_pretty(&doc).expect("plain data always serializes");
+    atomic_write(&json, &text)
 }
 
 /// The empty-collection outcome for a folder that holds markers (and
@@ -1862,6 +2060,19 @@ pub fn write_scoped(
             .filter(|(path, _)| !path.starts_with("environments/"))
             .collect()
     };
+    // The regenerated marker must not drop what only the marker
+    // holds: Bruno's collection docs and Ignore entries beyond the
+    // defaults.
+    let tree: Vec<(String, String)> = tree
+        .into_iter()
+        .map(|(path, text)| {
+            if path == OPENCOLLECTION_YML {
+                (path, merge_marker_extras(root, &text))
+            } else {
+                (path, text)
+            }
+        })
+        .collect();
     let new_set: BTreeSet<String> = tree.iter().map(|(path, _)| path.clone()).collect();
     let mut old_set = managed_yaml_files(root);
     if environments.is_none() {
@@ -1902,6 +2113,49 @@ pub fn write_scoped(
     // marked in the current format even when it arrived as a legacy
     // `bruno.json` + `.bru` folder; the old manifest is left in place.
     Ok(changed)
+}
+
+/// Carries the existing marker's `docs` and extra `ignore` entries
+/// into the regenerated marker text.
+fn merge_marker_extras(root: &Path, regenerated: &str) -> String {
+    let existing = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap_or_default();
+    if existing.is_empty() {
+        return regenerated.to_owned();
+    }
+    let Ok(old) = serde_yaml::from_str::<serde_json::Value>(&existing) else {
+        return regenerated.to_owned();
+    };
+    let Ok(mut new) = serde_yaml::from_str::<serde_json::Value>(regenerated) else {
+        return regenerated.to_owned();
+    };
+    let mut changed = false;
+    if let Some(docs) = old.get("docs").filter(|d| !d.is_null()) {
+        new["docs"] = docs.clone();
+        changed = true;
+    }
+    if let Some(ignore) = old
+        .pointer("/extensions/bruno/ignore")
+        .and_then(serde_json::Value::as_array)
+    {
+        let mut merged: Vec<serde_json::Value> = vec![
+            serde_json::Value::String("node_modules".to_owned()),
+            serde_json::Value::String(".git".to_owned()),
+        ];
+        for entry in ignore {
+            if !merged.contains(entry) {
+                merged.push(entry.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            new["extensions"]["bruno"]["ignore"] = serde_json::Value::Array(merged);
+        }
+    }
+    if changed {
+        serde_yaml::to_string(&new).unwrap_or_else(|_| regenerated.to_owned())
+    } else {
+        regenerated.to_owned()
+    }
 }
 
 /// Removes `dir` and its now-empty parents up to `root`. In a scoped
@@ -1979,7 +2233,10 @@ mod tests {
         assert!(is_collection_folder(&root));
         assert!(root.join(OPENCOLLECTION_YML).is_file());
         assert!(!root.join(BRUNO_JSON).exists(), "no legacy marker created");
-        assert!(root.join("environments").is_dir());
+        assert!(
+            !root.join("environments").exists(),
+            "Bruno creates no environments folder"
+        );
         // Creating again over our own folder is a no-op.
         create(&root, "Payments").unwrap();
 

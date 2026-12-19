@@ -1,3 +1,4 @@
+mod collection_menu;
 mod delete;
 mod environments;
 mod folder_dialog;
@@ -10,6 +11,7 @@ use nyawit_core::store::HistoryStore;
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 
+pub(in crate::app) use collection_menu::refresh_collection_files;
 pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use environments::save as save_environment;
 pub(in crate::app) use tree::finish_rename;
@@ -52,6 +54,64 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::CollectionVarValueChanged(..)
         | SidebarMsg::CollectionVarDescriptionChanged(..)
         | SidebarMsg::CollectionVarRemoved(..) => environments::handle(state, msg),
+        SidebarMsg::CreateCollectionOpened
+        | SidebarMsg::CloneCollectionOpened(_)
+        | SidebarMsg::CreateCollectionNameChanged(_)
+        | SidebarMsg::CreateCollectionLocationChanged(_)
+        | SidebarMsg::CreateCollectionBrowse
+        | SidebarMsg::CreateCollectionLocationPicked(_)
+        | SidebarMsg::CreateCollectionFolderNameChanged(_)
+        | SidebarMsg::CreateCollectionFolderEditToggled
+        | SidebarMsg::CreateCollectionFolderReset
+        | SidebarMsg::CreateCollectionOptionsToggled
+        | SidebarMsg::CreateCollectionFormatChanged(_)
+        | SidebarMsg::CreateCollectionConfirmed
+        | SidebarMsg::CreateCollectionCancelled
+        | SidebarMsg::NewFileOpened { .. }
+        | SidebarMsg::NewFileNameChanged(_)
+        | SidebarMsg::NewFileConfirmed
+        | SidebarMsg::NewFileCancelled
+        | SidebarMsg::FileOpened(_)
+        | SidebarMsg::FileContentChanged(_)
+        | SidebarMsg::FileSaved
+        | SidebarMsg::FilePreviewToggled(_)
+        | SidebarMsg::FilePreviewInBrowser
+        | SidebarMsg::FileEditorClosed
+        | SidebarMsg::CloneItem(_)
+        | SidebarMsg::CopyItem(_)
+        | SidebarMsg::CollapseCollection(_)
+        | SidebarMsg::RevealItem(_)
+        | SidebarMsg::OpenTerminal(_)
+        | SidebarMsg::IgnoreFolder(_)
+        | SidebarMsg::InfoOpened(_)
+        | SidebarMsg::InfoClosed
+        | SidebarMsg::SettingsOpened(_)
+        | SidebarMsg::SettingsTabChanged(_)
+        | SidebarMsg::SettingsDocsChanged(_)
+        | SidebarMsg::SettingsSaved
+        | SidebarMsg::SettingsClosed
+        | SidebarMsg::ShareOpened(_)
+        | SidebarMsg::ShareTabChanged(_)
+        | SidebarMsg::ShareFormatChanged(_)
+        | SidebarMsg::ShareProceed
+        | SidebarMsg::ShareGitInit
+        | SidebarMsg::ShareEmbedCopy
+        | SidebarMsg::ShareClosed
+        | SidebarMsg::RemoveCollectionAsked(_)
+        | SidebarMsg::RemoveCollectionConfirmed
+        | SidebarMsg::RemoveCollectionCancelled
+        | SidebarMsg::MoveWorkspaceConfirmed
+        | SidebarMsg::MoveWorkspaceCancelled
+        | SidebarMsg::OpenApiOpened(_)
+        | SidebarMsg::OpenApiTabChanged(_)
+        | SidebarMsg::OpenApiUrlChanged(_)
+        | SidebarMsg::OpenApiConnect
+        | SidebarMsg::OpenApiFilePicked(_)
+        | SidebarMsg::OpenApiClosed
+        | SidebarMsg::GenerateCodeRequest { .. }
+        | SidebarMsg::CreateExampleRequest { .. } => {
+            return collection_menu::handle(state, msg);
+        }
         tree_msg => return tree::handle(state, tree_msg),
     }
     Task::none()

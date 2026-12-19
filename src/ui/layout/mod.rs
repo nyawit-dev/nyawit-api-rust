@@ -74,7 +74,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         Some(popover) => iced::widget::stack![root, popover].into(),
         None => root,
     };
-    let modal = if state.palette_open {
+    let modal = if let Some(modal) = dialogs::collection::collection_modal(state) {
+        modal
+    } else if state.palette_open {
         crate::ui::command_palette::view(state)
     } else if state.quit_confirm {
         dialogs::quit_confirm_dialog(state)
@@ -334,7 +336,15 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // top of it: Ctrl+Tab must not switch tabs behind an open dialog.
     let modal_open = state.modal_open();
 
-    let content = if env_editor {
+    let file_editor = state.sidebar.file_editor.is_some();
+    let content = if file_editor {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            crate::ui::widgets::typing_scope::typing_scope(dialogs::collection::file_editor_view(
+                state
+            ))
+        ]
+    } else if env_editor {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
             // A typing scope, as around the sidebar: a modified key in a
@@ -384,7 +394,7 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     }));
     // No send chord over the variables editor or an example tab:
     // Ctrl+Enter there must not fire a request.
-    let guard = if env_editor || active_tab.is_example() {
+    let guard = if env_editor || file_editor || active_tab.is_example() {
         guard.without_send()
     } else {
         guard

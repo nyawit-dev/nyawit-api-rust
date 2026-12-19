@@ -49,12 +49,13 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::RenameFinished => finish_rename(state),
         SidebarMsg::CancelRename => cancel_rename(state),
         SidebarMsg::ContextMenuOpened(id) => {
+            super::collection_menu::refresh_collection_files(state);
             state.sidebar.context_menu =
                 (state.sidebar.context_menu.as_deref() != Some(&id)).then_some(id);
         }
         SidebarMsg::ContextMenuClosed => state.sidebar.context_menu = None,
         SidebarMsg::MoveToWorkspace(id) => {
-            return super::super::workspaces::move_into_workspace(state, &id);
+            return super::collection_menu::move_asked(state, &id);
         }
         SidebarMsg::ShowCollectionLocation(id) => show_collection_location(state, &id),
         SidebarMsg::CopyCollectionLocation => return copy_collection_location(state),
@@ -221,6 +222,9 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
             return Task::none();
         }
     }
+    if id.starts_with("file:") {
+        return super::collection_menu::handle(state, SidebarMsg::FileOpened(id));
+    }
     let double = state
         .sidebar
         .last_press
@@ -259,6 +263,7 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
 }
 
 fn toggle_expanded(state: &mut AppState, id: &str) -> Task<Message> {
+    super::collection_menu::refresh_collection_files(state);
     if state.sidebar.expanded.remove(id) {
         // Closing while its level is still reading is fine: the read
         // lands loaded but collapsed.
@@ -512,7 +517,7 @@ fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
         }
         RenameTarget::Group { id } => crate::app::lazy::ensure_subtree(state, id),
         RenameTarget::Collection { id } => crate::app::lazy::ensure_collection(state, id),
-        RenameTarget::Environment { .. } => {}
+        RenameTarget::Environment { .. } | RenameTarget::File { .. } => {}
     }
     let original = match &target {
         RenameTarget::Collection { id } => state
@@ -533,6 +538,12 @@ fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
             .iter()
             .find(|e| &e.id == id)
             .map(|e| e.name.clone()),
+        RenameTarget::File { id } => state
+            .sidebar
+            .collection_files
+            .iter()
+            .find(|f| &f.id == id)
+            .map(|f| f.name.clone()),
     };
     let Some(original) = original else {
         return Task::none();
@@ -581,6 +592,7 @@ pub(in crate::app) fn finish_rename(state: &mut AppState) {
                 name: r.name.clone(),
             })
         }
+        RenameTarget::File { .. } => None,
     };
     let renamed = current_name(state, &target).is_some_and(|name| name != original);
     if let Some(change) = change.filter(|_| renamed) {
@@ -676,6 +688,9 @@ pub(in crate::app) fn finish_rename(state: &mut AppState) {
                     let _ = crate::app::boot::write_folder_collection(state, id);
                 }
             }
+            RenameTarget::File { id } => {
+                rename_collection_file(state, id, &original);
+            }
             RenameTarget::Environment { id } => {
                 if id != "global"
                     && let Some(root) = state.folder_environments.get(id).cloned()
@@ -737,7 +752,75 @@ fn current_name<'a>(state: &'a AppState, target: &RenameTarget) -> Option<&'a st
             .iter()
             .find(|e| &e.id == id)
             .map(|e| e.name.as_str()),
+        RenameTarget::File { id } => state
+            .sidebar
+            .collection_files
+            .iter()
+            .find(|f| &f.id == id)
+            .map(|f| f.name.as_str()),
     }
+}
+
+/// Renames an app / JS file on disk to the name its row ended on: the
+/// file moves, and an app's `info.name` follows.
+fn rename_collection_file(state: &mut AppState, id: &str, _original: &str) {
+    let Some(file) = state
+        .sidebar
+        .collection_files
+        .iter()
+        .find(|f| f.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    let Some(root) = state.folder_collections.get(&file.collection_id).cloned() else {
+        return;
+    };
+    let source = root.join(&file.relative);
+    let dir = source
+        .parent()
+        .map_or_else(|| root.clone(), std::path::Path::to_path_buf);
+    let ext = source
+        .extension()
+        .map_or_else(String::new, |e| e.to_string_lossy().into_owned());
+    let stem = file
+        .name
+        .strip_suffix(&format!(".{ext}"))
+        .unwrap_or(&file.name)
+        .trim()
+        .to_owned();
+    if stem.is_empty() || stem.contains(['/', '\\']) {
+        super::collection_menu::refresh_collection_files(state);
+        return;
+    }
+    let target = dir.join(format!("{stem}.{ext}"));
+    if target != source && target.exists() {
+        state.status_message = Some(format!("{} already exists", target.display()));
+        super::collection_menu::refresh_collection_files(state);
+        return;
+    }
+    if target != source
+        && let Err(e) = std::fs::rename(&source, &target)
+    {
+        state.status_message = Some(format!("Couldn't rename {}: {e}", source.display()));
+        super::collection_menu::refresh_collection_files(state);
+        return;
+    }
+    if file.kind == nyawit_store::collection_folder::CollectionFileKind::App {
+        let text = std::fs::read_to_string(&target).unwrap_or_default();
+        let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+        doc["info"]["name"] = serde_json::Value::String(stem);
+        if let Ok(text) = serde_yaml::to_string(&doc) {
+            let _ = std::fs::write(&target, text);
+        }
+    }
+    if let Some(editor) = &mut state.sidebar.file_editor
+        && editor.path == source
+    {
+        editor.path = target;
+        editor.name.clone_from(&file.name);
+    }
+    super::collection_menu::refresh_collection_files(state);
 }
 
 /// Shows `name` on the row; a renamed request also retitles the tabs it
@@ -757,6 +840,16 @@ fn apply_name(state: &mut AppState, target: &RenameTarget, name: String) {
         RenameTarget::Environment { id } => {
             if let Some(environment) = state.environments.iter_mut().find(|e| &e.id == id) {
                 environment.name = name;
+            }
+        }
+        RenameTarget::File { id } => {
+            if let Some(file) = state
+                .sidebar
+                .collection_files
+                .iter_mut()
+                .find(|f| &f.id == id)
+            {
+                file.name = name;
             }
         }
         RenameTarget::Request { id, collection_id } => {

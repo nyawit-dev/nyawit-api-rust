@@ -28,6 +28,25 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             state.sidebar.context_menu = None;
             Task::none()
         }
+        RunnerMsg::OpenedFolder {
+            collection_id,
+            group_id,
+        } => {
+            let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
+                return Task::none();
+            };
+            let folder_name = state
+                .groups
+                .iter()
+                .find(|g| g.id == group_id)
+                .map_or_else(|| collection.name.clone(), |g| g.name.clone());
+            let mut dialog = RunnerDialogState::new(collection_id.clone(), folder_name);
+            dialog.group_id = Some(group_id);
+            state.runner_dialog = Some(dialog);
+            state.export_dialog_collection = Some(collection_id);
+            state.sidebar.context_menu = None;
+            Task::none()
+        }
         RunnerMsg::RunRequested => run(state),
         RunnerMsg::PickDataFile => pick_data_file(),
         RunnerMsg::DataFilePicked(result) => {
@@ -109,13 +128,27 @@ fn run(state: &mut AppState) -> Task<Message> {
         return Task::none();
     }
     let collection_id = dialog.collection_id.clone();
+    let group_id = dialog.group_id.clone();
     let data_rows = dialog.data_rows.clone();
     // The runner sends every request: the whole collection loads first.
     crate::app::lazy::ensure_collection(state, &collection_id);
     let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
         return Task::none();
     };
-    let imported = crate::app::tree::collection_from_state(state, collection);
+    let mut imported = crate::app::tree::collection_from_state(state, collection);
+    if let Some(group_id) = &group_id {
+        // Bruno's folder Run sends the folder's subtree alone.
+        fn prune(groups: &mut Vec<crate::domain::group::ImportedGroup>, group_id: &str) -> bool {
+            if let Some(index) = groups.iter().position(|g| g.id == group_id) {
+                let folder = groups.remove(index);
+                *groups = vec![folder];
+                return true;
+            }
+            groups.iter_mut().any(|g| prune(&mut g.groups, group_id))
+        }
+        imported.requests.clear();
+        prune(&mut imported.groups, group_id);
+    }
     let global = Scripts {
         pre_request: state.global_pre_request_editor.text(),
         test: state.global_test_editor.text(),

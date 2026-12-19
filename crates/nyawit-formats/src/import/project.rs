@@ -922,6 +922,17 @@ fn url_and_params(url: &str, query: &[KeyValue]) -> (String, Vec<KeyValue>) {
 
 // ── OpenCollection tree ───────────────────────────────────────────────────────
 
+/// Whether a YAML document is a Bruno app (`info.type: app`).
+fn is_app_document(text: &str) -> bool {
+    text.contains("type: app")
+        && yaml::to_json(text).is_ok_and(|doc| {
+            doc.get("info")
+                .and_then(|info| info.get("type"))
+                .and_then(Value::as_str)
+                == Some("app")
+        })
+}
+
 #[allow(clippy::too_many_lines)]
 fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     // The name comes from the `opencollection.yml` root when there is one,
@@ -986,11 +997,14 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
     let mut pending: Vec<(Vec<String>, SavedRequest)> = Vec::new();
     let request_files: Vec<&(String, String)> = files
         .iter()
-        .filter(|(path, _)| {
+        .filter(|(path, text)| {
             (path.ends_with(".yml") || path.ends_with(".yaml"))
                 && path != "opencollection.yml"
                 && !path.starts_with("environments/")
                 && !matches!(basename(path), "folder.yml" | "folder.yaml")
+                // A Bruno app file (`info.type: app`) is a standalone
+                // HTML/JS page in the tree, not a request.
+                && !is_app_document(text)
         })
         .collect();
     // Each request file parses on its own; the merge below stays

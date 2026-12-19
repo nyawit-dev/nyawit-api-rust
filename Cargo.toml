@@ -192,6 +192,8 @@ log.workspace = true
 dirs.workspace = true
 open = "5"
 rfd = "0.17"
+# Bruno Share ▸ Export ZIP.
+zip.workspace = true
 
 # Response preview: spreadsheet (pure Rust). HTML responses are converted to
 # readable text instead of embedding a native web engine.

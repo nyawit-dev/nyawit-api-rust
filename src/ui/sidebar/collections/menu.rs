@@ -8,7 +8,7 @@ use crate::message::{
     FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, ResponseMsg, RunnerMsg,
     SidebarMsg, WorkspaceMsg,
 };
-use crate::state::sidebar::{DeleteTarget, RenameTarget};
+use crate::state::sidebar::{DeleteTarget, NewFileKind, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
@@ -18,172 +18,272 @@ use crate::ui::theme::{
 
 use super::model::{Row, RowKind};
 
-const ROW_MENU_WIDTH: f32 = 200.0;
+const ROW_MENU_WIDTH: f32 = 240.0;
 const NEW_MENU_WIDTH: f32 = 320.0;
 
-/// The actions of one tree row, shown under its "…" button.
+/// The actions of one tree row, shown under its "…" button, in
+/// Bruno 4.4.0's own order per row kind.
 pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     let side = Message::Sidebar;
     let id = row.id.clone();
     let mut entries: Vec<Entry<'static, Message>> = Vec::new();
-    let delete = |msg: SidebarMsg| -> Entry<'static, Message> {
-        Item::new(t!("sidebar.action.delete").to_string(), side(msg))
-            .icon(icons::trash())
+    let item = |label: &str, msg: Message| -> Entry<'static, Message> {
+        Item::new(label.to_owned(), msg).into()
+    };
+    let shortcut_item = |label: &str, keys: &str, msg: Message| -> Entry<'static, Message> {
+        Item::new(label.to_owned(), msg)
+            .shortcut(keys.to_owned())
+            .into()
+    };
+    let delete = |label: &str, msg: SidebarMsg| -> Entry<'static, Message> {
+        Item::new(label.to_owned(), side(msg))
             .styled(t.on_raised.status.error, UI_FONT)
             .into()
     };
     match &row.kind {
-        RowKind::Collection { .. } | RowKind::Folder { .. } => {
-            let parent_is_collection = matches!(row.kind, RowKind::Collection { .. });
-            entries.push(new_request(id.clone(), parent_is_collection));
-            entries.push(new_folder(id.clone(), parent_is_collection));
+        RowKind::Collection { refreshable, .. } => {
+            entries.push(shortcut_item(
+                "New Request",
+                "Ctrl+N",
+                new_request_msg(id.clone(), true),
+            ));
+            entries.push(item("New Folder", new_folder_msg(id.clone(), true)));
+            entries.push(item(
+                "New App",
+                new_file_msg(id.clone(), true, NewFileKind::App),
+            ));
+            entries.push(item(
+                "New JS File",
+                new_file_msg(id.clone(), true, NewFileKind::Js),
+            ));
+            entries.push(item("Run", Message::Runner(RunnerMsg::Opened(id.clone()))));
+            entries.push(shortcut_item(
+                "Clone",
+                "Ctrl+D",
+                side(SidebarMsg::CloneCollectionOpened(id.clone())),
+            ));
+            entries.push(item("OpenAPI", side(SidebarMsg::OpenApiOpened(id.clone()))));
+            entries.push(shortcut_item(
+                "Rename",
+                "Ctrl+R",
+                side(SidebarMsg::RenameStarted(RenameTarget::Collection {
+                    id: id.clone(),
+                })),
+            ));
+            entries.push(item("Share", side(SidebarMsg::ShareOpened(id.clone()))));
+            entries.push(item(
+                "Generate Docs",
+                Message::Import(ImportMsg::GenerateDocs(id.clone())),
+            ));
+            entries.push(item(
+                "Collapse",
+                side(SidebarMsg::CollapseCollection(id.clone())),
+            ));
+            entries.push(item(
+                "Reveal In File Manager",
+                side(SidebarMsg::RevealItem(id.clone())),
+            ));
             entries.push(Entry::Separator);
-            let target = if parent_is_collection {
-                RenameTarget::Collection { id: id.clone() }
-            } else {
-                RenameTarget::Group { id: id.clone() }
-            };
-            entries.push(rename(target));
-            if let RowKind::Collection {
-                refreshable: true, ..
-            } = row.kind
-            {
-                entries.push(refresh(id.clone()));
+            entries.push(item(
+                "Settings",
+                side(SidebarMsg::SettingsOpened(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Open in Terminal",
+                "Ctrl+T",
+                side(SidebarMsg::OpenTerminal(id.clone())),
+            ));
+            entries.push(item(
+                "Move into Workspace",
+                side(SidebarMsg::MoveToWorkspace(id.clone())),
+            ));
+            if *refreshable {
+                entries.push(item("Refresh from Source", refresh_message(id.clone())));
             }
-            if parent_is_collection {
-                entries.push(
-                    Item::new(
-                        t!("sidebar.collections.menu.run_collection").to_string(),
-                        Message::Runner(RunnerMsg::Opened(id.clone())),
-                    )
-                    .icon(icons::play())
-                    .into(),
-                );
-                entries.push(
-                    Item::new(
-                        t!("sidebar.action.export").to_string(),
-                        Message::Import(ImportMsg::OpenExportDialog(id.clone())),
-                    )
-                    .icon(icons::export())
-                    .into(),
-                );
-                entries.push(
-                    Item::new(
-                        t!("sidebar.collections.menu.generate_docs").to_string(),
-                        Message::Import(ImportMsg::GenerateDocs(id.clone())),
-                    )
-                    .icon(icons::globe())
-                    .into(),
-                );
-                entries.push(
-                    Item::new(
-                        t!("sidebar.collections.menu.show_location").to_string(),
-                        side(SidebarMsg::ShowCollectionLocation(id.clone())),
-                    )
-                    .icon(icons::folder())
-                    .into(),
-                );
-                entries.push(
-                    Item::new(
-                        t!("sidebar.collections.menu.move_into_workspace").to_string(),
-                        side(SidebarMsg::MoveToWorkspace(id.clone())),
-                    )
-                    .icon(icons::folder())
-                    .into(),
-                );
-            }
+            entries.push(delete(
+                "Remove",
+                SidebarMsg::RemoveCollectionAsked(id.clone()),
+            ));
+        }
+        RowKind::Folder { collection_id, .. } => {
+            entries.push(shortcut_item(
+                "New Request",
+                "Ctrl+N",
+                new_request_msg(id.clone(), false),
+            ));
+            entries.push(item("New Folder", new_folder_msg(id.clone(), false)));
+            entries.push(item(
+                "New App",
+                new_file_msg(id.clone(), false, NewFileKind::App),
+            ));
+            entries.push(item(
+                "New JS File",
+                new_file_msg(id.clone(), false, NewFileKind::Js),
+            ));
+            entries.push(item(
+                "Run",
+                Message::Runner(RunnerMsg::OpenedFolder {
+                    collection_id: collection_id.clone(),
+                    group_id: id.clone(),
+                }),
+            ));
+            entries.push(shortcut_item(
+                "Clone",
+                "Ctrl+D",
+                side(SidebarMsg::CloneItem(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Copy",
+                "Ctrl+C",
+                side(SidebarMsg::CopyItem(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Rename",
+                "Ctrl+R",
+                side(SidebarMsg::RenameStarted(RenameTarget::Group {
+                    id: id.clone(),
+                })),
+            ));
+            entries.push(item(
+                "Reveal In File Manager",
+                side(SidebarMsg::RevealItem(id.clone())),
+            ));
+            entries.push(item("Ignore", side(SidebarMsg::IgnoreFolder(id.clone()))));
             entries.push(Entry::Separator);
-            entries.push(delete(SidebarMsg::DeleteAsked(if parent_is_collection {
-                DeleteTarget::Collection(id)
-            } else {
-                DeleteTarget::Folder(id)
-            })));
+            entries.push(item("Info", side(SidebarMsg::InfoOpened(id.clone()))));
+            entries.push(item(
+                "Settings",
+                side(SidebarMsg::SettingsOpened(collection_id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Open in Terminal",
+                "Ctrl+T",
+                side(SidebarMsg::OpenTerminal(id.clone())),
+            ));
+            entries.push(delete(
+                "Delete",
+                SidebarMsg::DeleteAsked(DeleteTarget::Folder(id.clone())),
+            ));
         }
         RowKind::Request { collection_id, .. } => {
-            entries.push(
-                Item::new(
-                    t!("sidebar.action.duplicate").to_string(),
-                    side(SidebarMsg::CloneRequest {
-                        id: id.clone(),
-                        collection_id: collection_id.clone(),
-                    }),
-                )
-                .icon(icons::copy())
-                .into(),
-            );
-            entries.push(rename(RenameTarget::Request {
-                id: id.clone(),
-                collection_id: collection_id.clone(),
-            }));
-            entries.push(
-                Item::new(
-                    t!("sidebar.collections.menu.git_history").to_string(),
-                    Message::Workspace(WorkspaceMsg::RequestHistoryOpened(id.clone())),
-                )
-                .icon(icons::history())
-                .into(),
-            );
+            entries.push(shortcut_item(
+                "Clone",
+                "Ctrl+D",
+                side(SidebarMsg::CloneItem(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Copy",
+                "Ctrl+C",
+                side(SidebarMsg::CopyItem(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Rename",
+                "Ctrl+R",
+                side(SidebarMsg::RenameStarted(RenameTarget::Request {
+                    id: id.clone(),
+                    collection_id: collection_id.clone(),
+                })),
+            ));
+            entries.push(item(
+                "Generate Code",
+                side(SidebarMsg::GenerateCodeRequest {
+                    collection_id: collection_id.clone(),
+                    request_id: id.clone(),
+                }),
+            ));
+            entries.push(item(
+                "Create Example",
+                side(SidebarMsg::CreateExampleRequest {
+                    collection_id: collection_id.clone(),
+                    request_id: id.clone(),
+                }),
+            ));
+            entries.push(item(
+                "Reveal In File Manager",
+                side(SidebarMsg::RevealItem(id.clone())),
+            ));
             entries.push(Entry::Separator);
-            entries.push(delete(SidebarMsg::DeleteRequest {
-                id,
-                collection_id: collection_id.clone(),
-            }));
+            entries.push(item("Info", side(SidebarMsg::InfoOpened(id.clone()))));
+            entries.push(item(
+                "Git History",
+                Message::Workspace(WorkspaceMsg::RequestHistoryOpened(id.clone())),
+            ));
+            entries.push(delete(
+                "Delete",
+                SidebarMsg::DeleteRequest {
+                    id: id.clone(),
+                    collection_id: collection_id.clone(),
+                },
+            ));
         }
-        // Bruno's example menu, in its order.
+        RowKind::File { .. } => {
+            entries.push(shortcut_item(
+                "Clone",
+                "Ctrl+D",
+                side(SidebarMsg::CloneItem(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Copy",
+                "Ctrl+C",
+                side(SidebarMsg::CopyItem(id.clone())),
+            ));
+            entries.push(shortcut_item(
+                "Rename",
+                "Ctrl+R",
+                side(SidebarMsg::RenameStarted(RenameTarget::File {
+                    id: id.clone(),
+                })),
+            ));
+            entries.push(item(
+                "Reveal In File Manager",
+                side(SidebarMsg::RevealItem(id.clone())),
+            ));
+            entries.push(Entry::Separator);
+            entries.push(item("Info", side(SidebarMsg::InfoOpened(id.clone()))));
+            entries.push(delete(
+                "Delete",
+                SidebarMsg::DeleteAsked(DeleteTarget::File(id.clone())),
+            ));
+        }
         RowKind::Example {
             collection_id,
             request_id,
             index,
         } => {
-            let (collection_id, request_id, index) =
-                (collection_id.clone(), request_id.clone(), *index);
-            entries.push(
-                Item::new(
-                    "Rename",
-                    Message::Response(ResponseMsg::ExampleRenameAsked {
-                        collection_id: collection_id.clone(),
-                        request_id: request_id.clone(),
-                        index,
-                    }),
-                )
-                .icon(icons::edit())
-                .into(),
-            );
-            entries.push(
-                Item::new(
-                    "Clone",
-                    Message::Response(ResponseMsg::ExampleCloneAsked {
-                        collection_id: collection_id.clone(),
-                        request_id: request_id.clone(),
-                        index,
-                    }),
-                )
-                .icon(icons::copy())
-                .into(),
-            );
-            entries.push(
-                Item::new(
-                    "Generate Code",
-                    Message::Response(ResponseMsg::ExampleGenerateCode {
-                        collection_id: collection_id.clone(),
-                        request_id: request_id.clone(),
-                        index,
-                    }),
-                )
-                .icon(icons::code())
-                .into(),
-            );
+            entries.push(item(
+                "Rename",
+                Message::Response(ResponseMsg::ExampleRenameAsked {
+                    collection_id: collection_id.clone(),
+                    request_id: request_id.clone(),
+                    index: *index,
+                }),
+            ));
+            entries.push(item(
+                "Clone",
+                Message::Response(ResponseMsg::ExampleCloneAsked {
+                    collection_id: collection_id.clone(),
+                    request_id: request_id.clone(),
+                    index: *index,
+                }),
+            ));
+            entries.push(item(
+                "Generate Code",
+                Message::Response(ResponseMsg::ExampleGenerateCode {
+                    collection_id: collection_id.clone(),
+                    request_id: request_id.clone(),
+                    index: *index,
+                }),
+            ));
             entries.push(Entry::Separator);
             entries.push(
                 Item::new(
                     "Delete",
                     Message::Response(ResponseMsg::ExampleDeleteAsked {
-                        collection_id,
-                        request_id,
-                        index,
+                        collection_id: collection_id.clone(),
+                        request_id: request_id.clone(),
+                        index: *index,
                     }),
                 )
-                .icon(icons::trash())
                 .styled(t.on_raised.status.error, UI_FONT)
                 .into(),
             );
@@ -193,14 +293,42 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     menu::panel(t, entries, ROW_MENU_WIDTH)
 }
 
-/// The sidebar header's "New" menu. "New folder" asks where the folder goes.
+fn new_request_msg(parent_id: String, parent_is_collection: bool) -> Message {
+    Message::Sidebar(SidebarMsg::NewRequestIn {
+        parent_id,
+        parent_is_collection,
+    })
+}
+
+fn new_folder_msg(parent_id: String, parent_is_collection: bool) -> Message {
+    Message::Sidebar(SidebarMsg::NewFileOpened {
+        parent_id,
+        parent_is_collection,
+        kind: NewFileKind::Folder,
+    })
+}
+
+fn new_file_msg(parent_id: String, parent_is_collection: bool, kind: NewFileKind) -> Message {
+    Message::Sidebar(SidebarMsg::NewFileOpened {
+        parent_id,
+        parent_is_collection,
+        kind,
+    })
+}
+
+/// Fetches the collection's source again; for collections imported from a
+/// URL.
+pub fn refresh_message(collection_id: String) -> Message {
+    Message::Import(ImportMsg::Refresh(RefreshMsg::Asked(collection_id)))
+}
+
 pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     // Bruno's "+" menu order: Create Collection, Open Collection,
     // Import Collection, then the request/folder creators.
     let mut entries = vec![
         Item::new(
             t!("sidebar.collections.menu.new_collection").to_string(),
-            Message::Sidebar(SidebarMsg::NewCollection),
+            Message::Sidebar(SidebarMsg::CreateCollectionOpened),
         )
         .icon(icons::folder_plus())
         .into(),
@@ -335,52 +463,4 @@ fn collection_folder_row(
         .spacing(SPACE_XS)
         .align_y(Alignment::Center)
         .into()
-}
-
-fn new_request(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
-    Item::new(
-        t!("sidebar.collections.menu.new_request").to_string(),
-        Message::Sidebar(SidebarMsg::NewRequestIn {
-            parent_id,
-            parent_is_collection,
-        }),
-    )
-    .icon(icons::file_plus())
-    .into()
-}
-
-fn new_folder(parent_id: String, parent_is_collection: bool) -> Entry<'static, Message> {
-    Item::new(
-        t!("sidebar.collections.menu.new_folder").to_string(),
-        Message::Sidebar(SidebarMsg::NewGroupIn {
-            parent_id,
-            parent_is_collection,
-        }),
-    )
-    .icon(icons::folder())
-    .into()
-}
-
-/// Fetches the collection's source again; for collections imported from a
-/// URL.
-pub fn refresh_message(collection_id: String) -> Message {
-    Message::Import(ImportMsg::Refresh(RefreshMsg::Asked(collection_id)))
-}
-
-fn refresh(collection_id: String) -> Entry<'static, Message> {
-    Item::new(
-        t!("sidebar.action.refresh_from_source").to_string(),
-        refresh_message(collection_id),
-    )
-    .icon(icons::refresh())
-    .into()
-}
-
-fn rename(target: RenameTarget) -> Entry<'static, Message> {
-    Item::new(
-        t!("sidebar.action.rename").to_string(),
-        Message::Sidebar(SidebarMsg::RenameStarted(target)),
-    )
-    .icon(icons::edit())
-    .into()
 }

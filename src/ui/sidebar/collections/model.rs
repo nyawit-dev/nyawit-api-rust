@@ -15,6 +15,7 @@ pub enum RowKind {
     /// `refreshable` when it was imported from a URL.
     Collection { expanded: bool, refreshable: bool },
     Folder {
+        collection_id: String,
         expanded: bool,
         /// Its level is still being read and has taken long enough to
         /// show the row spinner (see `lazy::SPINNER_DELAY`).
@@ -33,6 +34,11 @@ pub enum RowKind {
         collection_id: String,
         request_id: String,
         index: usize,
+    },
+    /// A Bruno app / JS file in the collection or folder.
+    File {
+        collection_id: String,
+        kind: nyawit_store::collection_folder::CollectionFileKind,
     },
     /// Stands in for the children of an open collection or folder that has none.
     Empty { parent_is_collection: bool },
@@ -53,7 +59,7 @@ impl Row {
             RowKind::Collection { .. } => Some(NodeKind::Collection),
             RowKind::Folder { .. } => Some(NodeKind::Group),
             RowKind::Request { .. } => Some(NodeKind::Request),
-            RowKind::Example { .. } | RowKind::Empty { .. } => None,
+            RowKind::Example { .. } | RowKind::Empty { .. } | RowKind::File { .. } => None,
         }
     }
 
@@ -82,7 +88,7 @@ pub fn rows(state: &AppState) -> Vec<Row> {
             },
         });
         if expanded {
-            index.push_children(state, &mut out, &collection.id, true, 1);
+            index.push_children(state, &mut out, &collection.id, &collection.id, true, 1);
         }
     }
     out
@@ -121,6 +127,7 @@ impl<'a> Index<'a> {
         &self,
         state: &AppState,
         out: &mut Vec<Row>,
+        collection_id: &str,
         parent: &str,
         parent_is_collection: bool,
         depth: usize,
@@ -142,7 +149,13 @@ impl<'a> Index<'a> {
         } else {
             self.grouped.get(parent).cloned().unwrap_or_default()
         };
-        if folders.is_empty() && requests.is_empty() {
+        let files: Vec<_> = state
+            .sidebar
+            .collection_files
+            .iter()
+            .filter(|f| f.parent_id == parent && f.parent_is_collection == parent_is_collection)
+            .collect();
+        if folders.is_empty() && requests.is_empty() && files.is_empty() {
             // A folder whose level is still reading shows no children
             // yet — not the empty-folder action, which would flash
             // and then be replaced by the real rows.
@@ -166,13 +179,25 @@ impl<'a> Index<'a> {
                 name: folder.name.clone(),
                 depth,
                 kind: RowKind::Folder {
+                    collection_id: collection_id.to_owned(),
                     expanded,
                     loading: crate::app::lazy::spinner_visible(state, &folder.id),
                 },
             });
             if expanded {
-                self.push_children(state, out, &folder.id, false, depth + 1);
+                self.push_children(state, out, collection_id, &folder.id, false, depth + 1);
             }
+        }
+        for file in files {
+            out.push(Row {
+                id: file.id.clone(),
+                name: file.name.clone(),
+                depth,
+                kind: RowKind::File {
+                    collection_id: file.collection_id.clone(),
+                    kind: file.kind,
+                },
+            });
         }
         for request in requests {
             let examples_expanded = (!request.examples.is_empty())
@@ -231,6 +256,9 @@ pub fn fingerprint(state: &AppState) -> u64 {
                 example.name.hash(&mut h);
             }
         }
+    }
+    for file in &state.sidebar.collection_files {
+        (&file.id, &file.name, &file.parent_id).hash(&mut h);
     }
     let expanded_examples = state
         .sidebar

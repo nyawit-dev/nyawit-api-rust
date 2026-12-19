@@ -24,6 +24,7 @@ use crate::ui::theme::{
 };
 
 mod collab;
+pub(crate) mod collection;
 mod locations;
 mod runner;
 mod source;

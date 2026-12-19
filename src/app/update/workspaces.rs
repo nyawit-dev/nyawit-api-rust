@@ -672,6 +672,15 @@ pub(super) fn apply(
     sidebar.tree_scroll = 0.0;
     *sidebar.history_cache.borrow_mut() = Default::default();
     sidebar.folder_dialog = None;
+    sidebar.create_collection = None;
+    sidebar.new_file = None;
+    sidebar.share_collection = None;
+    sidebar.remove_collection = None;
+    sidebar.move_workspace = None;
+    sidebar.info_dialog = None;
+    sidebar.openapi_dialog = None;
+    sidebar.collection_settings = None;
+    sidebar.file_editor = None;
     sidebar.confirm_delete = None;
     sidebar.collection_location = None;
     sidebar.import_clash = None;
@@ -713,6 +722,7 @@ pub(super) fn apply(
     if let Some(sess) = &loaded.session {
         crate::app::session::restore_settings(state, sess);
     }
+    super::sidebar::refresh_collection_files(state);
 }
 
 /// The watcher-reload counterpart of [`apply`]: the data side (collections,
@@ -752,6 +762,7 @@ pub(super) fn apply_reload(
         }
     }
     *state.sidebar.tree_cache.borrow_mut() = Default::default();
+    super::sidebar::refresh_collection_files(state);
 }
 
 /// Registers `path` as a collection folder and reloads, merging its
@@ -1107,7 +1118,7 @@ fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
 
 /// Reloads the active workspace from its files after they changed under
 /// the app (conflict resolution, history restore, pull).
-fn reload_workspace(state: &mut AppState) {
+pub(super) fn reload_workspace(state: &mut AppState) {
     let dir = state.workspace_dir.clone();
     reload_from_files(state, dir);
 }

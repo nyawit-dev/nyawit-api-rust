@@ -725,6 +725,8 @@ fn next_generation() -> u64 {
 pub struct RunnerDialogState {
     pub collection_id: String,
     pub collection_name: String,
+    /// Bruno's folder Run: only this folder's subtree runs.
+    pub group_id: Option<String>,
     pub generation: u64,
     pub running: bool,
     pub outcomes: Vec<RunOutcome>,
@@ -744,6 +746,7 @@ impl RunnerDialogState {
         RunnerDialogState {
             collection_id,
             collection_name,
+            group_id: None,
             generation: next_generation(),
             running: false,
             outcomes: Vec::new(),
