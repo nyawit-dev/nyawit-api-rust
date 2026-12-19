@@ -16,21 +16,25 @@ Nothing you do in it leaves your machine.
 
 ---
 
-## What's new in 0.4.0
+## What's new in 0.6.0
 
-0.4.0 is the UI overhaul.
+0.6.0 makes the storage model Bruno's, end to end.
 
-- **A new interface.** Underline tabs, one URL field with the method inside it, the response status, time and size in the response tab bar, a grouped command palette, and Settings as a page with eight themes.
-- **About 115 bugs fixed**, from cURL paste and Postman import to Git and data safety.
-- **Faster requests and history.** Opening a request or a history entry took 1–3 s. It now takes a few milliseconds.
-- **Saving in the background.** With a 5 MB request open, autosave froze the window for about 0.1 s. It now takes about 1 ms, and quitting always writes the latest changes first.
-- **Safer Git.** Tokens and passwords stay out of commits, and a branch switch, pull or restore no longer throws away your edits.
-- **`nyawit-cli run`**, a command line runner for collections.
+- **Bruno/OpenCollection YAML storage.** Workspaces and collections are Bruno folders (`workspace.yml`, `opencollection.yml`, one YAML file per request) that open directly in Bruno and here, with no import/export step and no ids in the files. Legacy Bruno `.bru` folders open too and migrate to YAML on first save; the former Nyawit-native workspace format migrates automatically on open, with a backup.
+- **Saved response examples**, stored in the request file as in Bruno, opened read-only first and edited from there.
+- **Environments the Bruno way.** The environment list lives in the sidebar and its variables are edited in the main area, in a Variable | Value | Description table.
+- **`{{variable}}` highlighting** in the URL, params, headers, auth, body and form fields: resolved variables are accented, unknown ones are shown in red.
+- **Script editor and response viewer** now use [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) through an iced adapter.
+- **Faster opening of large collections.** The window appears first and the workspace loads in the background with parallel parsing.
+- **Removed: Flows and the mock server.** These were cut to keep the app focused.
 
 ## Unreleased changes
 
-- **Bruno/OpenCollection YAML storage.** Workspaces and collections are Bruno folders (`workspace.yml`, `opencollection.yml`, one YAML file per request) that open directly in Bruno and here, with no import/export step and no ids in the files. Legacy Bruno `.bru` folders open too and migrate to YAML on first save; the former Nyawit-native workspace format migrates automatically on open, with a backup. Saved response examples are stored in the request file, as in Bruno.
-- **Removed: Flows and the mock server.** These were cut to keep the app focused.
+In `development`, not in a release yet:
+
+- **Hover a `{{variable}}`** to see its value and edit it in place.
+- **Lazy per-folder loading.** Opening a large collection reads the folder tree first and loads each folder's requests when the folder is opened, VS Code style, in the background with a spinner on the folder row.
+- **Session tabs come back** after closing and reopening the app, and migrated folder names keep their original case.
 
 ## Free, and staying that way
 
@@ -96,9 +100,9 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 
 ### Collections, history and Git
 
-- **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If the database can't be written, the status bar says so and the tab stays marked unsaved.
+- **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If a file can't be written, the status bar says so and the tab stays marked unsaved.
 - **History.** Each entry records the request as it was sent, and opens as a new draft.
-- **Git for collections.** The Source Control panel commits collections as JSON files, shows the log and the working diff, restores any commit, makes and switches branches, and handles several repos. Clone, fetch, pull and push go through your system git, so they use the SSH keys and logins you already have.
+- **Git for collections.** The Source Control panel commits the workspace and collection YAML files as they are on disk, shows the log and the working diff, restores any commit, makes and switches branches, and handles several repos. Clone, fetch, pull and push go through your system git, so they use the SSH keys and logins you already have.
   - Tokens, passwords, API keys and cookies are stripped from the files Nyawit API commits and kept in the local database. A pull, branch switch or restore keeps your local values.
   - Commits use the name and email `git commit` would use in that repo, unless you set both in Settings → Git. Nyawit API never changes your git config.
   - Switching branches with uncommitted changes asks you to commit or discard them first. After a pull, branch switch or restore, tabs without edits update in place, and edited tabs offer **Reload** or **Keep mine**.
@@ -251,7 +255,7 @@ cargo test --workspace
 - **WebSocket.** tokio-tungstenite.
 - **Storage.** Bruno/OpenCollection YAML folders are the source of truth; session, history and other machine-local state live in the app data directory, outside the project folder.
 - **Collection version control.** git2 (vendored libgit2 and OpenSSL) for local commits, and your system git for remotes.
-- **Code editor and highlighting.** Nyawit API's [iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman) fork (upstream by LuDog71), pinned to a tag and backed by syntect.
+- **Code editor and highlighting.** The request body editor is Nyawit API's [iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman) fork (upstream by LuDog71), pinned to a tag and backed by syntect. The script editor and response viewer use [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) through an iced adapter.
 - **Self update.** self-replace.
 - **Scripting.** [nyawit-engine](https://github.com/nyawit-dev/nyawit-engine), its own crate, not JS or QuickJS.
 
@@ -278,4 +282,4 @@ New features go through an issue first: open one and agree on the design, then s
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The Rustman heritage is MIT; see [LICENSE](LICENSE). Nyawit API links [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) (GPL-3.0-or-later), so distributing the combined binary follows the GPL-3.0-or-later obligations, with the corresponding source in this repository.
