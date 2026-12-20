@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use git2::{
-    BranchType, Commit, DiffFormat, DiffOptions, ErrorCode, IndexAddOption, Repository, Signature,
-    Sort, Status, StatusOptions, build::CheckoutBuilder,
+    BranchType, Commit, Delta, Diff, DiffFormat, DiffOptions, ErrorCode, IndexAddOption,
+    Repository, Signature, Sort, Status, StatusOptions, build::CheckoutBuilder,
 };
 
 use super::error::GitError;
-use super::{GitIdentity, open};
+use super::{GitIdentity, open, safe_relative_path};
 
 /// The working diff stops here; beyond it the panel shows a truncation note.
 const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
@@ -19,21 +19,42 @@ pub struct CommitInfo {
     pub message: String,
     /// Seconds since the Unix epoch.
     pub timestamp: i64,
+    /// The author's name.
+    pub author: String,
+    /// The author's email.
+    pub author_email: String,
+    /// The parent commit ids, first parent first; empty for a root
+    /// commit, two or more for a merge. What a branch graph draws its
+    /// edges from.
+    pub parents: Vec<String>,
 }
 
 /// One changed path and how it changed: `new`, `deleted`, `renamed`,
-/// `modified` or `changed`.
+/// `modified`, `conflicted` or `changed`. A path can be staged and have
+/// further unstaged edits at once; both flags say so.
 #[derive(Debug, Clone)]
 pub struct FileChange {
     pub path: String,
     pub state: String,
+    /// The index differs from HEAD at this path.
+    pub staged: bool,
+    /// The working tree differs from the index at this path (untracked
+    /// files included).
+    pub unstaged: bool,
+    /// A merge stopped on this path; it needs the conflicts panel, not
+    /// staging.
+    pub conflicted: bool,
 }
 
-/// A local branch.
+/// A branch, local or remote-tracking.
 #[derive(Debug, Clone)]
 pub struct BranchInfo {
+    /// A local branch's name, or a remote-tracking branch's as
+    /// `origin/main`.
     pub name: String,
     pub is_head: bool,
+    /// A remote-tracking branch (`origin/…`), not a local one.
+    pub is_remote: bool,
 }
 
 /// The current branch, pending changes and position against `origin`.
@@ -55,9 +76,25 @@ pub fn status(data_dir: &Path) -> Result<RepoStatus, GitError> {
         .statuses(Some(&mut opts))?
         .iter()
         .filter_map(|entry| {
+            let s = entry.status();
             Some(FileChange {
                 path: entry.path().ok()?.to_owned(),
-                state: change_kind(entry.status()).to_owned(),
+                state: change_kind(s).to_owned(),
+                staged: s.intersects(
+                    Status::INDEX_NEW
+                        | Status::INDEX_MODIFIED
+                        | Status::INDEX_DELETED
+                        | Status::INDEX_RENAMED
+                        | Status::INDEX_TYPECHANGE,
+                ),
+                unstaged: s.intersects(
+                    Status::WT_NEW
+                        | Status::WT_MODIFIED
+                        | Status::WT_DELETED
+                        | Status::WT_RENAMED
+                        | Status::WT_TYPECHANGE,
+                ),
+                conflicted: s.contains(Status::CONFLICTED),
             })
         })
         .collect();
@@ -91,7 +128,9 @@ fn branch_name(repo: &Repository) -> String {
 }
 
 fn change_kind(s: Status) -> &'static str {
-    if s.intersects(Status::WT_NEW | Status::INDEX_NEW) {
+    if s.contains(Status::CONFLICTED) {
+        "conflicted"
+    } else if s.intersects(Status::WT_NEW | Status::INDEX_NEW) {
         "new"
     } else if s.intersects(Status::WT_DELETED | Status::INDEX_DELETED) {
         "deleted"
@@ -162,6 +201,9 @@ fn log(data_dir: &Path, limit: usize) -> Result<Vec<CommitInfo>, GitError> {
             id: oid.to_string(),
             message: commit.message().unwrap_or_default().to_owned(),
             timestamp: commit.time().seconds(),
+            author: commit.author().name().ok().unwrap_or_default().to_owned(),
+            author_email: commit.author().email().ok().unwrap_or_default().to_owned(),
+            parents: commit.parent_ids().map(|id| id.to_string()).collect(),
         });
     }
     Ok(out)
@@ -178,7 +220,80 @@ pub fn working_diff(data_dir: &Path) -> Result<String, GitError> {
         .recurse_untracked_dirs(true)
         .show_untracked_content(true);
     let diff = repo.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?;
+    render_patch(&diff)
+}
 
+/// One file's uncommitted changes as a patch against HEAD: staged and
+/// unstaged edits together, and an untracked file with its whole content
+/// as added lines. Empty when the file matches HEAD. Capped like
+/// [`working_diff`].
+pub fn file_diff(data_dir: &Path, path: &str) -> Result<String, GitError> {
+    let relative = safe_relative_path(path)?;
+    let repo = open(data_dir)?;
+    let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+    let mut opts = DiffOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true)
+        // The path is a file name, not a pattern: a `[` in it matches
+        // itself, never a set of other files.
+        .disable_pathspec_match(true)
+        .pathspec(&relative);
+    let diff = repo.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?;
+    render_patch(&diff)
+}
+
+/// The files `commit_id` changed against its first parent, by path; a
+/// root commit lists everything it holds as `new`. Empty when the commit
+/// can't be read.
+pub fn commit_files(data_dir: &Path, commit_id: &str) -> Vec<FileChange> {
+    commit_files_inner(data_dir, commit_id).unwrap_or_else(|e| {
+        log::warn!("could not list the files of commit {commit_id}: {e}");
+        Vec::new()
+    })
+}
+
+fn commit_files_inner(data_dir: &Path, commit_id: &str) -> Result<Vec<FileChange>, GitError> {
+    let repo = open(data_dir)?;
+    let commit = repo.find_commit(git2::Oid::from_str(commit_id)?)?;
+    let tree = commit.tree()?;
+    let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
+    let mut diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)?;
+    // A renamed request file reads as one rename, not a deletion plus a
+    // new file.
+    diff.find_similar(None)?;
+    let mut out: Vec<FileChange> = diff
+        .deltas()
+        .filter_map(|delta| {
+            let state = match delta.status() {
+                Delta::Added | Delta::Copied | Delta::Untracked => "new",
+                Delta::Deleted => "deleted",
+                Delta::Renamed => "renamed",
+                Delta::Modified | Delta::Typechange => "modified",
+                Delta::Conflicted => "conflicted",
+                Delta::Unmodified | Delta::Ignored | Delta::Unreadable => return None,
+            };
+            let file = if delta.status() == Delta::Deleted {
+                delta.old_file()
+            } else {
+                delta.new_file()
+            };
+            Some(FileChange {
+                path: file.path()?.to_string_lossy().replace('\\', "/"),
+                state: state.to_owned(),
+                staged: false,
+                unstaged: false,
+                conflicted: false,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// `diff` as patch text, capped at [`MAX_DIFF_BYTES`] with a truncation
+/// note where it was cut.
+fn render_patch(diff: &Diff<'_>) -> Result<String, GitError> {
     let mut out = String::new();
     let printed = diff.print(DiffFormat::Patch, |_delta, _hunk, line| {
         let text = String::from_utf8_lossy(line.content());
@@ -198,19 +313,28 @@ pub fn working_diff(data_dir: &Path) -> Result<String, GitError> {
     }
 }
 
-/// The local branches.
+/// Every branch, local first, then remote-tracking (`origin/…`), so a
+/// branch popup can show both. The symbolic `origin/HEAD` is left out:
+/// it only points at another entry in the same list.
 pub fn branches(data_dir: &Path) -> Result<Vec<BranchInfo>, GitError> {
     let repo = open(data_dir)?;
     let mut out = Vec::new();
-    for item in repo.branches(Some(BranchType::Local))? {
-        let (branch, _) = item?;
+    for item in repo.branches(None)? {
+        let (branch, kind) = item?;
+        if branch.get().symbolic_target().is_ok_and(|t| t.is_some()) {
+            continue;
+        }
         if let Ok(Some(name)) = branch.name() {
             out.push(BranchInfo {
                 name: name.to_owned(),
                 is_head: branch.is_head(),
+                is_remote: kind == BranchType::Remote,
             });
         }
     }
+    // libgit2 walks refs in name order, which already puts heads before
+    // remotes; sorting keeps that promise explicit.
+    out.sort_by(|a, b| (a.is_remote, &a.name).cmp(&(b.is_remote, &b.name)));
     Ok(out)
 }
 

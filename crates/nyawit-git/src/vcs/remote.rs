@@ -2,12 +2,13 @@
 //! a terminal: prompts fail instead of waiting for input nobody can type,
 //! and a stalled transfer is killed after [`TIMEOUT`].
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use git2::Repository;
+use git2::{BranchType, Oid, Repository};
 
 use super::error::GitError;
 use super::open;
@@ -59,23 +60,179 @@ pub fn push(data_dir: &Path) -> Result<(), GitError> {
     run_in(data_dir, &["push", "-u", "origin", "HEAD"]).map(drop)
 }
 
-/// `git pull --ff-only`, returning git's summary or "Up to date".
+/// Pulls the current branch's upstream, returning git's summary or
+/// "Up to date".
+///
+/// Fetch first, then look at where the branch stands: behind only is a
+/// fast-forward; diverged is a merge (`git pull --no-rebase --no-edit`),
+/// never the dead end `--ff-only` used to report. A merge that conflicts
+/// is left standing for the conflicts panel, and the error names the
+/// conflicted files and says to resolve them there. Anything else git
+/// refuses — a dirty working tree in the way, no identity for the merge
+/// commit — comes back as git's own message.
 pub fn pull(data_dir: &Path) -> Result<String, GitError> {
-    let output = run_in(data_dir, &["pull", "--ff-only"])?;
+    let repo = open(data_dir)?;
+    let upstream = match upstream_of(&repo) {
+        Some(upstream) => {
+            run_in(data_dir, &["fetch", &upstream.remote])?;
+            // The fetch moved the refs; read the position again.
+            upstream_of(&open(data_dir)?)
+        }
+        None => {
+            // No tracking branch: `origin/<branch>` may still appear
+            // once fetched. If it doesn't, plain `git pull` below says
+            // why in git's own words.
+            let _ = run_in(data_dir, &["fetch", "origin"]);
+            upstream_of(&open(data_dir)?)
+        }
+    };
+    let Some(upstream) = upstream else {
+        return Ok(summary(&run_in(data_dir, &["pull", "--ff-only"])?));
+    };
+
+    let repo = open(data_dir)?;
+    let local = repo.head()?.peel_to_commit()?.id();
+    let (ahead, behind) = repo.graph_ahead_behind(local, upstream.oid)?;
+    if behind == 0 {
+        return Ok(if ahead == 0 {
+            "Up to date".to_owned()
+        } else {
+            format!("Up to date — {ahead} local commit(s) not pushed yet")
+        });
+    }
+    if ahead == 0 {
+        // Fast-forward the fetched ref directly: it works the same with
+        // or without tracking configured, and fetches nothing twice.
+        return Ok(summary(&run_in(
+            data_dir,
+            &["merge", "--ff-only", &upstream.name],
+        )?));
+    }
+
+    // Diverged. With tracking configured this is exactly a merge pull;
+    // without it, merging the fetched ref is the same merge.
+    let finished = if upstream.tracked {
+        run_in_finished(data_dir, &["pull", "--no-rebase", "--no-edit"])?
+    } else {
+        run_in_finished(data_dir, &["merge", "--no-edit", &upstream.name])?
+    };
+    match finished.status {
+        Some(status) if status.success() => Ok(summary(&finished.stdout)),
+        Some(_) => {
+            let conflicts = conflicted_files(data_dir);
+            if conflicts.is_empty() {
+                Err(command_error(&finished))
+            } else {
+                Err(GitError::Command(format!(
+                    "Pull stopped with merge conflicts in {}. Resolve them in the \
+                     conflicts panel, then commit to finish the merge.",
+                    conflicts.join(", ")
+                )))
+            }
+        }
+        None => Err(command_error(&finished)),
+    }
+}
+
+/// Where the current branch pulls from.
+struct Upstream {
+    /// The remote to fetch, usually `origin`.
+    remote: String,
+    /// The remote-tracking branch, as `origin/main`.
+    name: String,
+    oid: Oid,
+    /// Whether tracking is configured for the branch, so `git pull`
+    /// knows where to pull from on its own.
+    tracked: bool,
+}
+
+/// The current branch's upstream: its configured tracking branch, or
+/// `origin/<branch>` when that ref exists without tracking. `None` on a
+/// detached HEAD, an unborn branch, or when neither exists.
+fn upstream_of(repo: &Repository) -> Option<Upstream> {
+    let head = repo.head().ok()?;
+    let branch_name = head.shorthand().ok()?;
+    let branch = repo.find_branch(branch_name, BranchType::Local).ok()?;
+    if let Ok(tracking) = branch.upstream()
+        && let Ok(Some(name)) = tracking.name()
+        && let Ok(commit) = tracking.get().peel_to_commit()
+    {
+        let remote = repo
+            .config()
+            .ok()
+            .and_then(|config| {
+                config
+                    .get_string(&format!("branch.{branch_name}.remote"))
+                    .ok()
+            })
+            .filter(|remote| !remote.is_empty())
+            .unwrap_or_else(|| name.split('/').next().unwrap_or("origin").to_owned());
+        return Some(Upstream {
+            remote,
+            name: name.to_owned(),
+            oid: commit.id(),
+            tracked: true,
+        });
+    }
+    let name = format!("origin/{branch_name}");
+    let oid = repo.refname_to_id(&format!("refs/remotes/{name}")).ok()?;
+    Some(Upstream {
+        remote: "origin".to_owned(),
+        name,
+        oid,
+        tracked: false,
+    })
+}
+
+/// The files the index holds conflict stages for, by path.
+fn conflicted_files(data_dir: &Path) -> Vec<String> {
+    let Ok(repo) = open(data_dir) else {
+        return Vec::new();
+    };
+    let Ok(index) = repo.index() else {
+        return Vec::new();
+    };
+    let mut files = BTreeSet::new();
+    if index.has_conflicts()
+        && let Ok(conflicts) = index.conflicts()
+    {
+        for conflict in conflicts.flatten() {
+            if let Some(entry) = conflict
+                .our
+                .as_ref()
+                .or(conflict.their.as_ref())
+                .or(conflict.ancestor.as_ref())
+            {
+                files.insert(String::from_utf8_lossy(&entry.path).replace('\\', "/"));
+            }
+        }
+    }
+    files.into_iter().collect()
+}
+
+/// Git's output as a one-message summary.
+fn summary(output: &str) -> String {
     let summary = output.trim();
-    Ok(if summary.is_empty() {
+    if summary.is_empty() {
         "Up to date".to_owned()
     } else {
         summary.to_owned()
-    })
+    }
 }
 
 /// `git <args>` in the existing repository at `repo`, returning its stdout.
 fn run_in(repo: &Path, args: &[&str]) -> Result<String, GitError> {
+    run_in_finished(repo, args).and_then(finished_result)
+}
+
+/// `git <args>` in the existing repository at `repo`, however it ends:
+/// for callers that read the repository's state after a failure before
+/// deciding what the failure means.
+fn run_in_finished(repo: &Path, args: &[&str]) -> Result<Finished, GitError> {
     open(repo)?;
     let mut command = git();
     command.arg("-C").arg(repo).args(args);
-    run(command)
+    execute(command)
 }
 
 /// A `git` command that can't stop to ask for anything.
@@ -116,19 +273,28 @@ fn uses_default_ssh() -> bool {
 
 /// Runs `command` to completion within [`TIMEOUT`], returning its stdout.
 fn run(command: Command) -> Result<String, GitError> {
-    let finished = execute(command)?;
+    finished_result(execute(command)?)
+}
+
+/// A finished command's stdout, or git's own error message.
+fn finished_result(finished: Finished) -> Result<String, GitError> {
     match finished.status {
         Some(status) if status.success() => Ok(finished.stdout),
+        _ => Err(command_error(&finished)),
+    }
+}
+
+/// Why a finished command failed, in git's words where it gave any.
+fn command_error(finished: &Finished) -> GitError {
+    match finished.status {
         Some(status) if finished.stderr.trim().is_empty() => {
-            Err(GitError::Command(format!("git failed ({status})")))
+            GitError::Command(format!("git failed ({status})"))
         }
-        Some(_) => Err(GitError::Command(redact_credentials(
-            finished.stderr.trim(),
-        ))),
-        None => Err(GitError::Command(format!(
+        Some(_) => GitError::Command(redact_credentials(finished.stderr.trim())),
+        None => GitError::Command(format!(
             "git took longer than {} minutes and was stopped",
             TIMEOUT.as_secs() / 60
-        ))),
+        )),
     }
 }
 

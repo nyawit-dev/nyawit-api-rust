@@ -15,8 +15,9 @@ mod history;
 mod identity;
 mod remote;
 mod secrets;
+mod staging;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use git2::{ErrorCode, Repository};
 
@@ -31,12 +32,13 @@ pub use files::{
 };
 pub use history::{
     BranchInfo, Checkout, CommitInfo, FileChange, FileCommit, RepoStatus, branches,
-    checkout_branch, checkout_commit, commit, create_branch, current_branch, file_at_commit,
-    file_log, full_log, restore_file, status, working_diff,
+    checkout_branch, checkout_commit, commit, commit_files, create_branch, current_branch,
+    file_at_commit, file_diff, file_log, full_log, restore_file, status, working_diff,
 };
 pub use identity::{default_identity, resolve_identity};
 pub use remote::{clone_repo, fetch, pull, push, remote_url, set_remote};
 pub use secrets::keep_local_secrets;
+pub use staging::{commit_staged, discard_paths, stage_paths, unstage_paths};
 
 /// The author identity commits are made with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +88,31 @@ pub fn init(path: &Path) -> Result<(), GitError> {
         Err(GitError::NotARepository(_)) => Ok(Repository::init(path).map(drop)?),
         Err(e) => Err(e),
     }
+}
+
+/// `path` as a plain relative path inside a working tree, `.` components
+/// dropped. Absolute paths, `..`, an empty path and anything under a
+/// `.git` component are refused: callers write and delete by these paths,
+/// so one must never point outside the repository or into its internals.
+fn safe_relative_path(path: &str) -> Result<PathBuf, GitError> {
+    let mut out = PathBuf::new();
+    for component in Path::new(path).components() {
+        match component {
+            Component::Normal(part) if part != ".git" => out.push(part),
+            Component::CurDir => {}
+            _ => {
+                return Err(GitError::Command(format!(
+                    "{path} points outside the workspace"
+                )));
+            }
+        }
+    }
+    if out.as_os_str().is_empty() {
+        return Err(GitError::Command(format!(
+            "{path} points outside the workspace"
+        )));
+    }
+    Ok(out)
 }
 
 /// The repository whose root is exactly `path`; parents are not searched.

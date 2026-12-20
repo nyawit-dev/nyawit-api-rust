@@ -1,6 +1,8 @@
 //! The git service against throwaway local repositories. No network: the
 //! only "remote" state is a ref written by hand or a URL never contacted.
 
+use std::path::Path;
+
 use git2::Repository;
 use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::group::ImportedCollection;
@@ -1013,4 +1015,481 @@ fn checkout_commit_restores_the_tree_without_moving_head() {
     assert_eq!(names(&loaded), ["First"]);
     // HEAD is untouched: the restore is an uncommitted change to review.
     assert_eq!(full_log(dir.path(), 1)[0].id, second);
+}
+
+// ── Staging, discarding, per-file diff, pull ─────────────────────────────────
+
+const GET: &str = "collections/api/get.yaml";
+const LIST: &str = "collections/api/list.yaml";
+
+fn request_yaml(name: &str, url: &str) -> String {
+    format!("name: {name}\nurl: {url}\nmethod: GET\n")
+}
+
+fn write_file(dir: &TempDir, relative: &str, text: &str) {
+    let path = dir.path().join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn read_file(dir: &TempDir, relative: &str) -> String {
+    std::fs::read_to_string(dir.path().join(relative)).unwrap()
+}
+
+/// The status entry for `relative`, panicking with the whole status when
+/// the file is not listed as changed.
+fn change(dir: &TempDir, relative: &str) -> FileChange {
+    let st = status(dir.path()).unwrap();
+    st.changes
+        .iter()
+        .find(|c| c.path == relative)
+        .cloned()
+        .unwrap_or_else(|| panic!("{relative} not in changes: {:?}", st.changes))
+}
+
+fn paths(list: &[&str]) -> Vec<String> {
+    list.iter().map(|p| (*p).to_owned()).collect()
+}
+
+/// System git in `dir`, for the setup the API deliberately has no call
+/// for (a bare remote, a local identity for merge commits).
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn configure_identity(dir: &TempDir) {
+    git(dir.path(), &["config", "user.name", "Nyawit Test"]);
+    git(
+        dir.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    git(dir.path(), &["config", "commit.gpgsign", "false"]);
+}
+
+#[test]
+fn commit_staged_commits_only_what_is_staged() {
+    let dir = repo("vcs-stage-partial");
+    write_file(&dir, GET, &request_yaml("Get", "https://one.example"));
+    write_file(&dir, LIST, &request_yaml("List", "https://list.example"));
+
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let staged = change(&dir, GET);
+    assert_eq!(staged.state, "new");
+    assert!(staged.staged && !staged.unstaged && !staged.conflicted);
+    let untracked = change(&dir, LIST);
+    assert!(!untracked.staged && untracked.unstaged);
+
+    let first = commit_staged(dir.path(), &me(), "add get").unwrap();
+    let files = commit_files(dir.path(), &first);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, GET);
+    assert_eq!(files[0].state, "new");
+    assert!(!files[0].staged && !files[0].unstaged && !files[0].conflicted);
+    assert_eq!(file_at_commit(dir.path(), &first, LIST).unwrap(), None);
+    assert!(change(&dir, LIST).unstaged, "the rest stays uncommitted");
+
+    let log = full_log(dir.path(), 10);
+    assert_eq!(log[0].author, "Nyawit Test");
+    assert_eq!(log[0].author_email, "test@example.invalid");
+    assert!(log[0].parents.is_empty(), "a root commit has no parents");
+
+    // Staged, then edited again: the commit takes the staged text, the
+    // later edit stays in the working tree.
+    write_file(&dir, GET, &request_yaml("Get", "https://two.example"));
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    write_file(&dir, GET, &request_yaml("Get", "https://three.example"));
+    let both = change(&dir, GET);
+    assert_eq!(both.state, "modified");
+    assert!(both.staged && both.unstaged, "staged and edited again");
+
+    let second = commit_staged(dir.path(), &me(), "two").unwrap();
+    assert_eq!(
+        file_at_commit(dir.path(), &second, GET).unwrap().as_deref(),
+        Some(request_yaml("Get", "https://two.example").as_str())
+    );
+    assert!(read_file(&dir, GET).contains("three.example"));
+    let left = change(&dir, GET);
+    assert!(!left.staged && left.unstaged);
+    assert_eq!(full_log(dir.path(), 10)[0].parents, [first]);
+
+    // Untracked and unstaged work is not staged work.
+    let err = commit_staged(dir.path(), &me(), "nothing").unwrap_err();
+    assert!(err.to_string().contains("nothing is staged"), "{err}");
+}
+
+#[test]
+fn unstage_and_discard_put_files_back() {
+    let dir = repo("vcs-unstage-discard");
+    write_file(&dir, GET, &request_yaml("Get", "https://one.example"));
+    write_file(&dir, LIST, &request_yaml("List", "https://one.example"));
+    commit(dir.path(), &me(), "base").unwrap();
+
+    write_file(&dir, GET, &request_yaml("Get", "https://two.example"));
+    write_file(&dir, LIST, &request_yaml("List", "https://two.example"));
+    stage_paths(dir.path(), &paths(&[GET, LIST])).unwrap();
+    unstage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let get = change(&dir, GET);
+    assert!(!get.staged && get.unstaged, "unstaged, edit kept");
+    assert!(read_file(&dir, GET).contains("two.example"));
+    assert!(change(&dir, LIST).staged);
+
+    discard_paths(dir.path(), &paths(&[GET])).unwrap();
+    assert!(read_file(&dir, GET).contains("one.example"));
+    assert!(
+        status(dir.path())
+            .unwrap()
+            .changes
+            .iter()
+            .all(|c| c.path != GET),
+        "discarded file is clean"
+    );
+    assert!(change(&dir, LIST).staged, "the other file is untouched");
+
+    // Discard takes the staged edit with it: the file goes back to HEAD
+    // in the index and the working tree alike.
+    write_file(&dir, LIST, &request_yaml("List", "https://three.example"));
+    discard_paths(dir.path(), &paths(&[LIST])).unwrap();
+    assert!(read_file(&dir, LIST).contains("one.example"));
+    assert!(status(dir.path()).unwrap().changes.is_empty());
+
+    // An untracked file is deleted, and a folder it leaves empty goes too.
+    write_file(
+        &dir,
+        "scratch/new.yaml",
+        &request_yaml("New", "https://x.example"),
+    );
+    discard_paths(dir.path(), &paths(&["scratch/new.yaml"])).unwrap();
+    assert!(!dir.path().join("scratch").exists());
+
+    // A staged-as-new file is deleted from the index and the disk.
+    write_file(
+        &dir,
+        "scratch/new.yaml",
+        &request_yaml("New", "https://x.example"),
+    );
+    stage_paths(dir.path(), &paths(&["scratch/new.yaml"])).unwrap();
+    discard_paths(dir.path(), &paths(&["scratch/new.yaml"])).unwrap();
+    assert!(!dir.path().join("scratch/new.yaml").exists());
+    assert!(status(dir.path()).unwrap().changes.is_empty());
+
+    // Deletions stage, unstage and discard like edits.
+    std::fs::remove_file(dir.path().join(GET)).unwrap();
+    let deleted = change(&dir, GET);
+    assert_eq!(deleted.state, "deleted");
+    assert!(!deleted.staged && deleted.unstaged);
+    discard_paths(dir.path(), &paths(&[GET])).unwrap();
+    assert!(read_file(&dir, GET).contains("one.example"), "restored");
+
+    std::fs::remove_file(dir.path().join(GET)).unwrap();
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let deleted = change(&dir, GET);
+    assert!(deleted.staged && !deleted.unstaged, "deletion staged");
+    unstage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let deleted = change(&dir, GET);
+    assert!(!deleted.staged && deleted.unstaged);
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let id = commit_staged(dir.path(), &me(), "remove get").unwrap();
+    let files = commit_files(dir.path(), &id);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(
+        (files[0].path.as_str(), files[0].state.as_str()),
+        (GET, "deleted")
+    );
+}
+
+#[test]
+fn staging_paths_never_point_outside_the_repository() {
+    let parent = TempDir::new("vcs-stage-traversal");
+    let outside = parent.path().join("outside.yaml");
+    std::fs::write(&outside, "name: Outside\n").unwrap();
+    let dir = repo("vcs-stage-traversal-repo");
+    write_file(&dir, GET, &request_yaml("Get", "https://one.example"));
+    commit(dir.path(), &me(), "base").unwrap();
+
+    for bad in [
+        "../outside.yaml",
+        "a/../../outside.yaml",
+        "/etc/passwd",
+        ".git/config",
+        "",
+    ] {
+        assert!(
+            stage_paths(dir.path(), &paths(&[bad])).is_err(),
+            "stage {bad:?}"
+        );
+        assert!(
+            unstage_paths(dir.path(), &paths(&[bad])).is_err(),
+            "unstage {bad:?}"
+        );
+        assert!(
+            discard_paths(dir.path(), &paths(&[bad])).is_err(),
+            "discard {bad:?}"
+        );
+        assert!(file_diff(dir.path(), bad).is_err(), "diff {bad:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "name: Outside\n"
+    );
+    assert!(
+        dir.path().join(".git/config").exists(),
+        "git internals untouched"
+    );
+
+    // A batch with one bad path changes nothing at all.
+    write_file(&dir, GET, &request_yaml("Get", "https://two.example"));
+    assert!(stage_paths(dir.path(), &paths(&[GET, "../outside.yaml"])).is_err());
+    assert!(
+        !change(&dir, GET).staged,
+        "the good path was not staged either"
+    );
+
+    assert!(stage_paths(dir.path(), &paths(&["nope.yaml"])).is_err());
+    assert!(discard_paths(dir.path(), &paths(&["nope.yaml"])).is_err());
+}
+
+#[test]
+fn unstage_before_the_first_commit_makes_the_file_untracked_again() {
+    let dir = repo("vcs-unstage-unborn");
+    write_file(&dir, GET, &request_yaml("Get", "https://one.example"));
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    assert!(change(&dir, GET).staged);
+    unstage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let untracked = change(&dir, GET);
+    assert!(!untracked.staged && untracked.unstaged);
+    let err = commit_staged(dir.path(), &me(), "nothing").unwrap_err();
+    assert!(err.to_string().contains("nothing is staged"), "{err}");
+
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let id = commit_staged(dir.path(), &me(), "first").unwrap();
+    assert_eq!(full_log(dir.path(), 10)[0].id, id);
+    assert!(status(dir.path()).unwrap().changes.is_empty());
+}
+
+#[test]
+fn file_diff_shows_one_file_against_head() {
+    let dir = repo("vcs-file-diff");
+    write_file(&dir, GET, &request_yaml("Get", "https://one.example"));
+    write_file(&dir, LIST, &request_yaml("List", "https://one.example"));
+    let first = commit(dir.path(), &me(), "base").unwrap();
+    assert_eq!(
+        file_diff(dir.path(), GET).unwrap(),
+        "",
+        "clean file, no diff"
+    );
+
+    write_file(&dir, GET, &request_yaml("Get", "https://two.example"));
+    write_file(&dir, LIST, &request_yaml("List", "https://two.example"));
+    let diff = file_diff(dir.path(), GET).unwrap();
+    assert!(diff.contains("-url: https://one.example"), "{diff}");
+    assert!(diff.contains("+url: https://two.example"), "{diff}");
+    assert!(!diff.contains("list.yaml"), "only the one file: {diff}");
+
+    // Staged edits show too, and an untracked file with its content.
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    assert!(
+        file_diff(dir.path(), GET)
+            .unwrap()
+            .contains("+url: https://two.example")
+    );
+    write_file(
+        &dir,
+        "collections/api/new.yaml",
+        &request_yaml("New", "https://new.example"),
+    );
+    let diff = file_diff(dir.path(), "collections/api/new.yaml").unwrap();
+    assert!(diff.contains("+name: New"), "{diff}");
+
+    // A staged deletion shows as removed lines.
+    discard_paths(dir.path(), &paths(&[GET, LIST, "collections/api/new.yaml"])).unwrap();
+    std::fs::remove_file(dir.path().join(GET)).unwrap();
+    stage_paths(dir.path(), &paths(&[GET])).unwrap();
+    let diff = file_diff(dir.path(), GET).unwrap();
+    assert!(diff.contains("-name: Get"), "{diff}");
+
+    // The root commit lists everything as new, by path.
+    let files = commit_files(dir.path(), &first);
+    let listed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.state.as_str()))
+        .collect();
+    assert_eq!(listed, [(GET, "new"), (LIST, "new")]);
+    assert!(commit_files(dir.path(), "not-a-commit").is_empty());
+}
+
+#[test]
+fn commit_files_reports_modified_deleted_and_renamed() {
+    let dir = repo("vcs-commit-files");
+    write_file(&dir, GET, &request_yaml("Get", "https://one.example"));
+    write_file(&dir, LIST, &request_yaml("List", "https://one.example"));
+    write_file(
+        &dir,
+        "collections/api/old.yaml",
+        &request_yaml("Old", "https://old.example"),
+    );
+    commit(dir.path(), &me(), "base").unwrap();
+
+    write_file(&dir, GET, &request_yaml("Get", "https://two.example"));
+    std::fs::remove_file(dir.path().join(LIST)).unwrap();
+    std::fs::rename(
+        dir.path().join("collections/api/old.yaml"),
+        dir.path().join("collections/api/renamed.yaml"),
+    )
+    .unwrap();
+    let id = commit(dir.path(), &me(), "second").unwrap();
+
+    let files = commit_files(dir.path(), &id);
+    let listed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.state.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (GET, "modified"),
+            (LIST, "deleted"),
+            ("collections/api/renamed.yaml", "renamed"),
+        ]
+    );
+}
+
+/// A bare origin, a seed repository that pushed to it, and a second clone:
+/// two working copies of one remote, no network.
+fn remote_pair(label: &str) -> (TempDir, TempDir, TempDir) {
+    let origin = TempDir::new(&format!("{label}-origin"));
+    git(origin.path(), &["init", "--bare"]);
+    let seed = repo(&format!("{label}-seed"));
+    write_file(&seed, GET, &request_yaml("Get", "https://one.example"));
+    write_file(&seed, LIST, &request_yaml("List", "https://one.example"));
+    commit(seed.path(), &me(), "base").unwrap();
+    set_remote(seed.path(), origin.path().to_str().unwrap()).unwrap();
+    push(seed.path()).unwrap();
+    configure_identity(&seed);
+
+    let other = TempDir::new(&format!("{label}-other"));
+    clone_repo(origin.path().to_str().unwrap(), other.path()).unwrap();
+    configure_identity(&other);
+    (origin, seed, other)
+}
+
+#[test]
+fn pull_fast_forwards_then_merges_a_diverged_branch() {
+    let (_origin, seed, other) = remote_pair("vcs-pull-merge");
+
+    // Behind only: a fast-forward.
+    write_file(&other, LIST, &request_yaml("List", "https://two.example"));
+    commit(other.path(), &me(), "list two").unwrap();
+    push(other.path()).unwrap();
+    let summary = pull(seed.path()).unwrap();
+    assert!(summary.contains("Fast-forward"), "{summary}");
+    assert!(read_file(&seed, LIST).contains("two.example"));
+    assert!(status(seed.path()).unwrap().changes.is_empty());
+
+    // Diverged on different files: a merge commit, both edits kept.
+    write_file(&seed, GET, &request_yaml("Get", "https://seed.example"));
+    let local = commit(seed.path(), &me(), "get seed").unwrap();
+    write_file(&other, LIST, &request_yaml("List", "https://three.example"));
+    let remote = commit(other.path(), &me(), "list three").unwrap();
+    push(other.path()).unwrap();
+
+    let summary = pull(seed.path()).unwrap();
+    assert!(summary.contains("Merge made"), "{summary}");
+    assert!(read_file(&seed, GET).contains("seed.example"));
+    assert!(read_file(&seed, LIST).contains("three.example"));
+    let st = status(seed.path()).unwrap();
+    assert!(st.changes.is_empty(), "{:?}", st.changes);
+    assert_eq!(
+        (st.ahead, st.behind),
+        (2, 0),
+        "local commit and merge unpushed"
+    );
+    let log = full_log(seed.path(), 10);
+    assert_eq!(log[0].parents.len(), 2, "a merge commit");
+    assert!(log[0].parents.contains(&local));
+    assert!(log[0].parents.contains(&remote));
+
+    let summary = pull(seed.path()).unwrap();
+    assert!(summary.contains("Up to date"), "{summary}");
+
+    // The branch list carries the remote-tracking branch beside the
+    // local one, without the symbolic origin/HEAD.
+    let listed = branches(other.path()).unwrap();
+    assert!(
+        listed.iter().any(|b| b.is_head && !b.is_remote),
+        "{listed:?}"
+    );
+    assert!(
+        listed
+            .iter()
+            .any(|b| b.is_remote && b.name.starts_with("origin/") && !b.is_head),
+        "{listed:?}"
+    );
+    assert!(
+        listed.iter().all(|b| !b.name.ends_with("/HEAD")),
+        "{listed:?}"
+    );
+}
+
+#[test]
+fn pull_conflict_names_the_file_and_leaves_it_for_the_panel() {
+    let (_origin, seed, other) = remote_pair("vcs-pull-conflict");
+    write_file(&seed, GET, &request_yaml("Get", "https://seed.example"));
+    commit(seed.path(), &me(), "get seed").unwrap();
+    write_file(&other, GET, &request_yaml("Get", "https://other.example"));
+    commit(other.path(), &me(), "get other").unwrap();
+    push(other.path()).unwrap();
+
+    let err = pull(seed.path()).unwrap_err().to_string();
+    assert!(err.contains(GET), "{err}");
+    assert!(err.contains("conflicts panel"), "{err}");
+
+    let conflicted = change(&seed, GET);
+    assert_eq!(conflicted.state, "conflicted");
+    assert!(conflicted.conflicted);
+    assert_eq!(conflicts(seed.path()).unwrap().len(), 1);
+    // Discarding is not how a conflict is settled.
+    assert!(discard_paths(seed.path(), &paths(&[GET])).is_err());
+    assert_eq!(conflicts(seed.path()).unwrap().len(), 1, "still standing");
+
+    // Resolving and committing the staged result concludes the merge.
+    let remaining = resolve_conflict(seed.path(), GET, &Resolution::Ours).unwrap();
+    assert!(remaining.is_empty());
+    let id = commit_staged(seed.path(), &me(), "merge").unwrap();
+    assert_eq!(full_log(seed.path(), 10)[0].parents.len(), 2);
+    assert_eq!(full_log(seed.path(), 10)[0].id, id);
+    assert!(status(seed.path()).unwrap().changes.is_empty());
+    assert!(
+        !seed.path().join(".git/MERGE_HEAD").exists(),
+        "merge concluded"
+    );
+    assert!(read_file(&seed, GET).contains("seed.example"));
+}
+
+#[test]
+fn pull_refuses_to_overwrite_a_dirty_working_tree() {
+    let (_origin, seed, other) = remote_pair("vcs-pull-dirty");
+    write_file(&other, GET, &request_yaml("Get", "https://other.example"));
+    commit(other.path(), &me(), "get other").unwrap();
+    push(other.path()).unwrap();
+
+    write_file(&seed, GET, &request_yaml("Get", "https://dirty.example"));
+    let err = pull(seed.path()).unwrap_err().to_string();
+    assert!(
+        err.contains("would be overwritten"),
+        "git's own words: {err}"
+    );
+    assert!(read_file(&seed, GET).contains("dirty.example"), "edit kept");
+    let dirty = change(&seed, GET);
+    assert!(dirty.unstaged && !dirty.conflicted);
 }

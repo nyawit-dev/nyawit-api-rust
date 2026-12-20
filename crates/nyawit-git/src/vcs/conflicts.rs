@@ -7,12 +7,12 @@
 //! chosen side back and stages it, so the next commit completes the merge.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use git2::Repository;
 
 use super::GitError;
-use super::open;
+use super::{open, safe_relative_path};
 
 /// Files larger than this are not scanned for markers.
 const MAX_SCAN_BYTES: u64 = 2 * 1024 * 1024;
@@ -143,7 +143,7 @@ pub fn resolve_conflict(
     path: &str,
     resolution: &Resolution,
 ) -> Result<Vec<ConflictedFile>, GitError> {
-    let relative = safe_relative(path)?;
+    let relative = safe_relative_path(path)?;
     let current = conflicts(dir)?
         .into_iter()
         .find(|c| c.path == path)
@@ -196,22 +196,6 @@ fn stage(repo: &Repository, path: &Path, exists: bool) -> Result<(), GitError> {
     }
     index.write()?;
     Ok(())
-}
-
-/// A relative path that stays inside the workspace: no `..`, no root.
-fn safe_relative(path: &str) -> Result<PathBuf, GitError> {
-    let candidate = Path::new(path);
-    if candidate.components().any(|c| {
-        matches!(
-            c,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        )
-    }) {
-        return Err(GitError::Command(format!(
-            "{path} points outside the workspace"
-        )));
-    }
-    Ok(candidate.to_path_buf())
 }
 
 /// Text files under `dir` that may carry markers, skipping git and the
