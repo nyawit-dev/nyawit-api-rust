@@ -1,7 +1,9 @@
 //! `nyawit-cli`: sends the requests of a Nyawit API collection from the
-//! command line, for scripts and CI.
+//! command line, for scripts and CI, and runs the git actions of a
+//! workspace or collection folder.
 
 mod args;
+mod git;
 mod report;
 mod source;
 
@@ -43,6 +45,13 @@ fn main() -> ExitCode {
                 println!("Documentation generated: {}", path.display());
                 ExitCode::SUCCESS
             }
+            Err(e) => {
+                eprintln!("nyawit-cli: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Git(options)) => match git::run(&options) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("nyawit-cli: {e}");
                 ExitCode::from(2)

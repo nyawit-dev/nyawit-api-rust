@@ -863,3 +863,138 @@ fn iteration_count_repeats_the_collection() {
     assert_eq!(report["total"], 3);
     assert_eq!(report["requests"][2]["iteration"], 2);
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn git_actions_work_on_a_collection_folder() {
+    let dir = TempDir::new("cli-git");
+    let repo = dir.path().join("api");
+    let repo_arg = repo.to_string_lossy().into_owned();
+
+    // Status before init is a usage error naming the way out.
+    std::fs::create_dir_all(&repo).unwrap();
+    let output = cli(&["git", "status", &repo_arg]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("is not a git repository"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = cli(&["git", "init", &repo_arg]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Initialized git repository"));
+
+    std::fs::write(repo.join("ping.yml"), "name: ping\n").unwrap();
+    let output = cli(&["git", "status", &repo_arg]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(printed.contains("Branch:"), "{printed}");
+    assert!(
+        printed.contains("ping.yml") && printed.contains("unstaged"),
+        "{printed}"
+    );
+
+    let output = cli(&["git", "status", &repo_arg, "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["changes"][0]["path"], "ping.yml");
+    assert_eq!(report["changes"][0]["unstaged"], true);
+    assert_eq!(report["changes"][0]["staged"], false);
+
+    // Committing with nothing staged says so instead of committing air.
+    let output = cli(&["git", "commit", &repo_arg, "-m", "add ping"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("nothing is staged"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = cli(&["git", "stage", &repo_arg, "ping.yml"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    // Without a git identity the commit refuses and says how to set one.
+    // An empty HOME (and no system config) keeps the machine's own
+    // identity out of the test.
+    let home = TempDir::new("cli-git-home");
+    let output = Command::new(env!("CARGO_BIN_EXE_nyawit-cli"))
+        .args(["git", "commit", &repo_arg, "-m", "add ping"])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("no git identity"),
+        "{}",
+        stderr(&output)
+    );
+
+    // The folder's own identity, as `git config` would write it.
+    let config = repo.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[user]\n\tname = Nyawit Test\n\temail = test@example.invalid\n");
+    std::fs::write(&config, text).unwrap();
+
+    let output = cli(&["git", "commit", &repo_arg, "-m", "add ping"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Committed"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("add ping"), "{}", stdout(&output));
+
+    let output = cli(&["git", "status", &repo_arg]);
+    assert!(
+        stdout(&output).contains("No changes."),
+        "{}",
+        stdout(&output)
+    );
+
+    let output = cli(&["git", "log", &repo_arg, "-n", "5"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(
+        printed.contains("Nyawit Test") && printed.contains("add ping"),
+        "{printed}"
+    );
+    let output = cli(&["git", "log", &repo_arg, "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report[0]["author"], "Nyawit Test");
+    assert_eq!(report[0]["message"].as_str().unwrap().trim(), "add ping");
+
+    // Branch, switch, diff and discard round out the local actions.
+    let output = cli(&["git", "branch", &repo_arg, "feature"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = cli(&["git", "branch", &repo_arg]);
+    let printed = stdout(&output);
+    assert!(
+        printed.contains("* ") && printed.contains("feature"),
+        "{printed}"
+    );
+    let output = cli(&["git", "switch", &repo_arg, "feature"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+
+    std::fs::write(repo.join("ping.yml"), "name: ping\nurl: /ping\n").unwrap();
+    let output = cli(&["git", "diff", &repo_arg, "--", "ping.yml"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("+url: /ping"),
+        "{}",
+        stdout(&output)
+    );
+
+    // Discard without --yes changes nothing.
+    let output = cli(&["git", "discard", &repo_arg, "ping.yml"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        std::fs::read_to_string(repo.join("ping.yml"))
+            .unwrap()
+            .contains("url")
+    );
+    let output = cli(&["git", "discard", &repo_arg, "ping.yml", "--yes"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("ping.yml")).unwrap(),
+        "name: ping\n"
+    );
+}

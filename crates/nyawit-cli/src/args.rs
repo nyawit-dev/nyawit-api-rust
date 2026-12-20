@@ -1,10 +1,11 @@
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(crate) const USAGE: &str = "\
 Usage: nyawit-cli run <SOURCE> [OPTIONS]
        nyawit-cli docs generate [SOURCE] [OPTIONS]
+       nyawit-cli git <ACTION> [PATH] [OPTIONS]
 
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
@@ -54,12 +55,36 @@ The docs page is one standalone HTML file: no CDN, no scripts to load,
 credential values masked. SOURCE defaults to the current folder, as in
 Bruno. Environments ride along only when asked for, as in Bruno.
 
+Git actions, on a workspace or collection folder that is a git
+repository; PATH is that folder and defaults to the current folder:
+  git status [PATH] [--json]     Branch, ahead/behind, changed files
+  git diff [PATH] [-- <file>]    Uncommitted changes, or one file's
+  git stage [PATH] <file...>     Stage files; unstage and discard work
+                                 the same way, discard also needs --yes
+  git commit [PATH] -m <MSG> [--all]
+                                 Commit the staged files, or everything
+                                 with --all; the identity is git's own
+                                 user.name/user.email for the folder
+  git log [PATH] [-n N] [--json] Recent commits [default: 20]
+  git branch [PATH] [<name>]     List branches (* is current), or
+                                 create <name>
+  git switch [PATH] <name>       Switch branch; refuses while dirty
+  git fetch|pull|push [PATH]     Talk to the origin remote
+  git init [PATH]                Make the folder a git repository
+  --path <PATH>                  The folder, said outright
+
+For stage, unstage, discard and branch, a first argument that is an
+existing folder is read as PATH, so `git stage a.yml b.yml` stages in
+the current folder and `git stage ../api a.yml` stages in ../api; use
+--path when a file or branch name could be mistaken for a folder.
+
 A data file's row variables are available as {{variables}} and through
 bru.getVar for that iteration, over --env and --var. Variables that scripts
 set carry over to the requests after them, across iterations too. A request
 fails when no response came back, its status is 400 or more, or a test or
-assertion failed. Exit status: 0 when no request failed, 1 when one did, 2
-when nothing could be run.";
+assertion failed. Exit status: 0 when no request failed (and for a git
+action that worked), 1 when a request failed, 2 when nothing could be
+run or a git action failed.";
 
 /// Which report `--output` writes, Bruno's `--format` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +98,7 @@ pub(crate) enum ReportFormat {
 pub(crate) enum Command {
     Run(Box<RunOptions>),
     Docs(Box<DocsOptions>),
+    Git(Box<GitOptions>),
     Help,
     Version,
 }
@@ -116,6 +142,186 @@ pub(crate) struct RunOptions {
     pub(crate) data_dir: Option<PathBuf>,
 }
 
+/// One `git` action on a workspace or collection folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitVerb {
+    Status,
+    Diff,
+    Stage,
+    Unstage,
+    Discard,
+    Commit,
+    Log,
+    Branch,
+    Switch,
+    Fetch,
+    Pull,
+    Push,
+    Init,
+}
+
+impl GitVerb {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "status" => Self::Status,
+            "diff" => Self::Diff,
+            "stage" => Self::Stage,
+            "unstage" => Self::Unstage,
+            "discard" => Self::Discard,
+            "commit" => Self::Commit,
+            "log" => Self::Log,
+            "branch" => Self::Branch,
+            "switch" => Self::Switch,
+            "fetch" => Self::Fetch,
+            "pull" => Self::Pull,
+            "push" => Self::Push,
+            "init" => Self::Init,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Diff => "diff",
+            Self::Stage => "stage",
+            Self::Unstage => "unstage",
+            Self::Discard => "discard",
+            Self::Commit => "commit",
+            Self::Log => "log",
+            Self::Branch => "branch",
+            Self::Switch => "switch",
+            Self::Fetch => "fetch",
+            Self::Pull => "pull",
+            Self::Push => "push",
+            Self::Init => "init",
+        }
+    }
+}
+
+/// How many commits `git log` shows without `-n`.
+const DEFAULT_LOG_LIMIT: usize = 20;
+
+/// A parsed `git` action. The positionals stay unresolved here: which of
+/// them is PATH and which are files or a branch name can depend on what
+/// exists on disk, and [`GitOptions::target`] settles that.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GitOptions {
+    pub(crate) verb: GitVerb,
+    /// `--path`, said outright; wins over any positional PATH.
+    pub(crate) path: Option<PathBuf>,
+    /// Positional arguments before `--`, in order.
+    pub(crate) args: Vec<String>,
+    /// Positional arguments after `--`: the diff's file, or files to
+    /// stage, unstage or discard whose names start with `-`.
+    pub(crate) separated: Vec<String>,
+    pub(crate) json: bool,
+    pub(crate) yes: bool,
+    pub(crate) all: bool,
+    pub(crate) message: Option<String>,
+    pub(crate) limit: usize,
+}
+
+impl GitOptions {
+    fn new(verb: GitVerb) -> Self {
+        Self {
+            verb,
+            path: None,
+            args: Vec::new(),
+            separated: Vec::new(),
+            json: false,
+            yes: false,
+            all: false,
+            message: None,
+            limit: DEFAULT_LOG_LIMIT,
+        }
+    }
+}
+
+/// Where a `git` action works and what it names there: files for
+/// stage/unstage/discard, at most one file for diff, a branch name for
+/// branch (none lists) and switch, nothing for the rest.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GitTarget {
+    pub(crate) path: PathBuf,
+    pub(crate) names: Vec<String>,
+}
+
+impl GitOptions {
+    /// Splits the positionals into PATH and names. PATH defaults to the
+    /// current folder. For stage/unstage/discard a first positional that
+    /// is an existing folder is PATH when more files follow (or follow
+    /// `--`); a lone positional is always a file, so staging a folder of
+    /// the collection works. For branch a lone existing folder is PATH
+    /// to list; any other lone name is a branch to create here. `is_dir`
+    /// is asked rather than the disk directly so this stays testable.
+    pub(crate) fn target(&self, is_dir: impl Fn(&Path) -> bool) -> Result<GitTarget, String> {
+        let here = || PathBuf::from(".");
+        let target = |path: PathBuf, names: Vec<String>| GitTarget { path, names };
+        Ok(match self.verb {
+            GitVerb::Diff => target(
+                self.path
+                    .clone()
+                    .or_else(|| self.args.first().map(PathBuf::from))
+                    .unwrap_or_else(here),
+                self.separated.clone(),
+            ),
+            GitVerb::Stage | GitVerb::Unstage | GitVerb::Discard => {
+                if let Some(path) = &self.path {
+                    let mut names = self.args.clone();
+                    names.extend(self.separated.iter().cloned());
+                    target(path.clone(), names)
+                } else if !self.separated.is_empty() {
+                    match self.args.first() {
+                        Some(first) if is_dir(Path::new(first)) => {
+                            if let Some(extra) = self.args.get(1) {
+                                return Err(format!("unexpected argument '{extra}'"));
+                            }
+                            target(PathBuf::from(first), self.separated.clone())
+                        }
+                        _ => {
+                            let mut names = self.args.clone();
+                            names.extend(self.separated.iter().cloned());
+                            target(here(), names)
+                        }
+                    }
+                } else if self.args.len() >= 2 && is_dir(Path::new(&self.args[0])) {
+                    target(PathBuf::from(&self.args[0]), self.args[1..].to_vec())
+                } else {
+                    target(here(), self.args.clone())
+                }
+            }
+            GitVerb::Branch => {
+                if let Some(path) = &self.path {
+                    target(path.clone(), self.args.clone())
+                } else if self.args.len() == 2 {
+                    target(PathBuf::from(&self.args[0]), vec![self.args[1].clone()])
+                } else if self.args.len() == 1 && is_dir(Path::new(&self.args[0])) {
+                    target(PathBuf::from(&self.args[0]), Vec::new())
+                } else {
+                    target(here(), self.args.clone())
+                }
+            }
+            GitVerb::Switch => {
+                if let Some(path) = &self.path {
+                    target(path.clone(), self.args.clone())
+                } else if self.args.len() == 2 {
+                    target(PathBuf::from(&self.args[0]), vec![self.args[1].clone()])
+                } else {
+                    target(here(), self.args.clone())
+                }
+            }
+            _ => target(
+                self.path
+                    .clone()
+                    .or_else(|| self.args.first().map(PathBuf::from))
+                    .unwrap_or_else(here),
+                Vec::new(),
+            ),
+        })
+    }
+}
+
 /// The arguments as text, or an error naming the first that isn't UTF-8.
 pub(crate) fn utf8(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
     args.into_iter()
@@ -131,6 +337,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     match args.next().as_deref() {
         Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
         Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
+        Some("git") => parse_git(args).map(|options| Command::Git(Box::new(options))),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
@@ -219,6 +426,164 @@ fn parse_docs(mut args: impl Iterator<Item = String>) -> Result<DocsOptions, Str
         }
     }
     Ok(options)
+}
+
+fn parse_git(mut args: impl Iterator<Item = String>) -> Result<GitOptions, String> {
+    let verb = match args.next() {
+        Some(name) => {
+            GitVerb::parse(&name).ok_or_else(|| format!("unknown git action '{name}'"))?
+        }
+        None => {
+            return Err(
+                "missing git action; use status, diff, stage, unstage, discard, \
+                 commit, log, branch, switch, fetch, pull, push or init"
+                    .to_owned(),
+            );
+        }
+    };
+    let mut options = GitOptions::new(verb);
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            options.separated.extend(args.by_ref());
+            break;
+        }
+        // `-mMSG` and `-n5`, as git spells them, beside `-m MSG`.
+        let (flag, inline) = if let Some(value) = arg
+            .strip_prefix("-m")
+            .filter(|value| !value.is_empty() && !arg.starts_with("--"))
+        {
+            (
+                "-m".to_owned(),
+                Some(value.trim_start_matches('=').to_owned()),
+            )
+        } else if let Some(value) = arg
+            .strip_prefix("-n")
+            .filter(|value| !value.is_empty() && !arg.starts_with("--"))
+        {
+            (
+                "-n".to_owned(),
+                Some(value.trim_start_matches('=').to_owned()),
+            )
+        } else {
+            match arg.split_once('=') {
+                Some((flag, value)) if flag.starts_with("--") => {
+                    (flag.to_owned(), Some(value.to_owned()))
+                }
+                _ => (arg, None),
+            }
+        };
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| args.next())
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match (verb, flag.as_str()) {
+            (_, "--path") => options.path = Some(PathBuf::from(value()?)),
+            (GitVerb::Status | GitVerb::Log, "--json") => options.json = true,
+            (GitVerb::Discard, "--yes") => options.yes = true,
+            (GitVerb::Commit, "--all" | "-a") => options.all = true,
+            (GitVerb::Commit, "-m" | "--message") => options.message = Some(value()?),
+            (GitVerb::Log, "-n" | "--limit") => {
+                let count = value()?;
+                options.limit = count
+                    .parse()
+                    .ok()
+                    .filter(|count| *count > 0)
+                    .ok_or_else(|| format!("-n takes a positive number, not '{count}'"))?;
+            }
+            (_, flag) if flag.starts_with('-') && flag != "-" => {
+                return Err(format!("unknown option '{flag}' for git {}", verb.name()));
+            }
+            _ => options.args.push(flag),
+        }
+    }
+    check_git(&options)?;
+    Ok(options)
+}
+
+/// The positionals and required options each action takes, before
+/// [`GitOptions::target`] decides which positional is PATH.
+fn check_git(options: &GitOptions) -> Result<(), String> {
+    let verb = options.verb;
+    let unexpected = |arg: &String| format!("unexpected argument '{arg}'");
+    match verb {
+        GitVerb::Status
+        | GitVerb::Log
+        | GitVerb::Commit
+        | GitVerb::Fetch
+        | GitVerb::Pull
+        | GitVerb::Push
+        | GitVerb::Init => {
+            if let Some(extra) = options.separated.first() {
+                return Err(unexpected(extra));
+            }
+            if let Some(extra) = options.args.get(1) {
+                return Err(unexpected(extra));
+            }
+            if options.path.is_some()
+                && let Some(positional) = options.args.first()
+            {
+                return Err(format!("PATH given twice: --path and '{positional}'"));
+            }
+        }
+        GitVerb::Diff => {
+            if let Some(extra) = options.separated.get(1) {
+                return Err(format!(
+                    "git diff takes one file after --, not '{extra}' too"
+                ));
+            }
+            if let Some(extra) = options.args.get(1) {
+                return Err(format!(
+                    "unexpected argument '{extra}'; name the file after --"
+                ));
+            }
+            if options.path.is_some()
+                && let Some(positional) = options.args.first()
+            {
+                return Err(format!("PATH given twice: --path and '{positional}'"));
+            }
+        }
+        GitVerb::Stage | GitVerb::Unstage | GitVerb::Discard => {
+            if options.args.is_empty() && options.separated.is_empty() {
+                return Err(format!("git {} needs at least one file", verb.name()));
+            }
+            if verb == GitVerb::Discard && !options.yes {
+                return Err("git discard throws changes away; add --yes to confirm".to_owned());
+            }
+        }
+        GitVerb::Branch => {
+            if let Some(extra) = options.separated.first() {
+                return Err(unexpected(extra));
+            }
+            let most = if options.path.is_some() { 1 } else { 2 };
+            if let Some(extra) = options.args.get(most) {
+                return Err(unexpected(extra));
+            }
+        }
+        GitVerb::Switch => {
+            if let Some(extra) = options.separated.first() {
+                return Err(unexpected(extra));
+            }
+            if options.args.is_empty() {
+                return Err("git switch needs a branch name".to_owned());
+            }
+            let most = if options.path.is_some() { 1 } else { 2 };
+            if let Some(extra) = options.args.get(most) {
+                return Err(unexpected(extra));
+            }
+        }
+    }
+    if verb == GitVerb::Commit {
+        match &options.message {
+            None => return Err("git commit needs -m <message>".to_owned()),
+            Some(message) if message.trim().is_empty() => {
+                return Err("git commit message must not be empty".to_owned());
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, String> {
@@ -517,5 +882,188 @@ mod tests {
             "unknown docs command 'build'; use 'generate'"
         );
         assert_eq!(parse(["--help".to_owned()]).unwrap(), Command::Help);
+    }
+
+    fn git(args: &[&str]) -> Result<GitOptions, String> {
+        let args = std::iter::once("git")
+            .chain(args.iter().copied())
+            .map(str::to_owned);
+        match parse(args)? {
+            Command::Git(options) => Ok(*options),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `repo` and `.` are the folders that exist, for target splitting.
+    fn folders(path: &Path) -> bool {
+        matches!(path.to_str(), Some("repo" | "."))
+    }
+
+    #[test]
+    fn git_actions_parse_with_their_options() {
+        let options = git(&["status", "repo", "--json"]).unwrap();
+        assert_eq!(options.verb, GitVerb::Status);
+        assert!(options.json);
+        assert_eq!(
+            options.target(folders).unwrap(),
+            GitTarget {
+                path: PathBuf::from("repo"),
+                names: Vec::new()
+            }
+        );
+        // No PATH: the current folder.
+        let options = git(&["fetch"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("."));
+        for verb in ["pull", "push", "init"] {
+            assert_eq!(git(&[verb, "repo"]).unwrap().args, ["repo"]);
+        }
+
+        let options = git(&["diff", "repo", "--", "ping.yml"]).unwrap();
+        assert_eq!(
+            options.target(folders).unwrap(),
+            GitTarget {
+                path: PathBuf::from("repo"),
+                names: vec!["ping.yml".into()]
+            }
+        );
+        let options = git(&["diff", "--", "ping.yml"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("."));
+
+        let options = git(&["commit", "repo", "-m", "add ping", "--all"]).unwrap();
+        assert_eq!(options.message.as_deref(), Some("add ping"));
+        assert!(options.all);
+        assert_eq!(
+            git(&["commit", "-madd ping"]).unwrap().message.as_deref(),
+            Some("add ping")
+        );
+        assert_eq!(
+            git(&["commit", "--message=add ping", "-a"])
+                .unwrap()
+                .message
+                .as_deref(),
+            Some("add ping")
+        );
+
+        let options = git(&["log", "repo", "-n", "5", "--json"]).unwrap();
+        assert_eq!(options.limit, 5);
+        assert!(options.json);
+        assert_eq!(git(&["log", "-n5"]).unwrap().limit, 5);
+        assert_eq!(git(&["log"]).unwrap().limit, DEFAULT_LOG_LIMIT);
+
+        let options = git(&["discard", "repo", "ping.yml", "--yes"]).unwrap();
+        assert!(options.yes);
+        assert_eq!(options.target(folders).unwrap().names, ["ping.yml"]);
+    }
+
+    #[test]
+    fn git_path_and_names_are_split_by_what_exists() {
+        // A folder first, then files: PATH and files.
+        let options = git(&["stage", "repo", "a.yml", "b.yml"]).unwrap();
+        assert_eq!(
+            options.target(folders).unwrap(),
+            GitTarget {
+                path: PathBuf::from("repo"),
+                names: vec!["a.yml".into(), "b.yml".into()]
+            }
+        );
+        // Files only, in the current folder; a lone folder is a file to
+        // stage, not PATH.
+        let options = git(&["stage", "a.yml", "b.yml"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("."));
+        assert_eq!(options.target(folders).unwrap().names, ["a.yml", "b.yml"]);
+        let options = git(&["unstage", "repo"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().names, ["repo"]);
+        // `--` names files a flag could be mistaken for, after PATH.
+        let options = git(&["stage", "repo", "--", "-odd.yml"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("repo"));
+        assert_eq!(options.target(folders).unwrap().names, ["-odd.yml"]);
+        let options = git(&["stage", "--", "-odd.yml"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("."));
+        // --path says it outright, whatever the names look like.
+        let options = git(&["stage", "--path", "repo", "repo"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("repo"));
+        assert_eq!(options.target(folders).unwrap().names, ["repo"]);
+
+        // Branch: a lone folder lists it, a lone name creates here, two
+        // positionals are PATH and the branch to create.
+        let options = git(&["branch", "repo"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("repo"));
+        assert!(options.target(folders).unwrap().names.is_empty());
+        let options = git(&["branch", "feature"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("."));
+        assert_eq!(options.target(folders).unwrap().names, ["feature"]);
+        let options = git(&["branch", "repo", "feature"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("repo"));
+        assert_eq!(options.target(folders).unwrap().names, ["feature"]);
+        let options = git(&["branch"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("."));
+
+        let options = git(&["switch", "feature"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().names, ["feature"]);
+        let options = git(&["switch", "repo", "feature"]).unwrap();
+        assert_eq!(options.target(folders).unwrap().path, PathBuf::from("repo"));
+        assert_eq!(options.target(folders).unwrap().names, ["feature"]);
+    }
+
+    #[test]
+    fn git_mistakes_are_named() {
+        assert!(git(&[]).unwrap_err().starts_with("missing git action"));
+        assert_eq!(git(&["clone"]).unwrap_err(), "unknown git action 'clone'");
+        assert_eq!(
+            git(&["status", "a", "b"]).unwrap_err(),
+            "unexpected argument 'b'"
+        );
+        assert_eq!(
+            git(&["status", "--path", "a", "b"]).unwrap_err(),
+            "PATH given twice: --path and 'b'"
+        );
+        assert_eq!(
+            git(&["fetch", "--json"]).unwrap_err(),
+            "unknown option '--json' for git fetch"
+        );
+        assert_eq!(
+            git(&["diff", "repo", "ping.yml"]).unwrap_err(),
+            "unexpected argument 'ping.yml'; name the file after --"
+        );
+        assert_eq!(
+            git(&["diff", "--", "a.yml", "b.yml"]).unwrap_err(),
+            "git diff takes one file after --, not 'b.yml' too"
+        );
+        assert_eq!(
+            git(&["stage"]).unwrap_err(),
+            "git stage needs at least one file"
+        );
+        assert_eq!(
+            git(&["discard", "ping.yml"]).unwrap_err(),
+            "git discard throws changes away; add --yes to confirm"
+        );
+        assert_eq!(
+            git(&["commit", "repo"]).unwrap_err(),
+            "git commit needs -m <message>"
+        );
+        assert_eq!(
+            git(&["commit", "-m", "  "]).unwrap_err(),
+            "git commit message must not be empty"
+        );
+        assert_eq!(
+            git(&["log", "-n", "many"]).unwrap_err(),
+            "-n takes a positive number, not 'many'"
+        );
+        assert_eq!(
+            git(&["log", "-n", "0"]).unwrap_err(),
+            "-n takes a positive number, not '0'"
+        );
+        assert_eq!(
+            git(&["switch"]).unwrap_err(),
+            "git switch needs a branch name"
+        );
+        assert_eq!(
+            git(&["branch", "a", "b", "c"]).unwrap_err(),
+            "unexpected argument 'c'"
+        );
+        assert_eq!(
+            git(&["status", "--path"]).unwrap_err(),
+            "--path needs a value"
+        );
     }
 }

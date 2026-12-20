@@ -3477,6 +3477,7 @@ dependencies = [
  "log",
  "nyawit-core",
  "nyawit-formats",
+ "nyawit-git",
  "nyawit-http",
  "nyawit-script",
  "nyawit-store",
