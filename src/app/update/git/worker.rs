@@ -107,6 +107,7 @@ fn refresh_inner(
         removed_names: HashMap::new(),
         warnings: Vec::new(),
         identity: None,
+        conflicts: Vec::new(),
     };
     for repo in repos {
         if repo.id == repos::LOCAL_ID
@@ -142,6 +143,7 @@ fn refresh_inner(
                         HashMap::new()
                     };
                     view.identity = vcs::resolve_identity(&repo.path);
+                    view.conflicts = vcs::conflicts(&repo.path).unwrap_or_default();
                     view.status = Some(status);
                 }
                 health
@@ -217,14 +219,45 @@ fn removed_collection_names(
         .collect()
 }
 
-pub(super) fn diff(repo: String, generation: u64, path: &Path) -> GitMsg {
-    match vcs::working_diff(path) {
+pub(super) fn file_diff(repo: String, generation: u64, path: &Path, file: String) -> GitMsg {
+    match vcs::file_diff(path, &file) {
         Ok(diff) => GitMsg::DiffLoaded {
             repo,
             generation,
+            path: file,
             diff,
         },
         Err(e) => error(&e),
+    }
+}
+
+pub(super) fn stage(path: &Path, paths: &[String], staged: bool) -> GitMsg {
+    let result = if staged {
+        vcs::stage_paths(path, paths)
+    } else {
+        vcs::unstage_paths(path, paths)
+    };
+    done(result.map(|()| match (staged, paths.len()) {
+        (true, 1) => "Staged 1 file".to_owned(),
+        (true, n) => format!("Staged {n} files"),
+        (false, 1) => "Unstaged 1 file".to_owned(),
+        (false, n) => format!("Unstaged {n} files"),
+    }))
+}
+
+pub(super) fn discard(path: &Path, file: &str) -> GitMsg {
+    done(
+        vcs::discard_paths(path, &[file.to_owned()])
+            .map(|()| format!("Discarded changes to {file}")),
+    )
+}
+
+pub(super) fn commit_files(repo: String, generation: u64, path: &Path, commit: String) -> GitMsg {
+    GitMsg::CommitFilesLoaded {
+        repo,
+        generation,
+        commit: commit.clone(),
+        files: vcs::commit_files(path, &commit),
     }
 }
 
@@ -233,15 +266,12 @@ pub(super) fn commit(
     identity: &GitIdentity,
     message: &str,
     note: Option<String>,
+    push_after: bool,
 ) -> GitMsg {
-    done(tree.write().and_then(|_| {
-        vcs::commit(&tree.path, identity, message)?;
-        let done = format!("Committed as {} <{}>.", identity.name, identity.email);
-        Ok(match note {
-            Some(note) => format!("{done} {note}"),
-            None => done,
-        })
-    }))
+    let committed = tree
+        .write()
+        .and_then(|_| vcs::commit(&tree.path, identity, message).map(|_| ()));
+    committed_msg(&tree.path, identity, committed, note, push_after, false)
 }
 
 /// Commits the workspace folder exactly as it stands: its YAML files were
@@ -252,14 +282,98 @@ pub(super) fn commit_workspace(
     identity: &GitIdentity,
     message: &str,
     note: Option<String>,
+    push_after: bool,
 ) -> GitMsg {
-    done(vcs::commit(path, identity, message).map(|_| {
-        let done = format!("Committed as {} <{}>.", identity.name, identity.email);
-        match note {
-            Some(note) => format!("{done} {note}"),
-            None => done,
+    let committed = vcs::commit(path, identity, message).map(|_| ());
+    committed_msg(path, identity, committed, note, push_after, false)
+}
+
+/// Commits only the staged files, exactly as the index holds them: the
+/// working tree is not written first, so unstaged edits stay out.
+pub(super) fn commit_staged(
+    path: &Path,
+    identity: &GitIdentity,
+    message: &str,
+    note: Option<String>,
+    push_after: bool,
+) -> GitMsg {
+    let committed = vcs::commit_staged(path, identity, message).map(|_| ());
+    committed_msg(path, identity, committed, note, push_after, true)
+}
+
+/// The status line for a commit, pushing right after it when asked. A
+/// failed push never hides that the commit itself landed.
+fn committed_msg(
+    path: &Path,
+    identity: &GitIdentity,
+    committed: Result<(), GitError>,
+    note: Option<String>,
+    push_after: bool,
+    staged_only: bool,
+) -> GitMsg {
+    if let Err(e) = committed {
+        return error(&e);
+    }
+    let mut done = if staged_only {
+        format!(
+            "Committed the staged files as {} <{}>.",
+            identity.name, identity.email
+        )
+    } else {
+        format!("Committed as {} <{}>.", identity.name, identity.email)
+    };
+    if push_after {
+        match vcs::push(path) {
+            Ok(()) => done.push_str(" Pushed to origin."),
+            Err(e) => {
+                // Done, not Error: the commit landed and the panel must
+                // refresh its counts either way.
+                return GitMsg::Done(format!(
+                    "{done} The push failed, so the commit is only on this computer: {e}"
+                ));
+            }
         }
-    }))
+    }
+    if let Some(note) = note {
+        done.push(' ');
+        done.push_str(&note);
+    }
+    GitMsg::Done(done)
+}
+
+/// Settles one conflicted file. A folder repository's files are the
+/// workspace, so the caller reloads it; the JSON tree is rewritten from
+/// state on the next refresh either way.
+pub(super) fn resolve_conflict(
+    path: &Path,
+    file: &str,
+    resolution: &vcs::Resolution,
+    folder: bool,
+) -> GitMsg {
+    match vcs::resolve_conflict(path, file, resolution) {
+        Ok(remaining) => {
+            let kept = match resolution {
+                vcs::Resolution::Ours => "Kept your version",
+                vcs::Resolution::Theirs => "Took their version",
+                vcs::Resolution::Both => "Kept both versions",
+                vcs::Resolution::Merged(_) => "Saved your merged version",
+            };
+            let summary = if remaining.is_empty() {
+                format!("{kept} of {file}. No conflicts left — commit to finish.")
+            } else {
+                format!(
+                    "{kept} of {file}. {} conflict(s) still to settle.",
+                    remaining.len()
+                )
+            };
+            if folder {
+                GitMsg::WorkspacePulled(summary)
+            } else {
+                GitMsg::Done(summary)
+            }
+        }
+        Err(e) => error(&e),
+    }
 }
 
 /// Pulls the workspace folder; the caller reloads it from its files.

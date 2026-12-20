@@ -1,5 +1,5 @@
 use iced::widget::{Space, column, container, hover, row, text, text_input};
-use iced::{Alignment, Background, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, RepoHealth};
@@ -17,47 +17,109 @@ use super::section;
 
 const BRANCHES_SHOWN: usize = 20;
 
-pub fn branches<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    if state.git_branches.is_empty() {
-        return Space::new().into();
-    }
+/// The branch popup under the branch name, as in `IntelliJ`: local
+/// branches first (the active one checked, click to switch), then the
+/// remote-tracking ones, then a new-branch field.
+pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
-    let mut list = column![section(t, "Branches", None, None)];
-    for branch in state.git_branches.iter().take(BRANCHES_SHOWN) {
-        let mark: Element<'a, Message> = if branch.is_head {
-            icons::check().size(ICON_SM).color(t.accent_text).into()
-        } else {
-            Space::new().width(ICON_SM).into()
-        };
-        let content = row![
-            container(mark).width(CONTROL_SM),
-            text(branch.name.as_str())
-                .size(TEXT_SM)
-                .font(MONO)
-                .color(if branch.is_head { t.text } else { t.text_muted }),
-        ]
-        .align_y(Alignment::Center);
-        let switch = (idle && !branch.is_head)
-            .then(|| Message::Git(GitMsg::SwitchBranch(branch.name.clone())));
-        list = list.push(selectable_row(t, content, switch));
+    let local: Vec<&crate::services::vcs::BranchInfo> =
+        state.git_branches.iter().filter(|b| !b.is_remote).collect();
+    let remote: Vec<&crate::services::vcs::BranchInfo> =
+        state.git_branches.iter().filter(|b| b.is_remote).collect();
+    let mut list = column![].spacing(0);
+    if local.is_empty() && remote.is_empty() {
+        list = list.push(
+            container(
+                text("No branches yet — commit something first")
+                    .size(TEXT_SM)
+                    .color(t.text_muted),
+            )
+            .padding([SPACE_XS, SPACE_MD]),
+        );
     }
-    let name = text_input("New branch", &state.git_new_branch)
+    for branch in local.iter().take(BRANCHES_SHOWN) {
+        list = list.push(branch_row(t, branch, idle));
+    }
+    if !remote.is_empty() {
+        list = list.push(
+            container(
+                text("Remote branches")
+                    .size(TEXT_CAPTION)
+                    .font(crate::ui::theme::UI_FONT_MEDIUM)
+                    .color(t.text_muted),
+            )
+            .padding(Padding {
+                left: SPACE_MD,
+                top: SPACE_MD,
+                bottom: SPACE_XS,
+                ..Padding::ZERO
+            }),
+        );
+        for branch in remote.iter().take(BRANCHES_SHOWN) {
+            // Checkout only switches local branches, so a remote row is
+            // shown for orientation and never switches.
+            list = list.push(branch_row(t, branch, idle));
+        }
+    }
+    let name = text_input("New branch name", &state.git_new_branch)
         .on_input(|v| Message::Git(GitMsg::NewBranchNameChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)))
         .size(TEXT_SM)
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s));
-    let create = icon_button(t, icons::plus(), IconSize::Small)
+    let create = button(t, "Create", Variant::Secondary, Size::Compact)
         .on_press_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)));
-    list.push(
+    list = list.push(
         container(
-            row![name, tooltip::tooltip(t, create, "Create branch", None)]
+            row![name, create]
                 .spacing(SPACE_XS)
                 .align_y(Alignment::Center),
         )
-        .padding([SPACE_XS, SPACE_LG]),
-    )
-    .into()
+        .padding([SPACE_MD, SPACE_MD]),
+    );
+    container(list)
+        .width(Length::Fill)
+        .padding([SPACE_XS, 0.0])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: t.border,
+                width: 1.0,
+                radius: crate::ui::theme::RADIUS_SM.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+/// One branch in the popup. A local branch switches on click; a remote
+/// one is labelled and does not switch.
+fn branch_row<'a>(
+    t: &'static Tokens,
+    branch: &'a crate::services::vcs::BranchInfo,
+    idle: bool,
+) -> Element<'a, Message> {
+    let mark: Element<'a, Message> = if branch.is_head {
+        icons::check().size(ICON_SM).color(t.accent_text).into()
+    } else {
+        Space::new().width(ICON_SM).into()
+    };
+    let mut content = row![
+        container(mark).width(CONTROL_SM),
+        text(branch.name.as_str())
+            .size(TEXT_SM)
+            .font(MONO)
+            .color(if branch.is_head { t.text } else { t.text_muted }),
+    ]
+    .align_y(Alignment::Center);
+    if branch.is_head {
+        content = content.push(text("current").size(TEXT_CAPTION).color(t.text_subtle));
+    } else if branch.is_remote {
+        content = content.push(text("remote").size(TEXT_CAPTION).color(t.text_subtle));
+    }
+    let switch = (idle && !branch.is_head && !branch.is_remote)
+        .then(|| Message::Git(GitMsg::SwitchBranch(branch.name.clone())));
+    selectable_row(t, content.spacing(SPACE_MD), switch)
 }
 
 pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {

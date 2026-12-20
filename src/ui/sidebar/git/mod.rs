@@ -1,5 +1,6 @@
-//! Source control for the active repository: commit, changes, history,
-//! branches and the list of repositories.
+//! Source control for the active repository, after `IntelliJ`'s Git
+//! windows: grouped changes with a commit box under them, the branch
+//! popup, the Log, and the list of repositories.
 
 mod changes;
 mod prompts;
@@ -27,14 +28,18 @@ pub const COMMIT_INPUT_ID: &str = "git-commit-message";
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
+    // IntelliJ's Commit window, fitted to the sidebar: the repository
+    // and its branch, the grouped changes, then the message with Commit
+    // and Commit and Push; the Log and the repositories follow.
     let sections = column![
         prompts::prompt(state, t),
         prompts::changed_upstream(state, t),
         prompts::warnings(state, t),
+        prompts::conflicts(state, t),
         repository(state, t),
         changes::changes(state, t),
+        commit_box(state, t),
         changes::history(state, t),
-        repos::branches(state, t),
         repos::repositories(state, t),
     ]
     .padding(Padding {
@@ -81,7 +86,8 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     .into()
 }
 
-/// The active repository and branch, the commit box and sync buttons.
+/// The active repository, its branch (click for the branch popup) and
+/// the sync buttons.
 fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status = state.git_status.as_ref();
     let repo_name = if let Some(id) = state.git_active_repo.strip_prefix("collection:") {
@@ -100,6 +106,35 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
             .map_or("Local", |r| r.name.as_str())
     };
     let branch = status.map_or("", |s| s.branch.as_str());
+    let branch_button = tooltip::tooltip(
+        t,
+        iced::widget::button(
+            row![
+                icons::git_branch().size(ICON_SM).color(t.text_muted),
+                text(branch).size(TEXT_CAPTION).font(MONO).color(t.text),
+                icons::chevron_down().size(TEXT_CAPTION).color(t.text_muted),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        )
+        .padding([SPACE_XS, SPACE_MD])
+        .style(move |_, status| {
+            use iced::widget::button::Status;
+            iced::widget::button::Style {
+                background: matches!(status, Status::Hovered | Status::Pressed)
+                    .then_some(iced::Background::Color(t.hover)),
+                text_color: t.text,
+                border: iced::Border {
+                    radius: crate::ui::theme::RADIUS_SM.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Git(GitMsg::ToggleBranchPopup)),
+        "Branches — click to switch or create one",
+        None,
+    );
     let title = row![
         icons::folder_git().size(ICON_SM).color(t.text_muted),
         text(repo_name)
@@ -107,15 +142,28 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         Space::new().width(Length::Fill),
-        icons::git_branch().size(ICON_SM).color(t.text_muted),
-        text(branch)
-            .size(TEXT_CAPTION)
-            .font(MONO)
-            .color(t.text_muted),
+        branch_button,
     ]
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
 
+    let mut body = column![
+        container(title)
+            .height(ROW_HEIGHT)
+            .align_y(Alignment::Center),
+    ]
+    .spacing(SPACE_MD);
+    if state.git.branch_popup_open {
+        body = body.push(repos::branch_popup(state, t));
+    }
+    body = body.push(sync_row(state, t));
+    container(body).padding([SPACE_MD, SPACE_LG]).into()
+}
+
+/// The commit message and its buttons, under the changes, as in
+/// `IntelliJ`'s Commit window.
+fn commit_box<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let status = state.git_status.as_ref();
     let busy = state.git.jobs.is_busy();
     let message = text_input("Commit message", &state.git_commit_message)
         .id(COMMIT_INPUT_ID)
@@ -125,19 +173,35 @@ fn repository<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messag
         .padding([SPACE_XS + 2.0, SPACE_MD])
         .style(move |_, s| field::field(t, s));
     let ready = !busy && !state.git_commit_message.trim().is_empty();
-    let commit = button_with_icon(t, icons::check(), "Commit", Variant::Primary, Size::Regular)
-        .on_press_maybe(ready.then_some(Message::Git(GitMsg::Commit)))
-        .width(Length::Fill);
+    let staged = status.map_or(0, |s| crate::state::git::staged_count(&s.changes));
+    let commit = button_with_icon(
+        t,
+        icons::check(),
+        crate::state::git::commit_label(staged),
+        Variant::Primary,
+        Size::Regular,
+    )
+    .on_press_maybe(ready.then_some(Message::Git(GitMsg::Commit)))
+    .width(Length::Fill);
+    let has_remote = status.is_some_and(|s| s.remote_url.is_some());
+    let commit_and_push = tooltip::tooltip(
+        t,
+        button(t, "Commit and Push", Variant::Secondary, Size::Regular)
+            .on_press_maybe((ready && has_remote).then_some(Message::Git(GitMsg::CommitAndPush)))
+            .width(Length::Fill),
+        if has_remote {
+            "Commit, then send it to the remote"
+        } else {
+            "Set a remote first to push"
+        },
+        None,
+    );
 
     container(
         column![
-            container(title)
-                .height(ROW_HEIGHT)
-                .align_y(Alignment::Center),
             message,
-            commit,
+            row![commit, commit_and_push].spacing(SPACE_MD),
             author(state, t),
-            sync_row(state, t),
         ]
         .spacing(SPACE_MD),
     )
@@ -203,8 +267,8 @@ fn sync_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             counts,
             Space::new().width(Length::Fill),
             action(icons::refresh(), "Fetch", GitMsg::Fetch),
-            action(icons::pull(), "Pull", GitMsg::Pull),
-            action(icons::push(), "Push", GitMsg::Push),
+            action(icons::pull(), "Pull (update from remote)", GitMsg::AskPull),
+            action(icons::push(), "Push (send to remote)", GitMsg::AskPush),
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center)

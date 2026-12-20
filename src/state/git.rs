@@ -1,11 +1,11 @@
 //! The Git panel's working state: the question it is waiting on, what the
 //! last refresh had to leave out, and the queue of background jobs.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::services::repos;
-use crate::services::vcs::GitIdentity;
+use crate::services::vcs::{ConflictedFile, FileChange, GitIdentity, Resolution};
 
 #[derive(Debug, Default)]
 pub struct GitPanel {
@@ -25,6 +25,16 @@ pub struct GitPanel {
     /// Bumped whenever another repository becomes active, so a result read
     /// for the one before is recognised and dropped.
     pub generation: u64,
+    /// The history commit opened to show its files; `files` is `None`
+    /// while they load.
+    pub expanded_commit: Option<ExpandedCommit>,
+    /// The branch popup under the branch name is open.
+    pub branch_popup_open: bool,
+    /// Change groups the user folded shut, by group name.
+    pub collapsed_groups: HashSet<String>,
+    /// Files both sides changed, as the last refresh read them: each
+    /// waits for the user to pick a side.
+    pub conflicts: Vec<ConflictedFile>,
     pub jobs: JobQueue,
     /// The window asked to close while jobs ran; it closes once they are
     /// done and their results are applied.
@@ -37,6 +47,38 @@ impl GitPanel {
             local_only: repos::load_local_only(data_dir),
             ..Self::default()
         }
+    }
+}
+
+/// One file's diff, open under its row in the Changes list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitFileDiff {
+    pub path: String,
+    pub text: String,
+}
+
+/// A history commit opened to show the files it changed.
+#[derive(Debug, Clone)]
+pub struct ExpandedCommit {
+    pub id: String,
+    /// `None` while the files load.
+    pub files: Option<Vec<FileChange>>,
+}
+
+/// How many of `changes` are staged. A commit with anything staged
+/// commits only the staged files; with nothing staged it commits
+/// everything, as it always has.
+pub fn staged_count(changes: &[FileChange]) -> usize {
+    changes.iter().filter(|c| c.staged).count()
+}
+
+/// The commit button's label: it names the staged count when the commit
+/// will take only the staged files.
+pub fn commit_label(staged: usize) -> String {
+    match staged {
+        0 => "Commit".to_owned(),
+        1 => "Commit (1 staged)".to_owned(),
+        n => format!("Commit ({n} staged)"),
     }
 }
 
@@ -84,6 +126,31 @@ pub enum GitPrompt {
         name: String,
         collections: usize,
     },
+    /// Discarding one file's uncommitted changes in `repo`.
+    Discard {
+        repo: String,
+        generation: u64,
+        path: String,
+    },
+    /// Before pushing: how far ahead and behind the remote this branch
+    /// is, as the panel last read it.
+    Push {
+        repo: String,
+        generation: u64,
+        branch: String,
+        ahead: usize,
+        behind: usize,
+    },
+    /// Before pulling: the same counts, and the uncommitted files a pull
+    /// could collide with.
+    Pull {
+        repo: String,
+        generation: u64,
+        branch: String,
+        ahead: usize,
+        behind: usize,
+        uncommitted: Vec<String>,
+    },
 }
 
 /// Git work for the blocking pool, run one job at a time in order: two at
@@ -130,13 +197,41 @@ pub enum GitJob {
     /// Write the active repository's working tree, then read every
     /// repository's state for the panel.
     Refresh,
-    Diff {
+    /// One file's diff, shown under its row.
+    FileDiff {
         repo: String,
+        path: String,
+    },
+    /// Stage (`staged`) or unstage these paths.
+    Stage {
+        repo: String,
+        paths: Vec<String>,
+        staged: bool,
+    },
+    /// Throw away one file's uncommitted changes.
+    Discard {
+        repo: String,
+        path: String,
+    },
+    /// The files one history commit changed.
+    CommitFiles {
+        repo: String,
+        commit: String,
     },
     Commit {
         repo: String,
         message: String,
         identity: GitIdentity,
+        /// Push right after a successful commit (Commit and Push).
+        push_after: bool,
+    },
+    /// Commit only what is staged; the working tree is not written first,
+    /// so the index alone decides what lands.
+    CommitStaged {
+        repo: String,
+        message: String,
+        identity: GitIdentity,
+        push_after: bool,
     },
     /// Commit the folder at `path` as-is (its YAML files); no working tree
     /// is written first.
@@ -145,6 +240,14 @@ pub enum GitJob {
         path: PathBuf,
         message: String,
         identity: GitIdentity,
+        push_after: bool,
+    },
+    /// Settle one conflicted file: keep ours, theirs, or both. A folder
+    /// repository reloads from its files afterwards.
+    ResolveConflict {
+        repo: String,
+        path: String,
+        resolution: Resolution,
     },
     /// Make `repo`'s folder a git repository.
     InitRepo {
@@ -220,6 +323,26 @@ mod tests {
             "half an override is none"
         );
         assert_eq!(commit_identity("", "", None), None);
+    }
+
+    fn change(path: &str, staged: bool) -> FileChange {
+        FileChange {
+            path: path.into(),
+            state: "modified".into(),
+            staged,
+            unstaged: !staged,
+            conflicted: false,
+        }
+    }
+
+    #[test]
+    fn the_commit_label_names_the_staged_count() {
+        assert_eq!(staged_count(&[]), 0);
+        assert_eq!(commit_label(0), "Commit");
+        let changes = vec![change("a.yml", true), change("b.yml", false)];
+        assert_eq!(staged_count(&changes), 1);
+        assert_eq!(commit_label(staged_count(&changes)), "Commit (1 staged)");
+        assert_eq!(commit_label(3), "Commit (3 staged)");
     }
 
     fn fetch(repo: &str) -> GitJob {

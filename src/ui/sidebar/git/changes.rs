@@ -1,18 +1,19 @@
 use std::collections::HashMap;
 
-use iced::widget::{column, container, hover, row, text, text_input};
+use iced::widget::{Space, checkbox, column, container, hover, row, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::domain::collection::Collection;
 use crate::message::{GitMsg, Message};
+use crate::services::vcs::FileChange;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{field, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, MONO, RADIUS_SM, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
-    TEXT_SM, Tokens,
+    CONTROL_SM, HAIRLINE, MONO, RADIUS_SM, RADIUS_XS, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
+    TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured};
 
@@ -23,11 +24,26 @@ const GLOBAL_SCRIPTS_FILE: &str = "global.yml";
 const LEGACY_GLOBAL_SCRIPTS_FILE: &str = "global.json";
 const COMMITS_SHOWN: usize = 40;
 const CHANGES_SHOWN: usize = 80;
+const COMMIT_FILES_SHOWN: usize = 80;
 const DIFF_HEIGHT: f32 = 160.0;
+/// The two diff columns together; wider than the sidebar on purpose, so
+/// each side stays readable and the pair scrolls sideways.
+const DIFF_WIDTH: f32 = 560.0;
+/// Diff lines rendered; beyond this the diff view says how many it left out.
+const DIFF_LINES_SHOWN: usize = 400;
 /// Hash characters shown per commit.
 const SHORT_HASH: usize = 7;
+/// Author characters shown per commit before the ellipsis.
+const AUTHOR_SHOWN: usize = 20;
+const CHECKBOX: f32 = 14.0;
+/// One branch lane in the Log graph.
+const GRAPH_LANE: f32 = 10.0;
+/// Lanes drawn at most; wider histories fold into the last lane.
+const GRAPH_LANES: usize = 4;
 
-/// What a changed file holds, by name: collection files are named by id.
+/// What a changed file holds, by name: collection files are named by id,
+/// and YAML paths read as the workspace tree they came from —
+/// `collections/Acme/auth/login.yml` is "Acme / auth / login".
 pub fn change_label(
     path: &str,
     collections: &[Collection],
@@ -36,16 +52,101 @@ pub fn change_label(
     if path == GLOBAL_SCRIPTS_FILE || path == LEGACY_GLOBAL_SCRIPTS_FILE {
         return "Global scripts".to_owned();
     }
-    let id = path
-        .strip_suffix(".yml")
-        .or_else(|| path.strip_suffix(".json"))
-        .unwrap_or(path);
-    collections
-        .iter()
-        .find(|c| c.id == id)
-        .map(|c| c.name.clone())
-        .or_else(|| removed.get(id).cloned())
-        .unwrap_or_else(|| path.to_owned())
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if let [file] = segments.as_slice() {
+        let id = strip_yaml(file)
+            .or_else(|| file.strip_suffix(".json"))
+            .unwrap_or(file);
+        if let Some(name) = collections
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name.clone())
+            .or_else(|| removed.get(id).cloned())
+        {
+            return name;
+        }
+    }
+    friendly_path(&segments)
+}
+
+/// `login.yml` as `login`; `None` for a file that is not YAML.
+fn strip_yaml(file: &str) -> Option<&str> {
+    file.strip_suffix(".yml")
+        .or_else(|| file.strip_suffix(".yaml"))
+}
+
+/// A repository path as the tree it names, segment by segment.
+fn friendly_path(segments: &[&str]) -> String {
+    match segments {
+        [] => String::new(),
+        ["workspace.yml" | "workspace.yaml"] => "Workspace settings".to_owned(),
+        ["opencollection.yml" | "opencollection.yaml"] => "Collection settings".to_owned(),
+        ["folder.yml" | "folder.yaml"] => "Folder settings".to_owned(),
+        ["environments", file] => {
+            format!("Environment {}", strip_yaml(file).unwrap_or(file))
+        }
+        ["collections", collection] => (*collection).to_owned(),
+        ["collections", collection, rest @ ..] if !rest.is_empty() => {
+            format!("{collection} / {}", friendly_path(rest))
+        }
+        [prefix @ .., "environments", file] if !prefix.is_empty() => format!(
+            "{} / Environment {}",
+            friendly_path(prefix),
+            strip_yaml(file).unwrap_or(file)
+        ),
+        [prefix @ .., "folder.yml" | "folder.yaml"] if !prefix.is_empty() => {
+            format!("{} · folder settings", friendly_path(prefix))
+        }
+        [prefix @ .., "opencollection.yml" | "opencollection.yaml"] if !prefix.is_empty() => {
+            format!("{} · collection settings", friendly_path(prefix))
+        }
+        [prefix @ .., file] => {
+            let file = strip_yaml(file).unwrap_or(file);
+            if prefix.is_empty() {
+                file.to_owned()
+            } else {
+                format!("{} / {file}", friendly_path(prefix))
+            }
+        }
+    }
+}
+
+/// The group a changed file sits in, IntelliJ-style: conflicts first,
+/// then one group per collection or folder.
+pub fn change_group(change: &FileChange) -> String {
+    if change.conflicted {
+        return "Conflicts".to_owned();
+    }
+    let segments: Vec<&str> = change.path.split('/').filter(|s| !s.is_empty()).collect();
+    match segments.as_slice() {
+        ["collections", collection, ..] => (*collection).to_owned(),
+        ["environments", ..] => "Environments".to_owned(),
+        [
+            "workspace.yml"
+            | "workspace.yaml"
+            | "opencollection.yml"
+            | "opencollection.yaml"
+            | ".gitignore"
+            | "global.yml"
+            | "global.json",
+        ] => "Workspace".to_owned(),
+        [folder, _, ..] => (*folder).to_owned(),
+        _ => "Files".to_owned(),
+    }
+}
+
+/// Changes grouped in first-seen order, conflicts pulled to the front.
+fn grouped(changes: &[FileChange]) -> Vec<(String, Vec<&FileChange>)> {
+    let mut groups: Vec<(String, Vec<&FileChange>)> = Vec::new();
+    for change in changes {
+        let name = change_group(change);
+        match groups.iter_mut().find(|(group, _)| *group == name) {
+            Some((_, files)) => files.push(change),
+            None => groups.push((name, vec![change])),
+        }
+    }
+    groups.sort_by_key(|(name, _)| name != "Conflicts");
+    groups
 }
 
 pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -53,71 +154,484 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
         .git_status
         .as_ref()
         .map_or(&[][..], |s| s.changes.as_slice());
-    let toggle = (!changes.is_empty()).then(|| {
-        let label = if state.git_diff.is_some() {
-            "Hide diff"
-        } else {
-            "Diff"
-        };
-        button(t, label, Variant::Ghost, Size::Compact)
-            .on_press(Message::Git(GitMsg::ToggleDiff))
-            .into()
+    let busy = state.git.jobs.is_busy();
+    let actions = (!changes.is_empty()).then(|| {
+        let mut actions = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+        if changes.iter().any(|c| !c.staged && !c.conflicted) {
+            actions = actions.push(
+                button(t, "Stage all", Variant::Ghost, Size::Compact)
+                    .on_press_maybe((!busy).then_some(Message::Git(GitMsg::StageAll))),
+            );
+        }
+        if changes.iter().any(|c| c.staged) {
+            actions = actions.push(
+                button(t, "Unstage all", Variant::Ghost, Size::Compact)
+                    .on_press_maybe((!busy).then_some(Message::Git(GitMsg::UnstageAll))),
+            );
+        }
+        actions.into()
     });
-    let mut list = column![section(t, "Changes", Some(changes.len()), toggle)];
+    let mut list = column![section(t, "Changes", Some(changes.len()), actions)];
     if changes.is_empty() {
         list = list.push(note(t, "Nothing to commit"));
     }
-    let budget = state.sidebar_width - SPACE_LG - SPACE_MD - CONTROL_SM;
-    for change in changes.iter().take(CHANGES_SHOWN) {
-        let label = change_label(
-            &change.path,
-            &state.collections,
-            &state.sidebar.git_removed_names,
-        );
-        let label = Measured::new(label, TEXT_MD, Face::Regular);
-        let fitted = label.fitted(budget);
-        list = list.push(
-            container(
-                row![
-                    badge(t, &change.state),
-                    label.view(fitted.as_deref(), t.text, t)
-                ]
-                .align_y(Alignment::Center),
-            )
-            .height(ROW_HEIGHT)
-            .padding([0.0, SPACE_LG])
-            .align_y(Alignment::Center),
-        );
+    let mut shown = 0;
+    let mut diff_shown = false;
+    for (group, files) in grouped(changes) {
+        if shown >= CHANGES_SHOWN {
+            break;
+        }
+        list = list.push(group_header(state, t, &group, &files, busy));
+        if state.git.collapsed_groups.contains(&group) {
+            continue;
+        }
+        for change in files {
+            if shown >= CHANGES_SHOWN {
+                break;
+            }
+            shown += 1;
+            list = list.push(change_row(state, t, change, busy));
+            if let Some(diff) = &state.git_diff
+                && diff.path == change.path
+            {
+                list = list.push(diff_view(t, &diff.text));
+                diff_shown = true;
+            }
+        }
     }
-    if let Some(diff) = &state.git_diff {
-        list = list.push(diff_view(t, diff));
+    if changes.len() > shown && shown >= CHANGES_SHOWN {
+        list = list.push(note_owned(
+            t,
+            format!("… and {} more", changes.len() - shown),
+        ));
+    }
+    // The open diff's row is folded or past the shown changes; it still shows.
+    if !diff_shown && let Some(diff) = &state.git_diff {
+        list = list.push(diff_view(t, &diff.text));
     }
     list.into()
 }
 
-/// A one-letter change marker: Added, Modified, Deleted, Renamed.
-fn badge(t: &'static Tokens, change: &str) -> Element<'static, Message> {
-    let (letter, color) = match change {
-        "new" => ("A", t.status.success),
-        "deleted" => ("D", t.status.error),
-        "renamed" => ("R", t.accent_text),
-        _ => ("M", t.status.warning),
-    };
-    text(letter)
-        .size(TEXT_CAPTION)
-        .font(MONO)
-        .color(color)
-        .width(CONTROL_SM)
-        .into()
+/// A group header: a checkbox staging or unstaging the whole group, the
+/// group name folding it shut, and how much of it is staged.
+fn group_header<'a>(
+    state: &AppState,
+    t: &'static Tokens,
+    group: &str,
+    files: &[&FileChange],
+    busy: bool,
+) -> Element<'a, Message> {
+    let stageable: Vec<String> = files
+        .iter()
+        .filter(|c| !c.conflicted)
+        .map(|c| c.path.clone())
+        .collect();
+    let staged = files.iter().filter(|c| c.staged).count();
+    let all_staged = !stageable.is_empty() && staged == stageable.len();
+    let paths = stageable.clone();
+    let check = checkbox(all_staged)
+        .on_toggle_maybe((!busy && !stageable.is_empty()).then_some({
+            move |staged| {
+                Message::Git(GitMsg::SetGroupStaged {
+                    paths: paths.clone(),
+                    staged,
+                })
+            }
+        }))
+        .size(CHECKBOX)
+        .spacing(0)
+        .style(move |_, status| checkbox_style(t, status));
+    let collapsed = state.git.collapsed_groups.contains(group);
+    let chevron = if collapsed {
+        icons::chevron_right()
+    } else {
+        icons::chevron_down()
+    }
+    .size(TEXT_CAPTION)
+    .color(t.text_muted);
+    let name = iced::widget::button(
+        row![
+            chevron,
+            text(group.to_owned())
+                .size(TEXT_SM)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(t.text),
+            text(format!("{staged}/{} staged", files.len()))
+                .size(TEXT_CAPTION)
+                .color(t.text_subtle),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .style(iced::widget::button::text)
+    .on_press(Message::Git(GitMsg::ToggleGroup(group.to_owned())));
+    container(
+        row![check, name]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+    )
+    .height(ROW_HEIGHT)
+    .padding(Padding {
+        left: SPACE_LG,
+        right: SPACE_MD,
+        top: SPACE_XS,
+        ..Padding::ZERO
+    })
+    .align_y(Alignment::Center)
+    .into()
 }
 
-fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
-    let body = scroll::both(
+/// One changed file: its stage checkbox, state badge and name (clicking
+/// the name opens the file's diff), and a discard button. A conflicted
+/// file is settled in the Conflicts list, not staged or discarded here.
+fn change_row<'a>(
+    state: &AppState,
+    t: &'static Tokens,
+    change: &FileChange,
+    busy: bool,
+) -> Element<'a, Message> {
+    let path = change.path.clone();
+    let check = checkbox(change.staged)
+        .on_toggle_maybe((!busy && !change.conflicted).then_some({
+            move |staged| {
+                Message::Git(GitMsg::SetStaged {
+                    path: path.clone(),
+                    staged,
+                })
+            }
+        }))
+        .size(CHECKBOX)
+        .spacing(0)
+        .style(move |_, status| checkbox_style(t, status));
+    let check = tooltip::tooltip(
         t,
-        container(text(diff).size(TEXT_CAPTION).font(MONO).color(t.text_muted)).padding(SPACE_MD),
+        check,
+        if change.conflicted {
+            "Settle this conflict above first"
+        } else if change.staged {
+            "Staged — click to unstage"
+        } else {
+            "Click to stage"
+        },
+        None,
+    );
+    let discard = tooltip::tooltip(
+        t,
+        icon_button(t, icons::trash(), IconSize::Small).on_press_maybe(
+            (!busy && !change.conflicted)
+                .then(|| Message::Git(GitMsg::AskDiscard(change.path.clone()))),
+        ),
+        "Discard changes",
+        None,
+    );
+    container(
+        row![
+            check,
+            badge(t, change),
+            name_button(
+                state,
+                t,
+                change,
+                CHECKBOX + 2.0 * CONTROL_SM + 3.0 * SPACE_XS + SPACE_MD,
+            ),
+            discard,
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
     )
-    .height(DIFF_HEIGHT);
-    container(container(body).style(move |_| container::Style {
+    .height(ROW_HEIGHT)
+    .padding(Padding {
+        left: SPACE_LG + SPACE_MD,
+        right: SPACE_XS,
+        ..Padding::ZERO
+    })
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn name_button<'a>(
+    state: &AppState,
+    t: &'static Tokens,
+    change: &FileChange,
+    reserved: f32,
+) -> Element<'a, Message> {
+    let label = change_label(
+        &change.path,
+        &state.collections,
+        &state.sidebar.git_removed_names,
+    );
+    let budget = state.sidebar_width - SPACE_LG - SPACE_XS - reserved;
+    let measured = Measured::new(label, TEXT_MD, Face::Regular);
+    let fitted = measured.fitted(budget);
+    let name = iced::widget::button(
+        container(
+            text(fitted.unwrap_or_else(|| measured.into_text()))
+                .size(TEXT_MD)
+                .color(t.text)
+                .wrapping(iced_core::text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .align_x(Alignment::Start),
+    )
+    .width(Length::Fill)
+    .padding(0)
+    .style(iced::widget::button::text)
+    .on_press(Message::Git(GitMsg::ToggleFileDiff(change.path.clone())));
+    tooltip::tooltip(t, name, change.path.clone(), None)
+}
+
+/// A one-letter change marker: Added, Modified, Deleted, Renamed, or
+/// `!` for a file in conflict, with the plain words as its tooltip.
+fn badge(t: &'static Tokens, change: &FileChange) -> Element<'static, Message> {
+    let (letter, color, words) = if change.conflicted {
+        (
+            "!",
+            t.status.error,
+            "Changed on both sides — settle it above",
+        )
+    } else {
+        match change.state.as_str() {
+            "new" => ("A", t.status.success, "New file, not in Git yet"),
+            "deleted" => ("D", t.status.error, "Deleted"),
+            "renamed" => ("R", t.accent_text, "Renamed"),
+            _ => ("M", t.status.warning, "Modified"),
+        }
+    };
+    tooltip::tooltip(
+        t,
+        text(letter)
+            .size(TEXT_CAPTION)
+            .font(MONO)
+            .color(color)
+            .width(CONTROL_SM),
+        words,
+        None,
+    )
+}
+
+/// How one diff line reads: added, removed, a hunk header, a file
+/// header, or context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiffLine {
+    Added,
+    Removed,
+    Hunk,
+    Header,
+    Context,
+}
+
+fn diff_line_kind(line: &str) -> DiffLine {
+    if line.starts_with("@@") {
+        DiffLine::Hunk
+    } else if line.starts_with("+++") || line.starts_with("---") {
+        DiffLine::Header
+    } else if line.starts_with('+') {
+        DiffLine::Added
+    } else if line.starts_with('-') {
+        DiffLine::Removed
+    } else if line.starts_with("diff --git")
+        || line.starts_with("index ")
+        || line.starts_with("new file")
+        || line.starts_with("deleted file")
+        || line.starts_with("rename ")
+        || line.starts_with("similarity ")
+        || line.starts_with("Binary files")
+        || line.starts_with('\\')
+    {
+        DiffLine::Header
+    } else {
+        DiffLine::Context
+    }
+}
+
+/// One row of the side-by-side diff: a full-width header, or the old
+/// line beside the new one (`None` where a side has no line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DiffRow {
+    Span(String, DiffLine),
+    Pair(Option<String>, Option<String>),
+}
+
+/// A unified diff as side-by-side rows: removed lines pair with the
+/// added lines that follow them, context sits on both sides.
+fn diff_rows(diff: &str) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
+    let flush = |rows: &mut Vec<DiffRow>, removed: &mut Vec<String>, added: &mut Vec<String>| {
+        let pairs = removed.len().max(added.len());
+        let mut removed = removed.drain(..);
+        let mut added = added.drain(..);
+        for _ in 0..pairs {
+            rows.push(DiffRow::Pair(removed.next(), added.next()));
+        }
+    };
+    for line in diff.lines() {
+        match diff_line_kind(line) {
+            DiffLine::Removed => removed.push(line[1..].to_owned()),
+            DiffLine::Added => added.push(line[1..].to_owned()),
+            DiffLine::Context => {
+                flush(&mut rows, &mut removed, &mut added);
+                let text = line.strip_prefix(' ').unwrap_or(line).to_owned();
+                rows.push(DiffRow::Pair(Some(text.clone()), Some(text)));
+            }
+            kind @ (DiffLine::Hunk | DiffLine::Header) => {
+                flush(&mut rows, &mut removed, &mut added);
+                rows.push(DiffRow::Span(line.to_owned(), kind));
+            }
+        }
+    }
+    flush(&mut rows, &mut removed, &mut added);
+    rows
+}
+
+/// The request fields a YAML diff touched, in plain words: "URL",
+/// "Method", "Headers"… Read from the keys on changed lines.
+fn changed_fields(diff: &str) -> Vec<String> {
+    const KNOWN: &[(&str, &str)] = &[
+        ("url", "URL"),
+        ("method", "Method"),
+        ("name", "Name"),
+        ("headers", "Headers"),
+        ("params", "Params"),
+        ("query", "Params"),
+        ("body", "Body"),
+        ("auth", "Auth"),
+        ("variables", "Variables"),
+        ("scripts", "Scripts"),
+        ("pre_request_script", "Scripts"),
+        ("test_script", "Scripts"),
+        ("docs", "Docs"),
+        ("description", "Docs"),
+        ("tags", "Tags"),
+        ("settings", "Settings"),
+    ];
+    let mut fields: Vec<String> = Vec::new();
+    for line in diff.lines() {
+        if !matches!(diff_line_kind(line), DiffLine::Added | DiffLine::Removed) {
+            continue;
+        }
+        let body = line[1..].trim_start().trim_start_matches("- ");
+        let Some((key, _)) = body.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().trim_matches('"').to_lowercase();
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            continue;
+        }
+        let label = KNOWN.iter().find(|(known, _)| *known == key).map_or_else(
+            || {
+                let mut chars = key.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().collect::<String>() + chars.as_str()
+                })
+            },
+            |(_, label)| (*label).to_owned(),
+        );
+        if !fields.contains(&label) {
+            fields.push(label);
+        }
+        if fields.len() >= 6 {
+            break;
+        }
+    }
+    fields
+}
+
+/// The diff, old on the left and new on the right as in `IntelliJ`, with
+/// the touched request fields named above it. The sidebar is narrow, so
+/// the two columns keep a readable width and scroll sideways together.
+fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
+    let rows = diff_rows(diff);
+    let total = rows.len();
+    let cell = |value: Option<&str>, kind: DiffLine| -> Element<'a, Message> {
+        let (color, background) = match kind {
+            DiffLine::Added => (t.status.success, Some(tint(t.status.success))),
+            DiffLine::Removed => (t.status.error, Some(tint(t.status.error))),
+            DiffLine::Hunk => (t.accent_text, None),
+            DiffLine::Header => (t.text_subtle, None),
+            DiffLine::Context => (t.text_muted, None),
+        };
+        container(
+            text(value.unwrap_or_default().to_owned())
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(color)
+                .wrapping(iced_core::text::Wrapping::None),
+        )
+        .width(Length::FillPortion(1))
+        .padding([0.0, SPACE_XS])
+        .style(move |_| container::Style {
+            background: background.map(Background::Color),
+            ..Default::default()
+        })
+        .into()
+    };
+    let mut body = column![].spacing(0).width(DIFF_WIDTH);
+    body = body.push(
+        row![
+            container(
+                text("Before")
+                    .size(TEXT_CAPTION)
+                    .font(crate::ui::theme::UI_FONT_MEDIUM)
+                    .color(t.text_subtle),
+            )
+            .width(Length::FillPortion(1))
+            .padding([SPACE_XS, SPACE_XS]),
+            container(
+                text("After")
+                    .size(TEXT_CAPTION)
+                    .font(crate::ui::theme::UI_FONT_MEDIUM)
+                    .color(t.text_subtle),
+            )
+            .width(Length::FillPortion(1))
+            .padding([SPACE_XS, SPACE_XS]),
+        ]
+        .spacing(SPACE_XS),
+    );
+    for row in rows.iter().take(DIFF_LINES_SHOWN) {
+        body = body.push(match row {
+            DiffRow::Span(line, kind) => cell(Some(line), *kind),
+            DiffRow::Pair(left, right) => {
+                let left_kind = if left.is_some() && left != right {
+                    DiffLine::Removed
+                } else {
+                    DiffLine::Context
+                };
+                let right_kind = if right.is_some() && left != right {
+                    DiffLine::Added
+                } else {
+                    DiffLine::Context
+                };
+                row![
+                    cell(left.as_deref(), left_kind),
+                    cell(right.as_deref(), right_kind),
+                ]
+                .spacing(SPACE_XS)
+                .into()
+            }
+        });
+    }
+    if total > DIFF_LINES_SHOWN {
+        body = body.push(
+            text(format!("… {} more lines", total - DIFF_LINES_SHOWN))
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(t.text_subtle),
+        );
+    }
+    let scrolled = scroll::both(t, container(body).padding(SPACE_MD)).height(DIFF_HEIGHT);
+    let mut outer = column![].spacing(SPACE_XS);
+    let fields = changed_fields(diff);
+    if !fields.is_empty() {
+        outer = outer.push(
+            text(format!("Changed: {}", fields.join(", ")))
+                .size(TEXT_CAPTION)
+                .color(t.text_muted),
+        );
+    }
+    outer = outer.push(container(scrolled).style(move |_| container::Style {
         background: Some(Background::Color(t.surface)),
         border: Border {
             color: t.border,
@@ -125,9 +639,13 @@ fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
             radius: RADIUS_SM.into(),
         },
         ..Default::default()
-    }))
-    .padding([SPACE_XS, SPACE_LG])
-    .into()
+    }));
+    container(outer).padding([SPACE_XS, SPACE_LG]).into()
+}
+
+/// A status color as a faint row tint.
+fn tint(color: Color) -> Color {
+    Color { a: 0.12, ..color }
 }
 
 pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -137,19 +655,43 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s));
     let mut list = column![
-        section(t, "History", Some(state.git_log.len()), None),
+        section(t, "Log", Some(state.git_log.len()), None),
         container(search).padding([SPACE_XS, SPACE_LG]),
     ];
     let query = state.git_history_search.to_lowercase();
     let now = chrono::Utc::now();
+    let graph: HashMap<&str, Vec<GraphCell>> = state
+        .git_log
+        .iter()
+        .map(|c| c.id.as_str())
+        .zip(graph_cells(&state.git_log))
+        .collect();
     let mut shown = 0;
     for commit in state
         .git_log
         .iter()
-        .filter(|c| contains_ignore_case(&c.message, &query) || contains_ignore_case(&c.id, &query))
+        .filter(|c| {
+            contains_ignore_case(&c.message, &query)
+                || contains_ignore_case(&c.id, &query)
+                || contains_ignore_case(&c.author, &query)
+        })
         .take(COMMITS_SHOWN)
     {
-        list = list.push(commit_row(state, t, commit, now));
+        list = list.push(commit_row(
+            state,
+            t,
+            commit,
+            now,
+            graph.get(commit.id.as_str()),
+        ));
+        if state
+            .git
+            .expanded_commit
+            .as_ref()
+            .is_some_and(|e| e.id == commit.id)
+        {
+            list = list.push(commit_files(state, t));
+        }
         shown += 1;
     }
     if shown == 0 {
@@ -165,23 +707,129 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
     list.into()
 }
 
+/// The files the opened commit changed, under its row.
+fn commit_files<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let Some(expanded) = &state.git.expanded_commit else {
+        return Space::new().into();
+    };
+    let Some(files) = &expanded.files else {
+        return note(t, "Loading files…");
+    };
+    if files.is_empty() {
+        return note(t, "No file changes");
+    }
+    let mut list = column![];
+    for change in files.iter().take(COMMIT_FILES_SHOWN) {
+        let label = change_label(
+            &change.path,
+            &state.collections,
+            &state.sidebar.git_removed_names,
+        );
+        let budget = state.sidebar_width - SPACE_LG - SPACE_MD - CONTROL_SM - SPACE_MD;
+        let measured = Measured::new(label, TEXT_SM, Face::Regular);
+        let fitted = measured.fitted(budget);
+        let name = text(fitted.unwrap_or_else(|| measured.into_text()))
+            .size(TEXT_SM)
+            .color(t.text_muted)
+            .wrapping(iced_core::text::Wrapping::None);
+        list = list.push(
+            container(
+                row![
+                    badge(t, change),
+                    tooltip::tooltip(t, name, change.path.clone(), None)
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+            )
+            .height(ROW_HEIGHT)
+            .padding(Padding {
+                left: SPACE_LG + SPACE_MD,
+                right: SPACE_MD,
+                ..Padding::ZERO
+            })
+            .align_y(Alignment::Center),
+        );
+    }
+    if files.len() > COMMIT_FILES_SHOWN {
+        list = list.push(note_owned(
+            t,
+            format!("… and {} more", files.len() - COMMIT_FILES_SHOWN),
+        ));
+    }
+    list.into()
+}
+
 fn commit_row<'a>(
     state: &AppState,
     t: &'static Tokens,
     commit: &crate::services::vcs::CommitInfo,
     now: chrono::DateTime<chrono::Utc>,
+    graph: Option<&Vec<GraphCell>>,
 ) -> Element<'a, Message> {
     let hash: String = commit.id.chars().take(SHORT_HASH).collect();
     let ago = time_ago(commit.timestamp, now);
+    let author = short_author(&commit.author);
+    let expanded = state
+        .git
+        .expanded_commit
+        .as_ref()
+        .is_some_and(|e| e.id == commit.id);
     let meta_width = Measured::new(hash.as_str(), TEXT_CAPTION, Face::Mono).width()
-        + Measured::new(ago.as_str(), TEXT_CAPTION, Face::Regular).width();
-    let budget = state.sidebar_width - SPACE_LG - SPACE_MD - 2.0 * SPACE_MD - meta_width;
+        + Measured::new(ago.as_str(), TEXT_CAPTION, Face::Regular).width()
+        + Measured::new(author.as_str(), TEXT_CAPTION, Face::Regular).width();
+    let graph_width = graph.map_or(0.0, |cells| cells.len() as f32 * GRAPH_LANE);
+    let budget = state.sidebar_width
+        - SPACE_LG
+        - SPACE_MD
+        - 3.0 * SPACE_MD
+        - CONTROL_SM
+        - graph_width
+        - meta_width;
     let summary = commit.message.trim().lines().next().unwrap_or_default();
     let label = Measured::new(summary, TEXT_MD, Face::Regular);
     let fitted = label.fitted(budget);
+    let chevron = if expanded {
+        icons::chevron_down()
+    } else {
+        icons::chevron_right()
+    }
+    .size(TEXT_CAPTION)
+    .color(t.text_muted);
+    let summary = iced::widget::button(
+        row![
+            chevron,
+            text(fitted.unwrap_or_else(|| label.into_text()))
+                .size(TEXT_MD)
+                .color(t.text)
+                .wrapping(iced_core::text::Wrapping::None),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .padding(0)
+    .style(iced::widget::button::text)
+    .on_press(Message::Git(GitMsg::ToggleCommitFiles(commit.id.clone())));
+    let mut strip = row![].spacing(0).align_y(Alignment::Center);
+    if let Some(cells) = graph {
+        for cell in cells {
+            let (glyph, color) = match cell {
+                GraphCell::Dot => ("●", t.accent_text),
+                GraphCell::Merge => ("◆", t.accent_text),
+                GraphCell::Bar => ("│", t.border_strong),
+            };
+            strip = strip.push(
+                container(text(glyph).size(TEXT_CAPTION).font(MONO).color(color))
+                    .width(GRAPH_LANE)
+                    .align_x(Alignment::Center),
+            );
+        }
+    }
     let base = container(
         row![
-            label.view(fitted.as_deref(), t.text, t),
+            strip,
+            summary,
+            Space::new().width(Length::Fill),
+            text(author).size(TEXT_CAPTION).color(t.text_muted),
             text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
             text(ago).size(TEXT_CAPTION).color(t.text_subtle),
         ]
@@ -214,7 +862,115 @@ fn commit_row<'a>(
     hover(base, actions)
 }
 
+/// One cell of the Log's branch graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GraphCell {
+    /// This commit.
+    Dot,
+    /// A merge commit (two or more parents).
+    Merge,
+    /// Another branch passing by.
+    Bar,
+}
+
+/// The branch graph for a newest-first log, one row of cells per commit:
+/// each lane waits for the commit it leads to, a merge opens a lane for
+/// its second parent, and lanes that meet fold into one.
+fn graph_cells(log: &[crate::services::vcs::CommitInfo]) -> Vec<Vec<GraphCell>> {
+    let mut lanes: Vec<String> = Vec::new();
+    let mut out = Vec::with_capacity(log.len());
+    for commit in log {
+        let lane = match lanes.iter().position(|id| id == &commit.id) {
+            Some(lane) => lane,
+            None => {
+                lanes.push(commit.id.clone());
+                lanes.len() - 1
+            }
+        };
+        out.push(
+            (0..lanes.len().min(GRAPH_LANES))
+                .map(|i| {
+                    if i == lane {
+                        if commit.parents.len() > 1 {
+                            GraphCell::Merge
+                        } else {
+                            GraphCell::Dot
+                        }
+                    } else {
+                        GraphCell::Bar
+                    }
+                })
+                .collect(),
+        );
+        match commit.parents.split_first() {
+            None => {
+                lanes.remove(lane);
+            }
+            Some((first, rest)) => {
+                lanes[lane].clone_from(first);
+                for parent in rest {
+                    if !lanes.contains(parent) && lanes.len() < GRAPH_LANES {
+                        lanes.insert(lane + 1, parent.clone());
+                    }
+                }
+                // Another lane waiting for the same parent folds into this one.
+                let mut i = 0;
+                while i < lanes.len() {
+                    if i != lane && lanes[i] == *first {
+                        lanes.remove(i);
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// An author name short enough for the history row.
+fn short_author(author: &str) -> String {
+    let author = author.trim();
+    if author.chars().count() <= AUTHOR_SHOWN {
+        return author.to_owned();
+    }
+    let cut: String = author.chars().take(AUTHOR_SHOWN - 1).collect();
+    let cut = cut.trim_end();
+    format!("{cut}…")
+}
+
+fn checkbox_style(
+    t: &'static Tokens,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox::Status;
+    let checked = matches!(
+        status,
+        Status::Active { is_checked: true }
+            | Status::Hovered { is_checked: true }
+            | Status::Disabled { is_checked: true }
+    );
+    iced::widget::checkbox::Style {
+        background: Background::Color(if checked { t.accent_fill } else { t.surface }),
+        icon_color: t.on_accent,
+        border: Border {
+            color: if checked {
+                t.accent_fill
+            } else {
+                t.border_strong
+            },
+            width: if checked { 0.0 } else { HAIRLINE },
+            radius: RADIUS_XS.into(),
+        },
+        text_color: None,
+    }
+}
+
 fn note<'a>(t: &'static Tokens, message: &'static str) -> Element<'a, Message> {
+    note_owned(t, message.to_owned())
+}
+
+fn note_owned<'a>(t: &'static Tokens, message: String) -> Element<'a, Message> {
     container(text(message).size(TEXT_SM).color(t.text_muted))
         .height(ROW_HEIGHT)
         .padding([0.0, SPACE_LG])
@@ -251,11 +1007,10 @@ fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn changed_files_are_named_by_their_collection() {
-        let collections = vec![Collection {
-            id: "c1".into(),
-            name: "Acme API".into(),
+    fn collection(id: &str, name: &str) -> Collection {
+        Collection {
+            id: id.into(),
+            name: name.into(),
             created_at: 0,
             source: None,
             variables: std::collections::BTreeMap::new(),
@@ -263,7 +1018,12 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
-        }];
+        }
+    }
+
+    #[test]
+    fn changed_files_are_named_by_their_collection() {
+        let collections = vec![collection("c1", "Acme API")];
         let removed = HashMap::from([("c2".to_owned(), "Old API".to_owned())]);
         assert_eq!(change_label("c1.json", &collections, &removed), "Acme API");
         assert_eq!(change_label("c2.json", &collections, &removed), "Old API");
@@ -272,6 +1032,152 @@ mod tests {
             "Global scripts"
         );
         assert_eq!(change_label("notes.md", &collections, &removed), "notes.md");
+    }
+
+    #[test]
+    fn yaml_paths_read_as_the_tree_they_name() {
+        let label = |path| change_label(path, &[], &HashMap::new());
+        assert_eq!(
+            label("collections/Acme/auth/login.yml"),
+            "Acme / auth / login"
+        );
+        assert_eq!(label("collections/Acme/login.yml"), "Acme / login");
+        assert_eq!(label("environments/prod.yml"), "Environment prod");
+        assert_eq!(
+            label("collections/Acme/environments/prod.yml"),
+            "Acme / Environment prod"
+        );
+        assert_eq!(label("workspace.yml"), "Workspace settings");
+        assert_eq!(label("opencollection.yml"), "Collection settings");
+        assert_eq!(
+            label("collections/Acme/opencollection.yml"),
+            "Acme / Collection settings"
+        );
+        assert_eq!(label("folder.yml"), "Folder settings");
+        assert_eq!(
+            label("collections/Acme/auth/folder.yml"),
+            "Acme / auth · folder settings"
+        );
+        // A collection folder's own repository: paths start at the folder.
+        assert_eq!(label("auth/login.yml"), "auth / login");
+        assert_eq!(label("login.yaml"), "login");
+        assert_eq!(label(".gitignore"), ".gitignore");
+    }
+
+    #[test]
+    fn diff_lines_are_classed_by_their_marker() {
+        assert_eq!(diff_line_kind("+  url: https://x"), DiffLine::Added);
+        assert_eq!(diff_line_kind("-  url: https://y"), DiffLine::Removed);
+        assert_eq!(diff_line_kind("@@ -1,3 +1,3 @@"), DiffLine::Hunk);
+        assert_eq!(diff_line_kind("+++ b/login.yml"), DiffLine::Header);
+        assert_eq!(diff_line_kind("--- a/login.yml"), DiffLine::Header);
+        assert_eq!(diff_line_kind("diff --git a/x b/x"), DiffLine::Header);
+        assert_eq!(diff_line_kind("  name: login"), DiffLine::Context);
+    }
+
+    #[test]
+    fn authors_are_shortened_for_the_row() {
+        assert_eq!(short_author("Ada"), "Ada");
+        assert_eq!(
+            short_author("  Ada Lovelace Byron King  "),
+            "Ada Lovelace Byron…"
+        );
+    }
+
+    fn file(path: &str, conflicted: bool) -> FileChange {
+        FileChange {
+            path: path.into(),
+            state: "modified".into(),
+            staged: false,
+            unstaged: true,
+            conflicted,
+        }
+    }
+
+    #[test]
+    fn changes_group_by_collection_with_conflicts_first() {
+        assert_eq!(
+            change_group(&file("collections/Acme/auth/login.yml", false)),
+            "Acme"
+        );
+        assert_eq!(
+            change_group(&file("environments/prod.yml", false)),
+            "Environments"
+        );
+        assert_eq!(change_group(&file("workspace.yml", false)), "Workspace");
+        assert_eq!(change_group(&file("auth/login.yml", false)), "auth");
+        assert_eq!(change_group(&file("login.yml", false)), "Files");
+        let changes = vec![
+            file("collections/Acme/login.yml", false),
+            file("collections/Acme/auth.yml", true),
+            file("collections/Beta/login.yml", false),
+            file("collections/Acme/logout.yml", false),
+        ];
+        let groups = grouped(&changes);
+        let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["Conflicts", "Acme", "Beta"]);
+        assert_eq!(groups[1].1.len(), 2);
+    }
+
+    #[test]
+    fn diff_rows_pair_old_beside_new() {
+        let diff = "diff --git a/login.yml b/login.yml\n--- a/login.yml\n+++ b/login.yml\n@@ -1,3 +1,3 @@\n name: login\n-url: https://old\n+url: https://new\n method: GET\n";
+        let rows = diff_rows(diff);
+        assert!(matches!(rows[0], DiffRow::Span(_, DiffLine::Header)));
+        assert!(matches!(rows[3], DiffRow::Span(_, DiffLine::Hunk)));
+        assert_eq!(
+            rows[4],
+            DiffRow::Pair(Some("name: login".into()), Some("name: login".into()))
+        );
+        assert_eq!(
+            rows[5],
+            DiffRow::Pair(
+                Some("url: https://old".into()),
+                Some("url: https://new".into())
+            )
+        );
+        // Uneven blocks leave the short side empty.
+        let rows = diff_rows("-a\n-b\n+c\n");
+        assert_eq!(
+            rows,
+            [
+                DiffRow::Pair(Some("a".into()), Some("c".into())),
+                DiffRow::Pair(Some("b".into()), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn changed_fields_name_the_request_parts() {
+        let diff = "-url: https://old\n+url: https://new\n-method: GET\n+method: POST\n headers:\n-  Accept: a\n+  Accept: b\n";
+        assert_eq!(changed_fields(diff), ["URL", "Method", "Accept"]);
+        assert!(changed_fields(" name: login\n").is_empty());
+    }
+
+    #[test]
+    fn the_graph_follows_branches_and_merges() {
+        let commit = |id: &str, parents: &[&str]| crate::services::vcs::CommitInfo {
+            id: id.into(),
+            message: id.into(),
+            timestamp: 0,
+            author: "Ada".into(),
+            author_email: "ada@example.invalid".into(),
+            parents: parents.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        // merge <- main, feature; both <- base
+        let log = vec![
+            commit("merge", &["main", "feature"]),
+            commit("main", &["base"]),
+            commit("feature", &["base"]),
+            commit("base", &[]),
+        ];
+        let cells = graph_cells(&log);
+        assert_eq!(cells[0], [GraphCell::Merge]);
+        assert_eq!(cells[1], [GraphCell::Dot, GraphCell::Bar]);
+        assert_eq!(cells[2], [GraphCell::Bar, GraphCell::Dot]);
+        assert_eq!(cells[3], [GraphCell::Dot]);
+        let linear = vec![commit("b", &["a"]), commit("a", &[])];
+        assert_eq!(graph_cells(&linear), [[GraphCell::Dot], [GraphCell::Dot]]);
     }
 
     #[test]

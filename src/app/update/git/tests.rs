@@ -484,6 +484,7 @@ fn results_for_another_repository_or_an_earlier_switch_are_dropped() {
             removed_names: std::collections::HashMap::new(),
             warnings: vec![format!("from {repo}")],
             identity: None,
+            conflicts: Vec::new(),
         }))
     };
     let before = state.git.generation;
@@ -497,6 +498,7 @@ fn results_for_another_repository_or_an_earlier_switch_are_dropped() {
         GitMsg::DiffLoaded {
             repo: "b".into(),
             generation: before,
+            path: "x.yml".into(),
             diff: "old".into(),
         },
     );
@@ -711,6 +713,7 @@ fn the_shown_author_is_the_commit_author() {
         &shown,
         "first",
         None,
+        false,
     );
 
     // Run from a git hook, these would point the CLI at the outer repository.
@@ -744,6 +747,7 @@ fn a_loaded_view_brings_the_repositorys_identity_without_touching_settings() {
         removed_names: std::collections::HashMap::new(),
         warnings: Vec::new(),
         identity: Some(identity("Work Ada", "ada@work.invalid")),
+        conflicts: Vec::new(),
     };
     settle(&mut state, GitMsg::Loaded(Box::new(view)));
     assert_eq!(
@@ -974,4 +978,83 @@ fn a_folder_moved_between_collections_keeps_its_requests_in_either_order() {
         crate::app::lazy::ensure_collection(&mut back, &auth_id);
         assert_eq!(back.requests[&auth_id].len(), 4, "{order:?}");
     }
+}
+
+fn status_with(ahead: usize, behind: usize) -> vcs::RepoStatus {
+    vcs::RepoStatus {
+        branch: "main".into(),
+        changes: Vec::new(),
+        remote_url: Some("https://example.invalid/repo.git".into()),
+        ahead,
+        behind,
+    }
+}
+
+#[test]
+fn push_and_pull_ask_first_with_the_counts() {
+    let (mut state, _dir) = app("git-ask-sync");
+    state.git_status = Some(status_with(2, 1));
+    settle(&mut state, GitMsg::AskPush);
+    assert!(matches!(
+        state.git.prompt,
+        Some(GitPrompt::Push {
+            ahead: 2,
+            behind: 1,
+            ..
+        })
+    ));
+    settle(&mut state, GitMsg::ConfirmPush);
+    assert!(state.git.prompt.is_none());
+    assert!(state.git.jobs.is_busy(), "the push job is queued");
+
+    let (mut state, _dir) = app("git-ask-pull");
+    state.git_status = Some(status_with(0, 3));
+    settle(&mut state, GitMsg::AskPull);
+    assert!(matches!(
+        state.git.prompt,
+        Some(GitPrompt::Pull { behind: 3, .. })
+    ));
+    settle(&mut state, GitMsg::DismissPrompt);
+    assert!(state.git.prompt.is_none());
+    assert!(!state.git.jobs.is_busy(), "dismissing pulls nothing");
+
+    let (mut state, _dir) = app("git-ask-nothing");
+    state.git_status = Some(status_with(0, 0));
+    settle(&mut state, GitMsg::AskPush);
+    assert!(state.git.prompt.is_none());
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("Nothing to push")),
+        "{:?}",
+        state.status_message
+    );
+}
+
+#[test]
+fn a_commit_waits_until_conflicts_are_settled() {
+    let (mut state, _dir) = app("git-commit-conflict");
+    state.git_user_name = "Ada".into();
+    state.git_user_email = "ada@example.invalid".into();
+    state.git_commit_message = "combine".into();
+    state.git.conflicts.push(vcs::ConflictedFile {
+        path: "collections/Acme/login.yml".into(),
+        ours: Some("url: mine".into()),
+        theirs: Some("url: theirs".into()),
+        base: None,
+        working: None,
+        hunks: 1,
+    });
+    settle(&mut state, GitMsg::Commit);
+    assert!(!state.git.jobs.is_busy(), "no commit job while conflicted");
+    assert_eq!(state.git_commit_message, "combine", "the message is kept");
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("Conflicts list")),
+        "{:?}",
+        state.status_message
+    );
 }

@@ -24,7 +24,9 @@ use crate::domain::group::ImportedCollection;
 use crate::message::{GitMsg, GitView, Message};
 use crate::services::repos::{self, GitRepo};
 use crate::services::vcs;
-use crate::state::git::{GitJob, GitPrompt, commit_identity};
+use crate::state::git::{
+    ExpandedCommit, GitFileDiff, GitJob, GitPrompt, commit_identity, staged_count,
+};
 
 pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
     match msg {
@@ -33,10 +35,7 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             Task::batch([handled, jobs::finished(state)])
         }
         GitMsg::Refresh => jobs::enqueue(state, GitJob::Refresh),
-        GitMsg::Loaded(view) => {
-            loaded(state, *view);
-            Task::none()
-        }
+        GitMsg::Loaded(view) => loaded(state, *view),
         GitMsg::DefaultIdentityLoaded(identity) => {
             state.git.default_identity = identity;
             Task::none()
@@ -110,25 +109,100 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         GitMsg::DiffLoaded {
             repo,
             generation,
+            path,
             diff,
         } => {
-            if is_current(state, &repo, generation) {
-                state.git_diff = Some(if diff.trim().is_empty() {
-                    "No uncommitted changes.".to_owned()
-                } else {
-                    diff
+            // Only the diff still open takes the result: one closed or
+            // replaced meanwhile stays closed.
+            if is_current(state, &repo, generation)
+                && state.git_diff.as_ref().is_some_and(|d| d.path == path)
+            {
+                state.git_diff = Some(GitFileDiff {
+                    path,
+                    text: if diff.trim().is_empty() {
+                        "No uncommitted changes.".to_owned()
+                    } else {
+                        diff
+                    },
                 });
             }
             Task::none()
         }
+        GitMsg::CommitFilesLoaded {
+            repo,
+            generation,
+            commit,
+            files,
+        } => {
+            if is_current(state, &repo, generation)
+                && let Some(expanded) = state
+                    .git
+                    .expanded_commit
+                    .as_mut()
+                    .filter(|e| e.id == commit)
+            {
+                expanded.files = Some(files);
+            }
+            Task::none()
+        }
+        GitMsg::AskDiscard(path) => {
+            if state.git_status.as_ref().is_some_and(|status| {
+                status
+                    .changes
+                    .iter()
+                    .any(|c| c.path == path && c.conflicted)
+            }) {
+                state.status_message = Some(
+                    "That file was changed on both sides. Settle it in the Conflicts                      list instead of discarding it."
+                        .to_owned(),
+                );
+                return Task::none();
+            }
+            state.git.prompt = Some(GitPrompt::Discard {
+                repo: state.git_active_repo.clone(),
+                generation: state.git.generation,
+                path,
+            });
+            Task::none()
+        }
+        GitMsg::ConfirmDiscard => confirm_discard(state),
         GitMsg::Done(message) => {
             state.status_message = Some(message);
             jobs::enqueue(state, GitJob::Refresh)
         }
         GitMsg::Error(error) => {
-            state.status_message = Some(format!("Git error: {error}"));
+            // A conflicted pull leaves files to settle: refresh so the
+            // Conflicts list shows them. Other errors changed nothing
+            // the panel doesn't already know.
+            let conflict = error.to_lowercase().contains("conflict");
+            state.status_message = Some(if conflict {
+                format!(
+                    "{error} Settle each file in the Conflicts list in this panel \
+                     (keep mine, use theirs, or keep both), then commit to finish."
+                )
+            } else {
+                format!("Git error: {error}")
+            });
+            if conflict {
+                jobs::enqueue(state, GitJob::Refresh)
+            } else {
+                Task::none()
+            }
+        }
+        GitMsg::ToggleGroup(group) => {
+            if !state.git.collapsed_groups.remove(&group) {
+                state.git.collapsed_groups.insert(group);
+            }
             Task::none()
         }
+        GitMsg::ToggleBranchPopup => {
+            state.git.branch_popup_open = !state.git.branch_popup_open;
+            Task::none()
+        }
+        GitMsg::AskPush => ask_sync(state, true),
+        GitMsg::AskPull => ask_sync(state, false),
+        GitMsg::ConfirmPush => confirm_sync(state, true),
+        GitMsg::ConfirmPull => confirm_sync(state, false),
         GitMsg::CloneUrlChanged(value) => edit(&mut state.git_clone_url, value),
         GitMsg::CommitMessageChanged(value) => edit(&mut state.git_commit_message, value),
         GitMsg::HistorySearchChanged(value) => edit(&mut state.git_history_search, value),
@@ -161,7 +235,13 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
         return Task::none();
     }
     let job = match action {
-        GitMsg::Commit => return commit(state),
+        GitMsg::Commit => return commit(state, false),
+        GitMsg::CommitAndPush => return commit(state, true),
+        GitMsg::ResolveConflict { path, resolution } => GitJob::ResolveConflict {
+            repo,
+            path,
+            resolution,
+        },
         GitMsg::SetRemote => {
             let url = state.git_remote_input.trim().to_owned();
             if url.is_empty() {
@@ -170,6 +250,7 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             GitJob::SetRemote { repo, url }
         }
         GitMsg::CreateBranch => {
+            state.git.branch_popup_open = false;
             let name = std::mem::take(&mut state.git_new_branch).trim().to_owned();
             if name.is_empty() {
                 return Task::none();
@@ -178,9 +259,8 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
         }
         GitMsg::InitRepo(repo) => GitJob::InitRepo { repo },
         GitMsg::Fetch => GitJob::Fetch { repo },
-        GitMsg::Push => GitJob::Push { repo },
-        GitMsg::Pull => GitJob::Pull { repo },
         GitMsg::SwitchBranch(branch) => {
+            state.git.branch_popup_open = false;
             if jobs::is_folder_repo(state, &repo) {
                 crate::app::boot::persist_workspace_folders(state);
             }
@@ -208,15 +288,185 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             state.git_restore_confirm = None;
             GitJob::Restore { repo, commit }
         }
-        GitMsg::ToggleDiff => {
-            if state.git_diff.take().is_some() {
+        GitMsg::SetStaged { path, staged } => GitJob::Stage {
+            repo,
+            paths: vec![path],
+            staged,
+        },
+        GitMsg::SetGroupStaged { paths, staged } => GitJob::Stage {
+            repo,
+            paths,
+            staged,
+        },
+        GitMsg::StageAll => {
+            let paths = change_paths(state, |c| !c.staged && !c.conflicted);
+            if paths.is_empty() {
                 return Task::none();
             }
-            GitJob::Diff { repo }
+            GitJob::Stage {
+                repo,
+                paths,
+                staged: true,
+            }
+        }
+        GitMsg::UnstageAll => {
+            let paths = change_paths(state, |c| c.staged);
+            if paths.is_empty() {
+                return Task::none();
+            }
+            GitJob::Stage {
+                repo,
+                paths,
+                staged: false,
+            }
+        }
+        GitMsg::ToggleFileDiff(path) => {
+            if state.git_diff.as_ref().is_some_and(|d| d.path == path) {
+                state.git_diff = None;
+                return Task::none();
+            }
+            state.git_diff = Some(GitFileDiff {
+                path: path.clone(),
+                text: "Loading diff…".to_owned(),
+            });
+            GitJob::FileDiff { repo, path }
+        }
+        GitMsg::ToggleCommitFiles(commit) => {
+            if state
+                .git
+                .expanded_commit
+                .as_ref()
+                .is_some_and(|e| e.id == commit)
+            {
+                state.git.expanded_commit = None;
+                return Task::none();
+            }
+            state.git.expanded_commit = Some(ExpandedCommit {
+                id: commit.clone(),
+                files: None,
+            });
+            GitJob::CommitFiles { repo, commit }
         }
         _ => return Task::none(),
     };
     jobs::enqueue(state, job)
+}
+
+/// The changed paths the panel last read that `keep` accepts.
+fn change_paths(state: &AppState, keep: impl Fn(&vcs::FileChange) -> bool) -> Vec<String> {
+    state.git_status.as_ref().map_or_else(Vec::new, |status| {
+        status
+            .changes
+            .iter()
+            .filter(|c| keep(c))
+            .map(|c| c.path.clone())
+            .collect()
+    })
+}
+
+/// Discards the file the prompt asked about, when the prompt still
+/// describes the repository on screen.
+fn confirm_discard(state: &mut AppState) -> Task<Message> {
+    match state
+        .git
+        .prompt
+        .take_if(|p| matches!(p, GitPrompt::Discard { .. }))
+    {
+        Some(GitPrompt::Discard {
+            repo,
+            generation,
+            path,
+        }) if is_current(state, &repo, generation) => {
+            if state.git_diff.as_ref().is_some_and(|d| d.path == path) {
+                state.git_diff = None;
+            }
+            jobs::enqueue(state, GitJob::Discard { repo, path })
+        }
+        _ => Task::none(),
+    }
+}
+
+/// The push/pull question, with the counts the panel last read. With no
+/// remote or nothing to move, the answer is a status line instead.
+fn ask_sync(state: &mut AppState, push: bool) -> Task<Message> {
+    let Some(status) = &state.git_status else {
+        return Task::none();
+    };
+    if status.remote_url.is_none() {
+        state.status_message =
+            Some("This repository has no remote yet. Set one below first.".to_owned());
+        return Task::none();
+    }
+    let (branch, ahead, behind) = (status.branch.clone(), status.ahead, status.behind);
+    if push && ahead == 0 && behind == 0 {
+        state.status_message =
+            Some("Nothing to push — the remote already has everything.".to_owned());
+        return Task::none();
+    }
+    if !push && behind == 0 {
+        state.status_message = Some(if ahead == 0 {
+            "Already up to date — the remote has nothing new.".to_owned()
+        } else {
+            format!(
+                "Nothing to pull. You have {ahead} commit(s) the remote doesn't; push them when ready."
+            )
+        });
+        return Task::none();
+    }
+    let repo = state.git_active_repo.clone();
+    let generation = state.git.generation;
+    state.git.prompt = Some(if push {
+        GitPrompt::Push {
+            repo,
+            generation,
+            branch,
+            ahead,
+            behind,
+        }
+    } else {
+        GitPrompt::Pull {
+            repo,
+            generation,
+            branch,
+            ahead,
+            behind,
+            uncommitted: change_paths(state, |_| true),
+        }
+    });
+    Task::none()
+}
+
+/// Runs the push or pull the prompt asked about, when it still describes
+/// the repository on screen.
+fn confirm_sync(state: &mut AppState, push: bool) -> Task<Message> {
+    let prompt = state.git.prompt.take_if(|p| {
+        matches!(
+            (push, p),
+            (true, GitPrompt::Push { .. }) | (false, GitPrompt::Pull { .. })
+        )
+    });
+    let Some(
+        GitPrompt::Push {
+            repo, generation, ..
+        }
+        | GitPrompt::Pull {
+            repo, generation, ..
+        },
+    ) = prompt
+    else {
+        return Task::none();
+    };
+    if !is_current(state, &repo, generation) {
+        return Task::none();
+    }
+    jobs::enqueue(
+        state,
+        if push {
+            GitJob::Push { repo }
+        } else {
+            GitJob::Pull { repo }
+        },
+    )
 }
 
 /// Whether a result read for `repo` in `generation` still describes what
@@ -225,9 +475,9 @@ fn is_current(state: &AppState, repo: &str, generation: u64) -> bool {
     repo == state.git_active_repo && generation == state.git.generation
 }
 
-fn loaded(state: &mut AppState, view: GitView) {
+fn loaded(state: &mut AppState, view: GitView) -> Task<Message> {
     if !is_current(state, &view.repo, view.generation) {
-        return;
+        return Task::none();
     }
     state.git_repo_summaries = view.summaries;
     state.git_status = view.status;
@@ -237,10 +487,43 @@ fn loaded(state: &mut AppState, view: GitView) {
     state.sidebar.git_removed_names = view.removed_names;
     state.git.warnings = view.warnings;
     state.git.repo_identity = view.identity;
+    state.git.conflicts = view.conflicts;
     sync::prune_changed_upstream(state);
+    // An opened commit the log no longer holds closes with it.
+    if state
+        .git
+        .expanded_commit
+        .as_ref()
+        .is_some_and(|e| !state.git_log.iter().any(|c| c.id == e.id))
+    {
+        state.git.expanded_commit = None;
+    }
+    // The open diff follows its file: gone from the changes it closes,
+    // still changed it is read again so staging shows in it.
+    match state.git_diff.as_ref().map(|d| d.path.clone()) {
+        Some(path)
+            if state
+                .git_status
+                .as_ref()
+                .is_some_and(|s| s.changes.iter().any(|c| c.path == path)) =>
+        {
+            jobs::enqueue(
+                state,
+                GitJob::FileDiff {
+                    repo: state.git_active_repo.clone(),
+                    path,
+                },
+            )
+        }
+        Some(_) => {
+            state.git_diff = None;
+            Task::none()
+        }
+        None => Task::none(),
+    }
 }
 
-fn commit(state: &mut AppState) -> Task<Message> {
+fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {
     let message = state.git_commit_message.trim().to_owned();
     if message.is_empty() {
         state.status_message = Some("Enter a commit message first".to_owned());
@@ -256,7 +539,49 @@ fn commit(state: &mut AppState) -> Task<Message> {
             Some("Set your name and email in Settings → Git, or in your git config".to_owned());
         return Task::none();
     };
-    state.git_commit_message.clear();
+    if !state.git.conflicts.is_empty() {
+        state.status_message = Some(
+            "Some files were changed on both sides. Pick which version to keep in the              Conflicts list first, then commit."
+                .to_owned(),
+        );
+        return Task::none();
+    }
+    if push_after
+        && state
+            .git_status
+            .as_ref()
+            .is_none_or(|status| status.remote_url.is_none())
+    {
+        state.status_message =
+            Some("This repository has no remote to push to yet. Set one below first.".to_owned());
+        return Task::none();
+    }
+    // Anything staged commits alone, exactly as the index holds it;
+    // nothing staged keeps the old commit-everything behaviour below.
+    let staged = state
+        .git_status
+        .as_ref()
+        .map_or(0, |status| staged_count(&status.changes));
+    if staged > 0 {
+        if jobs::is_folder_repo(state, &repo)
+            && let Some(path) = jobs::repo_path(state, &repo)
+            && vcs::has_conflicts(&path)
+        {
+            state.status_message =
+                Some("Resolve the merge conflicts before committing.".to_owned());
+            return Task::none();
+        }
+        state.git_commit_message.clear();
+        return jobs::enqueue(
+            state,
+            GitJob::CommitStaged {
+                repo,
+                message,
+                identity,
+                push_after,
+            },
+        );
+    }
     if jobs::is_folder_repo(state, &repo) {
         // The folder's YAML files are the commit content: sync them first,
         // and never commit over unresolved merge conflicts.
@@ -269,6 +594,7 @@ fn commit(state: &mut AppState) -> Task<Message> {
             return Task::none();
         }
         crate::app::boot::persist_workspace_folders(state);
+        state.git_commit_message.clear();
         return jobs::enqueue(
             state,
             GitJob::WorkspaceCommit {
@@ -276,15 +602,18 @@ fn commit(state: &mut AppState) -> Task<Message> {
                 path,
                 message,
                 identity,
+                push_after,
             },
         );
     }
+    state.git_commit_message.clear();
     jobs::enqueue(
         state,
         GitJob::Commit {
             repo,
             message,
             identity,
+            push_after,
         },
     )
 }
@@ -551,6 +880,10 @@ fn activate_repo(state: &mut AppState, id: String) -> Task<Message> {
     state.git_branches.clear();
     state.git_log.clear();
     state.git_diff = None;
+    state.git.expanded_commit = None;
+    state.git.branch_popup_open = false;
+    state.git.collapsed_groups.clear();
+    state.git.conflicts.clear();
     state.git_restore_confirm = None;
     Task::batch([branch_task(state), jobs::enqueue(state, GitJob::Refresh)])
 }

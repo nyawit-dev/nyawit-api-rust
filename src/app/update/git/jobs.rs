@@ -66,26 +66,61 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
                 worker::refresh(&repos, active, generation, &tree)
             })
         }
-        GitJob::Diff { repo } => {
+        GitJob::FileDiff { repo, path: file } => {
             let path = repo_path(state, &repo)?;
             let generation = state.git.generation;
-            Some(blocking(move || worker::diff(repo, generation, &path)))
+            Some(blocking(move || {
+                worker::file_diff(repo, generation, &path, file)
+            }))
+        }
+        GitJob::Stage {
+            repo,
+            paths,
+            staged,
+        } => {
+            let path = repo_path(state, &repo)?;
+            Some(blocking(move || worker::stage(&path, &paths, staged)))
+        }
+        GitJob::Discard { repo, path: file } => {
+            let path = repo_path(state, &repo)?;
+            Some(blocking(move || worker::discard(&path, &file)))
+        }
+        GitJob::CommitFiles { repo, commit } => {
+            let path = repo_path(state, &repo)?;
+            let generation = state.git.generation;
+            Some(blocking(move || {
+                worker::commit_files(repo, generation, &path, commit)
+            }))
+        }
+        GitJob::CommitStaged {
+            repo,
+            message,
+            identity,
+            push_after,
+        } => {
+            let committed = super::owned_collection_ids(state, &repo);
+            let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
+            let path = repo_path(state, &repo)?;
+            Some(blocking(move || {
+                worker::commit_staged(&path, &identity, &message, note, push_after)
+            }))
         }
         GitJob::Commit {
             repo,
             message,
             identity,
+            push_after,
         } => {
             let committed = super::owned_collection_ids(state, &repo);
             let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
             if is_folder_repo(state, &repo) {
                 let path = repo_path(state, &repo)?;
                 return Some(blocking(move || {
-                    worker::commit_workspace(&path, &identity, &message, note)
+                    worker::commit_workspace(&path, &identity, &message, note, push_after)
                 }));
             }
             with_tree(state, &repo, move |tree| {
-                worker::commit(&tree, &identity, &message, note)
+                worker::commit(&tree, &identity, &message, note, push_after)
             })
         }
         GitJob::WorkspaceCommit {
@@ -93,11 +128,23 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
             path,
             message,
             identity,
+            push_after,
         } => {
             let committed = super::owned_collection_ids(state, &repo);
             let note = super::unsaved_note(super::unsaved_request_tabs(state, &committed));
             Some(blocking(move || {
-                worker::commit_workspace(&path, &identity, &message, note)
+                worker::commit_workspace(&path, &identity, &message, note, push_after)
+            }))
+        }
+        GitJob::ResolveConflict {
+            repo,
+            path: file,
+            resolution,
+        } => {
+            let folder = is_folder_repo(state, &repo);
+            let path = repo_path(state, &repo)?;
+            Some(blocking(move || {
+                worker::resolve_conflict(&path, &file, &resolution, folder)
             }))
         }
         GitJob::InitRepo { repo } => {

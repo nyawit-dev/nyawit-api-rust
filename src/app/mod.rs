@@ -186,7 +186,8 @@ pub struct AppState {
     pub git_commit_message: String,
     pub git_remote_input: String,
     pub git_new_branch: String,
-    pub git_diff: Option<String>,
+    /// The one changed file whose diff is open in the Git panel.
+    pub git_diff: Option<crate::state::git::GitFileDiff>,
     pub git: crate::state::git::GitPanel,
     pub git_repos: Vec<crate::services::repos::GitRepo>,
     pub git_active_repo: String,

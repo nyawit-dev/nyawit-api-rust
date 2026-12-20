@@ -1047,11 +1047,26 @@ pub enum GitMsg {
     },
     CommitMessageChanged(String),
     Commit,
+    /// Commit, then push in the same job.
+    CommitAndPush,
+    /// Fold or unfold one group of changes.
+    ToggleGroup(String),
+    /// Open or close the branch popup under the branch name.
+    ToggleBranchPopup,
+    /// Ask before pushing, with the ahead/behind summary.
+    AskPush,
+    ConfirmPush,
+    /// Ask before pulling, with the ahead/behind summary.
+    AskPull,
+    ConfirmPull,
+    /// Settle one conflicted file: keep mine, theirs, or both.
+    ResolveConflict {
+        path: String,
+        resolution: crate::services::vcs::Resolution,
+    },
     RemoteUrlChanged(String),
     SetRemote,
     Fetch,
-    Pull,
-    Push,
     /// Make the named collection's folder a git repository.
     InitRepo(String),
     NewBranchNameChanged(String),
@@ -1073,11 +1088,37 @@ pub enum GitMsg {
     AskRestore(String),
     CancelRestore,
     RestoreCommit(String),
-    ToggleDiff,
+    /// Stage or unstage one changed file (its checkbox).
+    SetStaged {
+        path: String,
+        staged: bool,
+    },
+    /// Stage or unstage a whole group of changes (its header checkbox).
+    SetGroupStaged {
+        paths: Vec<String>,
+        staged: bool,
+    },
+    StageAll,
+    UnstageAll,
+    /// Ask before discarding this file's uncommitted changes.
+    AskDiscard(String),
+    /// Discard the file the panel asked about.
+    ConfirmDiscard,
+    /// Open this file's diff under its row, or close it if it is open.
+    ToggleFileDiff(String),
     DiffLoaded {
         repo: String,
         generation: u64,
+        path: String,
         diff: String,
+    },
+    /// Open this history commit's changed files, or close them.
+    ToggleCommitFiles(String),
+    CommitFilesLoaded {
+        repo: String,
+        generation: u64,
+        commit: String,
+        files: Vec<crate::services::vcs::FileChange>,
     },
     Synced(Box<SyncPayload>),
     /// The workspace folder was pulled from git; reload it from its files.
@@ -1121,6 +1162,8 @@ pub struct GitView {
     pub warnings: Vec<String>,
     /// Who plain `git commit` would commit as in the repository.
     pub identity: Option<crate::services::vcs::GitIdentity>,
+    /// Files both sides changed in the active repository.
+    pub conflicts: Vec<crate::services::vcs::ConflictedFile>,
 }
 
 #[derive(Debug, Clone)]
