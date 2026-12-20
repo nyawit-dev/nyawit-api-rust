@@ -186,8 +186,17 @@ fn request_close(state: &mut AppState, id: String) {
     }
     super::app_msg::refresh_modified_flags(state);
     match state.tabs.tabs.iter().find(|t| t.id == id) {
-        Some(tab) if tab.modified => state.close_confirm_tab = Some(id),
-        Some(_) => state.tabs.close(&id),
+        Some(tab) if tab.modified && !tab.is_git_diff() => state.close_confirm_tab = Some(id),
+        Some(tab) => {
+            // Closing the diff editor tab closes the diff with it, so
+            // the sidebar stops marking the file and no refresh keeps
+            // re-reading it.
+            let was_diff = tab.is_git_diff();
+            state.tabs.close(&id);
+            if was_diff {
+                state.git_diff = None;
+            }
+        }
         None => {}
     }
 }
@@ -195,7 +204,10 @@ fn request_close(state: &mut AppState, id: String) {
 fn send(state: &mut AppState) -> Task<Message> {
     // An example tab is read-only: Try opens its request in a real
     // tab first, and only that tab sends.
-    if state.tabs.active_tab().is_example() || state.tabs.active_tab().url.trim().is_empty() {
+    if state.tabs.active_tab().is_example()
+        || state.tabs.active_tab().is_git_diff()
+        || state.tabs.active_tab().url.trim().is_empty()
+    {
         return Task::none();
     }
     let task = send_request(state);

@@ -13,7 +13,7 @@ use super::sidebar::{NEW_COLLECTION, new_collection};
 
 /// Ctrl+S and the Save button.
 pub(super) fn save(state: &mut AppState) -> Task<Message> {
-    if state.tabs.active_tab().is_example() {
+    if state.tabs.active_tab().is_example() || state.tabs.active_tab().is_git_diff() {
         return Task::none();
     }
     let tab_id = state.tabs.active_tab().id.clone();

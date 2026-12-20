@@ -326,8 +326,11 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // editor there is no request history at all: undo belongs to the
     // field being typed in.
     let history = |redo: bool, message: RequestMsg| {
-        (!env_editor && !active_tab.is_example() && !state.code_editor_keeps_history_key(redo))
-            .then_some(Message::Request(message))
+        (!env_editor
+            && !active_tab.is_example()
+            && !active_tab.is_git_diff()
+            && !state.code_editor_keeps_history_key(redo))
+        .then_some(Message::Request(message))
     };
     let undo_delete = (state.sidebar.undo.is_some() && !state.any_visible_code_editor_focused())
         .then_some(Message::Sidebar(SidebarMsg::UndoDelete));
@@ -358,6 +361,16 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
             crate::ui::start::view(t)
+        ]
+    } else if active_tab.is_git_diff() {
+        // IntelliJ's Diff Viewer as an editor tab: the sidebar keeps
+        // the changes list, the diff takes the main area's width.
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            crate::ui::widgets::typing_scope::typing_scope(sidebar::git::changes::diff_tab_view(
+                state,
+                state.tokens()
+            ))
         ]
     } else if active_tab.is_example() {
         // Bruno's example tab replaces the URL row and both panes
@@ -394,7 +407,8 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     }));
     // No send chord over the variables editor or an example tab:
     // Ctrl+Enter there must not fire a request.
-    let guard = if env_editor || file_editor || active_tab.is_example() {
+    let guard = if env_editor || file_editor || active_tab.is_example() || active_tab.is_git_diff()
+    {
         guard.without_send()
     } else {
         guard

@@ -1105,7 +1105,9 @@ pub enum GitMsg {
     /// Discard the file the panel asked about.
     ConfirmDiscard,
     /// Open this file's diff under its row, or close it if it is open.
-    ToggleFileDiff(String),
+    /// Open this file's diff in the editor tab (`IntelliJ`'s Diff Viewer
+    /// from the Commit window); another file retitles the same tab.
+    OpenFileDiff(String),
     DiffLoaded {
         repo: String,
         generation: u64,

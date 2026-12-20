@@ -542,6 +542,11 @@ pub struct RequestTabState {
     /// Set when this tab shows one saved example read-only instead of
     /// editing a request; see [`ExampleTab`].
     pub example: Option<ExampleTab>,
+    /// Set when this tab is the Git diff editor tab (`IntelliJ`'s Diff
+    /// Viewer as an editor tab): the repository path whose diff it
+    /// shows. One such tab at a time; clicking another changed file
+    /// retitles it instead of piling up diff tabs.
+    pub git_diff_path: Option<String>,
     /// A browser `OAuth2` flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
@@ -1092,8 +1097,14 @@ impl RequestTabState {
         self.example.is_some()
     }
 
+    /// Whether this tab is the Git diff editor tab.
+    pub fn is_git_diff(&self) -> bool {
+        self.git_diff_path.is_some()
+    }
+
     pub fn is_pristine(&self) -> bool {
         self.example.is_none()
+            && self.git_diff_path.is_none()
             && self.saved_as.is_none()
             && self.url.trim().is_empty()
             && !self.modified
@@ -1199,6 +1210,7 @@ impl RequestTabState {
             docs_editing: false,
             tag_input: String::new(),
             example: None,
+            git_diff_path: None,
             oauth_in_flight: false,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
             test_editor: NyawitEditor::new(text.test_script, "js", false),
@@ -2004,6 +2016,7 @@ impl RequestTabState {
             active_request_tab: snap.active_request_tab,
             active_response_tab: snap.active_response_tab,
             modified: snap.modified,
+            git_diff_path: snap.git_diff_path,
             ..Self::from_parts(EditorText {
                 url,
                 body: &snap.body,
@@ -2549,6 +2562,32 @@ impl TabManager {
         }
         self.reveal_active();
     }
+
+    /// Opens the Git diff editor tab on `path`, titled `title` (the
+    /// file's friendly name), or retitles and focuses the diff tab
+    /// already open: `IntelliJ` keeps one diff tab whose content
+    /// follows the file picked in the Commit window.
+    pub fn open_git_diff(&mut self, title: String, path: String) {
+        if let Some(idx) = self.tabs.iter().position(RequestTabState::is_git_diff) {
+            self.active = idx;
+            let tab = &mut self.tabs[idx];
+            tab.title = title;
+            tab.git_diff_path = Some(path);
+        } else {
+            let mut tab = RequestTabState::new();
+            tab.title = title;
+            tab.git_diff_path = Some(path);
+            tab.revealed = true;
+            if self.shows_start() {
+                self.tabs[0] = tab;
+                self.active = 0;
+            } else {
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+            }
+        }
+        self.reveal_active();
+    }
 }
 
 // ── Serialisable snapshot for session persistence ─────────────────────────────
@@ -2623,6 +2662,10 @@ pub struct TabSnapshot {
     /// as that example tab, not as an editable draft of its request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<ExampleTabSnapshot>,
+    /// Set when the tab was the Git diff editor tab; it reopens on
+    /// that file's diff, read again from git.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_diff_path: Option<String>,
 }
 
 /// The persisted half of an [`ExampleTab`]; its editors rebuild on open.
@@ -2699,6 +2742,7 @@ impl From<&RequestTabState> for TabSnapshot {
                 example: e.example.clone(),
                 show_headers: e.show_headers,
             }),
+            git_diff_path: t.git_diff_path.clone(),
         }
     }
 }
@@ -3314,6 +3358,41 @@ mod example_tab_tests {
         tabs.open_request(&req);
         assert_eq!(tabs.tabs.len(), 3);
         assert!(!tabs.active_tab().is_example());
+    }
+
+    #[test]
+    fn one_git_diff_tab_follows_the_picked_file() {
+        let mut tabs = TabManager::default();
+        tabs.open_git_diff(
+            "Acme / auth / login".into(),
+            "collections/Acme/auth/login.yml".into(),
+        );
+        assert_eq!(tabs.tabs.len(), 1, "the start placeholder becomes it");
+        assert!(tabs.active_tab().is_git_diff());
+        assert_eq!(tabs.active_tab().title, "Acme / auth / login");
+        assert!(!tabs.active_tab().is_pristine());
+        assert!(!tabs.active_tab().modified);
+
+        tabs.new_tab();
+        tabs.open_git_diff("Acme / logout".into(), "collections/Acme/logout.yml".into());
+        assert_eq!(tabs.tabs.len(), 2, "no second diff tab piles up");
+        assert!(tabs.active_tab().is_git_diff(), "the diff tab is focused");
+        assert_eq!(tabs.active_tab().title, "Acme / logout");
+        assert_eq!(
+            tabs.active_tab().git_diff_path.as_deref(),
+            Some("collections/Acme/logout.yml")
+        );
+
+        // The session round trip reopens it as a diff tab on its file.
+        let snap: TabSnapshot = tabs.active_tab().into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        let restored = RequestTabState::from_snapshot(decoded);
+        assert!(restored.is_git_diff());
+        assert_eq!(
+            restored.git_diff_path.as_deref(),
+            Some("collections/Acme/logout.yml")
+        );
     }
 
     #[test]

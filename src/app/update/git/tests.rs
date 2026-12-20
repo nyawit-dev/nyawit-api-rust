@@ -1058,3 +1058,43 @@ fn a_commit_waits_until_conflicts_are_settled() {
         state.status_message
     );
 }
+
+#[test]
+fn picking_a_changed_file_opens_the_one_diff_editor_tab() {
+    let (mut state, _dir) = app("git-diff-tab");
+    settle(
+        &mut state,
+        GitMsg::OpenFileDiff("collections/Acme/auth/login.yml".into()),
+    );
+    let tab = state.tabs.active_tab();
+    assert!(tab.is_git_diff(), "the diff opens as an editor tab");
+    assert_eq!(tab.title, "Acme / auth / login", "titled by friendly name");
+    assert_eq!(
+        state.git_diff.as_ref().map(|d| d.path.as_str()),
+        Some("collections/Acme/auth/login.yml")
+    );
+    let tabs = state.tabs.tabs.len();
+
+    // Another file retitles the same tab, IntelliJ-style.
+    settle(
+        &mut state,
+        GitMsg::OpenFileDiff("collections/Acme/logout.yml".into()),
+    );
+    assert_eq!(state.tabs.tabs.len(), tabs, "no second diff tab");
+    assert_eq!(state.tabs.active_tab().title, "Acme / logout");
+
+    // Closing the tab closes the diff with it.
+    let id = state.tabs.active_tab().id.clone();
+    send(
+        &mut state,
+        Message::Request(crate::message::RequestMsg::CloseTab(id)),
+    );
+    assert!(state.git_diff.is_none());
+    assert!(
+        !state
+            .tabs
+            .tabs
+            .iter()
+            .any(crate::state::tabs::RequestTabState::is_git_diff)
+    );
+}

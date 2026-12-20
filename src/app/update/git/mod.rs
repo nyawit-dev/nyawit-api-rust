@@ -320,9 +320,19 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
                 staged: false,
             }
         }
-        GitMsg::ToggleFileDiff(path) => {
+        GitMsg::OpenFileDiff(path) => {
+            // IntelliJ's Commit window: the file opens in the one diff
+            // editor tab, titled with its friendly name; picking
+            // another file retitles that tab instead of adding one.
+            let title = crate::ui::sidebar::git::changes::change_label(
+                &path,
+                &state.collections,
+                &state.sidebar.git_removed_names,
+            );
+            state.tabs.open_git_diff(title, path.clone());
+            state.sidebar.close_environment_editor();
             if state.git_diff.as_ref().is_some_and(|d| d.path == path) {
-                state.git_diff = None;
+                // Already read (or loading): just bring the tab up.
                 return Task::none();
             }
             state.git_diff = Some(GitFileDiff {

@@ -1,8 +1,10 @@
 //! Source control for the active repository, after `IntelliJ`'s Git
 //! windows: grouped changes with a commit box under them, the branch
-//! popup, the Log, and the list of repositories.
+//! popup, the Log, and the list of repositories. The list stays in
+//! the sidebar; a file's diff opens in the editor tab
+//! ([`changes::diff_tab_view`]), as `IntelliJ`'s Diff Viewer does.
 
-mod changes;
+pub(crate) mod changes;
 mod prompts;
 mod repos;
 

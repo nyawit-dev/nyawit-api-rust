@@ -9,11 +9,11 @@ use crate::message::{GitMsg, Message};
 use crate::services::vcs::FileChange;
 use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::icon_button::{IconSize, icon_button};
-use crate::ui::components::{field, scroll, tooltip};
+use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
-    CONTROL_SM, HAIRLINE, MONO, RADIUS_SM, RADIUS_XS, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS,
-    TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
+    CONTROL_SM, HAIRLINE, MONO, RADIUS_XS, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION,
+    TEXT_LG, TEXT_MD, TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured};
 
@@ -25,10 +25,8 @@ const LEGACY_GLOBAL_SCRIPTS_FILE: &str = "global.json";
 const COMMITS_SHOWN: usize = 40;
 const CHANGES_SHOWN: usize = 80;
 const COMMIT_FILES_SHOWN: usize = 80;
-const DIFF_HEIGHT: f32 = 160.0;
-/// The two diff columns together; wider than the sidebar on purpose, so
-/// each side stays readable and the pair scrolls sideways.
-const DIFF_WIDTH: f32 = 560.0;
+/// The diff editor tab's line-number gutter, each side.
+const DIFF_GUTTER: f32 = 40.0;
 /// Diff lines rendered; beyond this the diff view says how many it left out.
 const DIFF_LINES_SHOWN: usize = 400;
 /// Hash characters shown per commit.
@@ -176,7 +174,6 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
         list = list.push(note(t, "Nothing to commit"));
     }
     let mut shown = 0;
-    let mut diff_shown = false;
     for (group, files) in grouped(changes) {
         if shown >= CHANGES_SHOWN {
             break;
@@ -191,12 +188,6 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             }
             shown += 1;
             list = list.push(change_row(state, t, change, busy));
-            if let Some(diff) = &state.git_diff
-                && diff.path == change.path
-            {
-                list = list.push(diff_view(t, &diff.text));
-                diff_shown = true;
-            }
         }
     }
     if changes.len() > shown && shown >= CHANGES_SHOWN {
@@ -204,10 +195,6 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             t,
             format!("… and {} more", changes.len() - shown),
         ));
-    }
-    // The open diff's row is folded or past the shown changes; it still shows.
-    if !diff_shown && let Some(diff) = &state.git_diff {
-        list = list.push(diff_view(t, &diff.text));
     }
     list.into()
 }
@@ -283,7 +270,7 @@ fn group_header<'a>(
 }
 
 /// One changed file: its stage checkbox, state badge and name (clicking
-/// the name opens the file's diff), and a discard button. A conflicted
+/// the name opens the file's diff in the editor tab), and a discard button. A conflicted
 /// file is settled in the Conflicts list, not staged or discarded here.
 fn change_row<'a>(
     state: &AppState,
@@ -325,6 +312,12 @@ fn change_row<'a>(
         "Discard changes",
         None,
     );
+    // The file whose diff the editor tab shows stays marked, as the
+    // selected file in IntelliJ's Commit window does.
+    let selected = state
+        .git_diff
+        .as_ref()
+        .is_some_and(|diff| diff.path == change.path);
     container(
         row![
             check,
@@ -347,6 +340,10 @@ fn change_row<'a>(
         ..Padding::ZERO
     })
     .align_y(Alignment::Center)
+    .style(move |_| container::Style {
+        background: selected.then_some(Background::Color(t.hover)),
+        ..Default::default()
+    })
     .into()
 }
 
@@ -377,7 +374,7 @@ fn name_button<'a>(
     .width(Length::Fill)
     .padding(0)
     .style(iced::widget::button::text)
-    .on_press(Message::Git(GitMsg::ToggleFileDiff(change.path.clone())));
+    .on_press(Message::Git(GitMsg::OpenFileDiff(change.path.clone())));
     tooltip::tooltip(t, name, change.path.clone(), None)
 }
 
@@ -445,21 +442,30 @@ fn diff_line_kind(line: &str) -> DiffLine {
     }
 }
 
+/// One side of a diff row: its line number in that side's file and
+/// the line itself.
+type DiffSide = Option<(usize, String)>;
+
 /// One row of the side-by-side diff: a full-width header, or the old
 /// line beside the new one (`None` where a side has no line).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DiffRow {
     Span(String, DiffLine),
-    Pair(Option<String>, Option<String>),
+    Pair(DiffSide, DiffSide),
 }
 
 /// A unified diff as side-by-side rows: removed lines pair with the
-/// added lines that follow them, context sits on both sides.
+/// added lines that follow them, context sits on both sides, and each
+/// side carries its own line numbers from the hunk headers, as in
+/// `IntelliJ`'s Diff Viewer.
 fn diff_rows(diff: &str) -> Vec<DiffRow> {
     let mut rows = Vec::new();
-    let mut removed: Vec<String> = Vec::new();
-    let mut added: Vec<String> = Vec::new();
-    let flush = |rows: &mut Vec<DiffRow>, removed: &mut Vec<String>, added: &mut Vec<String>| {
+    let mut removed: Vec<(usize, String)> = Vec::new();
+    let mut added: Vec<(usize, String)> = Vec::new();
+    let (mut old_no, mut new_no) = (0usize, 0usize);
+    let flush = |rows: &mut Vec<DiffRow>,
+                 removed: &mut Vec<(usize, String)>,
+                 added: &mut Vec<(usize, String)>| {
         let pairs = removed.len().max(added.len());
         let mut removed = removed.drain(..);
         let mut added = added.drain(..);
@@ -469,15 +475,32 @@ fn diff_rows(diff: &str) -> Vec<DiffRow> {
     };
     for line in diff.lines() {
         match diff_line_kind(line) {
-            DiffLine::Removed => removed.push(line[1..].to_owned()),
-            DiffLine::Added => added.push(line[1..].to_owned()),
+            DiffLine::Removed => {
+                removed.push((old_no, line[1..].to_owned()));
+                old_no += 1;
+            }
+            DiffLine::Added => {
+                added.push((new_no, line[1..].to_owned()));
+                new_no += 1;
+            }
             DiffLine::Context => {
                 flush(&mut rows, &mut removed, &mut added);
                 let text = line.strip_prefix(' ').unwrap_or(line).to_owned();
-                rows.push(DiffRow::Pair(Some(text.clone()), Some(text)));
+                rows.push(DiffRow::Pair(
+                    Some((old_no, text.clone())),
+                    Some((new_no, text)),
+                ));
+                old_no += 1;
+                new_no += 1;
             }
             kind @ (DiffLine::Hunk | DiffLine::Header) => {
                 flush(&mut rows, &mut removed, &mut added);
+                if kind == DiffLine::Hunk
+                    && let Some((old_start, new_start)) = hunk_starts(line)
+                {
+                    old_no = old_start;
+                    new_no = new_start;
+                }
                 rows.push(DiffRow::Span(line.to_owned(), kind));
             }
         }
@@ -486,13 +509,26 @@ fn diff_rows(diff: &str) -> Vec<DiffRow> {
     rows
 }
 
+/// The first old and new line numbers of a `@@ -a,b +c,d @@` header.
+fn hunk_starts(line: &str) -> Option<(usize, usize)> {
+    let mut starts = line.split_whitespace().filter_map(|part| {
+        let number = part[1..].split(',').next()?;
+        match part.as_bytes().first() {
+            Some(b'-') => Some((true, number.parse().ok()?)),
+            Some(b'+') => Some((false, number.parse().ok()?)),
+            _ => None,
+        }
+    });
+    let (old, new) = (starts.next()?, starts.next()?);
+    (old.0 && !new.0).then_some((old.1, new.1))
+}
+
 /// The request fields a YAML diff touched, in plain words: "URL",
 /// "Method", "Headers"… Read from the keys on changed lines.
 fn changed_fields(diff: &str) -> Vec<String> {
     const KNOWN: &[(&str, &str)] = &[
         ("url", "URL"),
         ("method", "Method"),
-        ("name", "Name"),
         ("headers", "Headers"),
         ("params", "Params"),
         ("query", "Params"),
@@ -520,15 +556,15 @@ fn changed_fields(diff: &str) -> Vec<String> {
         if key.is_empty() || key.contains(char::is_whitespace) {
             continue;
         }
-        let label = KNOWN.iter().find(|(known, _)| *known == key).map_or_else(
-            || {
-                let mut chars = key.chars();
-                chars.next().map_or_else(String::new, |first| {
-                    first.to_uppercase().collect::<String>() + chars.as_str()
-                })
-            },
-            |(_, label)| (*label).to_owned(),
-        );
+        // Only the request fields worth naming: a changed header's
+        // own name/value keys would drown the summary in noise.
+        let Some(label) = KNOWN
+            .iter()
+            .find(|(known, _)| *known == key)
+            .map(|(_, label)| (*label).to_owned())
+        else {
+            continue;
+        };
         if !fields.contains(&label) {
             fields.push(label);
         }
@@ -539,108 +575,218 @@ fn changed_fields(diff: &str) -> Vec<String> {
     fields
 }
 
-/// The diff, old on the left and new on the right as in `IntelliJ`, with
-/// the touched request fields named above it. The sidebar is narrow, so
-/// the two columns keep a readable width and scroll sideways together.
-fn diff_view<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
-    let rows = diff_rows(diff);
-    let total = rows.len();
-    let cell = |value: Option<&str>, kind: DiffLine| -> Element<'a, Message> {
-        let (color, background) = match kind {
-            DiffLine::Added => (t.status.success, Some(tint(t.status.success))),
-            DiffLine::Removed => (t.status.error, Some(tint(t.status.error))),
-            DiffLine::Hunk => (t.accent_text, None),
-            DiffLine::Header => (t.text_subtle, None),
-            DiffLine::Context => (t.text_muted, None),
-        };
-        container(
-            text(value.unwrap_or_default().to_owned())
+/// The Git diff editor tab, after `IntelliJ`'s Diff Viewer opened
+/// from the Commit window: the file's friendly name and path, the
+/// touched request fields, then the base version on the left and the
+/// working copy on the right at the main area's full width, each side
+/// with its line numbers. Lines wrap inside their half, so the pair
+/// never scrolls sideways at a reasonable width.
+pub fn diff_tab_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let tab = state.tabs.active_tab();
+    let path = tab.git_diff_path.as_deref().unwrap_or_default();
+    let label = change_label(path, &state.collections, &state.sidebar.git_removed_names);
+    let diff = state
+        .git_diff
+        .as_ref()
+        .filter(|diff| diff.path == path)
+        .map(|diff| diff.text.as_str());
+    let fields = diff.map_or_else(Vec::new, changed_fields);
+    let mut head = column![
+        row![
+            icons::git_branch().size(TEXT_MD).color(t.text_muted),
+            text(label)
+                .size(TEXT_LG)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(t.text),
+            text(path.to_owned())
                 .size(TEXT_CAPTION)
                 .font(MONO)
-                .color(color)
-                .wrapping(iced_core::text::Wrapping::None),
+                .color(t.text_subtle),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(SPACE_XS);
+    if !fields.is_empty() {
+        head = head.push(
+            text(format!("Changed: {}", fields.join(", ")))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        );
+    }
+    let header = container(head).padding([SPACE_MD, SPACE_LG]);
+    let body: Element<'a, Message> = match diff {
+        Some(text) if text.starts_with("diff --git") || text.contains("\n@@") => diff_body(t, text),
+        Some(text) => diff_note(t, text.to_owned()),
+        None => diff_note(
+            t,
+            "Pick a changed file in Source control to see its diff.".to_owned(),
+        ),
+    };
+    column![header, hairline(t), body]
+        .height(Length::Fill)
+        .into()
+}
+
+/// A centred note in place of a diff: loading, nothing changed, or no
+/// file picked yet.
+fn diff_note<'a>(t: &'static Tokens, message: String) -> Element<'a, Message> {
+    container(text(message).size(TEXT_MD).color(t.text_muted))
+        .center(Length::Fill)
+        .into()
+}
+
+/// The two diff halves under their Before/After titles, scrolling
+/// together vertically as one aligned pair.
+fn diff_body<'a>(t: &'static Tokens, diff: &'a str) -> Element<'a, Message> {
+    let rows = diff_rows(diff);
+    let total = rows.len();
+    let title = |label: &'static str| {
+        container(
+            text(label)
+                .size(TEXT_CAPTION)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(t.text_subtle),
         )
         .width(Length::FillPortion(1))
-        .padding([0.0, SPACE_XS])
-        .style(move |_| container::Style {
-            background: background.map(Background::Color),
-            ..Default::default()
-        })
-        .into()
+        .padding([SPACE_XS, SPACE_LG])
     };
-    let mut body = column![].spacing(0).width(DIFF_WIDTH);
-    body = body.push(
-        row![
-            container(
-                text("Before")
-                    .size(TEXT_CAPTION)
-                    .font(crate::ui::theme::UI_FONT_MEDIUM)
-                    .color(t.text_subtle),
-            )
-            .width(Length::FillPortion(1))
-            .padding([SPACE_XS, SPACE_XS]),
-            container(
-                text("After")
-                    .size(TEXT_CAPTION)
-                    .font(crate::ui::theme::UI_FONT_MEDIUM)
-                    .color(t.text_subtle),
-            )
-            .width(Length::FillPortion(1))
-            .padding([SPACE_XS, SPACE_XS]),
-        ]
-        .spacing(SPACE_XS),
-    );
-    for row in rows.iter().take(DIFF_LINES_SHOWN) {
+    let titles = row![title("Before"), title("After")];
+    let mut body = column![].spacing(0).width(Length::Fill);
+    for row in rows.into_iter().take(DIFF_LINES_SHOWN) {
         body = body.push(match row {
-            DiffRow::Span(line, kind) => cell(Some(line), *kind),
+            DiffRow::Span(line, kind) => diff_span(t, line, kind),
             DiffRow::Pair(left, right) => {
-                let left_kind = if left.is_some() && left != right {
+                // Compared by text alone: the two sides' line numbers
+                // drift apart after the first insertion, and a context
+                // line must not turn red/green for that.
+                let same = match (&left, &right) {
+                    (Some((_, old)), Some((_, new))) => old == new,
+                    _ => false,
+                };
+                let left_kind = if left.is_some() && !same {
                     DiffLine::Removed
                 } else {
                     DiffLine::Context
                 };
-                let right_kind = if right.is_some() && left != right {
+                let right_kind = if right.is_some() && !same {
                     DiffLine::Added
                 } else {
                     DiffLine::Context
                 };
                 row![
-                    cell(left.as_deref(), left_kind),
-                    cell(right.as_deref(), right_kind),
+                    diff_cell(t, left, left_kind),
+                    diff_cell(t, right, right_kind)
                 ]
-                .spacing(SPACE_XS)
                 .into()
             }
         });
     }
     if total > DIFF_LINES_SHOWN {
         body = body.push(
-            text(format!("… {} more lines", total - DIFF_LINES_SHOWN))
-                .size(TEXT_CAPTION)
+            container(
+                text(format!("\u{2026} {} more lines", total - DIFF_LINES_SHOWN))
+                    .size(TEXT_SM)
+                    .font(MONO)
+                    .color(t.text_subtle),
+            )
+            .padding([SPACE_MD, SPACE_LG]),
+        );
+    }
+    // The centre rule overlays the pair: a Fill-height separator
+    // inside the scrollable would stretch every row to the viewport.
+    let centre = container(
+        container(Space::new().width(HAIRLINE).height(Length::Fill)).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(t.border)),
+                ..Default::default()
+            }
+        }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center);
+    iced::widget::stack![
+        column![
+            titles,
+            hairline(t),
+            scroll::vertical(t, body).height(Length::Fill),
+        ]
+        .height(Length::Fill),
+        centre,
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+/// One diff line in its half: the gutter number, then the line,
+/// wrapped to the half's width.
+fn diff_cell<'a>(t: &'static Tokens, side: DiffSide, kind: DiffLine) -> Element<'a, Message> {
+    let (color, background) = match kind {
+        DiffLine::Added => (t.status.success, Some(tint(t.status.success))),
+        DiffLine::Removed => (t.status.error, Some(tint(t.status.error))),
+        _ => (t.text_muted, None),
+    };
+    let number = side.as_ref().map_or_else(String::new, |(number, _)| {
+        if *number == 0 {
+            String::new()
+        } else {
+            number.to_string()
+        }
+    });
+    let line = side.map_or_else(String::new, |(_, line)| line);
+    container(
+        row![
+            container(
+                text(number)
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(t.text_subtle)
+                    .align_x(Alignment::End),
+            )
+            .width(DIFF_GUTTER)
+            .padding(Padding {
+                right: SPACE_MD,
+                ..Padding::ZERO
+            }),
+            text(line)
+                .size(TEXT_SM)
                 .font(MONO)
-                .color(t.text_subtle),
-        );
-    }
-    let scrolled = scroll::both(t, container(body).padding(SPACE_MD)).height(DIFF_HEIGHT);
-    let mut outer = column![].spacing(SPACE_XS);
-    let fields = changed_fields(diff);
-    if !fields.is_empty() {
-        outer = outer.push(
-            text(format!("Changed: {}", fields.join(", ")))
-                .size(TEXT_CAPTION)
-                .color(t.text_muted),
-        );
-    }
-    outer = outer.push(container(scrolled).style(move |_| container::Style {
-        background: Some(Background::Color(t.surface)),
-        border: Border {
-            color: t.border,
-            width: 1.0,
-            radius: RADIUS_SM.into(),
-        },
+                .color(color)
+                .wrapping(iced_core::text::Wrapping::WordOrGlyph)
+                .width(Length::Fill),
+        ]
+        .spacing(0),
+    )
+    .width(Length::FillPortion(1))
+    .padding([1.0, SPACE_XS])
+    .style(move |_| container::Style {
+        background: background.map(Background::Color),
         ..Default::default()
-    }));
-    container(outer).padding([SPACE_XS, SPACE_LG]).into()
+    })
+    .into()
+}
+
+/// A hunk or file header across both halves.
+fn diff_span<'a>(t: &'static Tokens, line: String, kind: DiffLine) -> Element<'a, Message> {
+    let color = match kind {
+        DiffLine::Hunk => t.accent_text,
+        _ => t.text_subtle,
+    };
+    container(
+        text(line)
+            .size(TEXT_CAPTION)
+            .font(MONO)
+            .color(color)
+            .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+    )
+    .width(Length::Fill)
+    .padding([SPACE_XS, SPACE_LG])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.surface)),
+        ..Default::default()
+    })
+    .into()
 }
 
 /// A status color as a faint row tint.
@@ -1127,13 +1273,16 @@ mod tests {
         assert!(matches!(rows[3], DiffRow::Span(_, DiffLine::Hunk)));
         assert_eq!(
             rows[4],
-            DiffRow::Pair(Some("name: login".into()), Some("name: login".into()))
+            DiffRow::Pair(
+                Some((1, "name: login".into())),
+                Some((1, "name: login".into()))
+            )
         );
         assert_eq!(
             rows[5],
             DiffRow::Pair(
-                Some("url: https://old".into()),
-                Some("url: https://new".into())
+                Some((2, "url: https://old".into())),
+                Some((2, "url: https://new".into()))
             )
         );
         // Uneven blocks leave the short side empty.
@@ -1141,8 +1290,8 @@ mod tests {
         assert_eq!(
             rows,
             [
-                DiffRow::Pair(Some("a".into()), Some("c".into())),
-                DiffRow::Pair(Some("b".into()), None),
+                DiffRow::Pair(Some((0, "a".into())), Some((0, "c".into()))),
+                DiffRow::Pair(Some((1, "b".into())), None),
             ]
         );
     }
@@ -1150,7 +1299,7 @@ mod tests {
     #[test]
     fn changed_fields_name_the_request_parts() {
         let diff = "-url: https://old\n+url: https://new\n-method: GET\n+method: POST\n headers:\n-  Accept: a\n+  Accept: b\n";
-        assert_eq!(changed_fields(diff), ["URL", "Method", "Accept"]);
+        assert_eq!(changed_fields(diff), ["URL", "Method"]);
         assert!(changed_fields(" name: login\n").is_empty());
     }
 

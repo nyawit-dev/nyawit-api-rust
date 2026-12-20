@@ -159,6 +159,7 @@ pub fn full_tab() -> TabSnapshot {
         description: r.description.clone(),
         tags: r.tags.clone(),
         example: None,
+        git_diff_path: None,
         pre_request_script: r.pre_request_script,
         test_script: r.test_script,
         saved_as: Some((COLLECTION_ID.into(), r.id)),
@@ -215,6 +216,7 @@ pub fn scratch_tab() -> TabSnapshot {
         description: String::new(),
         tags: Vec::new(),
         example: None,
+        git_diff_path: None,
     }
 }
 

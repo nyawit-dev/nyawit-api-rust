@@ -104,7 +104,21 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
     } else {
         Task::none()
     };
+    // A restored diff tab (or Source control panel) needs the full
+    // git state, not just the branch name.
+    let git_refresh = if state
+        .tabs
+        .tabs
+        .iter()
+        .any(crate::state::tabs::RequestTabState::is_git_diff)
+        || state.sidebar.panel == crate::message::SidebarPanel::Git
+    {
+        Task::done(Message::Git(crate::message::GitMsg::Refresh))
+    } else {
+        Task::none()
+    };
     Task::batch([
+        git_refresh,
         update_check,
         // Search metadata indexes in the background, VS Code style: the
         // tree is already up from the shallow load.
@@ -609,6 +623,20 @@ pub(crate) fn load_workspace(
 /// format carry UUIDs, identity is the file's place now, and a tab whose
 /// saved request no longer exists by id reattaches to the request it
 /// matches by name and content — same-named duplicates included.
+/// The diff a restored Git diff tab reopens on: the tab carries the
+/// file, the diff itself is read again by the next git refresh.
+pub(crate) fn restored_git_diff(
+    tabs: &crate::state::tabs::TabManager,
+) -> Option<crate::state::git::GitFileDiff> {
+    tabs.tabs
+        .iter()
+        .find_map(|tab| tab.git_diff_path.clone())
+        .map(|path| crate::state::git::GitFileDiff {
+            path,
+            text: "Loading diff…".to_owned(),
+        })
+}
+
 pub(crate) fn tabs_from_session(
     requests: &HashMap<String, Vec<SavedRequest>>,
     session: &mut Option<AppSession>,
@@ -1234,6 +1262,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         ..
     } = loaded;
     let tabs = tabs_from_session(&requests, &mut session);
+    let git_diff = tabs.as_ref().and_then(restored_git_diff);
     let storage_error = registry_error.or(storage_error);
 
     let git_repos = if full {
@@ -1295,7 +1324,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         git_commit_message: String::new(),
         git_remote_input: String::new(),
         git_new_branch: String::new(),
-        git_diff: None,
+        git_diff,
         git,
         git_repos,
         git_active_repo,

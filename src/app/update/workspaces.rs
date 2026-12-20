@@ -707,7 +707,8 @@ pub(super) fn apply(
     state.git_commit_message.clear();
     state.git_remote_input.clear();
     state.git_new_branch.clear();
-    state.git_diff = None;
+    // A restored diff tab reopens on its file; the next refresh reads it.
+    state.git_diff = crate::app::boot::restored_git_diff(&state.tabs);
     state.git = crate::state::git::GitPanel::load(&state.data_dir);
     crate::services::repos::WORKSPACE_ID.clone_into(&mut state.git_active_repo);
     state.git_repo_summaries.clear();

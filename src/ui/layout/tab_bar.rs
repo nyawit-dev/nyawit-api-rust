@@ -49,8 +49,9 @@ const MENU_WIDTH: f32 = 400.0;
 /// What a tab is called: a saved request's name, else its URL without the
 /// scheme (which is the same on every tab), else its title.
 pub(crate) fn tab_label(tab: &RequestTabState) -> &str {
-    // An example tab is called by the example's name, never its URL.
-    if tab.is_example() {
+    // An example tab is called by the example's name, never its URL;
+    // a Git diff tab by the file's friendly name.
+    if tab.is_example() || tab.is_git_diff() {
         return tab.title.as_str();
     }
     let url = tab.url.trim();
@@ -94,7 +95,9 @@ fn method_text(tab: &RequestTabState) -> &str {
 /// A dot instead of the close button: edits not yet saved, or a request
 /// that was never saved at all.
 pub(crate) fn has_unsaved_changes(tab: &RequestTabState) -> bool {
-    !tab.is_example() && (tab.modified || (tab.saved_as.is_none() && !tab.url.trim().is_empty()))
+    !tab.is_example()
+        && !tab.is_git_diff()
+        && (tab.modified || (tab.saved_as.is_none() && !tab.url.trim().is_empty()))
 }
 
 /// The tab width for a title `title_width` wide, and the title's budget.
@@ -107,7 +110,13 @@ fn tab_geometry(method_width: f32, title_width: f32) -> (f32, f32) {
 
 fn label_key(tab: &RequestTabState) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (tab_label(tab), method_text(tab), tab.is_example()).hash(&mut h);
+    (
+        tab_label(tab),
+        method_text(tab),
+        tab.is_example(),
+        tab.is_git_diff(),
+    )
+        .hash(&mut h);
     h.finish()
 }
 
@@ -118,8 +127,8 @@ pub(crate) fn sync_strip_labels(tabs: &mut TabManager) {
         if tab.strip_label.key == key && key != 0 {
             continue;
         }
-        // An example tab leads with its icon, not a method.
-        let method = if tab.is_example() {
+        // An example or Git diff tab leads with its icon, not a method.
+        let method = if tab.is_example() || tab.is_git_diff() {
             ICON_MD
         } else {
             Measured::new(method_text(tab), TEXT_CAPTION, Face::Mono).width()
@@ -308,7 +317,11 @@ fn tab_view<'a>(
     let label = &tab.strip_label;
     let method_color = t.method_color(method_text(tab));
     let lead = || -> Element<'a, Message> {
-        if tab.is_example() {
+        if tab.is_git_diff() {
+            container(icons::git_branch().size(ICON_MD).color(t.text_muted))
+                .width(ICON_MD)
+                .into()
+        } else if tab.is_example() {
             container(icons::example().size(ICON_MD).color(t.text_muted))
                 .width(ICON_MD)
                 .into()
@@ -356,11 +369,12 @@ fn tab_view<'a>(
         .width(label.width)
         .height(TAB_STRIP_HEIGHT)
         .style(move |_| tab_style(t, active, index == 0));
-    let card: Element<'a, Message> = if label.cut || is_named(tab) || tab.is_example() {
-        tooltip(t, card, tab_hover_text(tab), None)
-    } else {
-        card.into()
-    };
+    let card: Element<'a, Message> =
+        if label.cut || is_named(tab) || tab.is_example() || tab.is_git_diff() {
+            tooltip(t, card, tab_hover_text(tab), None)
+        } else {
+            card.into()
+        };
     mouse_area(card)
         .on_press(Message::Request(RequestMsg::SwitchTab(index)))
         .on_middle_press(Message::Request(RequestMsg::CloseTab(tab.id.clone())))
@@ -371,6 +385,9 @@ fn tab_view<'a>(
 fn tab_hover_text(tab: &RequestTabState) -> String {
     if let Some(example) = &tab.example {
         return format!("{} / {}", example.request_name, example.example.name);
+    }
+    if let Some(path) = &tab.git_diff_path {
+        return format!("{} — diff\n{path}", tab.title);
     }
     let url = crate::services::format::head_capped(tab.url.trim(), crate::consts::HOVER_TIP_BYTES);
     if is_named(tab) && !url.is_empty() {
@@ -468,7 +485,15 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             .iter()
             .enumerate()
             .map(|(i, tab)| {
-                let method: Element<'a, Message> = if tab.is_example() {
+                let method: Element<'a, Message> = if tab.is_git_diff() {
+                    container(
+                        icons::git_branch()
+                            .size(ICON_MD)
+                            .color(t.on_raised.text_muted),
+                    )
+                    .width(*METHOD_COLUMN)
+                    .into()
+                } else if tab.is_example() {
                     container(icons::example().size(ICON_MD).color(t.on_raised.text_muted))
                         .width(*METHOD_COLUMN)
                         .into()
