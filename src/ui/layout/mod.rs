@@ -48,8 +48,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     if custom_frame {
         frame = frame.push(title_bar::view(state, t));
     }
+    frame = frame.push(body);
+    // IntelliJ's Git tool window: along the bottom, above the status
+    // bar, apart from the Commit window in the sidebar.
+    if let Some(git_window) = sidebar::git::bottom::view(state) {
+        frame = frame.push(hairline(t)).push(git_window);
+    }
     frame = frame
-        .push(body)
         .push(hairline(t))
         .push(status_bar::status_bar(state, t));
     let root = crate::ui::widgets::resize_frame::resize_frame(
@@ -74,6 +79,33 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         Some(popover) => iced::widget::stack![root, popover].into(),
         None => root,
     };
+    // The branch popup floats above the status bar's branch widget,
+    // bottom-left, as IntelliJ's branches popup does. Esc or the
+    // widget itself closes it; clicks inside never dismiss it, so the
+    // new-branch field stays usable.
+    let root: Element<Message> = if state.git.branch_popup_open {
+        let popup = container(column![
+            Space::new().height(Length::Fill),
+            row![
+                sidebar::git::branch_popup(state, t),
+                Space::new().width(Length::Fill)
+            ],
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            left: crate::ui::theme::SPACE_LG,
+            bottom: crate::ui::theme::STATUS_BAR_HEIGHT + crate::ui::theme::SPACE_MD,
+            ..iced::Padding::ZERO
+        });
+        let popup = crate::ui::widgets::overlay::escape_catcher(
+            popup,
+            Message::Git(crate::message::GitMsg::ToggleBranchPopup),
+        );
+        iced::widget::stack![root, popup].into()
+    } else {
+        root
+    };
     let modal = if let Some(modal) = dialogs::collection::collection_modal(state) {
         modal
     } else if state.palette_open {
@@ -84,6 +116,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::close_confirm_dialog(state)
     } else if state.git_restore_confirm.is_some() {
         dialogs::restore_confirm_dialog(state)
+    } else if let Some(dialog) = sidebar::git::dialog(state, t) {
+        // Push / Pull and the other Git questions: dialogs of their
+        // own, asked from the status bar — not cards in the Commit
+        // panel.
+        dialog
+    } else if let Some(dialog) = sidebar::git::conflict_dialog(state, t) {
+        dialog
     } else if state.export_dialog_collection.is_some() {
         dialogs::export_dialog(state)
     } else if state.sidebar.import_clash.is_some() {

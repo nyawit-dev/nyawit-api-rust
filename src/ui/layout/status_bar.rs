@@ -4,11 +4,13 @@ use iced::widget::{container, row, text};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::message::{AppMsg, Message};
-use crate::ui::components::tooltip::tooltip_at;
+use crate::message::{AppMsg, GitMsg, Message};
+use crate::ui::components::icon_button::{IconSize, icon_button};
+use crate::ui::components::tooltip::{tooltip, tooltip_at};
 use crate::ui::icons;
 use crate::ui::theme::{
-    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, STATUS_BAR_HEIGHT, TEXT_SM, Tokens,
+    HAIRLINE, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, STATUS_BAR_HEIGHT, TEXT_CAPTION,
+    TEXT_SM, Tokens,
 };
 use crate::ui::widgets::toast_timer::toast_timer;
 
@@ -117,20 +119,80 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
     }
 }
 
-/// The bottom bar: the current branch and any status line on the left,
-/// the update chip on the right.
+/// The bottom bar, carrying Git's widgets as `IntelliJ`'s status bar
+/// does: the branch (click for the branch popup), ahead/behind with
+/// Pull and Push (each asking in its own dialog), a conflicts flag
+/// when files wait to be settled, and the Log toggle for the bottom
+/// Git tool window. Any status line follows; the update chip sits on
+/// the right.
 pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let mut left = row![].spacing(SPACE_XL).align_y(Alignment::Center);
+    let mut left = row![].spacing(SPACE_MD).align_y(Alignment::Center);
     if let Some(branch) = &state.git_branch {
-        left = left.push(
-            row![
-                icons::git_branch().size(TEXT_SM),
-                text(branch.as_str()).size(TEXT_SM),
-            ]
-            .spacing(SPACE_XS + 2.0)
-            .align_y(Alignment::Center),
-        );
+        left = left.push(branch_widget(state, t, branch));
     }
+    if let Some(status) = state
+        .git_status
+        .as_ref()
+        .filter(|status| status.remote_url.is_some())
+    {
+        let idle = !state.git.jobs.is_busy();
+        left = left.push(
+            text(crate::ui::sidebar::git::sync_counts(
+                status.ahead,
+                status.behind,
+            ))
+            .size(TEXT_SM)
+            .color(t.text_muted),
+        );
+        left = left.push(tooltip(
+            t,
+            icon_button(t, icons::pull(), IconSize::Small)
+                .on_press_maybe(idle.then_some(Message::Git(GitMsg::AskPull))),
+            "Pull (update from remote)",
+            None,
+        ));
+        left = left.push(tooltip(
+            t,
+            icon_button(t, icons::push(), IconSize::Small)
+                .on_press_maybe(idle.then_some(Message::Git(GitMsg::AskPush))),
+            "Push (send to remote)",
+            None,
+        ));
+    }
+    if let Some(first) = state.git.conflicts.first() {
+        let count = state.git.conflicts.len();
+        left = left.push(tooltip(
+            t,
+            iced::widget::button(
+                row![
+                    icons::alert().size(TEXT_SM).color(t.status.error),
+                    text(format!("{count} conflict(s)"))
+                        .size(TEXT_SM)
+                        .color(t.status.error),
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+            )
+            .padding([2.0, SPACE_MD])
+            .style(move |_, status| {
+                use iced::widget::button::Status;
+                iced::widget::button::Style {
+                    background: matches!(status, Status::Hovered | Status::Pressed)
+                        .then_some(Background::Color(t.hover)),
+                    text_color: t.status.error,
+                    border: iced::Border {
+                        radius: RADIUS_SM.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::Git(GitMsg::OpenConflict(first.path.clone()))),
+            "Files changed on both sides — click to settle the first one",
+            None,
+        ));
+    }
+    left = left.push(log_toggle(state, t));
     if let Some(error) = &state.storage_error {
         left = left.push(status_line(error, Tone::Error, t));
     }
@@ -160,6 +222,74 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         })
         .width(Length::Fill)
         .into()
+}
+
+/// The branch widget: the current branch, opening the branch popup
+/// above the status bar on click.
+fn branch_widget<'a>(state: &'a AppState, t: &'a Tokens, branch: &'a str) -> Element<'a, Message> {
+    let open = state.git.branch_popup_open;
+    tooltip(
+        t,
+        iced::widget::button(
+            row![
+                icons::git_branch().size(TEXT_SM).color(t.text_muted),
+                text(branch).size(TEXT_SM).font(MONO).color(t.text),
+                icons::chevron_up().size(TEXT_CAPTION).color(t.text_muted),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        )
+        .padding([2.0, SPACE_MD])
+        .style(move |_, status| {
+            use iced::widget::button::Status;
+            iced::widget::button::Style {
+                background: (open || matches!(status, Status::Hovered | Status::Pressed))
+                    .then_some(Background::Color(t.hover)),
+                text_color: t.text,
+                border: iced::Border {
+                    radius: RADIUS_SM.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Git(GitMsg::ToggleBranchPopup)),
+        "Branches — click to switch or create one",
+        None,
+    )
+}
+
+/// The Log toggle: opens and closes the bottom Git tool window.
+fn log_toggle<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    let open = state.git.log_open;
+    tooltip(
+        t,
+        iced::widget::button(
+            row![
+                icons::history().size(TEXT_SM).color(t.text_muted),
+                text("Log").size(TEXT_SM).color(t.text),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        )
+        .padding([2.0, SPACE_MD])
+        .style(move |_, status| {
+            use iced::widget::button::Status;
+            iced::widget::button::Style {
+                background: (open || matches!(status, Status::Hovered | Status::Pressed))
+                    .then_some(Background::Color(t.hover)),
+                text_color: t.text,
+                border: iced::Border {
+                    radius: RADIUS_SM.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Git(GitMsg::ToggleGitLog)),
+        "Git Log — history and repositories, along the bottom",
+        None,
+    )
 }
 
 #[cfg(test)]

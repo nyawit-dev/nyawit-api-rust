@@ -25,6 +25,8 @@ const LEGACY_GLOBAL_SCRIPTS_FILE: &str = "global.json";
 const COMMITS_SHOWN: usize = 40;
 const CHANGES_SHOWN: usize = 80;
 const COMMIT_FILES_SHOWN: usize = 80;
+/// The Log's Changed Files pane, on the right of the commits.
+const COMMIT_FILES_PANE: f32 = 320.0;
 /// The diff editor tab's line-number gutter, each side.
 const DIFF_GUTTER: f32 = 40.0;
 /// Diff lines rendered; beyond this the diff view says how many it left out.
@@ -271,7 +273,8 @@ fn group_header<'a>(
 
 /// One changed file: its stage checkbox, state badge and name (clicking
 /// the name opens the file's diff in the editor tab), and a discard button. A conflicted
-/// file is settled in the Conflicts list, not staged or discarded here.
+/// file's name opens its resolution dialog instead; it is not staged or
+/// discarded here.
 fn change_row<'a>(
     state: &AppState,
     t: &'static Tokens,
@@ -295,7 +298,7 @@ fn change_row<'a>(
         t,
         check,
         if change.conflicted {
-            "Settle this conflict above first"
+            "Changed on both sides — click the name to settle it"
         } else if change.staged {
             "Staged — click to unstage"
         } else {
@@ -385,7 +388,7 @@ fn badge(t: &'static Tokens, change: &FileChange) -> Element<'static, Message> {
         (
             "!",
             t.status.error,
-            "Changed on both sides — settle it above",
+            "Changed on both sides — click the name to settle it",
         )
     } else {
         match change.state.as_str() {
@@ -794,16 +797,18 @@ fn tint(color: Color) -> Color {
     Color { a: 0.12, ..color }
 }
 
-pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+/// The Log tab of the bottom Git tool window, after `IntelliJ`'s: the
+/// branch graph and commits on the left at the window's full width, the
+/// selected commit's changed files in their own pane on the right.
+/// `width` is the tool window's width, for fitting commit summaries.
+pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Element<'a, Message> {
     let search = text_input("Search commits", &state.git_history_search)
         .on_input(|v| Message::Git(GitMsg::HistorySearchChanged(v)))
         .size(TEXT_SM)
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s));
-    let mut list = column![
-        section(t, "Log", Some(state.git_log.len()), None),
-        container(search).padding([SPACE_XS, SPACE_LG]),
-    ];
+    let commits_width = (width - COMMIT_FILES_PANE).max(240.0);
+    let mut list = column![container(search).padding([SPACE_XS, SPACE_LG])];
     let query = state.git_history_search.to_lowercase();
     let now = chrono::Utc::now();
     let graph: HashMap<&str, Vec<GraphCell>> = state
@@ -829,15 +834,8 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             commit,
             now,
             graph.get(commit.id.as_str()),
+            commits_width,
         ));
-        if state
-            .git
-            .expanded_commit
-            .as_ref()
-            .is_some_and(|e| e.id == commit.id)
-        {
-            list = list.push(commit_files(state, t));
-        }
         shown += 1;
     }
     if shown == 0 {
@@ -850,10 +848,47 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             },
         ));
     }
-    list.into()
+    let commits = container(scroll::vertical(t, list).height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill);
+    row![
+        commits,
+        crate::ui::components::vhairline(t),
+        commit_files_pane(state, t),
+    ]
+    .height(Length::Fill)
+    .into()
 }
 
-/// The files the opened commit changed, under its row.
+/// The Log's right pane: the selected commit's changed files, or a hint
+/// to pick one, as in `IntelliJ`'s Changed Files pane.
+fn commit_files_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let head = container(
+        text("Changed files")
+            .size(TEXT_CAPTION)
+            .font(crate::ui::theme::UI_FONT_MEDIUM)
+            .color(t.text_muted),
+    )
+    .padding(Padding {
+        left: SPACE_LG,
+        top: SPACE_MD,
+        bottom: SPACE_XS,
+        ..Padding::ZERO
+    });
+    let body: Element<'a, Message> = if state.git.expanded_commit.is_some() {
+        scroll::vertical(t, commit_files(state, t))
+            .height(Length::Fill)
+            .into()
+    } else {
+        note(t, "Select a commit to see its files")
+    };
+    container(column![head, body].height(Length::Fill))
+        .width(COMMIT_FILES_PANE)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The files the selected commit changed, in the Log's right pane.
 fn commit_files<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let Some(expanded) = &state.git.expanded_commit else {
         return Space::new().into();
@@ -871,7 +906,7 @@ fn commit_files<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
             &state.collections,
             &state.sidebar.git_removed_names,
         );
-        let budget = state.sidebar_width - SPACE_LG - SPACE_MD - CONTROL_SM - SPACE_MD;
+        let budget = COMMIT_FILES_PANE - SPACE_LG - SPACE_MD - CONTROL_SM - SPACE_MD;
         let measured = Measured::new(label, TEXT_SM, Face::Regular);
         let fitted = measured.fitted(budget);
         let name = text(fitted.unwrap_or_else(|| measured.into_text()))
@@ -911,6 +946,7 @@ fn commit_row<'a>(
     commit: &crate::services::vcs::CommitInfo,
     now: chrono::DateTime<chrono::Utc>,
     graph: Option<&Vec<GraphCell>>,
+    width: f32,
 ) -> Element<'a, Message> {
     let hash: String = commit.id.chars().take(SHORT_HASH).collect();
     let ago = time_ago(commit.timestamp, now);
@@ -924,13 +960,8 @@ fn commit_row<'a>(
         + Measured::new(ago.as_str(), TEXT_CAPTION, Face::Regular).width()
         + Measured::new(author.as_str(), TEXT_CAPTION, Face::Regular).width();
     let graph_width = graph.map_or(0.0, |cells| cells.len() as f32 * GRAPH_LANE);
-    let budget = state.sidebar_width
-        - SPACE_LG
-        - SPACE_MD
-        - 3.0 * SPACE_MD
-        - CONTROL_SM
-        - graph_width
-        - meta_width;
+    let budget =
+        width - SPACE_LG - SPACE_MD - 3.0 * SPACE_MD - CONTROL_SM - graph_width - meta_width;
     let summary = commit.message.trim().lines().next().unwrap_or_default();
     let label = Measured::new(summary, TEXT_MD, Face::Regular);
     let fitted = label.fitted(budget);
@@ -988,7 +1019,11 @@ fn commit_row<'a>(
         right: SPACE_MD,
         ..Padding::ZERO
     })
-    .align_y(Alignment::Center);
+    .align_y(Alignment::Center)
+    .style(move |_| container::Style {
+        background: expanded.then_some(Background::Color(t.hover)),
+        ..Default::default()
+    });
     let restore = icon_button(t, icons::rotate_ccw(), IconSize::Small).on_press_maybe(
         (!state.git.jobs.is_busy()).then(|| Message::Git(GitMsg::AskRestore(commit.id.clone()))),
     );

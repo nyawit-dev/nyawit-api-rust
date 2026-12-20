@@ -153,7 +153,7 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
                     .any(|c| c.path == path && c.conflicted)
             }) {
                 state.status_message = Some(
-                    "That file was changed on both sides. Settle it in the Conflicts                      list instead of discarding it."
+                    "That file was changed on both sides. Click it in the Conflicts group to settle it instead of discarding it."
                         .to_owned(),
                 );
                 return Task::none();
@@ -172,13 +172,14 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         }
         GitMsg::Error(error) => {
             // A conflicted pull leaves files to settle: refresh so the
-            // Conflicts list shows them. Other errors changed nothing
+            // Conflicts group shows them. Other errors changed nothing
             // the panel doesn't already know.
             let conflict = error.to_lowercase().contains("conflict");
             state.status_message = Some(if conflict {
                 format!(
-                    "{error} Settle each file in the Conflicts list in this panel \
-                     (keep mine, use theirs, or keep both), then commit to finish."
+                    "{error} Click each file in the Conflicts group in the Commit \
+                     panel to settle it (keep mine, use theirs, or keep both), then \
+                     commit to finish."
                 )
             } else {
                 format!("Git error: {error}")
@@ -197,6 +198,25 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         }
         GitMsg::ToggleBranchPopup => {
             state.git.branch_popup_open = !state.git.branch_popup_open;
+            Task::none()
+        }
+        GitMsg::ToggleGitLog => {
+            state.git.log_open = !state.git.log_open;
+            Task::none()
+        }
+        GitMsg::SelectGitBottomTab(tab) => {
+            state.git.bottom_tab = tab;
+            state.git.log_open = true;
+            Task::none()
+        }
+        GitMsg::OpenConflict(path) => {
+            if state.git.conflicts.iter().any(|c| c.path == path) {
+                state.git.conflict_dialog = Some(path);
+            }
+            Task::none()
+        }
+        GitMsg::CloseConflict => {
+            state.git.conflict_dialog = None;
             Task::none()
         }
         GitMsg::AskPush => ask_sync(state, true),
@@ -237,11 +257,14 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
     let job = match action {
         GitMsg::Commit => return commit(state, false),
         GitMsg::CommitAndPush => return commit(state, true),
-        GitMsg::ResolveConflict { path, resolution } => GitJob::ResolveConflict {
-            repo,
-            path,
-            resolution,
-        },
+        GitMsg::ResolveConflict { path, resolution } => {
+            state.git.conflict_dialog = None;
+            GitJob::ResolveConflict {
+                repo,
+                path,
+                resolution,
+            }
+        }
         GitMsg::SetRemote => {
             let url = state.git_remote_input.trim().to_owned();
             if url.is_empty() {
@@ -321,6 +344,13 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             }
         }
         GitMsg::OpenFileDiff(path) => {
+            // A conflicted file opens its resolution dialog, as
+            // IntelliJ opens the merge tool from the Conflicts group;
+            // the diff tab is for ordinary changes.
+            if state.git.conflicts.iter().any(|c| c.path == path) {
+                state.git.conflict_dialog = Some(path);
+                return Task::none();
+            }
             // IntelliJ's Commit window: the file opens in the one diff
             // editor tab, titled with its friendly name; picking
             // another file retitles that tab instead of adding one.
@@ -403,8 +433,13 @@ fn ask_sync(state: &mut AppState, push: bool) -> Task<Message> {
         return Task::none();
     };
     if status.remote_url.is_none() {
-        state.status_message =
-            Some("This repository has no remote yet. Set one below first.".to_owned());
+        state.status_message = Some(
+            "This repository has no remote yet. Set one in the Git window's \
+             Repositories tab first."
+                .to_owned(),
+        );
+        state.git.bottom_tab = crate::state::git::GitBottomTab::Repositories;
+        state.git.log_open = true;
         return Task::none();
     }
     let (branch, ahead, behind) = (status.branch.clone(), status.ahead, status.behind);
@@ -498,6 +533,14 @@ fn loaded(state: &mut AppState, view: GitView) -> Task<Message> {
     state.git.warnings = view.warnings;
     state.git.repo_identity = view.identity;
     state.git.conflicts = view.conflicts;
+    if state
+        .git
+        .conflict_dialog
+        .as_ref()
+        .is_some_and(|path| !state.git.conflicts.iter().any(|c| &c.path == path))
+    {
+        state.git.conflict_dialog = None;
+    }
     sync::prune_changed_upstream(state);
     // An opened commit the log no longer holds closes with it.
     if state
@@ -551,7 +594,7 @@ fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {
     };
     if !state.git.conflicts.is_empty() {
         state.status_message = Some(
-            "Some files were changed on both sides. Pick which version to keep in the              Conflicts list first, then commit."
+            "Some files were changed on both sides. Click each one in the Conflicts group to pick which version to keep, then commit."
                 .to_owned(),
         );
         return Task::none();
@@ -563,7 +606,7 @@ fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {
             .is_none_or(|status| status.remote_url.is_none())
     {
         state.status_message =
-            Some("This repository has no remote to push to yet. Set one below first.".to_owned());
+            Some("This repository has no remote to push to yet. Set one in the Git window's Repositories tab first.".to_owned());
         return Task::none();
     }
     // Anything staged commits alone, exactly as the index holds it;
@@ -894,6 +937,7 @@ fn activate_repo(state: &mut AppState, id: String) -> Task<Message> {
     state.git.branch_popup_open = false;
     state.git.collapsed_groups.clear();
     state.git.conflicts.clear();
+    state.git.conflict_dialog = None;
     state.git_restore_confirm = None;
     Task::batch([branch_task(state), jobs::enqueue(state, GitJob::Refresh)])
 }

@@ -316,6 +316,8 @@ impl AppState {
             || self.quit_confirm
             || self.close_confirm_tab.is_some()
             || self.git_restore_confirm.is_some()
+            || self.git.prompt.is_some()
+            || self.git.conflict_dialog.is_some()
             || self.export_dialog_collection.is_some()
             || self.runner_dialog.is_some()
             || self.save_dialog.is_some()

@@ -6,7 +6,7 @@ use crate::message::{GitMsg, Message, RepoHealth};
 use crate::services::repos::LOCAL_ID;
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
 use crate::ui::components::icon_button::{IconSize, icon_button};
-use crate::ui::components::{field, status_dot, tooltip};
+use crate::ui::components::{field, scroll, status_dot, tooltip, vhairline};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_SM, ICON_SM, MONO, ROW_HEIGHT, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_MD,
@@ -16,17 +16,39 @@ use crate::ui::theme::{
 use super::section;
 
 const BRANCHES_SHOWN: usize = 20;
+const BRANCH_POPUP_WIDTH: f32 = 340.0;
+const BRANCH_POPUP_HEIGHT: f32 = 420.0;
 
-/// The branch popup under the branch name, as in `IntelliJ`: local
-/// branches first (the active one checked, click to switch), then the
-/// remote-tracking ones, then a new-branch field.
+/// The branch popup above the status bar's branch widget, as in
+/// `IntelliJ`: local branches first (the active one checked, click to
+/// switch), then the remote-tracking ones, then a new-branch field.
 pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
     let local: Vec<&crate::services::vcs::BranchInfo> =
         state.git_branches.iter().filter(|b| !b.is_remote).collect();
     let remote: Vec<&crate::services::vcs::BranchInfo> =
         state.git_branches.iter().filter(|b| b.is_remote).collect();
-    let mut list = column![].spacing(0);
+    let mut list = column![
+        container(
+            row![
+                text("Branches")
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::UI_FONT_MEDIUM)
+                    .color(t.text),
+                Space::new().width(Length::Fill),
+                icon_button(t, icons::close(), IconSize::Small)
+                    .on_press(Message::Git(GitMsg::ToggleBranchPopup)),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding {
+            left: SPACE_MD,
+            right: SPACE_XS,
+            top: SPACE_XS,
+            bottom: SPACE_XS,
+        }),
+    ]
+    .spacing(0);
     if local.is_empty() && remote.is_empty() {
         list = list.push(
             container(
@@ -77,8 +99,9 @@ pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         )
         .padding([SPACE_MD, SPACE_MD]),
     );
-    container(list)
-        .width(Length::Fill)
+    container(scroll::vertical(t, list).height(Length::Shrink))
+        .width(BRANCH_POPUP_WIDTH)
+        .max_height(BRANCH_POPUP_HEIGHT)
         .padding([SPACE_XS, 0.0])
         .style(move |_| container::Style {
             background: Some(Background::Color(t.surface)),
@@ -122,6 +145,10 @@ fn branch_row<'a>(
     selectable_row(t, content.spacing(SPACE_MD), switch)
 }
 
+/// The Repositories tab of the bottom Git tool window: every
+/// repository on the left (click to make it the active one), and on
+/// the right the active repository's remote plus clone / open-folder.
+/// None of this sits in the Commit panel any more.
 pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
     let mut list = column![section(
@@ -326,8 +353,82 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 .align_y(Alignment::Center),
         );
     }
-    list.push(container(bottom).padding([SPACE_XS, SPACE_LG]))
-        .into()
+    let left = container(scroll::vertical(t, list).height(Length::Fill))
+        .width(REPOSITORIES_PANE)
+        .height(Length::Fill);
+    let right = container(
+        scroll::vertical(
+            t,
+            column![
+                remote_setup(state, t),
+                section(t, "Add a repository", None, None),
+                container(bottom).padding([SPACE_XS, SPACE_LG]),
+            ]
+            .padding(Padding {
+                bottom: SPACE_LG,
+                ..Padding::ZERO
+            }),
+        )
+        .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill);
+    row![left, vhairline(t), right].height(Length::Fill).into()
+}
+
+const REPOSITORIES_PANE: f32 = 440.0;
+
+/// The active repository's remote: its URL when it has one, or the
+/// field to set one. This used to sit in the Commit panel; it belongs
+/// with the repositories.
+fn remote_setup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let status = state.git_status.as_ref();
+    let idle = !state.git.jobs.is_busy();
+    let mut body = column![section(t, "Remote", None, None)];
+    match status.and_then(|s| s.remote_url.as_deref()) {
+        Some(url) => {
+            body = body.push(
+                container(
+                    text(url.to_owned())
+                        .size(TEXT_SM)
+                        .font(MONO)
+                        .color(t.text_muted),
+                )
+                .padding([SPACE_XS, SPACE_LG]),
+            );
+        }
+        None if state.git_active_repo == LOCAL_ID => {
+            body = body.push(
+                container(
+                    text("The local repository has no remote.")
+                        .size(TEXT_SM)
+                        .color(t.text_muted),
+                )
+                .padding([SPACE_XS, SPACE_LG]),
+            );
+        }
+        None => {
+            let remote = text_input("Remote URL", &state.git_remote_input)
+                .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
+                .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
+                .size(TEXT_SM)
+                .padding([SPACE_XS, SPACE_MD])
+                .style(move |_, s| field::field(t, s));
+            body = body.push(
+                container(
+                    row![
+                        remote,
+                        button(t, "Set remote", Variant::Secondary, Size::Compact)
+                            .on_press_maybe(idle.then_some(Message::Git(GitMsg::SetRemote))),
+                    ]
+                    .spacing(SPACE_XS)
+                    .align_y(Alignment::Center),
+                )
+                .padding([SPACE_XS, SPACE_LG]),
+            );
+        }
+    }
+    body.into()
 }
 
 /// A full-width 28 px row that runs `on_press`, if any, when clicked.

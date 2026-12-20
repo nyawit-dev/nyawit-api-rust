@@ -1,15 +1,19 @@
-//! The panel's questions before anything it can't undo, and what the last
-//! refresh had to leave out of git.
+//! Git's questions as dialogs of their own, apart from the Commit
+//! panel: Push and Pull (triggered from the status bar, as in
+//! `IntelliJ`), the other confirmations before anything that can't be
+//! undone, and the conflict resolution dialog a conflicted file opens.
 
 use iced::widget::{Space, column, container, row, text};
-use iced::{Background, Border, Element, Length};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{GitMsg, Message};
 use crate::state::git::GitPrompt;
 use crate::ui::components::button::{Size, Variant, button};
+use crate::ui::components::menu::panel_style;
 use crate::ui::theme::{
-    MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens, UI_FONT_MEDIUM,
+    MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_SM,
+    TEXT_XL, Tokens, UI_FONT_MEDIUM,
 };
 
 use super::changes::change_label;
@@ -17,196 +21,262 @@ use super::changes::change_label;
 /// Changed files named in the switch prompt; the rest are counted.
 const CHANGES_NAMED: usize = 5;
 
-pub fn prompt<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+/// The open Git question as a modal dialog, if one is waiting. Push
+/// and Pull land here too: the status bar asks, this dialog answers,
+/// and the Commit panel stays a commit panel.
+pub fn dialog<'a>(state: &'a AppState, t: &'static Tokens) -> Option<Element<'a, Message>> {
     let busy = state.git.jobs.is_busy();
-    match &state.git.prompt {
-        None => Space::new().into(),
-        Some(GitPrompt::Init {
-            path,
-            entries,
-            enclosing,
-        }) => {
-            let mut body = column![
-                text(path.display().to_string())
-                    .size(TEXT_CAPTION)
-                    .font(MONO)
-                    .color(t.text_muted),
-                text(init_note(*entries)).size(TEXT_SM).color(t.text_muted),
-            ]
-            .spacing(SPACE_XS);
-            let mut actions = row![
-                button(t, "Initialize", Variant::Primary, Size::Compact)
-                    .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmInit))),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
-                    .on_press(Message::Git(GitMsg::DismissPrompt)),
-            ]
-            .spacing(SPACE_XS);
-            if let Some(root) = enclosing {
-                body = body.push(
-                    text(format!(
-                        "It is inside the repository at {}.",
-                        root.display()
+    let (title, body, actions): (&'static str, Element<'a, Message>, Element<'a, Message>) =
+        match &state.git.prompt {
+            None => return None,
+            Some(GitPrompt::Init {
+                path,
+                entries,
+                enclosing,
+            }) => {
+                let mut body = column![
+                    text(path.display().to_string())
+                        .size(TEXT_CAPTION)
+                        .font(MONO)
+                        .color(t.text_muted),
+                    text(init_note(*entries)).size(TEXT_SM).color(t.text_muted),
+                ]
+                .spacing(SPACE_XS);
+                let mut actions = row![
+                    button(t, "Initialize", Variant::Primary, Size::Compact)
+                        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmInit))),
+                    button(t, "Cancel", Variant::Ghost, Size::Compact)
+                        .on_press(Message::Git(GitMsg::DismissPrompt)),
+                ]
+                .spacing(SPACE_XS);
+                if let Some(root) = enclosing {
+                    body = body.push(
+                        text(format!(
+                            "It is inside the repository at {}.",
+                            root.display()
+                        ))
+                        .size(TEXT_SM)
+                        .color(t.text_muted),
+                    );
+                    actions = actions.push(
+                        button(t, "Open that repository", Variant::Secondary, Size::Compact)
+                            .on_press(Message::Git(GitMsg::FolderPicked(Some(root.clone())))),
+                    );
+                }
+                (
+                    "Initialize a Git repository here?",
+                    body.into(),
+                    actions.into(),
+                )
+            }
+            Some(GitPrompt::Switch {
+                branch, changes, ..
+            }) => {
+                let names: Vec<String> = changes
+                    .iter()
+                    .take(CHANGES_NAMED)
+                    .map(|path| {
+                        change_label(path, &state.collections, &state.sidebar.git_removed_names)
+                    })
+                    .collect();
+                let body = column![
+                    text(switch_note(branch, changes.len(), &names))
+                        .size(TEXT_SM)
+                        .color(t.text_muted)
+                ];
+                let actions = row![
+                    button(t, "Commit first", Variant::Primary, Size::Compact)
+                        .on_press(Message::Git(GitMsg::DismissPrompt)),
+                    button(t, "Discard changes", Variant::Secondary, Size::Compact).on_press_maybe(
+                        (!busy).then_some(Message::Git(GitMsg::DiscardAndSwitch(branch.clone())))
+                    ),
+                ]
+                .spacing(SPACE_XS);
+                ("Uncommitted changes", body.into(), actions.into())
+            }
+            Some(GitPrompt::RemoveRepo {
+                id,
+                name,
+                collections,
+            }) => {
+                let confirm = |keep_collections| {
+                    (!busy).then(|| {
+                        Message::Git(GitMsg::ConfirmRemoveRepo {
+                            id: id.clone(),
+                            keep_collections,
+                        })
+                    })
+                };
+                let note = format!(
+                    "Its folder and history stay on disk. {collections} collection(s) from {name} are in your workspace: keep them outside git, or remove them too?"
+                );
+                let actions = row![
+                    button(t, "Keep collections", Variant::Primary, Size::Compact)
+                        .on_press_maybe(confirm(true)),
+                    button(t, "Remove them too", Variant::Secondary, Size::Compact)
+                        .on_press_maybe(confirm(false)),
+                    button(t, "Cancel", Variant::Ghost, Size::Compact)
+                        .on_press(Message::Git(GitMsg::DismissPrompt)),
+                ]
+                .spacing(SPACE_XS);
+                (
+                    "Remove this repository from Nyawit API?",
+                    text(note).size(TEXT_SM).color(t.text_muted).into(),
+                    actions.into(),
+                )
+            }
+            Some(GitPrompt::Discard { path, .. }) => {
+                let label =
+                    change_label(path, &state.collections, &state.sidebar.git_removed_names);
+                let body = column![
+                    text(label).size(TEXT_SM).color(t.text),
+                    text(path.clone())
+                        .size(TEXT_CAPTION)
+                        .font(MONO)
+                        .color(t.text_muted),
+                    text("Its uncommitted changes are thrown away. This can't be undone.")
+                        .size(TEXT_SM)
+                        .color(t.text_muted),
+                ]
+                .spacing(SPACE_XS);
+                let actions = row![
+                    button(t, "Discard", Variant::Danger, Size::Compact)
+                        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmDiscard))),
+                    button(t, "Cancel", Variant::Ghost, Size::Compact)
+                        .on_press(Message::Git(GitMsg::DismissPrompt)),
+                ]
+                .spacing(SPACE_XS);
+                ("Discard this file's changes?", body.into(), actions.into())
+            }
+            Some(GitPrompt::Push {
+                branch,
+                ahead,
+                behind,
+                ..
+            }) => {
+                let body = column![
+                    text(push_note(branch, *ahead, *behind))
+                        .size(TEXT_SM)
+                        .color(t.text_muted)
+                ]
+                .spacing(SPACE_XS);
+                let mut actions = row![].spacing(SPACE_XS);
+                if *behind > 0 {
+                    actions = actions.push(
+                        button(t, "Pull first", Variant::Primary, Size::Compact)
+                            .on_press_maybe((!busy).then_some(Message::Git(GitMsg::AskPull))),
+                    );
+                    actions = actions.push(
+                        button(t, "Push anyway", Variant::Secondary, Size::Compact)
+                            .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmPush))),
+                    );
+                } else {
+                    actions = actions.push(
+                        button(t, "Push", Variant::Primary, Size::Compact)
+                            .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmPush))),
+                    );
+                }
+                actions = actions.push(
+                    button(t, "Cancel", Variant::Ghost, Size::Compact)
+                        .on_press(Message::Git(GitMsg::DismissPrompt)),
+                );
+                ("Push to the remote?", body.into(), actions.into())
+            }
+            Some(GitPrompt::Pull {
+                branch,
+                ahead,
+                behind,
+                uncommitted,
+                ..
+            }) => {
+                let names: Vec<String> = uncommitted
+                    .iter()
+                    .take(CHANGES_NAMED)
+                    .map(|path| {
+                        change_label(path, &state.collections, &state.sidebar.git_removed_names)
+                    })
+                    .collect();
+                let body = column![
+                    text(pull_note(
+                        branch,
+                        *ahead,
+                        *behind,
+                        uncommitted.len(),
+                        &names,
                     ))
                     .size(TEXT_SM)
-                    .color(t.text_muted),
-                );
-                actions = actions.push(
-                    button(t, "Open that repository", Variant::Secondary, Size::Compact)
-                        .on_press(Message::Git(GitMsg::FolderPicked(Some(root.clone())))),
-                );
-            }
-            card(t, "Initialize a Git repository here?", body, actions)
-        }
-        Some(GitPrompt::Switch {
-            branch, changes, ..
-        }) => {
-            let names: Vec<String> = changes
-                .iter()
-                .take(CHANGES_NAMED)
-                .map(|path| {
-                    change_label(path, &state.collections, &state.sidebar.git_removed_names)
-                })
-                .collect();
-            let body = column![
-                text(switch_note(branch, changes.len(), &names))
-                    .size(TEXT_SM)
                     .color(t.text_muted)
-            ];
-            let actions = row![
-                button(t, "Commit first", Variant::Primary, Size::Compact)
-                    .on_press(Message::Git(GitMsg::DismissPrompt)),
-                button(t, "Discard changes", Variant::Secondary, Size::Compact).on_press_maybe(
-                    (!busy).then_some(Message::Git(GitMsg::DiscardAndSwitch(branch.clone())))
-                ),
-            ]
-            .spacing(SPACE_XS);
-            card(t, "Uncommitted changes", body, actions)
-        }
-        Some(GitPrompt::RemoveRepo {
-            id,
-            name,
-            collections,
-        }) => {
-            let confirm = |keep_collections| {
-                (!busy).then(|| {
-                    Message::Git(GitMsg::ConfirmRemoveRepo {
-                        id: id.clone(),
-                        keep_collections,
-                    })
-                })
-            };
-            let note = format!(
-                "Its folder and history stay on disk. {collections} collection(s) from {name} are in your workspace: keep them outside git, or remove them too?"
-            );
-            let actions = row![
-                button(t, "Keep collections", Variant::Primary, Size::Compact)
-                    .on_press_maybe(confirm(true)),
-                button(t, "Remove them too", Variant::Secondary, Size::Compact)
-                    .on_press_maybe(confirm(false)),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
-                    .on_press(Message::Git(GitMsg::DismissPrompt)),
-            ]
-            .spacing(SPACE_XS);
-            card(
-                t,
-                "Remove this repository from Nyawit API?",
-                text(note).size(TEXT_SM).color(t.text_muted),
-                actions,
-            )
-        }
-        Some(GitPrompt::Discard { path, .. }) => {
-            let label = change_label(path, &state.collections, &state.sidebar.git_removed_names);
-            let body = column![
-                text(label).size(TEXT_SM).color(t.text),
-                text(path.clone())
-                    .size(TEXT_CAPTION)
-                    .font(MONO)
-                    .color(t.text_muted),
-                text("Its uncommitted changes are thrown away. This can't be undone.")
-                    .size(TEXT_SM)
-                    .color(t.text_muted),
-            ]
-            .spacing(SPACE_XS);
-            let actions = row![
-                button(t, "Discard", Variant::Danger, Size::Compact)
-                    .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmDiscard))),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
-                    .on_press(Message::Git(GitMsg::DismissPrompt)),
-            ]
-            .spacing(SPACE_XS);
-            card(t, "Discard this file's changes?", body, actions)
-        }
-        Some(GitPrompt::Push {
-            branch,
-            ahead,
-            behind,
-            ..
-        }) => {
-            let body = column![
-                text(push_note(branch, *ahead, *behind))
-                    .size(TEXT_SM)
-                    .color(t.text_muted)
-            ]
-            .spacing(SPACE_XS);
-            let mut actions = row![].spacing(SPACE_XS);
-            if *behind > 0 {
-                actions = actions.push(
-                    button(t, "Pull first", Variant::Primary, Size::Compact)
-                        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::AskPull))),
-                );
-                actions = actions.push(
-                    button(t, "Push anyway", Variant::Secondary, Size::Compact)
-                        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmPush))),
-                );
-            } else {
-                actions = actions.push(
-                    button(t, "Push", Variant::Primary, Size::Compact)
-                        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmPush))),
-                );
+                ]
+                .spacing(SPACE_XS);
+                let actions = row![
+                    button(t, "Pull", Variant::Primary, Size::Compact)
+                        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmPull))),
+                    button(t, "Cancel", Variant::Ghost, Size::Compact)
+                        .on_press(Message::Git(GitMsg::DismissPrompt)),
+                ]
+                .spacing(SPACE_XS);
+                ("Pull from the remote?", body.into(), actions.into())
             }
-            actions = actions.push(
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
-                    .on_press(Message::Git(GitMsg::DismissPrompt)),
-            );
-            card(t, "Push to the remote?", body, actions)
-        }
-        Some(GitPrompt::Pull {
-            branch,
-            ahead,
-            behind,
-            uncommitted,
-            ..
-        }) => {
-            let names: Vec<String> = uncommitted
-                .iter()
-                .take(CHANGES_NAMED)
-                .map(|path| {
-                    change_label(path, &state.collections, &state.sidebar.git_removed_names)
-                })
-                .collect();
-            let body = column![
-                text(pull_note(
-                    branch,
-                    *ahead,
-                    *behind,
-                    uncommitted.len(),
-                    &names,
-                ))
-                .size(TEXT_SM)
-                .color(t.text_muted)
-            ]
-            .spacing(SPACE_XS);
-            let actions = row![
-                button(t, "Pull", Variant::Primary, Size::Compact)
-                    .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ConfirmPull))),
-                button(t, "Cancel", Variant::Ghost, Size::Compact)
-                    .on_press(Message::Git(GitMsg::DismissPrompt)),
-            ]
-            .spacing(SPACE_XS);
-            card(t, "Pull from the remote?", body, actions)
-        }
-    }
+        };
+    Some(modal(
+        t,
+        title,
+        body,
+        actions,
+        Message::Git(GitMsg::DismissPrompt),
+        DIALOG_WIDTH,
+    ))
 }
+
+/// A centred modal card on the shared modal plumbing (scrim click and
+/// Esc dismiss, nothing underneath takes the press).
+fn modal<'a>(
+    t: &'static Tokens,
+    title: &'static str,
+    body: Element<'a, Message>,
+    actions: Element<'a, Message>,
+    dismiss: Message,
+    width: f32,
+) -> Element<'a, Message> {
+    let content = column![
+        text(title).size(TEXT_XL).font(UI_FONT_MEDIUM).color(t.text),
+        body,
+        row![Space::new().width(Length::Fill), actions]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+    ]
+    .spacing(SPACE_XL);
+    let card = container(content)
+        .width(width)
+        .padding(Padding {
+            top: SPACE_XL,
+            right: SPACE_2XL,
+            bottom: SPACE_XL,
+            left: SPACE_2XL,
+        })
+        .style(move |_| panel_style(t));
+    crate::ui::widgets::overlay::modal_layer(card, dismiss, move |card| {
+        container(column![
+            Space::new().height(Length::FillPortion(11)),
+            row![
+                Space::new().width(Length::Fill),
+                card,
+                Space::new().width(Length::Fill)
+            ],
+            Space::new().height(Length::FillPortion(17)),
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.scrim)),
+            ..Default::default()
+        })
+        .into()
+    })
+}
+
+const DIALOG_WIDTH: f32 = 480.0;
+const CONFLICT_WIDTH: f32 = 760.0;
 
 /// What pushing will do, in plain words.
 fn push_note(branch: &str, ahead: usize, behind: usize) -> String {
@@ -250,72 +320,138 @@ fn pull_note(
     note
 }
 
-/// Files both sides changed: each waits for the user to pick a side, in
-/// plain words rather than git's.
-pub fn conflicts<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    if state.git.conflicts.is_empty() {
-        return Space::new().into();
-    }
+/// The resolution dialog for the one conflicted file the user clicked
+/// in the Conflicts group: what happened in plain words, my version
+/// beside theirs, and the three ways out. The Commit panel only lists
+/// the group; settling lives here, as `IntelliJ` opens its merge tool.
+pub fn conflict_dialog<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Option<Element<'a, Message>> {
+    let path = state.git.conflict_dialog.as_ref()?;
+    let conflict = state.git.conflicts.iter().find(|c| &c.path == path)?;
     let busy = state.git.jobs.is_busy();
-    let mut list = column![].spacing(SPACE_MD);
-    for conflict in &state.git.conflicts {
-        let label = change_label(
-            &conflict.path,
-            &state.collections,
-            &state.sidebar.git_removed_names,
-        );
-        let explain = match (&conflict.ours, &conflict.theirs) {
-            (Some(_), None) => {
-                "You changed this file, but the other side deleted it. Keep yours, or accept the deletion?"
-            }
-            (None, Some(_)) => {
-                "You deleted this file, but the other side changed it. Keep your deletion, or take their version?"
-            }
-            _ if conflict.hunks > 1 => {
-                "Both sides changed this file in several places. Pick which version wins, or keep both one after the other."
-            }
-            _ => {
-                "Both sides changed this file. Pick which version wins, or keep both one after the other."
-            }
-        };
-        let resolve = |resolution: crate::services::vcs::Resolution| {
-            (!busy).then(|| {
-                Message::Git(GitMsg::ResolveConflict {
-                    path: conflict.path.clone(),
-                    resolution,
-                })
+    let label = change_label(
+        &conflict.path,
+        &state.collections,
+        &state.sidebar.git_removed_names,
+    );
+    let explain = match (&conflict.ours, &conflict.theirs) {
+        (Some(_), None) => {
+            "You changed this file, but the other side deleted it. Keep yours, or accept the deletion?"
+        }
+        (None, Some(_)) => {
+            "You deleted this file, but the other side changed it. Keep your deletion, or take their version?"
+        }
+        _ if conflict.hunks > 1 => {
+            "Both sides changed this file in several places. Pick which version wins, or keep both one after the other."
+        }
+        _ => {
+            "Both sides changed this file. Pick which version wins, or keep both one after the other."
+        }
+    };
+    let resolve = |resolution: crate::services::vcs::Resolution| {
+        (!busy).then(|| {
+            Message::Git(GitMsg::ResolveConflict {
+                path: conflict.path.clone(),
+                resolution,
             })
-        };
-        list = list.push(
-            column![
-                text(label).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
-                text(conflict.path.clone())
+        })
+    };
+    let remaining = state.git.conflicts.len();
+    let footer_note = if remaining > 1 {
+        format!(
+            "{remaining} conflicted files. After settling every file, commit to finish combining both sides."
+        )
+    } else {
+        "After settling this file, commit to finish combining both sides.".to_owned()
+    };
+    let body = column![
+        text(label).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
+        text(conflict.path.clone())
+            .size(TEXT_CAPTION)
+            .font(MONO)
+            .color(t.text_muted),
+        text(explain).size(TEXT_SM).color(t.text_muted),
+        row![
+            version_pane(t, "Mine", conflict.ours.as_deref()),
+            version_pane(t, "Theirs", conflict.theirs.as_deref()),
+        ]
+        .spacing(SPACE_MD),
+        text(footer_note).size(TEXT_SM).color(t.text_muted),
+    ]
+    .spacing(SPACE_MD);
+    let actions = row![
+        button(t, "Keep mine", Variant::Primary, Size::Compact)
+            .on_press_maybe(resolve(crate::services::vcs::Resolution::Ours)),
+        button(t, "Use theirs", Variant::Secondary, Size::Compact)
+            .on_press_maybe(resolve(crate::services::vcs::Resolution::Theirs)),
+        button(t, "Keep both", Variant::Ghost, Size::Compact)
+            .on_press_maybe(resolve(crate::services::vcs::Resolution::Both)),
+        button(t, "Cancel", Variant::Ghost, Size::Compact)
+            .on_press(Message::Git(GitMsg::CloseConflict)),
+    ]
+    .spacing(SPACE_XS);
+    Some(modal(
+        t,
+        "Conflict — your decision needed",
+        body.into(),
+        actions.into(),
+        Message::Git(GitMsg::CloseConflict),
+        CONFLICT_WIDTH,
+    ))
+}
+
+/// One side of a conflict, capped so a huge file stays a preview.
+fn version_pane<'a>(
+    t: &'static Tokens,
+    title: &'static str,
+    content: Option<&str>,
+) -> Element<'a, Message> {
+    let preview: String = match content {
+        Some(content) => {
+            crate::services::format::head_capped(content, CONFLICT_PREVIEW_BYTES).to_owned()
+        }
+        None => "(deleted on this side)".to_owned(),
+    };
+    let body = container(
+        crate::ui::components::scroll::vertical(
+            t,
+            container(
+                text(preview)
                     .size(TEXT_CAPTION)
                     .font(MONO)
                     .color(t.text_muted),
-                text(explain).size(TEXT_SM).color(t.text_muted),
-                row![
-                    button(t, "Keep mine", Variant::Primary, Size::Compact)
-                        .on_press_maybe(resolve(crate::services::vcs::Resolution::Ours)),
-                    button(t, "Use theirs", Variant::Secondary, Size::Compact)
-                        .on_press_maybe(resolve(crate::services::vcs::Resolution::Theirs)),
-                    button(t, "Keep both", Variant::Ghost, Size::Compact)
-                        .on_press_maybe(resolve(crate::services::vcs::Resolution::Both)),
-                ]
-                .spacing(SPACE_XS),
-            ]
-            .spacing(SPACE_XS),
-        );
-    }
-    card(
-        t,
-        "Conflicts — your decision needed",
-        list,
-        text("After settling every file, commit to finish combining both sides.")
-            .size(TEXT_SM)
-            .color(t.text_muted),
+            )
+            .padding(SPACE_MD),
+        )
+        .height(Length::Fill),
     )
+    .height(CONFLICT_PANE_HEIGHT)
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.surface)),
+        border: Border {
+            color: t.border,
+            width: 1.0,
+            radius: RADIUS_SM.into(),
+        },
+        ..Default::default()
+    });
+    column![
+        text(title)
+            .size(TEXT_CAPTION)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text_muted),
+        body,
+    ]
+    .spacing(SPACE_XS)
+    .width(Length::Fill)
+    .into()
 }
+
+const CONFLICT_PANE_HEIGHT: f32 = 220.0;
+const CONFLICT_PREVIEW_BYTES: usize = 8 * 1024;
 
 /// What initialising will do to a folder holding `entries` entries.
 fn init_note(entries: usize) -> String {
@@ -339,40 +475,6 @@ fn switch_note(branch: &str, count: usize, names: &[String]) -> String {
     )
 }
 
-/// Open tabs whose unsaved edits git changed underneath: each picks which
-/// version wins.
-pub fn changed_upstream<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let tabs = state
-        .git
-        .changed_upstream
-        .iter()
-        .filter_map(|id| state.tabs.tabs.iter().find(|tab| &tab.id == id));
-    let mut list = column![].spacing(SPACE_MD);
-    for tab in tabs {
-        let note = format!(
-            "“{}” has unsaved edits, and git brought in a newer version.",
-            tab.title
-        );
-        list = list.push(
-            column![
-                text(note).size(TEXT_SM).color(t.text_muted),
-                row![
-                    button(t, "Reload", Variant::Secondary, Size::Compact)
-                        .on_press(Message::Git(GitMsg::ReloadTab(tab.id.clone()))),
-                    button(t, "Keep mine", Variant::Ghost, Size::Compact)
-                        .on_press(Message::Git(GitMsg::KeepMine(tab.id.clone()))),
-                ]
-                .spacing(SPACE_XS),
-            ]
-            .spacing(SPACE_XS),
-        );
-    }
-    if state.git.changed_upstream.is_empty() {
-        return Space::new().into();
-    }
-    card(t, "Changed in git", list, Space::new())
-}
-
 pub fn warnings<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     if state.git.warnings.is_empty() {
         return Space::new().into();
@@ -388,36 +490,6 @@ pub fn warnings<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         .padding([SPACE_XS, SPACE_LG])
         .width(Length::Fill)
         .into()
-}
-
-fn card<'a>(
-    t: &'static Tokens,
-    title: &'static str,
-    body: impl Into<Element<'a, Message>>,
-    actions: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let inner = column![
-        text(title).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
-        body.into(),
-        actions.into()
-    ]
-    .spacing(SPACE_MD);
-    container(
-        container(inner)
-            .padding(SPACE_MD)
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(t.surface)),
-                border: Border {
-                    color: t.status.warning,
-                    width: 1.0,
-                    radius: RADIUS_SM.into(),
-                },
-                ..Default::default()
-            }),
-    )
-    .padding([SPACE_XS, SPACE_LG])
-    .into()
 }
 
 #[cfg(test)]
@@ -469,26 +541,26 @@ mod tests {
             entries: 3,
             enclosing: None,
         });
-        let _ = prompt(&state, t);
+        assert!(dialog(&state, t).is_some());
         state.git.prompt = Some(GitPrompt::Switch {
             repo: "local".into(),
             generation: 0,
             branch: "feature".into(),
             changes: vec!["col-1.json".into()],
         });
-        let _ = prompt(&state, t);
+        assert!(dialog(&state, t).is_some());
         state.git.prompt = Some(GitPrompt::RemoveRepo {
             id: "r".into(),
             name: "API".into(),
             collections: 2,
         });
-        let _ = prompt(&state, t);
+        assert!(dialog(&state, t).is_some());
         state.git.prompt = Some(GitPrompt::Discard {
             repo: "local".into(),
             generation: 0,
             path: "collections/Acme/auth/login.yml".into(),
         });
-        let _ = prompt(&state, t);
+        assert!(dialog(&state, t).is_some());
         state.git.prompt = Some(GitPrompt::Push {
             repo: "local".into(),
             generation: 0,
@@ -496,7 +568,7 @@ mod tests {
             ahead: 2,
             behind: 1,
         });
-        let _ = prompt(&state, t);
+        assert!(dialog(&state, t).is_some());
         state.git.prompt = Some(GitPrompt::Pull {
             repo: "local".into(),
             generation: 0,
@@ -505,7 +577,7 @@ mod tests {
             behind: 2,
             uncommitted: vec!["collections/Acme/login.yml".into()],
         });
-        let _ = prompt(&state, t);
+        assert!(dialog(&state, t).is_some());
         state.git.prompt = None;
         state
             .git
@@ -518,11 +590,10 @@ mod tests {
                 working: None,
                 hunks: 1,
             });
-        let _ = conflicts(&state, t);
+        assert!(conflict_dialog(&state, t).is_none(), "closed until clicked");
+        state.git.conflict_dialog = Some("collections/Acme/login.yml".into());
+        assert!(conflict_dialog(&state, t).is_some());
         state.git.warnings.push("x.json can't be read".into());
         let _ = warnings(&state, t);
-        let tab = state.tabs.active_tab().id.clone();
-        state.git.changed_upstream.push(tab);
-        let _ = changed_upstream(&state, t);
     }
 }

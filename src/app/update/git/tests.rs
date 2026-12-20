@@ -1053,7 +1053,7 @@ fn a_commit_waits_until_conflicts_are_settled() {
         state
             .status_message
             .as_deref()
-            .is_some_and(|m| m.contains("Conflicts list")),
+            .is_some_and(|m| m.contains("Conflicts group")),
         "{:?}",
         state.status_message
     );
@@ -1096,5 +1096,87 @@ fn picking_a_changed_file_opens_the_one_diff_editor_tab() {
             .tabs
             .iter()
             .any(crate::state::tabs::RequestTabState::is_git_diff)
+    );
+}
+
+#[test]
+fn the_git_window_toggles_apart_from_the_commit_panel() {
+    let (mut state, _dir) = app("git-window-toggle");
+    assert!(!state.git.log_open, "closed until asked for");
+    settle(&mut state, GitMsg::ToggleGitLog);
+    assert!(state.git.log_open);
+    assert_eq!(
+        state.git.bottom_tab,
+        crate::state::git::GitBottomTab::Log,
+        "the Log is its first tab"
+    );
+    settle(
+        &mut state,
+        GitMsg::SelectGitBottomTab(crate::state::git::GitBottomTab::Repositories),
+    );
+    assert!(state.git.log_open);
+    assert_eq!(
+        state.git.bottom_tab,
+        crate::state::git::GitBottomTab::Repositories
+    );
+    settle(&mut state, GitMsg::ToggleGitLog);
+    assert!(!state.git.log_open, "the status bar toggle closes it");
+}
+
+#[test]
+fn clicking_a_conflicted_file_opens_its_resolution_dialog_not_a_diff() {
+    let (mut state, _dir) = app("git-conflict-dialog");
+    state.git.conflicts.push(vcs::ConflictedFile {
+        path: "collections/Acme/login.yml".into(),
+        ours: Some("url: mine".into()),
+        theirs: Some("url: theirs".into()),
+        base: None,
+        working: None,
+        hunks: 1,
+    });
+    settle(
+        &mut state,
+        GitMsg::OpenFileDiff("collections/Acme/login.yml".into()),
+    );
+    assert_eq!(
+        state.git.conflict_dialog.as_deref(),
+        Some("collections/Acme/login.yml"),
+        "the Conflicts group opens the resolution dialog"
+    );
+    assert!(
+        !state.tabs.active_tab().is_git_diff(),
+        "no diff tab for a conflict"
+    );
+    assert!(state.modal_open(), "the dialog holds the keyboard");
+    settle(&mut state, GitMsg::CloseConflict);
+    assert!(state.git.conflict_dialog.is_none());
+    // A file that is not conflicted opens nothing.
+    settle(
+        &mut state,
+        GitMsg::OpenConflict("collections/Acme/other.yml".into()),
+    );
+    assert!(state.git.conflict_dialog.is_none());
+}
+
+#[test]
+fn asking_to_push_without_a_remote_opens_the_repositories_tab() {
+    let (mut state, _dir) = app("git-push-no-remote");
+    state.git_status = Some(vcs::RepoStatus {
+        branch: "main".into(),
+        changes: Vec::new(),
+        remote_url: None,
+        ahead: 1,
+        behind: 0,
+    });
+    settle(&mut state, GitMsg::AskPush);
+    assert!(
+        state.git.prompt.is_none(),
+        "no push dialog without a remote"
+    );
+    assert!(state.git.log_open, "the Git window opens instead");
+    assert_eq!(
+        state.git.bottom_tab,
+        crate::state::git::GitBottomTab::Repositories,
+        "on the tab where the remote is set"
     );
 }

@@ -1051,8 +1051,17 @@ pub enum GitMsg {
     CommitAndPush,
     /// Fold or unfold one group of changes.
     ToggleGroup(String),
-    /// Open or close the branch popup under the branch name.
+    /// Open or close the branch popup above the status bar's branch
+    /// widget.
     ToggleBranchPopup,
+    /// Open or close the bottom Git tool window (the Log).
+    ToggleGitLog,
+    /// Show this tab of the bottom Git tool window, opening it.
+    SelectGitBottomTab(crate::state::git::GitBottomTab),
+    /// Open the resolution dialog for this conflicted file.
+    OpenConflict(String),
+    /// Close the conflict resolution dialog without settling anything.
+    CloseConflict,
     /// Ask before pushing, with the ahead/behind summary.
     AskPush,
     ConfirmPush,

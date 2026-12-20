@@ -28,8 +28,16 @@ pub struct GitPanel {
     /// The history commit opened to show its files; `files` is `None`
     /// while they load.
     pub expanded_commit: Option<ExpandedCommit>,
-    /// The branch popup under the branch name is open.
+    /// The branch popup above the status bar's branch widget is open.
     pub branch_popup_open: bool,
+    /// The Git tool window (Log / Repositories) along the bottom is open,
+    /// as `IntelliJ`'s Git window sits under the editor, apart from the
+    /// Commit window in the sidebar.
+    pub log_open: bool,
+    /// Which tab the bottom Git tool window shows.
+    pub bottom_tab: GitBottomTab,
+    /// The conflicted file whose resolution dialog is open, by path.
+    pub conflict_dialog: Option<String>,
     /// Change groups the user folded shut, by group name.
     pub collapsed_groups: HashSet<String>,
     /// Files both sides changed, as the last refresh read them: each
@@ -39,6 +47,16 @@ pub struct GitPanel {
     /// The window asked to close while jobs ran; it closes once they are
     /// done and their results are applied.
     pub close_when_idle: Option<iced::window::Id>,
+}
+
+/// A tab of the bottom Git tool window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GitBottomTab {
+    /// The branch graph and the selected commit's files.
+    #[default]
+    Log,
+    /// Every repository, clone/open-folder, and the remote setup.
+    Repositories,
 }
 
 impl GitPanel {
