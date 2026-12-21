@@ -1976,58 +1976,167 @@ impl RequestTabState {
 
     /// The tab a session snapshot describes, as it was when the app closed.
     pub fn from_snapshot(snap: TabSnapshot) -> Self {
-        let (url, params) = crate::domain::request::reconcile_url_params(&snap.url, &snap.params);
-        let body_syntax = body_syntax_for(&snap.body_type, &snap.body);
-        Self {
-            id: snap.id,
-            title: snap.title,
-            method: snap.method,
-            headers: snap.headers,
+        // Exhaustive on purpose (no `..`): adding a field to `TabSnapshot`
+        // fails to compile until it is restored here, mirroring the
+        // snapshot side in `impl From<&RequestTabState> for TabSnapshot`.
+        let TabSnapshot {
+            id,
+            title,
+            method,
+            url,
+            headers,
             params,
-            body_type: snap.body_type,
-            form_fields: snap.form_fields,
-            auth_type: snap.auth_type,
-            bearer_token: snap.bearer_token,
-            basic_user: snap.basic_user,
-            basic_pass: snap.basic_pass,
-            api_key_name: snap.api_key_name,
-            api_key_value: snap.api_key_value,
-            api_key_location: snap.api_key_location,
-            cookie_string: snap.cookie_string,
-            cookies: snap.cookies,
-            jwt_secret: snap.jwt_secret,
-            jwt_subject: snap.jwt_subject,
-            jwt_algo: snap.jwt_algo,
-            oauth_token_url: snap.oauth_token_url,
-            oauth_auth_url: snap.oauth_auth_url,
-            oauth_client_id: snap.oauth_client_id,
-            oauth_client_secret: snap.oauth_client_secret,
-            oauth_scopes: snap.oauth_scopes,
-            oauth_access_token: snap.oauth_access_token,
-            oauth_refresh_token: snap.oauth_refresh_token,
-            oauth_expires_at: snap.oauth_expires_at,
-            examples: snap.examples,
-            assertions: snap.assertions,
-            description: snap.description,
-            tags: snap.tags,
-            timeout_ms: snap.timeout_ms,
-            timeout_input: timeout_text(snap.timeout_ms),
-            saved_as: snap.saved_as,
-            active_request_tab: snap.active_request_tab,
-            active_response_tab: snap.active_response_tab,
-            modified: snap.modified,
-            git_diff_path: snap.git_diff_path,
+            body_type,
+            body,
+            graphql_variables,
+            form_fields,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            jwt_algo,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scopes,
+            oauth_access_token,
+            oauth_refresh_token,
+            oauth_expires_at,
+            digest_user,
+            digest_pass,
+            ntlm_user,
+            ntlm_pass,
+            ntlm_domain,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            aws_service,
+            aws_region,
+            aws_profile_name,
+            oauth1_consumer_key,
+            oauth1_consumer_secret,
+            oauth1_access_token,
+            oauth1_access_token_secret,
+            oauth1_callback_url,
+            oauth1_verifier,
+            oauth1_signature_method,
+            oauth1_private_key,
+            oauth1_private_key_type,
+            oauth1_timestamp,
+            oauth1_nonce,
+            oauth1_version,
+            oauth1_realm,
+            oauth1_placement,
+            oauth_grant,
+            oauth_credentials_placement,
+            oauth_username,
+            oauth_password,
+            oauth1_include_body_hash,
+            pre_request_script,
+            test_script,
+            saved_as,
+            active_request_tab,
+            active_response_tab,
+            modified,
+            timeout_ms,
+            examples,
+            assertions,
+            docs,
+            description,
+            tags,
+            example,
+            git_diff_path,
+        } = snap;
+        let body_syntax = body_syntax_for(&body_type, &body);
+        let (url, params) = crate::domain::request::reconcile_url_params(&url, &params);
+        Self {
+            id,
+            title,
+            method,
+            headers,
+            params,
+            body_type,
+            form_fields,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            jwt_algo,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scopes,
+            oauth_access_token,
+            oauth_refresh_token,
+            oauth_expires_at,
+            digest_user,
+            digest_pass,
+            ntlm_user,
+            ntlm_pass,
+            ntlm_domain,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            aws_service,
+            aws_region,
+            aws_profile_name,
+            oauth1_consumer_key,
+            oauth1_consumer_secret,
+            oauth1_access_token,
+            oauth1_access_token_secret,
+            oauth1_callback_url,
+            oauth1_verifier,
+            oauth1_signature_method,
+            oauth1_private_key,
+            oauth1_private_key_type,
+            oauth1_timestamp,
+            oauth1_nonce,
+            oauth1_version,
+            oauth1_realm,
+            oauth1_placement,
+            oauth_grant,
+            oauth_credentials_placement,
+            oauth_username,
+            oauth_password,
+            oauth1_include_body_hash,
+            examples,
+            assertions,
+            description,
+            tags,
+            timeout_ms,
+            timeout_input: timeout_text(timeout_ms),
+            saved_as,
+            active_request_tab,
+            active_response_tab,
+            modified,
+            git_diff_path,
             ..Self::from_parts(EditorText {
                 url,
-                body: &snap.body,
+                body: &body,
                 body_syntax,
-                graphql_variables: &snap.graphql_variables,
-                pre_request_script: &snap.pre_request_script,
-                test_script: &snap.test_script,
-                docs: &snap.docs,
+                graphql_variables: &graphql_variables,
+                pre_request_script: &pre_request_script,
+                test_script: &test_script,
+                docs: &docs,
             })
         }
-        .with_example_snapshot(snap.example)
+        .with_example_snapshot(example)
     }
 
     /// Reattaches a snapshot's example identity, rebuilding the
@@ -2637,6 +2746,68 @@ pub struct TabSnapshot {
     pub oauth_refresh_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_expires_at: Option<u64>,
+    // Enterprise auth, mirroring `SavedRequest`: absent (and empty on
+    // read) unless set, so pre-field sessions keep loading as they did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_domain: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_access_key_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_secret_access_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_session_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_region: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_profile_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_callback_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_verifier: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_signature_method: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_timestamp: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_nonce: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_realm: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_placement: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_grant: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_credentials_placement: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_password: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oauth1_include_body_hash: bool,
     pub pre_request_script: String,
     pub test_script: String,
     pub saved_as: Option<(String, String)>,
@@ -2691,50 +2862,206 @@ fn default_jwt_algo() -> String {
 
 impl From<&RequestTabState> for TabSnapshot {
     fn from(t: &RequestTabState) -> Self {
+        // Exhaustive on purpose (no `..`): every `RequestTabState` field is
+        // named here — persisted ones are copied, runtime-only ones are
+        // `_`. Adding a field to `RequestTabState` fails to compile until
+        // it is classified one way or the other, so a new request field
+        // can never again silently drop out of the session.
+        let RequestTabState {
+            id,
+            title,
+            method,
+            url,
+            url_editor: _,
+            headers,
+            params,
+            body_type,
+            body_editor,
+            graphql_variables_editor,
+            gql_schema: _,
+            gql_overlay: _,
+            gql_fetching: _,
+            form_fields,
+            form_viewers: _,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            jwt_algo,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scopes,
+            oauth_access_token,
+            oauth_refresh_token,
+            oauth_expires_at,
+            digest_user,
+            digest_pass,
+            ntlm_user,
+            ntlm_pass,
+            ntlm_domain,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            aws_service,
+            aws_region,
+            aws_profile_name,
+            oauth1_consumer_key,
+            oauth1_consumer_secret,
+            oauth1_access_token,
+            oauth1_access_token_secret,
+            oauth1_callback_url,
+            oauth1_verifier,
+            oauth1_signature_method,
+            oauth1_private_key,
+            oauth1_private_key_type,
+            oauth1_timestamp,
+            oauth1_nonce,
+            oauth1_version,
+            oauth1_realm,
+            oauth1_placement,
+            oauth_grant,
+            oauth_credentials_placement,
+            oauth_username,
+            oauth_password,
+            oauth1_include_body_hash,
+            examples,
+            assertions,
+            docs,
+            description,
+            tags,
+            docs_editor: _,
+            docs_editing: _,
+            tag_input: _,
+            example,
+            git_diff_path,
+            oauth_in_flight: _,
+            pre_request_editor,
+            test_editor,
+            active_request_tab,
+            active_response_tab,
+            response: _,
+            response_view: _,
+            sent: _,
+            failure_details_open: _,
+            strip_label: _,
+            revealed: _,
+            is_loading: _,
+            modified,
+            named_transient: _,
+            body_indent_tabs: _,
+            response_editor: _,
+            response_viewer_lines: _,
+            response_truncated_bytes: _,
+            viewer_full: _,
+            viewer_page_starts: _,
+            html_fallback_text: _,
+            viewer_page: _,
+            viewer_search: _,
+            viewer_full_is_json: _,
+            viewer_processing: _,
+            response_preview: _,
+            test_results: _,
+            assertion_results: _,
+            script_error: _,
+            script_logs: _,
+            console_editor: _,
+            ws: _,
+            sse: _,
+            grpc: _,
+            saved_as,
+            jobs: _,
+            undo: _,
+            redo: _,
+            last_edit: _,
+            headers_bulk: _,
+            params_bulk: _,
+            show_basic_pass: _,
+            timeout_ms,
+            timeout_input: _,
+        } = t;
         Self {
-            id: t.id.clone(),
-            title: t.title.clone(),
-            method: t.method.clone(),
-            url: t.url.clone(),
-            headers: t.headers.clone(),
-            params: t.params.clone(),
-            body_type: t.body_type.clone(),
-            body: t.body_editor.content(),
-            graphql_variables: t.graphql_variables_editor.content(),
-            form_fields: t.form_fields.clone(),
-            auth_type: t.auth_type.clone(),
-            bearer_token: t.bearer_token.clone(),
-            basic_user: t.basic_user.clone(),
-            basic_pass: t.basic_pass.clone(),
-            api_key_name: t.api_key_name.clone(),
-            api_key_value: t.api_key_value.clone(),
-            api_key_location: t.api_key_location,
-            cookie_string: t.cookie_string.clone(),
-            cookies: t.cookies.clone(),
-            jwt_secret: t.jwt_secret.clone(),
-            jwt_subject: t.jwt_subject.clone(),
-            jwt_algo: t.jwt_algo.clone(),
-            oauth_token_url: t.oauth_token_url.clone(),
-            oauth_auth_url: t.oauth_auth_url.clone(),
-            oauth_client_id: t.oauth_client_id.clone(),
-            oauth_client_secret: t.oauth_client_secret.clone(),
-            oauth_scopes: t.oauth_scopes.clone(),
-            oauth_access_token: t.oauth_access_token.clone(),
-            oauth_refresh_token: t.oauth_refresh_token.clone(),
-            oauth_expires_at: t.oauth_expires_at,
-            pre_request_script: t.pre_request_editor.content(),
-            test_script: t.test_editor.content(),
-            saved_as: t.saved_as.clone(),
-            active_request_tab: t.active_request_tab.clone(),
-            active_response_tab: t.active_response_tab.clone(),
-            modified: t.modified,
-            timeout_ms: t.timeout_ms,
-            examples: t.examples.clone(),
-            assertions: t.assertions.clone(),
-            docs: t.docs.clone(),
-            description: t.description.clone(),
-            tags: t.tags.clone(),
-            example: t.example.as_ref().map(|e| ExampleTabSnapshot {
+            id: id.clone(),
+            title: title.clone(),
+            method: method.clone(),
+            url: url.clone(),
+            headers: headers.clone(),
+            params: params.clone(),
+            body_type: body_type.clone(),
+            body: body_editor.content(),
+            graphql_variables: graphql_variables_editor.content(),
+            form_fields: form_fields.clone(),
+            auth_type: auth_type.clone(),
+            bearer_token: bearer_token.clone(),
+            basic_user: basic_user.clone(),
+            basic_pass: basic_pass.clone(),
+            api_key_name: api_key_name.clone(),
+            api_key_value: api_key_value.clone(),
+            api_key_location: *api_key_location,
+            cookie_string: cookie_string.clone(),
+            cookies: cookies.clone(),
+            jwt_secret: jwt_secret.clone(),
+            jwt_subject: jwt_subject.clone(),
+            jwt_algo: jwt_algo.clone(),
+            oauth_token_url: oauth_token_url.clone(),
+            oauth_auth_url: oauth_auth_url.clone(),
+            oauth_client_id: oauth_client_id.clone(),
+            oauth_client_secret: oauth_client_secret.clone(),
+            oauth_scopes: oauth_scopes.clone(),
+            oauth_access_token: oauth_access_token.clone(),
+            oauth_refresh_token: oauth_refresh_token.clone(),
+            oauth_expires_at: *oauth_expires_at,
+            digest_user: digest_user.clone(),
+            digest_pass: digest_pass.clone(),
+            ntlm_user: ntlm_user.clone(),
+            ntlm_pass: ntlm_pass.clone(),
+            ntlm_domain: ntlm_domain.clone(),
+            aws_access_key_id: aws_access_key_id.clone(),
+            aws_secret_access_key: aws_secret_access_key.clone(),
+            aws_session_token: aws_session_token.clone(),
+            aws_service: aws_service.clone(),
+            aws_region: aws_region.clone(),
+            aws_profile_name: aws_profile_name.clone(),
+            oauth1_consumer_key: oauth1_consumer_key.clone(),
+            oauth1_consumer_secret: oauth1_consumer_secret.clone(),
+            oauth1_access_token: oauth1_access_token.clone(),
+            oauth1_access_token_secret: oauth1_access_token_secret.clone(),
+            oauth1_callback_url: oauth1_callback_url.clone(),
+            oauth1_verifier: oauth1_verifier.clone(),
+            oauth1_signature_method: oauth1_signature_method.clone(),
+            oauth1_private_key: oauth1_private_key.clone(),
+            oauth1_private_key_type: oauth1_private_key_type.clone(),
+            oauth1_timestamp: oauth1_timestamp.clone(),
+            oauth1_nonce: oauth1_nonce.clone(),
+            oauth1_version: oauth1_version.clone(),
+            oauth1_realm: oauth1_realm.clone(),
+            oauth1_placement: oauth1_placement.clone(),
+            oauth_grant: oauth_grant.clone(),
+            oauth_credentials_placement: oauth_credentials_placement.clone(),
+            oauth_username: oauth_username.clone(),
+            oauth_password: oauth_password.clone(),
+            oauth1_include_body_hash: *oauth1_include_body_hash,
+            pre_request_script: pre_request_editor.content(),
+            test_script: test_editor.content(),
+            saved_as: saved_as.clone(),
+            active_request_tab: active_request_tab.clone(),
+            active_response_tab: active_response_tab.clone(),
+            modified: *modified,
+            timeout_ms: *timeout_ms,
+            examples: examples.clone(),
+            assertions: assertions.clone(),
+            docs: docs.clone(),
+            description: description.clone(),
+            tags: tags.clone(),
+            example: example.as_ref().map(|e| ExampleTabSnapshot {
                 collection_id: e.collection_id.clone(),
                 request_id: e.request_id.clone(),
                 request_name: e.request_name.clone(),
@@ -2742,7 +3069,7 @@ impl From<&RequestTabState> for TabSnapshot {
                 example: e.example.clone(),
                 show_headers: e.show_headers,
             }),
-            git_diff_path: t.git_diff_path.clone(),
+            git_diff_path: git_diff_path.clone(),
         }
     }
 }
@@ -3247,6 +3574,78 @@ mod session_round_trip_tests {
         let model = restored.to_request();
         assert_eq!(model.auth.oauth2.refresh_token, "rtok");
         assert_eq!(model.auth.oauth2.expires_at, Some(1_800_000_000));
+    }
+
+    #[test]
+    fn enterprise_auth_survives_the_session_round_trip() {
+        // Digest/NTLM/AWS/OAuth1 (and the newer OAuth2 grant fields) used
+        // to be missing from `TabSnapshot`, so an edited tab silently lost
+        // them on restart.
+        let mut tab = RequestTabState::new();
+        tab.digest_user = "digest-user".into();
+        tab.digest_pass = "digest-pass".into();
+        tab.ntlm_user = "ntlm-user".into();
+        tab.ntlm_domain = "CORP".into();
+        tab.aws_access_key_id = "AKIDEXAMPLE".into();
+        tab.aws_secret_access_key = "aws-secret".into();
+        tab.aws_region = "eu-west-1".into();
+        tab.oauth1_consumer_key = "ck".into();
+        tab.oauth1_consumer_secret = "cs".into();
+        tab.oauth1_signature_method = "HMAC-SHA256".into();
+        tab.oauth1_include_body_hash = true;
+        tab.oauth_grant = "client_credentials".into();
+        tab.oauth_credentials_placement = "body".into();
+        tab.oauth_username = "owner".into();
+        tab.oauth_password = "ownerpass".into();
+
+        let snap: TabSnapshot = (&tab).into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        assert!(
+            encoded.contains(r#""digest_user":"digest-user""#),
+            "{encoded}"
+        );
+        assert!(
+            encoded.contains(r#""oauth1_include_body_hash":true"#),
+            "{encoded}"
+        );
+
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        let restored = RequestTabState::from_snapshot(decoded);
+        let model = restored.to_request();
+        assert_eq!(model.auth.digest.user, "digest-user");
+        assert_eq!(model.auth.digest.pass, "digest-pass");
+        assert_eq!(model.auth.ntlm.user, "ntlm-user");
+        assert_eq!(model.auth.ntlm.domain, "CORP");
+        assert_eq!(model.auth.aws_v4.access_key_id, "AKIDEXAMPLE");
+        assert_eq!(model.auth.aws_v4.secret_access_key, "aws-secret");
+        assert_eq!(model.auth.aws_v4.region, "eu-west-1");
+        assert_eq!(model.auth.oauth1.consumer_key, "ck");
+        assert_eq!(model.auth.oauth1.consumer_secret, "cs");
+        assert_eq!(model.auth.oauth1.signature_method, "HMAC-SHA256");
+        assert!(model.auth.oauth1.include_body_hash);
+        assert_eq!(model.auth.oauth2.grant, "client_credentials");
+        assert_eq!(model.auth.oauth2.credentials_placement, "body");
+        assert_eq!(model.auth.oauth2.username, "owner");
+        assert_eq!(model.auth.oauth2.password, "ownerpass");
+
+        // A pre-field snapshot reads back as empty/false, not an error.
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        let object = value.as_object_mut().unwrap();
+        for key in [
+            "digest_user",
+            "aws_access_key_id",
+            "oauth1_consumer_key",
+            "oauth_grant",
+            "oauth1_include_body_hash",
+        ] {
+            object.remove(key);
+        }
+        let decoded: TabSnapshot = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.digest_user, "");
+        assert_eq!(decoded.aws_access_key_id, "");
+        assert_eq!(decoded.oauth1_consumer_key, "");
+        assert_eq!(decoded.oauth_grant, "");
+        assert!(!decoded.oauth1_include_body_hash);
     }
 
     #[test]

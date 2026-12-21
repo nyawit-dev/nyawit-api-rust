@@ -127,15 +127,31 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         .iter()
         .find(|t| t.id == dialog.tab_id)
         .map_or_default(|t| t.title.clone());
-    let request_id = crate::app::boot::folder_request_id(
-        state,
-        &placement.collection_id,
-        placement.group_id.as_deref(),
-        &title,
-        placement.sort_order,
-        None,
-    )
-    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    // A tab that already lives in the destination collection keeps its
+    // request id: the dialog only opened because its old place stopped
+    // resolving (its folder is gone), so minting a fresh id would write
+    // a second copy beside the original instead of saving over it. A
+    // tab saved into a different collection (or not saved anywhere yet)
+    // is filed under that collection's own id.
+    let own_id = state
+        .tabs
+        .tabs
+        .iter()
+        .find(|t| t.id == dialog.tab_id)
+        .and_then(|t| t.saved_as.as_ref())
+        .filter(|(collection, _)| collection == &placement.collection_id)
+        .map(|(_, id)| id.clone());
+    let request_id = own_id.unwrap_or_else(|| {
+        crate::app::boot::folder_request_id(
+            state,
+            &placement.collection_id,
+            placement.group_id.as_deref(),
+            &title,
+            placement.sort_order,
+            None,
+        )
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    });
     let task = save_request(state, &dialog.tab_id, request_id, placement);
     // Opened from the close prompt's Save: the tab closes now that it is
     // saved — when the save actually landed (a read-only window leaves
