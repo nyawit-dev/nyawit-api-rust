@@ -5,7 +5,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use nyawit_git::vcs::{self, Checkout, Folder};
+use nyawit_git::vcs::{self, Checkout, Folder, RefKind};
 
 use crate::args::{GitOptions, GitVerb};
 
@@ -233,6 +233,16 @@ fn log(out: &mut impl Write, dir: &Path, options: &GitOptions) -> Result<(), Str
                     "author": commit.author,
                     "timestamp": commit.timestamp,
                     "message": commit.message,
+                    "is_head": commit.is_head,
+                    "refs": commit.refs.iter().map(|r| serde_json::json!({
+                        "name": r.name,
+                        "kind": match r.kind {
+                            RefKind::LocalBranch => "local_branch",
+                            RefKind::RemoteBranch => "remote_branch",
+                            RefKind::Tag => "tag",
+                        },
+                        "is_current": r.is_current,
+                    })).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -245,12 +255,32 @@ fn log(out: &mut impl Write, dir: &Path, options: &GitOptions) -> Result<(), Str
         return line(out, "No commits yet.");
     }
     for commit in &commits {
+        // Decorations as `git log --decorate` writes them, so a commit
+        // that only another branch reaches says which branch that is.
+        let mut decorations: Vec<String> = commit
+            .refs
+            .iter()
+            .map(|r| match (r.is_current, r.kind) {
+                (true, _) => format!("HEAD -> {}", r.name),
+                (_, RefKind::Tag) => format!("tag: {}", r.name),
+                _ => r.name.clone(),
+            })
+            .collect();
+        if commit.is_head && !commit.refs.iter().any(|r| r.is_current) {
+            decorations.insert(0, "HEAD".to_owned());
+        }
+        let decorations = if decorations.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", decorations.join(", "))
+        };
         line(
             out,
             &format!(
-                "{} {} {}",
+                "{} {}{} {}",
                 short_id(&commit.id),
                 commit.author,
+                decorations,
                 subject(&commit.message)
             ),
         )?;

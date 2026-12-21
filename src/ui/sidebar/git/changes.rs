@@ -22,7 +22,9 @@ use super::section;
 /// The git file of the global scripts.
 const GLOBAL_SCRIPTS_FILE: &str = "global.yml";
 const LEGACY_GLOBAL_SCRIPTS_FILE: &str = "global.json";
-const COMMITS_SHOWN: usize = 40;
+/// Rows rendered at once; the Log loads more than this (see the git
+/// worker's limit) and search filters the loaded set before this cap.
+const COMMITS_SHOWN: usize = 100;
 const CHANGES_SHOWN: usize = 80;
 const COMMIT_FILES_SHOWN: usize = 80;
 /// The Log's Changed Files pane, on the right of the commits.
@@ -38,8 +40,11 @@ const AUTHOR_SHOWN: usize = 20;
 const CHECKBOX: f32 = 14.0;
 /// One branch lane in the Log graph.
 const GRAPH_LANE: f32 = 10.0;
-/// Lanes drawn at most; wider histories fold into the last lane.
-const GRAPH_LANES: usize = 4;
+/// Lanes drawn at most; a commit in a wider lane still lists, only its
+/// dot falls off the graph's right edge.
+const GRAPH_LANES: usize = 6;
+/// Branch/tag labels drawn per commit; the rest collapse into `+n`.
+const REF_LABELS_SHOWN: usize = 3;
 
 /// What a changed file holds, by name: collection files are named by id,
 /// and YAML paths read as the workspace tree they came from —
@@ -817,15 +822,13 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Eleme
         .map(|c| c.id.as_str())
         .zip(graph_cells(&state.git_log))
         .collect();
+    let matches = |c: &crate::services::vcs::CommitInfo| commit_matches(c, &query);
+    let matching = state.git_log.iter().filter(|c| matches(c)).count();
     let mut shown = 0;
     for commit in state
         .git_log
         .iter()
-        .filter(|c| {
-            contains_ignore_case(&c.message, &query)
-                || contains_ignore_case(&c.id, &query)
-                || contains_ignore_case(&c.author, &query)
-        })
+        .filter(|c| matches(c))
         .take(COMMITS_SHOWN)
     {
         list = list.push(commit_row(
@@ -846,6 +849,14 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Eleme
             } else {
                 "No matching commits"
             },
+        ));
+    } else if matching > shown {
+        list = list.push(note_owned(
+            t,
+            format!(
+                "… {} more loaded commits — search to narrow",
+                matching - shown
+            ),
         ));
     }
     let commits = container(scroll::vertical(t, list).height(Length::Fill))
@@ -940,6 +951,121 @@ fn commit_files<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     list.into()
 }
 
+/// The branch/tag labels of one commit as chips, with their total width
+/// for fitting the summary beside them: the checked-out branch filled,
+/// other local branches soft, remote-tracking branches muted, tags
+/// warning-tinted, and a detached HEAD named as such. `None` when the
+/// commit carries no label.
+fn ref_chips<'a>(
+    t: &'static Tokens,
+    commit: &crate::services::vcs::CommitInfo,
+) -> (Option<Element<'a, Message>>, f32) {
+    use crate::services::vcs::RefKind;
+    let mut labels: Vec<(String, String, Color, Color, Color)> = Vec::new();
+    if commit.is_head && !commit.refs.iter().any(|r| r.is_current) {
+        labels.push((
+            "HEAD".to_owned(),
+            "HEAD is detached at this commit".to_owned(),
+            t.accent_fill,
+            t.on_accent,
+            t.accent_fill,
+        ));
+    }
+    for r in commit.refs.iter().take(REF_LABELS_SHOWN) {
+        let (hint, background, foreground, border) = if r.is_current {
+            (
+                format!("Current branch {}", r.name),
+                t.accent_fill,
+                t.on_accent,
+                t.accent_fill,
+            )
+        } else {
+            match r.kind {
+                RefKind::LocalBranch => (
+                    format!("Branch {}", r.name),
+                    t.accent_soft,
+                    t.accent_text,
+                    t.border,
+                ),
+                RefKind::RemoteBranch => (
+                    format!("Remote branch {}", r.name),
+                    t.surface,
+                    t.text_muted,
+                    t.border,
+                ),
+                RefKind::Tag => (
+                    format!("Tag {}", r.name),
+                    tint(t.status.warning),
+                    t.text,
+                    t.status.warning,
+                ),
+            }
+        };
+        labels.push((r.name.clone(), hint, background, foreground, border));
+    }
+    if commit.refs.len() > REF_LABELS_SHOWN {
+        let rest = &commit.refs[REF_LABELS_SHOWN..];
+        labels.push((
+            format!("+{}", rest.len()),
+            rest.iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            t.surface,
+            t.text_muted,
+            t.border,
+        ));
+    }
+    if labels.is_empty() {
+        return (None, 0.0);
+    }
+    let mut width = 0.0;
+    let mut chips = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+    for (name, hint, background, foreground, border) in labels {
+        let shown = if name.chars().count() > 28 {
+            let cut: String = name.chars().take(27).collect();
+            format!("{cut}…")
+        } else {
+            name
+        };
+        width += Measured::new(shown.as_str(), TEXT_CAPTION, Face::Regular).width()
+            + 2.0 * (SPACE_XS + 2.0)
+            + SPACE_XS;
+        let chip = container(
+            text(shown)
+                .size(TEXT_CAPTION)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(foreground)
+                .wrapping(iced_core::text::Wrapping::None),
+        )
+        .padding([1.0, SPACE_XS + 2.0])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(background)),
+            border: Border {
+                color: border,
+                width: HAIRLINE,
+                radius: RADIUS_XS.into(),
+            },
+            ..Default::default()
+        });
+        chips = chips.push(tooltip::tooltip(t, chip, hint, None));
+    }
+    (Some(chips.into()), width)
+}
+
+/// One graph lane's color; lane 0 is the checked-out branch's, in the
+/// accent, and the rest cycle the theme's method colors.
+fn lane_color(t: &'static Tokens, lane: usize) -> Color {
+    match lane {
+        0 => t.accent_text,
+        1 => t.methods.post,
+        2 => t.methods.get,
+        3 => t.methods.patch,
+        4 => t.status.warning,
+        _ => t.methods.delete,
+    }
+}
+
 fn commit_row<'a>(
     state: &AppState,
     t: &'static Tokens,
@@ -960,8 +1086,15 @@ fn commit_row<'a>(
         + Measured::new(ago.as_str(), TEXT_CAPTION, Face::Regular).width()
         + Measured::new(author.as_str(), TEXT_CAPTION, Face::Regular).width();
     let graph_width = graph.map_or(0.0, |cells| cells.len() as f32 * GRAPH_LANE);
-    let budget =
-        width - SPACE_LG - SPACE_MD - 3.0 * SPACE_MD - CONTROL_SM - graph_width - meta_width;
+    let (chips, chips_width) = ref_chips(t, commit);
+    let budget = width
+        - SPACE_LG
+        - SPACE_MD
+        - 3.0 * SPACE_MD
+        - CONTROL_SM
+        - graph_width
+        - chips_width
+        - meta_width;
     let summary = commit.message.trim().lines().next().unwrap_or_default();
     let label = Measured::new(summary, TEXT_MD, Face::Regular);
     let fitted = label.fitted(budget);
@@ -988,11 +1121,16 @@ fn commit_row<'a>(
     .on_press(Message::Git(GitMsg::ToggleCommitFiles(commit.id.clone())));
     let mut strip = row![].spacing(0).align_y(Alignment::Center);
     if let Some(cells) = graph {
-        for cell in cells {
-            let (glyph, color) = match cell {
-                GraphCell::Dot => ("●", t.accent_text),
-                GraphCell::Merge => ("◆", t.accent_text),
-                GraphCell::Bar => ("│", t.border_strong),
+        for (lane, cell) in cells.iter().enumerate() {
+            let color = lane_color(t, lane);
+            let glyph = match cell {
+                // The checked-out commit reads at a glance, ringed
+                // where an ordinary commit is a plain dot.
+                GraphCell::Dot if commit.is_head => "◉",
+                GraphCell::Dot => "●",
+                GraphCell::Merge => "◆",
+                GraphCell::Bar => "│",
+                GraphCell::Empty => " ",
             };
             strip = strip.push(
                 container(text(glyph).size(TEXT_CAPTION).font(MONO).color(color))
@@ -1001,17 +1139,16 @@ fn commit_row<'a>(
             );
         }
     }
+    let mut line = row![strip].spacing(SPACE_MD).align_y(Alignment::Center);
+    if let Some(chips) = chips {
+        line = line.push(chips);
+    }
     let base = container(
-        row![
-            strip,
-            summary,
-            Space::new().width(Length::Fill),
-            text(author).size(TEXT_CAPTION).color(t.text_muted),
-            text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted),
-            text(ago).size(TEXT_CAPTION).color(t.text_subtle),
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center),
+        line.push(summary)
+            .push(Space::new().width(Length::Fill))
+            .push(text(author).size(TEXT_CAPTION).color(t.text_muted))
+            .push(text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted))
+            .push(text(ago).size(TEXT_CAPTION).color(t.text_subtle)),
     )
     .height(ROW_HEIGHT)
     .padding(Padding {
@@ -1052,24 +1189,49 @@ enum GraphCell {
     Merge,
     /// Another branch passing by.
     Bar,
+    /// A lane that already ended; kept so lanes right of it do not jump.
+    Empty,
 }
 
-/// The branch graph for a newest-first log, one row of cells per commit:
-/// each lane waits for the commit it leads to, a merge opens a lane for
-/// its second parent, and lanes that meet fold into one.
+/// The branch graph for a newest-first, all-branches log, one row of
+/// cells per commit: each lane waits for the commit it leads to, a tip
+/// no lane waits for opens one, a merge opens a lane for its second
+/// parent, and lanes that meet fold into one. Lanes keep their slot
+/// when they end, so a branch's line never jumps sideways. The
+/// checked-out commit's lane is reserved first, as in `IntelliJ`'s Log,
+/// so the current branch always runs down lane 0 even when another
+/// branch's tip is newer.
 fn graph_cells(log: &[crate::services::vcs::CommitInfo]) -> Vec<Vec<GraphCell>> {
-    let mut lanes: Vec<String> = Vec::new();
+    // A slot holds the commit its lane leads to next, or `None` once the
+    // lane has ended or folded into another.
+    let mut lanes: Vec<Option<String>> = Vec::new();
+    if let Some(head) = log.iter().find(|c| c.is_head) {
+        lanes.push(Some(head.id.clone()));
+    }
     let mut out = Vec::with_capacity(log.len());
     for commit in log {
-        let lane = match lanes.iter().position(|id| id == &commit.id) {
+        let lane = match lanes
+            .iter()
+            .position(|slot| slot.as_deref() == Some(commit.id.as_str()))
+        {
             Some(lane) => lane,
-            None => {
-                lanes.push(commit.id.clone());
-                lanes.len() - 1
-            }
+            None => match lanes.iter().position(Option::is_none) {
+                Some(lane) => {
+                    lanes[lane] = Some(commit.id.clone());
+                    lane
+                }
+                None => {
+                    lanes.push(Some(commit.id.clone()));
+                    lanes.len() - 1
+                }
+            },
         };
+        let width = lanes
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(0, |last| (last + 1).min(GRAPH_LANES));
         out.push(
-            (0..lanes.len().min(GRAPH_LANES))
+            (0..width)
                 .map(|i| {
                     if i == lane {
                         if commit.parents.len() > 1 {
@@ -1077,30 +1239,47 @@ fn graph_cells(log: &[crate::services::vcs::CommitInfo]) -> Vec<Vec<GraphCell>> 
                         } else {
                             GraphCell::Dot
                         }
-                    } else {
+                    } else if lanes[i].is_some() {
                         GraphCell::Bar
+                    } else {
+                        GraphCell::Empty
                     }
                 })
                 .collect(),
         );
         match commit.parents.split_first() {
-            None => {
-                lanes.remove(lane);
-            }
+            None => lanes[lane] = None,
             Some((first, rest)) => {
-                lanes[lane].clone_from(first);
+                lanes[lane] = Some(first.clone());
                 for parent in rest {
-                    if !lanes.contains(parent) && lanes.len() < GRAPH_LANES {
-                        lanes.insert(lane + 1, parent.clone());
+                    let waiting = lanes
+                        .iter()
+                        .any(|slot| slot.as_deref() == Some(parent.as_str()));
+                    if !waiting {
+                        let empty = lanes
+                            .iter()
+                            .enumerate()
+                            .find(|(i, slot)| *i > lane && slot.is_none())
+                            .map(|(i, _)| i)
+                            .or_else(|| lanes.iter().position(Option::is_none));
+                        match empty {
+                            Some(slot) => lanes[slot] = Some(parent.clone()),
+                            None if lanes.len() < GRAPH_LANES => {
+                                lanes.push(Some(parent.clone()));
+                            }
+                            None => {}
+                        }
                     }
                 }
-                // Another lane waiting for the same parent folds into this one.
-                let mut i = 0;
-                while i < lanes.len() {
-                    if i != lane && lanes[i] == *first {
-                        lanes.remove(i);
-                    } else {
-                        i += 1;
+                // Lanes waiting for the same parent fold into the
+                // lowest one — the current branch's lane when it is
+                // among them — leaving the other slots empty.
+                let keep = lanes
+                    .iter()
+                    .position(|slot| slot.as_deref() == Some(first.as_str()));
+                for (i, slot) in lanes.iter_mut().enumerate() {
+                    if Some(i) != keep && slot.as_deref() == Some(first.as_str()) {
+                        *slot = None;
                     }
                 }
             }
@@ -1172,6 +1351,19 @@ fn time_ago(timestamp: i64, now: chrono::DateTime<chrono::Utc>) -> String {
         () if elapsed.num_days() < 7 => format!("{}d", elapsed.num_days()),
         () => then.format("%b %-d").to_string(),
     }
+}
+
+/// Whether a commit matches the Log's search `query` (already
+/// lowercase): message, hash, author, or a branch/tag label, so typing
+/// a branch name finds its tip even when the message never says it.
+fn commit_matches(commit: &crate::services::vcs::CommitInfo, query: &str) -> bool {
+    contains_ignore_case(&commit.message, query)
+        || contains_ignore_case(&commit.id, query)
+        || contains_ignore_case(&commit.author, query)
+        || commit
+            .refs
+            .iter()
+            .any(|r| contains_ignore_case(&r.name, query))
 }
 
 /// Substring test against an already-lowercase `needle`, without
@@ -1347,6 +1539,8 @@ mod tests {
             author: "Ada".into(),
             author_email: "ada@example.invalid".into(),
             parents: parents.iter().map(|p| (*p).to_owned()).collect(),
+            refs: Vec::new(),
+            is_head: false,
         };
         // merge <- main, feature; both <- base
         let log = vec![
@@ -1362,6 +1556,21 @@ mod tests {
         assert_eq!(cells[3], [GraphCell::Dot]);
         let linear = vec![commit("b", &["a"]), commit("a", &[])];
         assert_eq!(graph_cells(&linear), [[GraphCell::Dot], [GraphCell::Dot]]);
+
+        // An unmerged branch whose tip is newer than HEAD: the current
+        // branch keeps lane 0, the other tip opens lane 1, and both
+        // fold into the shared base.
+        let mut main_tip = commit("main-tip", &["base"]);
+        main_tip.is_head = true;
+        let log = vec![
+            commit("feature-tip", &["base"]),
+            main_tip,
+            commit("base", &[]),
+        ];
+        let cells = graph_cells(&log);
+        assert_eq!(cells[0], [GraphCell::Bar, GraphCell::Dot]);
+        assert_eq!(cells[1], [GraphCell::Dot, GraphCell::Bar]);
+        assert_eq!(cells[2], [GraphCell::Dot]);
     }
 
     #[test]
@@ -1371,6 +1580,37 @@ mod tests {
         assert_eq!(time_ago(1_000_000 - 12 * 60, now), "12m");
         assert_eq!(time_ago(1_000_000 - 3 * 3600, now), "3h");
         assert_eq!(time_ago(1_000_000 - 5 * 86_400, now), "5d");
+    }
+
+    #[test]
+    fn log_search_matches_labels_as_well_as_messages() {
+        use crate::services::vcs::{RefKind, RefLabel};
+        let commit = crate::services::vcs::CommitInfo {
+            id: "abc123".into(),
+            message: "reconnect".into(),
+            timestamp: 0,
+            author: "Ada".into(),
+            author_email: "ada@example.invalid".into(),
+            parents: Vec::new(),
+            refs: vec![
+                RefLabel {
+                    name: "experiment/websocket".into(),
+                    kind: RefKind::LocalBranch,
+                    is_current: false,
+                },
+                RefLabel {
+                    name: "origin/main".into(),
+                    kind: RefKind::RemoteBranch,
+                    is_current: false,
+                },
+            ],
+            is_head: false,
+        };
+        assert!(commit_matches(&commit, "reconnect"));
+        assert!(commit_matches(&commit, "websocket"));
+        assert!(commit_matches(&commit, "origin"));
+        assert!(commit_matches(&commit, "ada"));
+        assert!(!commit_matches(&commit, "hotfix"));
     }
 
     #[test]

@@ -543,6 +543,205 @@ fn commits_show_up_in_the_log_newest_first() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
+fn the_log_spans_every_branch_with_labels() {
+    let dir = repo("vcs-log-all-branches");
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write("base.txt", "base\n");
+    let base = commit(dir.path(), &me(), "base").unwrap();
+    let main = status(dir.path()).unwrap().branch;
+
+    // A branch that gets merged back.
+    create_branch(dir.path(), "feature").unwrap();
+    checkout_branch(dir.path(), "feature", Checkout::Safe).unwrap();
+    write("feature.txt", "feature\n");
+    let feature = commit(dir.path(), &me(), "feature work").unwrap();
+    checkout_branch(dir.path(), &main, Checkout::Safe).unwrap();
+    write("main.txt", "main\n");
+    let main_work = commit(dir.path(), &me(), "main work").unwrap();
+    let merge = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args([
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "merge",
+            "--no-edit",
+            "feature",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        merge.status.success(),
+        "{}",
+        String::from_utf8_lossy(&merge.stderr)
+    );
+    let merged = full_log(dir.path(), 1).remove(0).id;
+
+    // A branch that is never merged, and one only a remote-tracking
+    // ref still names.
+    create_branch(dir.path(), "unmerged").unwrap();
+    checkout_branch(dir.path(), "unmerged", Checkout::Safe).unwrap();
+    write("unmerged.txt", "unmerged\n");
+    let unmerged = commit(dir.path(), &me(), "unmerged work").unwrap();
+    checkout_branch(dir.path(), &main, Checkout::Safe).unwrap();
+    create_branch(dir.path(), "remote-only").unwrap();
+    checkout_branch(dir.path(), "remote-only", Checkout::Safe).unwrap();
+    write("remote.txt", "remote\n");
+    let remote = commit(dir.path(), &me(), "remote work").unwrap();
+    checkout_branch(dir.path(), &main, Checkout::Safe).unwrap();
+    write("later.txt", "later\n");
+    let head = commit(dir.path(), &me(), "later main work").unwrap();
+
+    let repo = Repository::open(dir.path()).unwrap();
+    let oid = |id: &str| git2::Oid::from_str(id).unwrap();
+    repo.reference(
+        "refs/remotes/origin/remote-only",
+        oid(&remote),
+        true,
+        "test",
+    )
+    .unwrap();
+    repo.reference("refs/remotes/origin/main", oid(&merged), true, "test")
+        .unwrap();
+    repo.reference_symbolic(
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        true,
+        "test",
+    )
+    .unwrap();
+    repo.find_branch("remote-only", git2::BranchType::Local)
+        .unwrap()
+        .delete()
+        .unwrap();
+    // A lightweight tag on the base, an annotated one on the merge.
+    repo.tag_lightweight(
+        "v1",
+        &repo.find_commit(oid(&base)).unwrap().into_object(),
+        false,
+    )
+    .unwrap();
+    let signature = git2::Signature::now("Nyawit Test", "test@example.invalid").unwrap();
+    repo.tag(
+        "v2",
+        &repo.find_commit(oid(&merged)).unwrap().into_object(),
+        &signature,
+        "release two",
+        false,
+    )
+    .unwrap();
+
+    let log = full_log(dir.path(), 50);
+    let ids: Vec<&str> = log.iter().map(|c| c.id.as_str()).collect();
+    for expected in [
+        &base, &feature, &main_work, &merged, &unmerged, &remote, &head,
+    ] {
+        assert!(
+            ids.contains(&expected.as_str()),
+            "{expected} missing from {ids:?}"
+        );
+    }
+    assert_eq!(log.len(), 7, "no commit twice: {ids:?}");
+    assert_eq!(ids.last(), Some(&base.as_str()), "the root closes the log");
+    let position = |id: &str| ids.iter().position(|c| *c == id).unwrap();
+    assert!(position(&head) < position(&merged));
+    assert!(position(&merged) < position(&feature));
+    assert!(position(&merged) < position(&main_work));
+    assert_eq!(
+        full_log(dir.path(), 3).len(),
+        3,
+        "the limit bounds the walk"
+    );
+
+    let labelled = |id: &str| {
+        log.iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("{id} in the log"))
+    };
+    let head_commit = labelled(&head);
+    assert!(head_commit.is_head);
+    assert_eq!(
+        head_commit.refs,
+        [RefLabel {
+            name: main.clone(),
+            kind: RefKind::LocalBranch,
+            is_current: true,
+        }]
+    );
+    assert_eq!(
+        labelled(&unmerged).refs,
+        [RefLabel {
+            name: "unmerged".into(),
+            kind: RefKind::LocalBranch,
+            is_current: false,
+        }]
+    );
+    assert!(!labelled(&unmerged).is_head);
+    assert_eq!(
+        labelled(&remote).refs,
+        [RefLabel {
+            name: "origin/remote-only".into(),
+            kind: RefKind::RemoteBranch,
+            is_current: false,
+        }]
+    );
+    // The merged branch keeps its label on its tip; the merge commit
+    // carries the remote-tracking branch and the annotated tag, and
+    // origin/HEAD adds nothing.
+    assert_eq!(
+        labelled(&feature).refs,
+        [RefLabel {
+            name: "feature".into(),
+            kind: RefKind::LocalBranch,
+            is_current: false,
+        }]
+    );
+    let merge_refs = &labelled(&merged).refs;
+    assert_eq!(labelled(&merged).parents.len(), 2, "a merge commit");
+    assert_eq!(merge_refs.len(), 2, "{merge_refs:?}");
+    assert!(merge_refs.contains(&RefLabel {
+        name: "origin/main".into(),
+        kind: RefKind::RemoteBranch,
+        is_current: false,
+    }));
+    assert!(merge_refs.contains(&RefLabel {
+        name: "v2".into(),
+        kind: RefKind::Tag,
+        is_current: false,
+    }));
+    assert_eq!(
+        labelled(&base).refs,
+        [RefLabel {
+            name: "v1".into(),
+            kind: RefKind::Tag,
+            is_current: false,
+        }]
+    );
+    assert!(
+        log.iter()
+            .flat_map(|c| &c.refs)
+            .all(|r| !r.name.ends_with("/HEAD")),
+        "the symbolic origin/HEAD is not a label"
+    );
+
+    // Selecting the unmerged commit lists its files, as the Log's
+    // right pane does.
+    let files = commit_files(dir.path(), &unmerged);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].path, "unmerged.txt");
+
+    // A detached HEAD is marked, with no branch claiming to be current.
+    repo.set_head_detached(oid(&unmerged)).unwrap();
+    let log = full_log(dir.path(), 50);
+    let detached = log.iter().find(|c| c.id == unmerged).unwrap();
+    assert!(detached.is_head);
+    assert!(log.iter().flat_map(|c| &c.refs).all(|r| !r.is_current));
+}
+
+#[test]
 fn restoring_a_commit_reads_it_without_touching_the_working_tree() {
     let (dir, first) = committed_repo("v1");
     write_working_tree(dir.path(), &renamed("v2"), "pre v2", "test v2").unwrap();

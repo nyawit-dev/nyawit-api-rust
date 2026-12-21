@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use git2::{
@@ -27,6 +28,31 @@ pub struct CommitInfo {
     /// commit, two or more for a merge. What a branch graph draws its
     /// edges from.
     pub parents: Vec<String>,
+    /// The branches and tags pointing at this commit, current branch
+    /// first, then local branches, remote-tracking branches and tags,
+    /// each by name. Empty for an ordinary commit.
+    pub refs: Vec<RefLabel>,
+    /// HEAD points at this commit, on a branch or detached.
+    pub is_head: bool,
+}
+
+/// A branch or tag pointing at a commit, as the Log labels it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefLabel {
+    /// A local branch's name, a remote-tracking branch's as
+    /// `origin/main`, or a tag's name.
+    pub name: String,
+    pub kind: RefKind,
+    /// The checked-out branch; only a local branch can be.
+    pub is_current: bool,
+}
+
+/// What a [`RefLabel`] points from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefKind {
+    LocalBranch,
+    RemoteBranch,
+    Tag,
 }
 
 /// One changed path and how it changed: `new`, `deleted`, `renamed`,
@@ -173,8 +199,12 @@ pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<
     Ok(oid.to_string())
 }
 
-/// Up to `limit` commits from HEAD, newest first. Empty without commits, or
-/// when the log can't be read.
+/// Up to `limit` commits reachable from every local branch, every
+/// remote-tracking branch already fetched, every tag and HEAD itself,
+/// newest first — the Log's all-branches view, so work on a branch that
+/// is not checked out and not merged yet still shows. The limit is the
+/// whole cost bound: the walk stops there, however large the repository.
+/// Empty without commits, or when the log can't be read.
 pub fn full_log(data_dir: &Path, limit: usize) -> Vec<CommitInfo> {
     log(data_dir, limit).unwrap_or_else(|e| {
         log::warn!("could not read the git log: {e}");
@@ -184,15 +214,24 @@ pub fn full_log(data_dir: &Path, limit: usize) -> Vec<CommitInfo> {
 
 fn log(data_dir: &Path, limit: usize) -> Result<Vec<CommitInfo>, GitError> {
     let repo = open(data_dir)?;
-    if repo
-        .head()
-        .is_err_and(|e| e.code() == ErrorCode::UnbornBranch)
-    {
+    let head = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+    let labels = ref_labels(&repo);
+    if head.is_none() && labels.is_empty() {
         return Ok(Vec::new());
     }
     let mut revwalk = repo.revwalk()?;
-    revwalk.push_head()?;
-    revwalk.set_sorting(Sort::TIME)?;
+    // Every labelled tip, plus HEAD for a detached checkout no branch
+    // names. Pushing a tip twice is harmless; libgit2 dedupes the walk.
+    for oid in labels.keys() {
+        revwalk.push(*oid)?;
+    }
+    if let Some(head) = &head {
+        revwalk.push(head.id())?;
+    }
+    // Topological keeps a parent below its child in the graph even when
+    // commit clocks disagree; time orders the branches against each other.
+    revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
+    let head_id = head.map(|c| c.id());
     let mut out = Vec::new();
     for oid in revwalk.take(limit) {
         let oid = oid?;
@@ -204,9 +243,72 @@ fn log(data_dir: &Path, limit: usize) -> Result<Vec<CommitInfo>, GitError> {
             author: commit.author().name().ok().unwrap_or_default().to_owned(),
             author_email: commit.author().email().ok().unwrap_or_default().to_owned(),
             parents: commit.parent_ids().map(|id| id.to_string()).collect(),
+            refs: labels.get(&oid).cloned().unwrap_or_default(),
+            is_head: head_id == Some(oid),
         });
     }
     Ok(out)
+}
+
+/// Every branch and tag by the commit it points at. The symbolic
+/// `origin/HEAD` is left out: it only repeats another entry. A ref that
+/// does not peel to a commit (a tag of a blob, a broken ref) is skipped
+/// rather than failing the whole log.
+fn ref_labels(repo: &Repository) -> HashMap<git2::Oid, Vec<RefLabel>> {
+    let mut out: HashMap<git2::Oid, Vec<RefLabel>> = HashMap::new();
+    let mut add = |oid: git2::Oid, label: RefLabel| out.entry(oid).or_default().push(label);
+    if let Ok(branches) = repo.branches(None) {
+        for (branch, kind) in branches.flatten() {
+            if branch.get().symbolic_target().is_ok_and(|t| t.is_some()) {
+                continue;
+            }
+            let (Ok(Some(name)), Ok(commit)) = (branch.name(), branch.get().peel_to_commit())
+            else {
+                continue;
+            };
+            add(
+                commit.id(),
+                RefLabel {
+                    name: name.to_owned(),
+                    kind: if kind == BranchType::Remote {
+                        RefKind::RemoteBranch
+                    } else {
+                        RefKind::LocalBranch
+                    },
+                    is_current: branch.is_head(),
+                },
+            );
+        }
+    }
+    if let Ok(tags) = repo.tag_names(None) {
+        for name in tags.iter().filter_map(|name| name.ok().flatten()) {
+            let Ok(object) = repo.revparse_single(&format!("refs/tags/{name}")) else {
+                continue;
+            };
+            if let Ok(commit) = object.peel_to_commit() {
+                add(
+                    commit.id(),
+                    RefLabel {
+                        name: name.to_owned(),
+                        kind: RefKind::Tag,
+                        is_current: false,
+                    },
+                );
+            }
+        }
+    }
+    for labels in out.values_mut() {
+        labels.sort_by(|a, b| {
+            let rank = |l: &RefLabel| match (l.is_current, l.kind) {
+                (true, _) => 0,
+                (_, RefKind::LocalBranch) => 1,
+                (_, RefKind::RemoteBranch) => 2,
+                (_, RefKind::Tag) => 3,
+            };
+            (rank(a), &a.name).cmp(&(rank(b), &b.name))
+        });
+    }
+    out
 }
 
 /// Uncommitted changes as a patch, untracked files included with their

@@ -10,8 +10,10 @@ use crate::message::{GitMsg, GitView, RepoAddPayload, RepoHealth, RepoSummary, S
 use crate::services::repos::{self, GitRepo};
 use crate::services::vcs::{self, Checkout, GitError, GitIdentity, Skipped};
 
-/// The log length the panel lists.
-const LOG_LIMIT: usize = 50;
+/// The most commits the Log loads, across every branch: the walk stops
+/// here however large the repository, so opening the panel stays cheap.
+/// The panel renders fewer than this and search filters within it.
+const LOG_LIMIT: usize = 200;
 
 /// What a repository's working tree should hold: the saved collections it
 /// owns and the global scripts.
@@ -207,7 +209,13 @@ fn removed_collection_names(
                 .or_else(|| c.path.strip_suffix(".json"))
         })
         .collect();
-    let Some(head) = log.first().filter(|_| !deleted.is_empty()) else {
+    // The log spans every branch, so its first commit may be another
+    // branch's tip; the names live in the checked-out commit.
+    let Some(head) = log
+        .iter()
+        .find(|c| c.is_head)
+        .filter(|_| !deleted.is_empty())
+    else {
         return HashMap::new();
     };
     vcs::read_commit_collections(path, &head.id)

@@ -31,9 +31,10 @@ pub use files::{
     read_commit_collections, read_commit_global_script, read_global_script, write_working_tree,
 };
 pub use history::{
-    BranchInfo, Checkout, CommitInfo, FileChange, FileCommit, RepoStatus, branches,
-    checkout_branch, checkout_commit, commit, commit_files, create_branch, current_branch,
-    file_at_commit, file_diff, file_log, full_log, restore_file, status, working_diff,
+    BranchInfo, Checkout, CommitInfo, FileChange, FileCommit, RefKind, RefLabel, RepoStatus,
+    branches, checkout_branch, checkout_commit, commit, commit_files, create_branch,
+    current_branch, file_at_commit, file_diff, file_log, full_log, restore_file, status,
+    working_diff,
 };
 pub use identity::{default_identity, resolve_identity};
 pub use remote::{clone_repo, fetch, pull, push, remote_url, set_remote};
