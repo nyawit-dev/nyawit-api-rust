@@ -1,0 +1,451 @@
+//! `request.send`, `runner.run` and `runner.report`: the same runner,
+//! scripting engine and transport the CLI uses, bounded by the send
+//! permission and the human's allowed-host list. Secret values are
+//! restored from local app data for the send itself and never returned.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use nyawit_core::domain::collection::Assertion;
+use nyawit_core::domain::environment::{AppEnvironment, flattened, merged_variables};
+use nyawit_core::domain::model::{Request, Scripts};
+use nyawit_core::run::{Runner, SendOptions};
+use nyawit_core::script::{
+    AssertionResult, Effect, ScriptError, ScriptHost, ScriptInput, VarScopes,
+};
+use nyawit_core::secrets::redact_url;
+use nyawit_http::{ReqwestTransport, TlsOptions, try_build_client};
+use nyawit_script::Engine;
+use serde_json::{Value, json};
+
+use crate::ops::{Loaded, find_request, load};
+use crate::{AllowedCollection, Executor, confined, host_allowed};
+
+struct Scripting {
+    engine: Engine,
+}
+
+impl ScriptHost for Scripting {
+    fn run(&self, source: &str, input: ScriptInput) -> Result<Vec<Effect>, ScriptError> {
+        self.engine.run(source, input)
+    }
+
+    fn assertions(&self, assertions: &[Assertion], input: ScriptInput) -> Vec<AssertionResult> {
+        self.engine.assertions(assertions, input)
+    }
+}
+
+/// The environment a send resolves with: collection variables under the
+/// named collection environment (flattened), secret values restored
+/// from local app data, temporary variables on top.
+pub(crate) fn resolve_env(
+    loaded: &Loaded,
+    args: &Value,
+    state_dir: &Path,
+) -> Result<Option<AppEnvironment>, String> {
+    let named = args.get("environment").and_then(Value::as_str);
+    let mut active = match named {
+        Some(name) => {
+            let env = loaded
+                .environments
+                .iter()
+                .find(|e| e.name == name)
+                .ok_or_else(|| format!("no collection environment named '{name}'"))?;
+            Some(flattened(env, &loaded.environments))
+        }
+        None => None,
+    };
+    if let Some(env) = &mut active {
+        restore_secrets(state_dir, &loaded.root, env);
+    }
+    let mut merged = merged_variables(&loaded.imported.collection.variables, None, active.as_ref());
+    if let Some(vars) = args.get("variables").and_then(Value::as_object) {
+        let env = merged.get_or_insert_with(|| AppEnvironment {
+            id: "mcp".to_owned(),
+            name: "mcp".to_owned(),
+            variables: HashMap::new(),
+            is_active: true,
+            var_meta: Default::default(),
+            extends: None,
+        });
+        for (key, value) in vars {
+            if let Some(value) = value.as_str() {
+                env.variables.insert(key.clone(), value.to_owned());
+            }
+        }
+    }
+    Ok(merged)
+}
+
+/// Fills secret slots from the local secret store. The store lives
+/// under the workspace state root; the workspace is guessed from the
+/// collection layout (`<workspace>/collections/<collection>`) and the
+/// plain app-data dir is checked too. Values go into the send only.
+fn restore_secrets(state_dir: &Path, root: &Path, env: &mut AppEnvironment) {
+    let normalize = |path: &Path| {
+        path.to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    let owner = normalize(root);
+    let mut roots = vec![state_dir.to_path_buf()];
+    let workspace = root
+        .parent()
+        .and_then(|parent| {
+            if parent.file_name().is_some_and(|n| n == "collections") {
+                parent.parent().map(Path::to_path_buf)
+            } else {
+                Some(parent.to_path_buf())
+            }
+        })
+        .unwrap_or_else(|| root.to_path_buf());
+    roots.push(nyawit_store::bruno_workspace::state_dir_for(
+        state_dir, &workspace,
+    ));
+    for state_root in roots {
+        let Ok(secrets) = nyawit_store::env_secrets::load(&state_root) else {
+            continue;
+        };
+        for secret in secrets {
+            if secret.owner == owner && secret.environment == env.name {
+                let current = env
+                    .variables
+                    .get(&secret.variable)
+                    .cloned()
+                    .unwrap_or_default();
+                if current.is_empty() {
+                    env.variables.insert(secret.variable, secret.value);
+                }
+            }
+        }
+    }
+}
+
+/// The host a resolved URL would go to, for the allowed-host check.
+fn url_host(url: &str) -> Option<String> {
+    let after_scheme = url.split("://").nth(1)?;
+    let authority = after_scheme.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    if let Some(rest) = authority.strip_prefix('[') {
+        return rest.split(']').next().map(|h| format!("[{h}]"));
+    }
+    authority.split(':').next().map(str::to_owned)
+}
+
+fn check_host(
+    allowed: &AllowedCollection,
+    request: &Request,
+    env: Option<&AppEnvironment>,
+) -> Result<(), String> {
+    let resolved = request.resolve(env);
+    let host = url_host(&resolved.url).unwrap_or_default();
+    if host.is_empty() {
+        return Err(format!(
+            "the request URL '{}' has no host; set baseUrl in a collection environment",
+            redact_url(&resolved.url)
+        ));
+    }
+    if host_allowed(&allowed.permissions, &host) {
+        Ok(())
+    } else {
+        Err(format!(
+            "sending to host '{host}' is not approved for this collection; ask the user to add it to the allowed hosts in the Nyawit API MCP menu"
+        ))
+    }
+}
+
+fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
+    let response = run.response.clone().unwrap_or_default();
+    let error = response
+        .error
+        .clone()
+        .or_else(|| run.pre_request.error.clone())
+        .or_else(|| run.tests.error.clone());
+    let tests: Vec<Value> = run
+        .tests
+        .tests
+        .iter()
+        .map(|t| json!({"name": t.name, "passed": t.passed, "error": t.error}))
+        .collect();
+    let assertions: Vec<Value> = run
+        .tests
+        .assertions
+        .iter()
+        .map(|a| {
+            json!({
+                "expression": a.expression, "operator": a.operator,
+                "value": a.value, "passed": a.passed, "error": a.error,
+            })
+        })
+        .collect();
+    let passed = error.is_none()
+        && response.status > 0
+        && response.status < 400
+        && run.tests.tests.iter().all(|t| t.passed)
+        && run.tests.assertions.iter().all(|a| a.passed);
+    let mut headers: Vec<Value> = response
+        .headers
+        .iter()
+        .map(|(key, value)| {
+            json!({
+                "key": key,
+                "value": if nyawit_core::secrets::is_credential_name(key) {
+                    "••••••".to_owned()
+                } else {
+                    value.clone()
+                },
+            })
+        })
+        .collect();
+    headers.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
+    json!({
+        "path": path,
+        "name": name,
+        "method": run.request.method.as_str(),
+        "url": redact_url(&run.url),
+        "status": response.status,
+        "status_text": response.status_text,
+        "headers": headers,
+        "body": response.body,
+        "duration_ms": response.duration_ms,
+        "size": response.body_size,
+        "error": error,
+        "tests": tests,
+        "assertions": assertions,
+        "passed": passed,
+    })
+}
+
+fn last_response_path(state_dir: &Path, handle: &str) -> PathBuf {
+    state_dir.join(format!("mcp-last-response-{handle}.json"))
+}
+
+fn record_last_response(state_dir: &Path, handle: &str, path: &str, outcome: &Value) {
+    let file = last_response_path(state_dir, handle);
+    let mut map: serde_json::Map<String, Value> = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    map.insert(
+        path.to_owned(),
+        json!({
+            "status": outcome["status"],
+            "headers": outcome["headers"],
+            "body": outcome["body"],
+        }),
+    );
+    let _ = std::fs::create_dir_all(state_dir);
+    let _ = std::fs::write(&file, Value::Object(map).to_string());
+}
+
+pub(crate) fn last_response(state_dir: &Path, handle: &str, path: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(last_response_path(state_dir, handle)).ok()?;
+    let map: Value = serde_json::from_str(&text).ok()?;
+    map.get(path).cloned()
+}
+
+#[allow(clippy::too_many_lines)]
+pub(crate) fn run(
+    executor: &Executor,
+    allowed: &AllowedCollection,
+    tool: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    let loaded = load(allowed)?;
+    let mut env = resolve_env(&loaded, args, executor.state_dir())?;
+
+    // Select (path, saved) pairs.
+    let selected: Vec<(String, nyawit_core::domain::collection::SavedRequest)> =
+        if tool == "request.send" {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing required argument 'path'".to_owned())?;
+            vec![(
+                path.to_owned(),
+                find_request(&loaded.imported, path)?.clone(),
+            )]
+        } else {
+            let folder = args
+                .get("folder")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let tags: Vec<String> =
+                args.get("tags")
+                    .and_then(Value::as_array)
+                    .map_or_default(|items| {
+                        items
+                            .iter()
+                            .filter_map(|i| i.as_str().map(str::to_owned))
+                            .collect()
+                    });
+            let exclude: Vec<String> = args
+                .get("exclude_tags")
+                .and_then(Value::as_array)
+                .map_or_default(|items| {
+                    items
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_owned))
+                        .collect()
+                });
+            let with_tags = loaded.imported.requests_with_effective_tags();
+            let paths = crate::ops::all_paths(&loaded.imported);
+            let mut out = Vec::new();
+            for ((saved, effective), (path, _)) in with_tags.iter().zip(paths.iter()) {
+                if !folder.is_empty() && !path.starts_with(&format!("{folder}/")) {
+                    continue;
+                }
+                if !nyawit_core::domain::tags::tags_match(effective, &tags, &exclude) {
+                    continue;
+                }
+                out.push((path.clone(), (*saved).clone()));
+            }
+            out
+        };
+    if selected.is_empty() {
+        return Err("no requests selected to run".to_owned());
+    }
+    // Every host is checked before anything is sent.
+    for (_, saved) in &selected {
+        check_host(allowed, &Request::from(saved.clone()), env.as_ref())?;
+    }
+
+    let client = try_build_client(&TlsOptions::default())?;
+    let runner = Runner::new(ReqwestTransport::new(client), SendOptions::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("cannot start the async runtime: {e}"))?;
+    let host = Scripting {
+        engine: Engine::new(),
+    };
+    let global = Scripts::default();
+    let collection_vars: Vec<(String, String)> = loaded
+        .imported
+        .collection
+        .variables
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let bail = args.get("bail").and_then(Value::as_bool).unwrap_or(false);
+    let mut outcomes = Vec::new();
+    for (path, saved) in &selected {
+        let scopes = VarScopes {
+            collection: collection_vars.clone(),
+            ..VarScopes::default()
+        };
+        let run = runtime.block_on(runner.run_scoped(
+            &host,
+            &global,
+            Request::from(saved.clone()),
+            env.as_mut(),
+            &scopes,
+        ));
+        let outcome = outcome_json(path, &saved.name, &run);
+        record_last_response(executor.state_dir(), &allowed.handle, path, &outcome);
+        let failed = outcome["passed"] == json!(false);
+        outcomes.push(outcome);
+        if bail && failed {
+            break;
+        }
+    }
+    let passed = outcomes
+        .iter()
+        .filter(|o| o["passed"] == json!(true))
+        .count();
+    let summary = json!({
+        "total": outcomes.len(),
+        "passed": passed,
+        "failed": outcomes.len() - passed,
+        "results": outcomes,
+    });
+    if tool == "request.send" {
+        return Ok(summary["results"][0].clone());
+    }
+    if tool == "runner.report" {
+        let format = args
+            .get("format")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing required argument 'format'".to_owned())?;
+        let output = args
+            .get("output")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing required argument 'output'".to_owned())?;
+        let target = confined(&loaded.root, output)?;
+        let text = match format {
+            "json" => serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?,
+            "junit" => junit(&summary),
+            "html" => html_report(&summary),
+            other => return Err(format!("unknown report format '{other}'")),
+        };
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create report folder: {e}"))?;
+        }
+        std::fs::write(&target, text).map_err(|e| format!("cannot write report: {e}"))?;
+        return Ok(json!({
+            "output": output,
+            "total": summary["total"],
+            "passed": summary["passed"],
+            "failed": summary["failed"],
+        }));
+    }
+    Ok(summary)
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn junit(summary: &Value) -> String {
+    let results = summary["results"].as_array().cloned().unwrap_or_default();
+    let failures = summary["failed"].as_u64().unwrap_or(0);
+    let mut out = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites tests=\"{}\" failures=\"{failures}\">\n<testsuite name=\"nyawit-mcp\" tests=\"{}\" failures=\"{failures}\">\n",
+        results.len(),
+        results.len()
+    );
+    for result in &results {
+        let name = escape(result["path"].as_str().unwrap_or_default());
+        if result["passed"] == json!(true) {
+            out.push_str(&format!("  <testcase name=\"{name}\"/>\n"));
+        } else {
+            let message = escape(
+                result["error"]
+                    .as_str()
+                    .unwrap_or("request or its tests failed"),
+            );
+            out.push_str(&format!(
+                "  <testcase name=\"{name}\"><failure message=\"{message}\"/></testcase>\n"
+            ));
+        }
+    }
+    out.push_str("</testsuite>\n</testsuites>\n");
+    out
+}
+
+fn html_report(summary: &Value) -> String {
+    let results = summary["results"].as_array().cloned().unwrap_or_default();
+    let mut rows = String::new();
+    for result in &results {
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(result["path"].as_str().unwrap_or_default()),
+            escape(result["method"].as_str().unwrap_or_default()),
+            result["status"],
+            if result["passed"] == json!(true) {
+                "passed"
+            } else {
+                "failed"
+            },
+        ));
+    }
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Nyawit API run report</title></head><body><h1>Run report</h1><p>{} passed, {} failed of {}.</p><table><tr><th>Request</th><th>Method</th><th>Status</th><th>Result</th></tr>{rows}</table></body></html>",
+        summary["passed"], summary["failed"], summary["total"]
+    )
+}

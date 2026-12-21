@@ -3445,6 +3445,7 @@ dependencies = [
  "iced_runtime",
  "image",
  "log",
+ "nyawit-commands",
  "nyawit-core",
  "nyawit-editor",
  "nyawit-formats",
@@ -3475,6 +3476,7 @@ version = "0.7.0"
 dependencies = [
  "dirs",
  "log",
+ "nyawit-commands",
  "nyawit-core",
  "nyawit-formats",
  "nyawit-git",
@@ -3485,6 +3487,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "nyawit-commands"
+version = "0.7.0"
+dependencies = [
+ "dirs",
+ "nyawit-core",
+ "nyawit-formats",
+ "nyawit-git",
+ "nyawit-http",
+ "nyawit-script",
+ "nyawit-store",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

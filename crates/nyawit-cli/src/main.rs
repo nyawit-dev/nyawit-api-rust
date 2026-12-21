@@ -4,6 +4,7 @@
 
 mod args;
 mod git;
+mod mcp;
 mod report;
 mod source;
 
@@ -51,6 +52,13 @@ fn main() -> ExitCode {
             }
         },
         Ok(Command::Git(options)) => match git::run(&options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("nyawit-cli: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Mcp) => match mcp::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("nyawit-cli: {e}");

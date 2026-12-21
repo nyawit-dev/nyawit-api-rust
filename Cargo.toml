@@ -20,6 +20,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+nyawit-commands = { path = "crates/nyawit-commands" }
 nyawit-core = { path = "crates/nyawit-core" }
 nyawit-formats = { path = "crates/nyawit-formats" }
 nyawit-git = { path = "crates/nyawit-git" }
@@ -166,6 +167,7 @@ futures-util.workspace = true
 
 # Domain model and templating, import/export formats, git-backed
 # collections, the HTTP/WebSocket transport and SQLite storage
+nyawit-commands.workspace = true
 nyawit-core.workspace = true
 nyawit-formats.workspace = true
 nyawit-git.workspace = true

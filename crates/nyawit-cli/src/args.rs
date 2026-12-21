@@ -6,6 +6,7 @@ pub(crate) const USAGE: &str = "\
 Usage: nyawit-cli run <SOURCE> [OPTIONS]
        nyawit-cli docs generate [SOURCE] [OPTIONS]
        nyawit-cli git <ACTION> [PATH] [OPTIONS]
+       nyawit-cli mcp
 
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
@@ -55,6 +56,12 @@ The docs page is one standalone HTML file: no CDN, no scripts to load,
 credential values masked. SOURCE defaults to the current folder, as in
 Bruno. Environments ride along only when asked for, as in Bruno.
 
+MCP server, for AI agents: `nyawit-cli mcp` serves the collections
+the user checked in the app's MCP menu over stdio (Model Context
+Protocol). The token comes from the NYAWIT_MCP_TOKEN environment
+variable in the configuration copied from that menu. Agents have no
+other door: run/docs/git above are for humans.
+
 Git actions, on a workspace or collection folder that is a git
 repository; PATH is that folder and defaults to the current folder:
   git status [PATH] [--json]     Branch, ahead/behind, changed files
@@ -99,6 +106,7 @@ pub(crate) enum Command {
     Run(Box<RunOptions>),
     Docs(Box<DocsOptions>),
     Git(Box<GitOptions>),
+    Mcp,
     Help,
     Version,
 }
@@ -338,6 +346,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
         Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
         Some("git") => parse_git(args).map(|options| Command::Git(Box::new(options))),
+        Some("mcp") => Ok(Command::Mcp),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
