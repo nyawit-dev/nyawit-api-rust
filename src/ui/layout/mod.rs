@@ -63,7 +63,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         |direction| Message::Window(WindowMsg::DragResize(direction)),
     );
 
-    if state.boot_loading {
+    if state.boot_loading && state.bru_migration_dialog.is_none() {
         let dots = ".".repeat(1 + (state.spinner_frame % 3) as usize);
         let loading = container(
             Text::new(format!("{}{dots}", t!("dialog.loading_workspace")))
@@ -106,7 +106,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         root
     };
-    let modal = if let Some(modal) = dialogs::collection::collection_modal(state) {
+    let modal = if state.bru_migration_dialog.is_some() {
+        dialogs::bru_migration_dialog(state)
+    } else if let Some(modal) = dialogs::collection::collection_modal(state) {
         modal
     } else if state.palette_open {
         crate::ui::command_palette::view(state)

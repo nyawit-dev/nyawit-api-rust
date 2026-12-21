@@ -39,6 +39,95 @@ impl WorkspaceDialog {
     }
 }
 
+/// One legacy `.bru` folder found while opening a project, with the
+/// counts the migration dialog shows before the user decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BruFolderSummary {
+    pub path: std::path::PathBuf,
+    pub bru_files: usize,
+    pub request_files: usize,
+    pub environment_files: usize,
+}
+
+impl BruFolderSummary {
+    pub fn of(info: nyawit_store::collection_folder::BruFolderInfo) -> Self {
+        Self {
+            path: info.root,
+            bru_files: info.bru_files,
+            request_files: info.request_files,
+            environment_files: info.environment_files,
+        }
+    }
+}
+
+/// What opening was under way when legacy `.bru` folders were found:
+/// after a migration the same opening continues; a refusal abandons
+/// it and the project is not opened at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BruOpenAction {
+    /// Open this collection folder into the active workspace.
+    CollectionFolder(std::path::PathBuf),
+    /// Open this workspace folder (registered, then switched to).
+    WorkspaceFolder(std::path::PathBuf),
+    /// Switch to the registered workspace with this id.
+    SwitchWorkspace(String),
+    /// The workspace active at startup: its load waits for the answer.
+    Boot,
+    /// Reload the active workspace from its files (an external change
+    /// brought `.bru` folders in).
+    Reload,
+}
+
+/// The `.bru` migration dialogs. `.bru` is not opened any more: a
+/// folder still in that format asks first, migrates with detailed
+/// progress when the user agrees, and is refused as an unsupported
+/// extension when they do not — the folder itself is never touched
+/// before consent.
+#[derive(Debug, Clone)]
+pub enum BruMigrationDialog {
+    /// "This folder is still .bru; migrate it to YAML to open it?"
+    Ask {
+        folders: Vec<BruFolderSummary>,
+        pending: BruOpenAction,
+    },
+    /// Migration running: stage, file counts, the file just handled
+    /// and a short log of finished steps.
+    Progress {
+        folders: Vec<BruFolderSummary>,
+        pending: BruOpenAction,
+        /// Index of the folder being migrated.
+        folder_index: usize,
+        stage: nyawit_store::collection_folder::BruMigrationStage,
+        done: usize,
+        total: usize,
+        current: String,
+        log: Vec<String>,
+    },
+    /// The user said no: the project cannot be opened because the
+    /// `.bru` extension is not supported.
+    Unsupported {
+        folders: Vec<BruFolderSummary>,
+        pending: BruOpenAction,
+    },
+    /// Migration failed part-way; the error says why.
+    Failed {
+        folders: Vec<BruFolderSummary>,
+        pending: BruOpenAction,
+        error: String,
+    },
+}
+
+impl BruMigrationDialog {
+    pub fn pending(&self) -> &BruOpenAction {
+        match self {
+            Self::Ask { pending, .. }
+            | Self::Progress { pending, .. }
+            | Self::Unsupported { pending, .. }
+            | Self::Failed { pending, .. } => pending,
+        }
+    }
+}
+
 /// The collaboration dialogs: resolving merge conflicts in workspace
 /// files, and one request's Git history.
 #[derive(Debug, Clone)]

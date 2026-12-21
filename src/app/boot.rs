@@ -37,13 +37,39 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
     // lock, so nothing can be saved over the real data meanwhile, and
     // update holds input until the swap.
     let dir = data_dir();
-    let state = load_inner(dir.clone(), false);
+    let mut state = load_inner(dir.clone(), false);
+    // A startup project still holding `.bru` folders is not opened
+    // silently any more: the migration dialog asks first, and the
+    // load only starts after the user agrees (or not at all).
+    let extra: Vec<PathBuf> = state
+        .collection_folders
+        .recent()
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    let bru_folders = super::update::bru_folders_in_workspace(&state.workspace_dir.clone(), &extra);
+    if !bru_folders.is_empty() {
+        state.workspace_not_opened = true;
+        state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
+            folders: bru_folders,
+            pending: crate::state::workspaces::BruOpenAction::Boot,
+        });
+        return (state, Task::none());
+    }
+    let load_task = boot_load_task(&state);
+    (state, load_task)
+}
+
+/// The background load of the active workspace, landing through
+/// `BootLoaded`. Split out of `init` so a startup `.bru` migration
+/// can start it after the user agrees.
+pub(crate) fn boot_load_task(state: &AppState) -> Task<Message> {
     let workspace_dir = state.workspace_dir.clone();
     let name = state.workspaces.active().name.clone();
     let may_write = state.storage_error.is_none();
     let folders = state.collection_folders.clone();
-    let state_root = bruno_state_root(&dir, &workspace_dir);
-    let load_task = Task::perform(
+    let state_root = bruno_state_root(&state.data_dir, &workspace_dir);
+    Task::perform(
         async move {
             let loaded = tokio::task::spawn_blocking(move || {
                 load_workspace(
@@ -60,8 +86,7 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
             }
         },
         |()| Message::App(crate::message::AppMsg::BootLoaded),
-    );
-    (state, load_task)
+    )
 }
 
 /// Where the background boot load leaves the loaded workspace for the
@@ -1299,6 +1324,9 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         folder_environments,
         workspace_dir,
         workspace_dialog: None,
+        bru_migration_dialog: None,
+        workspace_not_opened: false,
+        pending_bru_environments: Vec::new(),
         collab_dialog: None,
         store,
         _data_lock: data_lock,

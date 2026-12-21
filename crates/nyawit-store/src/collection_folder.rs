@@ -13,9 +13,9 @@
 //! `nyawit_formats`' project importer and writing through its
 //! `OpenCollection` tree exporter, so a folder written here opens in
 //! Bruno and vice versa. A legacy `.bru` folder Bruno wrote before the
-//! YAML format opens as it is, and its first save migrates it: the YAML
-//! tree is written and the `.bru` files it replaces are removed, the
-//! same migration Bruno offers. Nothing of the app's lives in the
+//! YAML format is not opened as it is: the app asks first, and only on
+//! the user's agreement migrates it ([`migrate_legacy_bru`]) — the YAML
+//! tree is written and the `.bru` files it replaces are removed. Nothing of the app's lives in the
 //! folder — no session, no history, no local state at all, exactly as in
 //! Bruno: what is in the YAML files is the collection, credentials
 //! included when the caller's export options keep them.
@@ -88,9 +88,9 @@ pub enum CollectionFileFormat {
     /// `OpenCollection` YAML (`opencollection.yml`), Bruno's default.
     #[default]
     OpenCollection,
-    /// The legacy BRU format (`bruno.json` + `.bru` files). Reading it
-    /// back works as for any legacy folder; the first save migrates it
-    /// to YAML, the same migration Bruno offers.
+    /// The legacy BRU format (`bruno.json` + `.bru` files). A folder
+    /// created this way migrates to YAML on its first write; a legacy
+    /// folder opened from disk asks before migrating.
     Bru,
 }
 
@@ -831,6 +831,219 @@ fn is_legacy_bru(root: &Path) -> bool {
         return false;
     }
     walk(root, true)
+}
+
+/// Whether `root` is a legacy `.bru` collection folder (see
+/// [`is_legacy_bru`]). The app asks before opening one: `.bru` is not
+/// a format it opens any more, only one it migrates to YAML with the
+/// user's consent.
+pub fn is_legacy_bru_folder(root: &Path) -> bool {
+    is_legacy_bru(root)
+}
+
+/// What a legacy `.bru` folder holds, counted from directory entries
+/// alone — no file is read, nothing is changed. The migration dialog
+/// shows these numbers before the user decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BruFolderInfo {
+    pub root: PathBuf,
+    /// Every `.bru` file in the folder, environments and
+    /// `folder.bru`/`collection.bru` included.
+    pub bru_files: usize,
+    /// `.bru` request files (not environments, not folder/collection
+    /// metadata).
+    pub request_files: usize,
+    /// `.bru` files under `environments/`.
+    pub environment_files: usize,
+}
+
+/// Counts the `.bru` files of the legacy folder at `root`, or `None`
+/// when it is not a legacy `.bru` folder at all.
+pub fn legacy_bru_info(root: &Path) -> Option<BruFolderInfo> {
+    fn walk(dir: &Path, root: &Path, info: &mut BruFolderInfo) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
+                    walk(&path, root, info);
+                }
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("bru") {
+                info.bru_files += 1;
+                let in_environments = path
+                    .strip_prefix(root)
+                    .is_ok_and(|rel| rel.starts_with("environments"));
+                if in_environments {
+                    info.environment_files += 1;
+                } else if !matches!(name.as_str(), "collection.bru" | "folder.bru") {
+                    info.request_files += 1;
+                }
+            }
+        }
+    }
+    if !is_legacy_bru(root) {
+        return None;
+    }
+    let mut info = BruFolderInfo {
+        root: root.to_path_buf(),
+        bru_files: 0,
+        request_files: 0,
+        environment_files: 0,
+    };
+    walk(root, root, &mut info);
+    Some(info)
+}
+
+/// One stage of a `.bru` → YAML migration, for the loading dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BruMigrationStage {
+    /// Counting the `.bru` files.
+    Scanning,
+    /// Reading and parsing the whole collection.
+    Reading,
+    /// Writing the YAML tree, one file at a time.
+    WritingYaml,
+    /// Removing the `.bru` files the YAML tree replaces.
+    RemovingBru,
+    /// Reading the migrated folder back to prove it opens as YAML.
+    Verifying,
+}
+
+/// A migration progress report: the stage, how many of its files are
+/// done, and the file just handled (relative to the folder).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BruMigrationProgress {
+    pub stage: BruMigrationStage,
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+}
+
+/// What a finished `.bru` → YAML migration did.
+#[derive(Debug, Clone)]
+pub struct BruMigrationReport {
+    pub requests: usize,
+    pub folders: usize,
+    pub environments: usize,
+    /// YAML files the tree holds after the migration.
+    pub yaml_files: usize,
+    /// `.bru` files removed.
+    pub bru_files_removed: usize,
+    /// The environments as read from the `.bru` files, secret values
+    /// included: the YAML write blanks secret values out of the
+    /// folder (Bruno keeps them in local app data), so the caller
+    /// stores these locally instead of losing them.
+    pub environments_read: Vec<AppEnvironment>,
+}
+
+/// Migrates the legacy `.bru` folder at `root` to `OpenCollection`
+/// YAML in place: the whole collection is read, the YAML tree is
+/// written, the `.bru` files it replaces are removed, and the folder
+/// is read back to prove it now opens as YAML. `bruno.json` is left
+/// in place, as Bruno's own migration leaves it. Progress is reported
+/// per stage and per file. A folder that is not legacy `.bru` is a
+/// no-op report of zeroes.
+///
+/// This changes the folder on disk: callers ask the user first and
+/// never run it on a folder the user refused to migrate.
+pub fn migrate_legacy_bru(
+    root: &Path,
+    progress: &mut dyn FnMut(BruMigrationProgress),
+) -> Result<BruMigrationReport> {
+    let Some(info) = legacy_bru_info(root) else {
+        return Ok(BruMigrationReport {
+            requests: 0,
+            folders: 0,
+            environments: 0,
+            yaml_files: 0,
+            bru_files_removed: 0,
+            environments_read: Vec::new(),
+        });
+    };
+    progress(BruMigrationProgress {
+        stage: BruMigrationStage::Scanning,
+        done: info.bru_files,
+        total: info.bru_files,
+        current: String::new(),
+    });
+    let outcome = read(root)?;
+    let imported = outcome.collections.into_iter().next().ok_or_else(|| {
+        CollectionFolderError::Unreadable {
+            path: root.display().to_string(),
+            why: "no collection in the folder".to_owned(),
+        }
+    })?;
+    let requests: Vec<SavedRequest> = imported.all_requests().into_iter().cloned().collect();
+    let groups: Vec<Group> = imported.all_groups().into_iter().map(Group::from).collect();
+    progress(BruMigrationProgress {
+        stage: BruMigrationStage::Reading,
+        done: requests.len(),
+        total: requests.len(),
+        current: String::new(),
+    });
+    // The YAML tree the write produces: the marker, one `folder.yml`
+    // per group, one file per request and per environment.
+    let yaml_total = 1 + groups.len() + requests.len() + outcome.environments.len();
+    let mut written = 0usize;
+    let mut removed = 0usize;
+    {
+        let mut on_file = |relative: &str, is_removal: bool| {
+            if is_removal {
+                removed += 1;
+                progress(BruMigrationProgress {
+                    stage: BruMigrationStage::RemovingBru,
+                    done: removed,
+                    total: info.bru_files,
+                    current: relative.to_owned(),
+                });
+            } else {
+                written += 1;
+                progress(BruMigrationProgress {
+                    stage: BruMigrationStage::WritingYaml,
+                    done: written.min(yaml_total),
+                    total: yaml_total,
+                    current: relative.to_owned(),
+                });
+            }
+        };
+        write_scoped_inner(
+            root,
+            &imported.collection,
+            &groups,
+            &requests,
+            Some(&outcome.environments),
+            ExportOptions {
+                include_secrets: true,
+            },
+            None,
+            &BTreeSet::new(),
+            Some(&mut on_file),
+        )?;
+    }
+    let shallow = read_shallow(root)?;
+    if shallow.legacy_bru {
+        return Err(CollectionFolderError::Unreadable {
+            path: root.display().to_string(),
+            why: "the folder still reads as legacy .bru after migration".to_owned(),
+        });
+    }
+    progress(BruMigrationProgress {
+        stage: BruMigrationStage::Verifying,
+        done: requests.len(),
+        total: requests.len(),
+        current: String::new(),
+    });
+    Ok(BruMigrationReport {
+        requests: requests.len(),
+        folders: groups.len(),
+        environments: outcome.environments.len(),
+        yaml_files: written,
+        bru_files_removed: removed,
+        environments_read: outcome.environments,
+    })
 }
 
 /// A chain segment the app may hand back: one directory name, never a
@@ -2156,6 +2369,38 @@ pub fn write_scoped(
     loaded_dirs: Option<&BTreeSet<String>>,
     preserve_paths: &BTreeSet<String>,
 ) -> Result<usize> {
+    write_scoped_inner(
+        root,
+        collection,
+        groups,
+        requests,
+        environments,
+        options,
+        loaded_dirs,
+        preserve_paths,
+        None,
+    )
+}
+
+/// Per-file progress callback of [`write_scoped_inner`].
+type WriteProgress<'a> = dyn FnMut(&str, bool) + 'a;
+
+/// [`write_scoped`] with a per-file progress callback: `(relative
+/// path, removed)` for every tree file processed and every stale file
+/// removed, in the order they are handled. The `.bru` migration uses
+/// it so its loading dialog can show real counts, not a spinner.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn write_scoped_inner(
+    root: &Path,
+    collection: &Collection,
+    groups: &[Group],
+    requests: &[SavedRequest],
+    environments: Option<&[AppEnvironment]>,
+    options: ExportOptions,
+    loaded_dirs: Option<&BTreeSet<String>>,
+    preserve_paths: &BTreeSet<String>,
+    mut progress: Option<&mut WriteProgress<'_>>,
+) -> Result<usize> {
     if !root.is_dir() {
         return Err(CollectionFolderError::NotCollectionFolder(
             root.to_path_buf(),
@@ -2250,6 +2495,9 @@ pub fn write_scoped(
             atomic_write(&path, text)?;
             changed += 1;
         }
+        if let Some(progress) = progress.as_deref_mut() {
+            progress(relative, false);
+        }
     }
     for stale in old_set.difference(&new_set) {
         if !in_scope(stale) || preserve_paths.contains(stale) {
@@ -2258,6 +2506,9 @@ pub fn write_scoped(
         let path = root.join(stale);
         fs::remove_file(&path).map_err(|e| CollectionFolderError::io("remove", &path, e))?;
         changed += 1;
+        if let Some(progress) = progress.as_deref_mut() {
+            progress(stale, true);
+        }
         prune_empty_dirs(
             path.parent()
                 .map_or_else(|| root.to_path_buf(), Path::to_path_buf),
@@ -2776,6 +3027,81 @@ mod tests {
             "https://dev.example"
         );
         assert!(reread.environments[0].var_meta["token"].secret);
+    }
+
+    #[test]
+    fn migrate_legacy_bru_reports_progress_and_leaves_yaml_folders_alone() {
+        let dir = TempDir::new("collection-folder-bru-migrate-progress");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(root.join("auth")).unwrap();
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("auth/login.bru"),
+            "meta {\n  name: Login\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/login\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("environments/dev.bru"),
+            "vars {\n  baseUrl: https://dev.example\n}\n",
+        )
+        .unwrap();
+
+        // Counting changes nothing on disk.
+        let info = legacy_bru_info(&root).expect("a legacy folder");
+        assert_eq!(info.bru_files, 3);
+        assert_eq!(info.request_files, 2);
+        assert_eq!(info.environment_files, 1);
+        assert!(root.join("ping.bru").is_file());
+
+        let mut stages = Vec::new();
+        let report = migrate_legacy_bru(&root, &mut |p| stages.push(p)).unwrap();
+        assert_eq!(report.requests, 2);
+        assert_eq!(report.environments, 1);
+        assert_eq!(report.bru_files_removed, 3);
+        assert!(
+            report.yaml_files >= 4,
+            "marker + requests + env: {report:?}"
+        );
+        assert!(root.join(OPENCOLLECTION_YML).is_file());
+        assert!(root.join("auth/login.yml").is_file());
+        assert!(!root.join("auth/login.bru").exists());
+        assert!(!is_legacy_bru_folder(&root));
+        assert!(legacy_bru_info(&root).is_none());
+        // Every stage reported, writing/removing per file.
+        for stage in [
+            BruMigrationStage::Scanning,
+            BruMigrationStage::Reading,
+            BruMigrationStage::WritingYaml,
+            BruMigrationStage::RemovingBru,
+            BruMigrationStage::Verifying,
+        ] {
+            assert!(
+                stages.iter().any(|p| p.stage == stage),
+                "stage {stage:?} reported: {stages:?}"
+            );
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|p| p.stage == BruMigrationStage::WritingYaml && p.current == "ping.yml"),
+            "per-file writing progress: {stages:?}"
+        );
+
+        // Migrating an already-YAML folder is a no-op.
+        let again = migrate_legacy_bru(&root, &mut |_| {}).unwrap();
+        assert_eq!(again.requests, 0);
+        assert_eq!(again.bru_files_removed, 0);
+        assert!(root.join("ping.yml").is_file());
     }
 
     /// A nested YAML collection: root requests, two first-level folders

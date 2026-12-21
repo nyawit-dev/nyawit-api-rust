@@ -150,6 +150,18 @@ pub struct AppState {
     pub workspace_dir: PathBuf,
     /// The open workspace dialog (create, rename or delete), if any.
     pub workspace_dialog: Option<crate::state::workspaces::WorkspaceDialog>,
+    /// The `.bru` migration dialog (ask, progress, unsupported or
+    /// failed), while a project opening waits on it.
+    pub bru_migration_dialog: Option<crate::state::workspaces::BruMigrationDialog>,
+    /// The active workspace was not opened at startup because it
+    /// holds `.bru` folders the user refused to migrate: the window
+    /// holds no store, and only workspace management (switch, create,
+    /// open another folder) is available until one opens.
+    pub workspace_not_opened: bool,
+    /// Environments a startup `.bru` migration read, secret values
+    /// included, waiting for the boot load to land so their values
+    /// can be restored into local app data.
+    pub pending_bru_environments: Vec<crate::domain::environment::AppEnvironment>,
     pub store: Option<store::Store>,
     /// Keeps other Nyawit API processes from writing `data_dir` while this one
     /// runs.
@@ -330,6 +342,7 @@ impl AppState {
             || self.codegen_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
+            || self.bru_migration_dialog.is_some()
             || self.collab_dialog.is_some()
             || self.settings_page.is_some()
             || self.sidebar.create_collection.is_some()

@@ -23,6 +23,7 @@ use crate::ui::theme::{
     SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
 
+mod bru_migration;
 mod collab;
 pub(crate) mod collection;
 mod locations;
@@ -30,6 +31,7 @@ mod runner;
 mod source;
 mod workspaces;
 
+pub(super) use bru_migration::bru_migration_dialog;
 pub(super) use collab::collab_dialog;
 pub(super) use locations::{folder_dialog, save_dialog};
 pub(super) use source::refresh_dialog;

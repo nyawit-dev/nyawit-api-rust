@@ -27,6 +27,9 @@ pub(crate) use git::default_identity_task as git_default_identity_task;
 pub(in crate::app) use sidebar::ensure_editor_open;
 pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
+pub(in crate::app) use workspaces::ask_bru_migration_if_needed;
+pub(in crate::app) use workspaces::bru_folders_in_workspace;
+pub(in crate::app) use workspaces::restore_migrated_env_values;
 mod ws;
 
 pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
@@ -43,6 +46,15 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     | crate::message::AppMsg::WindowCloseRequested(_)
             ) | Message::Window(_)
                 | Message::ModifiersChanged(_)
+                // The startup `.bru` migration dialog answers while the
+                // placeholder is up: the load waits on them.
+                | Message::Workspace(
+                    crate::message::WorkspaceMsg::BruMigrationAgreed
+                    | crate::message::WorkspaceMsg::BruMigrationRefused
+                    | crate::message::WorkspaceMsg::BruMigrationProgress { .. }
+                    | crate::message::WorkspaceMsg::BruMigrationFinished(_)
+                    | crate::message::WorkspaceMsg::BruMigrationDialogClosed,
+                )
         )
     {
         return Task::none();

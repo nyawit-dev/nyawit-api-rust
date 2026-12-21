@@ -500,6 +500,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     |c| format!("collection:{}", c.id),
                 );
                 state.boot_loading = false;
+                // A startup `.bru` migration read secret environment
+                // values the YAML write blanked out of the folder.
+                let migrated_envs = std::mem::take(&mut state.pending_bru_environments);
+                super::restore_migrated_env_values(state, &migrated_envs);
                 return crate::app::boot::boot_tasks(state);
             }
             state.boot_loading = false;
@@ -592,6 +596,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     }
                 }
                 WatcherDecision::Reload => {
+                    // An external change that brought `.bru` folders
+                    // in asks about migration instead of loading them.
+                    if super::ask_bru_migration_if_needed(state) {
+                        return Task::none();
+                    }
                     // Land queued writes first. Nothing is persisted on
                     // the reload's behalf: there is no autosave — the
                     // session on disk is whatever the last manual save

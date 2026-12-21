@@ -397,6 +397,47 @@ pub enum WorkspaceMsg {
     },
     /// Switch the request dialog between its commit list and blame view.
     RequestBlameToggled,
+    /// The user agreed to migrate the `.bru` folder(s) to YAML so the
+    /// project can open.
+    BruMigrationAgreed,
+    /// The user refused: the project is not opened, and the
+    /// unsupported-extension dialog explains why.
+    BruMigrationRefused,
+    /// One progress report from the running `.bru` migration.
+    BruMigrationProgress {
+        folder_index: usize,
+        progress: nyawit_store::collection_folder::BruMigrationProgress,
+    },
+    /// The `.bru` migration finished (or failed); on success the
+    /// opening that was waiting continues.
+    BruMigrationFinished(Result<BruMigrationSummary, String>),
+    /// Close the unsupported-extension / migration-failed dialog.
+    BruMigrationDialogClosed,
+}
+
+/// What a finished `.bru` migration did, summed over its folders.
+/// The environments ride along with their secret values, which the
+/// YAML write blanked out of the folder: the handler stores them in
+/// local app data so nothing is lost.
+#[derive(Clone)]
+pub struct BruMigrationSummary {
+    pub requests: usize,
+    pub folders: usize,
+    pub yaml_files: usize,
+    pub bru_files_removed: usize,
+    pub environments: Vec<crate::domain::environment::AppEnvironment>,
+}
+
+impl std::fmt::Debug for BruMigrationSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BruMigrationSummary")
+            .field("requests", &self.requests)
+            .field("folders", &self.folders)
+            .field("yaml_files", &self.yaml_files)
+            .field("bru_files_removed", &self.bru_files_removed)
+            .field("environments", &self.environments.len())
+            .finish()
+    }
 }
 
 /// Which side of a merge conflict wins.

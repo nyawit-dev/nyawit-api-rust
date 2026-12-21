@@ -20,7 +20,7 @@ Nothing you do in it leaves your machine.
 
 0.6.0 makes the storage model Bruno's, end to end.
 
-- **Bruno/OpenCollection YAML storage.** Workspaces and collections are Bruno folders (`workspace.yml`, `opencollection.yml`, one YAML file per request) that open directly in Bruno and here, with no import/export step and no ids in the files. Legacy Bruno `.bru` folders open too and migrate to YAML on first save; the former Nyawit-native workspace format migrates automatically on open, with a backup.
+- **Bruno/OpenCollection YAML storage.** Workspaces and collections are Bruno folders (`workspace.yml`, `opencollection.yml`, one YAML file per request) that open directly in Bruno and here, with no import/export step and no ids in the files. Opening a legacy Bruno `.bru` folder asks first: agree and it migrates to YAML with detailed progress before opening, refuse and the project is not opened (the `.bru` extension is not supported) and the folder is left untouched; the former Nyawit-native workspace format migrates automatically on open, with a backup.
 - **Saved response examples**, stored in the request file as in Bruno, opened read-only first and edited from there.
 - **Environments the Bruno way.** The environment list lives in the sidebar and its variables are edited in the main area, in a Variable | Value | Description table.
 - **`{{variable}}` highlighting** in the URL, params, headers, auth, body and form fields: resolved variables are accented, unknown ones are shown in red.
