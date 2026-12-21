@@ -492,14 +492,19 @@ fn startup_as_app() {
         "boot::load (cold: font system starts in the first editor)",
         || super::load(scratch.path()),
     );
+    let deferred = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|t| t.deferred_editors.is_some())
+        .count();
     let snaps: Vec<TabSnapshot> = state.tabs.tabs.iter().map(Into::into).collect();
     let bytes: usize = snaps.iter().map(body_bytes).sum();
     note(
         s,
         &format!(
-            "restored {} tabs, {} code editors, {bytes} bytes of editor text",
-            snaps.len(),
-            snaps.len() * 5
+            "restored {} tabs ({deferred} with deferred editors), {bytes} bytes of editor text",
+            snaps.len()
         ),
     );
     let task = timed(s, "boot tasks: build (git branch + update check)", || {
@@ -582,14 +587,19 @@ fn startup_stages() {
     });
     let tabs = timed(
         s,
-        "restore tabs (from_snapshot: 5 code editors each)",
+        "restore tabs (deferred editors; active tab materialized)",
         || {
-            session
+            let mut tabs: Vec<_> = session
                 .tabs
                 .iter()
                 .cloned()
-                .map(RequestTabState::from_snapshot)
-                .collect::<Vec<_>>()
+                .map(RequestTabState::from_snapshot_deferred)
+                .collect();
+            let active = session.active_tab.min(tabs.len().saturating_sub(1));
+            if let Some(tab) = tabs.get_mut(active) {
+                tab.materialize_editors();
+            }
+            tabs
         },
     );
     for snap in session.tabs.iter().filter(|t| body_bytes(t) > 0).take(2) {

@@ -52,6 +52,9 @@ pub fn relink_tab(
     // candidates by how much of the tab they already hold, so the edit
     // lands back in the file it came from even among duplicates that
     // differ. Identical duplicates tie, and the first of them wins.
+    // Scoring reads the body text through `body_text()`, which sees a
+    // lazily restored tab's deferred text — relinking at boot must not
+    // materialize every tab whose link is only a lazy stub.
     let rows = |rows: &[crate::domain::request::KeyValue]| {
         rows.iter()
             .map(|r| (r.key.clone(), r.value.clone(), r.enabled))
@@ -60,7 +63,7 @@ pub fn relink_tab(
     let score = |r: &SavedRequest| {
         usize::from(r.url == tab.url)
             + usize::from(rows(&r.headers) == rows(&tab.headers))
-            + usize::from(r.body == tab.body_editor.content())
+            + usize::from(r.body == tab.body_text())
             + usize::from(r.body_type == tab.body_type)
             + usize::from(r.auth_type == tab.auth_type)
             + usize::from(r.timeout_ms == tab.timeout_ms)
