@@ -400,8 +400,10 @@ pub enum WorkspaceMsg {
     /// The user agreed to migrate the `.bru` folder(s) to YAML so the
     /// project can open.
     BruMigrationAgreed,
-    /// The user refused: the project is not opened, and the
-    /// unsupported-extension dialog explains why.
+    /// The user refused migration: the project opens as-is from its
+    /// `.bru` files, unmigrated — or, at a save, stays unsaved.
+    BruOpenWithoutMigration,
+    /// The user cancelled: the project is not opened at all.
     BruMigrationRefused,
     /// One progress report from the running `.bru` migration.
     BruMigrationProgress {

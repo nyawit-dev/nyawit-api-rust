@@ -153,6 +153,14 @@ pub struct AppState {
     /// The `.bru` migration dialog (ask, progress, unsupported or
     /// failed), while a project opening waits on it.
     pub bru_migration_dialog: Option<crate::state::workspaces::BruMigrationDialog>,
+    /// `.bru` folders the user chose to open without migrating this
+    /// session: reloads do not ask again, and saves into them ask
+    /// before migrating instead of migrating silently.
+    pub bru_without_migration: Vec<PathBuf>,
+    /// `.bru` folders whose save-migration the user already declined
+    /// this session: further saves stay unsaved without re-asking
+    /// on every keystroke. Reopening the folder asks again.
+    pub bru_save_declined: Vec<PathBuf>,
     /// The active workspace was not opened at startup because it
     /// holds `.bru` folders the user refused to migrate: the window
     /// holds no store, and only workspace management (switch, create,

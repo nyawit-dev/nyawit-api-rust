@@ -1014,9 +1014,32 @@ pub(crate) fn write_folder_collection(
         .get(collection_id)
         .cloned()
         .ok_or_else(|| "not a collection folder".to_string())?;
-    // A legacy `.bru` folder migrates whole on its first write, exactly
-    // as Bruno migrates it: hydrate first, or the YAML tree would leave
-    // unloaded `.bru` files behind that the YAML reader then ignores.
+    // A legacy `.bru` folder opened without migrating never migrates
+    // silently on save: the first real write asks, through the
+    // migration dialog, and only an agreement migrates (then this
+    // write lands in YAML, in-memory edits winning). Refusing keeps
+    // the edits in memory and the `.bru` files untouched; a folder
+    // whose save-migration was already declined this session is not
+    // asked again on every keystroke.
+    if state.lazy.legacy.contains(collection_id)
+        && nyawit_store::collection_folder::is_legacy_bru_folder(&root)
+    {
+        let declined = state.bru_save_declined.iter().any(|known| {
+            known == &root || std::fs::canonicalize(known).ok() == std::fs::canonicalize(&root).ok()
+        });
+        if !declined
+            && state.bru_migration_dialog.is_none()
+            && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(&root)
+        {
+            state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
+                folders: vec![crate::state::workspaces::BruFolderSummary::of(info)],
+                pending: crate::state::workspaces::BruOpenAction::SaveCollection(
+                    collection_id.to_owned(),
+                ),
+            });
+        }
+        return Err("the folder is still .bru; saving waits for the migration choice".to_owned());
+    }
     if state.lazy.legacy.contains(collection_id) {
         super::lazy::ensure_collection(state, collection_id);
     }
@@ -1325,6 +1348,8 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         workspace_dir,
         workspace_dialog: None,
         bru_migration_dialog: None,
+        bru_without_migration: Vec::new(),
+        bru_save_declined: Vec::new(),
         workspace_not_opened: false,
         pending_bru_environments: Vec::new(),
         collab_dialog: None,

@@ -76,13 +76,18 @@ pub enum BruOpenAction {
     /// Reload the active workspace from its files (an external change
     /// brought `.bru` folders in).
     Reload,
+    /// A save into a collection opened without migration: agreeing
+    /// migrates first, then the save lands in YAML; refusing leaves
+    /// the edits in memory, unsaved, and the `.bru` files untouched.
+    SaveCollection(String),
 }
 
-/// The `.bru` migration dialogs. `.bru` is not opened any more: a
-/// folder still in that format asks first, migrates with detailed
-/// progress when the user agrees, and is refused as an unsupported
-/// extension when they do not — the folder itself is never touched
-/// before consent.
+/// The `.bru` migration dialogs. Migration is optional: a folder
+/// still in that format asks first, migrates with detailed progress
+/// when the user agrees, and opens as-is, fully working from its
+/// `.bru` files, when they refuse. Cancelling does not open it. The
+/// folder itself is never touched before consent, and a later save
+/// in no-migration mode asks again instead of migrating silently.
 #[derive(Debug, Clone)]
 pub enum BruMigrationDialog {
     /// "This folder is still .bru; migrate it to YAML to open it?"
@@ -103,8 +108,8 @@ pub enum BruMigrationDialog {
         current: String,
         log: Vec<String>,
     },
-    /// The user said no: the project cannot be opened because the
-    /// `.bru` extension is not supported.
+    /// The user cancelled: the project was not opened, and the
+    /// folder was left exactly as it was.
     Unsupported {
         folders: Vec<BruFolderSummary>,
         pending: BruOpenAction,

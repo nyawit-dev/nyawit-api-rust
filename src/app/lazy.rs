@@ -950,9 +950,17 @@ mod tests {
         assert!(root.join("login.bru").is_file(), "not migrated yet");
         assert!(!root.join("opencollection.yml").exists());
 
-        // A real save of this collection migrates the whole folder,
-        // including the subfolder never opened.
-        crate::app::boot::write_folder_collection(&mut state, &collection_id).unwrap();
+        // A real save does not migrate silently: it asks first.
+        assert!(crate::app::boot::write_folder_collection(&mut state, &collection_id).is_err());
+        assert!(state.bru_migration_dialog.is_some(), "save asks first");
+        assert!(root.join("login.bru").is_file(), "not migrated yet");
+        // Agreeing migrates the whole folder, including the
+        // subfolder never opened, then the save lands.
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Workspace(crate::message::WorkspaceMsg::BruMigrationAgreed),
+        );
+        crate::app::settle(&mut state, task);
         assert!(!root.join("login.bru").exists(), "migrated");
         assert!(root.join("login.yml").is_file());
         assert!(

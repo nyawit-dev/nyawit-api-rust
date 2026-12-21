@@ -7,10 +7,10 @@ use iced::{Alignment, Background, Border, Element, Length};
 
 use rust_i18n::t;
 
-use super::{Dialog, MEDIUM, cancel, confirm, panel, paragraph, title};
+use super::{Dialog, MEDIUM, WIDE, cancel, confirm, panel, paragraph, title};
 use crate::app::AppState;
 use crate::message::{Message, WorkspaceMsg};
-use crate::state::workspaces::{BruFolderSummary, BruMigrationDialog};
+use crate::state::workspaces::{BruFolderSummary, BruMigrationDialog, BruOpenAction};
 use crate::ui::theme::{
     HAIRLINE, LINE_SM, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM,
     Tokens, line,
@@ -100,15 +100,33 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
     };
     let send = Message::Workspace;
     match dialog {
-        BruMigrationDialog::Ask { folders, .. } => {
+        BruMigrationDialog::Ask { folders, pending } => {
+            // The same ask at open and at the first save of a folder
+            // opened without migrating; only the wording differs.
+            let saving = matches!(pending, BruOpenAction::SaveCollection(_));
+            let (title_key, body_key, without_key, yes_key) = if saving {
+                (
+                    "dialog.bru_save_title",
+                    "dialog.bru_save_body",
+                    "dialog.bru_save_without",
+                    "dialog.bru_save_yes",
+                )
+            } else {
+                (
+                    "dialog.bru_migrate_title",
+                    "dialog.bru_migrate_body",
+                    "dialog.bru_migrate_without",
+                    "dialog.bru_migrate_yes",
+                )
+            };
             let body = column![
-                paragraph(t, t!("dialog.bru_migrate_body").to_string()),
+                paragraph(t, t!(body_key).to_string()),
                 Space::new().height(SPACE_XL),
                 folder_lines(t, folders),
             ];
             Dialog {
-                width: MEDIUM,
-                title: title(t, t!("dialog.bru_migrate_title").to_string()),
+                width: WIDE,
+                title: title(t, t!(title_key).to_string()),
                 subtitle: None,
                 body: body.into(),
                 footer: vec![
@@ -117,13 +135,19 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
                         t!("dialog.bru_migrate_no").to_string(),
                         send(WorkspaceMsg::BruMigrationRefused),
                     ),
+                    cancel(
+                        t,
+                        t!(without_key).to_string(),
+                        send(WorkspaceMsg::BruOpenWithoutMigration),
+                    ),
                     confirm(
                         t,
-                        t!("dialog.bru_migrate_yes").to_string(),
+                        t!(yes_key).to_string(),
                         send(WorkspaceMsg::BruMigrationAgreed),
                     ),
                 ],
-                // Esc / scrim is a "no": the project does not open.
+                // Esc / scrim is cancel: the project does not open,
+                // or the save does not happen.
                 dismiss: send(WorkspaceMsg::BruMigrationRefused),
             }
             .view(t)

@@ -72,14 +72,17 @@ protected by file permissions only.
 
 ## Legacy formats
 
-- Bruno `.bru` folders (with `bruno.json`) are not opened directly.
+- Bruno `.bru` folders (with `bruno.json`) ask before opening.
   Opening one (a collection folder, a workspace holding one, switching
   to such a workspace, or starting with one active) shows a migration
   dialog first. Agreeing migrates with detailed progress — the YAML
   tree above is written, the `.bru` files it replaced are removed,
   `bruno.json` is left untouched — and then the project opens.
-  Refusing shows that the `.bru` extension is not supported, the
-  project is not opened, and the folder is left exactly as it was.
+  Refusing migration opens the project as-is, fully working from its
+  `.bru` files, untouched. Saving in that mode asks again before
+  migrating — nothing migrates silently; refusing there keeps the
+  edits in memory only. Cancelling does not open the project and
+  leaves the folder exactly as it was.
 - The former Nyawit-native workspace (`workspace.nyawit.yaml` plus
   `*.nyawit.yaml` files carrying UUIDs, the Rustman inheritance) is
   migrated once, automatically, when opened: the Bruno layout is
