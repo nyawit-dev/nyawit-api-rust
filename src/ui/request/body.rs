@@ -17,9 +17,8 @@ use crate::{
 pub fn view<'a>(
     tab: &'a RequestTabState,
     settings: &VariableSettings,
-    t: &Tokens,
+    t: &'static Tokens,
 ) -> Element<'a, Message> {
-    let _ = t;
     match tab.body_type {
         BodyType::None => container(
             column![
@@ -35,7 +34,7 @@ pub fn view<'a>(
         .padding([24, 8])
         .into(),
 
-        BodyType::Json | BodyType::Text => variables::code_editor(
+        BodyType::Json | BodyType::Text => variables::nyawit_editor(
             tab.body_editor
                 .view()
                 .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
@@ -50,7 +49,7 @@ pub fn view<'a>(
             // Postman's layout: query on top, variables underneath. Both panes
             // are code editors, so both keep their own undo history and the
             // shared gutter/theme look.
-            let query_editor: Element<Message> = variables::code_editor(
+            let query_editor: Element<Message> = variables::nyawit_editor(
                 tab.body_editor
                     .view()
                     .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
@@ -58,21 +57,13 @@ pub fn view<'a>(
                 settings,
                 variables::hover_message,
             );
-            // The completion menu floats over the query editor (the
-            // editor fork's LSP overlay, driven by the fetched schema).
-            let query: Element<Message> = stack![
-                query_editor,
-                iced_code_editor::view_lsp_overlay(
-                    &tab.gql_overlay,
-                    &tab.body_editor,
-                    &iced::Theme::Dark,
-                    14.0,
-                    20.0,
-                    |m| Message::Request(RequestMsg::GraphQlOverlay(m)),
-                ),
-            ]
-            .into();
-            let variables: Element<Message> = variables::code_editor(
+            // The completion menu floats over the query editor,
+            // driven by the fetched schema.
+            let query: Element<Message> = match completion_popup(tab, t) {
+                Some(popup) => stack![query_editor, popup].into(),
+                None => query_editor,
+            };
+            let variables: Element<Message> = variables::nyawit_editor(
                 tab.graphql_variables_editor
                     .view()
                     .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
@@ -166,7 +157,7 @@ fn form_value_viewer<'a>(
     let page = viewer.page().min(count - 1);
     let (start, end) = viewer.page_span(&field.value);
     let id = field.id.as_str();
-    let editor: Element<'a, Message> = variables::code_editor(
+    let editor: Element<'a, Message> = variables::nyawit_editor(
         viewer.editor().view().map(move |editor_message| {
             Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
         }),
@@ -392,4 +383,74 @@ fn form_data_view<'a>(
     crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
         .height(Length::Fill)
         .into()
+}
+
+/// The GraphQL completion menu: the schema candidates at the cursor,
+/// in the app's own raised surface. Arrow keys and Enter are owned
+/// by the body handler while it is up; clicking picks an item.
+fn completion_popup<'a>(
+    tab: &'a RequestTabState,
+    t: &'static Tokens,
+) -> Option<Element<'a, Message>> {
+    use crate::ui::theme::{RADIUS_LG, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_SM};
+    use iced::widget::scrollable;
+
+    let overlay = &tab.gql_overlay;
+    if !overlay.completion_visible || overlay.completion_items.is_empty() {
+        return None;
+    }
+    let position = overlay.completion_position.unwrap_or_default();
+    let mut list = column![].spacing(0);
+    for (index, item) in overlay.completion_items.iter().take(12).enumerate() {
+        let selected = index == overlay.completion_selected;
+        list = list.push(
+            button(text(item.as_str()).size(TEXT_SM).color(t.text))
+                .width(Length::Fill)
+                .padding([SPACE_XS, SPACE_MD])
+                .style(move |_, status| {
+                    use iced::widget::button::Status;
+                    iced::widget::button::Style {
+                        background: (selected
+                            || matches!(status, Status::Hovered | Status::Pressed))
+                        .then_some(Background::Color(if selected {
+                            t.accent_soft
+                        } else {
+                            t.hover
+                        })),
+                        text_color: t.text,
+                        ..Default::default()
+                    }
+                })
+                .on_press(Message::Request(RequestMsg::GraphQlOverlay(
+                    iced_code_editor::LspOverlayMessage::CompletionSelected(index),
+                ))),
+        );
+    }
+    let menu = container(scrollable(list).height(Length::Shrink))
+        .width(280.0)
+        .padding(SPACE_XS)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            text_color: Some(t.text),
+            border: Border {
+                color: t.border,
+                width: 1.0,
+                radius: RADIUS_LG.into(),
+            },
+            shadow: iced::Shadow {
+                color: t.shadow,
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            ..Default::default()
+        });
+    Some(
+        container(column![
+            Space::new().height(Length::Fixed((position.y + SPACE_LG).max(0.0))),
+            row![Space::new().width(Length::Fixed(position.x.max(0.0))), menu,],
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into(),
+    )
 }

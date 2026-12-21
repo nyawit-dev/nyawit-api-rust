@@ -373,7 +373,7 @@ fn icon_btn(
         .into()
 }
 
-fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
     // Bruno's Environments split: while that panel is open with a
     // selection, the main area manages its variables instead of the
@@ -491,7 +491,7 @@ fn main_area<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 /// here. Variable highlighting follows the same scoped resolution the
 /// send uses (collection env included), while the chip still names the
 /// explicitly active environment.
-fn url_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+fn url_bar<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let active_tab = state.tabs.active_tab();
     let saved_in = active_tab
         .saved_as
@@ -626,7 +626,7 @@ fn custom_frame(state: &AppState) -> bool {
 
 /// Request and response, split by a hairline at the saved size (or the
 /// default geometry), with the splitter overlaid on the boundary.
-fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let tab = state.tabs.active_tab();
     if tab.is_websocket() {
         return container(request::websocket::view(tab))
@@ -690,7 +690,7 @@ fn panes<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     .into()
 }
 
-fn request_pane<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let tab = state.tabs.active_tab();
     // Variable highlighting in every field follows the same scoped
     // resolution the URL bar and a send use.

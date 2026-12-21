@@ -558,8 +558,8 @@ pub enum RequestMsg {
     ParamsBulkEdited(iced::widget::text_editor::Action),
     // Body
     BodyTypeChanged(crate::domain::request::BodyType),
-    BodyEdited(iced_code_editor::Message),
-    GraphQLVariablesEdited(iced_code_editor::Message),
+    BodyEdited(crate::ui::widgets::nyawit_editor::Msg),
+    GraphQLVariablesEdited(crate::ui::widgets::nyawit_editor::Msg),
     /// Fetch this GraphQL tab's schema by introspection.
     GraphQLFetchSchema,
     /// The introspection fetch landed for `tab_id`.
@@ -579,7 +579,7 @@ pub enum RequestMsg {
     FormValuePageNext(String),
     /// Editor events from an expanded form editor. Content edits write back
     /// into the field value at once (see `FormValueEditor::update_editor`).
-    FormValueEdited(String, iced_code_editor::Message),
+    FormValueEdited(String, crate::ui::widgets::nyawit_editor::Msg),
     /// Copy a form field's full value to the clipboard.
     FormValueCopy(String),
     /// URL-bar input too large to be a URL and not a recognized command.

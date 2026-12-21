@@ -1,12 +1,14 @@
 //! Adapter iced untuk editor buatan Nyawit Dev (`nyawit-editor`):
 //! `EditorState` library (buffer, multi-kursor, undo transaksional,
-//! highlight registry, tema Hutan Malam/Siang) menjadi sumber kebenaran,
-//! widget ini hanya menerjemahkan input iced menjadi `Action` library
-//! dan menggambar baris yang terlihat dari state tersebut.
+//! highlight registry) menjadi sumber kebenaran, widget ini hanya
+//! menerjemahkan input iced menjadi `Action` library dan menggambar
+//! baris yang terlihat dari state tersebut.
 //!
-//! Dipakai untuk editor script (pre-request + test) dan viewer response.
-//! Editor body/GraphQL/form tetap widget lama; migrasi bertahap.
-
+//! Dipakai untuk editor body (JSON/text/GraphQL + variabelnya, nilai
+//! form yang diperluas), editor script (pre-request + test), dan
+//! viewer response — satu gaya editor di mana-mana. Temanya dibangun
+//! dari token tema aplikasi yang aktif, bukan tema library sendiri,
+/// jadi body dan response selalu mengikuti tema aplikasi.
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Layout, Shell, layout, mouse, renderer, text};
 use iced::keyboard::{Key, Modifiers, key::Named};
@@ -14,7 +16,7 @@ use iced::{Background, Color, Element, Event, Font, Length, Pixels, Point, Recta
 
 use nyawit_editor::{Action, EditorState, HighlightSpan, Language, Selection, Theme};
 
-use crate::ui::theme::{EDITOR_LINE_HEIGHT, GUTTER_WIDTH, MONO, Palette, TEXT_MD};
+use crate::ui::theme::{EDITOR_LINE_HEIGHT, GUTTER_WIDTH, MONO, Palette, TEXT_MD, Tokens};
 
 const PADDING: f32 = 8.0;
 /// Inset atas baris pertama, supaya teks tidak menempel tepi panel.
@@ -197,12 +199,61 @@ pub fn language_for(syntax: &str) -> Language {
     }
 }
 
-fn hutan_theme() -> Theme {
-    if Palette::is_dark() {
+fn from_iced(color: Color) -> nyawit_editor::Color {
+    nyawit_editor::Color::rgba(
+        (color.r * 255.0).round() as u8,
+        (color.g * 255.0).round() as u8,
+        (color.b * 255.0).round() as u8,
+        (color.a * 255.0).round() as u8,
+    )
+}
+
+/// The library theme built from the app's active theme tokens, so
+/// every editor surface (body, script, response) reads as one app
+/// instead of the library's own Hutan palette. Syntax colours are
+/// the app's own code colours; the error red is the calm red an
+/// unresolved variable takes.
+fn app_theme() -> Theme {
+    let t: &'static Tokens = Palette::tokens();
+    let mut theme = if t.dark {
         Theme::hutan_malam()
     } else {
         Theme::hutan_siang()
-    }
+    };
+    theme.name = "Nyawit API".to_owned();
+    theme.is_dark = t.dark;
+    theme.background = from_iced(t.canvas);
+    theme.foreground = from_iced(t.text);
+    theme.current_line = from_iced(t.hover);
+    theme.selection = from_iced(t.accent_soft);
+    theme.cursor = from_iced(t.accent);
+    theme.gutter_background = from_iced(t.canvas);
+    theme.line_number = from_iced(t.text_subtle);
+    theme.line_number_active = from_iced(t.text_muted);
+    theme.border = from_iced(t.border);
+    theme.accent = from_iced(t.accent_text);
+    theme.primary = from_iced(t.accent_fill);
+    theme.on_primary = from_iced(t.on_accent);
+    theme.surface_variant = from_iced(t.surface);
+    theme.primary_container = from_iced(t.accent_soft);
+    theme.on_primary_container = from_iced(t.text);
+    let calm_red = crate::ui::request::variables::unresolved_color(t);
+    theme.syntax.text = from_iced(t.text);
+    theme.syntax.keyword = from_iced(t.syntax.literal);
+    theme.syntax.string = from_iced(t.syntax.string);
+    theme.syntax.number = from_iced(t.syntax.number);
+    theme.syntax.comment = from_iced(t.text_subtle);
+    theme.syntax.function = from_iced(t.syntax.key);
+    theme.syntax.r#type = from_iced(t.syntax.key);
+    theme.syntax.variable = from_iced(t.text);
+    theme.syntax.property = from_iced(t.syntax.key);
+    theme.syntax.punctuation = from_iced(t.syntax.punctuation);
+    theme.syntax.operator = from_iced(t.syntax.punctuation);
+    theme.syntax.constant = from_iced(t.syntax.literal);
+    theme.syntax.attribute = from_iced(t.syntax.key);
+    theme.syntax.tag = from_iced(t.syntax.key);
+    theme.syntax.error = from_iced(calm_red);
+    theme
 }
 
 fn to_iced(color: nyawit_editor::Color) -> Color {
@@ -231,6 +282,8 @@ pub struct NyawitEditor {
     /// Baris awal wilayah yang sedang dilipat.
     folded: std::collections::BTreeSet<usize>,
     read_only: bool,
+    syntax: String,
+    indent_tabs: bool,
     focused: bool,
     scroll_x: f32,
     scroll_y: f32,
@@ -240,7 +293,7 @@ pub struct NyawitEditor {
 impl NyawitEditor {
     pub fn new(content: &str, syntax: &str, read_only: bool) -> Self {
         let mut state = EditorState::with_text(content, language_for(syntax));
-        state.set_theme(hutan_theme());
+        state.set_theme(app_theme());
         let spans = state.highlights().to_vec();
         let mut editor = Self {
             state,
@@ -249,6 +302,8 @@ impl NyawitEditor {
             fold_ranges: Vec::new(),
             folded: std::collections::BTreeSet::new(),
             read_only,
+            syntax: syntax.to_owned(),
+            indent_tabs: false,
             focused: false,
             scroll_x: 0.0,
             scroll_y: 0.0,
@@ -305,6 +360,14 @@ impl NyawitEditor {
             .collect()
     }
 
+    pub fn can_undo(&self) -> bool {
+        self.state.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.state.can_redo()
+    }
+
     pub fn has_keyboard_focus(&self) -> bool {
         self.focused
     }
@@ -349,9 +412,54 @@ impl NyawitEditor {
         self.reveal_cursor();
     }
 
-    /// Sinkronkan tema Hutan dengan mode gelap/terang aplikasi.
+    /// Sinkronkan tema editor dengan tema aplikasi yang aktif.
     pub fn sync_theme(&mut self) {
-        self.state.set_theme(hutan_theme());
+        self.state.set_theme(app_theme());
+        self.refresh_spans();
+    }
+
+    /// Ganti bahasa highlight mengikuti nama sintaks lama aplikasi;
+    /// no-op bila sama, supaya aman dipanggil tiap ketikan.
+    #[cfg(test)]
+    pub fn syntax(&self) -> &str {
+        &self.syntax
+    }
+
+    pub fn set_syntax(&mut self, syntax: &str) {
+        if self.syntax != syntax {
+            self.syntax = syntax.to_owned();
+            self.state.set_language(language_for(syntax));
+            self.refresh_spans();
+            self.refresh_folds();
+        }
+    }
+
+    /// Apakah buffer berbentuk struktural (diawali `{`/`[` dan
+    /// diakhiri pasangan penutupnya) — penanda JSON untuk sniffing
+    /// sintaks body, tanpa menyalin seluruh buffer.
+    pub fn looks_structural(&self) -> bool {
+        let text = self.state.text();
+        let trimmed = text.trim();
+        matches!(
+            (trimmed.as_bytes().first(), trimmed.as_bytes().last()),
+            (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']'))
+        )
+    }
+
+    /// Posisi kursor relatif widget, untuk jangkar popup completion.
+    pub fn cursor_screen_position(&self) -> Option<Point> {
+        let (line, col) = self.cursor_position();
+        let line_text = self.state.buffer().line_text(line).unwrap_or_default();
+        let prefix: String = line_text.chars().take(col).collect();
+        Some(Point::new(
+            GUTTER_WIDTH + PADDING + visual_col(&prefix) as f32 * char_width() - self.scroll_x,
+            TOP_PADDING + self.row_of_line(line) as f32 * EDITOR_LINE_HEIGHT - self.scroll_y,
+        ))
+    }
+
+    /// Tab menyisipkan tab sungguhan, bukan empat spasi.
+    pub fn set_indent_tabs(&mut self, tabs: bool) {
+        self.indent_tabs = tabs;
     }
 
     /// Terapkan satu pesan; task yang kembali hanya untuk clipboard.
@@ -840,9 +948,13 @@ where
                 text: typed,
                 ..
             }) if self.editor.focused => {
-                if let Some(msg) =
-                    key_message(key, *modifiers, typed.as_deref(), self.editor.read_only)
-                {
+                if let Some(msg) = key_message(
+                    key,
+                    *modifiers,
+                    typed.as_deref(),
+                    self.editor.read_only,
+                    self.editor.indent_tabs,
+                ) {
                     shell.publish(msg);
                     shell.capture_event();
                 }
@@ -858,6 +970,7 @@ fn key_message(
     modifiers: Modifiers,
     typed: Option<&str>,
     read_only: bool,
+    indent_tabs: bool,
 ) -> Option<Msg> {
     let command = modifiers.command();
     let extend = modifiers.shift();
@@ -895,9 +1008,9 @@ fn key_message(
         Key::Named(Named::Backspace) if !read_only => Some(Msg::Action(Action::DeleteBackward)),
         Key::Named(Named::Delete) if !read_only => Some(Msg::Action(Action::DeleteForward)),
         Key::Named(Named::Enter) if !read_only => Some(Msg::Action(Action::InsertChar('\n'))),
-        Key::Named(Named::Tab) if !read_only => {
-            Some(Msg::Action(Action::Insert("    ".to_owned())))
-        }
+        Key::Named(Named::Tab) if !read_only => Some(Msg::Action(Action::Insert(
+            if indent_tabs { "\t" } else { "    " }.to_owned(),
+        ))),
         Key::Named(Named::Escape) => Some(Msg::CloseSearch),
         Key::Named(Named::F3) => Some(if extend {
             Msg::FindPrevious

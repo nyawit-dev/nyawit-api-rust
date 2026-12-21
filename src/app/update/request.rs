@@ -11,9 +11,7 @@ use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message, PickedFile, RequestMsg};
 use crate::services::curl;
 use crate::services::import::{PastedCommand, classify_pasted_command, httpie};
-use crate::state::tabs::{
-    EditKind, Keeps, RequestTabState, body_syntax, editor_message_edits_content,
-};
+use crate::state::tabs::{EditKind, Keeps, RequestTabState, body_syntax};
 use nyawit_core::text::human_size;
 
 /// Pasted commands above this size parse on the blocking pool, so a huge
@@ -565,21 +563,23 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             // GraphQL completion owns the navigation keys while its menu
             // is up: arrows move the selection, Enter confirms.
             if tab.body_type == BodyType::GraphQL && tab.gql_overlay.completion_visible {
-                use iced_code_editor::Message as EditorMessage;
+                use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
                 match &msg {
-                    EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Down, false) => {
+                    EditorMessage::Action(nyawit_editor::Action::MoveDown { .. }) => {
                         tab.gql_overlay.navigate(1);
                         return Task::none();
                     }
-                    EditorMessage::ArrowKey(iced_code_editor::ArrowDirection::Up, false) => {
+                    EditorMessage::Action(nyawit_editor::Action::MoveUp { .. }) => {
                         tab.gql_overlay.navigate(-1);
                         return Task::none();
                     }
-                    EditorMessage::Enter => return apply_graphql_completion(tab),
+                    EditorMessage::Action(nyawit_editor::Action::InsertChar('\n')) => {
+                        return apply_graphql_completion(tab);
+                    }
                     _ => {}
                 }
             }
-            let content_changed = editor_message_edits_content(&msg);
+            let content_changed = msg.edits_content();
             if content_changed {
                 tab.modified = true;
                 // A format still running would overwrite what was just typed.
@@ -659,7 +659,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         // the early return at the top of `apply`.
         RequestMsg::GraphQLFetchSchema => {}
         RequestMsg::GraphQLVariablesEdited(msg) => {
-            if editor_message_edits_content(&msg) {
+            if msg.edits_content() {
                 tab.modified = true;
             }
             // Always JSON, never sniffed: this pane only ever holds variables.
@@ -1232,12 +1232,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ToggleBodyIndentStyle => {
             tab.body_indent_tabs = !tab.body_indent_tabs;
-            let style = if tab.body_indent_tabs {
-                iced_code_editor::IndentStyle::Tab
-            } else {
-                iced_code_editor::IndentStyle::Spaces(4)
-            };
-            tab.body_editor.set_indent_style(style);
+            tab.body_editor.set_indent_tabs(tab.body_indent_tabs);
         }
         RequestMsg::ExportCurl => {
             let title = if state.tabs.active_tab().is_example() {
@@ -1584,9 +1579,7 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
             Keeps::Fields,
         ),
         M::BodyTypeChanged(b) => picked(tab.body_type != *b, Keeps::Fields),
-        M::BodyEdited(m) | M::GraphQLVariablesEdited(m) if editor_message_edits_content(m) => {
-            EditClass::BodyText
-        }
+        M::BodyEdited(m) | M::GraphQLVariablesEdited(m) if m.edits_content() => EditClass::BodyText,
         M::FormatBody => EditClass::BodyText,
         M::CommentToggle
             if tab.active_request_tab == crate::message::RequestTab::Body
@@ -1604,10 +1597,10 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::FormFieldValueChanged(id, v) => form(id).map_or(Skip, |f| {
             typed(&f.value, v, K::FormValue(id.clone()), Keeps::Form)
         }),
-        M::FormValueEdited(id, iced_code_editor::Message::Paste(_)) => {
+        M::FormValueEdited(id, crate::ui::widgets::nyawit_editor::Msg::Paste(_)) => {
             picked(form(id).is_some(), Keeps::Form)
         }
-        M::FormValueEdited(id, m) if editor_message_edits_content(m) => {
+        M::FormValueEdited(id, m) if m.edits_content() => {
             form(id).map_or(Skip, |_| Coalesce(K::FormValue(id.clone()), Keeps::Form))
         }
         // Imports and picked files checkpoint the tab they land in
@@ -1986,7 +1979,7 @@ mod curl_export_tests {
         tab.auth_type = AuthType::Bearer;
         tab.bearer_token = "tok".into();
         tab.body_type = BodyType::Json;
-        tab.body_editor = crate::state::tabs::make_code_editor("{\"a\":1}", "json");
+        tab.body_editor = crate::state::tabs::make_nyawit_editor("{\"a\":1}", "json");
 
         let mut back = RequestTabState::new();
         apply_parsed_command(&mut back, curl::parse(&export(&tab)), 0);
@@ -2137,7 +2130,7 @@ mod command_import_tests {
         tab.set_url("https://old.io".into());
         tab.body_type = BodyType::GraphQL;
         tab.reset_body_editor("query { me }");
-        tab.graphql_variables_editor = crate::state::tabs::make_code_editor("{\"v\":1}", "json");
+        tab.graphql_variables_editor = crate::state::tabs::make_nyawit_editor("{\"v\":1}", "json");
 
         let _ = handle(
             &mut state,
@@ -2399,7 +2392,6 @@ mod command_import_tests {
 mod undo_tests {
     use super::*;
     use crate::domain::request::KeyValue;
-    use iced_code_editor::Message as EditorMessage;
 
     /// Bind as `let (_dir, state)` so the state drops before its directory.
     fn app() -> (crate::test_support::TempDir, AppState) {
@@ -2436,9 +2428,8 @@ mod undo_tests {
     }
 
     /// Gives `editor` the keyboard, as a click into it would.
-    fn focus(editor: &mut iced_code_editor::CodeEditor) {
+    fn focus(editor: &mut crate::ui::widgets::nyawit_editor::NyawitEditor) {
         editor.request_focus();
-        let _ = editor.update(&EditorMessage::CanvasFocusGained);
     }
 
     /// Bulk edit shows its own text, which becomes the rows again when it
@@ -2793,11 +2784,17 @@ mod undo_tests {
         send(&mut state, RequestMsg::FormValueExpandToggled(id.clone()));
         send(
             &mut state,
-            RequestMsg::FormValueEdited(id.clone(), EditorMessage::SelectAll),
+            RequestMsg::FormValueEdited(
+                id.clone(),
+                crate::ui::widgets::nyawit_editor::Msg::Action(nyawit_editor::Action::SelectAll),
+            ),
         );
         send(
             &mut state,
-            RequestMsg::FormValueEdited(id, EditorMessage::Paste("edited".into())),
+            RequestMsg::FormValueEdited(
+                id,
+                crate::ui::widgets::nyawit_editor::Msg::Paste("edited".into()),
+            ),
         );
         assert_eq!(state.tabs.active_tab().form_fields[0].value, "edited");
         send(&mut state, RequestMsg::Undo);
@@ -2821,10 +2818,17 @@ mod undo_tests {
             &mut state,
             RequestMsg::ImportCurl("curl https://new.io -d 'imported'".into()),
         );
-        send(&mut state, RequestMsg::BodyEdited(EditorMessage::SelectAll));
         send(
             &mut state,
-            RequestMsg::BodyEdited(EditorMessage::Paste("typed".into())),
+            RequestMsg::BodyEdited(crate::ui::widgets::nyawit_editor::Msg::Action(
+                nyawit_editor::Action::SelectAll,
+            )),
+        );
+        send(
+            &mut state,
+            RequestMsg::BodyEdited(crate::ui::widgets::nyawit_editor::Msg::Paste(
+                "typed".into(),
+            )),
         );
         let body = |state: &AppState| state.tabs.active_tab().body_editor.content();
 
@@ -2875,7 +2879,9 @@ mod undo_tests {
         send(&mut state, RequestMsg::Undo);
         send(
             &mut state,
-            RequestMsg::BodyEdited(EditorMessage::Paste("typed".into())),
+            RequestMsg::BodyEdited(crate::ui::widgets::nyawit_editor::Msg::Paste(
+                "typed".into(),
+            )),
         );
         send(&mut state, RequestMsg::HeaderAdded);
         send(&mut state, RequestMsg::Undo);
@@ -2919,7 +2925,9 @@ mod undo_tests {
 
         send(
             &mut state,
-            RequestMsg::BodyEdited(EditorMessage::Paste("typed".into())),
+            RequestMsg::BodyEdited(crate::ui::widgets::nyawit_editor::Msg::Paste(
+                "typed".into(),
+            )),
         );
         focus(&mut state.tabs.active_tab_mut().body_editor);
         assert!(
@@ -2955,8 +2963,12 @@ mod undo_tests {
         send(&mut state, RequestMsg::FormValueExpandToggled(id.clone()));
         let tab = state.tabs.active_tab_mut();
         tab.active_request_tab = crate::message::RequestTab::Body;
-        tab.form_viewers[&id].editor().request_focus();
-        let _ = tab.update_form_viewer(&id, &EditorMessage::CanvasFocusGained);
+        tab.form_viewers
+            .get_mut(&id)
+            .unwrap()
+            .editor_mut()
+            .request_focus();
+        let _ = tab.update_form_viewer(&id, &crate::ui::widgets::nyawit_editor::Msg::FocusGained);
         assert!(state.any_visible_code_editor_focused());
         assert!(state.code_editor_keeps_history_key(false));
     }
@@ -3199,7 +3211,7 @@ fn apply_parsed_command(
 ) -> Applied {
     use crate::domain::request::{AuthType, HttpMethod, KeyValue};
     use crate::message::RequestTab;
-    use crate::state::tabs::make_code_editor;
+    use crate::state::tabs::make_nyawit_editor;
 
     let curl::ParsedCurl {
         method,
@@ -3226,8 +3238,8 @@ fn apply_parsed_command(
         tab.params = sync_params_from_url(&tab.url, &[]);
         tab.headers.clear();
         tab.body_type = BodyType::None;
-        tab.body_editor = make_code_editor("", "json");
-        tab.graphql_variables_editor = make_code_editor("", "json");
+        tab.body_editor = make_nyawit_editor("", "json");
+        tab.graphql_variables_editor = make_nyawit_editor("", "json");
         tab.form_fields.clear();
         tab.form_viewers.clear();
         tab.auth_type = AuthType::None;
@@ -3270,7 +3282,7 @@ fn apply_parsed_command(
             (BodyType::Text, "txt")
         };
         tab.body_type = body_type;
-        tab.body_editor = make_code_editor(&body, syntax);
+        tab.body_editor = make_nyawit_editor(&body, syntax);
     }
 
     let mut uploads = Vec::new();
@@ -3549,7 +3561,7 @@ mod close_tab_tests {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let tab = state.tabs.active_tab_mut();
         tab.active_request_tab = crate::message::RequestTab::Body;
-        tab.body_editor = crate::state::tabs::make_code_editor("{\"a\": 1}", "json");
+        tab.body_editor = crate::state::tabs::make_nyawit_editor("{\"a\": 1}", "json");
         let _ = handle(&mut state, RequestMsg::CommentToggle);
         let tab = state.tabs.active_tab();
         assert_eq!(
@@ -3640,12 +3652,14 @@ mod format_race_tests {
         let dir = TempDir::new("format-race");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         state.tabs.active_tab_mut().body_editor =
-            crate::state::tabs::make_code_editor("{\"a\":1}", "json");
+            crate::state::tabs::make_nyawit_editor("{\"a\":1}", "json");
         let tab_id = state.tabs.active_tab().id.clone();
         let _ = handle(&mut state, RequestMsg::FormatBody);
         let _ = handle(
             &mut state,
-            RequestMsg::BodyEdited(iced_code_editor::Message::Paste("x".to_owned())),
+            RequestMsg::BodyEdited(crate::ui::widgets::nyawit_editor::Msg::Paste(
+                "x".to_owned(),
+            )),
         );
         let typed = state.tabs.active_tab().body_editor.content();
         let formatted = AppMsg::Formatted {
@@ -3679,7 +3693,7 @@ mod format_race_tests {
             })
         };
         state.tabs.active_tab_mut().body_editor =
-            crate::state::tabs::make_code_editor("{\"old\":1}", "json");
+            crate::state::tabs::make_nyawit_editor("{\"old\":1}", "json");
 
         let _ = handle(&mut state, RequestMsg::FormatBody);
         let _ = handle(
@@ -3912,12 +3926,12 @@ mod tab_routing_tests {
         );
     }
 
-    fn ctrl_v() -> iced_code_editor::Message {
-        iced_code_editor::Message::Paste(String::new())
+    fn ctrl_v() -> crate::ui::widgets::nyawit_editor::Msg {
+        crate::ui::widgets::nyawit_editor::Msg::Paste(String::new())
     }
 
     fn ctrl_v_nyawit() -> crate::ui::widgets::nyawit_editor::Msg {
-        crate::ui::widgets::nyawit_editor::Msg::Paste(String::new())
+        ctrl_v()
     }
 
     #[test]

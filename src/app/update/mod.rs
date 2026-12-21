@@ -165,7 +165,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         return matches!(variable, crate::message::VariableMsg::Save);
     }
     if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
-        return crate::state::tabs::editor_message_edits_content(editor_msg);
+        return editor_msg.edits_content();
     }
     // The code editors publish a message for every pointer move over them
     // (hover tracking) and for scrolls and focus changes. None of those
@@ -173,14 +173,8 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     // "unsaved" for as long as the mouse moved over a body editor.
     if let Message::Request(
         crate::message::RequestMsg::BodyEdited(editor_msg)
-        | crate::message::RequestMsg::GraphQLVariablesEdited(editor_msg),
-    ) = message
-        && editor_message_is_pointer_only(editor_msg)
-    {
-        return false;
-    }
-    if let Message::Request(
-        crate::message::RequestMsg::PreRequestScriptEdited(editor_msg)
+        | crate::message::RequestMsg::GraphQLVariablesEdited(editor_msg)
+        | crate::message::RequestMsg::PreRequestScriptEdited(editor_msg)
         | crate::message::RequestMsg::TestScriptEdited(editor_msg),
     ) = message
         && editor_msg.is_pointer_only()
@@ -266,24 +260,6 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                     | crate::message::PaletteMsg::MoveUp
                     | crate::message::PaletteMsg::Scrolled(_)
             )
-    )
-}
-
-/// Editor messages that only track the pointer, scroll or focus — never an
-/// edit. Deliberately an allow-list of known-inert variants: anything not
-/// listed (including variants added later) still counts as a possible edit.
-fn editor_message_is_pointer_only(message: &iced_code_editor::Message) -> bool {
-    use iced_code_editor::Message as EditorMessage;
-    matches!(
-        message,
-        EditorMessage::MouseHover(_)
-            | EditorMessage::MouseDrag(_)
-            | EditorMessage::MouseRelease
-            | EditorMessage::Scrolled(_)
-            | EditorMessage::HorizontalScrolled(_)
-            | EditorMessage::CanvasFocusGained
-            | EditorMessage::CanvasFocusLost
-            | EditorMessage::ContextMenuRequested(_)
     )
 }
 
@@ -426,7 +402,7 @@ mod dirty_tests {
 
     #[test]
     fn viewer_navigation_never_dirties_but_edits_do() {
-        use iced_code_editor::Message as EditorMessage;
+        use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
 
         assert!(!marks_session_dirty(&Message::Request(
             RequestMsg::FormValueExpandToggled("f".into())
@@ -435,10 +411,16 @@ mod dirty_tests {
             RequestMsg::FormValuePageNext("f".into())
         )));
         assert!(!marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueEdited("f".into(), EditorMessage::SelectAll)
+            RequestMsg::FormValueEdited(
+                "f".into(),
+                EditorMessage::Action(nyawit_editor::Action::SelectAll),
+            )
         )));
         assert!(marks_session_dirty(&Message::Request(
-            RequestMsg::FormValueEdited("f".into(), EditorMessage::CharacterInput('x'))
+            RequestMsg::FormValueEdited(
+                "f".into(),
+                EditorMessage::Action(nyawit_editor::Action::InsertChar('x')),
+            )
         )));
         assert!(marks_session_dirty(&Message::Request(
             RequestMsg::UrlChanged("https://x.test".to_owned())
@@ -488,9 +470,9 @@ mod dirty_tests {
     #[test]
     fn pointer_tracking_and_tree_gestures_never_dirty() {
         use crate::message::SidebarMsg;
-        use iced_code_editor::Message as EditorMessage;
+        use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
 
-        let hover = EditorMessage::MouseHover(iced::Point::new(4.0, 4.0));
+        let hover = EditorMessage::Scrolled { dx: 0.0, dy: 4.0 };
         assert!(!marks_session_dirty(&Message::Request(
             RequestMsg::BodyEdited(hover)
         )));
@@ -498,7 +480,9 @@ mod dirty_tests {
             RequestMsg::TestScriptEdited(crate::ui::widgets::nyawit_editor::Msg::Release)
         )));
         assert!(marks_session_dirty(&Message::Request(
-            RequestMsg::BodyEdited(EditorMessage::CharacterInput('x'))
+            RequestMsg::BodyEdited(EditorMessage::Action(nyawit_editor::Action::InsertChar(
+                'x'
+            )))
         )));
 
         for msg in [

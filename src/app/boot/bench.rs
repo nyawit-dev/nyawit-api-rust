@@ -773,7 +773,9 @@ fn bench_everyday() {
             send(
                 &mut state,
                 Message::Request(RequestMsg::BodyEdited(
-                    iced_code_editor::Message::CharacterInput(c),
+                    crate::ui::widgets::nyawit_editor::Msg::Action(
+                        nyawit_editor::Action::InsertChar(c),
+                    ),
                 )),
             )
         });

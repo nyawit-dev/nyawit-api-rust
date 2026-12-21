@@ -449,10 +449,10 @@ pub struct RequestTabState {
     pub headers: Vec<KeyValue>,
     pub params: Vec<KeyValue>,
     pub body_type: BodyType,
-    pub body_editor: CodeEditor,
+    pub body_editor: NyawitEditor,
     /// GraphQL variables pane. Holds JSON text; only sent when `body_type` is
     /// `GraphQL` (the query lives in `body_editor`).
-    pub graphql_variables_editor: CodeEditor,
+    pub graphql_variables_editor: NyawitEditor,
     /// The schema fetched from this tab's GraphQL endpoint (runtime
     /// only, never snapshotted), driving query completion.
     pub gql_schema: Option<crate::domain::graphql_schema::GqlSchema>,
@@ -1165,8 +1165,8 @@ impl RequestTabState {
             headers: Vec::new(),
             params: Vec::new(),
             body_type: BodyType::None,
-            body_editor: make_code_editor(text.body, text.body_syntax),
-            graphql_variables_editor: make_code_editor(text.graphql_variables, "json"),
+            body_editor: make_nyawit_editor(text.body, text.body_syntax),
+            graphql_variables_editor: make_nyawit_editor(text.graphql_variables, "json"),
             gql_schema: None,
             gql_overlay: iced_code_editor::LspOverlayState::new(),
             gql_fetching: false,
@@ -1289,8 +1289,8 @@ impl RequestTabState {
         let Some(deferred) = self.deferred_editors.take() else {
             return;
         };
-        self.body_editor = make_code_editor(&deferred.body, &deferred.body_syntax);
-        self.graphql_variables_editor = make_code_editor(&deferred.graphql_variables, "json");
+        self.body_editor = make_nyawit_editor(&deferred.body, &deferred.body_syntax);
+        self.graphql_variables_editor = make_nyawit_editor(&deferred.graphql_variables, "json");
         self.pre_request_editor = NyawitEditor::new(&deferred.pre_request_script, "js", false);
         self.test_editor = NyawitEditor::new(&deferred.test_script, "js", false);
         self.docs_editor = NyawitEditor::new(&deferred.docs, "md", false);
@@ -1528,7 +1528,7 @@ impl RequestTabState {
             graphql_variables: self.graphql_variables_editor.content(),
         };
         self.reset_body_editor(&body.text);
-        self.graphql_variables_editor = make_code_editor(&body.graphql_variables, "json");
+        self.graphql_variables_editor = make_nyawit_editor(&body.graphql_variables, "json");
         replaced
     }
 
@@ -1718,8 +1718,8 @@ impl RequestTabState {
     pub fn update_form_viewer(
         &mut self,
         id: &str,
-        message: &iced_code_editor::Message,
-    ) -> (iced::Task<iced_code_editor::Message>, bool) {
+        message: &crate::ui::widgets::nyawit_editor::Msg,
+    ) -> (iced::Task<crate::ui::widgets::nyawit_editor::Msg>, bool) {
         let Some(field) = self.form_fields.iter_mut().find(|f| f.id == id) else {
             return (iced::Task::none(), false);
         };
@@ -1740,13 +1740,8 @@ impl RequestTabState {
 
     pub fn reset_body_editor(&mut self, text: &str) {
         let syntax = body_syntax_for(&self.body_type, text);
-        let indent = if self.body_indent_tabs {
-            iced_code_editor::IndentStyle::Tab
-        } else {
-            iced_code_editor::IndentStyle::Spaces(4)
-        };
-        let mut ed = make_code_editor(text, syntax);
-        ed.set_indent_style(indent);
+        let mut ed = make_nyawit_editor(text, syntax);
+        ed.set_indent_tabs(self.body_indent_tabs);
         self.body_editor = ed;
     }
 
@@ -1754,7 +1749,10 @@ impl RequestTabState {
     /// history (select-all + paste), or for a body past
     /// [`BODY_PASTE_LIMIT`] by rebuilding the editor behind an undo
     /// checkpoint, as an import does.
-    pub fn replace_body_text(&mut self, text: String) -> iced::Task<iced_code_editor::Message> {
+    pub fn replace_body_text(
+        &mut self,
+        text: String,
+    ) -> iced::Task<crate::ui::widgets::nyawit_editor::Msg> {
         if text.is_empty() {
             self.reset_body_editor(&text);
             return iced::Task::none();
@@ -1774,9 +1772,11 @@ impl RequestTabState {
             .set_syntax(body_syntax_for(&self.body_type, &text));
         let _ = self
             .body_editor
-            .update(&iced_code_editor::Message::SelectAll);
+            .update(&crate::ui::widgets::nyawit_editor::Msg::Action(
+                nyawit_editor::Action::SelectAll,
+            ));
         self.body_editor
-            .update(&iced_code_editor::Message::Paste(text))
+            .update(&crate::ui::widgets::nyawit_editor::Msg::Paste(text))
     }
 
     /// Re-applies the current palette to **every** code editor this tab owns.
@@ -1788,15 +1788,11 @@ impl RequestTabState {
     /// from the persisted theme (issue #38).
     pub fn sync_editor_themes(&mut self) {
         let style = crate::ui::theme::Palette::code_editor_style();
-        for editor in [
-            &mut self.body_editor,
-            &mut self.graphql_variables_editor,
-            &mut self.grpc.request_editor,
-        ] {
-            editor.set_theme(style);
-        }
-        // Editor Nyawit mengikuti mode gelap/terang aplikasi dengan tema
-        // Hutan Malam/Siang dari library-nya sendiri.
+        self.grpc.request_editor.set_theme(style);
+        // Every Nyawit editor follows the app's active theme (built
+        // from its tokens in the adapter), body and response alike.
+        self.body_editor.sync_theme();
+        self.graphql_variables_editor.sync_theme();
         self.response_editor.sync_theme();
         if let Some(example) = &mut self.example {
             example.request_body_editor.sync_theme();
@@ -1808,7 +1804,7 @@ impl RequestTabState {
         self.pre_request_editor.sync_theme();
         self.test_editor.sync_theme();
         for viewer in self.form_viewers.values_mut() {
-            viewer.apply_theme(style);
+            viewer.apply_theme();
         }
     }
 
@@ -2315,7 +2311,7 @@ pub struct FormValueEditor {
     /// of recomputed so the toolbar and write-back never scan the value.
     /// Refreshed on every page turn and every committed edit.
     current_len: usize,
-    editor: CodeEditor,
+    editor: NyawitEditor,
 }
 
 impl FormValueEditor {
@@ -2330,7 +2326,7 @@ impl FormValueEditor {
             page: 0,
             starts,
             current_len: page_text.len(),
-            editor: make_code_editor(page_text, "txt"),
+            editor: make_nyawit_editor(page_text, "txt"),
         }
     }
 
@@ -2385,7 +2381,7 @@ impl FormValueEditor {
         let (start, end) = Self::span_for(&self.starts, self.page, value);
         let page_text = value.get(start..end).unwrap_or("");
         self.current_len = page_text.len();
-        self.editor = make_code_editor(page_text, "txt");
+        self.editor = make_nyawit_editor(page_text, "txt");
     }
 
     /// Step one page forward or back, clamped at the ends.
@@ -2400,8 +2396,13 @@ impl FormValueEditor {
     }
 
     /// The editor rendering the current page.
-    pub fn editor(&self) -> &CodeEditor {
+    pub fn editor(&self) -> &NyawitEditor {
         &self.editor
+    }
+
+    #[cfg(test)]
+    pub fn editor_mut(&mut self) -> &mut NyawitEditor {
+        &mut self.editor
     }
 
     /// Forward an editor event, writing content edits back into the field
@@ -2416,10 +2417,10 @@ impl FormValueEditor {
     pub fn update_editor(
         &mut self,
         value: &mut String,
-        message: &iced_code_editor::Message,
-    ) -> (iced::Task<iced_code_editor::Message>, bool) {
+        message: &crate::ui::widgets::nyawit_editor::Msg,
+    ) -> (iced::Task<crate::ui::widgets::nyawit_editor::Msg>, bool) {
         let task = self.editor.update(message);
-        if !editor_message_edits_content(message) {
+        if !message.edits_content() {
             return (task, false);
         }
         let Some((start, end)) = self.write_span(value) else {
@@ -2450,43 +2451,11 @@ impl FormValueEditor {
         Some((start, end))
     }
 
-    fn apply_theme(&mut self, style: iced_code_editor::Style) {
-        self.editor.set_theme(style);
+    fn apply_theme(&mut self) {
+        self.editor.sync_theme();
     }
 
-    fn invalidate(&mut self) {
-        self.editor.invalidate_render_cache();
-    }
-}
-
-/// Returns `true` when a code-editor message changes buffer content (insert,
-/// delete, paste, undo/redo, etc.). Navigation, scrolling, focus, selection
-/// and search messages do NOT count — they shouldn't mark the request as
-/// modified.
-pub fn editor_message_edits_content(message: &iced_code_editor::Message) -> bool {
-    use iced_code_editor::Message as EditorMessage;
-
-    matches!(
-        message,
-        EditorMessage::CharacterInput(_)
-            | EditorMessage::Backspace
-            | EditorMessage::Delete
-            | EditorMessage::Enter
-            | EditorMessage::Tab
-            | EditorMessage::Paste(_)
-            | EditorMessage::Cut
-            | EditorMessage::DeleteSelection
-            | EditorMessage::Undo
-            | EditorMessage::Redo
-            | EditorMessage::MoveLineUp
-            | EditorMessage::MoveLineDown
-            | EditorMessage::ToggleComment
-            | EditorMessage::DuplicateLineDown
-            | EditorMessage::DuplicateLineUp
-            | EditorMessage::ReplaceNext
-            | EditorMessage::ReplaceAll
-            | EditorMessage::ImeCommit(_)
-    )
+    fn invalidate(&mut self) {}
 }
 
 /// Byte offsets where each viewer page starts (first is always 0), so the
@@ -2589,6 +2558,12 @@ pub fn has_json_shape(content: &str) -> bool {
         (trimmed.as_bytes().first(), trimmed.as_bytes().last()),
         (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']'))
     )
+}
+
+/// Create a Nyawit library editor for the given content and syntax,
+/// themed from the app's active theme by the adapter.
+pub fn make_nyawit_editor(content: &str, syntax: &str) -> NyawitEditor {
+    NyawitEditor::new(content, syntax, false)
 }
 
 /// Create a themed `CodeEditor` for the given content and syntax.
@@ -2734,7 +2709,6 @@ impl TabManager {
             // restored tab builds its editors here, on first activation.
             let tab = &mut self.tabs[idx];
             tab.materialize_editors();
-            tab.body_editor.invalidate_render_cache();
             for viewer in tab.form_viewers.values_mut() {
                 viewer.invalidate();
             }
@@ -3393,7 +3367,6 @@ mod viewer_page_tests {
     #[test]
     fn form_expand_toggles_and_pages() {
         use crate::domain::request::{FormField, FormFieldType};
-        use iced_code_editor::Message as EditorMessage;
 
         let value = "v".repeat(VIEWER_PAGE_BYTES + 10);
         let mut tab = RequestTabState::new();
@@ -3434,7 +3407,10 @@ mod viewer_page_tests {
         // (`Paste`, like the body-replacement path, needs no focus; character
         // input does, which a headless test can't provide.)
         assert!(!tab.modified);
-        let _ = tab.update_form_viewer("f1", &EditorMessage::Paste("x".to_owned()));
+        let _ = tab.update_form_viewer(
+            "f1",
+            &crate::ui::widgets::nyawit_editor::Msg::Paste("x".to_owned()),
+        );
         assert_eq!(tab.form_fields[0].value.len(), value.len() + 1);
         assert!(tab.form_fields[0].value.contains('x'));
         assert!(tab.modified, "a content edit marks the tab modified");
@@ -3447,20 +3423,29 @@ mod viewer_page_tests {
         // Navigation is not a content edit: no write-back, no modified flag.
         let clean = tab.form_fields[0].value.clone();
         tab.modified = false;
-        let _ = tab.update_form_viewer("f1", &EditorMessage::SelectAll);
+        let _ = tab.update_form_viewer(
+            "f1",
+            &crate::ui::widgets::nyawit_editor::Msg::Action(nyawit_editor::Action::SelectAll),
+        );
         assert_eq!(tab.form_fields[0].value, clean);
         assert!(!tab.modified);
 
         // The editor's own undo reverts the value through the same path.
-        let _ = tab.update_form_viewer("f1", &EditorMessage::Undo);
+        let _ = tab.update_form_viewer(
+            "f1",
+            &crate::ui::widgets::nyawit_editor::Msg::Action(nyawit_editor::Action::Undo),
+        );
         assert_eq!(tab.form_fields[0].value, value);
 
         // Growing a page past the budget still pages cleanly: every byte
         // stays reachable and nothing is duplicated or lost.
-        let _ = tab.update_form_viewer("f1", &EditorMessage::SelectAll);
         let _ = tab.update_form_viewer(
             "f1",
-            &EditorMessage::Paste("y".repeat(VIEWER_PAGE_BYTES + 100)),
+            &crate::ui::widgets::nyawit_editor::Msg::Action(nyawit_editor::Action::SelectAll),
+        );
+        let _ = tab.update_form_viewer(
+            "f1",
+            &crate::ui::widgets::nyawit_editor::Msg::Paste("y".repeat(VIEWER_PAGE_BYTES + 100)),
         );
         let grown = tab.form_fields[0].value.clone();
         assert!(grown.len() > VIEWER_PAGE_BYTES);
@@ -3485,26 +3470,11 @@ mod viewer_page_tests {
         assert!(!tab.form_viewers.contains_key("f1"));
         tab.toggle_form_expand("missing");
         tab.turn_form_page("missing", true);
-        let _ = tab.update_form_viewer("missing", &EditorMessage::SelectAll);
+        let _ = tab.update_form_viewer(
+            "missing",
+            &crate::ui::widgets::nyawit_editor::Msg::Action(nyawit_editor::Action::SelectAll),
+        );
         tab.drop_form_expand("missing");
-    }
-
-    #[test]
-    fn editor_edit_classifier_ignores_navigation_and_selection() {
-        use iced_code_editor::{ArrowDirection, Message as EditorMessage};
-
-        assert!(editor_message_edits_content(
-            &EditorMessage::CharacterInput('x')
-        ));
-        assert!(editor_message_edits_content(&EditorMessage::Paste(
-            "x".to_owned()
-        )));
-        assert!(!editor_message_edits_content(&EditorMessage::SelectAll));
-        assert!(!editor_message_edits_content(&EditorMessage::Copy));
-        assert!(!editor_message_edits_content(&EditorMessage::ArrowKey(
-            ArrowDirection::Right,
-            false
-        )));
     }
 }
 
@@ -3543,7 +3513,7 @@ mod start_tests {
     #[test]
     fn undo_history_stays_within_its_byte_budget() {
         let mut tab = RequestTabState::new();
-        tab.body_editor = make_code_editor(&"x".repeat(UNDO_BYTES / 4), "txt");
+        tab.body_editor = make_nyawit_editor(&"x".repeat(UNDO_BYTES / 4), "txt");
         for _ in 0..8 {
             tab.checkpoint(Keeps::Body);
         }
@@ -3649,7 +3619,7 @@ mod session_round_trip_tests {
 
     fn restore(raw_body: &str) -> String {
         let mut tab = RequestTabState::new();
-        tab.body_editor = make_code_editor(raw_body, "json");
+        tab.body_editor = make_nyawit_editor(raw_body, "json");
         let snap: TabSnapshot = (&tab).into();
         let encoded = serde_json::to_string(&snap).unwrap();
         let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
@@ -3789,8 +3759,8 @@ mod session_round_trip_tests {
     #[test]
     fn a_deferred_tab_keeps_its_texts_until_materialized() {
         let mut tab = RequestTabState::new();
-        tab.body_editor = make_code_editor("{\"a\":1}", "json");
-        tab.graphql_variables_editor = make_code_editor("{\"id\":1}", "json");
+        tab.body_editor = make_nyawit_editor("{\"a\":1}", "json");
+        tab.graphql_variables_editor = make_nyawit_editor("{\"id\":1}", "json");
         tab.pre_request_editor = NyawitEditor::new("env.set(\"a\", 1)", "js", false);
         tab.test_editor = NyawitEditor::new("test(\"ok\")", "js", false);
         tab.docs.clone_from(&"# Docs".to_owned());
@@ -3837,7 +3807,7 @@ mod session_round_trip_tests {
     #[test]
     fn switching_to_a_deferred_tab_builds_its_editors() {
         let mut tab = RequestTabState::new();
-        tab.body_editor = make_code_editor("hello", "txt");
+        tab.body_editor = make_nyawit_editor("hello", "txt");
         let snap: TabSnapshot = (&tab).into();
         let deferred = RequestTabState::from_snapshot_deferred(snap);
         let mut tabs = TabManager {

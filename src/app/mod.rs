@@ -619,13 +619,23 @@ impl AppState {
             return false;
         }
         let tab = self.tabs.active_tab();
-        let (steps, own): (&[_], fn(&iced_code_editor::CodeEditor) -> bool) = if redo {
-            (&tab.redo, iced_code_editor::CodeEditor::can_redo)
+        let (steps, own): (
+            &[_],
+            fn(&crate::ui::widgets::nyawit_editor::NyawitEditor) -> bool,
+        ) = if redo {
+            (
+                &tab.redo,
+                crate::ui::widgets::nyawit_editor::NyawitEditor::can_redo,
+            )
         } else {
-            (&tab.undo, iced_code_editor::CodeEditor::can_undo)
+            (
+                &tab.undo,
+                crate::ui::widgets::nyawit_editor::NyawitEditor::can_undo,
+            )
         };
-        let spent =
-            |editor: &iced_code_editor::CodeEditor| editor.has_keyboard_focus() && !own(editor);
+        let spent = |editor: &crate::ui::widgets::nyawit_editor::NyawitEditor| {
+            editor.has_keyboard_focus() && !own(editor)
+        };
         let body_editor_spent = tab.active_request_tab == crate::message::RequestTab::Body
             && (spent(&tab.body_editor) || spent(&tab.graphql_variables_editor));
         !(body_editor_spent
