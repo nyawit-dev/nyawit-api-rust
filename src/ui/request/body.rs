@@ -36,7 +36,7 @@ pub fn view<'a>(
 
         BodyType::Json | BodyType::Text => variables::nyawit_editor(
             tab.body_editor
-                .view()
+                .view_with_variables(settings)
                 .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
             &tab.body_editor,
             settings,
@@ -51,7 +51,7 @@ pub fn view<'a>(
             // shared gutter/theme look.
             let query_editor: Element<Message> = variables::nyawit_editor(
                 tab.body_editor
-                    .view()
+                    .view_with_variables(settings)
                     .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
                 &tab.body_editor,
                 settings,
@@ -65,7 +65,7 @@ pub fn view<'a>(
             };
             let variables: Element<Message> = variables::nyawit_editor(
                 tab.graphql_variables_editor
-                    .view()
+                    .view_with_variables(settings)
                     .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
                 &tab.graphql_variables_editor,
                 settings,
@@ -158,9 +158,12 @@ fn form_value_viewer<'a>(
     let (start, end) = viewer.page_span(&field.value);
     let id = field.id.as_str();
     let editor: Element<'a, Message> = variables::nyawit_editor(
-        viewer.editor().view().map(move |editor_message| {
-            Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
-        }),
+        viewer
+            .editor()
+            .view_with_variables(settings)
+            .map(move |editor_message| {
+                Message::Request(RequestMsg::FormValueEdited(id.to_owned(), editor_message))
+            }),
         viewer.editor(),
         settings,
         variables::hover_message,

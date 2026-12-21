@@ -237,15 +237,12 @@ fn request_pane<'a>(
         t,
         row![
             method_badge(t, request.method.as_str()),
-            variables::input(
-                text(request.url.as_str())
-                    .size(TEXT_MD)
-                    .wrapping(iced_core::text::Wrapping::None)
-                    .width(Length::Fill),
+            variables::read_only(
                 &request.url,
                 UI_FONT,
                 TEXT_MD,
-                Padding::ZERO,
+                t.text,
+                iced_core::text::Wrapping::None,
                 settings,
                 variables::hover_message,
             ),
@@ -269,7 +266,7 @@ fn request_pane<'a>(
     } else {
         variables::nyawit_editor(
             open.request_body_editor
-                .view()
+                .view_with_variables(settings)
                 .map(|m| Message::Response(ResponseMsg::ExampleRequestBodyEdited(m))),
             &open.request_body_editor,
             settings,
@@ -393,15 +390,12 @@ fn headers_table<'a>(
                 .wrapping(iced_core::text::Wrapping::WordOrGlyph)
                 .into()
         } else {
-            variables::input(
-                text(value)
-                    .size(TEXT_SM)
-                    .color(t.text)
-                    .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+            variables::read_only(
                 value,
                 UI_FONT,
                 TEXT_SM,
-                Padding::ZERO,
+                t.text,
+                iced_core::text::Wrapping::WordOrGlyph,
                 settings,
                 variables::hover_message,
             )
@@ -587,7 +581,7 @@ fn edit_request_pane<'a>(
     } else {
         container(variables::nyawit_editor(
             edit.request_body_editor
-                .view()
+                .view_with_variables(settings)
                 .map(|m| Message::Response(ResponseMsg::ExampleEditRequestBodyEdited(m))),
             &edit.request_body_editor,
             settings,

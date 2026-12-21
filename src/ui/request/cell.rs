@@ -13,7 +13,7 @@
 //! byte-identically to before.
 
 use iced::{
-    Element, Length, Padding,
+    Element, Length,
     widget::{container, row, text, text_input},
 };
 
@@ -72,15 +72,12 @@ pub fn text_cell<'a>(
         head.truncate(nl);
     }
     head.push('…');
-    let head_text = variables::input(
-        text(head.clone())
-            .size(size)
-            .color(Palette::text())
-            .width(Length::Fill),
+    let head_text = variables::read_only(
         &head,
         UI_FONT,
         size,
-        Padding::ZERO,
+        Palette::text(),
+        iced::advanced::text::Wrapping::default(),
         settings,
         variables::hover_message,
     );
@@ -111,16 +108,12 @@ pub fn preview<'a, M: 'a>(
         head.truncate(nl);
     }
     head.push('…');
-    let head_text = variables::input(
-        text(head.clone())
-            .size(crate::ui::theme::TEXT_SM)
-            .font(crate::ui::theme::MONO)
-            .color(t.text)
-            .width(Length::Fill),
+    let head_text = variables::read_only(
         &head,
         crate::ui::theme::MONO,
         crate::ui::theme::TEXT_SM,
-        Padding::ZERO,
+        t.text,
+        iced::advanced::text::Wrapping::default(),
         settings,
         on_hover,
     );

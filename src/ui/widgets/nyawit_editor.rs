@@ -16,6 +16,7 @@ use iced::{Background, Color, Element, Event, Font, Length, Pixels, Point, Recta
 
 use nyawit_editor::{Action, EditorState, HighlightSpan, Language, Selection, Theme};
 
+use crate::ui::request::variables::VariableSettings;
 use crate::ui::theme::{EDITOR_LINE_HEIGHT, GUTTER_WIDTH, MONO, Palette, TEXT_MD, Tokens};
 
 const PADDING: f32 = 8.0;
@@ -576,12 +577,62 @@ impl NyawitEditor {
     }
 
     pub fn view(&self) -> Element<'_, Msg> {
-        Element::new(EditorWidget { editor: self })
+        Element::new(EditorWidget {
+            editor: self,
+            variables: None,
+        })
+    }
+
+    /// View with `{{variable}}` spans coloured in the editor's own
+    /// single draw pass: a variable span replaces the syntax colour
+    /// of its bytes instead of being redrawn over them, so no
+    /// syntax-coloured ghost shows behind the variable colour.
+    pub fn view_with_variables(&self, settings: &VariableSettings) -> Element<'_, Msg> {
+        Element::new(EditorWidget {
+            editor: self,
+            variables: Some(settings.clone()),
+        })
     }
 }
 
 struct EditorWidget<'a> {
     editor: &'a NyawitEditor,
+    variables: Option<VariableSettings>,
+}
+
+/// Split base colour segments at override spans, the override colour
+/// winning inside its range. The result covers exactly the base
+/// range, once: no byte is drawn twice and none is dropped.
+fn merge_overrides(
+    base: Vec<(usize, usize, Color)>,
+    overrides: &[(usize, usize, Color)],
+) -> Vec<(usize, usize, Color)> {
+    let mut out = Vec::new();
+    for (start, end, color) in base {
+        let mut cuts = vec![start, end];
+        for (o_start, o_end, _) in overrides {
+            if *o_start > start && *o_start < end {
+                cuts.push(*o_start);
+            }
+            if *o_end > start && *o_end < end {
+                cuts.push(*o_end);
+            }
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        for pair in cuts.windows(2) {
+            let (s, e) = (pair[0], pair[1]);
+            if s >= e {
+                continue;
+            }
+            let colour = overrides
+                .iter()
+                .find(|(o_start, o_end, _)| s >= *o_start && e <= *o_end)
+                .map_or(color, |(_, _, c)| *c);
+            out.push((s, e, colour));
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -825,6 +876,19 @@ where
             if covered < start + line.len() {
                 segments.push((covered, start + line.len(), to_iced(theme.foreground)));
             }
+            // Variable spans win over syntax colour inside the same
+            // draw pass; nothing is painted over the glyphs later.
+            let segments = match &self.variables {
+                Some(settings) => {
+                    let overrides: Vec<(usize, usize, Color)> = settings
+                        .spans(line)
+                        .into_iter()
+                        .map(|span| (start + span.range.start, start + span.range.end, span.color))
+                        .collect();
+                    merge_overrides(segments, &overrides)
+                }
+                None => segments,
+            };
             for (s, e, color) in segments {
                 let slice = &line[s - start..e - start];
                 if slice.is_empty() {
@@ -1114,6 +1178,37 @@ mod tests {
         assert!(editor.folded.contains(&0));
         let _ = editor.update(&Msg::ToggleFold { line: 0 });
         assert_eq!(editor.visible, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn variable_override_draws_each_byte_once() {
+        // JSON string span (yellow) with a variable inside it: the
+        // merged segments cover the line exactly once, variable red
+        // inside its range, syntax colour outside.
+        let yellow = Color::from_rgb(0.9, 0.8, 0.3);
+        let red = Color::from_rgb(0.85, 0.31, 0.31);
+        let merged = merge_overrides(vec![(0, 40, yellow)], &[(10, 38, red)]);
+        assert_eq!(
+            merged,
+            vec![(0, 10, yellow), (10, 38, red), (38, 40, yellow)]
+        );
+        let covered: usize = merged.iter().map(|(s, e, _)| e - s).sum();
+        assert_eq!(covered, 40);
+        // Override spanning several base segments.
+        let merged = merge_overrides(
+            vec![(0, 5, yellow), (5, 9, yellow), (9, 12, yellow)],
+            &[(3, 10, red)],
+        );
+        assert_eq!(
+            merged,
+            vec![
+                (0, 3, yellow),
+                (3, 5, red),
+                (5, 9, red),
+                (9, 10, red),
+                (10, 12, yellow)
+            ]
+        );
     }
 
     #[test]

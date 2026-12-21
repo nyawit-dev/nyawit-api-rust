@@ -10,13 +10,17 @@
 //! raw value, secret flag, and winning source, so hovering a span can
 //! show Bruno's popover (name, value, scope) and edit it in place.
 //!
-//! `text_editor` fields take the [`Variables`] highlighter directly.
-//! Single-line `text_input`s and the canvas code editor have no span
-//! colouring of their own, so their variable spans are redrawn over the
-//! field by an overlay widget that otherwise delegates everything —
-//! focus, editing, paste, IME — to the field underneath. The same
-//! overlay watches the pointer and publishes hover hits when it rests
-//! on a span.
+//! Colouring is single-draw wherever the surface allows it: the
+//! `text_editor` highlighter, the Nyawit editor's own segment merge,
+//! and `rich_text` spans for read-only text each paint a variable
+//! once, in its variable colour, with no syntax-coloured ghost
+//! behind it. Only single-line `text_input`s have no span colouring
+//! of their own in iced, so their spans are redrawn over the field
+//! with a paragraph built exactly as the input builds its own —
+//! same shaping, line height, and anchor — landing on the input's
+//! glyphs pixel for pixel. The overlay otherwise delegates
+//! everything — focus, editing, paste, IME — to the field
+//! underneath, and watches the pointer for hover hits.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -34,7 +38,7 @@ use crate::message::{
     Message, ResolvedVariable, VariableEnvironmentKind, VariableHoverHit, VariableMsg,
     VariableSource,
 };
-use crate::ui::theme::{GUTTER_WIDTH, MONO, Tokens};
+use crate::ui::theme::Tokens;
 
 /// Dynamic tokens, generated fresh at every reference (mirrors
 /// `nyawit_core::template`).
@@ -250,7 +254,7 @@ impl VariableSettings {
     }
 
     /// The coloured spans of one line of text, with their names.
-    fn spans(&self, line: &str) -> Vec<Span> {
+    pub(crate) fn spans(&self, line: &str) -> Vec<Span> {
         variable_spans(line)
             .into_iter()
             .map(|(range, name)| {
@@ -267,10 +271,10 @@ impl VariableSettings {
 
 /// One `{{name}}` span in a line.
 #[derive(Debug, Clone, PartialEq)]
-struct Span {
-    range: Range<usize>,
-    name: String,
-    color: Color,
+pub(crate) struct Span {
+    pub(crate) range: Range<usize>,
+    pub(crate) name: String,
+    pub(crate) color: Color,
 }
 
 /// `{{name}}` spans in `line` with their trimmed names; mirrors the
@@ -429,12 +433,13 @@ pub fn input<'a, M: 'a>(
                 width: inner,
                 ..bounds
             };
-            // The input anchors its line centred in whatever height the
-            // layout gave it (a table row is taller than the line), and
-            // `fill_text` centres on the position it is given, so the
-            // redrawn spans anchor at the same centre.
-            let line_y =
-                bounds.y + padding.top + (bounds.height - padding.top - padding.bottom) / 2.0;
+            // Redraw each span exactly as `text_input` draws its
+            // value: Advanced shaping, 1.3 line height, the line
+            // centre one half line below the padding origin (the
+            // input's text node is one line tall there, however tall
+            // the row around it is), so the coloured glyphs land on
+            // the input's own glyphs instead of beside them.
+            let line_y = bounds.y + padding.top + size * 1.3 / 2.0;
             for span in &spans {
                 let x = bounds.x + padding.left + measure(&value[..span.range.start], font, size);
                 renderer.fill_text(
@@ -515,8 +520,10 @@ pub fn secure_input<'a, M: 'a>(
     )
 }
 
-/// The Nyawit editor (example request body): spans redrawn and hovered
-/// at the adapter's own geometry (see `ui::widgets::nyawit_editor`).
+/// The Nyawit editor (body, GraphQL, form viewer, example body):
+/// the editor colours variable spans inside its own draw pass (see
+/// `NyawitEditor::view_with_variables`), so this overlay only maps
+/// the pointer for hover and paints nothing.
 pub fn nyawit_editor<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     editor: &crate::ui::widgets::nyawit_editor::NyawitEditor,
@@ -524,18 +531,11 @@ pub fn nyawit_editor<'a, M: 'a>(
     on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
     let geometry = editor.variable_geometry();
-    let mut spans: Vec<EditorSpan> = Vec::new();
     let mut hover_spans: Vec<HoverSpan> = Vec::new();
     for line in &geometry {
         for span in settings.spans(&line.text) {
             let x = line.x + line.char_width * visual_columns(&line.text[..span.range.start]);
             let width = line.char_width * visual_columns(&line.text[span.range.clone()]);
-            spans.push(EditorSpan {
-                x,
-                y: line.y,
-                text: line.text[span.range].to_owned(),
-                color: span.color,
-            });
             hover_spans.push(HoverSpan {
                 name: span.name,
                 rect: Rectangle {
@@ -547,41 +547,12 @@ pub fn nyawit_editor<'a, M: 'a>(
             });
         }
     }
-    if spans.is_empty() {
+    if hover_spans.is_empty() {
         return content.into();
     }
-    let font_size = geometry.first().map_or(13.0, |line| line.font_size);
-    let line_height = geometry.first().map_or(20.0, |line| line.height);
     overlay(
         content,
-        move |renderer, bounds| {
-            let clip = Rectangle {
-                x: bounds.x + GUTTER_WIDTH,
-                width: bounds.width - GUTTER_WIDTH,
-                ..bounds
-            };
-            for span in &spans {
-                if span.y + line_height < 0.0 || span.y > bounds.height {
-                    continue;
-                }
-                renderer.fill_text(
-                    text::Text {
-                        content: span.text.clone(),
-                        bounds: Size::new(bounds.width - GUTTER_WIDTH, line_height),
-                        size: Pixels(font_size),
-                        line_height: text::LineHeight::Absolute(Pixels(line_height)),
-                        font: MONO,
-                        align_x: text::Alignment::Default,
-                        align_y: iced::alignment::Vertical::Top,
-                        shaping: text::Shaping::Advanced,
-                        wrapping: text::Wrapping::None,
-                    },
-                    Point::new(bounds.x + span.x, bounds.y + span.y),
-                    span.color,
-                    clip,
-                );
-            }
-        },
+        |_, _| {},
         Hover {
             spans: Box::new(move |bounds| {
                 hover_spans
@@ -592,6 +563,78 @@ pub fn nyawit_editor<'a, M: 'a>(
                     .cloned()
                     .collect()
             }),
+            on_hover: Box::new(on_hover),
+        },
+    )
+}
+
+/// Read-only text with variable spans coloured in a single
+/// `rich_text` draw — no glyph is painted twice — plus hover.
+/// Replaces the old text-plus-redraw overlay on read-only surfaces
+/// (example URL and headers, capped value previews).
+pub fn read_only<'a, M: 'a>(
+    value: &str,
+    font: Font,
+    size: f32,
+    color: Color,
+    wrapping: text::Wrapping,
+    settings: &VariableSettings,
+    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+) -> Element<'a, M> {
+    let spans = settings.spans(value);
+    let mut fragments: Vec<iced::widget::text::Span<'static, (), Font>> = Vec::new();
+    let mut covered = 0usize;
+    for span in &spans {
+        if span.range.start > covered {
+            fragments.push(
+                iced::widget::span(value[covered..span.range.start].to_owned())
+                    .font(font)
+                    .color(color),
+            );
+        }
+        fragments.push(
+            iced::widget::span(value[span.range.clone()].to_owned())
+                .font(font)
+                .color(span.color),
+        );
+        covered = span.range.end;
+    }
+    if covered < value.len() {
+        fragments.push(
+            iced::widget::span(value[covered..].to_owned())
+                .font(font)
+                .color(color),
+        );
+    }
+    if fragments.is_empty() {
+        fragments.push(iced::widget::span(String::new()).font(font).color(color));
+    }
+    let content = iced::widget::rich_text(fragments)
+        .size(size)
+        .font(font)
+        .color(color)
+        .wrapping(wrapping)
+        .width(Length::Fill);
+    if spans.is_empty() {
+        return content.into();
+    }
+    let hover_spans: Vec<HoverSpan> = spans
+        .iter()
+        .map(|span| HoverSpan {
+            name: span.name.clone(),
+            rect: Rectangle {
+                x: measure(&value[..span.range.start], font, size),
+                y: 0.0,
+                width: measure(&value[span.range.clone()], font, size),
+                height: f32::MAX,
+            },
+        })
+        .collect();
+    overlay(
+        content,
+        |_, _| {},
+        Hover {
+            spans: Box::new(move |_| hover_spans.clone()),
             on_hover: Box::new(on_hover),
         },
     )
@@ -765,14 +808,6 @@ fn wrapped_rows(
     Some(rows)
 }
 
-#[derive(Debug, Clone)]
-struct EditorSpan {
-    x: f32,
-    y: f32,
-    text: String,
-    color: Color,
-}
-
 /// The rendered width of one line of text in `font` at `size`, shaped
 /// the way `text_input` shapes its value.
 fn measure(text: &str, font: Font, size: f32) -> f32 {
@@ -784,7 +819,7 @@ fn measure(text: &str, font: Font, size: f32) -> f32 {
         font,
         align_x: text::Alignment::Default,
         align_y: iced::alignment::Vertical::Center,
-        shaping: text::Shaping::Basic,
+        shaping: text::Shaping::Advanced,
         wrapping: text::Wrapping::None,
     })
     .min_width()
@@ -981,6 +1016,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Overlay<'_, M> {
 mod tests {
     use super::*;
     use crate::domain::environment::EnvVarMeta;
+    use crate::ui::theme::MONO;
 
     fn env(id: &str, name: &str, vars: &[(&str, &str)], active: bool) -> AppEnvironment {
         AppEnvironment {
