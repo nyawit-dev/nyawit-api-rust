@@ -667,9 +667,11 @@ pub(crate) fn tabs_from_session(
     session: &mut Option<AppSession>,
 ) -> Option<TabManager> {
     let sess = session.as_mut()?;
+    // Lazy startup: only the active tab builds its editors now; the
+    // rest keep their texts deferred until first activation.
     let restored: Vec<_> = std::mem::take(&mut sess.tabs)
         .into_iter()
-        .map(RequestTabState::from_snapshot)
+        .map(RequestTabState::from_snapshot_deferred)
         .collect();
     if restored.is_empty() {
         return None;
@@ -682,6 +684,7 @@ pub(crate) fn tabs_from_session(
     for tab in &mut tabs.tabs {
         crate::app::tree::relink_tab(requests, tab);
     }
+    tabs.tabs[active].materialize_editors();
     Some(tabs)
 }
 

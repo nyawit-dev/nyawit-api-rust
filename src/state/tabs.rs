@@ -637,6 +637,27 @@ pub struct RequestTabState {
     /// What the timeout field shows, kept verbatim so an in-progress or
     /// invalid entry survives focus changes; empty means "use the default".
     pub timeout_input: String,
+    /// Editor texts a restored inactive tab has not built editors for
+    /// yet (lazy startup, see [`DeferredEditors`]). `None` once built.
+    pub deferred_editors: Option<DeferredEditors>,
+}
+
+/// The texts of a restored tab whose code editors are built lazily:
+/// boot restores every session tab through
+/// [`RequestTabState::from_snapshot_deferred`], which keeps the texts
+/// here and leaves empty placeholder editors in the tab fields, then
+/// builds the real editors on first activation
+/// ([`RequestTabState::materialize_editors`]). Reads that must see the
+/// text before then (`to_request`, the session snapshot) go through the
+/// `*_text` accessors, never the placeholder editors.
+#[derive(Debug, Clone)]
+pub struct DeferredEditors {
+    pub body: String,
+    pub body_syntax: String,
+    pub graphql_variables: String,
+    pub pre_request_script: String,
+    pub test_script: String,
+    pub docs: String,
 }
 
 /// Identifies the field an edit targets, so a run of keystrokes in one field
@@ -936,8 +957,8 @@ impl RequestTabState {
             headers: self.headers.clone(),
             body: BodySettings {
                 kind: self.body_type.clone().into(),
-                text: self.body_editor.content(),
-                graphql_variables: self.graphql_variables_editor.content(),
+                text: self.body_text(),
+                graphql_variables: self.graphql_variables_text(),
                 form: self.form_fields.clone(),
             },
             auth: AuthSettings {
@@ -1012,8 +1033,8 @@ impl RequestTabState {
             },
             script_cookies: self.cookies.clone(),
             scripts: Scripts {
-                pre_request: self.pre_request_editor.content(),
-                test: self.test_editor.content(),
+                pre_request: self.pre_request_script_text(),
+                test: self.test_script_text(),
             },
             timeout_ms: self.timeout_ms,
             examples: self.examples.clone(),
@@ -1255,7 +1276,57 @@ impl RequestTabState {
             show_basic_pass: false,
             timeout_ms: None,
             timeout_input: String::new(),
+            deferred_editors: None,
         }
+    }
+
+    /// Builds the real code editors from the deferred texts of a lazily
+    /// restored tab (see [`DeferredEditors`]), replacing the empty
+    /// placeholders. A no-op once built. The URL bar editor already
+    /// holds the URL (it is cheap) and `docs` already holds the docs
+    /// text, so only the code/script editors are rebuilt here.
+    pub fn materialize_editors(&mut self) {
+        let Some(deferred) = self.deferred_editors.take() else {
+            return;
+        };
+        self.body_editor = make_code_editor(&deferred.body, &deferred.body_syntax);
+        self.graphql_variables_editor = make_code_editor(&deferred.graphql_variables, "json");
+        self.pre_request_editor = NyawitEditor::new(&deferred.pre_request_script, "js", false);
+        self.test_editor = NyawitEditor::new(&deferred.test_script, "js", false);
+        self.docs_editor = NyawitEditor::new(&deferred.docs, "md", false);
+    }
+
+    /// The body text, from the deferred texts while this tab's editors
+    /// are not built yet, else from the body editor.
+    pub fn body_text(&self) -> String {
+        self.deferred_editors.as_ref().map_or_else(
+            || self.body_editor.content(),
+            |deferred| deferred.body.clone(),
+        )
+    }
+
+    /// The GraphQL variables text (see [`Self::body_text`]).
+    pub fn graphql_variables_text(&self) -> String {
+        self.deferred_editors.as_ref().map_or_else(
+            || self.graphql_variables_editor.content(),
+            |deferred| deferred.graphql_variables.clone(),
+        )
+    }
+
+    /// The pre-request script text (see [`Self::body_text`]).
+    pub fn pre_request_script_text(&self) -> String {
+        self.deferred_editors.as_ref().map_or_else(
+            || self.pre_request_editor.content(),
+            |deferred| deferred.pre_request_script.clone(),
+        )
+    }
+
+    /// The test script text (see [`Self::body_text`]).
+    pub fn test_script_text(&self) -> String {
+        self.deferred_editors.as_ref().map_or_else(
+            || self.test_editor.content(),
+            |deferred| deferred.test_script.clone(),
+        )
     }
 
     /// Set the URL and rebuild the bar content to match. Use for every
@@ -1975,59 +2046,215 @@ impl RequestTabState {
     }
 
     /// The tab a session snapshot describes, as it was when the app closed.
+    /// Restores a snapshot with every editor built, as when the tab's
+    /// content is needed right away. Test-only: production restore is
+    /// deferred (see [`Self::from_snapshot_deferred`]).
+    #[cfg(test)]
     pub fn from_snapshot(snap: TabSnapshot) -> Self {
-        let (url, params) = crate::domain::request::reconcile_url_params(&snap.url, &snap.params);
-        let body_syntax = body_syntax_for(&snap.body_type, &snap.body);
-        Self {
-            id: snap.id,
-            title: snap.title,
-            method: snap.method,
-            headers: snap.headers,
+        Self::from_snapshot_inner(snap, true)
+    }
+
+    /// Restores a snapshot without building its code editors: the texts
+    /// wait in [`DeferredEditors`] until the tab is activated (lazy
+    /// startup — a restored session may hold dozens of tabs nobody
+    /// opens). `to_request` and the session snapshot read the deferred
+    /// texts, so nothing is lost before then.
+    pub fn from_snapshot_deferred(snap: TabSnapshot) -> Self {
+        Self::from_snapshot_inner(snap, false)
+    }
+
+    fn from_snapshot_inner(snap: TabSnapshot, eager: bool) -> Self {
+        // Exhaustive on purpose (no `..`): adding a field to `TabSnapshot`
+        // fails to compile until it is restored here, mirroring the
+        // snapshot side in `impl From<&RequestTabState> for TabSnapshot`.
+        let TabSnapshot {
+            id,
+            title,
+            method,
+            url,
+            headers,
             params,
-            body_type: snap.body_type,
-            form_fields: snap.form_fields,
-            auth_type: snap.auth_type,
-            bearer_token: snap.bearer_token,
-            basic_user: snap.basic_user,
-            basic_pass: snap.basic_pass,
-            api_key_name: snap.api_key_name,
-            api_key_value: snap.api_key_value,
-            api_key_location: snap.api_key_location,
-            cookie_string: snap.cookie_string,
-            cookies: snap.cookies,
-            jwt_secret: snap.jwt_secret,
-            jwt_subject: snap.jwt_subject,
-            jwt_algo: snap.jwt_algo,
-            oauth_token_url: snap.oauth_token_url,
-            oauth_auth_url: snap.oauth_auth_url,
-            oauth_client_id: snap.oauth_client_id,
-            oauth_client_secret: snap.oauth_client_secret,
-            oauth_scopes: snap.oauth_scopes,
-            oauth_access_token: snap.oauth_access_token,
-            oauth_refresh_token: snap.oauth_refresh_token,
-            oauth_expires_at: snap.oauth_expires_at,
-            examples: snap.examples,
-            assertions: snap.assertions,
-            description: snap.description,
-            tags: snap.tags,
-            timeout_ms: snap.timeout_ms,
-            timeout_input: timeout_text(snap.timeout_ms),
-            saved_as: snap.saved_as,
-            active_request_tab: snap.active_request_tab,
-            active_response_tab: snap.active_response_tab,
-            modified: snap.modified,
-            git_diff_path: snap.git_diff_path,
-            ..Self::from_parts(EditorText {
+            body_type,
+            body,
+            graphql_variables,
+            form_fields,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            jwt_algo,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scopes,
+            oauth_access_token,
+            oauth_refresh_token,
+            oauth_expires_at,
+            digest_user,
+            digest_pass,
+            ntlm_user,
+            ntlm_pass,
+            ntlm_domain,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            aws_service,
+            aws_region,
+            aws_profile_name,
+            oauth1_consumer_key,
+            oauth1_consumer_secret,
+            oauth1_access_token,
+            oauth1_access_token_secret,
+            oauth1_callback_url,
+            oauth1_verifier,
+            oauth1_signature_method,
+            oauth1_private_key,
+            oauth1_private_key_type,
+            oauth1_timestamp,
+            oauth1_nonce,
+            oauth1_version,
+            oauth1_realm,
+            oauth1_placement,
+            oauth_grant,
+            oauth_credentials_placement,
+            oauth_username,
+            oauth_password,
+            oauth1_include_body_hash,
+            pre_request_script,
+            test_script,
+            saved_as,
+            active_request_tab,
+            active_response_tab,
+            modified,
+            timeout_ms,
+            examples,
+            assertions,
+            docs,
+            description,
+            tags,
+            example,
+            git_diff_path,
+        } = snap;
+        let body_syntax = body_syntax_for(&body_type, &body);
+        let (url, params) = crate::domain::request::reconcile_url_params(&url, &params);
+        let deferred_editors = (!eager).then(|| DeferredEditors {
+            body: body.clone(),
+            body_syntax: body_syntax.to_owned(),
+            graphql_variables: graphql_variables.clone(),
+            pre_request_script: pre_request_script.clone(),
+            test_script: test_script.clone(),
+            docs: docs.clone(),
+        });
+        // `docs` mirrors into the tab field even while deferred (the
+        // snapshot and `to_request` read the field, not the editor);
+        // `from_parts` would set it from the editor text, so a deferred
+        // restore puts it back after construction below.
+        let deferred_docs = deferred_editors.as_ref().map(|d| d.docs.clone());
+        let editor_text = if eager {
+            EditorText {
                 url,
-                body: &snap.body,
+                body: &body,
                 body_syntax,
-                graphql_variables: &snap.graphql_variables,
-                pre_request_script: &snap.pre_request_script,
-                test_script: &snap.test_script,
-                docs: &snap.docs,
-            })
+                graphql_variables: &graphql_variables,
+                pre_request_script: &pre_request_script,
+                test_script: &test_script,
+                docs: &docs,
+            }
+        } else {
+            EditorText {
+                url,
+                body: "",
+                body_syntax: "json",
+                graphql_variables: "",
+                pre_request_script: "",
+                test_script: "",
+                docs: "",
+            }
+        };
+        let mut tab = Self {
+            id,
+            title,
+            method,
+            headers,
+            params,
+            body_type,
+            form_fields,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            jwt_algo,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scopes,
+            oauth_access_token,
+            oauth_refresh_token,
+            oauth_expires_at,
+            digest_user,
+            digest_pass,
+            ntlm_user,
+            ntlm_pass,
+            ntlm_domain,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            aws_service,
+            aws_region,
+            aws_profile_name,
+            oauth1_consumer_key,
+            oauth1_consumer_secret,
+            oauth1_access_token,
+            oauth1_access_token_secret,
+            oauth1_callback_url,
+            oauth1_verifier,
+            oauth1_signature_method,
+            oauth1_private_key,
+            oauth1_private_key_type,
+            oauth1_timestamp,
+            oauth1_nonce,
+            oauth1_version,
+            oauth1_realm,
+            oauth1_placement,
+            oauth_grant,
+            oauth_credentials_placement,
+            oauth_username,
+            oauth_password,
+            oauth1_include_body_hash,
+            examples,
+            assertions,
+            description,
+            tags,
+            timeout_ms,
+            timeout_input: timeout_text(timeout_ms),
+            saved_as,
+            active_request_tab,
+            active_response_tab,
+            modified,
+            git_diff_path,
+            deferred_editors,
+            ..Self::from_parts(editor_text)
+        };
+        if let Some(docs) = deferred_docs {
+            tab.docs = docs;
         }
-        .with_example_snapshot(snap.example)
+        tab.with_example_snapshot(example)
     }
 
     /// Reattaches a snapshot's example identity, rebuilding the
@@ -2408,13 +2635,17 @@ impl TabManager {
     }
 
     pub fn active_tab_mut(&mut self) -> &mut RequestTabState {
-        &mut self.tabs[self.active]
+        let tab = &mut self.tabs[self.active];
+        tab.materialize_editors();
+        tab
     }
 
     /// The open tab with `id`, for results that arrive after the user may
     /// have switched tabs or closed this one.
     pub fn get_mut(&mut self, id: &str) -> Option<&mut RequestTabState> {
-        self.tabs.iter_mut().find(|t| t.id == id)
+        let tab = self.tabs.iter_mut().find(|t| t.id == id)?;
+        tab.materialize_editors();
+        Some(tab)
     }
 
     /// A new tab, always pushed and revealed at once. (The `NewTab`
@@ -2482,6 +2713,8 @@ impl TabManager {
         if idx < self.active || self.active == self.tabs.len() {
             self.active -= 1;
         }
+        // The tab that becomes (or stays) active shows its editors now.
+        self.tabs[self.active].materialize_editors();
     }
 
     /// Closes the tab with `id`, if it is still open.
@@ -2497,8 +2730,10 @@ impl TabManager {
             // Belt-and-suspenders redraw: this tab's editors may not have
             // been drawn since a viewport change (window resize, panel
             // split drag) while it wasn't visible, so force a clean render
-            // now rather than trusting whatever was last cached.
+            // now rather than trusting whatever was last cached. A lazily
+            // restored tab builds its editors here, on first activation.
             let tab = &mut self.tabs[idx];
+            tab.materialize_editors();
             tab.body_editor.invalidate_render_cache();
             for viewer in tab.form_viewers.values_mut() {
                 viewer.invalidate();
@@ -2513,7 +2748,7 @@ impl TabManager {
             .iter()
             .position(|t| t.saved_as.as_ref().map(|(_, id)| id) == Some(req_id))
         {
-            self.active = idx;
+            self.switch_to(idx);
         } else if self.shows_start() {
             // Don't leave the hidden startup placeholder beside the newly
             // opened request as an extra duplicate tab.
@@ -2538,7 +2773,7 @@ impl TabManager {
                 e.collection_id == req.collection_id && e.request_id == req.id && e.index == index
             })
         }) {
-            self.active = idx;
+            self.switch_to(idx);
             let tab = &mut self.tabs[idx];
             tab.title.clone_from(&example.name);
             let response_changed = match &mut tab.example {
@@ -2569,7 +2804,7 @@ impl TabManager {
     /// follows the file picked in the Commit window.
     pub fn open_git_diff(&mut self, title: String, path: String) {
         if let Some(idx) = self.tabs.iter().position(RequestTabState::is_git_diff) {
-            self.active = idx;
+            self.switch_to(idx);
             let tab = &mut self.tabs[idx];
             tab.title = title;
             tab.git_diff_path = Some(path);
@@ -2637,6 +2872,68 @@ pub struct TabSnapshot {
     pub oauth_refresh_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_expires_at: Option<u64>,
+    // Enterprise auth, mirroring `SavedRequest`: absent (and empty on
+    // read) unless set, so pre-field sessions keep loading as they did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_domain: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_access_key_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_secret_access_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_session_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_region: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_profile_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_callback_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_verifier: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_signature_method: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_timestamp: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_nonce: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_realm: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_placement: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_grant: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_credentials_placement: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_password: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oauth1_include_body_hash: bool,
     pub pre_request_script: String,
     pub test_script: String,
     pub saved_as: Option<(String, String)>,
@@ -2691,50 +2988,218 @@ fn default_jwt_algo() -> String {
 
 impl From<&RequestTabState> for TabSnapshot {
     fn from(t: &RequestTabState) -> Self {
+        // Exhaustive on purpose (no `..`): every `RequestTabState` field is
+        // named here — persisted ones are copied, runtime-only ones are
+        // `_`. Adding a field to `RequestTabState` fails to compile until
+        // it is classified one way or the other, so a new request field
+        // can never again silently drop out of the session.
+        let RequestTabState {
+            id,
+            title,
+            method,
+            url,
+            url_editor: _,
+            headers,
+            params,
+            body_type,
+            body_editor,
+            graphql_variables_editor,
+            gql_schema: _,
+            gql_overlay: _,
+            gql_fetching: _,
+            form_fields,
+            form_viewers: _,
+            auth_type,
+            bearer_token,
+            basic_user,
+            basic_pass,
+            api_key_name,
+            api_key_value,
+            api_key_location,
+            cookie_string,
+            cookies,
+            jwt_secret,
+            jwt_subject,
+            jwt_algo,
+            oauth_token_url,
+            oauth_auth_url,
+            oauth_client_id,
+            oauth_client_secret,
+            oauth_scopes,
+            oauth_access_token,
+            oauth_refresh_token,
+            oauth_expires_at,
+            digest_user,
+            digest_pass,
+            ntlm_user,
+            ntlm_pass,
+            ntlm_domain,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            aws_service,
+            aws_region,
+            aws_profile_name,
+            oauth1_consumer_key,
+            oauth1_consumer_secret,
+            oauth1_access_token,
+            oauth1_access_token_secret,
+            oauth1_callback_url,
+            oauth1_verifier,
+            oauth1_signature_method,
+            oauth1_private_key,
+            oauth1_private_key_type,
+            oauth1_timestamp,
+            oauth1_nonce,
+            oauth1_version,
+            oauth1_realm,
+            oauth1_placement,
+            oauth_grant,
+            oauth_credentials_placement,
+            oauth_username,
+            oauth_password,
+            oauth1_include_body_hash,
+            examples,
+            assertions,
+            docs,
+            description,
+            tags,
+            docs_editor: _,
+            docs_editing: _,
+            tag_input: _,
+            example,
+            git_diff_path,
+            oauth_in_flight: _,
+            pre_request_editor,
+            test_editor,
+            active_request_tab,
+            active_response_tab,
+            response: _,
+            response_view: _,
+            sent: _,
+            failure_details_open: _,
+            strip_label: _,
+            revealed: _,
+            is_loading: _,
+            modified,
+            named_transient: _,
+            body_indent_tabs: _,
+            response_editor: _,
+            response_viewer_lines: _,
+            response_truncated_bytes: _,
+            viewer_full: _,
+            viewer_page_starts: _,
+            html_fallback_text: _,
+            viewer_page: _,
+            viewer_search: _,
+            viewer_full_is_json: _,
+            viewer_processing: _,
+            response_preview: _,
+            test_results: _,
+            assertion_results: _,
+            script_error: _,
+            script_logs: _,
+            console_editor: _,
+            ws: _,
+            sse: _,
+            grpc: _,
+            saved_as,
+            jobs: _,
+            undo: _,
+            redo: _,
+            last_edit: _,
+            headers_bulk: _,
+            params_bulk: _,
+            show_basic_pass: _,
+            timeout_ms,
+            timeout_input: _,
+            deferred_editors,
+        } = t;
         Self {
-            id: t.id.clone(),
-            title: t.title.clone(),
-            method: t.method.clone(),
-            url: t.url.clone(),
-            headers: t.headers.clone(),
-            params: t.params.clone(),
-            body_type: t.body_type.clone(),
-            body: t.body_editor.content(),
-            graphql_variables: t.graphql_variables_editor.content(),
-            form_fields: t.form_fields.clone(),
-            auth_type: t.auth_type.clone(),
-            bearer_token: t.bearer_token.clone(),
-            basic_user: t.basic_user.clone(),
-            basic_pass: t.basic_pass.clone(),
-            api_key_name: t.api_key_name.clone(),
-            api_key_value: t.api_key_value.clone(),
-            api_key_location: t.api_key_location,
-            cookie_string: t.cookie_string.clone(),
-            cookies: t.cookies.clone(),
-            jwt_secret: t.jwt_secret.clone(),
-            jwt_subject: t.jwt_subject.clone(),
-            jwt_algo: t.jwt_algo.clone(),
-            oauth_token_url: t.oauth_token_url.clone(),
-            oauth_auth_url: t.oauth_auth_url.clone(),
-            oauth_client_id: t.oauth_client_id.clone(),
-            oauth_client_secret: t.oauth_client_secret.clone(),
-            oauth_scopes: t.oauth_scopes.clone(),
-            oauth_access_token: t.oauth_access_token.clone(),
-            oauth_refresh_token: t.oauth_refresh_token.clone(),
-            oauth_expires_at: t.oauth_expires_at,
-            pre_request_script: t.pre_request_editor.content(),
-            test_script: t.test_editor.content(),
-            saved_as: t.saved_as.clone(),
-            active_request_tab: t.active_request_tab.clone(),
-            active_response_tab: t.active_response_tab.clone(),
-            modified: t.modified,
-            timeout_ms: t.timeout_ms,
-            examples: t.examples.clone(),
-            assertions: t.assertions.clone(),
-            docs: t.docs.clone(),
-            description: t.description.clone(),
-            tags: t.tags.clone(),
-            example: t.example.as_ref().map(|e| ExampleTabSnapshot {
+            id: id.clone(),
+            title: title.clone(),
+            method: method.clone(),
+            url: url.clone(),
+            headers: headers.clone(),
+            params: params.clone(),
+            body_type: body_type.clone(),
+            body: deferred_editors
+                .as_ref()
+                .map_or_else(|| body_editor.content(), |deferred| deferred.body.clone()),
+            graphql_variables: deferred_editors.as_ref().map_or_else(
+                || graphql_variables_editor.content(),
+                |deferred| deferred.graphql_variables.clone(),
+            ),
+            form_fields: form_fields.clone(),
+            auth_type: auth_type.clone(),
+            bearer_token: bearer_token.clone(),
+            basic_user: basic_user.clone(),
+            basic_pass: basic_pass.clone(),
+            api_key_name: api_key_name.clone(),
+            api_key_value: api_key_value.clone(),
+            api_key_location: *api_key_location,
+            cookie_string: cookie_string.clone(),
+            cookies: cookies.clone(),
+            jwt_secret: jwt_secret.clone(),
+            jwt_subject: jwt_subject.clone(),
+            jwt_algo: jwt_algo.clone(),
+            oauth_token_url: oauth_token_url.clone(),
+            oauth_auth_url: oauth_auth_url.clone(),
+            oauth_client_id: oauth_client_id.clone(),
+            oauth_client_secret: oauth_client_secret.clone(),
+            oauth_scopes: oauth_scopes.clone(),
+            oauth_access_token: oauth_access_token.clone(),
+            oauth_refresh_token: oauth_refresh_token.clone(),
+            oauth_expires_at: *oauth_expires_at,
+            digest_user: digest_user.clone(),
+            digest_pass: digest_pass.clone(),
+            ntlm_user: ntlm_user.clone(),
+            ntlm_pass: ntlm_pass.clone(),
+            ntlm_domain: ntlm_domain.clone(),
+            aws_access_key_id: aws_access_key_id.clone(),
+            aws_secret_access_key: aws_secret_access_key.clone(),
+            aws_session_token: aws_session_token.clone(),
+            aws_service: aws_service.clone(),
+            aws_region: aws_region.clone(),
+            aws_profile_name: aws_profile_name.clone(),
+            oauth1_consumer_key: oauth1_consumer_key.clone(),
+            oauth1_consumer_secret: oauth1_consumer_secret.clone(),
+            oauth1_access_token: oauth1_access_token.clone(),
+            oauth1_access_token_secret: oauth1_access_token_secret.clone(),
+            oauth1_callback_url: oauth1_callback_url.clone(),
+            oauth1_verifier: oauth1_verifier.clone(),
+            oauth1_signature_method: oauth1_signature_method.clone(),
+            oauth1_private_key: oauth1_private_key.clone(),
+            oauth1_private_key_type: oauth1_private_key_type.clone(),
+            oauth1_timestamp: oauth1_timestamp.clone(),
+            oauth1_nonce: oauth1_nonce.clone(),
+            oauth1_version: oauth1_version.clone(),
+            oauth1_realm: oauth1_realm.clone(),
+            oauth1_placement: oauth1_placement.clone(),
+            oauth_grant: oauth_grant.clone(),
+            oauth_credentials_placement: oauth_credentials_placement.clone(),
+            oauth_username: oauth_username.clone(),
+            oauth_password: oauth_password.clone(),
+            oauth1_include_body_hash: *oauth1_include_body_hash,
+            pre_request_script: deferred_editors.as_ref().map_or_else(
+                || pre_request_editor.content(),
+                |deferred| deferred.pre_request_script.clone(),
+            ),
+            test_script: deferred_editors.as_ref().map_or_else(
+                || test_editor.content(),
+                |deferred| deferred.test_script.clone(),
+            ),
+            saved_as: saved_as.clone(),
+            active_request_tab: active_request_tab.clone(),
+            active_response_tab: active_response_tab.clone(),
+            modified: *modified,
+            timeout_ms: *timeout_ms,
+            examples: examples.clone(),
+            assertions: assertions.clone(),
+            docs: docs.clone(),
+            description: description.clone(),
+            tags: tags.clone(),
+            example: example.as_ref().map(|e| ExampleTabSnapshot {
                 collection_id: e.collection_id.clone(),
                 request_id: e.request_id.clone(),
                 request_name: e.request_name.clone(),
@@ -2742,7 +3207,7 @@ impl From<&RequestTabState> for TabSnapshot {
                 example: e.example.clone(),
                 show_headers: e.show_headers,
             }),
-            git_diff_path: t.git_diff_path.clone(),
+            git_diff_path: git_diff_path.clone(),
         }
     }
 }
@@ -3247,6 +3712,143 @@ mod session_round_trip_tests {
         let model = restored.to_request();
         assert_eq!(model.auth.oauth2.refresh_token, "rtok");
         assert_eq!(model.auth.oauth2.expires_at, Some(1_800_000_000));
+    }
+
+    #[test]
+    fn enterprise_auth_survives_the_session_round_trip() {
+        // Digest/NTLM/AWS/OAuth1 (and the newer OAuth2 grant fields) used
+        // to be missing from `TabSnapshot`, so an edited tab silently lost
+        // them on restart.
+        let mut tab = RequestTabState::new();
+        tab.digest_user = "digest-user".into();
+        tab.digest_pass = "digest-pass".into();
+        tab.ntlm_user = "ntlm-user".into();
+        tab.ntlm_domain = "CORP".into();
+        tab.aws_access_key_id = "AKIDEXAMPLE".into();
+        tab.aws_secret_access_key = "aws-secret".into();
+        tab.aws_region = "eu-west-1".into();
+        tab.oauth1_consumer_key = "ck".into();
+        tab.oauth1_consumer_secret = "cs".into();
+        tab.oauth1_signature_method = "HMAC-SHA256".into();
+        tab.oauth1_include_body_hash = true;
+        tab.oauth_grant = "client_credentials".into();
+        tab.oauth_credentials_placement = "body".into();
+        tab.oauth_username = "owner".into();
+        tab.oauth_password = "ownerpass".into();
+
+        let snap: TabSnapshot = (&tab).into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        assert!(
+            encoded.contains(r#""digest_user":"digest-user""#),
+            "{encoded}"
+        );
+        assert!(
+            encoded.contains(r#""oauth1_include_body_hash":true"#),
+            "{encoded}"
+        );
+
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        let restored = RequestTabState::from_snapshot(decoded);
+        let model = restored.to_request();
+        assert_eq!(model.auth.digest.user, "digest-user");
+        assert_eq!(model.auth.digest.pass, "digest-pass");
+        assert_eq!(model.auth.ntlm.user, "ntlm-user");
+        assert_eq!(model.auth.ntlm.domain, "CORP");
+        assert_eq!(model.auth.aws_v4.access_key_id, "AKIDEXAMPLE");
+        assert_eq!(model.auth.aws_v4.secret_access_key, "aws-secret");
+        assert_eq!(model.auth.aws_v4.region, "eu-west-1");
+        assert_eq!(model.auth.oauth1.consumer_key, "ck");
+        assert_eq!(model.auth.oauth1.consumer_secret, "cs");
+        assert_eq!(model.auth.oauth1.signature_method, "HMAC-SHA256");
+        assert!(model.auth.oauth1.include_body_hash);
+        assert_eq!(model.auth.oauth2.grant, "client_credentials");
+        assert_eq!(model.auth.oauth2.credentials_placement, "body");
+        assert_eq!(model.auth.oauth2.username, "owner");
+        assert_eq!(model.auth.oauth2.password, "ownerpass");
+
+        // A pre-field snapshot reads back as empty/false, not an error.
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        let object = value.as_object_mut().unwrap();
+        for key in [
+            "digest_user",
+            "aws_access_key_id",
+            "oauth1_consumer_key",
+            "oauth_grant",
+            "oauth1_include_body_hash",
+        ] {
+            object.remove(key);
+        }
+        let decoded: TabSnapshot = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.digest_user, "");
+        assert_eq!(decoded.aws_access_key_id, "");
+        assert_eq!(decoded.oauth1_consumer_key, "");
+        assert_eq!(decoded.oauth_grant, "");
+        assert!(!decoded.oauth1_include_body_hash);
+    }
+
+    #[test]
+    fn a_deferred_tab_keeps_its_texts_until_materialized() {
+        let mut tab = RequestTabState::new();
+        tab.body_editor = make_code_editor("{\"a\":1}", "json");
+        tab.graphql_variables_editor = make_code_editor("{\"id\":1}", "json");
+        tab.pre_request_editor = NyawitEditor::new("env.set(\"a\", 1)", "js", false);
+        tab.test_editor = NyawitEditor::new("test(\"ok\")", "js", false);
+        tab.docs.clone_from(&"# Docs".to_owned());
+        tab.docs_editor = NyawitEditor::new("# Docs", "md", false);
+
+        let snap: TabSnapshot = (&tab).into();
+        let mut restored = RequestTabState::from_snapshot_deferred(snap);
+        assert!(
+            restored.deferred_editors.is_some(),
+            "editors are not built yet"
+        );
+        assert_eq!(
+            restored.body_editor.content(),
+            "",
+            "placeholder editor until materialized"
+        );
+
+        // Reads that must see the text see the deferred texts.
+        assert_eq!(restored.body_text(), "{\"a\":1}");
+        let model = restored.to_request();
+        assert_eq!(model.body.text, "{\"a\":1}");
+        assert_eq!(model.body.graphql_variables, "{\"id\":1}");
+        assert_eq!(model.scripts.pre_request, "env.set(\"a\", 1)");
+        assert_eq!(model.scripts.test, "test(\"ok\")");
+        assert_eq!(model.docs, "# Docs");
+
+        // And a re-snapshot (session save) preserves them too.
+        let snap: TabSnapshot = (&restored).into();
+        assert_eq!(snap.body, "{\"a\":1}");
+        assert_eq!(snap.graphql_variables, "{\"id\":1}");
+        assert_eq!(snap.pre_request_script, "env.set(\"a\", 1)");
+        assert_eq!(snap.test_script, "test(\"ok\")");
+        assert_eq!(snap.docs, "# Docs");
+
+        restored.materialize_editors();
+        assert!(restored.deferred_editors.is_none());
+        assert_eq!(restored.body_editor.content(), "{\"a\":1}");
+        assert_eq!(restored.graphql_variables_editor.content(), "{\"id\":1}");
+        assert_eq!(restored.pre_request_editor.content(), "env.set(\"a\", 1)");
+        assert_eq!(restored.test_editor.content(), "test(\"ok\")");
+        assert_eq!(restored.docs_editor.content(), "# Docs");
+    }
+
+    #[test]
+    fn switching_to_a_deferred_tab_builds_its_editors() {
+        let mut tab = RequestTabState::new();
+        tab.body_editor = make_code_editor("hello", "txt");
+        let snap: TabSnapshot = (&tab).into();
+        let deferred = RequestTabState::from_snapshot_deferred(snap);
+        let mut tabs = TabManager {
+            tabs: vec![RequestTabState::new(), deferred],
+            active: 0,
+        };
+
+        tabs.switch_to(1);
+
+        assert_eq!(tabs.active_tab().body_editor.content(), "hello");
+        assert!(tabs.active_tab().deferred_editors.is_none());
     }
 
     #[test]

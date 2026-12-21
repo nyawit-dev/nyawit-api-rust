@@ -208,3 +208,54 @@ fn a_saved_tab_saves_in_place_keeping_its_folder_and_order() {
     assert_eq!(saved[0].url, "https://api.example.com/users?page=2");
     assert!(state.sidebar.expanded.contains(&folder_id));
 }
+
+#[test]
+fn a_saved_tab_keeps_its_request_when_the_dialog_rehomes_it() {
+    let (mut state, _dir) = app();
+    let folder = Group::new("api".into(), true, "Users".into(), 0);
+    let folder_id = folder.id.clone();
+    state.groups.push(folder);
+    new_tab_with_url(&mut state, "https://api.example.com/users");
+    send(&mut state, Message::Request(RequestMsg::SaveRequest));
+    dialog(&mut state, SaveDialogMsg::ParentSelected(folder_id.clone()));
+    dialog(&mut state, SaveDialogMsg::Confirm);
+    let request_id = state.tabs.active_tab().saved_as.clone().unwrap().1;
+    assert_eq!(
+        saved_in(&state, "api"),
+        [(
+            "https://api.example.com/users".to_owned(),
+            Some(folder_id.clone())
+        )]
+    );
+
+    // The folder disappears behind the tab's back, so the next save
+    // cannot resolve in place and asks for a location instead.
+    state.groups.retain(|g| g.id != folder_id);
+    send(
+        &mut state,
+        Message::Request(RequestMsg::UrlChanged(
+            "https://api.example.com/users?page=2".into(),
+        )),
+    );
+    send(&mut state, Message::Request(RequestMsg::SaveRequest));
+    assert!(state.save_dialog.is_some(), "the save asks for a location");
+
+    dialog(&mut state, SaveDialogMsg::ParentSelected("api".into()));
+    dialog(&mut state, SaveDialogMsg::Confirm);
+
+    assert!(state.save_dialog.is_none());
+    let saved = &state.requests["api"];
+    assert_eq!(
+        saved.len(),
+        1,
+        "no duplicate was written beside the original"
+    );
+    assert_eq!(saved[0].id, request_id, "the request keeps its id");
+    assert_eq!(saved[0].group_id, None, "filed at the chosen root");
+    assert_eq!(saved[0].url, "https://api.example.com/users?page=2");
+    assert_eq!(
+        state.tabs.active_tab().saved_as,
+        Some(("api".into(), request_id))
+    );
+    assert!(!state.tabs.active_tab().modified);
+}

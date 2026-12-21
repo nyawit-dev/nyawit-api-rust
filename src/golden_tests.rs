@@ -382,6 +382,12 @@ fn session_full_golden_reads_back() {
     assert_eq!(tab.body_type, BodyType::GraphQL);
     assert_eq!(tab.graphql_variables, "{\n  \"id\": \"42\"\n}");
     assert_eq!(tab.auth_type, AuthType::JwtUser);
+    assert_eq!(tab.digest_user, "digest-user");
+    assert_eq!(tab.aws_access_key_id, "AKIDEXAMPLE");
+    assert_eq!(tab.aws_region, "eu-west-1");
+    assert_eq!(tab.oauth1_consumer_key, "ck");
+    assert_eq!(tab.oauth_grant, "client_credentials");
+    assert!(tab.oauth1_include_body_hash);
     assert_eq!(tab.form_fields[1].file_name.as_deref(), Some("front.png"));
     assert_eq!(
         tab.saved_as,
