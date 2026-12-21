@@ -16,25 +16,26 @@ Nothing you do in it leaves your machine.
 
 ---
 
+## What's new in 0.7.0
+
+0.7.0 is about working fast in large, Git-backed Bruno workspaces.
+
+- **Git, split the Android Studio way.** A slim Commit panel in the sidebar (grouped changes with checkboxes, commit message, Commit / Commit and Push), the Log in its own bottom panel with a branch graph, the branch in the status bar with a popup, push/pull and conflict resolution as their own dialogs, and file diffs opening as a full-width editor tab. `nyawit-cli git` covers status, diff, stage, commit, log, branch, pull and push from the terminal.
+- **Optional `.bru` migration.** Opening a legacy Bruno `.bru` folder asks first: migrate to YAML with detailed progress, open it as-is and fully working without migrating (the first save asks again — nothing migrates silently), or cancel.
+- **Hover a `{{variable}}`** anywhere it appears to see its value and edit it in place.
+- **Lazy per-folder loading.** Opening a large collection reads the folder tree first and loads each folder's requests when the folder is opened, VS Code style, in the background with a spinner on the folder row. Restored session tabs lazy-load their editors too.
+- **Enterprise auth.** Digest, NTLM, AWS Signature v4, OAuth 1.0 and OAuth2 client-credentials join the existing auth types.
+- **Full JavaScript scripting** for pre-request and test scripts, plus a declarative Assert tab.
+- **Runner reports and data-driven runs.** JUnit, HTML and JSON reports, with CSV/JSON data files driving iterations.
+- **Standalone HTML docs** generated from a collection, secrets masked; Bruno docs, tags and assertions have a full home in the request file.
+- **Create Collection dialog and collection menu** following Bruno, and environment secret values now persist in local app data across restarts.
+- **Session tabs come back** after closing and reopening the app, and migrated folder names keep their original case.
+- **One editor everywhere, in the app theme.** The request body (JSON, text, GraphQL query and variables, expanded form values) now uses the same nyawit-editor-components editor as the script editor and response viewer, and all of them follow the active app theme instead of a separate editor theme.
+- **Version and notifications, bottom-right.** The status bar's right end always shows the running version and a notifications bell; one click opens a panel with the update check and recent notifications together. Unresolved `{{variables}}` are now a calm, clear red everywhere they are highlighted, instead of the glaring error red.
+
 ## What's new in 0.6.0
 
-0.6.0 makes the storage model Bruno's, end to end.
-
-- **Bruno/OpenCollection YAML storage.** Workspaces and collections are Bruno folders (`workspace.yml`, `opencollection.yml`, one YAML file per request) that open directly in Bruno and here, with no import/export step and no ids in the files. Opening a legacy Bruno `.bru` folder asks first: agree and it migrates to YAML with detailed progress before opening, refuse and the project opens as-is from its `.bru` files, fully working and untouched, with the first save asking again before migrating (nothing migrates silently), cancel and it does not open; the former Nyawit-native workspace format migrates automatically on open, with a backup.
-- **Saved response examples**, stored in the request file as in Bruno, opened read-only first and edited from there.
-- **Environments the Bruno way.** The environment list lives in the sidebar and its variables are edited in the main area, in a Variable | Value | Description table.
-- **`{{variable}}` highlighting** in the URL, params, headers, auth, body and form fields: resolved variables are accented, unknown ones are shown in red.
-- **Script editor and response viewer** now use [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) through an iced adapter.
-- **Faster opening of large collections.** The window appears first and the workspace loads in the background with parallel parsing.
-- **Removed: Flows and the mock server.** These were cut to keep the app focused.
-
-## Unreleased changes
-
-In `development`, not in a release yet:
-
-- **Hover a `{{variable}}`** to see its value and edit it in place.
-- **Lazy per-folder loading.** Opening a large collection reads the folder tree first and loads each folder's requests when the folder is opened, VS Code style, in the background with a spinner on the folder row.
-- **Session tabs come back** after closing and reopening the app, and migrated folder names keep their original case.
+0.6.0 makes the storage model Bruno's, end to end: Bruno/OpenCollection YAML workspaces and collections that open directly in Bruno and here with no ids in the files, saved response examples, Environments the Bruno way with a Variable | Value | Description table, `{{variable}}` highlighting across URL, params, headers, auth, body and form, the script editor and response viewer on nyawit-editor-components, and background loading for large collections.
 
 ## Free, and staying that way
 
