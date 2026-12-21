@@ -220,7 +220,7 @@ fn app_theme() -> Theme {
     } else {
         Theme::hutan_siang()
     };
-    theme.name = "Nyawit API".to_owned();
+    "Nyawit API".clone_into(&mut theme.name);
     theme.is_dark = t.dark;
     theme.background = from_iced(t.canvas);
     theme.foreground = from_iced(t.text);
@@ -427,7 +427,7 @@ impl NyawitEditor {
 
     pub fn set_syntax(&mut self, syntax: &str) {
         if self.syntax != syntax {
-            self.syntax = syntax.to_owned();
+            syntax.clone_into(&mut self.syntax);
             self.state.set_language(language_for(syntax));
             self.refresh_spans();
             self.refresh_folds();

@@ -2454,8 +2454,6 @@ impl FormValueEditor {
     fn apply_theme(&mut self) {
         self.editor.sync_theme();
     }
-
-    fn invalidate(&mut self) {}
 }
 
 /// Byte offsets where each viewer page starts (first is always 0), so the
@@ -2702,16 +2700,9 @@ impl TabManager {
     pub fn switch_to(&mut self, idx: usize) {
         if idx < self.tabs.len() {
             self.active = idx;
-            // Belt-and-suspenders redraw: this tab's editors may not have
-            // been drawn since a viewport change (window resize, panel
-            // split drag) while it wasn't visible, so force a clean render
-            // now rather than trusting whatever was last cached. A lazily
-            // restored tab builds its editors here, on first activation.
-            let tab = &mut self.tabs[idx];
-            tab.materialize_editors();
-            for viewer in tab.form_viewers.values_mut() {
-                viewer.invalidate();
-            }
+            // A lazily restored tab builds its editors here, on first
+            // activation.
+            self.tabs[idx].materialize_editors();
         }
     }
 
