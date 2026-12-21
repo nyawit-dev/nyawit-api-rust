@@ -34,6 +34,9 @@ pub struct GitPanel {
     /// as `IntelliJ`'s Git window sits under the editor, apart from the
     /// Commit window in the sidebar.
     pub log_open: bool,
+    /// The bottom Git tool window's height in px, once dragged;
+    /// `None` is [`GIT_LOG_DEFAULT_HEIGHT`]. Persisted in the session.
+    pub log_height: Option<f32>,
     /// Which tab the bottom Git tool window shows.
     pub bottom_tab: GitBottomTab,
     /// The conflicted file whose resolution dialog is open, by path.
@@ -47,6 +50,23 @@ pub struct GitPanel {
     /// The window asked to close while jobs ran; it closes once they are
     /// done and their results are applied.
     pub close_when_idle: Option<iced::window::Id>,
+}
+
+/// The bottom Git tool window's height before it is ever dragged.
+pub const GIT_LOG_DEFAULT_HEIGHT: f32 = 264.0;
+/// Shortest the window drags to: header plus a few log rows.
+pub const GIT_LOG_MIN_HEIGHT: f32 = 140.0;
+/// Tallest it drags to, so the editor above always keeps room.
+pub const GIT_LOG_MAX_HEIGHT: f32 = 640.0;
+
+/// A dragged or restored Git window height, kept usable: finite and
+/// inside the drag bounds, the default otherwise.
+pub fn clamp_git_log_height(px: f32) -> f32 {
+    if px.is_finite() {
+        px.clamp(GIT_LOG_MIN_HEIGHT, GIT_LOG_MAX_HEIGHT)
+    } else {
+        GIT_LOG_DEFAULT_HEIGHT
+    }
 }
 
 /// A tab of the bottom Git tool window.
@@ -310,6 +330,15 @@ pub enum GitJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_log_height_stays_inside_the_drag_bounds() {
+        assert_eq!(clamp_git_log_height(420.0), 420.0);
+        assert_eq!(clamp_git_log_height(10.0), GIT_LOG_MIN_HEIGHT);
+        assert_eq!(clamp_git_log_height(5000.0), GIT_LOG_MAX_HEIGHT);
+        assert_eq!(clamp_git_log_height(f32::NAN), GIT_LOG_DEFAULT_HEIGHT);
+        assert_eq!(clamp_git_log_height(f32::INFINITY), GIT_LOG_DEFAULT_HEIGHT);
+    }
 
     fn identity(name: &str, email: &str) -> GitIdentity {
         GitIdentity {

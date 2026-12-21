@@ -125,8 +125,9 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
 /// does: the branch (click for the branch popup), ahead/behind with
 /// Pull and Push (each asking in its own dialog), a conflicts flag
 /// when files wait to be settled, and the Log toggle for the bottom
-/// Git tool window. Any status line follows; the update chip sits on
-/// the right.
+/// Git tool window. Any status line follows; the version &
+/// notifications cluster sits on the right, carrying the update
+/// state in its panel.
 pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let mut left = row![].spacing(SPACE_MD).align_y(Alignment::Center);
     if let Some(branch) = &state.git_branch {
@@ -213,8 +214,6 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
             right: SPACE_MD,
             ..Padding::ZERO
         });
-    #[cfg(feature = "self-update")]
-    let bar = bar.push(crate::ui::update_chip::chip(&state.update, t));
     let bar = bar.push(crate::ui::settings::network::tls_chip(state, t));
     let bar = bar.push(version_cluster(state, t));
     container(bar)

@@ -525,6 +525,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 }
             }
         }
+        AppMsg::CloseVersionPanel => state.version_panel_open = false,
         AppMsg::ClearNotifications => state.notifications.clear(),
         AppMsg::FocusUrlBar => return focus_url_bar(state),
         AppMsg::CycleTab(step) => {

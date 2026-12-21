@@ -383,6 +383,9 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
         LayoutMsg::SidebarWidthChanged(width) => {
             state.sidebar_width = width.clamp(160.0, 600.0);
         }
+        LayoutMsg::GitLogResized(px) => {
+            state.git.log_height = Some(crate::state::git::clamp_git_log_height(px));
+        }
         LayoutMsg::RequestPaneResized(px) => {
             let prefs = &mut state.window_prefs;
             if state.horizontal_layout {

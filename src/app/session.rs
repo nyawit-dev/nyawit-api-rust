@@ -71,6 +71,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         system_title_bar: state.window_prefs.system_title_bar,
         request_width: state.window_prefs.request_width,
         request_height: state.window_prefs.request_height,
+        git_log_height: state.git.log_height,
         ui_scale: state.ui_scale,
         default_timeout_ms: state.default_timeout_ms,
         global_pre_request_script: state.global_pre_request_editor.text(),
@@ -120,6 +121,9 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         crate::state::session::default_sidebar_width()
     };
     state.horizontal_layout = sess.horizontal_layout;
+    state.git.log_height = sess
+        .git_log_height
+        .map(crate::state::git::clamp_git_log_height);
     state.window_prefs = window_prefs(sess);
     state.panel_split = if (1..=99).contains(&sess.panel_split) {
         sess.panel_split
@@ -303,6 +307,7 @@ mod round_trip_tests {
             &mut state,
             Message::Layout(LayoutMsg::SidebarWidthChanged(321.0)),
         );
+        send(&mut state, Message::Layout(LayoutMsg::GitLogResized(420.0)));
         send(
             &mut state,
             Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::History)),
@@ -385,6 +390,7 @@ mod round_trip_tests {
             "the drag lands on the current orientation"
         );
         assert_eq!(restored.sidebar_width, 321.0);
+        assert_eq!(restored.git.log_height, Some(420.0), "git window height");
         assert_eq!(restored.sidebar.panel, SidebarPanel::History);
         assert!(restored.sidebar.collapsed);
         assert_eq!(

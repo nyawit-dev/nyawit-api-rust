@@ -7,8 +7,8 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::message::{GitMsg, Message};
-use crate::state::git::GitBottomTab;
+use crate::message::{GitMsg, LayoutMsg, Message};
+use crate::state::git::{GIT_LOG_DEFAULT_HEIGHT, GitBottomTab, clamp_git_log_height};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{hairline, tooltip};
 use crate::ui::icons;
@@ -18,8 +18,6 @@ use crate::ui::theme::{
 
 use super::{changes, repos};
 
-/// The tool window's height when open.
-const HEIGHT: f32 = 264.0;
 const HEADER_HEIGHT: f32 = 34.0;
 
 /// The bottom Git tool window, when open.
@@ -34,15 +32,24 @@ pub fn view(state: &AppState) -> Option<Element<'_, Message>> {
         }
         GitBottomTab::Repositories => repos::repositories(state, t),
     };
+    let height = clamp_git_log_height(state.git.log_height.unwrap_or(GIT_LOG_DEFAULT_HEIGHT));
+    // The top edge is the drag handle (it draws the hairline itself),
+    // as the sidebar's edge is; the height it reports is remembered
+    // in the session.
     Some(
-        container(column![header(state, t), hairline(t), body].height(Length::Fill))
-            .height(HEIGHT)
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(t.canvas)),
-                ..Default::default()
-            })
-            .into(),
+        column![
+            crate::ui::widgets::bottom_splitter::bottom_splitter(t, height, |px| {
+                Message::Layout(LayoutMsg::GitLogResized(px))
+            }),
+            container(column![header(state, t), hairline(t), body].height(Length::Fill))
+                .height(height)
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.canvas)),
+                    ..Default::default()
+                }),
+        ]
+        .into(),
     )
 }
 

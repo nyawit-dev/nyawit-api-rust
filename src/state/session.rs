@@ -49,6 +49,10 @@ pub struct AppSession {
     /// Request pane height when stacked, in px; absent means the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_height: Option<f32>,
+    /// Bottom Git tool window (Log) height in px, once dragged;
+    /// absent means its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_log_height: Option<f32>,
     /// UI zoom (Ctrl +/-/0).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f64,
@@ -134,6 +138,7 @@ impl Default for AppSession {
             system_title_bar: false,
             request_width: None,
             request_height: None,
+            git_log_height: None,
             ui_scale: 0.0,
             default_timeout_ms: 0,
             global_pre_request_script: String::new(),

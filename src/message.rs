@@ -1097,6 +1097,10 @@ pub enum GitMsg {
     /// Open or close the branch popup above the status bar's branch
     /// widget.
     ToggleBranchPopup,
+    /// Close the branch popup (a click outside it, or Esc). Idempotent,
+    /// unlike the toggle, so an outside press that also reaches the
+    /// branch widget cannot reopen it.
+    CloseBranchPopup,
     /// Open or close the bottom Git tool window (the Log).
     ToggleGitLog,
     /// Show this tab of the bottom Git tool window, opening it.
@@ -1349,6 +1353,9 @@ pub enum LayoutMsg {
     /// Drag on the request/response splitter: the request pane's new width
     /// (side by side) or height (stacked), in px.
     RequestPaneResized(f32),
+    /// Drag on the bottom Git tool window's top edge: its new height
+    /// in px, remembered between sessions.
+    GitLogResized(f32),
 }
 
 /// The custom title row and window frame.
@@ -1453,6 +1460,9 @@ pub enum AppMsg {
     /// The bottom-right version & notifications cluster was clicked:
     /// open its panel, or close it. Opening marks notifications read.
     ToggleVersionPanel,
+    /// Close the version & notifications panel (a click outside it, or
+    /// Esc). Idempotent, unlike the toggle.
+    CloseVersionPanel,
     /// Empty the notifications list in the version panel.
     ClearNotifications,
     /// Ctrl+L: move keyboard focus to the URL bar.
@@ -1542,8 +1552,6 @@ pub enum UpdateMsg {
     Install,
     /// Result of an install: the new version on success.
     Installed(Result<String, String>),
-    /// Hide the update banner.
-    Dismiss,
     /// Relaunch into the updated binary.
     Restart,
 }

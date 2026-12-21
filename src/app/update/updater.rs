@@ -46,7 +46,6 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
         }
         UpdateMsg::Installed(Ok(version)) => state.update = UpdateState::Ready(version),
         UpdateMsg::Installed(Err(e)) => state.update = UpdateState::Failed(e),
-        UpdateMsg::Dismiss => state.update = UpdateState::Idle,
         UpdateMsg::Restart => restart(state, update::restart),
     }
     Task::none()

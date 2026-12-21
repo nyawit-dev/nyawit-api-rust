@@ -200,6 +200,10 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             state.git.branch_popup_open = !state.git.branch_popup_open;
             Task::none()
         }
+        GitMsg::CloseBranchPopup => {
+            state.git.branch_popup_open = false;
+            Task::none()
+        }
         GitMsg::ToggleGitLog => {
             state.git.log_open = !state.git.log_open;
             Task::none()

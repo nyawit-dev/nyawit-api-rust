@@ -52,7 +52,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     // IntelliJ's Git tool window: along the bottom, above the status
     // bar, apart from the Commit window in the sidebar.
     if let Some(git_window) = sidebar::git::bottom::view(state) {
-        frame = frame.push(hairline(t)).push(git_window);
+        // Its top edge is the drag handle and draws its own hairline.
+        frame = frame.push(git_window);
     }
     frame = frame
         .push(hairline(t))
@@ -80,14 +81,17 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         None => root,
     };
     // The branch popup floats above the status bar's branch widget,
-    // bottom-left, as IntelliJ's branches popup does. Esc or the
-    // widget itself closes it; clicks inside never dismiss it, so the
-    // new-branch field stays usable.
+    // bottom-left, as IntelliJ's branches popup does. Esc, the widget
+    // itself, or a click anywhere outside it closes it; clicks inside
+    // never dismiss it, so the new-branch field stays usable. The
+    // card is opaque inside a full-window mouse area, the modal
+    // layer's pattern: presses the card does not take are swallowed
+    // there, and only a press outside reaches the scrim.
     let root: Element<Message> = if state.git.branch_popup_open {
         let popup = container(column![
             Space::new().height(Length::Fill),
             row![
-                sidebar::git::branch_popup(state, t),
+                iced::widget::opaque(sidebar::git::branch_popup(state, t)),
                 Space::new().width(Length::Fill)
             ],
         ])
@@ -98,22 +102,26 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             bottom: crate::ui::theme::STATUS_BAR_HEIGHT + crate::ui::theme::SPACE_MD,
             ..iced::Padding::ZERO
         });
+        let popup =
+            mouse_area(popup).on_press(Message::Git(crate::message::GitMsg::CloseBranchPopup));
         let popup = crate::ui::widgets::overlay::escape_catcher(
             popup,
-            Message::Git(crate::message::GitMsg::ToggleBranchPopup),
+            Message::Git(crate::message::GitMsg::CloseBranchPopup),
         );
         iced::widget::stack![root, popup].into()
     } else {
         root
     };
     // The version & notifications panel floats above the
-    // bottom-right cluster, mirroring the branch popup bottom-left.
+    // bottom-right cluster, mirroring the branch popup bottom-left,
+    // and closes the same way: Esc, its X, the cluster, or a click
+    // anywhere outside it.
     let root: Element<Message> = if state.version_panel_open {
         let popup = container(column![
             Space::new().height(Length::Fill),
             row![
                 Space::new().width(Length::Fill),
-                status_bar::version_panel(state, t),
+                iced::widget::opaque(status_bar::version_panel(state, t)),
             ],
         ])
         .width(Length::Fill)
@@ -123,9 +131,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             bottom: crate::ui::theme::STATUS_BAR_HEIGHT + crate::ui::theme::SPACE_MD,
             ..iced::Padding::ZERO
         });
+        let popup =
+            mouse_area(popup).on_press(Message::App(crate::message::AppMsg::CloseVersionPanel));
         let popup = crate::ui::widgets::overlay::escape_catcher(
             popup,
-            Message::App(crate::message::AppMsg::ToggleVersionPanel),
+            Message::App(crate::message::AppMsg::CloseVersionPanel),
         );
         iced::widget::stack![root, popup].into()
     } else {
@@ -1101,6 +1111,95 @@ mod undo_key_tests {
         assert!(
             undoes_request(&ctrl_z(&state, None)),
             "without a deletion, undo is the request's"
+        );
+    }
+}
+
+#[cfg(test)]
+mod popup_dismiss_tests {
+    use iced::advanced::renderer::Headless;
+    use iced::{Event, Pixels, Point, Size, mouse};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    use crate::app::AppState;
+    use crate::message::{AppMsg, GitMsg, Message};
+    use crate::test_support::TempDir;
+
+    /// What a left press at `at` in the 1280×800 window publishes.
+    fn press(state: &AppState, at: Point) -> Vec<Message> {
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            super::view(state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let events = [
+            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        ];
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &events,
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        messages
+    }
+
+    fn app(name: &str) -> (TempDir, AppState) {
+        let dir = TempDir::new(name);
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        (dir, state)
+    }
+
+    /// A press far from the bottom-left branch popup closes it; a press
+    /// on the card itself (its header row) does not.
+    #[test]
+    fn clicking_outside_the_branch_popup_closes_it() {
+        let (_dir, mut state) = app("branch-popup-outside");
+        state.git.branch_popup_open = true;
+        let outside = press(&state, Point::new(900.0, 200.0));
+        assert!(
+            outside
+                .iter()
+                .any(|m| matches!(m, Message::Git(GitMsg::CloseBranchPopup))),
+            "{outside:?}"
+        );
+        let inside = press(&state, Point::new(80.0, 740.0));
+        assert!(
+            !inside
+                .iter()
+                .any(|m| matches!(m, Message::Git(GitMsg::CloseBranchPopup))),
+            "a press on the card stays inside: {inside:?}"
+        );
+    }
+
+    /// The same for the bottom-right version & notifications panel.
+    #[test]
+    fn clicking_outside_the_version_panel_closes_it() {
+        let (_dir, mut state) = app("version-panel-outside");
+        state.version_panel_open = true;
+        let outside = press(&state, Point::new(300.0, 200.0));
+        assert!(
+            outside
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::CloseVersionPanel))),
+            "{outside:?}"
+        );
+        let inside = press(&state, Point::new(1150.0, 720.0));
+        assert!(
+            !inside
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::CloseVersionPanel))),
+            "a press on the panel stays inside: {inside:?}"
         );
     }
 }
