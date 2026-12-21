@@ -1295,7 +1295,15 @@ fn open_workspace_folder_now(state: &mut AppState, path: std::path::PathBuf) -> 
         return Task::none();
     };
     match state.workspaces.register_external(&name, &path) {
-        Ok(info) => switch(state, &info.id),
+        // The `.bru` question was already asked (and answered) before
+        // this point, so switch directly: `switch` would ask again
+        // about the same folders and the opening would never land.
+        Ok(info) if info.id == state.workspaces.active_id() && state.workspace_not_opened => {
+            state.workspace_not_opened = false;
+            state.boot_loading = true;
+            crate::app::boot::boot_load_task(state)
+        }
+        Ok(info) => switch_now(state, &info.id),
         Err(e) => {
             state.status_message = Some(format!("Couldn't open the workspace: {e}"));
             Task::none()
@@ -2682,5 +2690,80 @@ mod tests {
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.yml").is_file());
         assert!(!legacy.join("ping.bru").exists());
+    }
+
+    #[test]
+    fn opening_a_workspace_without_migration_opens_it_as_is() {
+        let dir = TempDir::new("bru-open-workspace-without");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let workspace = dir.path().join("team-workspace");
+        let legacy = workspace.join("collections/legacy");
+        write_bru_folder(&legacy);
+        nyawit_store::bruno_workspace::write_manifest(
+            &workspace,
+            &nyawit_store::WorkspaceManifest {
+                name: "Team".to_owned(),
+                collections: vec![nyawit_store::WorkspaceCollectionRef {
+                    name: "Legacy API".to_owned(),
+                    path: legacy.clone(),
+                    remote: None,
+                }],
+                extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+                info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            },
+        )
+        .unwrap();
+
+        send(
+            &mut state,
+            WorkspaceMsg::FolderPickedForOpen(Some(workspace.clone())),
+        );
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask { .. })
+        ));
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        // One answer opens it: no second dialog, switched in, .bru as-is.
+        assert!(state.bru_migration_dialog.is_none());
+        assert_eq!(state.workspaces.active().name, "Team");
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn boot_dialog_open_without_migration_loads_the_project() {
+        let dir = TempDir::new("bru-boot-without");
+        // The startup workspace holds the .bru collection under
+        // collections/ but its manifest does not list it yet.
+        let legacy = dir.path().join("data/collections/legacy");
+        write_bru_folder(&legacy);
+        nyawit_store::bruno_workspace::write_manifest(
+            &dir.path().join("data"),
+            &nyawit_store::WorkspaceManifest {
+                name: "Default".to_owned(),
+                collections: Vec::new(),
+                extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+                info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            },
+        )
+        .unwrap();
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        // The startup state init() leaves behind: placeholder up, load
+        // waiting on the dialog's answer.
+        state.boot_loading = true;
+        state.workspace_not_opened = true;
+        state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+            folders: vec![bru_folder_summary(&legacy).unwrap()],
+            pending: BruOpenAction::Boot,
+        });
+
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(!state.boot_loading);
+        assert!(!state.workspace_not_opened);
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
     }
 }

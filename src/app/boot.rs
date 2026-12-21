@@ -420,7 +420,33 @@ pub(crate) fn load_workspace(
     if nyawit_store::bruno_workspace::is_workspace(dir) {
         match nyawit_store::bruno_workspace::read_manifest(dir) {
             Ok(manifest) => {
-                for reference in &manifest.collections {
+                // Collection folders under `collections/` load even
+                // when the manifest does not list them yet — the
+                // `.bru` dialog already counts them as part of the
+                // project, so opening must actually show them.
+                let mut references = manifest.collections.clone();
+                if let Ok(entries) = std::fs::read_dir(dir.join("collections")) {
+                    let mut unlisted: Vec<PathBuf> = entries
+                        .flatten()
+                        .map(|entry| entry.path())
+                        .filter(|path| {
+                            nyawit_store::collection_folder::is_collection_folder(path)
+                                && !references.iter().any(|reference| {
+                                    std::fs::canonicalize(&reference.path).ok()
+                                        == std::fs::canonicalize(path).ok()
+                                })
+                        })
+                        .collect();
+                    unlisted.sort();
+                    references.extend(unlisted.into_iter().map(|path| {
+                        nyawit_store::WorkspaceCollectionRef {
+                            name: String::new(),
+                            path,
+                            remote: None,
+                        }
+                    }));
+                }
+                for reference in &references {
                     let path = &reference.path;
                     let shallow = match nyawit_store::collection_folder::read_shallow(path) {
                         Ok(shallow) => shallow,
