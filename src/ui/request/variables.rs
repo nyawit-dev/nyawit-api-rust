@@ -5,7 +5,7 @@
 //! A name the layered resolution (workspace global, collection
 //! variables, the collection's folder environments, the active
 //! environment, `process.env.*`, dynamic tokens — what a send would
-//! use) resolves gets the accent, an unknown name the error colour, so
+//! use) resolves gets the accent, an unknown name a calm clear red, so
 //! a typo is visible before sending. The settings carry each name's
 //! raw value, secret flag, and winning source, so hovering a span can
 //! show Bruno's popover (name, value, scope) and edit it in place.
@@ -34,7 +34,7 @@ use crate::message::{
     Message, ResolvedVariable, VariableEnvironmentKind, VariableHoverHit, VariableMsg,
     VariableSource,
 };
-use crate::ui::theme::{EDITOR_PADDING, GUTTER_WIDTH, MONO, Tokens};
+use crate::ui::theme::{GUTTER_WIDTH, MONO, Tokens};
 
 /// Dynamic tokens, generated fresh at every reference (mirrors
 /// `nyawit_core::template`).
@@ -124,8 +124,23 @@ pub fn settings_from_layers(
     }
     VariableSettings {
         resolved: t.accent_text,
-        unresolved: t.status.error,
+        unresolved: unresolved_color(t),
         entries,
+    }
+}
+
+/// The red an unresolved `{{variable}}` takes, everywhere variable
+/// highlighting applies (URL, params, headers, auth, body, form,
+/// GraphQL). A clear red, but deeper and calmer than the status
+/// error red: a long unresolved token in a JSON body read as a
+/// glaring pink-red strip that hurt to look at. On dark themes
+/// #d94f4f keeps ~4.8:1 contrast on the canvas; light themes keep
+/// the already-deep error red.
+pub fn unresolved_color(t: &Tokens) -> Color {
+    if t.dark {
+        Color::from_rgb(0.851, 0.310, 0.310) // #d94f4f
+    } else {
+        t.status.error
     }
 }
 
@@ -500,141 +515,6 @@ pub fn secure_input<'a, M: 'a>(
     )
 }
 
-/// The body editors (JSON/text body, GraphQL query and variables) with
-/// their variable spans redrawn over the canvas editor, at the geometry
-/// `make_code_editor` sets up: the shared gutter, padding, line height
-/// and mono font, scrolled by the editor's own vertical offset.
-///
-/// Lines after the first folded or wrapped line are left plain: their
-/// screen rows no longer follow the logical line count, and guessing
-/// would paint spans over the wrong text. A body too large to scan per
-/// frame is likewise left plain.
-pub fn code_editor<'a, M: 'a>(
-    content: impl Into<Element<'a, M>>,
-    editor: &iced_code_editor::CodeEditor,
-    settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
-) -> Element<'a, M> {
-    /// Bodies past this are not scanned for spans on every frame.
-    const SCAN_LIMIT: usize = 128 * 1024;
-    let text = editor.content();
-    if text.len() > SCAN_LIMIT || !text.contains("{{") {
-        return content.into();
-    }
-    let mut lines: Vec<EditorLine> = Vec::new();
-    for (row, line) in text.lines().enumerate() {
-        let spans = settings
-            .spans(line)
-            .into_iter()
-            .map(|span| EditorSpan {
-                name: span.name,
-                x: editor.measure_text_width(&expand_tabs(&line[..span.range.start])),
-                y: 0.0,
-                width: editor.measure_text_width(&expand_tabs(&line[span.range.clone()])),
-                text: line[span.range].to_owned(),
-                color: span.color,
-            })
-            .collect();
-        lines.push(EditorLine {
-            width: editor.measure_text_width(&expand_tabs(line)),
-            spans,
-        });
-        if editor.is_folded(row) {
-            // The folded header itself is visible; everything under it
-            // shifts up by the hidden rows.
-            break;
-        }
-    }
-    if lines.iter().all(|line| line.spans.is_empty()) {
-        return content.into();
-    }
-    let scroll = editor.viewport_scroll();
-    let font_size = editor.font_size();
-    let line_height = editor.line_height();
-    let draw_lines = lines.clone();
-    overlay(
-        content,
-        move |renderer, bounds| {
-            let area_width = bounds.width - GUTTER_WIDTH;
-            let clip = Rectangle {
-                x: bounds.x + GUTTER_WIDTH,
-                width: area_width,
-                ..bounds
-            };
-            for (row, line) in draw_lines.iter().enumerate() {
-                let y = bounds.y + EDITOR_PADDING + row as f32 * line_height - scroll;
-                if y + line_height >= bounds.y && y <= bounds.y + bounds.height {
-                    for span in &line.spans {
-                        if span.x > area_width {
-                            continue;
-                        }
-                        renderer.fill_text(
-                            text::Text {
-                                content: span.text.clone(),
-                                bounds: Size::new(area_width, line_height),
-                                size: Pixels(font_size),
-                                line_height: text::LineHeight::Absolute(Pixels(line_height)),
-                                font: MONO,
-                                align_x: text::Alignment::Default,
-                                align_y: iced::alignment::Vertical::Top,
-                                shaping: text::Shaping::Advanced,
-                                wrapping: text::Wrapping::None,
-                            },
-                            Point::new(bounds.x + GUTTER_WIDTH + span.x - 2.0, y),
-                            span.color,
-                            clip,
-                        );
-                    }
-                }
-                if line.width > area_width {
-                    // This line wraps; later rows sit lower than the logical
-                    // count says.
-                    break;
-                }
-            }
-        },
-        Hover {
-            spans: Box::new(move |bounds| editor_hover_spans(&lines, bounds, scroll, line_height)),
-            on_hover: Box::new(on_hover),
-        },
-    )
-}
-
-/// Hover rectangles for the canvas editor, honouring the same
-/// fold/wrap cut-off the redraw does.
-fn editor_hover_spans(
-    lines: &[EditorLine],
-    bounds: Rectangle,
-    scroll: f32,
-    line_height: f32,
-) -> Vec<HoverSpan> {
-    let area_width = bounds.width - GUTTER_WIDTH;
-    let mut out = Vec::new();
-    for (row, line) in lines.iter().enumerate() {
-        let y = EDITOR_PADDING + row as f32 * line_height - scroll;
-        if y + line_height >= 0.0 && y <= bounds.height {
-            for span in &line.spans {
-                if span.x > area_width {
-                    continue;
-                }
-                out.push(HoverSpan {
-                    name: span.name.clone(),
-                    rect: Rectangle {
-                        x: GUTTER_WIDTH + span.x - 2.0,
-                        y,
-                        width: span.width,
-                        height: line_height,
-                    },
-                });
-            }
-        }
-        if line.width > area_width {
-            break;
-        }
-    }
-    out
-}
-
 /// The Nyawit editor (example request body): spans redrawn and hovered
 /// at the adapter's own geometry (see `ui::widgets::nyawit_editor`).
 pub fn nyawit_editor<'a, M: 'a>(
@@ -651,10 +531,8 @@ pub fn nyawit_editor<'a, M: 'a>(
             let x = line.x + line.char_width * visual_columns(&line.text[..span.range.start]);
             let width = line.char_width * visual_columns(&line.text[span.range.clone()]);
             spans.push(EditorSpan {
-                name: span.name.clone(),
                 x,
                 y: line.y,
-                width,
                 text: line.text[span.range].to_owned(),
                 color: span.color,
             });
@@ -888,40 +766,11 @@ fn wrapped_rows(
 }
 
 #[derive(Debug, Clone)]
-struct EditorLine {
-    width: f32,
-    spans: Vec<EditorSpan>,
-}
-
-#[derive(Debug, Clone)]
 struct EditorSpan {
-    name: String,
     x: f32,
     y: f32,
-    width: f32,
     text: String,
     color: Color,
-}
-
-/// Tabs as the canvas editor displays them: expanded to the next
-/// multiple of four columns.
-fn expand_tabs(text: &str) -> String {
-    if !text.contains('\t') {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut col = 0usize;
-    for ch in text.chars() {
-        if ch == '\t' {
-            let spaces = 4 - col % 4;
-            out.extend(std::iter::repeat_n(' ', spaces));
-            col += spaces;
-        } else {
-            out.push(ch);
-            col += 1;
-        }
-    }
-    out
 }
 
 /// The rendered width of one line of text in `font` at `size`, shaped
@@ -1456,10 +1305,29 @@ mod tests {
     }
 
     #[test]
+    fn unresolved_variables_are_a_calm_clear_red() {
+        // Every theme: red-dominant, and on dark themes calmer
+        // (darker) than the glaring status error red.
+        for idx in 0..crate::ui::theme::THEMES.len() {
+            let t = Tokens::for_theme(idx);
+            let red = unresolved_color(t);
+            assert!(red.r > red.g && red.r > red.b, "theme {idx}: {red:?}");
+            if t.dark {
+                assert!(red.r < t.status.error.r, "theme {idx}");
+            }
+        }
+        // The settings every surface shares carry that same red for
+        // a name nothing resolves.
+        let t = Tokens::for_theme(0);
+        let settings =
+            settings_from_layers(None, None, &[], None, &std::collections::HashMap::new(), t);
+        let spans = settings.spans("{{cx_membership_setup_token}}");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].color, unresolved_color(t));
+    }
+
+    #[test]
     fn tabs_expand_to_the_next_multiple_of_four() {
-        assert_eq!(expand_tabs("a\tb"), "a   b");
-        assert_eq!(expand_tabs("\t{{x}}"), "    {{x}}");
-        assert_eq!(expand_tabs("plain"), "plain");
         assert_eq!(visual_columns("a\tb"), 5.0);
     }
 }

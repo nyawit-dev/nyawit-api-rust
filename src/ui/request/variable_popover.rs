@@ -129,7 +129,7 @@ fn card<'a>(state: &'a AppState, hover: &'a VariableHover, t: &'a Tokens) -> Ele
             .color(if known || dynamic {
                 t.accent_text
             } else {
-                t.status.error
+                super::variables::unresolved_color(t)
             })
             .width(Length::Fill),
         container(
