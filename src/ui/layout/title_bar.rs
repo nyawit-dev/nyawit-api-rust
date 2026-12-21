@@ -3,7 +3,7 @@
 //! a double click maximizes it.
 
 use iced::widget::{Space, button, container, image, mouse_area, row, text};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use rust_i18n::t;
 
@@ -23,6 +23,7 @@ const HEIGHT: f32 = TAB_STRIP_HEIGHT - 1.0;
 /// Width of the centered search field.
 const SEARCH_WIDTH: f32 = 280.0;
 /// The logo cell lines up with the 48 px rail below it.
+#[cfg(not(target_os = "macos"))]
 const LOGO_CELL: f32 = 48.0;
 const LOGO: f32 = 20.0;
 /// Room left for the macOS traffic lights.
@@ -166,6 +167,7 @@ fn window_controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     .into()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn window_control_style(
     t: &Tokens,
     status: iced::widget::button::Status,
@@ -174,7 +176,7 @@ fn window_control_style(
     use iced::widget::button::Status;
     let hovered = matches!(status, Status::Hovered | Status::Pressed);
     let (background, text_color) = match (hovered, danger) {
-        (true, true) => (Some(t.status.error), Color::WHITE),
+        (true, true) => (Some(t.status.error), iced::Color::WHITE),
         (true, false) => (Some(t.hover), t.text),
         (false, _) => (None, t.text_muted),
     };

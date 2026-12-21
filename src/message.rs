@@ -1316,8 +1316,13 @@ pub enum WindowMsg {
     /// A press on the resize border.
     DragResize(iced::window::Direction),
     ToggleMaximize,
+    // Constructed only by the non-macOS window controls (macOS uses the
+    // system traffic lights); kept unconditional so the update match
+    // arms stay platform-independent.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Minimize,
     /// The close button: goes through the same path as a close request.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Close,
     Resized(iced::Size),
     MaximizedChanged(bool),
