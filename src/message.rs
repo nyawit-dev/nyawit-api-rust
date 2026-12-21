@@ -1560,6 +1560,31 @@ pub enum SettingsMsg {
     /// (anything else falls back to English; see
     /// `state::session::normalize_locale`).
     LocaleChanged(String),
+    /// Settings → AI / MCP: the master switch for agent access.
+    McpEnabledToggled,
+    /// Check/uncheck a collection (by collection id) for AI control.
+    /// Unchecking cuts that collection's access immediately.
+    McpCollectionToggled(String),
+    /// Toggle one permission of an allowed collection (by handle).
+    McpPermissionToggled(String, McpPermission),
+    /// The allowed-hosts text for a collection (by handle), typed.
+    McpAllowedHostsChanged(String, String),
+    /// Copy the MCP configuration JSON for an AI agent.
+    McpCopyConfig,
+    /// Issue a fresh token; the old one stops working at once.
+    McpRegenerateToken,
+    /// Disconnect every AI session and uncheck every collection.
+    McpDisconnectAll,
+}
+
+/// One per-collection MCP permission, for `SettingsMsg::McpPermissionToggled`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpPermission {
+    Read,
+    Write,
+    Delete,
+    Send,
+    ReadOnly,
 }
 
 /// The individual TLS/connection settings, for `SettingsMsg::TlsOptionToggled`.

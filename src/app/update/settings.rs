@@ -1,7 +1,7 @@
 use iced::Task;
 
 use crate::app::AppState;
-use crate::message::{Message, SettingsMsg, TlsOption};
+use crate::message::{McpPermission, Message, SettingsMsg, TlsOption};
 use crate::services::http::TlsPin;
 
 const MIN_ZOOM: f64 = 0.5;
@@ -63,6 +63,54 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => {
             state.auto_check_updates = !state.auto_check_updates;
+        }
+        SettingsMsg::McpEnabledToggled => {
+            mcp_update(state, |config| config.enabled = !config.enabled);
+        }
+        SettingsMsg::McpCollectionToggled(id) => mcp_toggle_collection(state, &id),
+        SettingsMsg::McpPermissionToggled(handle, permission) => {
+            mcp_update(state, |config| {
+                if let Some(allowed) = config.collections.iter_mut().find(|c| c.handle == handle) {
+                    let p = &mut allowed.permissions;
+                    match permission {
+                        McpPermission::Read => p.read = !p.read,
+                        McpPermission::Write => p.write = !p.write,
+                        McpPermission::Delete => p.delete = !p.delete,
+                        McpPermission::Send => p.send = !p.send,
+                        McpPermission::ReadOnly => p.read_only = !p.read_only,
+                    }
+                }
+            });
+        }
+        SettingsMsg::McpAllowedHostsChanged(handle, text) => {
+            state.mcp_hosts_drafts.insert(handle.clone(), text.clone());
+            mcp_update(state, |config| {
+                if let Some(allowed) = config.collections.iter_mut().find(|c| c.handle == handle) {
+                    allowed.permissions.allowed_hosts = text
+                        .split(',')
+                        .map(|host| host.trim().to_owned())
+                        .filter(|host| !host.is_empty())
+                        .collect();
+                }
+            });
+        }
+        SettingsMsg::McpCopyConfig => return mcp_copy_config(state),
+        SettingsMsg::McpRegenerateToken => {
+            mcp_update(state, |config| {
+                config.token = nyawit_commands::new_token();
+                config.generation = config.generation.wrapping_add(1);
+            });
+            state.status_message =
+                Some("New MCP token issued; copy the configuration again".to_owned());
+        }
+        SettingsMsg::McpDisconnectAll => {
+            mcp_update(state, |config| {
+                config.collections.clear();
+                config.generation = config.generation.wrapping_add(1);
+            });
+            state.mcp_hosts_drafts.clear();
+            state.status_message =
+                Some("All AI access disconnected and every collection unchecked".to_owned());
         }
         SettingsMsg::LocaleChanged(locale) => {
             // The live locale is rust-i18n's global one (see the `locale`
@@ -128,6 +176,103 @@ fn toggled_pin(current: TlsPin, selected: TlsPin) -> TlsPin {
     } else {
         selected
     }
+}
+
+/// Where the MCP choices live: the same app-data dir the MCP server
+/// reads, honoring the same override the server honors.
+pub(crate) fn mcp_dir(state: &AppState) -> std::path::PathBuf {
+    std::env::var(nyawit_commands::STATE_DIR_ENV)
+        .ok()
+        .filter(|dir| !dir.trim().is_empty())
+        .map_or_else(|| state.data_dir.clone(), std::path::PathBuf::from)
+}
+
+/// Loads, mutates and saves the MCP config, ensuring a token exists so
+/// the copied configuration always works. The server re-reads this
+/// file on every tool call, so every change here applies immediately,
+/// mid-session included.
+fn mcp_update(state: &mut AppState, change: impl FnOnce(&mut nyawit_commands::McpConfig)) {
+    let dir = mcp_dir(state);
+    let mut config = match nyawit_commands::load_config(&dir) {
+        Ok(config) => config,
+        Err(e) => {
+            state.status_message = Some(e);
+            return;
+        }
+    };
+    if config.token.is_empty() {
+        config.token = nyawit_commands::new_token();
+    }
+    change(&mut config);
+    if let Err(e) = nyawit_commands::save_config(&dir, &config) {
+        state.status_message = Some(e);
+    }
+}
+
+fn mcp_toggle_collection(state: &mut AppState, id: &str) {
+    let Some(root) = state.folder_collections.get(id).cloned() else {
+        state.status_message = Some(
+            "Only folder collections can be controlled by AI; this one has no folder".to_owned(),
+        );
+        return;
+    };
+    let name = state
+        .collections
+        .iter()
+        .find(|c| c.id == id)
+        .map_or_else(|| "Collection".to_owned(), |c| c.name.clone());
+    let handle = nyawit_commands::handle_for(&root);
+    mcp_update(state, |config| {
+        if let Some(index) = config.collections.iter().position(|c| c.handle == handle) {
+            // Unchecking is immediate revocation for that collection.
+            config.collections.remove(index);
+        } else {
+            config.collections.push(nyawit_commands::AllowedCollection {
+                handle,
+                name,
+                path: root,
+                permissions: nyawit_commands::Permissions::default(),
+            });
+        }
+    });
+}
+
+fn mcp_copy_config(state: &mut AppState) -> Task<Message> {
+    mcp_update(state, |_| {});
+    let config = match nyawit_commands::load_config(&mcp_dir(state)) {
+        Ok(config) => config,
+        Err(e) => {
+            state.status_message = Some(e);
+            return Task::none();
+        }
+    };
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.parent().map(|dir| {
+                dir.join(if cfg!(windows) {
+                    "nyawit-cli.exe"
+                } else {
+                    "nyawit-cli"
+                })
+            })
+        })
+        .map_or_else(
+            || "nyawit-cli".to_owned(),
+            |path| path.to_string_lossy().into_owned(),
+        );
+    let text = serde_json::json!({
+        "mcpServers": {
+            "nyawit-api": {
+                "command": exe,
+                "args": ["mcp"],
+                "env": { nyawit_commands::TOKEN_ENV: config.token },
+            }
+        }
+    });
+    state.status_message =
+        Some("MCP configuration copied; paste it into your AI agent's MCP settings".to_owned());
+    iced::clipboard::write::<Message>(serde_json::to_string_pretty(&text).unwrap_or_default())
 }
 
 #[cfg(test)]

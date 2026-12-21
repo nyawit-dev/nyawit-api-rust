@@ -45,7 +45,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 26] = [
+pub static COMMANDS: [Command; 27] = [
     suggested(command("New Tab", Some("T"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
@@ -118,6 +118,9 @@ pub static COMMANDS: [Command; 26] = [
         Message::Settings(SettingsMsg::PageSelected(
             crate::ui::settings::Page::General,
         ))
+    }),
+    command("Open AI / MCP Settings", None, icons::braces, || {
+        Message::Settings(SettingsMsg::PageSelected(crate::ui::settings::Page::Mcp))
     }),
     command("Toggle Sidebar", None, icons::arrow_left, || {
         Message::Sidebar(SidebarMsg::ToggleCollapsed)

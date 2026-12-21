@@ -13,7 +13,7 @@ mod request;
 mod response;
 pub(crate) mod runner;
 mod save_dialog;
-mod settings;
+pub(crate) mod settings;
 mod sidebar;
 mod sse;
 #[cfg(feature = "self-update")]

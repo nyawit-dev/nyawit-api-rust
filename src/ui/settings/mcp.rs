@@ -1,0 +1,270 @@
+//! Settings → AI / MCP: the human chooses which collections an AI
+//! agent may control. Checked collections, and only those, are visible
+//! to the agent over MCP; unchecking cuts access on the next tool
+//! call. The workspace, secrets and Git stay with the human.
+
+use iced::widget::{Space, column, container, row, text, text_input};
+use iced::{Alignment, Background, Border, Element, Length, Padding};
+
+use crate::app::AppState;
+use crate::message::{McpPermission, Message, SettingsMsg};
+use crate::ui::components::button::{Size, Variant, button_on};
+use crate::ui::components::{Surface, field};
+use crate::ui::theme::{
+    LINE_MD, LINE_SM, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
+    UI_FONT_MEDIUM, line,
+};
+
+use super::{body_text, hint, rows, section, setting_row, switch};
+
+pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let dir = crate::app::update::settings::mcp_dir(state);
+    let config = nyawit_commands::load_config(&dir).unwrap_or_default();
+    let audit = nyawit_commands::audit_tail(&dir, 5);
+    let last = audit.last();
+    let status = if !config.enabled {
+        "Off — every AI tool call is refused".to_owned()
+    } else if config.collections.is_empty() {
+        "On, but no collection is checked — an agent sees nothing".to_owned()
+    } else {
+        format!(
+            "On — {} collection(s) allowed{}",
+            config.collections.len(),
+            last.map_or_else(String::new, |entry| {
+                format!(
+                    ", last agent call: {} ({})",
+                    entry["tool"].as_str().unwrap_or("?"),
+                    if entry["ok"] == serde_json::json!(true) {
+                        "ok"
+                    } else {
+                        "refused"
+                    }
+                )
+            })
+        )
+    };
+
+    let mut items: Vec<Element<'a, Message>> = vec![
+        setting_row(
+            t,
+            "AI access (MCP)",
+            "An AI agent connects over MCP and works only inside the collections you check below. The workspace, other collections, secrets and Git stay yours.",
+            switch(
+                t,
+                config.enabled,
+                Message::Settings(SettingsMsg::McpEnabledToggled),
+            ),
+        ),
+        section(
+            t,
+            "Status",
+            status,
+            row![
+                button_on(
+                    t,
+                    Surface::Raised,
+                    "Copy MCP configuration",
+                    Variant::Primary,
+                    Size::Regular
+                )
+                .on_press(Message::Settings(SettingsMsg::McpCopyConfig)),
+                button_on(
+                    t,
+                    Surface::Raised,
+                    "New token",
+                    Variant::Secondary,
+                    Size::Regular
+                )
+                .on_press(Message::Settings(SettingsMsg::McpRegenerateToken)),
+                button_on(
+                    t,
+                    Surface::Raised,
+                    "Disconnect all AI",
+                    Variant::Danger,
+                    Size::Regular
+                )
+                .on_press(Message::Settings(SettingsMsg::McpDisconnectAll)),
+            ]
+            .spacing(SPACE_MD),
+        ),
+    ];
+
+    let mut collection_rows: Vec<Element<'a, Message>> = Vec::new();
+    for collection in &state.collections {
+        let root = state.folder_collections.get(&collection.id);
+        let handle = root.map(|root| nyawit_commands::handle_for(root));
+        let allowed = handle
+            .as_ref()
+            .and_then(|handle| config.collections.iter().find(|c| &c.handle == handle));
+        let checked = allowed.is_some();
+        let subtitle = match root {
+            Some(_) if checked => "AI may control this collection".to_owned(),
+            Some(_) => "Not visible to AI".to_owned(),
+            None => "No folder — only folder collections can be allowed".to_owned(),
+        };
+        let mut block = column![
+            row![
+                column![
+                    body_text(t, collection.name.clone()).font(UI_FONT_MEDIUM),
+                    hint(t, subtitle),
+                ]
+                .width(Length::Fill),
+                switch(
+                    t,
+                    checked,
+                    Message::Settings(SettingsMsg::McpCollectionToggled(collection.id.clone(),)),
+                ),
+            ]
+            .spacing(SPACE_XL)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(SPACE_MD);
+        if let (Some(allowed), Some(handle)) = (allowed, handle.clone()) {
+            let p = &allowed.permissions;
+            let chip = |label: &'static str, on: bool, permission: McpPermission| {
+                let handle = handle.clone();
+                iced::widget::button(text(label).size(TEXT_SM).line_height(line(LINE_SM)).color(
+                    if on {
+                        t.on_accent
+                    } else {
+                        t.on_raised.text_muted
+                    },
+                ))
+                .on_press(Message::Settings(SettingsMsg::McpPermissionToggled(
+                    handle, permission,
+                )))
+                .padding([SPACE_XS, SPACE_MD])
+                .style(move |_, status| {
+                    let hovered = matches!(
+                        status,
+                        iced::widget::button::Status::Hovered
+                            | iced::widget::button::Status::Pressed
+                    );
+                    iced::widget::button::Style {
+                        background: Some(Background::Color(if on {
+                            t.accent_fill
+                        } else if hovered {
+                            t.on_raised.hover
+                        } else {
+                            t.on_raised.selected
+                        })),
+                        text_color: t.text,
+                        border: Border {
+                            radius: RADIUS_SM.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                })
+            };
+            block = block.push(
+                row![
+                    chip("Read", p.read, McpPermission::Read),
+                    chip("Write", p.write && !p.read_only, McpPermission::Write),
+                    chip("Delete", p.delete && !p.read_only, McpPermission::Delete),
+                    chip("Send", p.send, McpPermission::Send),
+                    chip("Read-only", p.read_only, McpPermission::ReadOnly),
+                ]
+                .spacing(SPACE_XS),
+            );
+            if p.send {
+                let draft = state
+                    .mcp_hosts_drafts
+                    .get(&handle)
+                    .cloned()
+                    .unwrap_or_else(|| p.allowed_hosts.join(", "));
+                let hosts_handle = handle.clone();
+                block = block.push(
+                    row![
+                        hint(t, "Allowed hosts (localhost always):"),
+                        text_input("api.example.com, staging.example.com", &draft)
+                            .on_input(move |value| {
+                                Message::Settings(SettingsMsg::McpAllowedHostsChanged(
+                                    hosts_handle.clone(),
+                                    value,
+                                ))
+                            })
+                            .size(TEXT_SM)
+                            .padding([SPACE_XS + 1.0, SPACE_MD])
+                            .width(Length::Fill)
+                            .style(move |_, s| field::field_on(t, s, Surface::Raised)),
+                    ]
+                    .spacing(SPACE_MD)
+                    .align_y(Alignment::Center),
+                );
+            }
+        }
+        collection_rows.push(
+            container(block)
+                .padding(Padding {
+                    top: SPACE_MD,
+                    right: SPACE_LG,
+                    bottom: SPACE_MD,
+                    left: SPACE_LG,
+                })
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.on_raised.selected)),
+                    border: Border {
+                        radius: RADIUS_SM.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .into(),
+        );
+    }
+    if collection_rows.is_empty() {
+        collection_rows.push(
+            hint(
+                t,
+                "No collections in this workspace yet. Create one, then check it here.",
+            )
+            .into(),
+        );
+    }
+    items.push(section(
+        t,
+        "Collections the AI may control",
+        "Check a collection to let the agent build inside it — folders, requests, examples, docs, tests. Unchecking cuts access immediately, even mid-session.",
+        column(collection_rows).spacing(SPACE_MD),
+    ));
+
+    if !audit.is_empty() {
+        let lines: Vec<Element<'a, Message>> = audit
+            .iter()
+            .rev()
+            .map(|entry| {
+                text(format!(
+                    "{}  {}  {}",
+                    entry["tool"].as_str().unwrap_or("?"),
+                    entry["collection"].as_str().unwrap_or(""),
+                    if entry["ok"] == serde_json::json!(true) {
+                        "ok"
+                    } else {
+                        "refused"
+                    }
+                ))
+                .size(TEXT_SM)
+                .line_height(line(LINE_SM))
+                .color(t.on_raised.text_muted)
+                .into()
+            })
+            .collect();
+        items.push(section(
+            t,
+            "Recent agent activity",
+            "Every tool call is recorded in the audit log in app data.",
+            column(lines).spacing(SPACE_XS),
+        ));
+    }
+    items.push(
+        hint(
+            t,
+            "Paste the copied configuration into your AI agent (Claude Code, Claude Desktop, OpenCode, Cursor, VS Code), then ask it to write the API docs. Review its work in the Git diff and commit yourself.",
+        )
+        .into(),
+    );
+    let _ = (TEXT_MD, LINE_MD, SPACE_XL, Space::new());
+    rows(t, items)
+}

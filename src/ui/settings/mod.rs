@@ -8,6 +8,7 @@ mod about;
 mod appearance;
 mod general;
 mod git;
+mod mcp;
 pub mod network;
 pub(crate) mod shortcuts;
 
@@ -39,16 +40,18 @@ pub enum Page {
     Appearance,
     Network,
     Git,
+    Mcp,
     Shortcuts,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::General,
         Page::Appearance,
         Page::Network,
         Page::Git,
+        Page::Mcp,
         Page::Shortcuts,
         Page::About,
     ];
@@ -59,6 +62,7 @@ impl Page {
             Page::Appearance => t!("settings.page.appearance").to_string(),
             Page::Network => t!("settings.page.network").to_string(),
             Page::Git => t!("settings.page.git").to_string(),
+            Page::Mcp => t!("settings.page.mcp").to_string(),
             Page::Shortcuts => t!("settings.page.shortcuts").to_string(),
             Page::About => t!("settings.page.about").to_string(),
         }
@@ -70,6 +74,7 @@ impl Page {
             Page::Appearance => icons::palette(),
             Page::Network => icons::network(),
             Page::Git => icons::git_branch(),
+            Page::Mcp => icons::braces(),
             Page::Shortcuts => icons::keyboard(),
             Page::About => icons::info(),
         }
@@ -192,6 +197,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         Page::Appearance => appearance::view(state, t),
         Page::Network => network::view(state, t),
         Page::Git => git::view(state, t),
+        Page::Mcp => mcp::view(state, t),
         Page::Shortcuts => shortcuts::view(state, t),
         Page::About => about::view(state, t),
     };

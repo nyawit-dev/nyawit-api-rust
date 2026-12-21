@@ -196,6 +196,8 @@ pub struct AppState {
     pub palette_results: crate::ui::command_palette::Results,
     /// The open Settings page; `None` when Settings is closed.
     pub settings_page: Option<crate::ui::settings::Page>,
+    /// Draft allowed-hosts text per MCP collection handle, while typing.
+    pub mcp_hosts_drafts: std::collections::HashMap<String, String>,
     pub export_dialog_collection: Option<String>,
     /// The open runner dialog (collection or flow run), if any. Its
     /// rendering rides `export_dialog_collection`'s modal slot, but the
