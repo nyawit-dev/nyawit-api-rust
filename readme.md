@@ -179,6 +179,18 @@ target/release/nyawit-cli run api.postman_collection.json --var base_url=https:/
 
 Each release ships `nyawit-cli` next to the app downloads as `nyawit-cli-<arch>-<os>` archives.
 
+## AI agents (MCP)
+
+An AI agent (Claude Code, Claude Desktop, OpenCode, Cursor, VS Code, …) can
+build API docs inside your collections over MCP — folders, requests, examples,
+tests, environments — but only inside the collections you check in
+**Settings → AI / MCP**, each with its own permissions (read, write, delete,
+send, read-only, allowed hosts). The workspace, unchecked collections, secret
+values and Git stay yours: those tools do not exist for the agent, unchecking
+cuts access immediately even mid-session, and every call is audit-logged.
+Copy the ready-made configuration from the AI / MCP menu into your agent.
+Full guide: [docs/MCP.md](docs/MCP.md).
+
 ## What works and what does not
 
 A few things are still missing.
