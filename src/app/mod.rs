@@ -176,6 +176,12 @@ pub struct AppState {
     pub _data_lock: Option<crate::services::storage::DataDirLock>,
     pub data_dir: PathBuf,
     pub status_message: Option<String>,
+    /// Recent notifications for the bottom-right version panel,
+    /// newest last. Status toasts and update events land here so
+    /// they can be read after the toast itself has faded.
+    pub notifications: Vec<Notification>,
+    /// The bottom-right version & notifications panel is open.
+    pub version_panel_open: bool,
     /// Why the database couldn't be opened. The app then runs on memory
     /// alone, and the status bar says so for as long as it runs.
     pub storage_error: Option<String>,
@@ -299,6 +305,13 @@ pub struct AppState {
     pub quit_pending: bool,
     /// Current keyboard modifiers (see `Message::ModifiersChanged`).
     pub keyboard_modifiers: iced::keyboard::Modifiers,
+}
+
+/// One entry in the bottom-right notifications list.
+#[derive(Debug, Clone)]
+pub struct Notification {
+    pub text: String,
+    pub read: bool,
 }
 
 /// State machine for the self-update flow. Only compiled with the

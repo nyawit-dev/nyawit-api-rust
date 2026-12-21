@@ -517,6 +517,15 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 state.status_message = None;
             }
         }
+        AppMsg::ToggleVersionPanel => {
+            state.version_panel_open = !state.version_panel_open;
+            if state.version_panel_open {
+                for notification in &mut state.notifications {
+                    notification.read = true;
+                }
+            }
+        }
+        AppMsg::ClearNotifications => state.notifications.clear(),
         AppMsg::FocusUrlBar => return focus_url_bar(state),
         AppMsg::CycleTab(step) => {
             let count = state.tabs.tabs.len();

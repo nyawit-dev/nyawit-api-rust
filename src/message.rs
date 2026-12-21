@@ -1450,6 +1450,11 @@ pub enum AppMsg {
     /// A status-bar toast timed out. Carries the text it was shown for, so a
     /// newer message that replaced it in the meantime is left alone.
     DismissStatus(String),
+    /// The bottom-right version & notifications cluster was clicked:
+    /// open its panel, or close it. Opening marks notifications read.
+    ToggleVersionPanel,
+    /// Empty the notifications list in the version panel.
+    ClearNotifications,
     /// Ctrl+L: move keyboard focus to the URL bar.
     FocusUrlBar,
     /// Ctrl+Tab / Ctrl+Shift+Tab (and Ctrl+PageDown/PageUp): step to the

@@ -1,16 +1,18 @@
 use std::time::Duration;
 
-use iced::widget::{container, row, text};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::app::AppState;
+#[cfg(feature = "self-update")]
+use crate::message::UpdateMsg;
 use crate::message::{AppMsg, GitMsg, Message};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::tooltip::{tooltip, tooltip_at};
 use crate::ui::icons;
 use crate::ui::theme::{
-    HAIRLINE, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, STATUS_BAR_HEIGHT, TEXT_CAPTION,
-    TEXT_SM, Tokens,
+    HAIRLINE, MONO, RADIUS_LG, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, STATUS_BAR_HEIGHT,
+    TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens,
 };
 use crate::ui::widgets::toast_timer::toast_timer;
 
@@ -214,6 +216,7 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
     #[cfg(feature = "self-update")]
     let bar = bar.push(crate::ui::update_chip::chip(&state.update, t));
     let bar = bar.push(crate::ui::settings::network::tls_chip(state, t));
+    let bar = bar.push(version_cluster(state, t));
     container(bar)
         .style(move |_| container::Style {
             background: Some(Background::Color(t.canvas)),
@@ -290,6 +293,191 @@ fn log_toggle<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         "Git Log — history and repositories, along the bottom",
         None,
     )
+}
+
+/// The bottom-right cluster: the notifications bell (with an unread
+/// count) and the running version. One click opens the version &
+/// notifications panel above it, where checking for updates and the
+/// recent notifications live together.
+fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    let unread = state.notifications.iter().filter(|n| !n.read).count();
+    let open = state.version_panel_open;
+    let mut content = row![icons::bell().size(TEXT_SM).color(if unread > 0 {
+        t.accent_text
+    } else {
+        t.text_muted
+    }),]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    if unread > 0 {
+        content = content.push(
+            container(
+                text(unread.to_string())
+                    .size(TEXT_CAPTION)
+                    .color(t.on_accent),
+            )
+            .padding([0.0, SPACE_XS + 2.0])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.accent_fill)),
+                border: iced::Border {
+                    radius: RADIUS_LG.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        );
+    }
+    content = content.push(
+        text(concat!("v", env!("CARGO_PKG_VERSION")))
+            .size(TEXT_SM)
+            .font(MONO)
+            .color(t.text),
+    );
+    content = content.push(icons::chevron_up().size(TEXT_CAPTION).color(t.text_muted));
+    tooltip(
+        t,
+        iced::widget::button(content)
+            .padding([2.0, SPACE_MD])
+            .style(move |_, status| {
+                use iced::widget::button::Status;
+                iced::widget::button::Style {
+                    background: (open || matches!(status, Status::Hovered | Status::Pressed))
+                        .then_some(Background::Color(t.hover)),
+                    text_color: t.text,
+                    border: iced::Border {
+                        radius: RADIUS_SM.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::App(AppMsg::ToggleVersionPanel)),
+        "Version, updates and notifications",
+        None,
+    )
+}
+
+/// The panel above the bottom-right cluster: the running version,
+/// the update state with its one action (check, install or restart),
+/// and the recent notifications, newest first.
+pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    use crate::ui::components::Surface;
+    use crate::ui::components::button::{Size, Variant, button_on};
+
+    // Header: name and running version.
+    let mut body = column![
+        row![
+            text("Nyawit API")
+                .size(TEXT_MD)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(t.text),
+            Space::new().width(Length::Fill),
+            text(concat!("v", env!("CARGO_PKG_VERSION")))
+                .size(TEXT_SM)
+                .font(MONO)
+                .color(t.text_muted),
+            icon_button(t, icons::close(), IconSize::Small)
+                .on_press(Message::App(AppMsg::ToggleVersionPanel)),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(SPACE_MD);
+
+    // Update state and its action.
+    #[cfg(feature = "self-update")]
+    {
+        use crate::app::UpdateState;
+        let (line, action): (String, Option<(&str, UpdateMsg)>) = match &state.update {
+            UpdateState::Idle => (
+                "Check for a newer release.".to_owned(),
+                Some(("Check for updates", UpdateMsg::Check)),
+            ),
+            UpdateState::Checking => ("Checking for updates…".to_owned(), None),
+            UpdateState::Available(info) => (
+                format!("Nyawit API {} is available.", info.version),
+                Some(("Download and install", UpdateMsg::Install)),
+            ),
+            UpdateState::Installing => ("Downloading update…".to_owned(), None),
+            UpdateState::Ready(version) => (
+                format!("Nyawit API {version} is installed."),
+                Some(("Restart to update", UpdateMsg::Restart)),
+            ),
+            UpdateState::UpToDate => (
+                "You are on the latest version.".to_owned(),
+                Some(("Check again", UpdateMsg::Check)),
+            ),
+            UpdateState::Failed(err) => (
+                format!("Update failed: {err}"),
+                Some(("Check for updates", UpdateMsg::Check)),
+            ),
+        };
+        let mut update_row = row![
+            icons::update().size(TEXT_SM).color(t.accent_text),
+            container(text(line).size(TEXT_SM).color(t.text)).width(Length::Fill),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center);
+        if let Some((label, msg)) = action {
+            update_row = update_row.push(
+                button_on(t, Surface::Raised, label, Variant::Secondary, Size::Compact)
+                    .on_press(Message::Update(msg)),
+            );
+        }
+        body = body.push(update_row);
+    }
+
+    // Notifications, newest first.
+    let mut header = row![
+        text("Notifications")
+            .size(TEXT_SM)
+            .font(crate::ui::theme::UI_FONT_MEDIUM)
+            .color(t.text),
+        Space::new().width(Length::Fill),
+    ]
+    .align_y(Alignment::Center);
+    if !state.notifications.is_empty() {
+        header = header.push(
+            button_on(t, Surface::Raised, "Clear", Variant::Ghost, Size::Compact)
+                .on_press(Message::App(AppMsg::ClearNotifications)),
+        );
+    }
+    body = body.push(header);
+    if state.notifications.is_empty() {
+        body = body.push(
+            text("No notifications yet.")
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        );
+    } else {
+        for notification in state.notifications.iter().rev().take(8) {
+            body = body.push(status_line(
+                &notification.text,
+                tone_of(&notification.text),
+                t,
+            ));
+        }
+    }
+
+    container(body)
+        .width(360.0)
+        .padding(SPACE_LG)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            text_color: Some(t.text),
+            border: iced::Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: RADIUS_LG.into(),
+            },
+            shadow: iced::Shadow {
+                color: t.shadow,
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 #[cfg(test)]

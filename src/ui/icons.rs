@@ -148,6 +148,9 @@ pub fn rows<'a>() -> Text<'a> {
     glyph('\u{e439}')
 }
 #[cfg(feature = "self-update")]
+pub fn bell<'a>() -> Text<'a> {
+    glyph('\u{e059}')
+}
 pub fn update<'a>() -> Text<'a> {
     glyph('\u{e07b}')
 }

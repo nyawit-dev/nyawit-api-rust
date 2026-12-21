@@ -1386,6 +1386,8 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         _data_lock: data_lock,
         data_dir,
         status_message,
+        notifications: Vec::new(),
+        version_panel_open: false,
         storage_error,
         close_confirm_tab: None,
         git_restore_confirm: None,

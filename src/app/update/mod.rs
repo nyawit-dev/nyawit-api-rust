@@ -72,7 +72,16 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
     }
     let dirty = marks_session_dirty(&message);
     let before = (state.tabs.active, state.tabs.tabs.len());
+    let status_before = state.status_message.clone();
+    #[cfg(feature = "self-update")]
+    let update_before = update_notice(&state.update);
     let task = dispatch(state, message);
+    collect_notifications(state, status_before.as_deref());
+    #[cfg(feature = "self-update")]
+    if let Some(notice) = update_notice(&state.update).filter(|n| Some(n) != update_before.as_ref())
+    {
+        push_notification(state, notice);
+    }
     crate::ui::layout::sync_strip_labels(&mut state.tabs);
     let task = if before == (state.tabs.active, state.tabs.tabs.len()) {
         task
@@ -84,6 +93,63 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
         state.session_dirty = true;
     }
     task
+}
+
+/// The notifications list keeps the newest entries only; older ones
+/// fall off so a long session cannot grow it without bound.
+const NOTIFICATIONS_KEPT: usize = 50;
+
+fn push_notification(state: &mut AppState, text: String) {
+    if state
+        .notifications
+        .last()
+        .is_some_and(|last| last.text == text)
+    {
+        return;
+    }
+    state.notifications.push(super::Notification {
+        text,
+        read: state.version_panel_open,
+    });
+    let excess = state.notifications.len().saturating_sub(NOTIFICATIONS_KEPT);
+    state.notifications.drain(..excess);
+}
+
+/// A status toast that just appeared also lands in the bottom-right
+/// notifications list, so it can be read after the toast fades.
+/// Progress lines ("Parsing…") are not notifications: the outcome
+/// that replaces them is.
+fn collect_notifications(state: &mut AppState, status_before: Option<&str>) {
+    let Some(msg) = state.status_message.as_deref() else {
+        return;
+    };
+    let msg = msg.trim();
+    if msg.is_empty() || Some(msg) == status_before || msg.ends_with('…') || msg.ends_with("...")
+    {
+        return;
+    }
+    let text = msg.to_owned();
+    push_notification(state, text);
+}
+
+/// The notification an update state deserves, if any: a new release,
+/// a finished install awaiting restart, a failure, or a manual check
+/// confirming the app is current.
+#[cfg(feature = "self-update")]
+fn update_notice(update: &super::UpdateState) -> Option<String> {
+    use super::UpdateState;
+    match update {
+        UpdateState::Available(info) => Some(format!("Nyawit API {} is available", info.version)),
+        UpdateState::Ready(version) => Some(format!(
+            "Nyawit API {version} installed — restart to update"
+        )),
+        UpdateState::Failed(err) => Some(format!("Update failed: {err}")),
+        UpdateState::UpToDate => Some(format!(
+            "Nyawit API {} is up to date",
+            env!("CARGO_PKG_VERSION")
+        )),
+        UpdateState::Idle | UpdateState::Checking | UpdateState::Installing => None,
+    }
 }
 
 /// Whether `message` changes persisted session state, i.e. whether a
@@ -796,5 +862,35 @@ mod modal_focus_tests {
             }
         }
         panic!("unscoped traversal never reached the URL bar, so this test proves nothing");
+    }
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+    use crate::message::AppMsg;
+
+    #[test]
+    fn status_toasts_and_update_events_collect_as_notifications() {
+        let dir = crate::test_support::TempDir::new("notifications");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        // A progress line is not a notification.
+        state.status_message = Some("Parsing command…".to_owned());
+        let _ = update(&mut state, Message::App(AppMsg::Noop));
+        assert!(state.notifications.is_empty());
+        // A real status message is, once, unread.
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::OpenFailed("Could not open folder".to_owned())),
+        );
+        assert_eq!(state.notifications.len(), 1);
+        assert_eq!(state.notifications[0].text, "Could not open folder");
+        assert!(!state.notifications[0].read);
+        // Opening the bottom-right panel marks them read; clearing empties it.
+        let _ = update(&mut state, Message::App(AppMsg::ToggleVersionPanel));
+        assert!(state.version_panel_open);
+        assert!(state.notifications[0].read);
+        let _ = update(&mut state, Message::App(AppMsg::ClearNotifications));
+        assert!(state.notifications.is_empty());
     }
 }

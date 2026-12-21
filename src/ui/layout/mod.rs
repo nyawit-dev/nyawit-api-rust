@@ -106,6 +106,31 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         root
     };
+    // The version & notifications panel floats above the
+    // bottom-right cluster, mirroring the branch popup bottom-left.
+    let root: Element<Message> = if state.version_panel_open {
+        let popup = container(column![
+            Space::new().height(Length::Fill),
+            row![
+                Space::new().width(Length::Fill),
+                status_bar::version_panel(state, t),
+            ],
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(iced::Padding {
+            right: crate::ui::theme::SPACE_MD,
+            bottom: crate::ui::theme::STATUS_BAR_HEIGHT + crate::ui::theme::SPACE_MD,
+            ..iced::Padding::ZERO
+        });
+        let popup = crate::ui::widgets::overlay::escape_catcher(
+            popup,
+            Message::App(crate::message::AppMsg::ToggleVersionPanel),
+        );
+        iced::widget::stack![root, popup].into()
+    } else {
+        root
+    };
     let modal = if state.bru_migration_dialog.is_some() {
         dialogs::bru_migration_dialog(state)
     } else if let Some(modal) = dialogs::collection::collection_modal(state) {
