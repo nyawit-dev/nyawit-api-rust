@@ -437,8 +437,16 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 .filter(|tab| tab.modified)
                 .map(|tab| tab.id.clone())
                 .collect();
+            let was_diff = state
+                .tabs
+                .tabs
+                .iter()
+                .any(|tab| tab.is_git_diff() && dirty.contains(&tab.id));
             for tab_id in &dirty {
                 state.tabs.close(tab_id);
+            }
+            if was_diff {
+                state.git_diff = None;
             }
             return Task::none();
         }
@@ -611,49 +619,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     if super::ask_bru_migration_if_needed(state) {
                         return Task::none();
                     }
-                    // Land queued writes first. Nothing is persisted on
-                    // the reload's behalf: there is no autosave — the
-                    // session on disk is whatever the last manual save
-                    // (Ctrl+Shift+S) wrote. The reload itself only swaps
-                    // the data side (see `apply_reload`); live tabs,
+                    // The reload only swaps the data side; live tabs,
                     // settings and transient UI are never replaced.
-                    if let Some(store) = &state.store
-                        && let Err(e) = store.flush()
-                    {
-                        log::warn!("flushing queued writes before reloading the workspace: {e}");
-                    }
-                    // `load_workspace` opens this folder's database
-                    // afresh, but the lock this window already holds
-                    // would make that open read-only ("already open in
-                    // another window" — our own lock; see the
-                    // second-window test in boot.rs). Release the store
-                    // and the lock first — the flush above landed every
-                    // queued write — and let the loaded workspace bring
-                    // replacements for both, as `apply` expects.
-                    state.store = None;
-                    state._data_lock = None;
-                    let reload_dir = state.workspace_dir.clone();
-                    let state_root =
-                        crate::app::boot::bruno_state_root(&state.data_dir, &reload_dir);
-                    let loaded = crate::app::boot::load_workspace(
-                        &reload_dir,
-                        &state.workspaces.active().name.clone(),
-                        true,
-                        Some(&state.collection_folders),
-                        &state_root,
-                    );
-                    if loaded.storage_error.is_none()
-                        && loaded.store.is_some()
-                        && loaded.read_only.is_none()
-                    {
-                        super::workspaces::apply_reload(state, loaded, reload_dir);
-                        // Restart the watcher streams on a fresh baseline:
-                        // without this they keep comparing against their
-                        // stale snapshot and re-report this same change
-                        // every poll, reloading the workspace forever.
-                        state
-                            .watch_generation
-                            .set(state.watch_generation.get().wrapping_add(1));
+                    if super::workspaces::reload_workspace_data(state) {
                         let files = if changed == 1 {
                             "1 file".to_owned()
                         } else {
@@ -663,25 +631,6 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                             "Workspace files changed on disk ({files}) — reloaded."
                         ));
                         return super::git_branch_task(state);
-                    }
-                    // The reload was refused (the folder stopped loading
-                    // cleanly): keep the current workspace and say so
-                    // once, like the dirty-tab notice. The old store and
-                    // lock were released for the attempt, so adopt the
-                    // loaded workspace's replacements (even read-only
-                    // ones) instead of running storeless until restart.
-                    if loaded.store.is_some() {
-                        state.store = loaded.store;
-                        state._data_lock = loaded.data_lock;
-                    } else if let Ok(data) = crate::services::storage::open_app_data(&reload_dir) {
-                        // The load brought no store at all: reopen the
-                        // folder read-only rather than running storeless
-                        // (every save failing) until restart.
-                        state._data_lock = Some(data.lock);
-                        state.store = super::super::store::Store::spawn(data.store, false).ok();
-                    }
-                    if let Some(error) = &loaded.storage_error {
-                        state.storage_error = Some(error.clone());
                     }
                     let failed = "Workspace files changed on disk, but they couldn't be reloaded; \
                         restart the app to try again.";

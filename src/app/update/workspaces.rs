@@ -1232,6 +1232,71 @@ pub(super) fn apply_reload(
     super::sidebar::refresh_collection_files(state);
 }
 
+/// Reloads the workspace's data side from its files, keeping live
+/// tabs and transient UI (see [`apply_reload`]): the file watcher's
+/// reload for an external edit, and the diff editor's after a save
+/// wrote a workspace file. `true` when the reload landed. On failure
+/// the current workspace stays, with the loaded store/lock adopted
+/// (even read-only ones) instead of running storeless, and
+/// `storage_error` set when the load named one; the caller words the
+/// status line.
+pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
+    // Land queued writes first. Nothing is persisted on the reload's
+    // behalf: there is no autosave — the session on disk is whatever
+    // the last manual save (Ctrl+Shift+S) wrote.
+    if let Some(store) = &state.store
+        && let Err(e) = store.flush()
+    {
+        log::warn!("flushing queued writes before reloading the workspace: {e}");
+    }
+    // `load_workspace` opens this folder's database afresh, but the
+    // lock this window already holds would make that open read-only
+    // ("already open in another window" — our own lock; see the
+    // second-window test in boot.rs). Release the store and the lock
+    // first — the flush above landed every queued write — and let
+    // the loaded workspace bring replacements for both.
+    state.store = None;
+    state._data_lock = None;
+    let reload_dir = state.workspace_dir.clone();
+    let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &reload_dir);
+    let loaded = crate::app::boot::load_workspace(
+        &reload_dir,
+        &state.workspaces.active().name.clone(),
+        true,
+        Some(&state.collection_folders),
+        &state_root,
+    );
+    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
+        apply_reload(state, loaded, reload_dir);
+        // Restart the watcher streams on a fresh baseline: without
+        // this they keep comparing against their stale snapshot and
+        // re-report this same change every poll, reloading the
+        // workspace forever.
+        state
+            .watch_generation
+            .set(state.watch_generation.get().wrapping_add(1));
+        return true;
+    }
+    // The reload was refused (the folder stopped loading cleanly):
+    // keep the current workspace. The old store and lock were
+    // released for the attempt, so adopt the loaded workspace's
+    // replacements instead of running storeless until restart.
+    if loaded.store.is_some() {
+        state.store = loaded.store;
+        state._data_lock = loaded.data_lock;
+    } else if let Ok(data) = crate::services::storage::open_app_data(&reload_dir) {
+        // The load brought no store at all: reopen the folder
+        // read-only rather than running storeless (every save
+        // failing) until restart.
+        state._data_lock = Some(data.lock);
+        state.store = super::super::store::Store::spawn(data.store, false).ok();
+    }
+    if let Some(error) = &loaded.storage_error {
+        state.storage_error = Some(error.clone());
+    }
+    false
+}
+
 /// Registers `path` as a collection folder and reloads, merging its
 /// collection beside the workspace's own. A folder Bruno (or an earlier
 /// Nyawit API save) wrote is recognized by its marker; anything else is

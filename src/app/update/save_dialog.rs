@@ -11,10 +11,14 @@ use crate::state::sidebar::SaveDialog;
 
 use super::sidebar::{NEW_COLLECTION, new_collection};
 
-/// Ctrl+S and the Save button.
+/// Ctrl+S and the Save button. In the Git diff tab it saves the
+/// After side to its file instead of a request.
 pub(super) fn save(state: &mut AppState) -> Task<Message> {
-    if state.tabs.active_tab().is_example() || state.tabs.active_tab().is_git_diff() {
+    if state.tabs.active_tab().is_example() {
         return Task::none();
+    }
+    if state.tabs.active_tab().is_git_diff() {
+        return super::git::save_diff(state, false, false);
     }
     let tab_id = state.tabs.active_tab().id.clone();
     save_tab(state, &tab_id, false)
@@ -27,6 +31,17 @@ pub(super) fn save(state: &mut AppState) -> Task<Message> {
 pub(super) fn save_and_close(state: &mut AppState, tab_id: &str) -> Task<Message> {
     if let Some(index) = state.tabs.tabs.iter().position(|t| t.id == tab_id) {
         state.tabs.switch_to(index);
+    }
+    // The diff tab saves its file on the git queue and closes when
+    // that lands; a refusal keeps it open with the reason in it.
+    if state
+        .tabs
+        .tabs
+        .iter()
+        .find(|t| t.id == tab_id)
+        .is_some_and(crate::state::tabs::RequestTabState::is_git_diff)
+    {
+        return super::git::save_diff(state, false, true);
     }
     let task = save_tab(state, tab_id, true);
     if state.save_dialog.is_none()

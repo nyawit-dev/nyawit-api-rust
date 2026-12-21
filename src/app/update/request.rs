@@ -184,7 +184,9 @@ fn request_close(state: &mut AppState, id: String) {
     }
     super::app_msg::refresh_modified_flags(state);
     match state.tabs.tabs.iter().find(|t| t.id == id) {
-        Some(tab) if tab.modified && !tab.is_git_diff() => state.close_confirm_tab = Some(id),
+        // A diff tab's `modified` is its After side's unsaved edits:
+        // closing asks first, exactly like a request tab.
+        Some(tab) if tab.modified => state.close_confirm_tab = Some(id),
         Some(tab) => {
             // Closing the diff editor tab closes the diff with it, so
             // the sidebar stops marking the file and no refresh keeps
@@ -794,7 +796,16 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ConfirmCloseTab => {
             if let Some(id) = state.close_confirm_tab.take() {
+                let was_diff = state
+                    .tabs
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .is_some_and(crate::state::tabs::RequestTabState::is_git_diff);
                 state.tabs.close(&id);
+                if was_diff {
+                    state.git_diff = None;
+                }
             }
             return Task::none();
         }

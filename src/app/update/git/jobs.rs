@@ -73,6 +73,19 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
                 worker::file_diff(repo, generation, &path, file)
             }))
         }
+        GitJob::SaveDiff {
+            repo,
+            path: file,
+            expected,
+            content,
+            overwrite,
+        } => {
+            let path = repo_path(state, &repo)?;
+            let generation = state.git.generation;
+            Some(blocking(move || {
+                worker::save_diff(repo, generation, &path, file, expected, content, overwrite)
+            }))
+        }
         GitJob::Stage {
             repo,
             paths,

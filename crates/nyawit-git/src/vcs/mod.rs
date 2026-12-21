@@ -9,6 +9,7 @@
 
 mod blame;
 mod conflicts;
+mod diff_edit;
 mod error;
 mod files;
 mod history;
@@ -25,6 +26,7 @@ pub use blame::{BlameLine, blame_file};
 pub use conflicts::{
     ConflictedFile, Resolution, conflicts, has_conflicts, parse_markers, resolve_conflict,
 };
+pub use diff_edit::{DiffSides, SaveDiffOutcome, changed_lines, file_diff_sides, save_diff_file};
 pub use error::GitError;
 pub use files::{
     FileProblem, LoadedCollections, Skipped, UnreadableFile, is_trackable, load_collections_from,

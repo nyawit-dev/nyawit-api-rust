@@ -1168,7 +1168,42 @@ pub enum GitMsg {
         repo: String,
         generation: u64,
         path: String,
-        diff: String,
+        sides: Box<crate::services::vcs::DiffSides>,
+    },
+    /// An editor event on the diff's read-only Before side (select,
+    /// copy, scroll — never an edit).
+    DiffBeforeEdited(crate::ui::widgets::nyawit_editor::Msg),
+    /// An editor event on the diff's editable After side.
+    DiffAfterEdited(crate::ui::widgets::nyawit_editor::Msg),
+    /// Save the diff's After side to its file (Ctrl+S in the diff
+    /// tab, or its Save button). Explicit: editing alone never
+    /// touches the file.
+    SaveDiff,
+    /// Save anyway over a file that changed on disk since the diff
+    /// loaded, as the user picked in the tab's banner.
+    SaveDiffOverwrite,
+    /// Throw the diff's edits away and read the file as it now is on
+    /// disk, as the user picked in the tab's banner.
+    ReloadDiff,
+    /// Keep editing after a changed-on-disk refusal; the next save
+    /// checks the disk again.
+    DismissDiffDiskChanged,
+    /// The diff save landed; `content` is what the file now holds.
+    DiffSaved {
+        repo: String,
+        generation: u64,
+        path: String,
+        content: String,
+    },
+    /// The diff save was refused and nothing was written: invalid
+    /// YAML/JSON, a write error, or — with `disk_changed` — a file
+    /// that changed on disk since the diff loaded.
+    DiffSaveRejected {
+        repo: String,
+        generation: u64,
+        path: String,
+        reason: String,
+        disk_changed: bool,
     },
     /// Open this history commit's changed files, or close them.
     ToggleCommitFiles(String),

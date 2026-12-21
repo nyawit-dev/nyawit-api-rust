@@ -682,10 +682,7 @@ pub(crate) fn restored_git_diff(
     tabs.tabs
         .iter()
         .find_map(|tab| tab.git_diff_path.clone())
-        .map(|path| crate::state::git::GitFileDiff {
-            path,
-            text: "Loading diff…".to_owned(),
-        })
+        .map(crate::state::git::GitFileDiff::loading)
 }
 
 pub(crate) fn tabs_from_session(

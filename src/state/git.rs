@@ -88,11 +88,87 @@ impl GitPanel {
     }
 }
 
-/// One file's diff, open under its row in the Changes list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One file's diff in the editor tab, Android Studio style: the
+/// committed version read-only on the left, the working copy as a
+/// real editor on the right. Edits live only in that editor until an
+/// explicit save (Ctrl+S or the tab's Save button) writes the file;
+/// `loaded_after` is the working copy as it was read, so a save can
+/// tell whether the file changed on disk underneath the edit.
 pub struct GitFileDiff {
     pub path: String,
+    /// The unified patch, for the changed-fields summary and as the
+    /// fallback view when a side is not text.
     pub text: String,
+    /// HEAD's version, read-only; `None` while loading, for a file
+    /// Git has never seen, or when it is not text.
+    pub before: Option<crate::ui::widgets::nyawit_editor::NyawitEditor>,
+    /// The working copy, editable when `editable`; `None` while
+    /// loading, when deleted, or when it is not text.
+    pub after: Option<crate::ui::widgets::nyawit_editor::NyawitEditor>,
+    /// HEAD's version as read, to tell a reload that only moved the
+    /// left side (a commit landed) from one that must rebuild both.
+    pub loaded_before: Option<String>,
+    /// The working copy as read — the save's expected disk content.
+    pub loaded_after: Option<String>,
+    /// The right side may be edited and saved.
+    pub editable: bool,
+    /// Why the right side is read-only, when it is.
+    pub note: Option<String>,
+    /// The last save's refusal, shown in the tab until the next edit
+    /// or save: invalid YAML, a write error, …
+    pub error: Option<String>,
+    /// A save found the file changed on disk; the tab offers reload,
+    /// overwrite, or cancel until the user picks.
+    pub disk_changed: bool,
+    /// A save job is running; further saves wait for its answer.
+    pub saving: bool,
+    /// Close the diff tab once the running save lands (the close
+    /// prompt's Save).
+    pub close_after_save: bool,
+}
+
+impl GitFileDiff {
+    /// The placeholder while the sides load.
+    pub fn loading(path: String) -> Self {
+        Self {
+            path,
+            text: "Loading diff…".to_owned(),
+            before: None,
+            after: None,
+            loaded_before: None,
+            loaded_after: None,
+            editable: false,
+            note: None,
+            error: None,
+            disk_changed: false,
+            saving: false,
+            close_after_save: false,
+        }
+    }
+
+    /// Whether the right side holds edits not yet saved to the file.
+    pub fn is_dirty(&self) -> bool {
+        match (&self.after, &self.loaded_after) {
+            (Some(editor), Some(loaded)) => editor.content() != *loaded,
+            _ => false,
+        }
+    }
+}
+
+/// The editor syntax for a diffed file, by extension.
+pub fn diff_syntax(path: &str) -> &'static str {
+    let lower = path.to_lowercase();
+    if lower.ends_with(".yml") || lower.ends_with(".yaml") {
+        "yaml"
+    } else if lower.ends_with(".json") {
+        "json"
+    } else if lower.ends_with(".md") {
+        "md"
+    } else if lower.ends_with(".toml") {
+        "toml"
+    } else {
+        "txt"
+    }
 }
 
 /// A history commit opened to show the files it changed.
@@ -239,6 +315,16 @@ pub enum GitJob {
     FileDiff {
         repo: String,
         path: String,
+    },
+    /// Save an edit made on the diff's right side. `expected` is the
+    /// working copy as the diff loaded it; unless `overwrite`, a file
+    /// that no longer matches it is refused, never silently replaced.
+    SaveDiff {
+        repo: String,
+        path: String,
+        expected: Option<String>,
+        content: String,
+        overwrite: bool,
     },
     /// Stage (`staged`) or unstage these paths.
     Stage {

@@ -46,7 +46,21 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             }
             Task::none()
         }
-        GitMsg::SelectRepo(id) => activate_repo(state, id),
+        GitMsg::SelectRepo(id) => {
+            // Switching repositories closes the diff; unsaved edits in
+            // it are the user's to save or throw away first.
+            if id != state.git_active_repo
+                && let Some(diff) = state.git_diff.as_ref().filter(|d| d.is_dirty())
+            {
+                state.status_message = Some(format!(
+                    "{} has unsaved edits in the diff tab. Save them (Ctrl+S) or \
+                     close the diff tab before switching repositories.",
+                    diff.path
+                ));
+                return Task::none();
+            }
+            activate_repo(state, id)
+        }
         GitMsg::CloneRepo => clone(state),
         GitMsg::ConnectCollectionGit(collection_id) => {
             connect_collection_git(state, &collection_id)
@@ -110,21 +124,56 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             repo,
             generation,
             path,
-            diff,
+            sides,
         } => {
             // Only the diff still open takes the result: one closed or
-            // replaced meanwhile stays closed.
+            // replaced meanwhile stays closed. A diff with unsaved
+            // edits is never rebuilt under the user's hands: the
+            // refresh that read this may not know about them, and the
+            // save's disk check is what settles any real clash.
             if is_current(state, &repo, generation)
-                && state.git_diff.as_ref().is_some_and(|d| d.path == path)
+                && state
+                    .git_diff
+                    .as_ref()
+                    .is_some_and(|d| d.path == path && !d.is_dirty())
             {
-                state.git_diff = Some(GitFileDiff {
-                    path,
-                    text: if diff.trim().is_empty() {
-                        "No uncommitted changes.".to_owned()
-                    } else {
-                        diff
-                    },
-                });
+                apply_diff_sides(state, path, *sides);
+            }
+            Task::none()
+        }
+        GitMsg::DiffBeforeEdited(msg) => diff_editor_edited(state, true, &msg),
+        GitMsg::DiffAfterEdited(msg) => diff_editor_edited(state, false, &msg),
+        GitMsg::SaveDiff => save_diff(state, false, false),
+        GitMsg::SaveDiffOverwrite => save_diff(state, true, false),
+        GitMsg::ReloadDiff => reload_diff(state),
+        GitMsg::DismissDiffDiskChanged => {
+            if let Some(diff) = &mut state.git_diff {
+                diff.disk_changed = false;
+                diff.error = None;
+            }
+            Task::none()
+        }
+        GitMsg::DiffSaved {
+            repo,
+            generation,
+            path,
+            content,
+        } => diff_saved(state, &repo, generation, &path, content),
+        GitMsg::DiffSaveRejected {
+            repo,
+            generation,
+            path,
+            reason,
+            disk_changed,
+        } => {
+            if is_current(state, &repo, generation)
+                && let Some(diff) = state.git_diff.as_mut().filter(|d| d.path == path)
+            {
+                diff.saving = false;
+                diff.close_after_save = false;
+                diff.disk_changed = disk_changed;
+                diff.error = Some(reason.clone());
+                state.status_message = Some(reason);
             }
             Task::none()
         }
@@ -146,6 +195,17 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             Task::none()
         }
         GitMsg::AskDiscard(path) => {
+            if state
+                .git_diff
+                .as_ref()
+                .is_some_and(|d| d.path == path && d.is_dirty())
+            {
+                state.status_message = Some(format!(
+                    "{path} has unsaved edits in the diff tab. Save them (Ctrl+S) or \
+                     close the diff tab before discarding the file's changes."
+                ));
+                return Task::none();
+            }
             if state.git_status.as_ref().is_some_and(|status| {
                 status
                     .changes
@@ -315,17 +375,30 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             state.git_restore_confirm = None;
             GitJob::Restore { repo, commit }
         }
-        GitMsg::SetStaged { path, staged } => GitJob::Stage {
-            repo,
-            paths: vec![path],
-            staged,
-        },
-        GitMsg::SetGroupStaged { paths, staged } => GitJob::Stage {
-            repo,
-            paths,
-            staged,
-        },
+        GitMsg::SetStaged { path, staged } => {
+            if staged && diff_dirty_path(state).as_deref() == Some(path.as_str()) {
+                return refuse_dirty_diff(state, "staging it");
+            }
+            GitJob::Stage {
+                repo,
+                paths: vec![path],
+                staged,
+            }
+        }
+        GitMsg::SetGroupStaged { paths, staged } => {
+            if staged && diff_dirty_path(state).is_some_and(|dirty| paths.contains(&dirty)) {
+                return refuse_dirty_diff(state, "staging it");
+            }
+            GitJob::Stage {
+                repo,
+                paths,
+                staged,
+            }
+        }
         GitMsg::StageAll => {
+            if diff_dirty_path(state).is_some() {
+                return refuse_dirty_diff(state, "staging everything");
+            }
             let paths = change_paths(state, |c| !c.staged && !c.conflicted);
             if paths.is_empty() {
                 return Task::none();
@@ -355,6 +428,21 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
                 state.git.conflict_dialog = Some(path);
                 return Task::none();
             }
+            // One diff tab follows the picked file, so picking another
+            // would throw unsaved edits away: refuse until they are
+            // saved or the tab is closed.
+            if let Some(diff) = state
+                .git_diff
+                .as_ref()
+                .filter(|d| d.path != path && d.is_dirty())
+            {
+                state.status_message = Some(format!(
+                    "{} has unsaved edits in the diff tab. Save them (Ctrl+S) or \
+                     close the diff tab before opening another file's diff.",
+                    diff.path
+                ));
+                return Task::none();
+            }
             // IntelliJ's Commit window: the file opens in the one diff
             // editor tab, titled with its friendly name; picking
             // another file retitles that tab instead of adding one.
@@ -369,10 +457,7 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
                 // Already read (or loading): just bring the tab up.
                 return Task::none();
             }
-            state.git_diff = Some(GitFileDiff {
-                path: path.clone(),
-                text: "Loading diff…".to_owned(),
-            });
+            state.git_diff = Some(GitFileDiff::loading(path.clone()));
             GitJob::FileDiff { repo, path }
         }
         GitMsg::ToggleCommitFiles(commit) => {
@@ -556,7 +641,12 @@ fn loaded(state: &mut AppState, view: GitView) -> Task<Message> {
         state.git.expanded_commit = None;
     }
     // The open diff follows its file: gone from the changes it closes,
-    // still changed it is read again so staging shows in it.
+    // still changed it is read again so staging shows in it. Unsaved
+    // edits in it are exempt from both: they stay until the user
+    // saves or closes the tab, whatever the refresh found.
+    if state.git_diff.as_ref().is_some_and(GitFileDiff::is_dirty) {
+        return Task::none();
+    }
     match state.git_diff.as_ref().map(|d| d.path.clone()) {
         Some(path)
             if state
@@ -574,13 +664,336 @@ fn loaded(state: &mut AppState, view: GitView) -> Task<Message> {
         }
         Some(_) => {
             state.git_diff = None;
+            // A restored tab can carry a stale unsaved flag for edits
+            // that were never restored with it; with no diff open
+            // there is nothing unsaved left to ask about.
+            sync_diff_tab_modified(state);
             Task::none()
         }
         None => Task::none(),
     }
 }
 
+/// The path whose diff holds unsaved edits, when it does.
+pub(super) fn diff_dirty_path(state: &AppState) -> Option<String> {
+    state
+        .git_diff
+        .as_ref()
+        .filter(|d| d.is_dirty())
+        .map(|d| d.path.clone())
+}
+
+/// Refuses an action that would leave the diff's unsaved edits out
+/// or throw them away, saying what to do instead.
+fn refuse_dirty_diff(state: &mut AppState, action: &str) -> Task<Message> {
+    if let Some(path) = diff_dirty_path(state) {
+        state.status_message = Some(format!(
+            "{path} has unsaved edits in the diff tab, and they are not in the \
+             file yet. Save them (Ctrl+S in the diff tab) or close the diff tab \
+             before {action}."
+        ));
+    }
+    Task::none()
+}
+
+/// Mirrors the diff's unsaved state onto its tab, so the tab strip's
+/// dot, the close prompt, and the quit prompt all see it.
+fn sync_diff_tab_modified(state: &mut AppState) {
+    let dirty = state.git_diff.as_ref().is_some_and(GitFileDiff::is_dirty);
+    for tab in &mut state.tabs.tabs {
+        if tab.is_git_diff() {
+            tab.modified = dirty;
+        }
+    }
+}
+
+/// Puts freshly read sides into the open diff. A reload whose
+/// working copy is unchanged (staging, a commit landing, the
+/// refresh after a save) keeps the After editor — cursor, selection,
+/// scroll — and only the Before side and the tints move.
+fn apply_diff_sides(state: &mut AppState, path: String, sides: vcs::DiffSides) {
+    let keep_after = state.git_diff.as_ref().is_some_and(|d| {
+        d.path == path
+            && d.after.is_some()
+            && d.loaded_after.is_some()
+            && d.loaded_after == sides.after
+            && d.editable == sides.editable
+    });
+    let syntax = crate::state::git::diff_syntax(&path);
+    let mut diff = if keep_after {
+        state.git_diff.take().expect("checked above")
+    } else {
+        GitFileDiff::loading(path.clone())
+    };
+    diff.text = if sides.diff.trim().is_empty() {
+        "No uncommitted changes.".to_owned()
+    } else {
+        sides.diff
+    };
+    diff.loaded_before.clone_from(&sides.before);
+    diff.loaded_after.clone_from(&sides.after);
+    diff.editable = sides.editable;
+    diff.note = sides.note;
+    diff.error = None;
+    diff.disk_changed = false;
+    diff.saving = false;
+    diff.before = sides
+        .before
+        .as_deref()
+        .map(|text| crate::ui::widgets::nyawit_editor::NyawitEditor::new(text, syntax, true));
+    if !keep_after {
+        diff.after = sides.after.as_deref().map(|text| {
+            crate::ui::widgets::nyawit_editor::NyawitEditor::new(text, syntax, !sides.editable)
+        });
+    }
+    state.git_diff = Some(diff);
+    retint_diff(state);
+    sync_diff_tab_modified(state);
+}
+
+/// Recolours the diff's removed/added rows from the two sides as
+/// they now stand, so editing re-tints live like Android Studio.
+fn retint_diff(state: &mut AppState) {
+    let t = state.tokens();
+    let removed_tint = iced::Color {
+        a: 0.12,
+        ..t.status.error
+    };
+    let added_tint = iced::Color {
+        a: 0.12,
+        ..t.status.success
+    };
+    let Some(diff) = &mut state.git_diff else {
+        return;
+    };
+    let before = diff.loaded_before.clone().unwrap_or_default();
+    let after = diff.after.as_ref().map_or_else(
+        String::new,
+        crate::ui::widgets::nyawit_editor::NyawitEditor::content,
+    );
+    let (removed, added) = vcs::changed_lines(&before, &after);
+    if let Some(editor) = &mut diff.before {
+        editor.set_line_tints(&removed, removed_tint);
+    }
+    if let Some(editor) = &mut diff.after {
+        editor.set_line_tints(&added, added_tint);
+    }
+}
+
+/// An editor event on one diff side. The two sides scroll together,
+/// as Android Studio's do; an edit on the right updates the tab's
+/// unsaved dot and the row tints, and clears the last refusal.
+fn diff_editor_edited(
+    state: &mut AppState,
+    before_side: bool,
+    msg: &crate::ui::widgets::nyawit_editor::Msg,
+) -> Task<Message> {
+    let Some(diff) = &mut state.git_diff else {
+        return Task::none();
+    };
+    let editor = if before_side {
+        &mut diff.before
+    } else {
+        &mut diff.after
+    };
+    let Some(editor) = editor else {
+        return Task::none();
+    };
+    let task = editor.update(msg);
+    let scroll_y = editor.scroll_y();
+    // The other side follows this one's scroll. Pixel-for-pixel is
+    // an approximation when lines were inserted, but it keeps the
+    // two versions beside each other instead of drifting apart.
+    let other = if before_side {
+        &mut diff.after
+    } else {
+        &mut diff.before
+    };
+    if let Some(other) = other {
+        other.set_scroll_y(scroll_y);
+    }
+    if !before_side && msg.edits_content() {
+        diff.error = None;
+        diff.disk_changed = false;
+        retint_diff(state);
+        sync_diff_tab_modified(state);
+    }
+    task.map(move |msg| {
+        Message::Git(if before_side {
+            GitMsg::DiffBeforeEdited(msg)
+        } else {
+            GitMsg::DiffAfterEdited(msg)
+        })
+    })
+}
+
+/// Saves the diff's right side to its file — the explicit save.
+/// Nothing to save, a read-only side, or a save already running is
+/// a status line, never a silent no-op the user could mistake for
+/// success. `close_after` closes the tab once the save lands (the
+/// close prompt's Save).
+pub(super) fn save_diff(state: &mut AppState, overwrite: bool, close_after: bool) -> Task<Message> {
+    let Some(diff) = &state.git_diff else {
+        return Task::none();
+    };
+    if diff.saving {
+        return Task::none();
+    }
+    if !diff.editable {
+        state.status_message = Some(
+            diff.note
+                .clone()
+                .unwrap_or_else(|| "This diff is read-only.".to_owned()),
+        );
+        return Task::none();
+    }
+    let Some(editor) = &diff.after else {
+        return Task::none();
+    };
+    let content = editor.content();
+    if !overwrite && !diff.is_dirty() {
+        state.status_message = Some(format!("{} is already saved.", diff.path));
+        if close_after {
+            close_diff_tab(state);
+        }
+        return Task::none();
+    }
+    let job = GitJob::SaveDiff {
+        repo: state.git_active_repo.clone(),
+        path: diff.path.clone(),
+        expected: diff.loaded_after.clone(),
+        content,
+        overwrite,
+    };
+    if let Some(diff) = &mut state.git_diff {
+        diff.saving = true;
+        diff.close_after_save = close_after;
+        diff.error = None;
+        diff.disk_changed = false;
+    }
+    jobs::enqueue(state, job)
+}
+
+/// Throws the diff's edits away and reads the file as it now is on
+/// disk (the changed-on-disk banner's Reload).
+fn reload_diff(state: &mut AppState) -> Task<Message> {
+    let Some(diff) = &state.git_diff else {
+        return Task::none();
+    };
+    let path = diff.path.clone();
+    state.git_diff = Some(GitFileDiff::loading(path.clone()));
+    sync_diff_tab_modified(state);
+    jobs::enqueue(
+        state,
+        GitJob::FileDiff {
+            repo: state.git_active_repo.clone(),
+            path,
+        },
+    )
+}
+
+/// Closes the diff tab and the diff with it.
+fn close_diff_tab(state: &mut AppState) {
+    if let Some(tab) = state.tabs.tabs.iter().find(|t| t.is_git_diff()) {
+        let id = tab.id.clone();
+        state.tabs.close(&id);
+    }
+    state.git_diff = None;
+}
+
+/// A diff save landed: the file holds `content`, the tab is clean,
+/// and what the file feeds — the workspace's requests, or the
+/// collection a JSON repository holds — is refreshed so an open
+/// request tab shows the saved version (a tab with its own unsaved
+/// edits keeps them and is flagged, as after a pull). The panel
+/// refreshes last, so the changes list and the diff re-read.
+fn diff_saved(
+    state: &mut AppState,
+    repo: &str,
+    generation: u64,
+    path: &str,
+    content: String,
+) -> Task<Message> {
+    if !is_current(state, repo, generation) {
+        return Task::none();
+    }
+    let Some(diff) = state.git_diff.as_mut().filter(|d| d.path == path) else {
+        return Task::none();
+    };
+    diff.saving = false;
+    diff.error = None;
+    diff.disk_changed = false;
+    diff.loaded_after = Some(content);
+    let close_after = diff.close_after_save;
+    diff.close_after_save = false;
+    sync_diff_tab_modified(state);
+    retint_diff(state);
+
+    let before = sync::open_requests(state);
+    let mut note = None;
+    if jobs::is_folder_repo(state, repo) {
+        // The folder's YAML files are the workspace: reload its data
+        // side, keeping live tabs, then bring the tabs up to date.
+        if super::workspaces::reload_workspace_data(state) {
+            sync::resync_tabs(state, &before);
+        } else {
+            note = Some(
+                "the workspace couldn't be reloaded from its files, so open tabs \
+                 may still show the old version; restart the app to load it"
+                    .to_owned(),
+            );
+        }
+    } else if let Some(repo_path) = jobs::repo_path(state, repo) {
+        // A collection repository's files are generated from state,
+        // so the edited file must come back into state or the next
+        // refresh would write the old version over it.
+        match vcs::load_collections_from(&repo_path) {
+            Ok(loaded) => {
+                let unreadable = loaded
+                    .unreadable
+                    .iter()
+                    .find(|u| u.file == path)
+                    .map(ToString::to_string);
+                sync::apply(state, loaded.collections);
+                apply_global_script(state, vcs::read_global_script(&repo_path));
+                sync::resync_tabs(state, &before);
+                if let Some(unreadable) = unreadable {
+                    note = Some(format!(
+                        "{unreadable}, so the workspace kept its version and the \
+                         next refresh will leave the file as saved"
+                    ));
+                }
+            }
+            Err(e) => {
+                note = Some(format!("the repository couldn't be re-read ({e})"));
+            }
+        }
+    }
+    state.status_message = Some(match note {
+        Some(note) => format!("Saved {path}, but {note}."),
+        None => format!("Saved {path}."),
+    });
+    if state.quit_pending {
+        state.quit_pending = false;
+        super::app_msg::refresh_modified_flags(state);
+        if state.tabs.tabs.iter().any(|tab| tab.modified) {
+            state.quit_confirm = true;
+        }
+    }
+    // Typing that landed while the save ran is still unsaved: the
+    // tab stays open for it instead of closing over it.
+    if close_after && !state.git_diff.as_ref().is_some_and(GitFileDiff::is_dirty) {
+        close_diff_tab(state);
+    }
+    jobs::enqueue(state, GitJob::Refresh)
+}
+
 fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {
+    // Edits still only in the diff editor are not in the file, so a
+    // commit now would silently leave them out.
+    if diff_dirty_path(state).is_some() {
+        return refuse_dirty_diff(state, "committing");
+    }
     let message = state.git_commit_message.trim().to_owned();
     if message.is_empty() {
         state.status_message = Some("Enter a commit message first".to_owned());

@@ -228,14 +228,61 @@ fn removed_collection_names(
 }
 
 pub(super) fn file_diff(repo: String, generation: u64, path: &Path, file: String) -> GitMsg {
-    match vcs::file_diff(path, &file) {
-        Ok(diff) => GitMsg::DiffLoaded {
+    match vcs::file_diff_sides(path, &file) {
+        Ok(sides) => GitMsg::DiffLoaded {
             repo,
             generation,
             path: file,
-            diff,
+            sides: Box::new(sides),
         },
         Err(e) => error(&e),
+    }
+}
+
+/// Saves an edit from the diff's right side. A refusal — invalid
+/// YAML, a file changed on disk, a write error — comes back as its
+/// own message so the diff tab can show it beside the edits, which
+/// stay exactly as typed.
+pub(super) fn save_diff(
+    repo: String,
+    generation: u64,
+    path: &Path,
+    file: String,
+    expected: Option<String>,
+    content: String,
+    overwrite: bool,
+) -> GitMsg {
+    let rejected = |reason: String, disk_changed: bool| GitMsg::DiffSaveRejected {
+        repo: repo.clone(),
+        generation,
+        path: file.clone(),
+        reason,
+        disk_changed,
+    };
+    match vcs::save_diff_file(path, &file, expected.as_deref(), &content, overwrite) {
+        Ok(vcs::SaveDiffOutcome::Saved) => GitMsg::DiffSaved {
+            repo,
+            generation,
+            path: file,
+            content,
+        },
+        Ok(vcs::SaveDiffOutcome::ChangedOnDisk) => rejected(
+            format!(
+                "{file} changed on disk since this diff loaded, so it was not \
+                 overwritten. Reload it to see the disk version (your edits here \
+                 are thrown away), overwrite it with your edits, or cancel and \
+                 keep editing — the next save checks again."
+            ),
+            true,
+        ),
+        Ok(vcs::SaveDiffOutcome::Invalid(reason)) => rejected(reason, false),
+        Err(e) => rejected(
+            format!(
+                "Couldn't save {file}: {e}. The file on disk is unchanged and \
+                 your edits are still here."
+            ),
+            false,
+        ),
     }
 }
 

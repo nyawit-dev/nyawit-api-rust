@@ -289,6 +289,10 @@ pub struct NyawitEditor {
     scroll_x: f32,
     scroll_y: f32,
     viewport: Size,
+    /// Background tint per document line, for the Git diff editor:
+    /// removed lines on the Before side, added lines on the After
+    /// side, as Android Studio colours them. Empty everywhere else.
+    line_tints: std::collections::HashMap<usize, Color>,
 }
 
 impl NyawitEditor {
@@ -309,6 +313,7 @@ impl NyawitEditor {
             scroll_x: 0.0,
             scroll_y: 0.0,
             viewport: Size::new(640.0, 400.0),
+            line_tints: std::collections::HashMap::new(),
         };
         editor.refresh_folds();
         editor
@@ -337,6 +342,26 @@ impl NyawitEditor {
 
     pub fn content(&self) -> String {
         self.state.text()
+    }
+
+    /// Tint these document lines' backgrounds (the Git diff editor's
+    /// removed/added rows); replaces any tints set before.
+    pub fn set_line_tints(&mut self, lines: &[usize], color: Color) {
+        self.line_tints = lines.iter().map(|line| (*line, color)).collect();
+    }
+
+    /// The vertical scroll offset, so the diff editor's two sides can
+    /// be kept in step.
+    pub fn scroll_y(&self) -> f32 {
+        self.scroll_y
+    }
+
+    /// Scrolls to `y`, clamped to this editor's own content.
+    pub fn set_scroll_y(&mut self, y: f32) {
+        let max_y = (TOP_PADDING + self.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT
+            - self.viewport.height)
+            .max(0.0);
+        self.scroll_y = y.clamp(0.0, max_y);
     }
 
     /// Geometry of every visible line for the variable overlay:
@@ -792,6 +817,20 @@ where
                 continue;
             };
             let y = row_top(area.y, row, editor.scroll_y);
+            // The diff editor's removed/added tint, under everything
+            // else on the row but over the plain background.
+            if let Some(tint) = editor.line_tints.get(&index) {
+                fill(
+                    renderer,
+                    Rectangle {
+                        x: area.x,
+                        y,
+                        width: area.width,
+                        height: EDITOR_LINE_HEIGHT,
+                    },
+                    *tint,
+                );
+            }
             if index == cursor_line && editor.focused {
                 fill(
                     renderer,

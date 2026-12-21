@@ -167,7 +167,7 @@ fn split_claimed(
 
 /// Writes `collections` into the workspace, keeping the secrets git
 /// doesn't carry.
-fn apply(state: &mut AppState, mut collections: Vec<ImportedCollection>) {
+pub(super) fn apply(state: &mut AppState, mut collections: Vec<ImportedCollection>) {
     for incoming in &mut collections {
         if let Some(local) = state.requests.get(&incoming.collection.id) {
             vcs::keep_local_secrets(incoming, local);
@@ -178,7 +178,7 @@ fn apply(state: &mut AppState, mut collections: Vec<ImportedCollection>) {
 
 /// The saved request behind each linked tab, as JSON, to tell afterwards
 /// which ones git changed.
-fn open_requests(state: &AppState) -> HashMap<String, String> {
+pub(super) fn open_requests(state: &AppState) -> HashMap<String, String> {
     state
         .tabs
         .tabs
@@ -231,7 +231,7 @@ fn rows(collection: &ImportedCollection) -> Vec<String> {
 /// Brings tabs up to date with requests git changed. A clean tab shows the
 /// new version and stays the same tab; one with unsaved edits keeps them
 /// and is flagged until the user picks which version wins.
-fn resync_tabs(state: &mut AppState, before: &HashMap<String, String>) {
+pub(super) fn resync_tabs(state: &mut AppState, before: &HashMap<String, String>) {
     for tab in &mut state.tabs.tabs {
         let Some(saved) = tab
             .saved_as

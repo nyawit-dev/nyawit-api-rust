@@ -95,9 +95,9 @@ fn method_text(tab: &RequestTabState) -> &str {
 /// A dot instead of the close button: edits not yet saved, or a request
 /// that was never saved at all.
 pub(crate) fn has_unsaved_changes(tab: &RequestTabState) -> bool {
-    !tab.is_example()
-        && !tab.is_git_diff()
-        && (tab.modified || (tab.saved_as.is_none() && !tab.url.trim().is_empty()))
+    // A Git diff tab's `modified` mirrors unsaved edits on its
+    // After side; its URL is empty, so only that flag counts.
+    !tab.is_example() && (tab.modified || (tab.saved_as.is_none() && !tab.url.trim().is_empty()))
 }
 
 /// The tab width for a title `title_width` wide, and the title's budget.

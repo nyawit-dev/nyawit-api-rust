@@ -499,7 +499,13 @@ fn results_for_another_repository_or_an_earlier_switch_are_dropped() {
             repo: "b".into(),
             generation: before,
             path: "x.yml".into(),
-            diff: "old".into(),
+            sides: Box::new(vcs::DiffSides {
+                diff: "old".into(),
+                before: None,
+                after: None,
+                editable: false,
+                note: None,
+            }),
         },
     );
     assert!(state.git.warnings.is_empty() && state.git_diff.is_none());
@@ -1178,5 +1184,294 @@ fn asking_to_push_without_a_remote_opens_the_repositories_tab() {
         state.git.bottom_tab,
         crate::state::git::GitBottomTab::Repositories,
         "on the tab where the remote is set"
+    );
+}
+
+// ── The editable diff (Android Studio's right side) ─────────────────
+
+/// Opens `login.yml`'s diff in the workspace repository with
+/// `before` committed and `after` in the working tree, the file on
+/// disk holding `after` exactly as the diff loaded it.
+fn open_diff(state: &mut AppState, before: &str, after: &str) {
+    let root = state.workspace_dir.clone();
+    vcs::init(&root).unwrap();
+    std::fs::write(root.join("login.yml"), after).unwrap();
+    state.git_active_repo = repos::WORKSPACE_ID.to_owned();
+    settle(state, GitMsg::OpenFileDiff("login.yml".into()));
+    let generation = state.git.generation;
+    settle(
+        state,
+        GitMsg::DiffLoaded {
+            repo: repos::WORKSPACE_ID.into(),
+            generation,
+            path: "login.yml".into(),
+            sides: Box::new(vcs::DiffSides {
+                diff: format!("-url: {before}\n+url: {after}\n"),
+                before: Some(before.to_owned()),
+                after: Some(after.to_owned()),
+                editable: true,
+                note: None,
+            }),
+        },
+    );
+}
+
+/// Types `text` over the diff's whole After side, as a paste would.
+fn edit_diff(state: &mut AppState, text: &str) {
+    use crate::ui::widgets::nyawit_editor::Msg;
+    settle(
+        state,
+        GitMsg::DiffAfterEdited(Msg::Action(nyawit_editor::Action::SelectAll)),
+    );
+    settle(state, GitMsg::DiffAfterEdited(Msg::Paste(text.to_owned())));
+}
+
+/// Runs the queued save's blocking half inline against the workspace
+/// repository and applies its answer, as the job queue would.
+fn run_save(state: &mut AppState, overwrite: bool) {
+    let diff = state.git_diff.as_ref().expect("diff open");
+    let expected = diff.loaded_after.clone();
+    let content = diff.after.as_ref().unwrap().content();
+    let answer = worker::save_diff(
+        repos::WORKSPACE_ID.into(),
+        state.git.generation,
+        &state.workspace_dir.clone(),
+        "login.yml".into(),
+        expected,
+        content,
+        overwrite,
+    );
+    settle(state, GitMsg::JobFinished(Box::new(answer)));
+}
+
+#[test]
+fn editing_the_diff_touches_nothing_until_the_explicit_save() {
+    let (mut state, _dir) = app("git-diff-edit-save");
+    open_diff(
+        &mut state,
+        "url: https://old.example\n",
+        "url: https://new.example\n",
+    );
+    edit_diff(&mut state, "url: https://edited.example\n");
+
+    let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
+    assert_eq!(
+        on_disk, "url: https://new.example\n",
+        "edit alone writes nothing"
+    );
+    assert!(state.git_diff.as_ref().unwrap().is_dirty());
+    assert!(
+        state.tabs.active_tab().modified,
+        "the tab carries the unsaved dot"
+    );
+
+    settle(&mut state, GitMsg::SaveDiff);
+    run_save(&mut state, false);
+
+    let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
+    assert_eq!(on_disk, "url: https://edited.example\n");
+    assert!(!state.git_diff.as_ref().unwrap().is_dirty());
+    assert!(!state.tabs.active_tab().modified);
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("Saved login.yml")),
+        "{:?}",
+        state.status_message
+    );
+    assert!(state.git.jobs.is_busy(), "the panel refreshes after a save");
+}
+
+#[test]
+fn invalid_yaml_is_refused_and_the_edits_stay() {
+    let (mut state, _dir) = app("git-diff-invalid-yaml");
+    open_diff(
+        &mut state,
+        "url: https://old.example\n",
+        "url: https://new.example\n",
+    );
+    edit_diff(&mut state, "url: [unclosed\n");
+    settle(&mut state, GitMsg::SaveDiff);
+    run_save(&mut state, false);
+
+    let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
+    assert_eq!(
+        on_disk, "url: https://new.example\n",
+        "the file is untouched"
+    );
+    let diff = state.git_diff.as_ref().unwrap();
+    assert!(diff.is_dirty(), "the edits are still there to fix");
+    assert_eq!(diff.after.as_ref().unwrap().content(), "url: [unclosed\n");
+    let error = diff.error.as_deref().expect("the tab shows the refusal");
+    assert!(
+        error.contains("login.yml") && error.contains("invalid YAML"),
+        "{error}"
+    );
+    assert!(state.tabs.active_tab().modified);
+}
+
+#[test]
+fn a_file_changed_on_disk_asks_instead_of_being_overwritten() {
+    let (mut state, _dir) = app("git-diff-disk-changed");
+    open_diff(
+        &mut state,
+        "url: https://old.example\n",
+        "url: https://new.example\n",
+    );
+    edit_diff(&mut state, "url: https://edited.example\n");
+    // Someone else edits the file while the diff is open.
+    std::fs::write(
+        state.workspace_dir.join("login.yml"),
+        "url: https://outside.example\n",
+    )
+    .unwrap();
+    settle(&mut state, GitMsg::SaveDiff);
+    run_save(&mut state, false);
+
+    let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
+    assert_eq!(on_disk, "url: https://outside.example\n", "not overwritten");
+    let diff = state.git_diff.as_ref().unwrap();
+    assert!(
+        diff.disk_changed,
+        "the tab offers reload / overwrite / cancel"
+    );
+    assert!(diff.is_dirty(), "the edits survive the refusal");
+
+    // Cancel keeps editing; the next save checks again, and the
+    // explicit overwrite then writes.
+    settle(&mut state, GitMsg::DismissDiffDiskChanged);
+    assert!(!state.git_diff.as_ref().unwrap().disk_changed);
+    settle(&mut state, GitMsg::SaveDiffOverwrite);
+    run_save(&mut state, true);
+    let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
+    assert_eq!(on_disk, "url: https://edited.example\n");
+    assert!(!state.git_diff.as_ref().unwrap().is_dirty());
+}
+
+#[test]
+fn closing_a_diff_with_unsaved_edits_asks_first() {
+    let (mut state, _dir) = app("git-diff-close-asks");
+    open_diff(
+        &mut state,
+        "url: https://old.example\n",
+        "url: https://new.example\n",
+    );
+    edit_diff(&mut state, "url: https://edited.example\n");
+    let id = state.tabs.active_tab().id.clone();
+
+    send(
+        &mut state,
+        Message::Request(crate::message::RequestMsg::CloseTab(id.clone())),
+    );
+    assert_eq!(
+        state.close_confirm_tab.as_deref(),
+        Some(id.as_str()),
+        "the close prompt asks"
+    );
+    assert!(state.git_diff.is_some(), "nothing closed yet");
+
+    // Cancel keeps the tab and its edits.
+    send(
+        &mut state,
+        Message::Request(crate::message::RequestMsg::CancelCloseTab),
+    );
+    assert!(state.close_confirm_tab.is_none());
+    assert!(state.git_diff.as_ref().unwrap().is_dirty());
+
+    // Discard closes the tab and the diff with it.
+    send(
+        &mut state,
+        Message::Request(crate::message::RequestMsg::CloseTab(id)),
+    );
+    send(
+        &mut state,
+        Message::Request(crate::message::RequestMsg::ConfirmCloseTab),
+    );
+    assert!(state.git_diff.is_none());
+    assert!(
+        !state
+            .tabs
+            .tabs
+            .iter()
+            .any(crate::state::tabs::RequestTabState::is_git_diff)
+    );
+    let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
+    assert_eq!(
+        on_disk, "url: https://new.example\n",
+        "discarded edits never landed"
+    );
+}
+
+#[test]
+fn a_refresh_never_rebuilds_a_diff_with_unsaved_edits() {
+    let (mut state, _dir) = app("git-diff-refresh-keeps");
+    open_diff(
+        &mut state,
+        "url: https://old.example\n",
+        "url: https://new.example\n",
+    );
+    edit_diff(&mut state, "url: https://edited.example\n");
+
+    // A refresh whose changes no longer list the file, and a fresh
+    // diff read, both leave the dirty editor alone.
+    let generation = state.git.generation;
+    settle(
+        &mut state,
+        GitMsg::Loaded(Box::new(GitView {
+            repo: repos::WORKSPACE_ID.into(),
+            generation,
+            summaries: Vec::new(),
+            status: Some(vcs::RepoStatus::default()),
+            branches: Vec::new(),
+            log: Vec::new(),
+            removed_names: std::collections::HashMap::new(),
+            warnings: Vec::new(),
+            identity: None,
+            conflicts: Vec::new(),
+        })),
+    );
+    settle(
+        &mut state,
+        GitMsg::DiffLoaded {
+            repo: repos::WORKSPACE_ID.into(),
+            generation,
+            path: "login.yml".into(),
+            sides: Box::new(vcs::DiffSides {
+                diff: String::new(),
+                before: Some("url: https://old.example\n".into()),
+                after: Some("url: https://outside.example\n".into()),
+                editable: true,
+                note: None,
+            }),
+        },
+    );
+    let diff = state.git_diff.as_ref().expect("diff stays open");
+    assert_eq!(
+        diff.after.as_ref().unwrap().content(),
+        "url: https://edited.example\n"
+    );
+
+    // Picking another file, committing, or staging would drop or
+    // skip the edits: all refuse with the reason.
+    settle(&mut state, GitMsg::OpenFileDiff("other.yml".into()));
+    assert_eq!(state.git_diff.as_ref().unwrap().path, "login.yml");
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("unsaved edits")),
+        "{:?}",
+        state.status_message
+    );
+    state.git_commit_message = "msg".into();
+    settle(&mut state, GitMsg::Commit);
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("unsaved edits")),
+        "{:?}",
+        state.status_message
     );
 }
