@@ -1395,6 +1395,8 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         palette_results: Default::default(),
         settings_page: None,
         mcp_hosts_drafts: std::collections::HashMap::new(),
+        mcp_server_url: None,
+        mcp_agent: None,
         export_dialog_collection: None,
         runner_dialog: None,
         save_dialog: None,

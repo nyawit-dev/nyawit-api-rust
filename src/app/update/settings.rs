@@ -77,6 +77,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                         McpPermission::Write => p.write = !p.write,
                         McpPermission::Delete => p.delete = !p.delete,
                         McpPermission::Send => p.send = !p.send,
+                        McpPermission::Ui => p.ui = !p.ui,
                         McpPermission::ReadOnly => p.read_only = !p.read_only,
                     }
                 }
@@ -94,7 +95,11 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 }
             });
         }
-        SettingsMsg::McpCopyConfig => return mcp_copy_config(state),
+        SettingsMsg::McpCopyConfig => return mcp_copy_config(state, false),
+        SettingsMsg::McpCopyStdioConfig => return mcp_copy_config(state, true),
+        SettingsMsg::McpWhenClosedChanged(choice) => {
+            mcp_update(state, |config| config.when_closed = choice);
+        }
         SettingsMsg::McpRegenerateToken => {
             mcp_update(state, |config| {
                 config.token = nyawit_commands::new_token();
@@ -237,7 +242,7 @@ fn mcp_toggle_collection(state: &mut AppState, id: &str) {
     });
 }
 
-fn mcp_copy_config(state: &mut AppState) -> Task<Message> {
+fn mcp_copy_config(state: &mut AppState, stdio: bool) -> Task<Message> {
     mcp_update(state, |_| {});
     let config = match nyawit_commands::load_config(&mcp_dir(state)) {
         Ok(config) => config,
@@ -246,30 +251,46 @@ fn mcp_copy_config(state: &mut AppState) -> Task<Message> {
             return Task::none();
         }
     };
-    let exe = std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.parent().map(|dir| {
-                dir.join(if cfg!(windows) {
-                    "nyawit-cli.exe"
-                } else {
-                    "nyawit-cli"
+    let text = if stdio {
+        // PhotoCraft-style: the bridge reads agent-connection.json
+        // before every tool call, so the configuration holds no
+        // port or token and survives app restarts.
+        let exe = std::env::current_exe()
+            .ok()
+            .and_then(|path| {
+                path.parent().map(|dir| {
+                    dir.join(if cfg!(windows) {
+                        "nyawit-cli.exe"
+                    } else {
+                        "nyawit-cli"
+                    })
                 })
             })
-        })
-        .map_or_else(
-            || "nyawit-cli".to_owned(),
-            |path| path.to_string_lossy().into_owned(),
-        );
-    let text = serde_json::json!({
-        "mcpServers": {
-            "nyawit-api": {
-                "command": exe,
-                "args": ["mcp"],
-                "env": { nyawit_commands::TOKEN_ENV: config.token },
+            .map_or_else(
+                || "nyawit-cli".to_owned(),
+                |path| path.to_string_lossy().into_owned(),
+            );
+        serde_json::json!({
+            "mcpServers": {
+                "nyawit-api": { "command": exe, "args": ["mcp"] }
             }
-        }
-    });
+        })
+    } else {
+        // This app itself is the MCP server while it is open.
+        let url = state
+            .mcp_server_url
+            .clone()
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}/mcp", config.control_port));
+        serde_json::json!({
+            "mcpServers": {
+                "nyawit-api": {
+                    "type": "http",
+                    "url": url,
+                    "headers": { "Authorization": format!("Bearer {}", config.token) },
+                }
+            }
+        })
+    };
     state.status_message =
         Some("MCP configuration copied; paste it into your AI agent's MCP settings".to_owned());
     iced::clipboard::write::<Message>(serde_json::to_string_pretty(&text).unwrap_or_default())

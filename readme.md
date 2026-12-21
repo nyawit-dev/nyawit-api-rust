@@ -185,10 +185,15 @@ An AI agent (Claude Code, Claude Desktop, OpenCode, Cursor, VS Code, …) can
 build API docs inside your collections over MCP — folders, requests, examples,
 tests, environments — but only inside the collections you check in
 **Settings → AI / MCP**, each with its own permissions (read, write, delete,
-send, read-only, allowed hosts). The workspace, unchecked collections, secret
-values and Git stay yours: those tools do not exist for the agent, unchecking
-cuts access immediately even mid-session, and every call is audit-logged.
-Copy the ready-made configuration from the AI / MCP menu into your agent.
+send, UI, read-only, allowed hosts). The workspace, unchecked collections,
+secret values and Git stay yours: those tools do not exist for the agent,
+unchecking cuts access immediately even mid-session, and every call is
+audit-logged. Like PhotoCraft, the open app itself is the MCP server
+(loopback HTTP, address and token in the AI / MCP menu) so changes appear in
+your window live, with `ui.inspect`/`ui.screenshot` for the agent;
+`nyawit-cli mcp` bridges to the open window or serves headless when the app
+is closed. Copy the ready-made configuration from the AI / MCP menu into
+your agent.
 Full guide: [docs/MCP.md](docs/MCP.md).
 
 ## What works and what does not

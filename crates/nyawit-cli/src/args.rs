@@ -6,7 +6,7 @@ pub(crate) const USAGE: &str = "\
 Usage: nyawit-cli run <SOURCE> [OPTIONS]
        nyawit-cli docs generate [SOURCE] [OPTIONS]
        nyawit-cli git <ACTION> [PATH] [OPTIONS]
-       nyawit-cli mcp
+       nyawit-cli mcp [--headless] [--when-closed launch|headless|error] [--bridge 127.0.0.1:PORT]
 
 Sends every request in a collection, in the order the app lists them, and
 prints one line per request.
@@ -58,9 +58,15 @@ Bruno. Environments ride along only when asked for, as in Bruno.
 
 MCP server, for AI agents: `nyawit-cli mcp` serves the collections
 the user checked in the app's MCP menu over stdio (Model Context
-Protocol). The token comes from the NYAWIT_MCP_TOKEN environment
-variable in the configuration copied from that menu. Agents have no
-other door: run/docs/git above are for humans.
+Protocol). Like PhotoCraft, it reads agent-connection.json before
+every tool call: while the Nyawit API window is open and agents are
+allowed, tools work in that window and changes appear live;
+otherwise it serves headless. --headless always serves without a
+window; --when-closed overrides the menu's choice for a closed
+app; --bridge points at a running app's server explicitly. The
+app itself also serves MCP over HTTP on loopback (address and
+token in its MCP menu). Agents have no other door: run/docs/git
+above are for humans.
 
 Git actions, on a workspace or collection folder that is a git
 repository; PATH is that folder and defaults to the current folder:
@@ -106,7 +112,7 @@ pub(crate) enum Command {
     Run(Box<RunOptions>),
     Docs(Box<DocsOptions>),
     Git(Box<GitOptions>),
-    Mcp,
+    Mcp(McpOptions),
     Help,
     Version,
 }
@@ -346,7 +352,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
         Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
         Some("git") => parse_git(args).map(|options| Command::Git(Box::new(options))),
-        Some("mcp") => Ok(Command::Mcp),
+        Some("mcp") => parse_mcp(args).map(Command::Mcp),
         Some("-h" | "--help" | "help") => Ok(Command::Help),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
@@ -1075,4 +1081,53 @@ mod tests {
             "--path needs a value"
         );
     }
+}
+
+/// `mcp` options, the `PhotoCraft` spellings.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct McpOptions {
+    /// Always headless, whatever the menu says.
+    pub headless: bool,
+    /// `launch`, `headless` or `error` while the app is closed.
+    pub when_closed: Option<String>,
+    /// Explicit `127.0.0.1:PORT` of a running app's server.
+    pub bridge: Option<String>,
+}
+
+fn parse_mcp(args: impl IntoIterator<Item = String>) -> Result<McpOptions, String> {
+    let mut options = McpOptions::default();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--headless" => options.headless = true,
+            "--when-closed" => {
+                let value = args
+                    .next()
+                    .ok_or("--when-closed needs launch, headless or error")?;
+                if !matches!(value.as_str(), "launch" | "headless" | "error") {
+                    return Err(format!(
+                        "--when-closed '{value}' is not launch, headless or error"
+                    ));
+                }
+                options.when_closed = Some(value);
+            }
+            "--bridge" => {
+                options.bridge = Some(args.next().ok_or("--bridge needs 127.0.0.1:PORT")?);
+            }
+            other if other.starts_with("--when-closed=") => {
+                let value = other.trim_start_matches("--when-closed=").to_owned();
+                if !matches!(value.as_str(), "launch" | "headless" | "error") {
+                    return Err(format!(
+                        "--when-closed '{value}' is not launch, headless or error"
+                    ));
+                }
+                options.when_closed = Some(value);
+            }
+            other if other.starts_with("--bridge=") => {
+                options.bridge = Some(other.trim_start_matches("--bridge=").to_owned());
+            }
+            other => return Err(format!("unknown mcp option '{other}'")),
+        }
+    }
+    Ok(options)
 }

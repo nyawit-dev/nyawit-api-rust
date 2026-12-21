@@ -198,6 +198,10 @@ pub struct AppState {
     pub settings_page: Option<crate::ui::settings::Page>,
     /// Draft allowed-hosts text per MCP collection handle, while typing.
     pub mcp_hosts_drafts: std::collections::HashMap<String, String>,
+    /// This window's MCP server URL, once it is listening.
+    pub mcp_server_url: Option<String>,
+    /// Last agent seen through the MCP server (name, last tool).
+    pub mcp_agent: Option<(String, String)>,
     pub export_dialog_collection: Option<String>,
     /// The open runner dialog (collection or flow run), if any. Its
     /// rendering rides `export_dialog_collection`'s modal slot, but the

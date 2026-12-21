@@ -44,14 +44,39 @@ memutuskan Git/commit/push. AI tidak punya tool untuk semua itu — bukan
 dilarang oleh prompt, melainkan tool-nya memang tidak ada di registry. Apa
 yang tidak ada tidak bisa dilanggar.
 
-### 1.3 MCP satu-satunya jalur AI
+### 1.3 MCP satu-satunya jalur AI — logika PhotoCraft
 
-- Satu-satunya pintu AI adalah MCP server Nyawit API, dijalankan dengan
-  perintah `nyawit-cli mcp` lewat *stdio* (proses lokal di mesin yang sama,
-  tidak ada port jaringan yang dibuka).
-- Tidak ada jalur CLI untuk AI dan tidak ada *JSON control channel* terpisah.
-  Agent tidak diarahkan memakai CLI sebagai jalan pintas melewati menu MCP,
-  izin, dan audit log.
+Logikanya meniru PhotoCraft, dibangun sendiri dengan pembatas di atas:
+
+- **Aplikasi sendiri yang menjadi MCP server.** Selama jendela Nyawit API
+  terbuka, aplikasi melayani agent di *loopback* (`127.0.0.1`, port bawaan
+  47821, atau port bebas lain bila port itu terpakai): MCP *streamable HTTP*
+  di `http://127.0.0.1:<port>/mcp` dengan token Bearer dari menu MCP, plus
+  *control channel* JSON per baris di port yang sama untuk keadaan UI dan
+  screenshot. Alamat dan token ditampilkan di **Settings > AI / MCP** untuk
+  disalin ke konfigurasi agent.
+- **Satu command registry.** GUI, server MCP aplikasi, control channel, dan
+  bridge stdio semuanya menjalankan registry tool yang sama lewat pemeriksa
+  izin yang sama. Apa yang bisa diklik manusia di ranah collection, itu yang
+  bisa dipanggil AI — tidak lebih.
+- **Bridge stdio menemukan jendela terbuka.** `nyawit-cli mcp` membaca
+  `agent-connection.json` di data lokal aplikasi sebelum setiap panggilan
+  tool. Bila aplikasi terbuka dan agent diizinkan, tool bekerja di jendela
+  yang terbuka: perubahan AI langsung terlihat di layar Anda, tab dan sidebar
+  ter-reload, dan tool UI (`ui.inspect`, `ui.screenshot`) menjawab. Bila
+  aplikasi tertutup, perilaku sesuai pilihan Anda di menu MCP: bekerja
+  *headless* (bawaan), membuka aplikasi lalu menjembatani ke sana, atau
+  meminta agent menyuruh Anda membuka aplikasi. `--headless` selalu memaksa
+  tanpa jendela; `--when-closed launch|headless|error` menimpa pilihan menu;
+  `--bridge 127.0.0.1:<port>` menunjuk server aplikasi yang berjalan secara
+  eksplisit. Sesi yang sudah headless tetap headless sampai agent
+  me-restart-nya, supaya dokumen tidak berpindah di bawah agent.
+- **Konfigurasi agent tidak memuat port/token untuk jalur stdio.** Bridge
+  membaca alamat dan token dari data lokal aplikasi, jadi konfigurasi tetap
+  bekerja sesudah aplikasi restart atau pindah port. Jalur HTTP langsung
+  memakai alamat dan token Bearer yang Anda salin dari menu.
+- Tidak ada jalur CLI untuk AI. Agent tidak diarahkan memakai CLI sebagai
+  jalan pintas melewati menu MCP, izin, dan audit log.
 - Setiap panggilan tool diperiksa ulang terhadap pilihan dan izin Anda di
   menu MCP **pada saat panggilan itu dijalankan**, bukan hanya saat sesi
   dimulai. Inilah yang membuat pencabutan centang langsung berlaku walaupun
@@ -73,10 +98,15 @@ berhubungan dengan AI adalah `nyawit-cli mcp`, yaitu MCP server itu sendiri,
 yang dijalankan oleh agent Anda memakai konfigurasi yang Anda salin dari menu
 MCP.
 
-### 1.5 Transport: dua era protokol, satu proses
+### 1.5 Transport: HTTP dari aplikasi, stdio bridge, dua era protokol
 
-MCP server melayani dua era protokol MCP dalam satu proses, diputuskan per
-request:
+Server aplikasi melayani MCP *streamable HTTP* (POST JSON-RPC ke `/mcp`,
+sesi lewat header `Mcp-Session-Id`, autentikasi Bearer, hanya loopback,
+Origin non-loopback ditolak) dan control channel JSON per baris di port yang
+sama (permintaan pertama wajib `auth` dengan token, lalu `engine.commands`,
+`engine.execute`, `ui.inspect`, `ui.screenshot`). Bridge stdio melayani
+agent yang hanya bisa menjalankan proses. Keduanya melayani dua era protokol
+MCP, diputuskan per request:
 
 - **Legacy** (`initialize`, protocol version `2025-11-25`, `2025-06-18`,
   `2025-03-26`, `2024-11-05`) — dipakai kebanyakan agent saat ini.
@@ -107,10 +137,13 @@ dalam sebuah collection.
    Bawaan saat baru dicentang: Baca dan Tulis boleh; Hapus dan Kirim tidak.
    Untuk menulis API docs, bawaan itu sudah cukup. Nyalakan Kirim hanya bila
    Anda mau AI menguji request sungguhan, dan isi allowed hosts seperlunya.
-5. **Salin konfigurasi MCP.** Tekan tombol salin konfigurasi di menu MCP.
-   Konfigurasi itu berisi perintah menjalankan MCP server (`nyawit-cli mcp`)
-   dan token lokal Anda di environment variable `NYAWIT_MCP_TOKEN`. Token
-   diterbitkan menu MCP; jangan bagikan konfigurasi ini ke orang lain.
+5. **Salin konfigurasi MCP.** Di menu MCP tampil alamat server aplikasi dan
+   tokennya. **Copy server configuration (HTTP)** menyalin konfigurasi
+   menunjuk server aplikasi yang sedang berjalan (alamat + token Bearer);
+   **Copy stdio configuration** menyalin konfigurasi bridge `nyawit-cli mcp`
+   tanpa port/token — bridge menemukan jendela terbuka sendiri, dan bekerja
+   headless bila aplikasi tertutup sesuai pilihan *When the app is closed* di
+   menu yang sama. Jangan bagikan konfigurasi berisi token ke orang lain.
 6. **Tempel ke agent.** Tempel konfigurasi ke agent pilihan Anda — contoh
    format untuk Claude Code, Claude Desktop, OpenCode, Cursor, dan VS Code ada
    di [bagian 3](#3-contoh-konfigurasi-mcp-untuk-agent-umum). Restart agent
@@ -145,12 +178,19 @@ untuk mencentang, mengubah izin, atau menghidupkan kembali aksesnya.
 
 ## 3. Contoh konfigurasi MCP untuk agent umum
 
-Isi konfigurasinya selalu sama di semua agent: perintah `nyawit-cli` dengan
-argumen `mcp`, dan token lokal dari menu MCP di environment variable
-`NYAWIT_MCP_TOKEN`. Yang berbeda hanya bentuk file konfigurasi tiap agent.
-Ganti `<token-dari-menu-mcp>` dengan token dari tombol salin konfigurasi di
-**Settings > AI / MCP** — jangan mengetik token karangan, token harus sama
-dengan yang diterbitkan menu MCP.
+Ada dua bentuk sambungan, keduanya ke registry dan pembatas yang sama:
+
+- **Server aplikasi (HTTP, jalur utama saat jendela terbuka):** agent
+  menyambung ke `http://127.0.0.1:47821/mcp` (alamat persisnya tampil di
+  menu MCP) dengan header `Authorization: Bearer <token-dari-menu-mcp>`.
+  Perubahan AI langsung terlihat di jendela Anda dan tool UI tersedia.
+- **Bridge stdio:** agent menjalankan `nyawit-cli mcp`. Konfigurasinya tidak
+  memuat port/token; bridge membaca `agent-connection.json` sebelum setiap
+  panggilan tool, menjembatani ke jendela terbuka bila ada, dan bekerja
+  headless bila aplikasi tertutup. Contoh stdio di bawah masih memuat
+  `NYAWIT_MCP_TOKEN` — itu didukung dan diperiksa ketat, tetapi boleh
+  dihilangkan; tanpa itu bridge memakai token menu MCP dari data lokal
+  aplikasi. Contoh HTTP per agent ada di akhir bagian ini.
 
 Catatan umum:
 
@@ -164,10 +204,10 @@ Catatan umum:
   ke Git, dan jangan bagikan ke orang lain. Bila token diduga bocor, terbitkan
   token baru dari menu MCP — token lama langsung tidak berlaku — lalu perbarui
   konfigurasi agent.
-- Mode *headless* bekerja tanpa GUI terbuka: MCP server membaca pilihan dan
+- Mode *headless* bekerja tanpa GUI terbuka: bridge membaca pilihan dan
   izin Anda dari data lokal aplikasi dan memeriksanya pada setiap panggilan
   tool. Jadi centang yang Anda cabut di menu MCP tetap memutus akses headless
-  pada panggilan berikutnya.
+  pada panggilan berikutnya. Tool UI disembunyikan di mode headless.
 
 ### 3.1 Claude Code
 
@@ -275,6 +315,28 @@ Di `.vscode/mcp.json` di workspace. Perhatikan kuncinya `servers` (bukan
 }
 ```
 
+### 3.6 Menyambung ke server aplikasi (HTTP)
+
+Jalur utama bila jendela Nyawit API terbuka. Alamat dan token persisnya ada
+di **Settings > AI / MCP**; tombol **Copy server configuration (HTTP)**
+menyalin bentuk JSON-nya. Per agent:
+
+- **Claude Code:**
+  `claude mcp add --transport http nyawit-api http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token-dari-menu-mcp>"`
+- **Cursor** (`.cursor/mcp.json`):
+  `{"mcpServers": {"nyawit-api": {"url": "http://127.0.0.1:47821/mcp", "headers": {"Authorization": "Bearer <token-dari-menu-mcp>"}}}}`
+- **VS Code** (`.vscode/mcp.json`):
+  `{"servers": {"nyawit-api": {"type": "http", "url": "http://127.0.0.1:47821/mcp", "headers": {"Authorization": "Bearer <token-dari-menu-mcp>"}}}}`
+- **OpenCode** (`opencode.json`):
+  `{"mcp": {"nyawit-api": {"type": "remote", "url": "http://127.0.0.1:47821/mcp", "headers": {"Authorization": "Bearer <token-dari-menu-mcp>"}, "enabled": true}}}`
+- **Claude Desktop** tidak menyambung HTTP lokal secara langsung; pakai
+  konfigurasi stdio di atas — bridge-nya tetap menjembatani ke jendela
+  terbuka, jadi hasilnya sama.
+
+Server hanya mendengarkan `127.0.0.1`; tidak ada akses dari mesin lain.
+Bila aplikasi ditutup, sambungan HTTP putus — agent stdio beralih headless
+sesuai pilihan Anda, agent HTTP harus menyambung lagi saat aplikasi dibuka.
+
 Setelah konfigurasi terpasang, minta agent memanggil `collection.list_allowed`
 untuk memastikan sambungan hidup dan collection Anda terlihat. Bila daftarnya
 kosong atau tool ditolak, lihat [bagian 8](#8-pemecahan-masalah).
@@ -283,11 +345,11 @@ kosong atau tool ditolak, lihat [bagian 8](#8-pemecahan-masalah).
 
 ## 4. Daftar tool
 
-Registry berisi **37 tool**. Nama tool berbahasa Inggris (standar yang
+Registry berisi **39 tool** (37 tool collection + 2 tool jendela terbuka). Nama tool berbahasa Inggris (standar yang
 diharapkan agent MCP); deskripsinya di bawah ini dalam Bahasa Indonesia.
 Kolom **Izin** adalah kelompok izin per collection yang dibutuhkan tool itu
 (lihat [bagian 5](#5-izin-per-collection)): **Baca**, **Tulis**, **Hapus**,
-atau **Kirim**. Tool Tulis dan Hapus juga ditolak bila collection dalam mode
+**Kirim**, atau **UI**. Tool Tulis dan Hapus juga ditolak bila collection dalam mode
 *read-only*.
 
 Hampir semua tool menerima parameter `collection` berisi *handle* dari
@@ -387,7 +449,17 @@ aktif Anda.
 |---|---|---|
 | `docs.generate` | Menulis dokumentasi HTML mandiri untuk collection ini ke path di dalamnya (misalnya `docs/api.html`). Kredensial termasking di halaman. | Tulis |
 
-### 4.8 Yang sengaja tidak ada
+### 4.8 Jendela terbuka (hanya saat aplikasi berjalan)
+
+| Tool | Izin | Keterangan |
+| --- | --- | --- |
+| `ui.inspect` | UI | Keadaan jendela terbuka: status server, collection tercentang yang disebut, tab terbuka dan tab aktif. Tanpa path, tanpa secret. |
+| `ui.screenshot` | UI | Screenshot PNG jendela terbuka, supaya AI melihat hasil kerjanya seperti Anda melihatnya. |
+
+Keduanya hanya muncul dan bekerja saat jendela aplikasi terbuka dan izin
+**UI** collection itu Anda nyalakan. Di mode headless keduanya disembunyikan.
+
+### 4.9 Yang sengaja tidak ada
 
 Tool berikut **tidak ada di registry**, jadi tidak ada izin yang bisa
 membukanya:
@@ -712,10 +784,12 @@ Supaya tidak ada yang dikira bisa padahal belum:
   `{{token}}`; menandai variabel sebagai secret dan mengisi nilainya Anda
   lakukan di GUI. Nilai secret tidak pernah keluar ke AI, termasuk lewat
   hasil kirim request, curl, docs, dan audit log.
-- **Tool GUI belum ada.** AI belum bisa melihat jendela aplikasi yang terbuka,
-  membuka tab, atau mengambil screenshot. Izin UI di menu MCP dicadangkan
-  untuk tahap itu; saat ini belum ada tool yang membutuhkannya. AI bekerja
-  pada file collection lewat MCP, dan Anda melihat hasilnya di GUI.
+- **Tool UI hanya melihat, tidak menggerakkan.** `ui.inspect` dan
+  `ui.screenshot` menunjukkan jendela terbuka; AI tidak bisa mengklik,
+  mengetik, atau membuka tab lewat tool. Perubahan AI masuk lewat tool
+  collection dan langsung ter-reload di jendela; bila ada edit tab Anda yang
+  belum tersimpan, reload ditahan dan status bar memberitahu, supaya edit
+  Anda tidak tertimpa.
 - **AI tidak membuat collection dan tidak memilih collection.** Anda membuat
   collection-nya dulu (boleh kosong), mencentangnya di menu MCP, barulah AI
   mengisi isinya.
@@ -725,5 +799,6 @@ Supaya tidak ada yang dikira bisa padahal belum:
 - **Kirim request dibatasi host.** Tanpa izin Kirim dan allowed hosts dari
   Anda, AI tidak bisa mengirim request ke server mana pun selain — bila Kirim
   menyala — localhost.
-- **Satu mesin, stdio saja.** MCP server dijalankan agent di mesin yang sama
-  lewat stdio. Tidak ada server jaringan, tidak ada akses dari mesin lain.
+- **Satu mesin, loopback saja.** Server aplikasi hanya mendengarkan
+  `127.0.0.1` dan menolak Host/Origin non-loopback. Tidak ada akses dari
+  mesin lain, dan tidak ada broker/proxy jarak jauh yang didukung.

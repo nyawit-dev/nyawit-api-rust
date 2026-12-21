@@ -1489,6 +1489,30 @@ pub enum AppMsg {
         dir: std::path::PathBuf,
         changed: usize,
     },
+    /// The GUI's own MCP/control server is listening at this URL.
+    McpServerStarted(String),
+    /// An AI agent connected or ran a tool through the MCP server;
+    /// a mutating success reloads the workspace so the change is
+    /// visible on screen at once.
+    McpAgentActivity {
+        tool: String,
+        ok: bool,
+        mutating: bool,
+        agent: Option<String>,
+        collection: Option<String>,
+    },
+    /// A live-window tool (`ui.inspect` / `ui.screenshot`) from an
+    /// agent; answered from the real window state.
+    McpUiRequest {
+        method: String,
+        collection: String,
+        reply: nyawit_commands::UiReply,
+    },
+    /// The window screenshot an agent asked for, ready to encode.
+    McpScreenshotReady {
+        reply: nyawit_commands::UiReply,
+        screenshot: Option<iced::window::Screenshot>,
+    },
     /// A status-bar toast timed out. Carries the text it was shown for, so a
     /// newer message that replaced it in the meantime is left alone.
     DismissStatus(String),
@@ -1569,8 +1593,12 @@ pub enum SettingsMsg {
     McpPermissionToggled(String, McpPermission),
     /// The allowed-hosts text for a collection (by handle), typed.
     McpAllowedHostsChanged(String, String),
-    /// Copy the MCP configuration JSON for an AI agent.
+    /// Copy the HTTP MCP configuration (this app's own server).
     McpCopyConfig,
+    /// Copy the stdio MCP configuration (`nyawit-cli mcp` bridge).
+    McpCopyStdioConfig,
+    /// What `nyawit-cli mcp` does while the app is closed.
+    McpWhenClosedChanged(String),
     /// Issue a fresh token; the old one stops working at once.
     McpRegenerateToken,
     /// Disconnect every AI session and uncheck every collection.
@@ -1584,6 +1612,7 @@ pub enum McpPermission {
     Write,
     Delete,
     Send,
+    Ui,
     ReadOnly,
 }
 

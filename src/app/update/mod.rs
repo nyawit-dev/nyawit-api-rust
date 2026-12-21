@@ -44,6 +44,10 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 crate::message::AppMsg::BootLoaded
                     | crate::message::AppMsg::SpinnerTick
                     | crate::message::AppMsg::WindowCloseRequested(_)
+                    | crate::message::AppMsg::McpServerStarted(_)
+                    | crate::message::AppMsg::McpAgentActivity { .. }
+                    | crate::message::AppMsg::McpUiRequest { .. }
+                    | crate::message::AppMsg::McpScreenshotReady { .. }
             ) | Message::Window(_)
                 | Message::ModifiersChanged(_)
                 // The startup `.bru` migration dialog answers while the
@@ -190,6 +194,10 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::SpinnerTick
                 | crate::message::AppMsg::BootLoaded
                 | crate::message::AppMsg::WorkspaceFilesChanged { .. }
+                | crate::message::AppMsg::McpServerStarted(_)
+                | crate::message::AppMsg::McpAgentActivity { .. }
+                | crate::message::AppMsg::McpUiRequest { .. }
+                | crate::message::AppMsg::McpScreenshotReady { .. }
                 | crate::message::AppMsg::MenuToggled(_)
                 | crate::message::AppMsg::MenuDismissed
                 | crate::message::AppMsg::TabStripScrolled { .. }

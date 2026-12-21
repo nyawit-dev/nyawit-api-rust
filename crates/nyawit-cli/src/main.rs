@@ -58,7 +58,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Ok(Command::Mcp) => match mcp::run() {
+        Ok(Command::Mcp(options)) => match mcp::run(&options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("nyawit-cli: {e}");

@@ -22,10 +22,20 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     let config = nyawit_commands::load_config(&dir).unwrap_or_default();
     let audit = nyawit_commands::audit_tail(&dir, 5);
     let last = audit.last();
+    let server = state
+        .mcp_server_url
+        .clone()
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}/mcp", config.control_port));
+    let agent = state.mcp_agent.as_ref().map_or_else(
+        || "no agent connected yet".to_owned(),
+        |(name, last)| format!("{name} connected, last tool: {last}"),
+    );
     let status = if !config.enabled {
-        "Off — every AI tool call is refused".to_owned()
+        format!("Off — every AI tool call is refused. Server: {server} ({agent})")
     } else if config.collections.is_empty() {
-        "On, but no collection is checked — an agent sees nothing".to_owned()
+        format!(
+            "On, but no collection is checked — an agent sees nothing. Server: {server} ({agent})"
+        )
     } else {
         format!(
             "On — {} collection(s) allowed{}",
@@ -63,11 +73,19 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 button_on(
                     t,
                     Surface::Raised,
-                    "Copy MCP configuration",
+                    "Copy server configuration (HTTP)",
                     Variant::Primary,
                     Size::Regular
                 )
                 .on_press(Message::Settings(SettingsMsg::McpCopyConfig)),
+                button_on(
+                    t,
+                    Surface::Raised,
+                    "Copy stdio configuration",
+                    Variant::Secondary,
+                    Size::Regular
+                )
+                .on_press(Message::Settings(SettingsMsg::McpCopyStdioConfig)),
                 button_on(
                     t,
                     Surface::Raised,
@@ -88,6 +106,28 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .spacing(SPACE_MD),
         ),
     ];
+    items.push(section(
+        t,
+        "Server address & token",
+        format!(
+            "While this window is open it serves MCP itself at {server} (loopback only). Bearer token: {}",
+            if config.token.is_empty() {
+                "not issued yet — copy a configuration to issue one".to_owned()
+            } else {
+                config.token.clone()
+            }
+        ),
+        column![
+            hint(t, "When the app is closed, `nyawit-cli mcp` should:"),
+            row![
+                when_closed_chip(t, &config.when_closed, "headless", "Work headless"),
+                when_closed_chip(t, &config.when_closed, "launch", "Open this app"),
+                when_closed_chip(t, &config.when_closed, "error", "Ask me to open it"),
+            ]
+            .spacing(SPACE_XS),
+        ]
+        .spacing(SPACE_MD),
+    ));
 
     let mut collection_rows: Vec<Element<'a, Message>> = Vec::new();
     for collection in &state.collections {
@@ -163,6 +203,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     chip("Write", p.write && !p.read_only, McpPermission::Write),
                     chip("Delete", p.delete && !p.read_only, McpPermission::Delete),
                     chip("Send", p.send, McpPermission::Send),
+                    chip("UI", p.ui, McpPermission::Ui),
                     chip("Read-only", p.read_only, McpPermission::ReadOnly),
                 ]
                 .spacing(SPACE_XS),
@@ -267,4 +308,49 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     );
     let _ = (TEXT_MD, LINE_MD, SPACE_XL, Space::new());
     rows(t, items)
+}
+
+fn when_closed_chip<'a>(
+    t: &'static Tokens,
+    current: &str,
+    value: &'static str,
+    label: &'static str,
+) -> Element<'a, Message> {
+    let on = current == value;
+    iced::widget::button(
+        text(label)
+            .size(TEXT_SM)
+            .line_height(line(LINE_SM))
+            .color(if on {
+                t.on_accent
+            } else {
+                t.on_raised.text_muted
+            }),
+    )
+    .on_press(Message::Settings(SettingsMsg::McpWhenClosedChanged(
+        value.to_owned(),
+    )))
+    .padding([SPACE_XS, SPACE_MD])
+    .style(move |_, status| {
+        let hovered = matches!(
+            status,
+            iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+        );
+        iced::widget::button::Style {
+            background: Some(Background::Color(if on {
+                t.accent_fill
+            } else if hovered {
+                t.on_raised.hover
+            } else {
+                t.on_raised.selected
+            })),
+            text_color: t.text,
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    })
+    .into()
 }

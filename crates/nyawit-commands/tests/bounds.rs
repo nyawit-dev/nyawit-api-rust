@@ -51,6 +51,8 @@ fn fixture(test: &str) -> Fixture {
         token: "test-token".to_owned(),
         enabled: true,
         generation: 0,
+        control_port: 0,
+        when_closed: "headless".to_owned(),
         collections: vec![AllowedCollection {
             handle: handle.clone(),
             name: "API Docs".to_owned(),

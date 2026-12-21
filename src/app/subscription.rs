@@ -148,6 +148,16 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
             workspace_watch_stream,
         ));
     }
+    // The GUI's own MCP/control server, PhotoCraft-style: while the
+    // window is open it serves agents itself on loopback and
+    // publishes agent-connection.json; tool activity and UI
+    // requests arrive here as messages so changes show live.
+    all.push(Subscription::run_with(
+        McpServerDir {
+            dir: super::update::settings::mcp_dir(state),
+        },
+        mcp_server_stream,
+    ));
     all.push(
         iced::window::resize_events()
             .map(|(_, size)| Message::Window(crate::message::WindowMsg::Resized(size))),
@@ -738,4 +748,60 @@ mod tests {
         let close = Event::Window(window::Event::CloseRequested);
         assert!(window_keys(close, event::Status::Ignored, id).is_some());
     }
+}
+
+/// Identity for the MCP server subscription: the app-data dir whose
+/// `mcp.json` holds the human's choices.
+#[derive(Hash)]
+struct McpServerDir {
+    dir: std::path::PathBuf,
+}
+
+fn mcp_server_stream(server: &McpServerDir) -> impl iced::futures::Stream<Item = Message> + use<> {
+    let dir = server.dir.clone();
+    iced::stream::channel(
+        256,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+            let activity_tx = tx.clone();
+            let on_activity: nyawit_commands::ActivityHandler =
+                std::sync::Arc::new(move |activity| {
+                    let _ = activity_tx.send(Message::App(AppMsg::McpAgentActivity {
+                        tool: activity.tool,
+                        ok: activity.ok,
+                        mutating: activity.mutating,
+                        agent: activity.agent,
+                        collection: activity.collection,
+                    }));
+                });
+            let ui_tx = tx.clone();
+            let ui: nyawit_commands::UiHandler = std::sync::Arc::new(move |request| {
+                let (reply, rx) = nyawit_commands::UiReply::new();
+                ui_tx
+                    .send(Message::App(AppMsg::McpUiRequest {
+                        method: request.method,
+                        collection: request.collection,
+                        reply,
+                    }))
+                    .map_err(|_| "the Nyawit API window is closing".to_owned())?;
+                rx.recv_timeout(std::time::Duration::from_secs(60))
+                    .map_err(|_| "the window did not answer in time".to_owned())?
+            });
+            match nyawit_commands::start_gui_server(dir, ui, on_activity) {
+                Ok(server) => {
+                    let _ = output
+                        .send(Message::App(AppMsg::McpServerStarted(server.url)))
+                        .await;
+                }
+                Err(e) => {
+                    eprintln!("nyawit: MCP server could not start: {e}");
+                }
+            }
+            while let Some(message) = rx.recv().await {
+                if output.send(message).await.is_err() {
+                    break;
+                }
+            }
+        },
+    )
 }

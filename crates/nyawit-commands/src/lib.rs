@@ -11,10 +11,16 @@
 //! values and request credentials are masked in every result, and an
 //! agent may only write credentials as `{{variable}}` references.
 
+mod gui_server;
 mod ops;
+mod protocol;
 mod registry;
 mod send;
 
+pub use gui_server::{GuiServer, start_gui_server, start_gui_server_on};
+pub use protocol::{
+    Activity, ActivityHandler, UiHandler, UiReply, UiRequest, handle_message, is_ui_tool,
+};
 pub use registry::{ToolDef, tools};
 
 use std::fs;
@@ -30,6 +36,16 @@ pub const CONFIG_FILE: &str = "mcp.json";
 pub const AUDIT_FILE: &str = "mcp-audit.jsonl";
 /// Environment variable the MCP configuration passes the token in.
 pub const TOKEN_ENV: &str = "NYAWIT_MCP_TOKEN";
+/// The connection file the open GUI publishes in app data, like
+/// `PhotoCraft`'s `agent-connection.json`: where its MCP/control
+/// server listens and the token for it. Owner-only on Unix. The
+/// stdio bridge re-reads it before every tool call, so the agent's
+/// configuration holds no port or token and keeps working across
+/// app restarts.
+pub const CONNECTION_FILE: &str = "agent-connection.json";
+/// Default loopback port of the GUI's MCP/control server. When it is
+/// taken the app falls back to any free port and publishes that.
+pub const DEFAULT_PORT: u16 = 47821;
 /// Environment variable overriding the app-data directory (tests, and a
 /// human pointing an agent at a second install). The token and the
 /// collection choices still have to exist there, made by a human.
@@ -48,7 +64,8 @@ pub struct Permissions {
     pub delete: bool,
     /// Send requests / run the runner (still host-checked).
     pub send: bool,
-    /// GUI tools (stage 4); no tool needs it yet.
+    /// Live-window tools (`ui.inspect`, `ui.screenshot`) against
+    /// this collection while the app is open.
     pub ui: bool,
     /// Refuses every mutating command whatever the groups say.
     pub read_only: bool,
@@ -96,6 +113,66 @@ pub struct McpConfig {
     pub collections: Vec<AllowedCollection>,
     /// Bumped by Disconnect: sessions started before it are refused.
     pub generation: u64,
+    /// Loopback port the open GUI serves MCP/control on; 0 means any
+    /// free port (the menu shows the address actually bound).
+    #[serde(default = "default_port")]
+    pub control_port: u16,
+    /// What `nyawit-cli mcp` does while the app is closed:
+    /// "headless" (serve without a window), "launch" (start the app
+    /// and bridge to it) or "error" (tell the agent to ask the user
+    /// to open it). The human picks in the MCP menu.
+    #[serde(default = "default_when_closed")]
+    pub when_closed: String,
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+
+fn default_when_closed() -> String {
+    "headless".to_owned()
+}
+
+/// Where the open GUI is serving agents, published in
+/// [`CONNECTION_FILE`] while it runs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentConnection {
+    /// Streamable-HTTP MCP endpoint, e.g. `http://127.0.0.1:47821/mcp`.
+    pub mcp_url: String,
+    /// Loopback `host:port` of the same server (control channel).
+    pub control: String,
+    pub port: u16,
+    pub pid: u32,
+    /// Bearer token for the server. The file is owner-only; the
+    /// token alone opens no collection — the checked list does.
+    pub token: String,
+}
+
+/// Publishes the connection file atomically, owner-only on Unix.
+pub fn save_connection(dir: &Path, connection: &AgentConnection) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let path = dir.join(CONNECTION_FILE);
+    let tmp = dir.join(format!("{CONNECTION_FILE}.tmp-{}", std::process::id()));
+    let text = serde_json::to_string_pretty(connection).map_err(|e| e.to_string())?;
+    {
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options
+            .open(&tmp)
+            .map_err(|e| format!("cannot write connection file: {e}"))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| format!("cannot write connection file: {e}"))?;
+    }
+    fs::rename(&tmp, &path).map_err(|e| format!("cannot write connection file: {e}"))
+}
+
+/// The published connection, if the GUI wrote one. It may be stale
+/// (the app closed); callers prove liveness by connecting.
+pub fn load_connection(dir: &Path) -> Option<AgentConnection> {
+    let text = fs::read_to_string(dir.join(CONNECTION_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 impl Default for McpConfig {
@@ -105,6 +182,8 @@ impl Default for McpConfig {
             enabled: true,
             collections: Vec::new(),
             generation: 0,
+            control_port: DEFAULT_PORT,
+            when_closed: default_when_closed(),
         }
     }
 }
@@ -336,15 +415,70 @@ impl Executor {
         })
     }
 
+    /// An executor bound to a known config generation (an HTTP MCP
+    /// session): Disconnect bumps the generation and this session's
+    /// calls are refused from then on.
+    pub fn with_generation(dir: PathBuf, generation: u64) -> Self {
+        Self { dir, generation }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn state_dir(&self) -> &Path {
         &self.dir
     }
 
-    /// Runs one tool. Errors are agent-actionable messages; the MCP
-    /// layer returns them as tool errors, not protocol errors.
-    pub fn execute(&self, tool: &str, args: &Value) -> Result<Value, String> {
+    /// Runs a live-window tool (`ui.inspect`, `ui.screenshot`): the
+    /// same config, collection and permission checks as every tool,
+    /// then the window answers. The UI permission is per collection,
+    /// like every other group.
+    pub fn execute_ui(&self, tool: &str, args: &Value, ui: &UiHandler) -> Result<Value, String> {
         let started = nyawit_core::time::now_millis();
-        let result = self.execute_inner(tool, args);
+        let result = self.execute_ui_inner(tool, args, ui);
+        self.audit_call(started, tool, args, &result);
+        result
+    }
+
+    fn execute_ui_inner(&self, tool: &str, args: &Value, ui: &UiHandler) -> Result<Value, String> {
+        let config = self.checked_config()?;
+        let handle = args
+            .get("collection")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                "missing required argument 'collection' (a handle from collection.list_allowed)"
+                    .to_owned()
+            })?;
+        let allowed = config
+            .collections
+            .iter()
+            .find(|c| c.handle == handle)
+            .ok_or_else(|| {
+                format!("collection '{handle}' is not allowed; call collection.list_allowed")
+            })?;
+        check_permission(Group::Ui, &allowed.permissions, tool)?;
+        ui(UiRequest {
+            method: tool.to_owned(),
+            collection: handle.to_owned(),
+        })
+    }
+
+    fn checked_config(&self) -> Result<McpConfig, String> {
+        let config = load_config(&self.dir)?;
+        if !config.enabled {
+            return Err("MCP access is switched off in the Nyawit API MCP menu".to_owned());
+        }
+        if config.generation != self.generation {
+            return Err(
+                "the user disconnected this AI session in the MCP menu; reconnect with a fresh configuration"
+                    .to_owned(),
+            );
+        }
+        Ok(config)
+    }
+
+    fn audit_call(&self, started: i64, tool: &str, args: &Value, result: &Result<Value, String>) {
         let collection = args
             .get("collection")
             .and_then(Value::as_str)
@@ -360,6 +494,14 @@ impl Executor {
                 "args": args,
             }),
         );
+    }
+
+    /// Runs one tool. Errors are agent-actionable messages; the MCP
+    /// layer returns them as tool errors, not protocol errors.
+    pub fn execute(&self, tool: &str, args: &Value) -> Result<Value, String> {
+        let started = nyawit_core::time::now_millis();
+        let result = self.execute_inner(tool, args);
+        self.audit_call(started, tool, args, &result);
         result
     }
 
@@ -368,16 +510,7 @@ impl Executor {
             .into_iter()
             .find(|def| def.name == tool)
             .ok_or_else(|| format!("unknown tool '{tool}'"))?;
-        let config = load_config(&self.dir)?;
-        if !config.enabled {
-            return Err("MCP access is switched off in the Nyawit API MCP menu".to_owned());
-        }
-        if config.generation != self.generation {
-            return Err(
-                "the user disconnected this AI session in the MCP menu; reconnect with a fresh configuration"
-                    .to_owned(),
-            );
-        }
+        let config = self.checked_config()?;
         if tool == "collection.list_allowed" {
             return Ok(json!({
                 "collections": config.collections.iter().map(|c| json!({
@@ -388,6 +521,7 @@ impl Executor {
                         "write": c.permissions.write && !c.permissions.read_only,
                         "delete": c.permissions.delete && !c.permissions.read_only,
                         "send": c.permissions.send,
+                        "ui": c.permissions.ui,
                         "read_only": c.permissions.read_only,
                         "allowed_hosts": c.permissions.allowed_hosts,
                     },
@@ -426,6 +560,8 @@ pub enum Group {
     Write,
     Delete,
     Send,
+    /// Live-window tools; needs the per-collection UI permission.
+    Ui,
 }
 
 fn check_permission(group: Group, permissions: &Permissions, tool: &str) -> Result<(), String> {
@@ -434,6 +570,7 @@ fn check_permission(group: Group, permissions: &Permissions, tool: &str) -> Resu
         Group::Write => permissions.write && !permissions.read_only,
         Group::Delete => permissions.delete && !permissions.read_only,
         Group::Send => permissions.send,
+        Group::Ui => permissions.ui && permissions.read,
     };
     if allowed {
         Ok(())

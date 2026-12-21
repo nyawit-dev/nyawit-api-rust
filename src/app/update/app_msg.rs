@@ -1,4 +1,6 @@
+use base64::Engine as _;
 use iced::Task;
+use image::ImageEncoder as _;
 use nyawit_core::script::run_tests_scoped;
 use nyawit_core::store::HistoryStore;
 
@@ -499,7 +501,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 let status = loaded.status_message.clone();
                 let storage_error = registry_error.or_else(|| loaded.storage_error.clone());
                 let dir = state.workspace_dir.clone();
+                let mcp_server_url = state.mcp_server_url.take();
+                let mcp_agent = state.mcp_agent.take();
                 super::workspaces::apply(state, loaded, dir);
+                state.mcp_server_url = mcp_server_url;
+                state.mcp_agent = mcp_agent;
                 state.storage_error = storage_error;
                 state.status_message = status;
                 state.git_repos = crate::services::repos::load(&state.data_dir);
@@ -639,6 +645,144 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     }
                 }
             }
+        }
+        AppMsg::McpServerStarted(url) => {
+            state.mcp_server_url = Some(url);
+        }
+        AppMsg::McpAgentActivity {
+            tool,
+            ok,
+            mutating,
+            agent,
+            collection,
+        } => {
+            if tool == "initialize" {
+                let name = agent.unwrap_or_else(|| "AI agent".to_owned());
+                state.mcp_agent = Some((name.clone(), tool));
+                state.status_message = Some(format!("{name} connected via MCP"));
+                state.notifications.push(super::super::Notification {
+                    text: format!("{name} connected via MCP"),
+                    read: false,
+                });
+            } else {
+                if let Some((_, last)) = &mut state.mcp_agent {
+                    last.clone_from(&tool);
+                }
+                if ok && mutating {
+                    // The agent changed files in an allowed
+                    // collection: reload now so the human watches it
+                    // happen, unless unsaved tab edits would be
+                    // overwritten — then say so, like the watcher.
+                    let dirty = state.tabs.tabs.iter().any(|t| t.modified);
+                    if dirty || state.modal_open() {
+                        state.status_message = Some(format!(
+                            "AI agent ran {tool} — files changed on disk; reload after saving your edits"
+                        ));
+                    } else if super::workspaces::reload_workspace_data(state) {
+                        // Open the collection the agent touched, so
+                        // the human watches the change land.
+                        if let Some(handle) = &collection {
+                            let ids: Vec<String> = state
+                                .folder_collections
+                                .iter()
+                                .filter(|(_, root)| nyawit_commands::handle_for(root) == *handle)
+                                .map(|(id, _)| id.clone())
+                                .collect();
+                            for id in ids {
+                                state.sidebar.expanded.insert(id);
+                            }
+                        }
+                        state.status_message =
+                            Some(format!("AI agent ran {tool} — workspace reloaded"));
+                        return super::git_branch_task(state);
+                    }
+                }
+            }
+        }
+        AppMsg::McpUiRequest {
+            method,
+            collection,
+            reply,
+        } => {
+            if state.boot_loading {
+                reply.send(Err(
+                    "the Nyawit API window is still loading; retry in a moment".to_owned(),
+                ));
+                return Task::none();
+            }
+            if method == "ui.screenshot" {
+                return iced::window::oldest()
+                    .then(|id| match id {
+                        Some(id) => iced::window::screenshot(id).map(Some),
+                        None => iced::Task::done(None),
+                    })
+                    .map(move |screenshot| {
+                        Message::App(AppMsg::McpScreenshotReady {
+                            reply: reply.clone(),
+                            screenshot,
+                        })
+                    });
+            }
+            let dir = super::settings::mcp_dir(state);
+            let config = nyawit_commands::load_config(&dir).unwrap_or_default();
+            let allowed = config
+                .collections
+                .iter()
+                .find(|c| c.handle == collection)
+                .map(|c| {
+                    serde_json::json!({
+                        "handle": c.handle,
+                        "name": c.name,
+                        "permissions": {
+                            "read": c.permissions.read,
+                            "write": c.permissions.write && !c.permissions.read_only,
+                            "delete": c.permissions.delete && !c.permissions.read_only,
+                            "send": c.permissions.send,
+                            "ui": c.permissions.ui,
+                            "read_only": c.permissions.read_only,
+                        },
+                    })
+                });
+            reply.send(Ok(serde_json::json!({
+                "app": "Nyawit API",
+                "version": env!("CARGO_PKG_VERSION"),
+                "window_open": true,
+                "mcp_server_url": state.mcp_server_url,
+                "agent": state.mcp_agent.as_ref().map(|(name, last)| {
+                    serde_json::json!({"name": name, "last_tool": last})
+                }),
+                "collection": allowed,
+                "tabs": state.tabs.tabs.iter().enumerate().map(|(index, tab)| {
+                    serde_json::json!({
+                        "title": tab.title,
+                        "method": format!("{:?}", tab.method),
+                        "active": index == state.tabs.active,
+                        "modified": tab.modified,
+                    })
+                }).collect::<Vec<_>>(),
+                "settings_open": state.settings_page.is_some(),
+            })));
+        }
+        AppMsg::McpScreenshotReady { reply, screenshot } => {
+            let result = screenshot
+                .ok_or_else(|| "no window to screenshot".to_owned())
+                .and_then(|shot| {
+                    let mut png = Vec::new();
+                    image::codecs::png::PngEncoder::new(&mut png)
+                        .write_image(
+                            &shot.rgba,
+                            shot.size.width,
+                            shot.size.height,
+                            image::ExtendedColorType::Rgba8,
+                        )
+                        .map_err(|e| format!("screenshot encode failed: {e}"))?;
+                    Ok(serde_json::json!({
+                        "width": shot.size.width,
+                        "height": shot.size.height,
+                        "png_base64": base64::engine::general_purpose::STANDARD.encode(png),
+                    }))
+                });
+            reply.send(result);
         }
         AppMsg::Noop => {}
     }

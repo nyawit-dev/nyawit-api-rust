@@ -147,6 +147,20 @@ pub fn tools() -> Vec<ToolDef> {
             input_schema: schema(json!({}), &[]),
         },
         ToolDef {
+            name: "ui.inspect",
+            title: "Inspect the open window",
+            description: "Live state of the open Nyawit API window: server status, the allowed collection you name, open tabs and the active tab. Only available while the app window is open and the user enabled the UI permission for this collection. No paths, no secrets.",
+            group: Group::Ui,
+            input_schema: schema(with_collection(json!({})), &["collection"]),
+        },
+        ToolDef {
+            name: "ui.screenshot",
+            title: "Screenshot the open window",
+            description: "PNG screenshot of the open Nyawit API window, so you can see your changes as the user sees them. Only available while the app window is open and the user enabled the UI permission for this collection.",
+            group: Group::Ui,
+            input_schema: schema(with_collection(json!({})), &["collection"]),
+        },
+        ToolDef {
             name: "collection.info",
             title: "Collection info",
             description: "Name, docs, tags, folder/request counts and collection environments of one allowed collection.",

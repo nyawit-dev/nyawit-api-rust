@@ -1,44 +1,60 @@
-//! `nyawit-cli mcp`: the MCP server an AI agent connects to. This is
-//! the only door an agent has into Nyawit API — the human checks
-//! collections in the app's MCP menu, copies the configuration, and
-//! the agent works inside those collections through tools. The CLI's
-//! other commands stay human-only; there is no CLI path for an agent
-//! to call the registry.
+//! `nyawit-cli mcp`: the stdio MCP server an AI agent connects to,
+//! with the `PhotoCraft` logic built our way. It re-reads
+//! `agent-connection.json` before every tool call: while the Nyawit
+//! API window is open and the human allows agents in the MCP menu,
+//! tool calls bridge to the app's own MCP server and work in the
+//! live window — changes appear on the human's screen at once, and
+//! the UI tools answer. Otherwise it serves headless from the same
+//! command registry, with the same bounds: only collections the
+//! human checked, permissions per collection re-checked per call,
+//! secrets never out, workspace and Git the human's. The agent's
+//! configuration holds no port or token, so it keeps working when
+//! the app restarts or moves ports.
 //!
-//! Transport is stdio, one JSON-RPC 2.0 message per line. Both MCP
-//! eras are served in one process, decided per request: legacy
-//! (`initialize`, protocol ≤ 2025-11-25) and modern (2026-07-28,
-//! `server/discover`, per-request `_meta`). Stdout carries only MCP
-//! messages; anything human-readable goes to stderr.
+//! `--headless` always serves without a window. `--when-closed
+//! launch|headless|error` decides a closed app (the menu's choice
+//! otherwise). `--bridge 127.0.0.1:PORT` points at a running app
+//! explicitly. The CLI's other commands stay human-only; there is
+//! no CLI path for an agent to call the registry.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::time::Duration;
 
-use nyawit_commands::{Executor, Group, TOKEN_ENV, load_config, state_dir, token_valid, tools};
+use nyawit_commands::{
+    AgentConnection, Executor, TOKEN_ENV, handle_message, load_config, load_connection, state_dir,
+    token_valid,
+};
 use serde_json::{Value, json};
 
-const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const MODERN_VERSION: &str = "2026-07-28";
-const INSTRUCTIONS: &str = "You are connected to Nyawit API. You may only work inside the collections the user checked in the app's MCP menu; call collection.list_allowed first. Build API docs as folders, requests (credentials only as {{variables}}), examples, docs and tests inside an allowed collection. The workspace, other collections, secrets and Git belong to the user and have no tools.";
+use crate::args::McpOptions;
 
-pub(crate) fn run() -> Result<(), String> {
+pub(crate) fn run(options: &McpOptions) -> Result<(), String> {
     let dir = state_dir();
-    let config = load_config(&dir)?;
-    let presented = std::env::var(TOKEN_ENV).ok();
-    if !token_valid(&config, presented.as_deref()) {
-        // Still speak MCP so the agent gets a clear, actionable error
-        // instead of a dead process, but every tool is refused.
-        eprintln!(
-            "nyawit-cli mcp: token missing or invalid; copy a fresh configuration from the Nyawit API MCP menu"
-        );
-        return serve(None);
-    }
-    let executor = Executor::new(dir)?;
-    serve(Some(&executor))
+    serve(&dir, options)
 }
 
-fn serve(executor: Option<&Executor>) -> Result<(), String> {
+/// The token this bridge presents: the environment's when the
+/// copied configuration carries one (validated strictly), else the
+/// menu's own from app data — the consent is the human's switch and
+/// checked collections, exactly as `PhotoCraft`'s connection file.
+fn presented_token(dir: &Path) -> Option<String> {
+    if let Ok(token) = std::env::var(TOKEN_ENV)
+        && !token.trim().is_empty()
+    {
+        return Some(token);
+    }
+    load_config(dir).ok().map(|config| config.token)
+}
+
+fn serve(dir: &Path, options: &McpOptions) -> Result<(), String> {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
+    // A session that went headless stays headless until the client
+    // restarts it, so documents don't move under the agent.
+    let mut headless = options.headless;
+    let mut launched = false;
     for line in stdin.lock().lines() {
         let line = line.map_err(|e| format!("cannot read stdin: {e}"))?;
         if line.trim().is_empty() {
@@ -65,39 +81,168 @@ fn serve(executor: Option<&Executor>) -> Result<(), String> {
             )?;
             continue;
         }
-        let id = message.get("id").cloned();
-        let Some(method) = message.get("method").and_then(Value::as_str) else {
-            if let Some(id) = id {
-                respond(&mut stdout, &error(&id, -32600, "missing method"))?;
-            }
-            continue;
-        };
-        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
-        let modern = params
-            .get("_meta")
-            .and_then(|meta| meta.get("io.modelcontextprotocol/protocolVersion"))
-            .is_some();
-        // Notifications are never answered.
-        let Some(id) = id else {
-            continue;
-        };
-        let reply = handle(executor, method, &params, modern);
-        let reply = match reply {
-            Ok(result) => {
-                let mut result = result;
-                if modern && result.is_object() {
-                    result["resultType"] = json!("complete");
-                    result["_meta"] = json!({
-                        "io.modelcontextprotocol/serverInfo": server_info(),
-                    });
+        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        let is_call = method == "tools/call";
+        // Bridge decision, re-read before every tool call (and at
+        // initialize, so the window shows the agent connecting).
+        if !headless && (is_call || method == "initialize") {
+            if let Some(reply) = bridge(dir, options, &message) {
+                if let Some(reply) = reply {
+                    respond(&mut stdout, &reply)?;
                 }
-                json!({"jsonrpc": "2.0", "id": id, "result": result})
+                continue;
             }
-            Err((code, message)) => error(&id, code, &message),
+            // No live window answered.
+            if is_call {
+                match when_closed(dir, options).as_str() {
+                    "error" => {
+                        if let Some(id) = message.get("id") {
+                            respond(
+                                &mut stdout,
+                                &json!({
+                                    "jsonrpc": "2.0", "id": id,
+                                    "result": tool_error("Nyawit API is closed and the user chose to be asked: ask them to open the app, then retry."),
+                                }),
+                            )?;
+                        }
+                        continue;
+                    }
+                    "launch" if !launched => {
+                        launched = true;
+                        if launch_app() {
+                            // Wait briefly for the window to publish
+                            // its connection, then bridge this call.
+                            for _ in 0..50 {
+                                std::thread::sleep(Duration::from_millis(200));
+                                if let Some(reply) = bridge(dir, options, &message) {
+                                    if let Some(reply) = reply {
+                                        respond(&mut stdout, &reply)?;
+                                    }
+                                    break;
+                                }
+                            }
+                            if load_connection(dir).is_some() {
+                                continue;
+                            }
+                        }
+                        headless = true;
+                    }
+                    _ => headless = true,
+                }
+            }
+        }
+        // Headless: the same registry, no UI tools.
+        let config = load_config(dir).unwrap_or_default();
+        let token = presented_token(dir);
+        let executor = if token_valid(&config, token.as_deref()) {
+            Executor::new(dir.to_path_buf()).ok()
+        } else {
+            None
         };
-        respond(&mut stdout, &reply)?;
+        if let Some(reply) = handle_message(executor.as_ref(), &message, None, None) {
+            respond(&mut stdout, &reply)?;
+        }
     }
     Ok(())
+}
+
+fn when_closed(dir: &Path, options: &McpOptions) -> String {
+    options
+        .when_closed
+        .clone()
+        .or_else(|| load_config(dir).ok().map(|config| config.when_closed))
+        .unwrap_or_else(|| "headless".to_owned())
+}
+
+/// Starts the GUI beside this CLI, detached, as a double-click
+/// would. Only ever on a tool call, never at client start.
+fn launch_app() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let app = dir.join(if cfg!(windows) {
+        "nyawit.exe"
+    } else {
+        "nyawit"
+    });
+    if !app.exists() {
+        return false;
+    }
+    std::process::Command::new(app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+/// Forwards one message to the open window's MCP server.
+/// `None` = no live window (serve headless); `Some(None)` = a
+/// notification the window accepted; `Some(Some(reply))` = its reply.
+/// Once connected and sent, a failure is reported, never retried
+/// headless — the tool may already have run in the window.
+fn bridge(dir: &Path, options: &McpOptions, message: &Value) -> Option<Option<Value>> {
+    let (host_port, token) = if let Some(bridge) = &options.bridge {
+        (bridge.clone(), presented_token(dir)?)
+    } else {
+        let connection: AgentConnection = load_connection(dir)?;
+        // The menu's current token wins over the published one, so
+        // rotating the token never strands the bridge.
+        let token = presented_token(dir).unwrap_or(connection.token);
+        (connection.control, token)
+    };
+    if !host_port.starts_with("127.0.0.1:") && !host_port.starts_with("localhost:") {
+        return None;
+    }
+    let addr: std::net::SocketAddr = host_port.replace("localhost", "127.0.0.1").parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+    let body = message.to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host_port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return Some(message.get("id").map(|id| {
+            error(
+                id,
+                -32000,
+                "the open Nyawit API window did not answer; check it is still running",
+            )
+        }));
+    }
+    let mut raw = String::new();
+    if stream.read_to_string(&mut raw).is_err() {
+        return Some(message.get("id").map(|id| {
+            error(id, -32000, "the open Nyawit API window did not answer; the tool may have run — inspect before retrying")
+        }));
+    }
+    let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+        return Some(
+            message
+                .get("id")
+                .map(|id| error(id, -32000, "bad reply from the open window")),
+        );
+    };
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0);
+    if status == 202 {
+        return Some(None);
+    }
+    match serde_json::from_str::<Value>(body) {
+        Ok(reply) => Some(Some(reply)),
+        Err(_) => Some(
+            message
+                .get("id")
+                .map(|id| error(id, -32000, "bad reply from the open window")),
+        ),
+    }
 }
 
 fn respond(stdout: &mut impl Write, message: &Value) -> Result<(), String> {
@@ -113,119 +258,6 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
         "id": id,
         "error": {"code": code, "message": message},
     })
-}
-
-fn server_info() -> Value {
-    json!({
-        "name": "nyawit-api",
-        "title": "Nyawit API",
-        "version": env!("CARGO_PKG_VERSION"),
-    })
-}
-
-fn handle(
-    executor: Option<&Executor>,
-    method: &str,
-    params: &Value,
-    modern: bool,
-) -> Result<Value, (i64, String)> {
-    match method {
-        "initialize" => {
-            let requested = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .unwrap_or(LEGACY_VERSIONS[0]);
-            let version = if LEGACY_VERSIONS.contains(&requested) {
-                requested
-            } else {
-                LEGACY_VERSIONS[0]
-            };
-            Ok(json!({
-                "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": server_info(),
-                "instructions": INSTRUCTIONS,
-            }))
-        }
-        "server/discover" => {
-            let requested = params
-                .get("_meta")
-                .and_then(|meta| meta.get("io.modelcontextprotocol/protocolVersion"))
-                .and_then(Value::as_str)
-                .unwrap_or(MODERN_VERSION);
-            if requested != MODERN_VERSION {
-                return Err((
-                    -32022,
-                    format!("unsupported protocol version; supported: {MODERN_VERSION}"),
-                ));
-            }
-            Ok(json!({
-                "supportedVersions": [MODERN_VERSION],
-                "capabilities": {"tools": {"listChanged": false}},
-                "instructions": INSTRUCTIONS,
-                "ttlMs": 300000,
-                "cacheScope": "private",
-            }))
-        }
-        "ping" => {
-            if modern {
-                Err((-32601, "ping was removed in 2026-07-28".to_owned()))
-            } else {
-                Ok(json!({}))
-            }
-        }
-        "tools/list" => {
-            let mut result = json!({
-                "tools": tools().into_iter().map(|tool| json!({
-                    "name": tool.name,
-                    "title": tool.title,
-                    "description": tool.description,
-                    "inputSchema": tool.input_schema,
-                    "annotations": {
-                        "readOnlyHint": tool.group == Group::Read,
-                        "destructiveHint": tool.group == Group::Delete,
-                        "idempotentHint": tool.group == Group::Read,
-                        "openWorldHint": tool.group == Group::Send,
-                    },
-                })).collect::<Vec<_>>(),
-            });
-            if modern {
-                result["ttlMs"] = json!(300000);
-                result["cacheScope"] = json!("private");
-            }
-            Ok(result)
-        }
-        "tools/call" => {
-            let name = params
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or((-32602, "missing tool name".to_owned()))?;
-            if !tools().iter().any(|tool| tool.name == name) {
-                return Err((-32602, format!("unknown tool '{name}'")));
-            }
-            let arguments = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            let Some(executor) = executor else {
-                return Ok(tool_error(
-                    "not connected: the MCP token is missing or invalid. Ask the user to open the Nyawit API MCP menu, check a collection, and copy a fresh MCP configuration.",
-                ));
-            };
-            match executor.execute(name, &arguments) {
-                Ok(data) => Ok(json!({
-                    "content": [{
-                        "type": "text",
-                        "text": serde_json::to_string_pretty(&data).unwrap_or_default(),
-                    }],
-                    "structuredContent": data,
-                    "isError": false,
-                })),
-                Err(message) => Ok(tool_error(&message)),
-            }
-        }
-        other => Err((-32601, format!("method not found: {other}"))),
-    }
 }
 
 fn tool_error(message: &str) -> Value {
