@@ -23,6 +23,18 @@ pub fn vertical<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) ->
     styled(t, content, Direction::Vertical(bar()))
 }
 
+/// Like [`vertical`], but the scroller stays visible at rest. For pages
+/// whose content continues below the fold with nothing else hinting at
+/// it — the Settings dialog hid its bar entirely, so the collection
+/// list under AI / MCP looked like it did not exist.
+pub fn visible<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
+    Scrollable::with_direction(content, Direction::Vertical(bar()))
+        .style(move |_: &Theme, status| style_with_rest(t, status, REST_ALPHA))
+}
+
+/// Opacity of the scroller at rest for [`visible`].
+const REST_ALPHA: f32 = 0.45;
+
 /// Scrolls with the wheel and trackpad but never draws a bar, not even on
 /// hover, and reserves no gutter.
 pub fn hidden<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
@@ -59,8 +71,12 @@ fn bar() -> Scrollbar {
 /// Invisible at rest, muted over the area, full strength on the scroller
 /// itself and while dragging it.
 pub fn style(t: &Tokens, status: Status) -> scrollable::Style {
+    style_with_rest(t, status, 0.0)
+}
+
+fn style_with_rest(t: &Tokens, status: Status, rest: f32) -> scrollable::Style {
     let (vertical, horizontal) = match status {
-        Status::Active { .. } => (0.0, 0.0),
+        Status::Active { .. } => (rest, rest),
         Status::Hovered {
             is_vertical_scrollbar_hovered,
             is_horizontal_scrollbar_hovered,
