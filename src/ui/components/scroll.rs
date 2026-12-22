@@ -5,10 +5,11 @@
 //! iced gives a style no clock, so the scroller appears and hides with the
 //! hover instead of fading.
 
+use iced::widget::container;
 use iced::widget::scrollable::{
     self, AutoScroll, Direction, Rail, Scrollable, Scrollbar, Scroller, Status,
 };
-use iced::{Background, Border, Color, Element, Shadow, Theme};
+use iced::{Background, Border, Color, Element, Padding, Shadow, Theme};
 
 use crate::ui::theme::Tokens;
 
@@ -27,10 +28,22 @@ pub fn vertical<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) ->
 /// whose content continues below the fold with nothing else hinting at
 /// it — the Settings dialog hid its bar entirely, so the collection
 /// list under AI / MCP looked like it did not exist.
+///
+/// A bar that is always drawn must not float over the content: the
+/// content keeps a right gutter the bar sits in, so switches and text
+/// at the right edge are never covered by it.
 pub fn visible<'a, M: 'a>(t: &'a Tokens, content: impl Into<Element<'a, M>>) -> Scrollable<'a, M> {
+    let content = container(content).padding(Padding {
+        right: GUTTER,
+        ..Padding::ZERO
+    });
     Scrollable::with_direction(content, Direction::Vertical(bar()))
         .style(move |_: &Theme, status| style_with_rest(t, status, REST_ALPHA))
 }
+
+/// Right gutter [`visible`] reserves for its bar: the scroller, its
+/// inset, and clear space between the bar and the content.
+const GUTTER: f32 = SCROLLER_WIDTH + INSET + 6.0;
 
 /// Opacity of the scroller at rest for [`visible`].
 const REST_ALPHA: f32 = 0.45;
