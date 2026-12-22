@@ -143,16 +143,26 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     .into()
 }
 
+/// Warna tombol jendela mengikuti macOS, sesuai permintaan Tuan:
+/// minimize kuning, maximize biru, close merah. Layout dan ukurannya
+/// tidak berubah, hanya warnanya.
+#[cfg(not(target_os = "macos"))]
+const MAC_YELLOW: iced::Color = iced::Color::from_rgb8(0xFE, 0xBC, 0x2E);
+#[cfg(not(target_os = "macos"))]
+const MAC_BLUE: iced::Color = iced::Color::from_rgb8(0x0A, 0x84, 0xFF);
+#[cfg(not(target_os = "macos"))]
+const MAC_RED: iced::Color = iced::Color::from_rgb8(0xFF, 0x5F, 0x57);
+
 /// Minimize, maximize/restore and close, each a full-height square.
 #[cfg(not(target_os = "macos"))]
-fn window_controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let control = |glyph: iced::widget::Text<'a>, msg: WindowMsg, danger: bool| {
+fn window_controls<'a>(state: &'a AppState, _t: &'a Tokens) -> Element<'a, Message> {
+    let control = |glyph: iced::widget::Text<'a>, msg: WindowMsg, color: iced::Color| {
         button(container(glyph.size(ICON_LG)).center(Length::Fill))
             .on_press(Message::Window(msg))
             .width(TAB_STRIP_HEIGHT)
             .height(HEIGHT)
             .padding(0)
-            .style(move |_, status| window_control_style(t, status, danger))
+            .style(move |_, status| window_control_style(status, color))
     };
     let maximize = if state.chrome.maximized {
         icons::restore()
@@ -160,29 +170,24 @@ fn window_controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
         icons::maximize()
     };
     row![
-        control(icons::minimize(), WindowMsg::Minimize, false),
-        control(maximize, WindowMsg::ToggleMaximize, false),
-        control(icons::close(), WindowMsg::Close, true),
+        control(icons::minimize(), WindowMsg::Minimize, MAC_YELLOW),
+        control(maximize, WindowMsg::ToggleMaximize, MAC_BLUE),
+        control(icons::close(), WindowMsg::Close, MAC_RED),
     ]
     .into()
 }
 
 #[cfg(not(target_os = "macos"))]
 fn window_control_style(
-    t: &Tokens,
     status: iced::widget::button::Status,
-    danger: bool,
+    color: iced::Color,
 ) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let hovered = matches!(status, Status::Hovered | Status::Pressed);
-    let (background, text_color) = match (hovered, danger) {
-        (true, true) => (Some(t.status.error), iced::Color::WHITE),
-        (true, false) => (Some(t.hover), t.text),
-        (false, _) => (None, t.text_muted),
-    };
+    let background = hovered.then(|| Background::Color(iced::Color { a: 0.18, ..color }));
     iced::widget::button::Style {
-        background: background.map(Background::Color),
-        text_color,
+        background,
+        text_color: color,
         ..Default::default()
     }
 }
