@@ -1295,38 +1295,62 @@
 
   <div class="rm-grid">
     <div class="rm-group">
-      <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Protokol &amp; format</span></div>
+      <div class="rm-head"><div class="rm-dot rd-proto"></div><span>Baru rilis dan berikutnya</span></div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">GraphQL</div><span class="rm-chip ch-ship">Rilis 0.3.15</span></div>
-        <div class="rm-item-d">Jenis body GraphQL dengan pane Query dan Variables. Kesadaran skema GraphQL (autocomplete &amp; validasi) masih direncanakan.</div>
+        <div class="rm-item-top">
+          <div class="rm-item-t">Agent AI lewat MCP</div>
+          <span class="rm-chip ch-ship">Rilis 0.8.0</span>
+        </div>
+        <div class="rm-item-d">Aplikasi yang terbuka adalah MCP server (mati secara default, hanya loopback); agent hanya bekerja di collection yang dicentang, dengan izin per collection.</div>
       </div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">gRPC</div><span class="rm-chip ch-plan">Engine unary tersedia</span></div>
-        <div class="rm-item-d">Panel gRPC dengan reflection + panggilan unary dinamis sudah tersedia. Streaming belum didukung.</div>
+        <div class="rm-item-top">
+          <div class="rm-item-t">Workspace YAML Bruno/OpenCollection</div>
+          <span class="rm-chip ch-ship">Rilis 0.6.0</span>
+        </div>
+        <div class="rm-item-d">Workspace dan collection terbuka langsung di Bruno dan di sini, tanpa id di file; folder <code>.bru</code> lama terbuka dengan migrasi opsional.</div>
       </div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">Collection runner</div><span class="rm-chip ch-ship">CLI 0.4.0</span></div>
-        <div class="rm-item-d"><code>nyawit-cli run</code> mengirim seluruh koleksi secara berurutan dan mencetak setiap hasil. Runner yang sama juga tersedia di dalam aplikasi (menu <em>Run collection</em> pada koleksi) dengan ekspor laporan HTML/JUnit.</div>
+        <div class="rm-item-top">
+          <div class="rm-item-t">Git gaya Android Studio</div>
+          <span class="rm-chip ch-ship">Rilis 0.7.0</span>
+        </div>
+        <div class="rm-item-d">Panel Commit ramping, grafik Log di panel sendiri, branch di status bar, tab diff lebar penuh yang bisa diedit.</div>
       </div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">Impor OpenAPI YAML</div><span class="rm-chip ch-ship">Rilis 0.3.15</span></div>
-        <div class="rm-item-d">Pemilih file impor menerima spesifikasi Swagger/OpenAPI <code>.yaml</code>/<code>.yml</code>, bukan hanya <code>.json</code>.</div>
-      </div>
-    </div>
-
-    <div class="rm-group">
-      <div class="rm-head"><div class="rm-dot rd-script"></div><span>Engine scripting</span></div>
-      <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t"><a href="scripting.html#builtins"><code>contains</code></a></div><span class="rm-chip ch-ship">Rilis 0.3.13</span></div>
-        <div class="rm-item-d">Uji substring dan keanggotaan di script pre-request dan test. Pada objek, menguji apakah sebuah kunci ada.</div>
+        <div class="rm-item-top">
+          <div class="rm-item-t">Scripting JavaScript + Assert</div>
+          <span class="rm-chip ch-ship">Rilis 0.7.0</span>
+        </div>
+        <div class="rm-item-d">Script pre-request dan test JavaScript penuh dengan permukaan <code>bru.*</code> Bruno, plus tab Assert deklaratif.</div>
       </div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">Regex, hashing &amp; helper array/string</div><span class="rm-chip ch-ship">Rilis engine v0.2.0</span></div>
-        <div class="rm-item-d"><code>regex_match</code>/<code>regex_find</code>, <code>sha256</code>, HMAC, <code>json_get</code>, serta helper <code>len</code>/<code>join</code>/<code>first</code>/<code>last</code> dan string. Loop dan fungsi buatan pengguna sengaja tidak ada.</div>
+        <div class="rm-item-top">
+          <div class="rm-item-t">Kode generasi selain cURL</div>
+          <span class="rm-chip ch-ship">Sudah rilis</span>
+        </div>
+        <div class="rm-item-d">Ekspor request sebagai kode Shell, Go, Java, JavaScript, PHP, Python, atau Ruby.</div>
       </div>
       <div class="rm-item">
-        <div class="rm-item-top"><div class="rm-item-t">Kode generasi selain cURL</div><span class="rm-chip ch-plan">Direncanakan</span></div>
-        <div class="rm-item-d">Ekspor request sebagai kode untuk bahasa dan klien lain. Ekspor cURL sudah berfungsi hari ini.</div>
+        <div class="rm-item-top">
+          <div class="rm-item-t">Impor/ekspor HAR</div>
+          <span class="rm-chip ch-ship">Sudah rilis</span>
+        </div>
+        <div class="rm-item-d">File HTTP Archive bisa diimpor dan diekspor, secret termasking saat keluar.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top">
+          <div class="rm-item-t">Streaming gRPC</div>
+          <span class="rm-chip ch-plan">Direncanakan</span>
+        </div>
+        <div class="rm-item-d">Reflection dan panggilan unary dinamis sudah jalan; method streaming terdaftar tapi ditolak. Muat <code>.proto</code>/descriptor lokal, reflection v1alpha, metadata biner, dan custom CA menyusul.</div>
+      </div>
+      <div class="rm-item">
+        <div class="rm-item-top">
+          <div class="rm-item-t">Response besar dan raw body file</div>
+          <span class="rm-chip ch-plan">Direncanakan</span>
+        </div>
+        <div class="rm-item-d">Stream response besar langsung ke file dengan preview, dan kirim file sebagai raw body <code>application/octet-stream</code> tanpa multipart.</div>
       </div>
     </div>
   </div>

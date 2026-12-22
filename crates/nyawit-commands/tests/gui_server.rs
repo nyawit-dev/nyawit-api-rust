@@ -335,3 +335,86 @@ fn server_refuses_to_listen_while_off_and_stop_closes_the_port() {
     assert!(load_connection(&state).is_none(), "connection withdrawn");
     let _ = fs::remove_dir_all(&base);
 }
+
+fn raw(port: u16, request: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut raw = String::new();
+    let _ = stream.read_to_string(&mut raw);
+    raw
+}
+
+#[test]
+fn unauthenticated_delete_cannot_kill_a_session() {
+    let f = fixture("delete-auth");
+    let (_, session, _) = http(
+        f.port,
+        Some("test-token"),
+        None,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+    );
+    assert!(!session.is_empty());
+    // No token and wrong token: refused, session untouched.
+    for auth in ["", "Authorization: Bearer wrong\r\n"] {
+        let reply = raw(
+            f.port,
+            &format!(
+                "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{auth}Mcp-Session-Id: {session}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                f.port
+            ),
+        );
+        assert!(reply.contains("401"), "{reply}");
+    }
+    let (status, _, _) = http(
+        f.port,
+        Some("test-token"),
+        Some(&session),
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    );
+    assert_eq!(status, 200, "session must survive unauthenticated DELETE");
+    // The real token deletes it.
+    let reply = raw(
+        f.port,
+        &format!(
+            "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nMcp-Session-Id: {session}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            f.port
+        ),
+    );
+    assert!(reply.contains("204"), "{reply}");
+    let (status, _, _) = http(
+        f.port,
+        Some("test-token"),
+        Some(&session),
+        &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
+    );
+    assert_eq!(status, 404, "authenticated DELETE ends the session");
+}
+
+#[test]
+fn chunked_overflow_and_oversize_are_refused() {
+    let f = fixture("chunked");
+    for size in ["ffffffffffffffff", "1000001", "zz"] {
+        let reply = raw(
+            f.port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{size}\r\n",
+                f.port
+            ),
+        );
+        assert!(
+            !reply.contains("200"),
+            "chunk size {size} must be refused: {reply}"
+        );
+    }
+    // A well-formed chunked body still works.
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let reply = raw(
+        f.port,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer test-token\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+            f.port,
+            body.len()
+        ),
+    );
+    assert!(reply.contains("200"), "{reply}");
+}

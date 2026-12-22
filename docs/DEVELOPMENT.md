@@ -207,7 +207,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | Git identity | works | Settings → Git override, else the repo's resolved git config. No hardcoded fallback. |
 | Pre-request and test scripts | works | `nyawit_core::script::prepare` and `run_tests` run the global script, then the request's own, through the `nyawit-script` `Engine`, and apply the effects (`SetHeader`, `SetBody`, `SetEnv`, `Test`, `Log`). Variables are expanded after the pre-request scripts. Results and the Console show in the Tests tab. |
 | Scripting built-ins | works | `env`, `set_env`, `header`, `headers`, `set_header`, `cookie`, `body`, `set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`, `json_stringify`, AES-256-GCM, `sha256`/`sha256_b64`, `hmac_sha256`/`hmac_sha256_b64`, `regex_match`/`regex_find`, `json_get`, and the list/string helpers (`len`, `join`, `first`, `last`, `upper`, `lower`, `trim`, `replace`, `now_ms`, `now_s`) from engine v0.2.0. Structural `==`, nesting capped at 256, strings at 16 MiB. No loops or user-defined functions, by design. |
-| Command line runner | works | `nyawit-cli run`; see the crate table. Not in the release archives yet. |
+| Command line runner | works | `nyawit-cli run`; see the crate table. Shipped in the release archives. |
 | Self update | works | Checks GitHub releases, verifies the archive against `SHA256SUMS`, refuses a version that isn't newer, swaps the binary with `self_replace`, then offers a restart. |
 | Content-Type suggestions | works | A header row named `Content-Type` offers a list of 29 common values. |
 | Duplicate a request | works | "Duplicate" in a request's sidebar menu saves a copy into the same collection as `<name> copy` (numbered when taken), opens it, and starts a rename. `SavedRequest::duplicate_in` copies every field but the id. |
@@ -227,9 +227,13 @@ Most of this list is now covered by the file-workspace subsystem (`nyawit-store`
 - **Done (file-workspace) — stable ordering** via `sort_order` in every request and folder file, so commits stop churning when nothing really changed.
 - **Mostly done — treat secrets in query params.** Stripping now also blanks credential-named query params in rows and in the URL's own query string (`secrets.rs`). What remains is inherent: a secret under an innocent param name can't be told from a param.
 
-### 2. More import and export
+### 2. More import and export — mostly done
 
-Map OpenAPI security schemes to auth. Then HAR import, and HAR or OpenAPI export. An in-app collection runner can reuse the CLI's loop.
+Done: OpenAPI security schemes map to auth, HAR import and export
+(secret-masked), the in-app collection runner with JUnit/HTML/JSON reports
+and CSV/JSON data files, and code generation for seven language groups.
+Still open: OpenAPI export, and import fidelity for Postman/Insomnia
+descriptions and saved examples.
 
 ### 3. Variable scopes — done
 

@@ -18,6 +18,12 @@ pub struct SseEvent {
     pub id: Option<String>,
 }
 
+/// Largest single event the parser accumulates, counting every line of
+/// the event. A larger event is dropped whole (the stream stays usable
+/// for the next event) instead of growing memory without bound before
+/// the feed's own preview cap ever sees it.
+pub const MAX_SSE_EVENT_BYTES: usize = 1024 * 1024;
+
 impl Default for SseEvent {
     fn default() -> Self {
         Self {
@@ -43,8 +49,19 @@ pub struct SseParser {
     has_data: bool,
     /// The last valid `retry` value, in milliseconds.
     pub last_retry: Option<u64>,
-    /// Whether the stream's leading byte-order mark has been consumed.
+    /// Whether the stream's leading byte-order mark has been decided.
     started: bool,
+    /// A possible BOM prefix held back because it arrived split across
+    /// chunks: 1-2 bytes that could still complete the BOM.
+    bom_prefix: Vec<u8>,
+    /// Bytes accumulated for the event being built, all lines counted.
+    event_bytes: usize,
+    /// The current event exceeded [`MAX_SSE_EVENT_BYTES`] and is being
+    /// dropped until its blank line.
+    oversized: bool,
+    /// A single line exceeded the cap and is being dropped until its
+    /// newline; the rest of its event is dropped too.
+    discarding_line: bool,
 }
 
 impl SseParser {
@@ -54,26 +71,81 @@ impl SseParser {
 
     /// Feeds one chunk and returns every event it completes.
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+        let mut chunk = chunk;
         if !self.started {
-            // A UTF-8 BOM at the very start of the stream is not data. It
-            // may arrive split across chunks, so only strip a complete one.
-            let chunk = if chunk.starts_with(&[0xEF, 0xBB, 0xBF]) {
-                &chunk[3..]
-            } else {
-                chunk
-            };
-            self.started = true;
-            self.buffer.extend_from_slice(chunk);
-        } else {
-            self.buffer.extend_from_slice(chunk);
+            chunk = self.consume_bom(chunk);
         }
         let mut events = Vec::new();
-        while let Some(line) = self.next_line() {
-            if let Some(event) = self.line(&line) {
-                events.push(event);
+        // Process in slices so one huge chunk is never retained whole:
+        // complete lines drain as they arrive and an over-cap partial
+        // line is dropped instead of buffered.
+        while !chunk.is_empty() {
+            if self.discarding_line {
+                match chunk.iter().position(|&b| b == b'\n' || b == b'\r') {
+                    Some(end) if chunk[end] == b'\r' && end + 1 == chunk.len() => {
+                        // Might pair with a following LF; wait for it.
+                        return events;
+                    }
+                    Some(end) => {
+                        let skip = if chunk[end] == b'\r' && chunk[end + 1] == b'\n' {
+                            2
+                        } else {
+                            1
+                        };
+                        chunk = &chunk[end + skip..];
+                        self.discarding_line = false;
+                    }
+                    None => return events,
+                }
+                continue;
+            }
+            let take = chunk.len().min(64 * 1024);
+            self.buffer.extend_from_slice(&chunk[..take]);
+            chunk = &chunk[take..];
+            while let Some(line) = self.next_line() {
+                if let Some(event) = self.line(&line) {
+                    events.push(event);
+                }
+            }
+            if self.buffer.len() > MAX_SSE_EVENT_BYTES {
+                // One line alone is over the cap: drop it and the rest
+                // of its event, keep parsing after its blank line.
+                self.buffer.clear();
+                self.discarding_line = true;
+                self.oversized = true;
+                self.current = SseEvent::default();
+                self.has_data = false;
             }
         }
         events
+    }
+
+    /// Decides the leading BOM, which may arrive split across chunks.
+    /// Returns the part of `chunk` that is stream data; a chunk that is
+    /// only a possible BOM prefix is held back whole.
+    fn consume_bom<'a>(&mut self, chunk: &'a [u8]) -> &'a [u8] {
+        const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+        if self.bom_prefix.is_empty() && chunk.len() >= BOM.len() {
+            self.started = true;
+            return chunk.strip_prefix(&BOM).unwrap_or(chunk);
+        }
+        let mut held = std::mem::take(&mut self.bom_prefix);
+        let need = BOM.len() - held.len();
+        let take = chunk.len().min(need);
+        held.extend_from_slice(&chunk[..take]);
+        if held.len() < BOM.len() && BOM.starts_with(&held) {
+            // Still only a possible prefix: wait for the next chunk.
+            self.bom_prefix = held;
+            return &[];
+        }
+        self.started = true;
+        if held == BOM {
+            &chunk[take..]
+        } else {
+            // Not a BOM after all: the held bytes are stream data.
+            self.buffer.extend_from_slice(&held);
+            &chunk[take..]
+        }
     }
 
     /// Drops any incomplete line and undispatched event at end of stream.
@@ -83,6 +155,10 @@ impl SseParser {
         self.buffer.clear();
         self.current = SseEvent::default();
         self.has_data = false;
+        self.event_bytes = 0;
+        self.oversized = false;
+        self.discarding_line = false;
+        self.bom_prefix.clear();
     }
 
     /// The next complete line without its terminator, or `None` when the
@@ -112,6 +188,23 @@ impl SseParser {
 
     /// Handles one line; returns the dispatched event on a blank line.
     fn line(&mut self, line: &str) -> Option<SseEvent> {
+        if self.oversized {
+            if line.is_empty() {
+                self.oversized = false;
+                self.event_bytes = 0;
+                self.current = SseEvent::default();
+                self.has_data = false;
+            }
+            return None;
+        }
+        self.event_bytes = self.event_bytes.saturating_add(line.len() + 1);
+        if self.event_bytes > MAX_SSE_EVENT_BYTES {
+            // Drop this event whole; later events still parse.
+            self.oversized = true;
+            self.current = SseEvent::default();
+            self.has_data = false;
+            return None;
+        }
         if line.is_empty() {
             return self.dispatch();
         }
@@ -145,6 +238,7 @@ impl SseParser {
     }
 
     fn dispatch(&mut self) -> Option<SseEvent> {
+        self.event_bytes = 0;
         if !self.has_data {
             // Buffer-only events (id/event without data) still update the
             // persistent id per the standard; the spec keeps `id` across
@@ -278,6 +372,58 @@ mod tests {
     fn a_leading_bom_is_stripped() {
         let events = collect("\u{feff}data: hi\n\n");
         assert_eq!(events[0].data, "hi");
+    }
+
+    #[test]
+    fn a_bom_split_across_chunks_is_stripped() {
+        for split in 1..3 {
+            let mut parser = SseParser::new();
+            let bom = [0xEF, 0xBB, 0xBF];
+            assert!(parser.feed(&bom[..split]).is_empty());
+            let mut rest = bom[split..].to_vec();
+            rest.extend_from_slice(b"data: hi\n\n");
+            let events = parser.feed(&rest);
+            assert_eq!(events.len(), 1, "split at {split}");
+            assert_eq!(events[0].data, "hi");
+        }
+        // Byte by byte, then the data in its own chunk.
+        let mut parser = SseParser::new();
+        for byte in [0xEF, 0xBB, 0xBF] {
+            assert!(parser.feed(&[byte]).is_empty());
+        }
+        assert_eq!(parser.feed(b"data: hi\n\n")[0].data, "hi");
+    }
+
+    #[test]
+    fn an_oversized_event_is_dropped_and_the_next_event_parses() {
+        let mut parser = SseParser::new();
+        let big = format!("data: {}\n\n", "x".repeat(MAX_SSE_EVENT_BYTES));
+        assert!(parser.feed(big.as_bytes()).is_empty());
+        let events = parser.feed(b"data: after\n\n");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, "after");
+    }
+
+    #[test]
+    fn many_lines_over_the_cap_drop_the_event() {
+        let mut parser = SseParser::new();
+        let line = format!("data: {}\n", "y".repeat(64 * 1024));
+        let mut events = Vec::new();
+        for _ in 0..20 {
+            events.extend(parser.feed(line.as_bytes()));
+        }
+        events.extend(parser.feed(b"\ndata: after\n\n"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, "after");
+    }
+
+    #[test]
+    fn an_oversized_comment_line_does_not_break_the_stream() {
+        let mut parser = SseParser::new();
+        let big = format!(": {}\n\ndata: after\n\n", "z".repeat(MAX_SSE_EVENT_BYTES));
+        let events = parser.feed(big.as_bytes());
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, "after");
     }
 
     #[test]

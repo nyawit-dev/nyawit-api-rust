@@ -31,6 +31,8 @@ use crate::{
 };
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
+/// Longest request/header/chunk-size/trailer line accepted.
+const MAX_LINE: usize = 8 * 1024;
 
 /// The running server's address, for the MCP menu, plus the stop
 /// handle the GUI uses when the human switches AI access off:
@@ -212,6 +214,21 @@ fn http(shared: &Shared, stream: TcpStream) {
         .header("authorization")
         .and_then(|value| value.strip_prefix("Bearer ").map(str::trim))
         .map(str::to_owned);
+    // Authenticate before anything stateful: an unauthenticated
+    // DELETE must not be able to kill someone else's session.
+    let Some(executor) = authorized(shared, presented.as_deref()) else {
+        respond_http(
+            &mut stream,
+            401,
+            &rpc_error(
+                &Value::Null,
+                -32001,
+                "unauthorized: copy the MCP configuration from the Nyawit API MCP menu",
+            ),
+            None,
+        );
+        return;
+    };
     if request.method == "DELETE" {
         if let Some(session) = request.header("mcp-session-id")
             && let Ok(mut sessions) = shared.sessions.lock()
@@ -235,19 +252,6 @@ fn http(shared: &Shared, stream: TcpStream) {
         );
         return;
     }
-    let Some(executor) = authorized(shared, presented.as_deref()) else {
-        respond_http(
-            &mut stream,
-            401,
-            &rpc_error(
-                &Value::Null,
-                -32001,
-                "unauthorized: copy the MCP configuration from the Nyawit API MCP menu",
-            ),
-            None,
-        );
-        return;
-    };
     let message: Value = match serde_json::from_str(&request.body) {
         Ok(message) => message,
         Err(_) => {
@@ -316,9 +320,24 @@ impl HttpRequest {
     }
 }
 
+/// One line, at most [`MAX_LINE`] bytes; longer input is refused
+/// instead of buffered without bound.
+fn read_line_bounded(reader: &mut BufReader<TcpStream>, line: &mut String) -> Option<usize> {
+    line.clear();
+    let read = reader
+        .by_ref()
+        .take(MAX_LINE as u64 + 1)
+        .read_line(line)
+        .ok()?;
+    if read > MAX_LINE {
+        return None;
+    }
+    Some(read)
+}
+
 fn read_http_request(reader: &mut BufReader<TcpStream>) -> Option<HttpRequest> {
     let mut line = String::new();
-    if reader.read_line(&mut line).ok()? == 0 {
+    if read_line_bounded(reader, &mut line)? == 0 {
         return None;
     }
     let mut parts = line.split_whitespace();
@@ -326,8 +345,7 @@ fn read_http_request(reader: &mut BufReader<TcpStream>) -> Option<HttpRequest> {
     let path = parts.next()?.split('?').next().unwrap_or("/").to_owned();
     let mut headers = Vec::new();
     loop {
-        line.clear();
-        if reader.read_line(&mut line).ok()? == 0 || line == "\r\n" || line == "\n" {
+        if read_line_bounded(reader, &mut line)? == 0 || line == "\r\n" || line == "\n" {
             break;
         }
         if headers.len() > 100 {
@@ -374,26 +392,36 @@ fn read_chunked(reader: &mut BufReader<TcpStream>) -> Option<String> {
     let mut body = Vec::new();
     loop {
         let mut line = String::new();
-        reader.read_line(&mut line).ok()?;
+        read_line_bounded(reader, &mut line)?;
         let size = usize::from_str_radix(line.trim().split(';').next()?, 16).ok()?;
         if size == 0 {
             // Trailer headers end with a blank line.
+            let mut trailers = 0;
             loop {
-                line.clear();
-                if reader.read_line(&mut line).ok()? == 0 || line == "\r\n" || line == "\n" {
+                if read_line_bounded(reader, &mut line)? == 0 || line == "\r\n" || line == "\n" {
                     break;
+                }
+                trailers += 1;
+                if trailers > 100 {
+                    return None;
                 }
             }
             break;
         }
-        if body.len() + size > MAX_BODY {
+        // Checked: a crafted chunk size must not wrap the cap check
+        // or the resize below.
+        let end = body.len().checked_add(size)?;
+        if end > MAX_BODY {
             return None;
         }
         let start = body.len();
-        body.resize(start + size, 0);
+        body.resize(end, 0);
         reader.read_exact(&mut body[start..]).ok()?;
         let mut crlf = [0u8; 2];
         reader.read_exact(&mut crlf).ok()?;
+        if &crlf != b"\r\n" {
+            return None;
+        }
     }
     Some(String::from_utf8_lossy(&body).into_owned())
 }
@@ -452,7 +480,11 @@ fn control_channel(shared: &Shared, stream: TcpStream) {
     let mut executor: Option<Executor> = None;
     loop {
         let mut line = String::new();
-        match reader.read_line(&mut line) {
+        match reader
+            .by_ref()
+            .take(MAX_BODY as u64 + 1)
+            .read_line(&mut line)
+        {
             Ok(0) | Err(_) => return,
             Ok(_) if line.len() > MAX_BODY => return,
             Ok(_) => {}

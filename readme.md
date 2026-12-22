@@ -72,7 +72,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 | WebSocket support | Yes | Yes | No |
 | Git for collections | Yes (local + remote) | No | Yes |
 | Command palette | Yes | Yes | Yes |
-| Pre/post scripts | Yes (own Rust language, not JS) | Yes | Yes |
+| Pre/post scripts | Yes (JavaScript, plus assertions) | Yes | Yes |
 | Command line runner | Yes (`nyawit-cli`) | Yes (Newman) | Yes (Bruno CLI) |
 | Large response viewer | Yes | No | No |
 
@@ -80,12 +80,12 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 
 ### Interface
 
-- **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview, no Electron, no JavaScript runtime.
+- **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview and no Electron.
 - **The 0.4.0 layout.** Underline tabs, one URL field with the method inside it, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
 - **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
 - **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
-- **Sessions.** Open tabs, unsaved edits included, are saved in the background 1.5 s after you stop typing and come back on the next launch, with the layout, split, zoom and sidebar.
+- **Sessions.** Open tabs, unsaved edits included, come back on the next launch with the layout, split, zoom and sidebar. The session is written when you save it manually (Ctrl/Cmd+Shift+S or **Save Session** in the command palette) and when the app exits — there is no background autosave timer, and unsaved request edits stay unsaved until you save the request.
 - **Portable Linux build.** No WebKitGTK, GTK or pdfium dependency, so one binary runs on Debian, Arch, NixOS, immutable distros and minimal systems. HTML responses show as readable text.
 
 ### Requests and responses
@@ -99,7 +99,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. The URL bar shows the expanded URL under the field.
 - **WebSocket, SSE and gRPC.** Start one from the "+" menu on the tab strip, the sidebar New menu, or the command palette — or type a `ws://`, `sse://` or `grpc://` URL and the panel switches mode. The URL bar's protocol menu converts a tab between HTTP, WebSocket, SSE and gRPC. Binary frames show as size and hex, and the message list keeps the newest 1,000.
 - **Code editor.** Syntax highlighting and line numbers for the request body and the response, with full text selection.
-- **Scripting.** Pre-request and test scripts in a small language written in Rust. See [Scripting](#scripting).
+- **Scripting.** Pre-request and test scripts in full JavaScript, plus a declarative Assert tab. See [Scripting](#scripting).
 
 ### Import and export
 
@@ -146,20 +146,13 @@ Settings → About → Updates checks GitHub releases and installs a newer one i
 
 ![Nyawit API Scripting](docs/nyawit-scripting.png)
 
-Pre-request and test scripts run on [**nyawit-engine**](https://github.com/nyawit-dev/nyawit-engine), a small scripting language written in Rust for this app: not JavaScript, no `pm.*` API, no embedded runtime. A test script's assertions land in the response's **Tests** tab, with a selectable **Console** for anything you `print(...)`. **Global scripts** (Settings → General) run before every request's own scripts, so common setup isn't copied into each request.
-
-A pre-request script's `set_env` applies to the request it runs for, so a `{{token}}` it sets is the one that is sent. In a test script, `body()` returns the body that was sent, including `set_body` changes.
-
-You get `env`/`set_env`, `header`/`headers`/`set_header`, `cookie`, `body`/`set_body`, `url`, `test`, `print`, `contains`, base64, `jwt_decode`, `json_parse`/`json_stringify`, and AES-256-GCM. `==` compares lists and objects by content. `contains` covers keyword checks:
-
-```
-test("no stack trace leaked", !contains(response.text(), "panicked at"))
-test("user is an admin", contains(response.json().roles, "admin"))
-```
-
-It is a substring test on a string, a membership test on a list and a key test on an object. `haystack.contains(needle)` is the same function.
-
-Full grammar, built-ins, limits, and a copy-pasteable **LLM prompt** that writes scripts for you: [nyawit-dev.github.io/nyawit-api-rust/scripting.html](https://nyawit-dev.github.io/nyawit-api-rust/scripting.html).
+Pre-request and test scripts are full JavaScript with Bruno's `bru.*`, `req.*`
+and `res.*` surface, plus `test(...)`/`expect(...)` assertions that land in
+the response's **Tests** tab and a **Console** for `console.log(...)`. A
+declarative **Assert** tab covers checks that need no code. **Global
+scripts** (Settings → General) run before every request's own scripts, so
+common setup isn't copied into each request. Scripts from the older
+built-in language still run.
 
 ## Command line
 
@@ -288,7 +281,7 @@ cargo test --workspace
 - **Collection version control.** git2 (vendored libgit2 and OpenSSL) for local commits, and your system git for remotes.
 - **Code editor and highlighting.** Every editor surface — request body, GraphQL, scripts, response viewer, examples, Git diff and the gRPC request JSON — uses [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components), Nyawit Dev's own editor and component library, through an iced adapter themed from the app.
 - **Self update.** self-replace.
-- **Scripting.** [nyawit-engine](https://github.com/nyawit-dev/nyawit-engine), its own crate, not JS or QuickJS.
+- **Scripting.** Full JavaScript (`bru.*`/`req.*`/`res.*`) through rquickjs in `nyawit-script`; the older built-in language still runs for old scripts.
 
 ## Documentation
 

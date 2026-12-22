@@ -221,26 +221,85 @@ fn last_response_path(state_dir: &Path, handle: &str) -> PathBuf {
     state_dir.join(format!("mcp-last-response-{handle}.json"))
 }
 
-fn record_last_response(state_dir: &Path, handle: &str, path: &str, outcome: &Value) {
+/// Most request paths whose last response is kept per collection.
+const MAX_LAST_RESPONSES: usize = 128;
+/// Largest last-response file kept per collection; the oldest
+/// entries are evicted to stay under it.
+const MAX_LAST_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Records one path's last response, bounded: at most
+/// [`MAX_LAST_RESPONSES`] paths and [`MAX_LAST_RESPONSE_BYTES`] on
+/// disk, oldest evicted first. A failure is returned, never
+/// swallowed, so the caller can surface it in the tool result.
+fn record_last_response(
+    state_dir: &Path,
+    handle: &str,
+    path: &str,
+    outcome: &Value,
+) -> Result<(), String> {
     let file = last_response_path(state_dir, handle);
     let mut map: serde_json::Map<String, Value> = std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
+    // Monotonic stamp: wall time alone ties on rapid sends, and
+    // eviction must know which entry is truly oldest.
+    let recorded_at = map
+        .values()
+        .filter_map(|value| value.get("recorded_at").and_then(Value::as_u64))
+        .max()
+        .map_or(1, |max| max + 1);
     map.insert(
         path.to_owned(),
         json!({
             "status": outcome["status"],
             "headers": outcome["headers"],
             "body": outcome["body"],
+            "recorded_at": recorded_at,
         }),
     );
-    let _ = std::fs::create_dir_all(state_dir);
-    let _ = std::fs::write(&file, Value::Object(map).to_string());
+    // Evict oldest (legacy entries without a stamp count as oldest)
+    // until both caps hold; the entry just recorded stays.
+    loop {
+        let text = Value::Object(map.clone()).to_string();
+        if map.len() <= MAX_LAST_RESPONSES && text.len() <= MAX_LAST_RESPONSE_BYTES {
+            std::fs::create_dir_all(state_dir)
+                .map_err(|e| format!("cannot record the last response: {e}"))?;
+            let tmp = file.with_extension("json.tmp");
+            std::fs::write(&tmp, &text)
+                .and_then(|()| std::fs::rename(&tmp, &file))
+                .map_err(|e| format!("cannot record the last response: {e}"))?;
+            return Ok(());
+        }
+        let oldest = map
+            .iter()
+            .filter(|(key, _)| key.as_str() != path)
+            .min_by_key(|(_, value)| {
+                value
+                    .get("recorded_at")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            })
+            .map(|(key, _)| key.clone());
+        match oldest {
+            Some(key) => {
+                map.remove(&key);
+            }
+            None => {
+                return Err(format!(
+                    "last response for '{path}' alone exceeds the {} MiB recording cap; not recorded",
+                    MAX_LAST_RESPONSE_BYTES / (1024 * 1024)
+                ));
+            }
+        }
+    }
 }
 
 pub(crate) fn last_response(state_dir: &Path, handle: &str, path: &str) -> Option<Value> {
     let text = std::fs::read_to_string(last_response_path(state_dir, handle)).ok()?;
+    if text.len() > MAX_LAST_RESPONSE_BYTES {
+        return None;
+    }
     let map: Value = serde_json::from_str(&text).ok()?;
     map.get(path).cloned()
 }
@@ -342,8 +401,14 @@ pub(crate) fn run(
             env.as_mut(),
             &scopes,
         ));
-        let outcome = outcome_json(path, &saved.name, &run);
-        record_last_response(executor.state_dir(), &allowed.handle, path, &outcome);
+        let mut outcome = outcome_json(path, &saved.name, &run);
+        if let Err(error) =
+            record_last_response(executor.state_dir(), &allowed.handle, path, &outcome)
+        {
+            // Visible in the tool result, not swallowed: the agent
+            // must know example.from_last_response will not find it.
+            outcome["last_response_record_error"] = json!(error);
+        }
         let failed = outcome["passed"] == json!(false);
         outcomes.push(outcome);
         if bail && failed {
@@ -448,4 +513,61 @@ fn html_report(summary: &Value) -> String {
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Nyawit API run report</title></head><body><h1>Run report</h1><p>{} passed, {} failed of {}.</p><table><tr><th>Request</th><th>Method</th><th>Status</th><th>Result</th></tr>{rows}</table></body></html>",
         summary["passed"], summary["failed"], summary["total"]
     )
+}
+
+#[cfg(test)]
+mod last_response_tests {
+    use super::*;
+
+    fn outcome(body: &str) -> Value {
+        json!({"status": 200, "headers": [], "body": body})
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nyawit-last-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn entries_are_capped_and_oldest_evicted() {
+        let dir = temp_dir("cap");
+        for i in 0..(MAX_LAST_RESPONSES + 5) {
+            record_last_response(&dir, "h", &format!("req-{i}"), &outcome("x")).unwrap();
+        }
+        let text = std::fs::read_to_string(last_response_path(&dir, "h")).unwrap();
+        let map: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(map.as_object().unwrap().len(), MAX_LAST_RESPONSES);
+        assert!(
+            last_response(&dir, "h", "req-0").is_none(),
+            "oldest evicted"
+        );
+        assert!(
+            last_response(&dir, "h", &format!("req-{}", MAX_LAST_RESPONSES + 4)).is_some(),
+            "newest kept"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_over_the_byte_cap_is_refused_visibly() {
+        let dir = temp_dir("bytes");
+        let big = "x".repeat(MAX_LAST_RESPONSE_BYTES + 1);
+        let error = record_last_response(&dir, "h", "req", &outcome(&big)).unwrap_err();
+        assert!(error.contains("not recorded"), "{error}");
+        assert!(last_response(&dir, "h", "req").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_failure_is_returned_not_swallowed() {
+        // state_dir is a file, so creating the directory must fail.
+        let dir = temp_dir("fail");
+        let file = dir.join("not-a-dir");
+        std::fs::write(&file, "x").unwrap();
+        let error = record_last_response(&file, "h", "req", &outcome("x")).unwrap_err();
+        assert!(error.contains("cannot record"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
