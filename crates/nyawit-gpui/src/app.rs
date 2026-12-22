@@ -43,6 +43,11 @@ pub struct ShellView {
     panel: Panel,
     sidebar_collapsed: bool,
     status: String,
+    version_panel_open: bool,
+    /// Notifikasi untuk panel kanan bawah. Mesin pengumpulnya tiba
+    /// bersama engine (F1 lanjutan); panel dan layout-nya sudah sama
+    /// dengan iced sejak sekarang.
+    notifications: Vec<String>,
 }
 
 impl ShellView {
@@ -57,6 +62,8 @@ impl ShellView {
             panel: Panel::Collections,
             sidebar_collapsed: false,
             status: "GPUI shell (F1) — isi panel menyusul per fase migrasi".to_string(),
+            version_panel_open: false,
+            notifications: Vec::new(),
         }
     }
 
@@ -99,6 +106,7 @@ fn icon(name: &str, size: f32, color: Hsla) -> impl IntoElement {
         "play" => include_bytes!("../assets/icons/play.svg"),
         "arrow-left" => include_bytes!("../assets/icons/arrow-left.svg"),
         "arrow-right" => include_bytes!("../assets/icons/arrow-right.svg"),
+        "bell" => include_bytes!("../assets/icons/bell.svg"),
         _ => include_bytes!("../assets/icons/search.svg"),
     };
     gpui::svg().data(data).size(px(size)).text_color(color)
@@ -141,6 +149,7 @@ impl Render for ShellView {
             .flex()
             .flex_col()
             .size_full()
+            .relative()
             .bg(col(t.canvas))
             .font_family(UI_FONT)
             .child(self.top_bar(cx))
@@ -154,7 +163,10 @@ impl Render for ShellView {
                     .when(!self.sidebar_collapsed, |this| this.child(self.sidebar()))
                     .child(self.main_area(cx)),
             )
-            .child(self.status_bar())
+            .child(self.status_bar(cx))
+            .when(self.version_panel_open, |this| {
+                this.child(self.version_panel(cx))
+            })
     }
 }
 
@@ -574,8 +586,9 @@ impl ShellView {
         )
     }
 
-    fn status_bar(&self) -> impl IntoElement {
+    fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.tokens;
+        let unread = self.notifications.len();
         div()
             .h(px(STATUS_BAR_HEIGHT))
             .border_t_1()
@@ -590,6 +603,221 @@ impl ShellView {
             .text_color(col(t.text_muted))
             .child(div().flex_1().min_w_0().child(self.status.clone()))
             .child(self.theme_name)
-            .child(format!("v{}", env!("CARGO_PKG_VERSION")))
+            .child(
+                div()
+                    .id("version-cluster")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .px(px(SPACE_MD))
+                    .py(px(2.0))
+                    .rounded(px(RADIUS_SM))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(col(t.hover)))
+                    .on_click(cx.listener(|view, _ev: &ClickEvent, _w, cx| {
+                        view.version_panel_open = !view.version_panel_open;
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        "bell",
+                        TEXT_SM,
+                        col(if unread > 0 {
+                            t.accent_text
+                        } else {
+                            t.text_muted
+                        }),
+                    ))
+                    .when(unread > 0, |this| {
+                        this.child(
+                            div()
+                                .px(px(SPACE_XS + 2.0))
+                                .rounded(px(RADIUS_LG))
+                                .bg(col(t.accent_fill))
+                                .font_family(UI_FONT)
+                                .text_size(px(TEXT_CAPTION))
+                                .text_color(col(t.on_accent))
+                                .child(if unread > 99 {
+                                    "99+".to_string()
+                                } else {
+                                    unread.to_string()
+                                }),
+                        )
+                    })
+                    .child(
+                        div()
+                            .font_family(MONO_FONT)
+                            .text_size(px(TEXT_SM))
+                            .text_color(col(t.text))
+                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                    ),
+            )
+    }
+
+    /// Panel versi & notifikasi kanan bawah — layout sama dengan
+    /// iced (`ui/layout/status_bar.rs::version_panel`): lebar 360,
+    /// teks notifikasi utuh membungkus (wrap) di dalam panel, tidak
+    /// terpotong di kanan.
+    fn version_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.tokens;
+        let mut panel = div()
+            .id("version-panel")
+            .absolute()
+            .right(px(SPACE_MD))
+            .bottom(px(STATUS_BAR_HEIGHT + SPACE_MD))
+            .w(px(360.0))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .p(px(SPACE_LG))
+            .rounded(px(RADIUS_LG))
+            .bg(col(t.raised))
+            .border_1()
+            .border_color(col(t.border))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SPACE_LG))
+                    .child(
+                        div()
+                            .font_family(UI_FONT)
+                            .text_size(px(TEXT_MD))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(col(t.text))
+                            .child("Nyawit API"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .font_family(MONO_FONT)
+                            .text_size(px(TEXT_SM))
+                            .text_color(col(t.text_muted))
+                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(
+                        div()
+                            .id("version-panel-close")
+                            .cursor_pointer()
+                            .font_family(UI_FONT)
+                            .text_size(px(TEXT_SM))
+                            .text_color(col(t.text_muted))
+                            .hover(|s| s.text_color(col(t.text)))
+                            .on_click(cx.listener(|view, _ev: &ClickEvent, _w, cx| {
+                                view.version_panel_open = false;
+                                cx.notify();
+                            }))
+                            .child("✕"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SPACE_LG))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(UI_FONT)
+                            .text_size(px(TEXT_SM))
+                            .line_height(px(LINE_SM))
+                            .text_color(col(t.text))
+                            .child("Check for a newer release."),
+                    )
+                    .child(
+                        div()
+                            .id("version-check")
+                            .px(px(SPACE_LG))
+                            .py(px(SPACE_XS))
+                            .rounded(px(RADIUS_SM))
+                            .border_1()
+                            .border_color(col(t.border))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(col(t.hover)))
+                            .on_click(cx.listener(|view, _ev: &ClickEvent, _w, cx| {
+                                view.status = "Cek update — tiba bersama engine (F6)".to_string();
+                                cx.notify();
+                            }))
+                            .child(text("Check for updates", TEXT_SM, col(t.text))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(
+                        div()
+                            .font_family(UI_FONT)
+                            .text_size(px(TEXT_SM))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(col(t.text))
+                            .child(if self.notifications.is_empty() {
+                                "Notifications".to_string()
+                            } else {
+                                format!("Notifications ({})", self.notifications.len())
+                            }),
+                    )
+                    .child(div().flex_1())
+                    .when(!self.notifications.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .id("notifications-clear")
+                                .cursor_pointer()
+                                .font_family(UI_FONT)
+                                .text_size(px(TEXT_SM))
+                                .text_color(col(t.text_muted))
+                                .hover(|s| s.text_color(col(t.text)))
+                                .on_click(cx.listener(|view, _ev: &ClickEvent, _w, cx| {
+                                    view.notifications.clear();
+                                    cx.notify();
+                                }))
+                                .child("Clear"),
+                        )
+                    }),
+            );
+        if self.notifications.is_empty() {
+            panel = panel.child(text("No notifications yet.", TEXT_SM, col(t.text_muted)));
+        } else {
+            let mut list = div()
+                .id("notifications-list")
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_LG))
+                .max_h(px(300.0))
+                .overflow_y_scroll();
+            for notification in self.notifications.iter().rev() {
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .gap(px(SPACE_XS + 2.0))
+                        .child(
+                            div()
+                                .pt(px(2.0))
+                                .font_family(UI_FONT)
+                                .text_size(px(TEXT_SM))
+                                .text_color(col(t.text_muted))
+                                .child("•"),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_family(UI_FONT)
+                                .text_size(px(TEXT_SM))
+                                .line_height(px(LINE_SM))
+                                .text_color(col(t.text))
+                                .child(notification.clone()),
+                        ),
+                );
+            }
+            panel = panel.child(list);
+        }
+        panel
     }
 }

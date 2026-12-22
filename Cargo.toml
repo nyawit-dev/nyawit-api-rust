@@ -4,6 +4,7 @@ version = "0.7.0"
 edition = "2024"
 description = "Nyawit API — pure-Rust native API testing tool built with iced (fork of Rustman by Animesh Chaudhri)"
 authors = ["Nyawit Dev"]
+default-run = "nyawit"
 
 [[bin]]
 name = "nyawit"
@@ -11,11 +12,11 @@ path = "src/main.rs"
 
 [workspace]
 members = ["crates/*"]
-# Selama migrasi GPUI, `cargo run`/`cargo build` polos di root membuka app
-# GPUI. Binary iced yang berlaku tetap dibangun eksplisit: `cargo run -p nyawit`
-# / `cargo build --release -p nyawit` (dipakai workflow rilis). Lihat
-# docs/GPUI-MIGRATION.md.
-default-members = ["crates/nyawit-gpui"]
+# Selama migrasi GPUI kedua UI berjalan bersamaan dalam satu build/run:
+# `cargo build` membangun binary iced + crate GPUI, `cargo run` membuka
+# jendela iced dan jendela GPUI sekaligus (binary yang sama, proses anak
+# `nyawit --gpui`). Lihat docs/GPUI-MIGRATION.md.
+default-members = [".", "crates/nyawit-gpui"]
 
 [workspace.package]
 version = "0.7.0"
@@ -143,7 +144,10 @@ unused_self = "warn"
 # /usr/bin/nyawit and delivers updates, so for those builds the updater, its
 # boot-time check and its archive/swapping dependencies are compiled out
 # entirely — nothing in the binary can overwrite a package-owned file.
-default = ["self-update"]
+default = ["self-update", "gpui-shell"]
+# Shell GPUI yang dibangun sendiri, berjalan bersama iced selama migrasi
+# bertahap. `--no-default-features` (paket distro) mengeluarkannya juga.
+gpui-shell = ["dep:nyawit-gpui"]
 self-update = ["dep:nyawit-update"]
 
 [dependencies]
@@ -159,6 +163,8 @@ iced-code-editor = { version = "0.3.13", features = ["lsp-process"] }
 # tema Hutan), dipakai adapter iced untuk script dan response viewer.
 nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "8ea2d9c", features = ["tree-sitter-all"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# UI GPUI buatan sendiri (migrasi bertahap menggantikan iced, layout sama).
+nyawit-gpui = { path = "crates/nyawit-gpui", optional = true }
 
 # HTTP client
 reqwest.workspace = true
@@ -222,12 +228,6 @@ zip.workspace = true
 # iced-code-editor = { path = "../rust-man-org/iced-code-editor-rustman" }
 [patch.crates-io]
 iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
-# TEMP-LOCAL (mesin ini saja, JANGAN ikut commit): iced_aw 0.13.1 sebagai
-# cdylib meledakkan limit export ordinal linker GNU/MinGW
-# ("export ordinal too large") saat `cargo run` binary iced. Patch lokal ini
-# salinan registry yang sama dengan crate-type=["rlib"] — lihat
-# docs/GPUI-MIGRATION.md. Hapus baris ini sebelum commit/push.
-iced_aw = { path = "C:/Users/ringga/AppData/Local/nyawit-dev/patches/iced_aw" }
 
 [lints]
 workspace = true

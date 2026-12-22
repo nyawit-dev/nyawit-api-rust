@@ -664,12 +664,13 @@ pub fn contrast(a: Rgba, b: Rgba) -> f32 {
 mod tests {
     use super::*;
 
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn hex(c: Rgba) -> String {
         format!(
             "#{:02x}{:02x}{:02x}",
-            (c[0] * 255.0).round() as u8,
-            (c[1] * 255.0).round() as u8,
-            (c[2] * 255.0).round() as u8
+            (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[2].clamp(0.0, 1.0) * 255.0).round() as u8
         )
     }
 

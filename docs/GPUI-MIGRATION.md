@@ -7,9 +7,12 @@ D3D11 asli dari `fxc.exe` Windows SDK, screenshot shell cocok dengan
 baseline iced). Ikon memakai SVG Lucide tertanam (`assets/icons/`), bukan
 glyph font PUA — shaping PUA tidak tergambar di GPUI/Windows.
 Belum selesai di F1: `engine.rs` (runtime channel), `session.rs`, drag
-splitter. Dokumen ini adalah sumber kebenaran tunggal migrasi. Binary
-iced yang berlaku sekarang tidak diubah strukturnya selama migrasi; GPUI
-dibangun sebagai binary paralel di repo yang sama, memakai `crates/*` yang
+splitter. Dokumen ini adalah sumber kebenaran tunggal migrasi. Selama fase ini kedua UI berjalan bersamaan dalam satu build/run:
+`cargo build` membangun keduanya, `cargo run` membuka jendela iced dan
+jendela GPUI sekaligus (satu binary, GPUI sebagai proses anak
+`nyawit --gpui`; `--iced-only`/`NYAWIT_NO_GPUI=1` untuk iced saja,
+build rilis hanya membuka GPUI dengan `NYAWIT_GPUI=1`). GPUI dibangun
+sebagai crate paralel di repo yang sama, memakai `crates/*` yang
 sama dan komponen dari
 [`nyawit-editor-components`](https://github.com/nyawit-dev/nyawit-editor-components)
 (rev `8ea2d9c` — sama persis dengan HEAD GitHub lib dan pin di `Cargo.toml` app).
@@ -412,3 +415,27 @@ Keputusan yang masih terbuka dan ditunda ke fasenya:
 3. `ui.screenshot` MCP — spike F6.
 4. Zoom: skala tipografi saja (paritas lama) vs skala jendela penuh —
    keputusan F1, default mengikuti paritas lama.
+
+## 11. Peta komponen saat ini (2026-12-22)
+
+Arah yang berlaku: iced digantikan sepenuhnya nanti oleh UI yang
+dibangun sendiri di GPUI, tampilan dipertahankan sama. UI yang belum
+ada dibangun dari GPUI, bukan iced lagi. Selama fase ini keduanya
+berjalan bersamaan dalam satu build/run (`cargo run` membuka keduanya).
+
+| Permukaan | Sudah GPUI | Masih iced | Belum ada di GPUI |
+|---|---|---|---|
+| Shell: top bar, rail, sidebar kerangka, tab strip kerangka, status bar | ✅ | — | splitter, tooltip rail |
+| Start card | ✅ | — | — |
+| Panel versi & notifikasi kanan bawah (bell, badge, wrap, Clear) | ✅ | ✅ (yang berlaku) | mesin notifikasi/update (engine) |
+| Tema 9 + token | ✅ port data | sumber | sumber bersama anti-drift |
+| Sidebar isi: collections/history/environments/git | — | ✅ | pohon, menu, drag, rename |
+| Request: URL bar, params, headers, body, auth, scripts | — | ✅ | semua (WP-L3/L4/L5 lib dulu) |
+| Response: viewer, headers, cookies, tests, console | — | ✅ | semua |
+| Settings, dialog, palette, Git panel/Log/diff, runner | — | ✅ | semua |
+| Realtime WS/SSE/gRPC, example tab, MCP UI handler | — | ✅ | semua |
+| Library komponen `nyawit-editor-components` dipakai GPUI | — | editor iced | integrasi lib (WP-L1..L7) |
+
+Urutan bertahap berikutnya mengikuti §7: F1 lanjutan (engine, session,
+splitter) → F2 collections → F3 inti API → F4 pelengkap → F5 chrome &
+realtime → F6 MCP → F7 cutover.

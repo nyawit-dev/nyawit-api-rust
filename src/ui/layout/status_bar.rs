@@ -52,7 +52,9 @@ pub(crate) fn tone_of(msg: &str) -> Tone {
         Tone::Error
     } else if msg.trim_end().ends_with('…') || msg.trim_end().ends_with("...") {
         Tone::Progress
-    } else if has(&["nothing", "empty", " first", "only ", "no nyawit"]) {
+    } else if has(&["nothing", "empty", "only ", "no nyawit"])
+        || lower.trim_end_matches(['.', '!']).ends_with(" first")
+    {
         Tone::Warning
     } else {
         Tone::Success
@@ -311,9 +313,13 @@ fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     if unread > 0 {
         content = content.push(
             container(
-                text(unread.to_string())
-                    .size(TEXT_CAPTION)
-                    .color(t.on_accent),
+                text(if unread > 99 {
+                    "99+".to_owned()
+                } else {
+                    unread.to_string()
+                })
+                .size(TEXT_CAPTION)
+                .color(t.on_accent),
             )
             .padding([0.0, SPACE_XS + 2.0])
             .style(move |_| container::Style {
@@ -354,6 +360,33 @@ fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
         "Version, updates and notifications",
         None,
     )
+}
+
+/// One notification in the panel: the tone icon, then the whole
+/// message wrapped to the panel width. Unlike the status-bar toast
+/// (`status_line`, one clipped line plus a hover), nothing here is
+/// truncated — a long message simply takes more lines.
+fn notification_line<'a>(msg: &'a str, t: &'a Tokens) -> Element<'a, Message> {
+    let (color, glyph) = match tone_of(msg) {
+        Tone::Progress => (t.text_muted, icons::timer()),
+        Tone::Success => (t.status.success, icons::check()),
+        Tone::Warning => (t.status.warning, icons::alert()),
+        Tone::Error => (t.status.error, icons::alert()),
+    };
+    row![
+        container(glyph.size(TEXT_SM).color(color)).padding(Padding {
+            top: 2.0,
+            ..Padding::ZERO
+        }),
+        text(msg.to_owned())
+            .size(TEXT_SM)
+            .color(t.text)
+            .width(Length::Fill)
+            .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(SPACE_XS + 2.0)
+    .align_y(Alignment::Start)
+    .into()
 }
 
 /// The panel above the bottom-right cluster: the running version,
@@ -413,7 +446,13 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
         };
         let mut update_row = row![
             icons::update().size(TEXT_SM).color(t.accent_text),
-            container(text(line).size(TEXT_SM).color(t.text)).width(Length::Fill),
+            container(
+                text(line)
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+            )
+            .width(Length::Fill),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center);
@@ -428,10 +467,14 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
 
     // Notifications, newest first.
     let mut header = row![
-        text("Notifications")
-            .size(TEXT_SM)
-            .font(crate::ui::theme::UI_FONT_MEDIUM)
-            .color(t.text),
+        text(if state.notifications.is_empty() {
+            "Notifications".to_owned()
+        } else {
+            format!("Notifications ({})", state.notifications.len())
+        })
+        .size(TEXT_SM)
+        .font(crate::ui::theme::UI_FONT_MEDIUM)
+        .color(t.text),
         Space::new().width(Length::Fill),
     ]
     .align_y(Alignment::Center);
@@ -449,12 +492,21 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
                 .color(t.text_muted),
         );
     } else {
-        for notification in state.notifications.iter().rev().take(8) {
-            body = body.push(status_line(
-                &notification.text,
-                tone_of(&notification.text),
-                t,
-            ));
+        // Every kept notification, full text wrapped inside the panel,
+        // scrolling past a cap instead of growing off the window or
+        // silently hiding all but the newest eight.
+        let mut list = column![].spacing(SPACE_MD);
+        for notification in state.notifications.iter().rev() {
+            list = list.push(notification_line(&notification.text, t));
+        }
+        if state.notifications.len() > 3 {
+            body = body.push(
+                crate::ui::components::scroll::vertical(t, list)
+                    .height(Length::Fixed(300.0))
+                    .width(Length::Fill),
+            );
+        } else {
+            body = body.push(list);
         }
     }
 
@@ -498,6 +550,11 @@ mod tests {
             ("Clipboard is empty.", Tone::Warning),
             ("Nothing to export — no collections yet", Tone::Warning),
             ("Enter a commit message first", Tone::Warning),
+            (
+                "Opened without migrating: the .bru files are untouched. \
+                 The first save will ask before migrating.",
+                Tone::Success,
+            ),
             ("Git error: authentication required", Tone::Error),
             ("Import error: bad json", Tone::Error),
             ("Could not save response: permission denied", Tone::Error),
