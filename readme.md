@@ -16,6 +16,17 @@ Nothing you do in it leaves your machine.
 
 ---
 
+## What's new in 0.8.0
+
+0.8.0 makes the app AI-friendly on your terms, and polishes the Git Log.
+
+- **AI agents over MCP, off by default.** The app itself is an MCP server while it is open (loopback only), and `nyawit-cli mcp` bridges an agent to the open window or works headless when the app is closed. Nothing runs until you switch it on in Settings → AI / MCP and check the collections the AI may control — unchecked collections are invisible to the agent, secrets never leave, and unchecking or Disconnect cuts access immediately. The workspace, Git mutations and shell stay human; the AI has no CLI path. See `docs/MCP.md`.
+- **Git Log graph, redrawn.** Colourful per-branch lanes with rounded branch/merge elbows, ringed commit dots, and message | date | author | hash columns, drawn by the new `GitLogGraph` component from nyawit-editor-components. Diff stays a full-width editor tab and its right side is editable with an explicit save.
+- **Notifications and version, separated.** The bell opens notifications only; the version opens version/update detail only. Long notification text wraps inside the panel instead of being cut off, and the window buttons wear macOS colours (yellow, blue, red).
+- **`.bru` folders open from everywhere.** Open Collection… now goes through the same optional-migration dialog as every other path: migrate to YAML with detailed progress, open without migrating and fully working, or cancel.
+- **Moving between monitors no longer shakes the window.** A DPI change mid-drag no longer relayouts and redraws the window on every rescale flip.
+- **Settings you can actually scroll.** The scrollbar is visible with its own gutter, so switches and text are never covered, and the MCP collection list sits right under the main switch instead of below the fold.
+
 ## What's new in 0.7.0
 
 0.7.0 is about working fast in large, Git-backed Bruno workspaces.
