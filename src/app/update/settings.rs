@@ -65,7 +65,12 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.auto_check_updates = !state.auto_check_updates;
         }
         SettingsMsg::McpEnabledToggled => {
-            mcp_update(state, |config| config.enabled = !config.enabled);
+            // The switch is off by default; this flip is the
+            // human's own choice, recorded so it sticks.
+            mcp_update(state, |config| {
+                config.enabled = !config.enabled;
+                config.enabled_chosen = true;
+            });
         }
         SettingsMsg::McpCollectionToggled(id) => mcp_toggle_collection(state, &id),
         SettingsMsg::McpPermissionToggled(handle, permission) => {

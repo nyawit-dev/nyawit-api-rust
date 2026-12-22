@@ -10,6 +10,15 @@ centang di menu MCP, dengan izin yang Anda tetapkan untuk collection itu.**
 Semua di luar itu — workspace, collection lain, secret, Git — tetap di tangan
 Anda.
 
+**Bawaannya mati.** Sakelar AI / MCP mati secara default, tidak ada collection
+yang tercentang secara default, dan server MCP aplikasi tidak berjalan sama
+sekali selama sakelar mati — tidak ada port yang mendengarkan. AI tidak bisa
+apa-apa sebelum Anda menyalakan sakelarnya di **Settings > AI / MCP** dan
+mencentang collection. Konfigurasi lama yang tersimpan menyala hanya karena
+default versi sebelumnya akan dimatikan sekali saat pertama dibaca; centang
+collection dan token Anda tetap tersimpan, Anda cukup menyalakan sakelarnya
+sekali lagi bila memang ingin memakai MCP.
+
 Dokumen ini menjelaskan konsepnya, alur pakai langkah demi langkah, contoh
 konfigurasi untuk agent umum, daftar lengkap tool, izin, keamanan, contoh
 prompt, pemecahan masalah, dan batas-batasnya yang jujur.
@@ -49,7 +58,8 @@ yang tidak ada tidak bisa dilanggar.
 Logikanya meniru PhotoCraft, dibangun sendiri dengan pembatas di atas:
 
 - **Aplikasi sendiri yang menjadi MCP server.** Selama jendela Nyawit API
-  terbuka, aplikasi melayani agent di *loopback* (`127.0.0.1`, port bawaan
+  terbuka **dan sakelar AI / MCP menyala**, aplikasi melayani agent di
+  *loopback* (`127.0.0.1`, port bawaan
   47821, atau port bebas lain bila port itu terpakai): MCP *streamable HTTP*
   di `http://127.0.0.1:<port>/mcp` dengan token Bearer dari menu MCP, plus
   *control channel* JSON per baris di port yang sama untuk keadaan UI dan

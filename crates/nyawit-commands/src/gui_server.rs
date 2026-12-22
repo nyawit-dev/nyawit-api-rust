@@ -1,5 +1,7 @@
 //! The open GUI's own MCP server, the `PhotoCraft` logic built our
-//! way: while Nyawit API runs, it serves agents itself on loopback —
+//! way: while the human has AI access switched on in the MCP menu
+//! (it is off by default, and then nothing listens at all), it
+//! serves agents itself on loopback —
 //! streamable-HTTP MCP at `/mcp` for agent tools that connect to a
 //! server, and a newline-JSON control channel on the same port for
 //! UI state and screenshots. It publishes where it listens in
@@ -16,6 +18,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,16 +26,34 @@ use serde_json::{Value, json};
 
 use crate::protocol::{ActivityHandler, UiHandler, handle_message, is_ui_tool, rpc_error};
 use crate::{
-    AgentConnection, DEFAULT_PORT, Executor, load_config, save_connection, token_valid, tools,
+    AgentConnection, DEFAULT_PORT, Executor, load_config, remove_connection, save_connection,
+    token_valid, tools,
 };
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
-/// The running server's address, for the MCP menu.
+/// The running server's address, for the MCP menu, plus the stop
+/// handle the GUI uses when the human switches AI access off:
+/// the listener closes and the published connection is withdrawn,
+/// so a switched-off MCP really is off, not merely refusing.
 #[derive(Debug, Clone)]
 pub struct GuiServer {
     pub url: String,
     pub port: u16,
+    dir: PathBuf,
+    shutdown: Arc<AtomicBool>,
+}
+
+impl GuiServer {
+    /// Stops listening and withdraws `agent-connection.json`.
+    /// Calls already in flight finish; new connections are refused
+    /// because nothing listens any more.
+    pub fn stop(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        // Wake the accept loop so it notices the flag at once.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+        remove_connection(&self.dir, self.port);
+    }
 }
 
 struct Shared {
@@ -42,11 +63,19 @@ struct Shared {
     /// HTTP MCP sessions: id -> config generation at initialize.
     /// Disconnect bumps the generation and every session dies.
     sessions: Mutex<HashMap<String, u64>>,
+    shutdown: Arc<AtomicBool>,
+}
+
+/// Whether AI access is switched on with a token issued, i.e.
+/// whether the GUI server may listen at all. Off is the default.
+pub fn server_may_run(dir: &std::path::Path) -> bool {
+    load_config(dir).is_ok_and(|config| config.enabled && !config.token.is_empty())
 }
 
 /// Starts the server on the configured port (falling back to any
-/// free port), publishes `agent-connection.json`, and serves until
-/// the process ends. The GUI calls this once at boot.
+/// free port) and publishes `agent-connection.json`. Refuses
+/// while AI access is switched off (the default): nothing
+/// listens and nothing is published until the human turns it on.
 pub fn start_gui_server(
     dir: PathBuf,
     ui: UiHandler,
@@ -55,7 +84,9 @@ pub fn start_gui_server(
     let configured = load_config(&dir).map_or(DEFAULT_PORT, |config| config.control_port);
     match start_gui_server_on(dir.clone(), configured, ui.clone(), on_activity.clone()) {
         Ok(server) => Ok(server),
-        Err(_) if configured != 0 => start_gui_server_on(dir, 0, ui, on_activity),
+        Err(e) if configured != 0 && e.kind() != std::io::ErrorKind::PermissionDenied => {
+            start_gui_server_on(dir, 0, ui, on_activity)
+        }
         Err(e) => Err(e),
     }
 }
@@ -67,6 +98,12 @@ pub fn start_gui_server_on(
     ui: UiHandler,
     on_activity: ActivityHandler,
 ) -> std::io::Result<GuiServer> {
+    if !server_may_run(&dir) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "AI access (MCP) is switched off in the MCP menu",
+        ));
+    }
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let port = listener.local_addr()?.port();
     let url = format!("http://127.0.0.1:{port}/mcp");
@@ -86,22 +123,32 @@ pub fn start_gui_server_on(
             },
         );
     }
+    let shutdown = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Shared {
-        dir,
+        dir: dir.clone(),
         ui,
         on_activity,
         sessions: Mutex::new(HashMap::new()),
+        shutdown: Arc::clone(&shutdown),
     });
     std::thread::Builder::new()
         .name("nyawit-mcp-server".to_owned())
         .spawn(move || {
             for stream in listener.incoming() {
+                if shared.shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
                 let Ok(stream) = stream else { continue };
                 let shared = Arc::clone(&shared);
                 std::thread::spawn(move || handle_connection(&shared, stream));
             }
         })?;
-    Ok(GuiServer { url, port })
+    Ok(GuiServer {
+        url,
+        port,
+        dir,
+        shutdown,
+    })
 }
 
 /// One connection: HTTP (streamable MCP) or control channel,

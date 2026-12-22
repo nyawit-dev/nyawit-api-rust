@@ -31,7 +31,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         |(name, last)| format!("{name} connected, last tool: {last}"),
     );
     let status = if !config.enabled {
-        format!("Off — every AI tool call is refused. Server: {server} ({agent})")
+        "Off (the default) — the MCP server is not running and no AI can connect. Turn it on and check a collection to allow an agent.".to_owned()
     } else if config.collections.is_empty() {
         format!(
             "On, but no collection is checked — an agent sees nothing. Server: {server} ({agent})"
@@ -58,7 +58,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         setting_row(
             t,
             "AI access (MCP)",
-            "An AI agent connects over MCP and works only inside the collections you check below. The workspace, other collections, secrets and Git stay yours.",
+            "Off by default. When you turn it on, an AI agent connects over MCP and works only inside the collections you check below. The workspace, other collections, secrets and Git stay yours.",
             switch(
                 t,
                 config.enabled,

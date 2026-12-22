@@ -45,6 +45,7 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     | crate::message::AppMsg::SpinnerTick
                     | crate::message::AppMsg::WindowCloseRequested(_)
                     | crate::message::AppMsg::McpServerStarted(_)
+                    | crate::message::AppMsg::McpServerStopped
                     | crate::message::AppMsg::McpAgentActivity { .. }
                     | crate::message::AppMsg::McpUiRequest { .. }
                     | crate::message::AppMsg::McpScreenshotReady { .. }
@@ -195,6 +196,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::BootLoaded
                 | crate::message::AppMsg::WorkspaceFilesChanged { .. }
                 | crate::message::AppMsg::McpServerStarted(_)
+                | crate::message::AppMsg::McpServerStopped
                 | crate::message::AppMsg::McpAgentActivity { .. }
                 | crate::message::AppMsg::McpUiRequest { .. }
                 | crate::message::AppMsg::McpScreenshotReady { .. }

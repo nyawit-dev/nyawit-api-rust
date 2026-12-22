@@ -17,7 +17,7 @@ mod protocol;
 mod registry;
 mod send;
 
-pub use gui_server::{GuiServer, start_gui_server, start_gui_server_on};
+pub use gui_server::{GuiServer, server_may_run, start_gui_server, start_gui_server_on};
 pub use protocol::{
     Activity, ActivityHandler, UiHandler, UiReply, UiRequest, handle_message, is_ui_tool,
 };
@@ -108,8 +108,18 @@ pub struct AllowedCollection {
 pub struct McpConfig {
     /// Local token the agent presents; empty means no agent may connect.
     pub token: String,
-    /// Master switch from the MCP menu.
+    /// Master switch from the MCP menu. Off by default: no agent
+    /// may connect until the human turns it on and checks a
+    /// collection.
     pub enabled: bool,
+    /// Whether the human has ever set the master switch in the MCP
+    /// menu. Configs written before the default became off carry
+    /// `enabled: true` without the human choosing it, so a config
+    /// without this marker is treated as off (see [`load_config`]);
+    /// the checked collections and token are kept, the human only
+    /// flips the switch once.
+    #[serde(default)]
+    pub enabled_chosen: bool,
     pub collections: Vec<AllowedCollection>,
     /// Bumped by Disconnect: sessions started before it are refused.
     pub generation: u64,
@@ -175,11 +185,25 @@ pub fn load_connection(dir: &Path) -> Option<AgentConnection> {
     serde_json::from_str(&text).ok()
 }
 
+/// Withdraws the published connection when the GUI's MCP server
+/// stops (the human switched AI access off), so the stdio bridge
+/// stops finding a window that no longer serves agents. Only the
+/// file this process published for `port` is removed.
+pub fn remove_connection(dir: &Path, port: u16) {
+    if let Some(connection) = load_connection(dir)
+        && connection.port == port
+        && connection.pid == std::process::id()
+    {
+        let _ = fs::remove_file(dir.join(CONNECTION_FILE));
+    }
+}
+
 impl Default for McpConfig {
     fn default() -> Self {
         Self {
             token: String::new(),
-            enabled: true,
+            enabled: false,
+            enabled_chosen: false,
             collections: Vec::new(),
             generation: 0,
             control_port: DEFAULT_PORT,
@@ -235,8 +259,12 @@ pub fn handle_for(path: &Path) -> String {
     )
 }
 
-/// Loads the config; a missing file is an empty config (no agent may
-/// connect, no collection is allowed), a broken one is an error.
+/// Loads the config; a missing file is an empty config (MCP off,
+/// no agent may connect, no collection is allowed), a broken one
+/// is an error. A config written before the default became off
+/// has no `enabled_chosen` marker: its `enabled: true` was the old
+/// default, not the human's choice, so it loads as off until the
+/// human flips the switch in the menu once.
 pub fn load_config(dir: &Path) -> Result<McpConfig, String> {
     let path = dir.join(CONFIG_FILE);
     let text = match fs::read_to_string(&path) {
@@ -244,7 +272,12 @@ pub fn load_config(dir: &Path) -> Result<McpConfig, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(McpConfig::default()),
         Err(e) => return Err(format!("cannot read MCP config: {e}")),
     };
-    serde_json::from_str(&text).map_err(|e| format!("cannot parse MCP config: {e}"))
+    let mut config: McpConfig =
+        serde_json::from_str(&text).map_err(|e| format!("cannot parse MCP config: {e}"))?;
+    if !config.enabled_chosen {
+        config.enabled = false;
+    }
+    Ok(config)
 }
 
 /// Saves the config atomically with owner-only permissions on Unix: it

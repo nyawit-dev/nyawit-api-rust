@@ -1491,6 +1491,9 @@ pub enum AppMsg {
     },
     /// The GUI's own MCP/control server is listening at this URL.
     McpServerStarted(String),
+    /// The GUI's MCP/control server stopped: AI access is switched
+    /// off (the default), so nothing listens.
+    McpServerStopped,
     /// An AI agent connected or ran a tool through the MCP server;
     /// a mutating success reloads the workspace so the change is
     /// visible on screen at once.

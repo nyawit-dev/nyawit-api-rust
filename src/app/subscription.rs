@@ -148,8 +148,9 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
             workspace_watch_stream,
         ));
     }
-    // The GUI's own MCP/control server, PhotoCraft-style: while the
-    // window is open it serves agents itself on loopback and
+    // The GUI's own MCP/control server, PhotoCraft-style: while AI
+    // access is switched on in the MCP menu (off by default, then
+    // nothing listens) it serves agents itself on loopback and
     // publishes agent-connection.json; tool activity and UI
     // requests arrive here as messages so changes show live.
     all.push(Subscription::run_with(
@@ -787,20 +788,61 @@ fn mcp_server_stream(server: &McpServerDir) -> impl iced::futures::Stream<Item =
                 rx.recv_timeout(std::time::Duration::from_secs(60))
                     .map_err(|_| "the window did not answer in time".to_owned())?
             });
-            match nyawit_commands::start_gui_server(dir, ui, on_activity) {
-                Ok(server) => {
-                    let _ = output
-                        .send(Message::App(AppMsg::McpServerStarted(server.url)))
-                        .await;
+            // AI access is off by default: nothing listens until
+            // the human turns it on in the MCP menu. The config is
+            // polled so flipping the switch starts the server and
+            // flipping it back stops it, live, in this window.
+            let mut running: Option<nyawit_commands::GuiServer> = None;
+            loop {
+                let may_run = nyawit_commands::server_may_run(&dir);
+                match (&running, may_run) {
+                    (None, true) => {
+                        match nyawit_commands::start_gui_server(
+                            dir.clone(),
+                            ui.clone(),
+                            on_activity.clone(),
+                        ) {
+                            Ok(server) => {
+                                let url = server.url.clone();
+                                running = Some(server);
+                                if output
+                                    .send(Message::App(AppMsg::McpServerStarted(url)))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("nyawit: MCP server could not start: {e}");
+                            }
+                        }
+                    }
+                    (Some(server), false) => {
+                        server.stop();
+                        running = None;
+                        if output
+                            .send(Message::App(AppMsg::McpServerStopped))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    _ => {}
                 }
-                Err(e) => {
-                    eprintln!("nyawit: MCP server could not start: {e}");
+                tokio::select! {
+                    message = rx.recv() => {
+                        let Some(message) = message else { break };
+                        if output.send(message).await.is_err() {
+                            break;
+                        }
+                    }
+                    () = tokio::time::sleep(std::time::Duration::from_millis(500)) => {}
                 }
             }
-            while let Some(message) = rx.recv().await {
-                if output.send(message).await.is_err() {
-                    break;
-                }
+            if let Some(server) = running {
+                server.stop();
             }
         },
     )

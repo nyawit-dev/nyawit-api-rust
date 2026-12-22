@@ -50,6 +50,7 @@ fn fixture(test: &str) -> Fixture {
     let config = McpConfig {
         token: "test-token".to_owned(),
         enabled: true,
+        enabled_chosen: true,
         generation: 0,
         control_port: 0,
         when_closed: "headless".to_owned(),
@@ -338,4 +339,45 @@ fn audit_log_records_calls_masked() {
     let log = fs::read_to_string(f.state.join("mcp-audit.jsonl")).unwrap();
     assert!(log.contains("request.create"));
     assert!(!log.contains("sk-live-123"), "secret in audit log");
+}
+
+#[test]
+fn mcp_is_off_by_default_and_legacy_configs_load_off() {
+    // Fresh install: no config file at all.
+    let base = std::env::temp_dir().join(format!("nyawit-mcp-default-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let config = load_config(&base).unwrap();
+    assert!(!config.enabled, "master switch must default off");
+    assert!(config.collections.is_empty(), "nothing checked by default");
+    assert!(config.token.is_empty(), "no token issued by default");
+    assert!(!nyawit_commands::token_valid(&config, Some("anything")));
+    assert!(!nyawit_commands::server_may_run(&base));
+
+    // A config written before the default became off: enabled was
+    // the old default, never the human's choice, so it loads off
+    // while the checked collections and token are kept.
+    fs::write(
+        base.join("mcp.json"),
+        r#"{"token":"kept","enabled":true,"collections":[],"generation":0}"#,
+    )
+    .unwrap();
+    let config = load_config(&base).unwrap();
+    assert!(!config.enabled, "legacy config must load off");
+    assert_eq!(config.token, "kept");
+    assert!(!nyawit_commands::token_valid(&config, Some("kept")));
+    assert!(!nyawit_commands::server_may_run(&base));
+
+    // Only the human flipping the switch (enabled_chosen) turns
+    // it on, and that choice sticks.
+    fs::write(
+        base.join("mcp.json"),
+        r#"{"token":"kept","enabled":true,"enabled_chosen":true,"collections":[],"generation":0}"#,
+    )
+    .unwrap();
+    let config = load_config(&base).unwrap();
+    assert!(config.enabled);
+    assert!(nyawit_commands::token_valid(&config, Some("kept")));
+    assert!(nyawit_commands::server_may_run(&base));
+    let _ = fs::remove_dir_all(&base);
 }

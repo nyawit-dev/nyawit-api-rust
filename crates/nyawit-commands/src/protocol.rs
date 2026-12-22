@@ -241,7 +241,7 @@ fn handle(
                 .unwrap_or_else(|| json!({}));
             let Some(executor) = executor else {
                 return Ok(tool_error(
-                    "not connected: the MCP token is missing or invalid. Ask the user to open the Nyawit API MCP menu, check a collection, and copy a fresh MCP configuration.",
+                    "not connected: AI access (MCP) is switched off (the default) or the MCP token is missing or invalid. Ask the user to open the Nyawit API MCP menu, turn AI access on, check a collection, and copy a fresh MCP configuration.",
                 ));
             };
             let result = if is_ui_tool(name) {

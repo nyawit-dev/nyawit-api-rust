@@ -657,6 +657,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         AppMsg::McpServerStarted(url) => {
             state.mcp_server_url = Some(url);
         }
+        AppMsg::McpServerStopped => {
+            state.mcp_server_url = None;
+            state.mcp_agent = None;
+        }
         AppMsg::McpAgentActivity {
             tool,
             ok,

@@ -50,6 +50,7 @@ fn fixture(test: &str) -> Fixture {
         &McpConfig {
             token: "test-token".to_owned(),
             enabled: true,
+            enabled_chosen: true,
             generation: 0,
             control_port: 0,
             when_closed: "headless".to_owned(),
@@ -284,4 +285,53 @@ fn disconnect_kills_the_session_and_control_channel_authenticates_first() {
             .is_some_and(Vec::is_empty),
         "{reply}"
     );
+}
+
+#[test]
+fn server_refuses_to_listen_while_off_and_stop_closes_the_port() {
+    // Off by default: no config, the server must not start.
+    let base = std::env::temp_dir().join(format!("nyawit-mcp-gui-off-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let state = base.join("state");
+    fs::create_dir_all(&state).unwrap();
+    let ui: nyawit_commands::UiHandler = Arc::new(|_| Ok(json!({})));
+    let activity: nyawit_commands::ActivityHandler = Arc::new(|_| {});
+    let refused = start_gui_server_on(state.clone(), 0, ui.clone(), activity.clone());
+    assert!(refused.is_err(), "server must not listen while MCP is off");
+    assert!(
+        load_connection(&state).is_none(),
+        "nothing published while off"
+    );
+
+    // Switched on by the human: it listens; stop() closes the
+    // port and withdraws the published connection.
+    save_config(
+        &state,
+        &McpConfig {
+            token: "test-token".to_owned(),
+            enabled: true,
+            enabled_chosen: true,
+            generation: 0,
+            control_port: 0,
+            when_closed: "headless".to_owned(),
+            collections: Vec::new(),
+        },
+    )
+    .unwrap();
+    let server = start_gui_server_on(state.clone(), 0, ui, activity).unwrap();
+    assert!(TcpStream::connect(("127.0.0.1", server.port)).is_ok());
+    assert!(load_connection(&state).is_some());
+    server.stop();
+    // The accept loop wakes and exits; the port then refuses.
+    let mut refused = false;
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", server.port)).is_err() {
+            refused = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(refused, "port must close after stop()");
+    assert!(load_connection(&state).is_none(), "connection withdrawn");
+    let _ = fs::remove_dir_all(&base);
 }

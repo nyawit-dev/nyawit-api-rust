@@ -54,6 +54,11 @@ fn serve(dir: &Path, options: &McpOptions) -> Result<(), String> {
     // A session that went headless stays headless until the client
     // restarts it, so documents don't move under the agent.
     let mut headless = options.headless;
+    // The config generation this session connected under, bound on
+    // its first authorized call: Disconnect (or a token rotation)
+    // bumps the generation and this session dies, exactly like an
+    // HTTP session against the open window.
+    let mut session_generation: Option<u64> = None;
     let mut launched = false;
     for line in stdin.lock().lines() {
         let line = line.map_err(|e| format!("cannot read stdin: {e}"))?;
@@ -135,7 +140,8 @@ fn serve(dir: &Path, options: &McpOptions) -> Result<(), String> {
         let config = load_config(dir).unwrap_or_default();
         let token = presented_token(dir);
         let executor = if token_valid(&config, token.as_deref()) {
-            Executor::new(dir.to_path_buf()).ok()
+            let generation = *session_generation.get_or_insert(config.generation);
+            Some(Executor::with_generation(dir.to_path_buf(), generation))
         } else {
             None
         };

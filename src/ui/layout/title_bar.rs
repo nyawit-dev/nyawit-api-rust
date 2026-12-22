@@ -184,7 +184,7 @@ fn window_control_style(
 ) -> iced::widget::button::Style {
     use iced::widget::button::Status;
     let hovered = matches!(status, Status::Hovered | Status::Pressed);
-    let background = hovered.then(|| Background::Color(iced::Color { a: 0.18, ..color }));
+    let background = hovered.then_some(Background::Color(iced::Color { a: 0.18, ..color }));
     iced::widget::button::Style {
         background,
         text_color: color,
