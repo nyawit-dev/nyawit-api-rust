@@ -38,9 +38,12 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             // migration dialog asks first, and "open without
             // migrating" works. Importing it as a project folder
             // instead read none of its `.bru` files and failed with
-            // "holds no importable requests".
+            // "holds no importable requests". A `.bru` folder with no
+            // `bruno.json` marker is not a Bruno collection to open in
+            // place, so it imports as a copy below, source untouched.
             if nyawit_store::bruno_workspace::is_workspace(&path)
-                || nyawit_store::collection_folder::is_legacy_bru_folder(&path)
+                || (nyawit_store::collection_folder::is_legacy_bru_folder(&path)
+                    && nyawit_store::collection_folder::is_collection_folder(&path))
             {
                 Task::done(Message::Workspace(
                     crate::message::WorkspaceMsg::FolderPickedForOpen(Some(path)),
@@ -510,11 +513,16 @@ fn generate_docs(state: &mut AppState, col_id: &str) -> Task<Message> {
     )
 }
 
+/// Extensions the Import-collection picker offers. A single `.bru`
+/// request file imports as a copy into the workspace (the source file
+/// is only read), like every other collection file here.
+const COLLECTION_FILE_EXTENSIONS: [&str; 4] = ["json", "yml", "yaml", "bru"];
+
 fn pick_collection_file() -> Task<Message> {
     Task::perform(
         async {
             let file = rfd::AsyncFileDialog::new()
-                .add_filter("Bruno | JSON | YAML", &["json", "yml", "yaml"])
+                .add_filter("Bruno | JSON | YAML", &COLLECTION_FILE_EXTENSIONS)
                 .set_title("Import a collection (Bruno, Postman, OpenAPI, HTTPie or Nyawit API)")
                 .pick_file()
                 .await?;
@@ -1054,6 +1062,139 @@ mod tests {
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.bru").is_file());
         assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn a_markerless_bru_folder_imports_as_a_copy_without_the_dialog() {
+        let dir = TempDir::new("project-folder-bru-markerless");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+
+        // No bruno.json: not a Bruno collection folder to open in
+        // place, so Open Collection… imports it as a copy instead of
+        // asking about a migration that could never land.
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::ProjectFolderPicked(Some(
+                legacy.clone(),
+            ))),
+        );
+        crate::app::settle(&mut state, task);
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(
+            state
+                .collections
+                .iter()
+                .any(|c| c.name == "Imported from Bruno"),
+            "{:?}",
+            state
+                .collections
+                .iter()
+                .map(|c| &c.name)
+                .collect::<Vec<_>>()
+        );
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+        assert!(!legacy.join("opencollection.yml").exists());
+    }
+
+    #[test]
+    fn a_single_bru_file_is_pickable_and_imports_as_a_copy() {
+        assert!(super::COLLECTION_FILE_EXTENSIONS.contains(&"bru"));
+        let dir = TempDir::new("import-single-bru");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let outcome = crate::services::import::import_collection(
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .expect("a single .bru request imports");
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
+        );
+        crate::app::settle(&mut state, task);
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(
+            state.requests.values().flatten().any(|r| r.name == "Ping"),
+            "the .bru request landed in the workspace"
+        );
+    }
+
+    #[test]
+    fn replacing_a_bru_collection_by_import_asks_before_migrating() {
+        let dir = TempDir::new("import-replace-bru");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy API","type":"collection"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            legacy.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+        let send = |state: &mut crate::app::AppState, msg: crate::message::Message| {
+            let task = crate::app::update::update(state, msg);
+            crate::app::settle(state, task);
+        };
+        send(
+            &mut state,
+            crate::message::Message::Workspace(
+                crate::message::WorkspaceMsg::CollectionFolderPicked(Some(legacy.clone())),
+            ),
+        );
+        send(
+            &mut state,
+            crate::message::Message::Workspace(
+                crate::message::WorkspaceMsg::BruOpenWithoutMigration,
+            ),
+        );
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+
+        // Import a same-named collection and choose Replace: the
+        // replacement is a save into a .bru folder, so the migration
+        // dialog asks first and the .bru files stay untouched.
+        let outcome = crate::services::import::import_collection(
+            r#"{"info":{"name":"Legacy API","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[{"name":"Pong","request":{"method":"GET","url":"https://x.io/pong"}}]}"#,
+        )
+        .expect("postman import");
+        send(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
+        );
+        assert!(state.sidebar.import_clash.is_some(), "clash asks first");
+        send(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::ClashResolved(
+                crate::message::ClashChoice::Replace,
+            )),
+        );
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(crate::state::workspaces::BruMigrationDialog::Ask { .. })
+        ));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+        assert!(!legacy.join("opencollection.yml").exists());
+
+        // Refusing keeps the replacement in memory only.
+        send(
+            &mut state,
+            crate::message::Message::Workspace(
+                crate::message::WorkspaceMsg::BruOpenWithoutMigration,
+            ),
+        );
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("opencollection.yml").exists());
     }
 
     #[test]

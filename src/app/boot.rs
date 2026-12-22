@@ -835,7 +835,10 @@ pub(crate) fn persist_workspace_folders(state: &mut AppState) {
     for (collection_id, root) in &folder_collections {
         // A legacy `.bru` collection nobody has touched is not migrated
         // by a blanket persist: migration is the first real save's job.
-        if state.lazy.legacy.contains(collection_id)
+        // Judged from the folder itself, not the lazy marker: replacing
+        // the collection in memory (import, refresh, git sync) drops
+        // that marker while the folder on disk is still `.bru`.
+        if nyawit_store::collection_folder::is_legacy_bru_folder(root)
             && super::lazy::collection_incomplete(state, collection_id)
         {
             continue;
@@ -1047,9 +1050,10 @@ pub(crate) fn write_folder_collection(
     // the edits in memory and the `.bru` files untouched; a folder
     // whose save-migration was already declined this session is not
     // asked again on every keystroke.
-    if state.lazy.legacy.contains(collection_id)
-        && nyawit_store::collection_folder::is_legacy_bru_folder(&root)
-    {
+    // Judged from the folder itself, not the lazy marker: an import,
+    // refresh or git sync that replaced the collection in memory
+    // dropped that marker, and its write must still ask first.
+    if nyawit_store::collection_folder::is_legacy_bru_folder(&root) {
         let declined = state.bru_save_declined.iter().any(|known| {
             known == &root || std::fs::canonicalize(known).ok() == std::fs::canonicalize(&root).ok()
         });

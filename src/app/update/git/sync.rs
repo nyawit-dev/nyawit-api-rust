@@ -64,6 +64,15 @@ pub(super) fn synced(state: &mut AppState, payload: SyncPayload) -> Task<Message
     let mut notes = unreadable_notes(&loaded.unreadable, &kept);
     notes.extend(edited);
     notes.extend(elsewhere);
+    if let Some(path) = state
+        .git_repos
+        .iter()
+        .find(|r| r.id == repo_id)
+        .map(|r| r.path.clone())
+        && let Some(note) = bru_note(&path)
+    {
+        notes.push(note);
+    }
 
     let mut ids: Vec<String> = incoming.iter().map(|id| (*id).to_owned()).collect();
     ids.extend(kept);
@@ -91,10 +100,19 @@ pub(super) fn repo_added(state: &mut AppState, payload: RepoAddPayload) -> Task<
         state.status_message = Some(reason);
         return Task::none();
     }
+    // A clone (or an initialised folder) that is a Bruno workspace or
+    // a collection folder opens as one, migration dialog included,
+    // instead of landing as an empty native repository.
+    if let Some(task) = super::open_project_folder(&path) {
+        return task;
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let (collections, elsewhere) = split_claimed(state, &id, loaded.collections);
     let mut notes = unreadable_notes(&loaded.unreadable, &[]);
     notes.extend(elsewhere);
+    if let Some(note) = bru_note(&path) {
+        notes.push(note);
+    }
     let count = collections.len();
     let ids: Vec<String> = collections
         .iter()
@@ -122,6 +140,18 @@ pub(super) fn repo_added(state: &mut AppState, payload: RepoAddPayload) -> Task<
     };
     state.status_message = Some(with_notes(label, &notes));
     super::activate_repo(state, id)
+}
+
+/// The honest note for a native repository holding `.bru` files the
+/// repository loader does not read (a Bruno workspace or collection
+/// folder never reaches here — it opens as one, dialog included — so
+/// what remains is `.bru` without a `bruno.json` marker).
+fn bru_note(path: &std::path::Path) -> Option<String> {
+    nyawit_store::collection_folder::is_legacy_bru_folder(path).then(|| {
+        "it holds .bru files with no bruno.json, which this repository view does not read; \
+         Import > Open project folder can import them as a copy"
+            .to_owned()
+    })
 }
 
 /// Why a repository at `path`, or cloned from `remote`, can't be added.

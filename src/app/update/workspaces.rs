@@ -484,7 +484,14 @@ fn may_manage(state: &mut AppState) -> bool {
 }
 
 /// The legacy `.bru` summary of one collection folder, when it is one.
+/// A folder holding `.bru` files but no collection marker
+/// (`bruno.json`) is not a Bruno collection: it cannot open in place
+/// or migrate, so it never earns the dialog — opening it refuses
+/// clearly, and Import > Open project folder imports it as a copy.
 fn bru_folder_summary(path: &std::path::Path) -> Option<BruFolderSummary> {
+    if !nyawit_store::collection_folder::is_collection_folder(path) {
+        return None;
+    }
     nyawit_store::collection_folder::legacy_bru_info(path).map(BruFolderSummary::of)
 }
 
@@ -1352,6 +1359,12 @@ fn open_workspace_folder_now(state: &mut AppState, path: std::path::PathBuf) -> 
         }
     } else if nyawit_store::legacy_workspace::is_legacy_workspace(&path) {
         folder_name
+    } else if nyawit_store::collection_folder::is_legacy_bru_folder(&path) {
+        state.status_message = Some(format!(
+            "{} holds .bru files but no bruno.json, so it isn't a Bruno collection folder either. Import > Open project folder can import it as a copy.",
+            path.display()
+        ));
+        return Task::none();
     } else {
         state.status_message = Some(format!(
             "{} isn't a workspace folder (no workspace.yml).",
@@ -2876,6 +2889,63 @@ mod tests {
         ));
         send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
         assert!(state.bru_migration_dialog.is_none());
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn a_markerless_bru_folder_is_refused_clearly_without_the_dialog() {
+        let dir = TempDir::new("bru-markerless-refused");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+
+        // No bruno.json: neither a workspace nor a Bruno collection,
+        // so no migration dialog — a refusal that says why and where
+        // the folder can still be imported as a copy.
+        send(
+            &mut state,
+            WorkspaceMsg::FolderPickedForOpen(Some(legacy.clone())),
+        );
+        assert!(state.bru_migration_dialog.is_none());
+        let status = state.status_message.clone().unwrap_or_default();
+        assert!(status.contains("bruno.json"), "{status}");
+        assert!(status.contains("Open project folder"), "{status}");
+
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderPicked(Some(legacy.clone())),
+        );
+        assert!(state.bru_migration_dialog.is_none());
+        let status = state.status_message.clone().unwrap_or_default();
+        assert!(status.contains("isn't a collection folder"), "{status}");
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn reopening_a_recent_bru_collection_folder_asks_again() {
+        let dir = TempDir::new("bru-recent-reopen");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        write_bru_folder(&legacy);
+
+        // The New menu's recent collection-folder row.
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderOpen(legacy.clone()),
+        );
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask { .. })
+        ));
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.bru").is_file());
         assert!(!legacy.join("ping.yml").exists());

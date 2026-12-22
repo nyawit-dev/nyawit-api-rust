@@ -1475,3 +1475,106 @@ fn a_refresh_never_rebuilds_a_diff_with_unsaved_edits() {
         state.status_message
     );
 }
+
+fn write_bru_collection(root: &Path) {
+    std::fs::create_dir_all(root.join("environments")).unwrap();
+    std::fs::write(
+        root.join("bruno.json"),
+        r#"{"version":"1","name":"Legacy API","type":"collection"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("ping.bru"),
+        "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn opening_a_bru_collection_from_the_git_panel_asks_about_migration() {
+    let (mut state, dir) = app("git-open-bru");
+    let legacy = dir.path().join("legacy");
+    write_bru_collection(&legacy);
+    vcs::init(&legacy).unwrap();
+    let repos_before = state.git_repos.len();
+
+    // Git panel "Open folder…" on a .bru collection repository: the
+    // migration dialog asks, instead of the folder being added as an
+    // empty native repository ("no Nyawit API collections in it").
+    let task = crate::app::update::update(
+        &mut state,
+        Message::Git(GitMsg::FolderProbed {
+            path: legacy.clone(),
+            folder: vcs::probe(&legacy),
+        }),
+    );
+    crate::app::settle(&mut state, task);
+    assert!(matches!(
+        &state.bru_migration_dialog,
+        Some(crate::state::workspaces::BruMigrationDialog::Ask { .. })
+    ));
+    assert_eq!(state.git_repos.len(), repos_before);
+    assert!(state.collections.iter().all(|c| c.name != "Legacy API"));
+
+    send(
+        &mut state,
+        Message::Workspace(crate::message::WorkspaceMsg::BruOpenWithoutMigration),
+    );
+    assert!(state.bru_migration_dialog.is_none());
+    assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+    assert!(legacy.join("ping.bru").is_file());
+    assert!(!legacy.join("ping.yml").exists());
+}
+
+#[test]
+fn a_cloned_bru_workspace_asks_about_migration_instead_of_an_empty_repo() {
+    let (mut state, dir) = app("git-clone-bru-workspace");
+    let workspace = dir.path().join("cloned");
+    let legacy = workspace.join("collections/legacy");
+    write_bru_collection(&legacy);
+    nyawit_store::bruno_workspace::write_manifest(
+        &workspace,
+        &nyawit_store::WorkspaceManifest {
+            name: "Team".to_owned(),
+            collections: vec![nyawit_store::WorkspaceCollectionRef {
+                name: "Legacy API".to_owned(),
+                path: legacy.clone(),
+                remote: None,
+            }],
+            extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+        },
+    )
+    .unwrap();
+    let repos_before = state.git_repos.len();
+    let active_before = state.workspaces.active_id().to_owned();
+
+    // What a finished clone hands the panel.
+    let task = crate::app::update::update(
+        &mut state,
+        Message::Git(GitMsg::RepoAdded(Box::new(RepoAddPayload {
+            name: "cloned".into(),
+            path: workspace.clone(),
+            remote_url: Some("https://example.invalid/team/cloned.git".into()),
+            loaded: LoadedCollections::default(),
+            global_script: None,
+        }))),
+    );
+    crate::app::settle(&mut state, task);
+    assert!(matches!(
+        &state.bru_migration_dialog,
+        Some(crate::state::workspaces::BruMigrationDialog::Ask { .. })
+    ));
+    assert_eq!(state.git_repos.len(), repos_before);
+    assert_eq!(state.workspaces.active_id(), active_before);
+
+    send(
+        &mut state,
+        Message::Workspace(crate::message::WorkspaceMsg::BruOpenWithoutMigration),
+    );
+    assert!(state.bru_migration_dialog.is_none());
+    assert_eq!(state.workspaces.active().name, "Team");
+    assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+    assert!(legacy.join("ping.bru").is_file());
+    assert!(!legacy.join("ping.yml").exists());
+}

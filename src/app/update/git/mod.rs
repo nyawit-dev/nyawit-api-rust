@@ -1231,12 +1231,36 @@ fn probe(path: PathBuf) -> Task<Message> {
     )
 }
 
+/// A picked or cloned folder that is really a Bruno workspace or a
+/// collection folder opens as one — through the same flow as Open
+/// workspace… / Open collection folder…, migration dialog included
+/// when it still holds `.bru` collections. The native repository
+/// loader cannot read those shapes, so adding one as a repository
+/// only ever reported an empty import. `None` for a plain repository
+/// of native collection files, which the panel adds as before.
+pub(super) fn open_project_folder(path: &std::path::Path) -> Option<Task<Message>> {
+    if nyawit_store::bruno_workspace::is_workspace(path) {
+        Some(Task::done(Message::Workspace(
+            crate::message::WorkspaceMsg::FolderPickedForOpen(Some(path.to_path_buf())),
+        )))
+    } else if nyawit_store::collection_folder::is_collection_folder(path) {
+        Some(Task::done(Message::Workspace(
+            crate::message::WorkspaceMsg::CollectionFolderPicked(Some(path.to_path_buf())),
+        )))
+    } else {
+        None
+    }
+}
+
 /// A repository is added; any other folder is only made one once the user
 /// says so.
 fn folder_probed(state: &mut AppState, path: PathBuf, folder: vcs::Folder) -> Task<Message> {
     if let Some(reason) = sync::already_added(&state.git_repos, Some(&path), None) {
         state.status_message = Some(reason);
         return Task::none();
+    }
+    if let Some(task) = open_project_folder(&path) {
+        return task;
     }
     match folder {
         vcs::Folder::Repository => jobs::enqueue(state, GitJob::AddFolder { path, init: false }),

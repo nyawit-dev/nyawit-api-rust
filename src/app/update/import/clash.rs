@@ -76,6 +76,16 @@ fn clash(state: &AppState, imported: &ImportedCollection) -> Option<Clash> {
     })
 }
 
+/// Points every grouped request at `collection_id`, recursively.
+fn rekey_group_requests(groups: &mut [ImportedGroup], collection_id: &str) {
+    for group in groups {
+        for request in &mut group.requests {
+            collection_id.clone_into(&mut request.collection_id);
+        }
+        rekey_group_requests(&mut group.groups, collection_id);
+    }
+}
+
 /// Replaces the collection here that `imported` names: its folder is
 /// written from the import and read back, so ids are the folder's own.
 fn replace_collection(state: &mut AppState, imported: ImportedCollection) {
@@ -89,6 +99,21 @@ fn replace_collection(state: &mut AppState, imported: ImportedCollection) {
     if let Some(existing_id) = existing
         && let Some(root) = state.folder_collections.get(&existing_id).cloned()
     {
+        // Replacing a legacy `.bru` collection is a save into its
+        // folder: land the replacement in memory and let the guarded
+        // folder write ask about migration first, instead of writing
+        // YAML over the `.bru` files unasked. Agreeing migrates and
+        // saves the replacement; refusing keeps it in memory only.
+        if nyawit_store::collection_folder::is_legacy_bru_folder(&root) {
+            let mut imported = imported;
+            imported.collection.id.clone_from(&existing_id);
+            for request in &mut imported.requests {
+                request.collection_id.clone_from(&existing_id);
+            }
+            rekey_group_requests(&mut imported.groups, &existing_id);
+            insert_collection(state, imported);
+            return;
+        }
         let groups: Vec<crate::domain::group::Group> = imported
             .all_groups()
             .into_iter()
