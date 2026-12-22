@@ -24,6 +24,9 @@ const SESSION_FILE: &str = "session.json";
 const HISTORY_FILE: &str = "history.jsonl";
 const STATE_FILE: &str = "state.json";
 const HISTORY_KEEP: usize = 100;
+/// Total byte history tersimpan (JSONL). Batas per-entri saja tidak cukup:
+/// 100 entri berbadan/file mendekati HISTORY_BODY_LIMIT bisa >1 GiB.
+const HISTORY_TOTAL_LIMIT: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct FileStore {
@@ -152,9 +155,7 @@ impl HistoryStore for FileStore {
             entries.push(entry);
         }
         entries.sort_by_key(|e| e.timestamp);
-        if entries.len() > HISTORY_KEEP {
-            entries.drain(..entries.len() - HISTORY_KEEP);
-        }
+        trim_history(&mut entries, HISTORY_KEEP, HISTORY_TOTAL_LIMIT);
         self.write_history(&entries)
     }
 
@@ -266,4 +267,71 @@ fn read_state(root: &Path) -> LocalState {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+/// Serialized size of `entry` as one history line, newline included.
+fn history_line_len(entry: &HistoryEntry) -> usize {
+    serde_json::to_string(entry).map_or(usize::MAX, |line| line.len() + 1)
+}
+
+/// Keep at most `keep` entries and at most `total_limit` serialized bytes,
+/// dropping the oldest first. The newest entry is always kept; if it alone
+/// exceeds the byte limit (many large form files), its body and files are
+/// omitted the same way an oversized entry's are.
+fn trim_history(entries: &mut Vec<HistoryEntry>, keep: usize, total_limit: usize) {
+    if entries.len() > keep {
+        entries.drain(..entries.len() - keep);
+    }
+    let mut total: usize = entries.iter().map(history_line_len).sum();
+    while entries.len() > 1 && total > total_limit {
+        total -= history_line_len(&entries[0]);
+        entries.remove(0);
+    }
+    if total > total_limit
+        && let Some(newest) = entries.last_mut()
+    {
+        newest.omit_large_parts(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nyawit_core::domain::collection::SavedRequest;
+
+    fn entry(timestamp: i64, body_len: usize) -> HistoryEntry {
+        let mut request = SavedRequest::new_in("c".into(), "r".into());
+        request.body = "x".repeat(body_len);
+        let mut entry = HistoryEntry::new(request, 200, 1);
+        entry.timestamp = timestamp;
+        entry
+    }
+
+    #[test]
+    fn history_total_bytes_drop_the_oldest_first() {
+        let mut entries = vec![entry(1, 1_000), entry(2, 1_000), entry(3, 1_000)];
+        let one = history_line_len(&entries[2]);
+        trim_history(&mut entries, 100, one * 2);
+        assert_eq!(
+            entries.iter().map(|e| e.timestamp).collect::<Vec<_>>(),
+            [2, 3]
+        );
+    }
+
+    #[test]
+    fn a_single_oversized_newest_entry_is_kept_without_its_body() {
+        let mut entries = vec![entry(1, 10_000)];
+        trim_history(&mut entries, 100, 1_000);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].request.body.is_empty());
+        assert_eq!(entries[0].omitted.len(), 1);
+    }
+
+    #[test]
+    fn small_history_is_untouched() {
+        let mut entries = vec![entry(1, 10), entry(2, 10)];
+        trim_history(&mut entries, 100, HISTORY_TOTAL_LIMIT);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e.request.body.len() == 10));
+    }
 }

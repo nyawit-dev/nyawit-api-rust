@@ -392,9 +392,19 @@ fn send_request_inner(options_json: &str) -> Result<Value, String> {
         .get("timeout")
         .and_then(Value::as_u64)
         .map_or(Duration::from_secs(30), Duration::from_millis);
+    // Satu stack crypto: provider aws-lc yang sama dengan reqwest/tonic,
+    // bukan ring bawaan feature "rustls" ureq.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::Rustls)
+                .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+                    rustls::crypto::aws_lc_rs::default_provider(),
+                ))
+                .build(),
+        )
         .build()
         .into();
     let mut uri = url.to_owned();
