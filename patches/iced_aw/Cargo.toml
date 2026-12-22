@@ -1,0 +1,114 @@
+[package]
+name = "iced_aw"
+version = "0.13.1"
+authors = [
+  "Kaiden42 <gitlab@tinysn.com>",
+  "Andrew Wheeler <genusistimelord@gmail.com>",
+]
+edition = "2024"
+description = "Additional widgets for the Iced GUI library"
+license = "MIT"
+homepage = "https://iced.rs"
+repository = "https://github.com/iced-rs/iced_aw"
+readme = "README.md"
+keywords = ["gui", "graphics", "interface", "widgets", "iced"]
+categories = ["gui"]
+rust-version = "1.88"
+
+[features]
+default = ["full"]
+
+badge = []
+card = []
+date_picker = ["chrono"]
+color_picker = ["iced_widget/canvas"]
+tab_bar = []
+tabs = ["tab_bar"]
+time_picker = ["chrono", "iced_widget/canvas"]
+wrap = []
+number_input = ["num-format", "num-traits", "typed_input"]
+typed_input = []
+selection_list = []
+menu = []
+quad = []
+spinner = []
+context_menu = []
+slide_bar = []
+drop_down = []
+sidebar = []
+labeled_frame = []
+custom_layout = []
+debug_log = ["log"]
+
+full = [
+  "badge",
+  "card",
+  "number_input",
+  "date_picker",
+  "color_picker",
+  "tab_bar",
+  "tabs",
+  "time_picker",
+  "slide_bar",
+  "wrap",
+  "selection_list",
+  "quad",
+  "context_menu",
+  "spinner",
+  "drop_down",
+  "menu",
+  "sidebar",
+  "labeled_frame",
+  "custom_layout",
+]
+
+
+[dev-dependencies.iced]
+version = "0.14.0"
+features = ["advanced"]
+
+[dependencies]
+iced_core = { version = "0.14.0" }
+iced_widget = { version = "0.14.2" }
+
+cfg-if = "1.0"
+chrono = { version = "0.4.44", optional = true, features = ["wasmbind"] }
+iced_fonts = { version = "0.3.0", features = [
+  "advanced_text",
+]}
+num-format = { version = "0.4.4", optional = true }
+num-traits = { version = "0.2.19", optional = true }
+web-time = "1.1.0"
+log = {version = "0.4", optional=true}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[lib]
+# Nyawit patch: upstream declares ["cdylib", "rlib"], so Cargo also links
+# iced_aw.dll; on Windows GNU/MinGW that DLL exports >65535 symbols and GNU
+# ld fails with "export ordinal too large". We only ever link iced_aw
+# statically into the nyawit binary, so rlib alone is enough. This vendored
+# copy is otherwise identical to crates.io iced_aw 0.13.1 (MIT, see LICENSE).
+crate-type = ["rlib"]
+
+# Vendored patch crate: keep it out of the nyawit workspace.
+[workspace]

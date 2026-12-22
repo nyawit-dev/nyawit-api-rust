@@ -228,6 +228,13 @@ zip.workspace = true
 # iced-code-editor = { path = "../rust-man-org/iced-code-editor-rustman" }
 [patch.crates-io]
 iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
+# iced_aw (transitive via iced-code-editor) declares crate-type cdylib+rlib
+# upstream, so Cargo links iced_aw.dll too; on Windows GNU/MinGW that DLL
+# exports >65535 symbols and GNU ld dies with "export ordinal too large".
+# We only link it statically, so the vendored copy in patches/iced_aw is
+# identical to crates.io 0.13.1 except crate-type = ["rlib"]. Relative path,
+# so it works on every machine (no local-machine patch needed).
+iced_aw = { path = "patches/iced_aw" }
 
 [lints]
 workspace = true
