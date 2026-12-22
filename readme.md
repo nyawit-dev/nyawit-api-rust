@@ -237,7 +237,7 @@ The scripting engine and the editor fork come from `rust-man-org` repos on GitHu
 ```sh
 git clone https://github.com/nyawit-dev/nyawit-api-rust
 cd nyawit-api-rust
-cargo build --release -p nyawit
+cargo build --release
 ```
 
 The app ends up at `target/release/nyawit`. `cargo build --release -p nyawit-cli` builds the command line runner at `target/release/nyawit-cli`. The longer guide is [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
@@ -245,7 +245,7 @@ The app ends up at `target/release/nyawit`. `cargo build --release -p nyawit-cli
 Package managers should build with `--no-default-features`:
 
 ```sh
-cargo build --release -p nyawit --no-default-features
+cargo build --release --no-default-features
 ```
 
 That compiles the in-app updater out: no launch check, no Updates card in Settings → About, no update banner, and none of the code that replaces the running binary. The package manager stays the only thing that changes the installed executable. The default build keeps the updater.

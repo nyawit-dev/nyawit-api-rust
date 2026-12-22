@@ -137,7 +137,7 @@ jobs:
 
       - name: Build (release)
         run: |
-          cargo build --release -p nyawit
+          cargo build --release
           cargo build --release -p nyawit-cli
 
       - name: Package binary
@@ -177,7 +177,7 @@ jobs:
             aarch64) DEB_ARCH=arm64 ;;
             *) echo "::error::no Debian arch mapping for $ARCH" >&2; exit 1 ;;
           esac
-          cargo build --release -p nyawit --no-default-features
+          cargo build --release --no-default-features
           chmod +x packaging/linux/deb/build-deb.sh
           packaging/linux/deb/build-deb.sh \
             target/release/nyawit "$VERSION" "$DEB_ARCH" \
@@ -225,12 +225,12 @@ jobs:
 
       - name: Build arm64
         run: |
-          cargo build --release -p nyawit --target aarch64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
           cargo build --release --target aarch64-apple-darwin -p nyawit-cli
 
       - name: Build x86_64
         run: |
-          cargo build --release -p nyawit --target x86_64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
           cargo build --release --target x86_64-apple-darwin -p nyawit-cli
 
       - name: Create universal binary
@@ -360,7 +360,7 @@ jobs:
 
       - name: Build (release)
         run: |
-          cargo build --release -p nyawit
+          cargo build --release
           cargo build --release -p nyawit-cli
 
       - name: Package binary

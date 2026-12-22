@@ -40,59 +40,11 @@ mod golden_tests;
 mod test_support;
 
 fn main() -> iced::Result {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    // Satu binary, dua UI selama migrasi bertahap: `--gpui` membuka
-    // jendela GPUI saja (dipakai proses anak di bawah, dan untuk
-    // menjalankan GPUI sendiri), tanpa argumen membuka iced dan —
-    // di build dev, atau dengan NYAWIT_GPUI=1 — jendela GPUI
-    // bersamaan. `--iced-only` / NYAWIT_NO_GPUI=1 mematikan GPUI.
-    #[cfg(feature = "gpui-shell")]
-    if args.iter().any(|a| a == "--gpui") {
-        nyawit_gpui::run();
-        return Ok(());
-    }
     // English until `restore_settings` applies a saved locale at boot.
     rust_i18n::set_locale("en");
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
-    let mut gpui_child = spawn_gpui_shell(&args);
-    let result = app::run();
-    if let Some(child) = gpui_child.as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    result
-}
-
-/// Jalankan shell GPUI sebagai proses anak binary ini sendiri, supaya
-/// `cargo run` membuka kedua UI bersamaan dalam satu build/run.
-/// Renderer dan event loop iced/GPUI berbeda, jadi keduanya tidak bisa
-/// satu jendela/proses — proses anak adalah penyatuan yang aman.
-/// Build rilis tidak membukanya sendiri kecuali `NYAWIT_GPUI=1`, agar
-/// pengguna rilis tidak kaget jendela kedua.
-fn spawn_gpui_shell(args: &[String]) -> Option<std::process::Child> {
-    #[cfg(not(feature = "gpui-shell"))]
-    {
-        let _ = args;
-        None
-    }
-    #[cfg(feature = "gpui-shell")]
-    {
-        let opted_out =
-            args.iter().any(|a| a == "--iced-only") || std::env::var_os("NYAWIT_NO_GPUI").is_some();
-        let opted_in = std::env::var("NYAWIT_GPUI").is_ok_and(|v| v == "1");
-        if opted_out || !(cfg!(debug_assertions) || opted_in) {
-            return None;
-        }
-        let exe = std::env::current_exe().ok()?;
-        match std::process::Command::new(exe).arg("--gpui").spawn() {
-            Ok(child) => Some(child),
-            Err(e) => {
-                eprintln!("Shell GPUI tidak bisa dijalankan: {e}");
-                None
-            }
-        }
-    }
+    app::run()
 }
 
 /// Default to the integrated GPU on Linux unless the user says otherwise.
