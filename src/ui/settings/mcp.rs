@@ -54,81 +54,16 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         )
     };
 
-    let mut items: Vec<Element<'a, Message>> = vec![
-        setting_row(
-            t,
-            "AI access (MCP)",
-            "Off by default. When you turn it on, an AI agent connects over MCP and works only inside the collections you check below. The workspace, other collections, secrets and Git stay yours.",
-            switch(
-                t,
-                config.enabled,
-                Message::Settings(SettingsMsg::McpEnabledToggled),
-            ),
-        ),
-        section(
-            t,
-            "Status",
-            status,
-            row![
-                button_on(
-                    t,
-                    Surface::Raised,
-                    "Copy server configuration (HTTP)",
-                    Variant::Primary,
-                    Size::Regular
-                )
-                .on_press(Message::Settings(SettingsMsg::McpCopyConfig)),
-                button_on(
-                    t,
-                    Surface::Raised,
-                    "Copy stdio configuration",
-                    Variant::Secondary,
-                    Size::Regular
-                )
-                .on_press(Message::Settings(SettingsMsg::McpCopyStdioConfig)),
-                button_on(
-                    t,
-                    Surface::Raised,
-                    "New token",
-                    Variant::Secondary,
-                    Size::Regular
-                )
-                .on_press(Message::Settings(SettingsMsg::McpRegenerateToken)),
-                button_on(
-                    t,
-                    Surface::Raised,
-                    "Disconnect all AI",
-                    Variant::Danger,
-                    Size::Regular
-                )
-                .on_press(Message::Settings(SettingsMsg::McpDisconnectAll)),
-            ]
-            .spacing(SPACE_MD),
-        ),
-    ];
-    items.push(section(
+    let mut items: Vec<Element<'a, Message>> = vec![setting_row(
         t,
-        "Server address & token",
-        format!(
-            "While this window is open it serves MCP itself at {server} (loopback only). Bearer token: {}",
-            if config.token.is_empty() {
-                "not issued yet — copy a configuration to issue one".to_owned()
-            } else {
-                config.token.clone()
-            }
+        "AI access (MCP)",
+        "Off by default. When you turn it on, an AI agent connects over MCP and works only inside the collections you check below. The workspace, other collections, secrets and Git stay yours.",
+        switch(
+            t,
+            config.enabled,
+            Message::Settings(SettingsMsg::McpEnabledToggled),
         ),
-        column![
-            hint(t, "When the app is closed, `nyawit-cli mcp` should:"),
-            row![
-                when_closed_chip(t, &config.when_closed, "headless", "Work headless"),
-                when_closed_chip(t, &config.when_closed, "launch", "Open this app"),
-                when_closed_chip(t, &config.when_closed, "error", "Ask me to open it"),
-            ]
-            .spacing(SPACE_XS),
-        ]
-        .spacing(SPACE_MD),
-    ));
-
+    )];
     let mut collection_rows: Vec<Element<'a, Message>> = Vec::new();
     for collection in &state.collections {
         let root = state.folder_collections.get(&collection.id);
@@ -269,6 +204,70 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         "Collections the AI may control",
         "Check a collection to let the agent build inside it — folders, requests, examples, docs, tests. Unchecking cuts access immediately, even mid-session.",
         column(collection_rows).spacing(SPACE_MD),
+    ));
+
+    items.push(section(
+        t,
+        "Status",
+        status,
+        row![
+            button_on(
+                t,
+                Surface::Raised,
+                "Copy server configuration (HTTP)",
+                Variant::Primary,
+                Size::Regular
+            )
+            .on_press(Message::Settings(SettingsMsg::McpCopyConfig)),
+            button_on(
+                t,
+                Surface::Raised,
+                "Copy stdio configuration",
+                Variant::Secondary,
+                Size::Regular
+            )
+            .on_press(Message::Settings(SettingsMsg::McpCopyStdioConfig)),
+            button_on(
+                t,
+                Surface::Raised,
+                "New token",
+                Variant::Secondary,
+                Size::Regular
+            )
+            .on_press(Message::Settings(SettingsMsg::McpRegenerateToken)),
+            button_on(
+                t,
+                Surface::Raised,
+                "Disconnect all AI",
+                Variant::Danger,
+                Size::Regular
+            )
+            .on_press(Message::Settings(SettingsMsg::McpDisconnectAll)),
+        ]
+        .spacing(SPACE_MD),
+    ));
+
+    items.push(section(
+        t,
+        "Server address & token",
+        format!(
+            "While this window is open it serves MCP itself at {server} (loopback only). Bearer token: {}",
+            if config.token.is_empty() {
+                "not issued yet — copy a configuration to issue one".to_owned()
+            } else {
+                config.token.clone()
+            }
+        ),
+        column![
+            hint(t, "When the app is closed, `nyawit-cli mcp` should:"),
+            row![
+                when_closed_chip(t, &config.when_closed, "headless", "Work headless"),
+                when_closed_chip(t, &config.when_closed, "launch", "Open this app"),
+                when_closed_chip(t, &config.when_closed, "error", "Ask me to open it"),
+            ]
+            .spacing(SPACE_XS),
+        ]
+        .spacing(SPACE_MD),
     ));
 
     if !audit.is_empty() {
