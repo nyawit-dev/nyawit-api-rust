@@ -189,7 +189,7 @@ struct PendingOAuthRefresh {
     /// abort issued while it ran drops the re-issued send instead of
     /// firing it.
     generation: u64,
-    outcome: Result<nyawit_http::oauth::TokenResponse, String>,
+    outcome: Result<nyawit_http::oauth::TokenResponse, nyawit_http::oauth::OAuthError>,
 }
 
 /// Where the in-flight refresh outcome waits; a single slot is enough
@@ -216,7 +216,7 @@ fn take_pending_oauth_refresh(tab_id: &str) -> Option<PendingOAuthRefresh> {
 }
 
 fn now_epoch_seconds() -> u64 {
-    u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default()
+    u64::try_from(nyawit_core::time::now_millis() / 1000).unwrap_or_default()
 }
 
 /// The refresh call's arguments when `tab`'s `OAuth2` access token is due
@@ -253,14 +253,25 @@ fn oauth_refresh_params(tab: &RequestTabState) -> Option<(String, String, String
 /// the provider sent one (an absent or empty one keeps the stored token),
 /// and the new expiry — `None` when the provider stated no lifetime,
 /// which also clears the replaced token's stale expiry. Marks the tab
-/// modified. A failed refresh changes nothing and returns its error, so
-/// the caller can warn and still send with the old tokens.
+/// modified. A failed refresh returns its classified error so the caller
+/// can warn and still send with the old tokens — except `invalid_grant`,
+/// where the dead refresh token is cleared so it is not retried forever.
 fn apply_oauth_refresh(
     tab: &mut RequestTabState,
-    outcome: Result<nyawit_http::oauth::TokenResponse, String>,
+    outcome: Result<nyawit_http::oauth::TokenResponse, nyawit_http::oauth::OAuthError>,
     now_epoch_seconds: u64,
-) -> Result<(), String> {
-    let token = outcome?;
+) -> Result<(), nyawit_http::oauth::OAuthError> {
+    let token = match outcome {
+        Ok(token) => token,
+        Err(error) => {
+            if error.refresh_token_dead() {
+                tab.oauth_refresh_token.clear();
+                tab.oauth_expires_at = None;
+                tab.modified = true;
+            }
+            return Err(error);
+        }
+    };
     tab.oauth_access_token = token.access_token;
     if let Some(refresh_token) = token.refresh_token.filter(|value| !value.is_empty()) {
         tab.oauth_refresh_token = refresh_token;
@@ -319,9 +330,13 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         match apply_oauth_refresh(tab, pending.outcome, now_epoch_seconds()) {
             Ok(()) => state.status_message = Some("OAuth2 token refreshed.".to_owned()),
             Err(error) => {
-                state.status_message = Some(format!(
-                    "OAuth2 token refresh failed ({error}); sending anyway"
-                ));
+                state.status_message = Some(if error.refresh_token_dead() {
+                    format!(
+                        "OAuth2 refresh token was rejected ({error}) and has been cleared —                          sign in again with Get token; sending anyway"
+                    )
+                } else {
+                    format!("OAuth2 token refresh failed ({error}); sending anyway")
+                });
             }
         }
     }
@@ -352,13 +367,18 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
                         tokio::select! {
                             biased;
                             _ = cancel.cancelled() => Message::App(AppMsg::Noop),
-                            outcome = nyawit_http::oauth::refresh(
-                                &client,
-                                &token_url,
-                                &refresh_token,
-                                &client_id,
-                                client_secret.as_deref(),
-                            ) => {
+                            outcome = async {
+                                nyawit_http::oauth::refresh_with_retry(
+                                    &client,
+                                    &token_url,
+                                    &refresh_token,
+                                    &client_id,
+                                    client_secret.as_deref(),
+                                    &nyawit_core::retry::RetryPolicy::default(),
+                                )
+                                .await
+                                .0
+                            } => {
                                 store_pending_oauth_refresh(PendingOAuthRefresh {
                                     tab_id,
                                     generation,
@@ -1162,11 +1182,28 @@ mod tests {
         assert_eq!(tab.oauth_refresh_token, "rtok2");
         assert_eq!(tab.oauth_expires_at, None);
 
-        // Failure: the error comes back and every stored value stays.
-        let error = apply_oauth_refresh(&mut tab, Err("nope".into()), now).unwrap_err();
-        assert_eq!(error, "nope");
+        // Transient failure: the error comes back and every stored
+        // value stays, so the next send can try the same token again.
+        let transient = nyawit_http::oauth::OAuthError {
+            kind: nyawit_http::oauth::OAuthErrorKind::Transient,
+            message: "nope".into(),
+            retry_after: None,
+        };
+        let error = apply_oauth_refresh(&mut tab, Err(transient), now).unwrap_err();
+        assert_eq!(error.message, "nope");
         assert_eq!(tab.oauth_access_token, "newer");
         assert_eq!(tab.oauth_refresh_token, "rtok2");
+
+        // invalid_grant: the refresh token is dead and is cleared, so
+        // it is not retried on every send.
+        let dead = nyawit_http::oauth::OAuthError {
+            kind: nyawit_http::oauth::OAuthErrorKind::InvalidGrant,
+            message: "invalid_grant".into(),
+            retry_after: None,
+        };
+        apply_oauth_refresh(&mut tab, Err(dead), now).unwrap_err();
+        assert_eq!(tab.oauth_refresh_token, "");
+        assert_eq!(tab.oauth_expires_at, None);
     }
 
     #[test]

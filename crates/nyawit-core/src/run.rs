@@ -12,10 +12,11 @@ use crate::domain::headers::Headers;
 use crate::domain::model::{Request, Scripts};
 use crate::domain::resolved::ResolvedRequest;
 use crate::domain::response::{HttpResponse, Redirect};
+use crate::retry::RetryPolicy;
 use crate::script::{ScriptHost, ScriptsOutcome, VarScopes, prepare_scoped, run_tests_scoped};
 
 /// How a request is sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendOptions {
     /// For the whole exchange, from connecting to the body's last byte.
     pub timeout: Duration,
@@ -23,6 +24,11 @@ pub struct SendOptions {
     /// rather than buffering a body of any size: a small gzip bomb
     /// decompresses to gigabytes.
     pub body_limit: usize,
+    /// Retries for transient failures, inside the same `timeout`:
+    /// attempts, backoff and any honoured `Retry-After` all count
+    /// against it, and only idempotent methods are resent unless the
+    /// policy explicitly allows more. See [`RetryPolicy`].
+    pub retry: RetryPolicy,
 }
 
 impl Default for SendOptions {
@@ -30,6 +36,7 @@ impl Default for SendOptions {
         Self {
             timeout: Duration::from_secs(30),
             body_limit: 10_000_000,
+            retry: RetryPolicy::default(),
         }
     }
 }
@@ -50,6 +57,9 @@ pub struct Response {
     pub size: BodySize,
     /// The redirects followed to get here, in order.
     pub redirects: Vec<Redirect>,
+    /// Attempts the transport made, counting retries: `1` when the first
+    /// try answered (or when retrying was off/not allowed).
+    pub attempts: u32,
 }
 
 /// Body bytes read, as sent and once decoded. A truncated body counts only
@@ -62,17 +72,31 @@ pub struct BodySize {
 
 /// Why no response came back, worded for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransportError(String);
+pub struct TransportError {
+    message: String,
+    /// Attempts made before giving up, counting retries.
+    pub attempts: u32,
+}
 
 impl TransportError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            message: message.into(),
+            attempts: 1,
+        }
+    }
+
+    pub fn with_attempts(message: impl Into<String>, attempts: u32) -> Self {
+        Self {
+            message: message.into(),
+            attempts: attempts.max(1),
+        }
     }
 }
 
 impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -227,9 +251,11 @@ impl From<Execution> for HttpResponse {
     fn from(execution: Execution) -> Self {
         let response = match execution.outcome {
             Ok(response) => response,
-            Err(TransportError(message)) => {
+            Err(error) => {
                 return Self {
-                    error: Some(message),
+                    error: Some(error.to_string()),
+                    attempts: error.attempts,
+                    duration_ms: u64::try_from(execution.duration.as_millis()).unwrap_or(u64::MAX),
                     ..Self::default()
                 };
             }
@@ -243,6 +269,7 @@ impl From<Execution> for HttpResponse {
             body_stored: response.truncated,
             duration_ms: u64::try_from(execution.duration.as_millis()).unwrap_or(u64::MAX),
             redirects: response.redirects,
+            attempts: response.attempts,
             ..Self::default()
         };
         match decode_text(response.body, response.truncated) {
@@ -362,6 +389,7 @@ mod tests {
                 decoded: body.len(),
             },
             redirects: Vec::new(),
+            attempts: 1,
         }
     }
 

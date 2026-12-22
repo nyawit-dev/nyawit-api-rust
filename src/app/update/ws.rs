@@ -11,6 +11,7 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
             if let Some(tab) = state.tabs.get_mut(&tab_id).filter(|t| t.ws.connecting) {
                 tab.ws.connecting = false;
                 tab.ws.connected = true;
+                tab.ws.notice = None;
                 tab.ws.outgoing_tx = Some(sender);
             }
         }
@@ -24,6 +25,25 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
         WsMsg::BinaryFrame { tab_id, data } => {
             if let Some(tab) = state.tabs.get_mut(&tab_id) {
                 tab.ws.messages.push(WsMessage::binary(&data));
+            }
+        }
+        WsMsg::Reconnecting {
+            tab_id,
+            attempt,
+            delay_ms,
+            reason,
+        } => {
+            if let Some(tab) = state
+                .tabs
+                .get_mut(&tab_id)
+                .filter(|t| t.ws.connecting || t.ws.connected)
+            {
+                tab.ws.connected = false;
+                tab.ws.connecting = true;
+                tab.ws.notice = Some(format!(
+                    "Reconnecting (attempt {attempt} in {}s): {reason}",
+                    (delay_ms as f64 / 1000.0).max(0.1)
+                ));
             }
         }
         WsMsg::Disconnected { tab_id } => {
@@ -48,6 +68,7 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
 fn disconnect(tab: &mut RequestTabState) {
     tab.ws.connected = false;
     tab.ws.connecting = false;
+    tab.ws.notice = None;
     tab.ws.outgoing_tx = None;
 }
 
@@ -148,6 +169,34 @@ mod tests {
         let _ = handle(&mut state, WsMsg::Handshake { tab_id, sender });
         let ws = &state.tabs.active_tab().ws;
         assert!(!ws.connected && ws.outgoing_tx.is_none());
+    }
+
+    #[test]
+    fn reconnecting_shows_a_notice_until_the_handshake_lands() {
+        let dir = TempDir::new("ws-reconnect");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let tab_id = state.tabs.active_tab().id.clone();
+        state.tabs.active_tab_mut().ws.connected = true;
+        let _ = handle(
+            &mut state,
+            WsMsg::Reconnecting {
+                tab_id: tab_id.clone(),
+                attempt: 2,
+                delay_ms: 500,
+                reason: "the server closed the socket".into(),
+            },
+        );
+        let ws = &state.tabs.active_tab().ws;
+        assert!(ws.connecting && !ws.connected);
+        assert!(
+            ws.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("attempt 2"))
+        );
+        let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+        let _ = handle(&mut state, WsMsg::Handshake { tab_id, sender });
+        let ws = &state.tabs.active_tab().ws;
+        assert!(ws.connected && ws.notice.is_none());
     }
 
     #[test]

@@ -36,6 +36,20 @@ pub(crate) enum SendError {
     InsecureRedirect,
 }
 
+impl SendError {
+    /// Whether another attempt could plausibly succeed: a connection
+    /// that never landed, or a body read that broke mid-stream. Build,
+    /// auth and redirect failures would fail identically, and a timeout
+    /// has already spent the send's deadline.
+    pub(crate) fn retryable(&self) -> bool {
+        match self {
+            Self::Transport(e) => e.is_connect() || e.is_body(),
+            Self::ReadBody(_) => true,
+            _ => false,
+        }
+    }
+}
+
 fn category(e: &reqwest::Error) -> &'static str {
     if e.is_timeout() {
         "Request timed out"

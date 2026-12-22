@@ -434,3 +434,334 @@ mod tests {
         assert!(parser.feed(b"\n").is_empty());
     }
 }
+
+// ── Reconnecting connection ─────────────────────────────────────────────
+
+/// How a reconnecting SSE connection behaves across drops.
+#[derive(Debug, Clone)]
+pub struct SseOptions {
+    /// Reconnect attempts and backoff; a server `retry:` hint replaces
+    /// the computed wait (capped by the policy). Disabling the policy
+    /// makes the first drop final.
+    pub reconnect: nyawit_core::retry::RetryPolicy,
+    /// How long one dial may take to be answered. The stream itself has
+    /// no total timeout; see `idle_timeout`.
+    pub connect_timeout: std::time::Duration,
+    /// Silence (no bytes at all, heartbeat comments included) after
+    /// which the stream is treated as dead and redialled. `None` waits
+    /// forever.
+    pub idle_timeout: Option<std::time::Duration>,
+    /// Events buffered towards the listener before reading pauses, so
+    /// a slow listener back-pressures the socket.
+    pub event_buffer: usize,
+}
+
+impl Default for SseOptions {
+    fn default() -> Self {
+        Self {
+            reconnect: nyawit_core::retry::RetryPolicy::reconnect(),
+            connect_timeout: std::time::Duration::from_secs(10),
+            idle_timeout: Some(std::time::Duration::from_secs(90)),
+            event_buffer: 64,
+        }
+    }
+}
+
+/// Something that happened on a reconnecting SSE connection.
+#[derive(Debug, Clone)]
+pub enum SseStreamEvent {
+    /// The stream is open. `attempt` counts dials from 1, so a value
+    /// above 1 marks a reconnect (which carried `Last-Event-ID` when
+    /// the server had sent ids).
+    Connected {
+        attempt: u32,
+    },
+    Event(SseEvent),
+    /// The stream dropped and a redial is scheduled after `delay`.
+    Reconnecting {
+        attempt: u32,
+        delay: std::time::Duration,
+        reason: String,
+    },
+    /// The connection is over for good: the reconnect budget ran out,
+    /// reconnecting is disabled, or the server refused in a way a
+    /// redial cannot fix (a 4xx other than 408/429). `error` is `None`
+    /// only for a clean server close with reconnecting disabled.
+    Ended {
+        error: Option<String>,
+    },
+}
+
+/// Starts a reconnecting SSE connection to `url` (an `http(s)://`
+/// address) carrying `headers`. The dialling happens in the owning
+/// task; outcomes arrive as [`SseStreamEvent`]s. Cancelling `cancel`
+/// (or dropping the receiver) ends it promptly, including mid-backoff.
+pub fn connect_reconnecting(
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    options: SseOptions,
+    cancel: tokio_util::sync::CancellationToken,
+) -> tokio::sync::mpsc::Receiver<SseStreamEvent> {
+    let (tx, rx) = tokio::sync::mpsc::channel(options.event_buffer.max(1));
+    tokio::spawn(sse_run(client, url, headers, options, cancel, tx));
+    rx
+}
+
+async fn sse_run(
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    options: SseOptions,
+    cancel: tokio_util::sync::CancellationToken,
+    events: tokio::sync::mpsc::Sender<SseStreamEvent>,
+) {
+    let policy = options.reconnect.clone().normalized();
+    let seed = u64::from_le_bytes(
+        nyawit_core::oauth::random_bytes()[..8]
+            .try_into()
+            .unwrap_or_default(),
+    );
+    let mut failures: u32 = 0;
+    let mut last_event_id: Option<String> = None;
+    loop {
+        if cancel.is_cancelled() || events.is_closed() {
+            return;
+        }
+        let attempt = failures + 1;
+        let outcome = sse_once(
+            &client,
+            &url,
+            &headers,
+            &options,
+            &cancel,
+            &events,
+            attempt,
+            &mut last_event_id,
+        )
+        .await;
+        let (reason, retryable, retry_hint) = match outcome {
+            SseOutcome::Cancelled | SseOutcome::ListenerGone => return,
+            SseOutcome::Dropped {
+                reason,
+                retryable,
+                retry_hint,
+                made_progress,
+            } => {
+                if made_progress {
+                    failures = 0;
+                }
+                (reason, retryable, retry_hint)
+            }
+        };
+        if !retryable {
+            let _ = events
+                .send(SseStreamEvent::Ended {
+                    error: Some(reason),
+                })
+                .await;
+            return;
+        }
+        failures += 1;
+        let Some(delay) = policy.delay_after(failures, retry_hint, seed) else {
+            let _ = events
+                .send(SseStreamEvent::Ended {
+                    error: Some(reason),
+                })
+                .await;
+            return;
+        };
+        if events
+            .send(SseStreamEvent::Reconnecting {
+                attempt: failures + 1,
+                delay,
+                reason,
+            })
+            .await
+            .is_err()
+        {
+            return;
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return,
+            () = events.closed() => return,
+            () = tokio::time::sleep(delay) => {}
+        }
+    }
+}
+
+enum SseOutcome {
+    Cancelled,
+    ListenerGone,
+    Dropped {
+        reason: String,
+        retryable: bool,
+        retry_hint: Option<std::time::Duration>,
+        made_progress: bool,
+    },
+}
+
+/// One dial and the life of that stream.
+#[allow(clippy::too_many_arguments)]
+async fn sse_once(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+    options: &SseOptions,
+    cancel: &tokio_util::sync::CancellationToken,
+    events: &tokio::sync::mpsc::Sender<SseStreamEvent>,
+    attempt: u32,
+    last_event_id: &mut Option<String>,
+) -> SseOutcome {
+    let dropped = |reason: String, retryable: bool| SseOutcome::Dropped {
+        reason,
+        retryable,
+        retry_hint: None,
+        made_progress: false,
+    };
+    let mut request = client
+        .get(url)
+        .header("Accept", "text/event-stream")
+        .header("Cache-Control", "no-cache");
+    for (name, value) in headers {
+        let (Ok(name), Ok(value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(value),
+        ) else {
+            continue;
+        };
+        request = request.header(name, value);
+    }
+    if let Some(id) = last_event_id.as_deref().filter(|id| !id.is_empty()) {
+        request = request.header("Last-Event-ID", id);
+    }
+    let dial = tokio::time::timeout(options.connect_timeout, request.send());
+    let response = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return SseOutcome::Cancelled,
+        () = events.closed() => return SseOutcome::ListenerGone,
+        answered = dial => match answered {
+            Ok(Ok(response)) => response,
+            Ok(Err(err)) => {
+                return dropped(
+                    format!("could not connect: {}", sse_root_message(&err)),
+                    err.is_connect() || err.is_timeout() || err.is_body(),
+                );
+            }
+            Err(_) => {
+                return dropped(
+                    format!(
+                        "connecting timed out after {}s",
+                        options.connect_timeout.as_secs()
+                    ),
+                    true,
+                );
+            }
+        },
+    };
+    let status = response.status();
+    if !status.is_success() {
+        let retryable = matches!(status.as_u16(), 408 | 429) || status.is_server_error();
+        let retry_hint = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                let now = u64::try_from(nyawit_core::time::now_millis() / 1000).unwrap_or_default();
+                nyawit_core::retry::parse_retry_after(value, now)
+            });
+        return SseOutcome::Dropped {
+            reason: format!("HTTP {status}"),
+            retryable,
+            retry_hint,
+            made_progress: false,
+        };
+    }
+    if events
+        .send(SseStreamEvent::Connected { attempt })
+        .await
+        .is_err()
+    {
+        return SseOutcome::ListenerGone;
+    }
+    let mut parser = SseParser::new();
+    let mut chunks = response.bytes_stream();
+    let mut made_progress = false;
+    loop {
+        let next = async {
+            match options.idle_timeout {
+                Some(idle) => tokio::time::timeout(idle, chunks.next()).await,
+                None => Ok(chunks.next().await),
+            }
+        };
+        let chunk = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return SseOutcome::Cancelled,
+            () = events.closed() => return SseOutcome::ListenerGone,
+            chunk = next => chunk,
+        };
+        match chunk {
+            Err(_) => {
+                return SseOutcome::Dropped {
+                    reason: format!(
+                        "no data for {}s; treating the stream as dead",
+                        options.idle_timeout.map_or(0, |d| d.as_secs())
+                    ),
+                    retryable: true,
+                    retry_hint: parser
+                        .last_retry
+                        .map(|ms| std::time::Duration::from_millis(ms.max(100))),
+                    made_progress,
+                };
+            }
+            Ok(None) => {
+                parser.finish();
+                return SseOutcome::Dropped {
+                    reason: "the server closed the stream".into(),
+                    retryable: true,
+                    retry_hint: parser
+                        .last_retry
+                        .map(|ms| std::time::Duration::from_millis(ms.max(100))),
+                    made_progress,
+                };
+            }
+            Ok(Some(Err(err))) => {
+                return SseOutcome::Dropped {
+                    reason: format!("the stream broke: {}", sse_root_message(&err)),
+                    retryable: true,
+                    retry_hint: parser
+                        .last_retry
+                        .map(|ms| std::time::Duration::from_millis(ms.max(100))),
+                    made_progress,
+                };
+            }
+            Ok(Some(Ok(bytes))) => {
+                for event in parser.feed(&bytes) {
+                    made_progress = true;
+                    if let Some(id) = &event.id {
+                        *last_event_id = Some(id.clone());
+                    }
+                    // Awaiting here is the backpressure: while the
+                    // listener is behind, the socket is not read.
+                    let sent = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return SseOutcome::Cancelled,
+                        sent = events.send(SseStreamEvent::Event(event)) => sent,
+                    };
+                    if sent.is_err() {
+                        return SseOutcome::ListenerGone;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sse_root_message(err: &reqwest::Error) -> String {
+    let mut cur: &dyn std::error::Error = err;
+    while let Some(source) = cur.source() {
+        cur = source;
+    }
+    cur.to_string()
+}

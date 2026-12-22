@@ -25,6 +25,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     let (label, status_color) = if sse.connected {
         ("Connected", Palette::success())
+    } else if sse.connecting && sse.notice.is_some() {
+        ("Reconnecting…", Palette::accent())
     } else if sse.connecting {
         ("Connecting…", Palette::accent())
     } else {
@@ -41,6 +43,14 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             text(format!("{} events", sse.events.len()))
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle()),
+        );
+    }
+    if let Some(notice) = &sse.notice {
+        status = status.push(
+            text(notice.as_str())
+                .size(TEXT_CAPTION)
+                .color(Palette::accent())
+                .width(Length::Fill),
         );
     }
     if let Some(error) = &sse.error {

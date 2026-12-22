@@ -4,6 +4,7 @@
 //! `nyawit-core`'s `oauth` module.
 
 use std::process::Command;
+use std::time::Duration;
 
 use reqwest::Client;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -13,6 +14,67 @@ use nyawit_core::oauth::{PkcePair, authorization_url, generate_state};
 use nyawit_core::url::percent_encode;
 
 pub use nyawit_core::oauth::TokenResponse;
+
+/// Why a token-endpoint call failed, classified so the caller can decide
+/// what happens next instead of string-matching: `invalid_grant` means
+/// the refresh token is dead and the user must sign in again, a transient
+/// failure is worth a bounded retry, and the rest will fail identically
+/// until the configuration changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OAuthErrorKind {
+    /// `invalid_grant`: the refresh token (or code) is expired, revoked
+    /// or already rotated away. Retrying cannot help; re-authenticate.
+    InvalidGrant,
+    /// `invalid_client` / `unauthorized_client`: the client identity or
+    /// secret was rejected.
+    InvalidClient,
+    /// Another RFC 6749 error code from the provider, kept verbatim.
+    Provider(String),
+    /// A 429/5xx answer or a connection that never landed: retryable
+    /// under a bounded policy.
+    Transient,
+    /// The endpoint answered something that is not a token response.
+    Protocol,
+}
+
+/// A classified token-endpoint failure. The message is user-readable and
+/// never echoes a token or secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthError {
+    pub kind: OAuthErrorKind,
+    pub message: String,
+    /// The server's `Retry-After`, when it sent one.
+    pub retry_after: Option<Duration>,
+}
+
+impl OAuthError {
+    fn new(kind: OAuthErrorKind, message: String) -> Self {
+        Self {
+            kind,
+            message,
+            retry_after: None,
+        }
+    }
+
+    /// Whether another attempt could plausibly succeed.
+    pub fn retryable(&self) -> bool {
+        self.kind == OAuthErrorKind::Transient
+    }
+
+    /// Whether the stored refresh token is dead and must be dropped,
+    /// rather than kept for the next send to fail on again.
+    pub fn refresh_token_dead(&self) -> bool {
+        self.kind == OAuthErrorKind::InvalidGrant
+    }
+}
+
+impl std::fmt::Display for OAuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for OAuthError {}
 
 /// The form fields of an authorization-code exchange, in wire order. The
 /// client secret is included only when one is given.
@@ -93,11 +155,133 @@ pub async fn refresh(
     send_token_form(client, token_url, &form).await
 }
 
+/// [`refresh`], with the failure classified (see [`OAuthErrorKind`]).
+pub async fn refresh_classified(
+    client: &Client,
+    token_url: &str,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: Option<&str>,
+) -> Result<TokenResponse, OAuthError> {
+    let form = refresh_form(refresh_token, client_id, client_secret);
+    send_token_form_classified(client, token_url, &form).await
+}
+
+/// [`refresh_classified`] with bounded retries for transient failures
+/// only (429/5xx, a connection that never landed), under `policy`'s
+/// backoff and any `Retry-After` the provider sent. An `invalid_grant`
+/// answers at once: the refresh token is dead and retrying a dead token
+/// only hammers the provider. Returns the outcome and the attempts made.
+pub async fn refresh_with_retry(
+    client: &Client,
+    token_url: &str,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: Option<&str>,
+    policy: &nyawit_core::retry::RetryPolicy,
+) -> (Result<TokenResponse, OAuthError>, u32) {
+    let policy = policy.clone().normalized();
+    let seed = u64::from_le_bytes(
+        nyawit_core::oauth::random_bytes()[..8]
+            .try_into()
+            .unwrap_or_default(),
+    );
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let result =
+            refresh_classified(client, token_url, refresh_token, client_id, client_secret).await;
+        let Err(error) = &result else {
+            return (result, attempt);
+        };
+        if !error.retryable() {
+            return (result, attempt);
+        }
+        let Some(wait) = policy.delay_after(attempt, error.retry_after, seed) else {
+            return (result, attempt);
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// The form fields of a revocation (RFC 7009), in wire order.
+fn revoke_form(
+    token: &str,
+    token_type_hint: Option<&str>,
+    client_id: &str,
+    client_secret: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut form = vec![
+        ("token".to_owned(), token.to_owned()),
+        ("client_id".to_owned(), client_id.to_owned()),
+    ];
+    if let Some(hint) = token_type_hint.filter(|hint| !hint.is_empty()) {
+        form.push(("token_type_hint".to_owned(), hint.to_owned()));
+    }
+    push_client_secret(&mut form, client_secret);
+    form
+}
+
+/// Revokes `token` at `revocation_url` (RFC 7009). A provider answers
+/// 200 even for a token it does not know, so success means "the provider
+/// no longer honours it", not "it existed". Revoking a refresh token
+/// usually takes its access tokens with it; revoke both when both are
+/// held, refresh first.
+pub async fn revoke(
+    client: &Client,
+    revocation_url: &str,
+    token: &str,
+    token_type_hint: Option<&str>,
+    client_id: &str,
+    client_secret: Option<&str>,
+) -> Result<(), OAuthError> {
+    if revocation_url.trim().is_empty() {
+        return Err(OAuthError::new(
+            OAuthErrorKind::Protocol,
+            "OAuth2 revoke: revocation URL is required".to_owned(),
+        ));
+    }
+    if token.is_empty() {
+        return Ok(());
+    }
+    let form = revoke_form(token, token_type_hint, client_id, client_secret);
+    let response = client
+        .post(revocation_url)
+        .timeout(Duration::from_secs(30))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
+        .body(encode_form(&form))
+        .send()
+        .await
+        .map_err(|err| classify_transport(&err))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(classify_error_response(response).await)
+}
+
+/// The revocation endpoint most providers expose beside the token
+/// endpoint: a trailing `/token` segment becomes `/revoke` (Google,
+/// Keycloak, Auth0's `/oauth/token` → `/oauth/revoke` all fit). `None`
+/// when the token URL has no such segment — guessing further would send
+/// a live token to an invented address.
+pub fn derive_revocation_url(token_url: &str) -> Option<String> {
+    let trimmed = token_url.trim().trim_end_matches('/');
+    let (head, tail) = trimmed.rsplit_once('/')?;
+    if tail.eq_ignore_ascii_case("token") && head.contains("://") {
+        Some(format!("{head}/revoke"))
+    } else {
+        None
+    }
+}
+
 /// Fetches a token for the `client_credentials` or `password` grant,
 /// as Bruno does when a request with that grant is sent: credentials
 /// in the `Authorization: Basic …` header unless
 /// `credentials_placement` is `body`, the scope when one is set, and
 /// the resource-owner username/password for the password grant.
+/// Transient failures retry under the default measured policy.
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_grant_token(
     client: &Client,
@@ -110,11 +294,63 @@ pub async fn fetch_grant_token(
     username: &str,
     password: &str,
 ) -> Result<TokenResponse, String> {
+    let policy = nyawit_core::retry::RetryPolicy::default().normalized();
+    let seed = u64::from_le_bytes(
+        nyawit_core::oauth::random_bytes()[..8]
+            .try_into()
+            .unwrap_or_default(),
+    );
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let result = fetch_grant_token_once(
+            client,
+            grant,
+            token_url,
+            client_id,
+            client_secret,
+            scopes,
+            credentials_placement,
+            username,
+            password,
+        )
+        .await;
+        let Err(error) = &result else {
+            return result.map_err(|err| err.message);
+        };
+        if !error.retryable() {
+            return result.map_err(|err| err.message);
+        }
+        let Some(wait) = policy.delay_after(attempt, error.retry_after, seed) else {
+            return result.map_err(|err| err.message);
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_grant_token_once(
+    client: &Client,
+    grant: &str,
+    token_url: &str,
+    client_id: &str,
+    client_secret: &str,
+    scopes: &str,
+    credentials_placement: &str,
+    username: &str,
+    password: &str,
+) -> Result<TokenResponse, OAuthError> {
     if token_url.trim().is_empty() {
-        return Err(format!("OAuth2 {grant}: Access Token URL is required"));
+        return Err(OAuthError::new(
+            OAuthErrorKind::Protocol,
+            format!("OAuth2 {grant}: Access Token URL is required"),
+        ));
     }
     if client_id.trim().is_empty() {
-        return Err(format!("OAuth2 {grant}: Client ID is required"));
+        return Err(OAuthError::new(
+            OAuthErrorKind::Protocol,
+            format!("OAuth2 {grant}: Client ID is required"),
+        ));
     }
     let mut form = vec![("grant_type".to_owned(), grant.to_owned())];
     if grant == "password" {
@@ -133,6 +369,7 @@ pub async fn fetch_grant_token(
     }
     let mut request = client
         .post(token_url)
+        .timeout(Duration::from_secs(30))
         .header("Content-Type", "application/x-www-form-urlencoded")
         .header("Accept", "application/json")
         .body(encode_form(&form));
@@ -141,16 +378,19 @@ pub async fn fetch_grant_token(
         let encoded = general_purpose::STANDARD.encode(format!("{client_id}:{client_secret}"));
         request = request.header("Authorization", format!("Basic {encoded}"));
     }
-    let response = request.send().await.map_err(|err| err.to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("token endpoint returned {status}: {body}"));
-    }
-    response
-        .json::<TokenResponse>()
+    let response = request
+        .send()
         .await
-        .map_err(|err| format!("invalid token response: {err}"))
+        .map_err(|err| classify_transport(&err))?;
+    if !response.status().is_success() {
+        return Err(classify_error_response(response).await);
+    }
+    response.json::<TokenResponse>().await.map_err(|err| {
+        OAuthError::new(
+            OAuthErrorKind::Protocol,
+            format!("invalid token response: {err}"),
+        )
+    })
 }
 
 async fn send_token_form(
@@ -158,22 +398,115 @@ async fn send_token_form(
     token_url: &str,
     form: &[(String, String)],
 ) -> Result<TokenResponse, String> {
+    send_token_form_classified(client, token_url, form)
+        .await
+        .map_err(|err| err.message)
+}
+
+async fn send_token_form_classified(
+    client: &Client,
+    token_url: &str,
+    form: &[(String, String)],
+) -> Result<TokenResponse, OAuthError> {
+    if token_url.trim().is_empty() {
+        return Err(OAuthError::new(
+            OAuthErrorKind::Protocol,
+            "OAuth2: Access Token URL is required".to_owned(),
+        ));
+    }
     let response = client
         .post(token_url)
+        .timeout(Duration::from_secs(30))
         .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
         .body(encode_form(form))
         .send()
         .await
-        .map_err(|err| err.to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("token endpoint returned {status}: {body}"));
+        .map_err(|err| classify_transport(&err))?;
+    if !response.status().is_success() {
+        return Err(classify_error_response(response).await);
     }
-    response
-        .json::<TokenResponse>()
-        .await
-        .map_err(|err| format!("invalid token response: {err}"))
+    response.json::<TokenResponse>().await.map_err(|err| {
+        OAuthError::new(
+            OAuthErrorKind::Protocol,
+            format!("invalid token response: {err}"),
+        )
+    })
+}
+
+/// A send that never got an answer: transient when the connection or
+/// the wait failed, protocol when the request itself was malformed
+/// (a bad URL would fail identically on a retry).
+fn classify_transport(err: &reqwest::Error) -> OAuthError {
+    if err.is_connect() || err.is_timeout() || err.is_body() {
+        OAuthError::new(
+            OAuthErrorKind::Transient,
+            format!("token endpoint unreachable: {}", root_message(err)),
+        )
+    } else {
+        OAuthError::new(
+            OAuthErrorKind::Protocol,
+            format!("token request failed: {}", root_message(err)),
+        )
+    }
+}
+
+/// The innermost cause, without reqwest's URL-bearing wrapper.
+fn root_message(err: &reqwest::Error) -> String {
+    let mut cur: &dyn std::error::Error = err;
+    while let Some(source) = cur.source() {
+        cur = source;
+    }
+    cur.to_string()
+}
+
+/// A non-2xx token/revocation answer, classified by its RFC 6749
+/// `error` code when it carries one, else by status. The provider's
+/// `error_description` is kept; the raw body is not echoed whole (it
+/// can carry more than the user should see in a status line).
+async fn classify_error_response(response: reqwest::Response) -> OAuthError {
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            let now = u64::try_from(nyawit_core::time::now_millis() / 1000).unwrap_or_default();
+            nyawit_core::retry::parse_retry_after(value, now)
+        });
+    let body = response.text().await.unwrap_or_default();
+    let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
+    let code = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let description = parsed
+        .as_ref()
+        .and_then(|v| v.get("error_description"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let kind = match code.as_str() {
+        "invalid_grant" => OAuthErrorKind::InvalidGrant,
+        "invalid_client" | "unauthorized_client" => OAuthErrorKind::InvalidClient,
+        _ if status.as_u16() == 429 || status.is_server_error() => OAuthErrorKind::Transient,
+        "" => OAuthErrorKind::Protocol,
+        other => OAuthErrorKind::Provider(other.to_owned()),
+    };
+    let mut message = format!("token endpoint returned {status}");
+    if !code.is_empty() {
+        message.push_str(&format!(" ({code})"));
+    }
+    if !description.is_empty() {
+        message.push_str(&format!(": {description}"));
+    }
+    OAuthError {
+        kind,
+        message,
+        retry_after,
+    }
 }
 
 /// The browser flow end to end: bind a loopback listener on an ephemeral
@@ -399,5 +732,31 @@ mod tests {
         assert!(parse_callback("/callback?state=s1", "s1").is_err());
         let denied = parse_callback("/callback?error=access_denied&state=s1", "s1").unwrap_err();
         assert!(denied.contains("access_denied"), "{denied}");
+    }
+    #[test]
+    fn revocation_url_derives_only_from_a_token_segment() {
+        assert_eq!(
+            derive_revocation_url("https://oauth2.googleapis.com/token").as_deref(),
+            Some("https://oauth2.googleapis.com/revoke")
+        );
+        assert_eq!(
+            derive_revocation_url("https://idp.example/realms/x/protocol/openid-connect/token/")
+                .as_deref(),
+            Some("https://idp.example/realms/x/protocol/openid-connect/revoke")
+        );
+        assert_eq!(derive_revocation_url("https://idp.example/auth"), None);
+        assert_eq!(derive_revocation_url("token"), None);
+        assert_eq!(derive_revocation_url(""), None);
+    }
+
+    #[test]
+    fn revoke_form_encodes_every_field() {
+        let form = revoke_form("tok/en", Some("refresh_token"), "cid", Some("shh"));
+        assert_eq!(
+            encode_form(&form),
+            "token=tok%2Fen&client_id=cid&token_type_hint=refresh_token&client_secret=shh"
+        );
+        let form = revoke_form("tok", None, "cid", None);
+        assert_eq!(encode_form(&form), "token=tok&client_id=cid");
     }
 }

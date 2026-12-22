@@ -19,6 +19,8 @@ pub struct WsState {
     pub url: String,
     pub connected: bool,
     pub connecting: bool,
+    /// Why the socket is reconnecting, while it is.
+    pub notice: Option<String>,
     pub draft: String,
     pub messages: WsFeed,
     pub outgoing_tx: Option<mpsc::Sender<String>>,
@@ -127,6 +129,8 @@ pub struct SseState {
     pub events: SseFeed,
     /// Why the last stream ended abnormally, if it did.
     pub error: Option<String>,
+    /// Why the stream is reconnecting, while it is.
+    pub notice: Option<String>,
     /// Bumped on every Connect; stream messages carry the generation they
     /// belong to so a late event from a previous stream cannot land in the
     /// current one.
@@ -344,6 +348,16 @@ pub struct GrpcState {
     /// they belong to so a late answer cannot land after a newer operation
     /// (or a cancel) superseded it.
     pub generation: u64,
+    /// Local schema path (`.proto` files separated by `;`, or one
+    /// descriptor set); empty means server reflection. Runtime only,
+    /// like the rest of this state.
+    pub schema_path: String,
+    /// The live streaming call's handle, while one runs: Send feeds it
+    /// more request messages, Half-close ends the request side, and
+    /// Cancel aborts it for real (not just the generation).
+    pub stream_handle: Option<std::sync::Arc<nyawit_http::grpc::GrpcStreamHandle>>,
+    /// Response messages received on the current/last streaming call.
+    pub stream_messages: u64,
 }
 
 impl Default for GrpcState {
@@ -360,6 +374,9 @@ impl Default for GrpcState {
             request_editor: NyawitEditor::new("{}", "json", false),
             response_json: String::new(),
             generation: 0,
+            schema_path: String::new(),
+            stream_handle: None,
+            stream_messages: 0,
         }
     }
 }
@@ -681,6 +698,10 @@ pub struct RequestTabState {
     /// A browser `OAuth2` flow started from this tab is still running.
     /// Runtime-only (never persisted): clicks while it runs are ignored.
     pub oauth_in_flight: bool,
+    /// Revocation endpoint for the OAuth2 tokens; empty derives it
+    /// from the token URL (`/token` → `/revoke`). Runtime-only: Bruno's
+    /// format has no field for it, so it is not persisted.
+    pub oauth_revocation_url: String,
     /// Editor script buatan Nyawit Dev (adapter iced di atas library
     /// `nyawit-editor`), bukan widget `iced-code-editor` lama.
     pub pre_request_editor: NyawitEditor,
@@ -1364,6 +1385,7 @@ impl RequestTabState {
             example: None,
             git_diff_path: None,
             oauth_in_flight: false,
+            oauth_revocation_url: String::new(),
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
             test_editor: NyawitEditor::new(text.test_script, "js", false),
             active_request_tab: crate::message::RequestTab::Params,
@@ -3141,6 +3163,7 @@ impl From<&RequestTabState> for TabSnapshot {
             example,
             git_diff_path,
             oauth_in_flight: _,
+            oauth_revocation_url: _,
             pre_request_editor,
             test_editor,
             active_request_tab,

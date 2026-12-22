@@ -20,6 +20,7 @@ pub(crate) struct Outcome {
     /// `0` when no response came back.
     pub(crate) status: u16,
     pub(crate) duration_ms: u64,
+    pub(crate) attempts: u32,
     pub(crate) size: usize,
     /// Why nothing came back, or why a script didn't run to the end.
     pub(crate) error: Option<String>,
@@ -91,6 +92,7 @@ impl Outcome {
             url: redact_url(&run.url),
             status: response.status,
             duration_ms: response.duration_ms,
+            attempts: response.attempts.max(1),
             size: response.body_size,
             passed: error.is_none()
                 && response.status > 0
@@ -259,6 +261,7 @@ fn result_json(outcome: &Outcome) -> serde_json::Value {
             "status": outcome.status,
             "responseTime": outcome.duration_ms,
             "duration": outcome.duration_ms,
+            "attempts": outcome.attempts,
             "size": outcome.size,
         },
         "error": outcome.error,
@@ -592,6 +595,7 @@ mod tests {
             response: Some(HttpResponse {
                 status,
                 duration_ms: 12,
+                attempts: 1,
                 body_size: 1536,
                 error: error.map(Into::into),
                 ..HttpResponse::default()

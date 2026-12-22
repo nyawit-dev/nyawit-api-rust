@@ -5,10 +5,12 @@ use crate::message::{GrpcMsg, Message};
 use crate::services::grpc as grpc_service;
 use crate::state::tabs::RequestTabState;
 
-/// Handles a tab's gRPC panel messages. Unlike SSE/WebSocket there is no
-/// standing connection: Discover and Call are one-shot `Task::perform`s
-/// against `nyawit_http::grpc`, whose results come back tagged with the
-/// tab and generation they started under (see [`GrpcMsg`]).
+/// Handles a tab's gRPC panel messages. Discover and unary Call are
+/// one-shot `Task::perform`s against `nyawit_http::grpc`; a streaming
+/// Call runs as a `Task::stream` forwarding engine events. Results come
+/// back tagged with the tab and generation they started under (see
+/// [`GrpcMsg`]), and Cancel aborts a live stream through its handle as
+/// well as staling its generation.
 pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     match msg {
         GrpcMsg::Discover => {
@@ -25,6 +27,13 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             }
             let resolved = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
             let (endpoint, tls) = grpc_service::endpoint_and_tls(&resolved);
+            let options = match grpc_service::options(&tab.grpc.schema_path, &state.tls_options) {
+                Ok(options) => options,
+                Err(error) => {
+                    tab.grpc.error = Some(error);
+                    return Task::none();
+                }
+            };
             tab.grpc.endpoint.clone_from(&endpoint);
             tab.grpc.tls = tls;
             tab.grpc.generation += 1;
@@ -32,23 +41,121 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             tab.grpc.discovering = true;
             tab.grpc.error = None;
             let tab_id = tab.id.clone();
-            Task::perform(grpc_service::discover(endpoint, tls), move |result| {
-                Message::Grpc(GrpcMsg::Discovered {
-                    tab_id,
-                    generation,
-                    result,
-                })
-            })
+            Task::perform(
+                async move { grpc_service::discover(endpoint, tls, &options).await },
+                move |result| {
+                    Message::Grpc(GrpcMsg::Discovered {
+                        tab_id,
+                        generation,
+                        result,
+                    })
+                },
+            )
         }
         GrpcMsg::Call => call(state),
         GrpcMsg::Cancel => {
             let tab = state.tabs.active_tab_mut();
-            // Bumping the generation makes the in-flight result stale, so
-            // it is dropped when it lands; the engine call itself runs to
-            // its own timeout in the background (no engine-side cancel).
+            // Abort a live stream for real, and bump the generation so
+            // anything already in flight lands stale.
+            if let Some(handle) = tab.grpc.stream_handle.take() {
+                handle.cancel();
+            }
             tab.grpc.generation += 1;
             tab.grpc.discovering = false;
             tab.grpc.calling = false;
+            Task::none()
+        }
+        GrpcMsg::SchemaPathChanged(path) => {
+            state.tabs.active_tab_mut().grpc.schema_path = path;
+            Task::none()
+        }
+        GrpcMsg::SendStreamMessage => {
+            let tab = state.tabs.active_tab_mut();
+            let Some(handle) = tab.grpc.stream_handle.clone() else {
+                tab.grpc.error = Some("No streaming call is live".to_owned());
+                return Task::none();
+            };
+            let messages = match grpc_service::request_messages(&tab.grpc.request_editor.content())
+            {
+                Ok(messages) => messages,
+                Err(error) => {
+                    tab.grpc.error = Some(error);
+                    return Task::none();
+                }
+            };
+            let tab_id = tab.id.clone();
+            let generation = tab.grpc.generation;
+            Task::perform(
+                async move {
+                    for message in messages {
+                        match handle.send_request(message).await {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                return Err("The stream is no longer accepting requests".into());
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Ok(())
+                },
+                move |result: Result<(), String>| match result {
+                    Ok(()) => Message::App(crate::message::AppMsg::Noop),
+                    Err(error) => Message::Grpc(GrpcMsg::StreamEvent {
+                        tab_id,
+                        generation,
+                        event: grpc_service::GrpcStreamEvent::Ended {
+                            error: Some(error),
+                            cancelled: false,
+                            trailers: Vec::new(),
+                        },
+                    }),
+                },
+            )
+        }
+        GrpcMsg::HalfCloseStream => {
+            let tab = state.tabs.active_tab_mut();
+            if let Some(handle) = &tab.grpc.stream_handle {
+                handle.half_close();
+            }
+            Task::none()
+        }
+        GrpcMsg::StreamStarted {
+            tab_id,
+            generation,
+            handle,
+        } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation).filter(|t| t.grpc.calling) {
+                tab.grpc.stream_handle = Some(handle);
+            } else {
+                handle.cancel();
+            }
+            Task::none()
+        }
+        GrpcMsg::StreamEvent {
+            tab_id,
+            generation,
+            event,
+        } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation).filter(|t| t.grpc.calling) {
+                match event {
+                    grpc_service::GrpcStreamEvent::Headers(_) => {}
+                    grpc_service::GrpcStreamEvent::Message(json) => {
+                        tab.grpc.stream_messages += 1;
+                        append_stream_message(&mut tab.grpc.response_json, &json);
+                    }
+                    grpc_service::GrpcStreamEvent::Ended {
+                        error, cancelled, ..
+                    } => {
+                        tab.grpc.calling = false;
+                        tab.grpc.stream_handle = None;
+                        if let Some(error) = error {
+                            tab.grpc.error = Some(error);
+                        } else if cancelled {
+                            tab.grpc.error = Some("Streaming call cancelled".to_owned());
+                        }
+                    }
+                }
+            }
             Task::none()
         }
         GrpcMsg::ServiceSelected(name) => {
@@ -117,9 +224,13 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     }
 }
 
-/// Starts the selected unary call: snapshots the endpoint, request JSON
-/// and metadata (the tab's enabled header rows, `{{variables}}` expanded,
-/// keys lowercased as gRPC metadata requires), then performs the call.
+/// Starts the selected call: snapshots the endpoint, request JSON and
+/// metadata (the tab's enabled header rows, `{{variables}}` expanded,
+/// keys lowercased as gRPC metadata requires; `-bin` values are base64).
+/// A unary method is one perform; a streaming method opens a stream,
+/// feeds the editor's messages (array/NDJSON/one object; only the
+/// first for server-streaming), and forwards events until it ends —
+/// client/bidirectional streams stay open for Send/Half-close.
 fn call(state: &mut AppState) -> Task<Message> {
     let collection_id = state
         .tabs
@@ -139,17 +250,17 @@ fn call(state: &mut AppState) -> Task<Message> {
         tab.grpc.error = Some("Discover a server first, then pick a service and method".to_owned());
         return Task::none();
     };
-    if let Some(info) = tab
+    let streaming = tab
         .grpc
         .selected_method_info()
-        .filter(|m| grpc_service::is_streaming(m))
-    {
-        tab.grpc.error = Some(format!(
-            "'{}' is a streaming method — streaming calls are not supported yet",
-            info.name
-        ));
-        return Task::none();
-    }
+        .map(|info| (info.client_streaming, info.server_streaming));
+    let options = match grpc_service::options(&tab.grpc.schema_path, &state.tls_options) {
+        Ok(options) => options,
+        Err(error) => {
+            tab.grpc.error = Some(error);
+            return Task::none();
+        }
+    };
     // Prefer the endpoint captured at Discover; fall back to the current
     // URL when a call somehow precedes one.
     if tab.grpc.endpoint.is_empty() {
@@ -179,19 +290,150 @@ fn call(state: &mut AppState) -> Task<Message> {
     tab.grpc.calling = true;
     tab.grpc.error = None;
     tab.grpc.response_json.clear();
+    tab.grpc.stream_messages = 0;
+    tab.grpc.stream_handle = None;
     let tab_id = tab.id.clone();
-    Task::perform(
-        async move {
-            grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata).await
+    let Some((client_streaming, server_streaming)) = streaming else {
+        return Task::perform(
+            async move {
+                grpc_service::call(
+                    endpoint,
+                    tls,
+                    &service,
+                    &method,
+                    &request_json,
+                    metadata,
+                    &options,
+                )
+                .await
+            },
+            move |result| {
+                Message::Grpc(GrpcMsg::CallFinished {
+                    tab_id,
+                    generation,
+                    result,
+                })
+            },
+        );
+    };
+    if !client_streaming && !server_streaming {
+        return Task::perform(
+            async move {
+                grpc_service::call(
+                    endpoint,
+                    tls,
+                    &service,
+                    &method,
+                    &request_json,
+                    metadata,
+                    &options,
+                )
+                .await
+            },
+            move |result| {
+                Message::Grpc(GrpcMsg::CallFinished {
+                    tab_id,
+                    generation,
+                    result,
+                })
+            },
+        );
+    }
+    let messages = match grpc_service::request_messages(&request_json) {
+        Ok(messages) => messages,
+        Err(error) => {
+            let tab = state.tabs.active_tab_mut();
+            tab.grpc.calling = false;
+            tab.grpc.error = Some(error);
+            return Task::none();
+        }
+    };
+    Task::stream(iced::stream::channel(
+        64,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use iced::futures::SinkExt as _;
+            let started =
+                grpc_service::start_stream(endpoint, tls, &service, &method, metadata, &options)
+                    .await;
+            let (handle, mut events) = match started {
+                Ok(pair) => pair,
+                Err(error) => {
+                    let _ = output
+                        .send(Message::Grpc(GrpcMsg::StreamEvent {
+                            tab_id,
+                            generation,
+                            event: grpc_service::GrpcStreamEvent::Ended {
+                                error: Some(error),
+                                cancelled: false,
+                                trailers: Vec::new(),
+                            },
+                        }))
+                        .await;
+                    return;
+                }
+            };
+            if output
+                .send(Message::Grpc(GrpcMsg::StreamStarted {
+                    tab_id: tab_id.clone(),
+                    generation,
+                    handle: handle.clone(),
+                }))
+                .await
+                .is_err()
+            {
+                handle.cancel();
+                return;
+            }
+            // Feed the editor's messages. Server-streaming takes the
+            // first only; the others stay open for Send/Half-close.
+            let feed = if server_streaming && !client_streaming {
+                &messages[..messages.len().min(1)]
+            } else {
+                &messages[..]
+            };
+            for message in feed {
+                if !matches!(handle.send_request(message.clone()).await, Ok(true)) {
+                    break;
+                }
+            }
+            while let Some(event) = events.recv().await {
+                let ended = matches!(event, grpc_service::GrpcStreamEvent::Ended { .. });
+                if output
+                    .send(Message::Grpc(GrpcMsg::StreamEvent {
+                        tab_id: tab_id.clone(),
+                        generation,
+                        event,
+                    }))
+                    .await
+                    .is_err()
+                {
+                    handle.cancel();
+                    return;
+                }
+                if ended {
+                    return;
+                }
+            }
         },
-        move |result| {
-            Message::Grpc(GrpcMsg::CallFinished {
-                tab_id,
-                generation,
-                result,
-            })
-        },
-    )
+    ))
+}
+
+/// Appends one streamed response message to the panel text, keeping at
+/// most about a megabyte: past that the count in the status line is
+/// the record, not an ever-growing string.
+fn append_stream_message(response: &mut String, json: &str) {
+    const CAP: usize = 1024 * 1024;
+    if response.len() >= CAP {
+        return;
+    }
+    if !response.is_empty() {
+        response.push('\n');
+    }
+    response.push_str(json);
+    if response.len() > CAP {
+        response.truncate(CAP);
+        response.push_str("\n… (further messages counted, not shown)");
+    }
 }
 
 /// The tab an async result belongs to, when it is still the tab and the
@@ -208,15 +450,12 @@ fn live_tab<'a>(
         .filter(|t| t.grpc.generation == generation)
 }
 
-/// The method a (new) selected service opens on: its first unary method,
-/// or its first method when every one streams.
+/// The method a (new) selected service opens on: its first method.
 fn default_method(tab: &RequestTabState) -> Option<String> {
-    let service = tab.grpc.selected_service_info()?;
-    service
+    tab.grpc
+        .selected_service_info()?
         .methods
-        .iter()
-        .find(|m| !grpc_service::is_streaming(m))
-        .or_else(|| service.methods.first())
+        .first()
         .map(|m| m.name.clone())
 }
 
@@ -314,7 +553,7 @@ mod tests {
         assert!(!grpc.discovering && grpc.error.is_none());
         assert_eq!(grpc.services.len(), 1);
         assert_eq!(grpc.selected_service.as_deref(), Some("greet.v1.Greeter"));
-        // The first unary method opens selected, not the streaming one.
+        // The first method opens selected.
         assert_eq!(grpc.selected_method.as_deref(), Some("SayHello"));
     }
 
@@ -346,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn picking_resolves_labels_and_calling_a_streaming_method_is_refused() {
+    fn picking_resolves_labels_and_calling_a_streaming_method_starts_a_stream() {
         let (_dir, mut state) = state_with_tab("grpc://localhost:50051");
         {
             let tab = state.tabs.active_tab_mut();
@@ -363,23 +602,62 @@ mod tests {
             state.tabs.active_tab().grpc.selected_method.as_deref(),
             Some("Chat")
         );
-        // Streaming: refused locally, no call in flight.
+        // Streaming: the call starts (the stream task itself is not
+        // run by this harness, so no handle has landed yet).
         send(&mut state, GrpcMsg::Call);
         let grpc = &state.tabs.active_tab().grpc;
-        assert!(!grpc.calling, "a streaming method must not start a call");
-        assert!(
-            grpc.error
-                .as_deref()
-                .is_some_and(|e| e.contains("streaming")),
-            "{:?}",
-            grpc.error
+        assert!(grpc.calling, "a streaming method starts a stream");
+        assert!(grpc.error.is_none(), "{:?}", grpc.error);
+        // Cancel ends it locally.
+        send(&mut state, GrpcMsg::Cancel);
+        assert!(!state.tabs.active_tab().grpc.calling);
+    }
+
+    #[test]
+    fn stream_events_append_messages_and_end_the_call() {
+        let (_dir, mut state) = state_with_tab("grpc://localhost:50051");
+        let tab_id = state.tabs.active_tab().id.clone();
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.grpc.calling = true;
+            tab.grpc.generation = 3;
+        }
+        for json in [r#"{"text":"a"}"#, r#"{"text":"b"}"#] {
+            send(
+                &mut state,
+                GrpcMsg::StreamEvent {
+                    tab_id: tab_id.clone(),
+                    generation: 3,
+                    event: grpc_service::GrpcStreamEvent::Message(json.into()),
+                },
+            );
+        }
+        // A stale generation's message is dropped.
+        send(
+            &mut state,
+            GrpcMsg::StreamEvent {
+                tab_id: tab_id.clone(),
+                generation: 2,
+                event: grpc_service::GrpcStreamEvent::Message(r#"{"text":"stale"}"#.into()),
+            },
         );
-        // Back to the unary method: selection changes only.
-        send(&mut state, GrpcMsg::MethodSelected("SayHello".into()));
-        assert_eq!(
-            state.tabs.active_tab().grpc.selected_method.as_deref(),
-            Some("SayHello")
+        let grpc = &state.tabs.active_tab().grpc;
+        assert_eq!(grpc.stream_messages, 2);
+        assert_eq!(grpc.response_json, "{\"text\":\"a\"}\n{\"text\":\"b\"}");
+        send(
+            &mut state,
+            GrpcMsg::StreamEvent {
+                tab_id,
+                generation: 3,
+                event: grpc_service::GrpcStreamEvent::Ended {
+                    error: None,
+                    cancelled: false,
+                    trailers: Vec::new(),
+                },
+            },
         );
+        let grpc = &state.tabs.active_tab().grpc;
+        assert!(!grpc.calling && grpc.error.is_none());
     }
 
     #[test]

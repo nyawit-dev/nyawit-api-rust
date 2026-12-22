@@ -1,4 +1,4 @@
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::SinkExt as _;
 use iced::event::{self, Event};
 use iced::{Subscription, keyboard, window};
 
@@ -183,47 +183,78 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
             use crate::services::websocket::WsEvent;
-            match websocket::connect(url).await {
-                Ok((handle, mut rx)) => {
-                    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
+            let (handle, mut rx) = match websocket::connect(url).await {
+                Ok(pair) => pair,
+                Err(error) => {
                     let _ = output
-                        .send(Message::WebSocket(WsMsg::Handshake {
-                            tab_id: tab_id.clone(),
-                            sender: out_tx,
-                        }))
+                        .send(Message::WebSocket(WsMsg::Error { tab_id, error }))
                         .await;
-                    loop {
-                        tokio::select! {
-                            msg = out_rx.recv() => {
-                                match msg {
-                                    Some(m) => handle.send_text(m).await,
-                                    None => break,
-                                }
+                    return;
+                }
+            };
+            let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
+            loop {
+                tokio::select! {
+                    msg = out_rx.recv() => {
+                        match msg {
+                            Some(m) => {
+                                // Bounded queue in the engine: a full
+                                // queue back-pressures here instead of
+                                // buffering without limit. During a
+                                // reconnect the frame waits in the queue.
+                                let _ = handle.send_text(m).await;
                             }
-                            event = rx.recv() => {
-                                match event {
-                                    Some(WsEvent::Text(t)) => {
-                                        let _ = output.send(Message::WebSocket(WsMsg::TextFrame { tab_id: tab_id.clone(), text: t })).await;
+                            None => break,
+                        }
+                    }
+                    event = rx.recv() => {
+                        match event {
+                            Some(WsEvent::Connected { .. }) => {
+                                // First connect and every reconnect:
+                                // the outgoing sender never changes,
+                                // the handshake just (re)opens the tab
+                                // and clears any reconnecting notice.
+                                let _ = output
+                                    .send(Message::WebSocket(WsMsg::Handshake {
+                                        tab_id: tab_id.clone(),
+                                        sender: out_tx.clone(),
+                                    }))
+                                    .await;
+                            }
+                            Some(WsEvent::Text(t)) => {
+                                let _ = output.send(Message::WebSocket(WsMsg::TextFrame { tab_id: tab_id.clone(), text: t })).await;
+                            }
+                            Some(WsEvent::Binary(data)) => {
+                                let _ = output.send(Message::WebSocket(WsMsg::BinaryFrame { tab_id: tab_id.clone(), data })).await;
+                            }
+                            Some(WsEvent::Reconnecting { attempt, delay, reason }) => {
+                                let _ = output.send(Message::WebSocket(WsMsg::Reconnecting {
+                                    tab_id: tab_id.clone(),
+                                    attempt,
+                                    delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                                    reason,
+                                })).await;
+                            }
+                            Some(WsEvent::Disconnected { error }) => {
+                                match error {
+                                    Some(error) => {
+                                        let _ = output.send(Message::WebSocket(WsMsg::Error { tab_id: tab_id.clone(), error })).await;
                                     }
-                                    Some(WsEvent::Binary(data)) => {
-                                        let _ = output.send(Message::WebSocket(WsMsg::BinaryFrame { tab_id: tab_id.clone(), data })).await;
-                                    }
-                                    Some(WsEvent::Disconnected) | None => {
+                                    None => {
                                         let _ = output.send(Message::WebSocket(WsMsg::Disconnected { tab_id: tab_id.clone() })).await;
-                                        break;
                                     }
-                                    _ => {}
                                 }
+                                break;
+                            }
+                            None => {
+                                let _ = output.send(Message::WebSocket(WsMsg::Disconnected { tab_id: tab_id.clone() })).await;
+                                break;
                             }
                         }
                     }
                 }
-                Err(e) => {
-                    let _ = output
-                        .send(Message::WebSocket(WsMsg::Error { tab_id, error: e }))
-                        .await;
-                }
             }
+            handle.cancel();
         },
     )
 }
@@ -262,59 +293,39 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
             use crate::message::SseMsg;
-            match crate::services::sse::connect_sse(client, url, headers, cancel).await {
-                Ok(mut events) => {
-                    let _ = output
-                        .send(Message::Sse(SseMsg::Connected {
-                            tab_id: tab_id.clone(),
-                            generation,
-                        }))
-                        .await;
-                    while let Some(event) = events.next().await {
-                        match event {
-                            Ok(event) => {
-                                let sent = output
-                                    .send(Message::Sse(SseMsg::EventReceived {
-                                        tab_id: tab_id.clone(),
-                                        generation,
-                                        event,
-                                    }))
-                                    .await;
-                                if sent.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(error) => {
-                                let _ = output
-                                    .send(Message::Sse(SseMsg::Disconnected {
-                                        tab_id: tab_id.clone(),
-                                        generation,
-                                        error: Some(error),
-                                    }))
-                                    .await;
-                                return;
-                            }
-                        }
-                    }
-                    // The server closed the stream (or the user
-                    // disconnected: the handler drops this because the
-                    // tab's flags are already down).
-                    let _ = output
-                        .send(Message::Sse(SseMsg::Disconnected {
-                            tab_id,
-                            generation,
-                            error: None,
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    let _ = output
-                        .send(Message::Sse(SseMsg::Disconnected {
-                            tab_id,
-                            generation,
-                            error: Some(error),
-                        }))
-                        .await;
+            use crate::services::sse::SseStreamEvent;
+            let mut events =
+                crate::services::sse::connect_sse_reconnecting(client, url, headers, cancel);
+            while let Some(event) = events.recv().await {
+                let message = match event {
+                    SseStreamEvent::Connected { .. } => Message::Sse(SseMsg::Connected {
+                        tab_id: tab_id.clone(),
+                        generation,
+                    }),
+                    SseStreamEvent::Event(event) => Message::Sse(SseMsg::EventReceived {
+                        tab_id: tab_id.clone(),
+                        generation,
+                        event,
+                    }),
+                    SseStreamEvent::Reconnecting {
+                        attempt,
+                        delay,
+                        reason,
+                    } => Message::Sse(SseMsg::Reconnecting {
+                        tab_id: tab_id.clone(),
+                        generation,
+                        attempt,
+                        delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                        reason,
+                    }),
+                    SseStreamEvent::Ended { error } => Message::Sse(SseMsg::Disconnected {
+                        tab_id: tab_id.clone(),
+                        generation,
+                        error,
+                    }),
+                };
+                if output.send(message).await.is_err() {
+                    break;
                 }
             }
         },
