@@ -946,6 +946,10 @@ fn save_as_example(state: &mut AppState) {
     if tab.response.as_ref().is_none_or(|r| r.error.is_some()) {
         return;
     }
+    if let Some(reason) = tab.response.as_ref().and_then(example_block_reason) {
+        state.status_message = Some(reason.to_owned());
+        return;
+    }
     let count = state
         .requests
         .get(&collection_id)
@@ -1296,6 +1300,20 @@ fn sync_tab_examples(state: &mut AppState, dialog: &crate::state::sidebar::Examp
     }
 }
 
+/// Why a response cannot become an example, if it cannot. An example
+/// stores only the text body, so a binary response would save an empty
+/// example and a truncated one (`body_stored`) only its prefix — both
+/// looking complete when they are not.
+fn example_block_reason(response: &HttpResponse) -> Option<&'static str> {
+    if response.is_binary {
+        Some("Binary responses can't be saved as examples: the example would be empty")
+    } else if response.body_stored {
+        Some("This response was truncated, so it can't be saved as an example")
+    } else {
+        None
+    }
+}
+
 /// The active tab's request and response as one example, as Bruno
 /// captures them.
 fn example_from_tab(
@@ -1305,7 +1323,10 @@ fn example_from_tab(
     use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
     use crate::domain::request::{BodyType, KeyValue};
     let tab = state.tabs.active_tab();
-    let response = tab.response.as_ref().filter(|r| r.error.is_none())?;
+    let response = tab
+        .response
+        .as_ref()
+        .filter(|r| r.error.is_none() && example_block_reason(r).is_none())?;
     let mut headers: Vec<KeyValue> = response
         .headers
         .iter()
@@ -1553,6 +1574,87 @@ mod example_tests {
             "{}",
             dialog.command
         );
+    }
+
+    /// The saved request's own tab carrying `response`, made active.
+    fn tab_with_response(state: &mut AppState, response: HttpResponse) {
+        let request = state.requests["a"][0].clone();
+        let mut tab = RequestTabState::from_saved(&request);
+        tab.response = Some(response);
+        state.tabs.tabs.push(tab);
+        state.tabs.active = state.tabs.tabs.len() - 1;
+    }
+
+    #[test]
+    fn a_binary_response_cannot_be_saved_as_an_example() {
+        let (mut state, _dir) = app();
+        tab_with_response(
+            &mut state,
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                is_binary: true,
+                binary_data: Some(vec![0x89, b'P', b'N', b'G']),
+                ..HttpResponse::default()
+            },
+        );
+        send(&mut state, ResponseMsg::SaveAsExample);
+        assert!(state.example_dialog.is_none(), "no name dialog opens");
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("Binary")),
+            "{:?}",
+            state.status_message
+        );
+        assert!(example_from_tab(&state, "x".into()).is_none());
+        assert_eq!(examples(&state), ["Success"], "nothing was saved");
+    }
+
+    #[test]
+    fn a_truncated_response_cannot_be_saved_as_an_example() {
+        let (mut state, _dir) = app();
+        tab_with_response(
+            &mut state,
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body: "only the prefix".into(),
+                body_stored: true,
+                ..HttpResponse::default()
+            },
+        );
+        send(&mut state, ResponseMsg::SaveAsExample);
+        assert!(state.example_dialog.is_none(), "no name dialog opens");
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("truncated")),
+            "{:?}",
+            state.status_message
+        );
+        assert!(example_from_tab(&state, "x".into()).is_none());
+        assert_eq!(examples(&state), ["Success"], "nothing was saved");
+    }
+
+    #[test]
+    fn a_whole_text_response_still_saves_as_an_example() {
+        let (mut state, _dir) = app();
+        tab_with_response(
+            &mut state,
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body: r#"{"ok":true}"#.into(),
+                ..HttpResponse::default()
+            },
+        );
+        send(&mut state, ResponseMsg::SaveAsExample);
+        assert!(state.example_dialog.is_some(), "the name dialog opens");
+        let example = example_from_tab(&state, "x".into()).unwrap();
+        assert_eq!(example.response.body, r#"{"ok":true}"#);
     }
 
     #[test]

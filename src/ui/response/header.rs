@@ -80,6 +80,16 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
         )
     };
     let savable = !resp.body_stored || resp.binary_data.is_some();
+    // An example stores only the text body: a binary response would save
+    // an empty example and a truncated one only its prefix, both looking
+    // complete. Only a whole text response can become an example.
+    let example_block = if resp.is_binary {
+        Some("Save Response unavailable: binary responses can't be saved as examples")
+    } else if resp.body_stored {
+        Some("Save Response unavailable: this response was truncated")
+    } else {
+        None
+    };
     row![
         action(
             icons::search(),
@@ -95,8 +105,10 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
         ),
         action(
             icons::check(),
-            Some(ResponseMsg::SaveAsExample),
-            "Save Response".to_owned(),
+            example_block
+                .is_none()
+                .then_some(ResponseMsg::SaveAsExample),
+            example_block.map_or_else(|| "Save Response".to_owned(), str::to_owned),
             None
         ),
         action(
