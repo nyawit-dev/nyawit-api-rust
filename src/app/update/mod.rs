@@ -347,7 +347,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
 /// existing selection's anchor, or anchors at the caret), and holding the
 /// button afterwards keeps extending, so Shift turns the click into that.
 /// The code editors (request body, response viewer) handle Shift+click
-/// themselves in the iced-code-editor fork.
+/// themselves in the Nyawit editor adapter.
 fn shift_click_extends_selection(
     modifiers: iced::keyboard::Modifiers,
     message: Message,

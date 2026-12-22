@@ -16,7 +16,7 @@ use crate::app::AppState;
 use crate::domain::history::HistoryEntry;
 use crate::message::{Message, SidebarMsg, SidebarPanel};
 use crate::services::storage;
-use crate::state::tabs::{RequestTabState, make_code_editor};
+use crate::state::tabs::{RequestTabState, make_nyawit_editor};
 use crate::ui::theme::{MONO, TEXT_MD, UI_FONT};
 
 const FONTS: [&[u8]; 4] = [
@@ -26,8 +26,6 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../../../../assets/fonts/NotoSans-Medium.ttf"),
 ];
 const VIEWPORT: Size = Size::new(1280.0, 800.0);
-/// The body pane's width in a 1280-wide window, for the wrap pass.
-const BODY_WIDTH: f32 = 560.0;
 
 fn time<T>(label: &str, f: impl FnOnce() -> T) -> T {
     let start = Instant::now();
@@ -140,31 +138,24 @@ fn editor_parts(large: &str) {
             || char_width("æ±‰"),
         );
     }
-    time("part: CodeEditor::new(empty)", || {
-        iced_code_editor::CodeEditor::new("", "json")
+    time("part: NyawitEditor::new(empty)", || {
+        crate::ui::widgets::nyawit_editor::NyawitEditor::new("", "json", false)
     });
-    let mut editor = iced_code_editor::CodeEditor::new("", "json");
-    time("part: set_theme", || {
-        editor.set_theme(crate::ui::theme::Palette::code_editor_style());
+    let mut editor = crate::ui::widgets::nyawit_editor::NyawitEditor::new("", "json", false);
+    time("part: sync_theme", || {
+        editor.sync_theme();
     });
-    time("part: set_font", || editor.set_font(MONO));
-    time("part: set_font_size", || {
-        editor.set_font_size(TEXT_MD, true);
+    time("part: make_nyawit_editor(empty)", || {
+        make_nyawit_editor("", "json")
     });
-    time("part: make_code_editor(empty)", || {
-        make_code_editor("", "json")
+    time("part: NyawitEditor::new(large)", || {
+        crate::ui::widgets::nyawit_editor::NyawitEditor::new(large, "json", false)
     });
-    time("part: CodeEditor::new(large)", || {
-        iced_code_editor::CodeEditor::new(large, "json")
+    let editor = time("part: make_nyawit_editor(large)", || {
+        make_nyawit_editor(large, "json")
     });
-    let editor = time("part: make_code_editor(large)", || {
-        make_code_editor(large, "json")
-    });
-    time("part: wrap pass on the large body (first draw)", || {
-        editor.visual_line_count_for_test(BODY_WIDTH)
-    });
-    time("part: wrap pass again (cached)", || {
-        editor.visual_line_count_for_test(BODY_WIDTH)
+    time("part: content() on the large body", || {
+        editor.content().len()
     });
     for run in 1..=2 {
         time(

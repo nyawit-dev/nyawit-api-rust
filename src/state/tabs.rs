@@ -1,6 +1,5 @@
 use crate::state::response_view::{ResponseView, Sent};
 use iced::widget::text_editor;
-use iced_code_editor::CodeEditor;
 
 use crate::ui::widgets::nyawit_editor::NyawitEditor;
 use serde::{Deserialize, Serialize};
@@ -186,6 +185,138 @@ impl SseFeed {
     }
 }
 
+/// The GraphQL completion menu's state: the candidate list and the
+/// active choice live in the Nyawit component library's
+/// `CompletionPopup` model; only the on-screen anchor is the app's.
+/// The menu itself is drawn by the app (`completion_popup` in
+/// `ui::request::body`), as it was when this state came from the old
+/// editor widget.
+#[derive(Default)]
+pub struct GraphQlOverlay {
+    popup: nyawit_components::editor_advanced::CompletionPopup,
+    /// Screen position of the menu anchor (the cursor), when shown.
+    pub position: Option<iced::Point>,
+}
+
+impl GraphQlOverlay {
+    /// Shows `items` anchored at `position`, selection back at the top.
+    pub fn set_completions(&mut self, items: Vec<String>, position: iced::Point) {
+        use nyawit_components::editor_advanced::{CompletionItem, CompletionKind};
+        self.popup.set_items(
+            items
+                .into_iter()
+                .map(|item| CompletionItem::new(item, CompletionKind::Field))
+                .collect(),
+        );
+        self.popup.open_with("");
+        self.position = Some(position);
+    }
+
+    /// Hides the menu and forgets its candidates.
+    pub fn clear_completions(&mut self) {
+        self.popup.set_items(Vec::new());
+        self.popup.close();
+        self.position = None;
+    }
+
+    /// Whether the menu is up: open and holding at least one candidate.
+    pub fn is_visible(&self) -> bool {
+        self.popup.is_open() && !self.popup.is_empty()
+    }
+
+    /// The candidates on show, in order.
+    pub fn items(&self) -> Vec<&str> {
+        self.popup
+            .filtered_items()
+            .into_iter()
+            .map(|item| item.label.as_str())
+            .collect()
+    }
+
+    /// Index of the active candidate, for the highlight.
+    pub fn selected_index(&self) -> usize {
+        self.popup.selected_index().unwrap_or(0)
+    }
+
+    /// Makes candidate `index` the active one (a click in the menu).
+    pub fn select(&mut self, index: usize) {
+        self.popup.select_index(index);
+    }
+
+    /// Moves the active candidate by `delta`, wrapping at both ends.
+    pub fn navigate(&mut self, delta: i32) {
+        if delta >= 0 {
+            for _ in 0..delta {
+                self.popup.select_next();
+            }
+        } else {
+            for _ in 0..-delta {
+                self.popup.select_previous();
+            }
+        }
+    }
+
+    /// The active candidate, when the menu holds one.
+    pub fn selected_item(&self) -> Option<&str> {
+        self.popup.selected_item().map(|item| item.label.as_str())
+    }
+}
+
+#[cfg(test)]
+mod graphql_overlay_tests {
+    use super::*;
+
+    fn overlay() -> GraphQlOverlay {
+        let mut overlay = GraphQlOverlay::default();
+        overlay.set_completions(
+            vec!["id".into(), "name".into(), "email".into()],
+            iced::Point::new(10.0, 20.0),
+        );
+        overlay
+    }
+
+    #[test]
+    fn menu_shows_candidates_with_the_first_active() {
+        let overlay = overlay();
+        assert!(overlay.is_visible());
+        assert_eq!(overlay.items(), ["id", "name", "email"]);
+        assert_eq!(overlay.selected_index(), 0);
+        assert_eq!(overlay.selected_item(), Some("id"));
+        assert_eq!(overlay.position, Some(iced::Point::new(10.0, 20.0)));
+    }
+
+    #[test]
+    fn navigation_wraps_at_both_ends() {
+        let mut overlay = overlay();
+        overlay.navigate(1);
+        assert_eq!(overlay.selected_item(), Some("name"));
+        overlay.navigate(1);
+        overlay.navigate(1);
+        assert_eq!(overlay.selected_item(), Some("id"), "wraps past the end");
+        overlay.navigate(-1);
+        assert_eq!(overlay.selected_item(), Some("email"), "wraps past the top");
+    }
+
+    #[test]
+    fn click_selects_and_clear_hides() {
+        let mut overlay = overlay();
+        overlay.select(2);
+        assert_eq!(overlay.selected_item(), Some("email"));
+        overlay.clear_completions();
+        assert!(!overlay.is_visible());
+        assert!(overlay.items().is_empty());
+        assert_eq!(overlay.selected_item(), None);
+        assert_eq!(overlay.position, None);
+    }
+
+    #[test]
+    fn grpc_request_editor_starts_as_empty_json_object() {
+        let grpc = GrpcState::default();
+        assert_eq!(grpc.request_editor.content(), "{}");
+        assert_eq!(grpc.request_editor.syntax(), "json");
+    }
+}
+
 /// Runtime state of a tab's gRPC panel. Like [`WsState`]/[`SseState`] this
 /// is never persisted: discovered services and the last response live only
 /// as long as the tab does, and a restored tab starts undiscovered. Only
@@ -206,7 +337,7 @@ pub struct GrpcState {
     /// Why the last discover/call failed, if it did.
     pub error: Option<String>,
     /// The unary request JSON being edited (sent empty as `{}`).
-    pub request_editor: CodeEditor,
+    pub request_editor: NyawitEditor,
     /// The last unary response JSON, exactly as the engine rendered it.
     pub response_json: String,
     /// Bumped on every Discover/Call/Cancel; results carry the generation
@@ -226,7 +357,7 @@ impl Default for GrpcState {
             discovering: false,
             calling: false,
             error: None,
-            request_editor: make_code_editor("{}", "json"),
+            request_editor: NyawitEditor::new("{}", "json", false),
             response_json: String::new(),
             generation: 0,
         }
@@ -457,7 +588,7 @@ pub struct RequestTabState {
     /// only, never snapshotted), driving query completion.
     pub gql_schema: Option<crate::domain::graphql_schema::GqlSchema>,
     /// The completion menu state for the query editor.
-    pub gql_overlay: iced_code_editor::LspOverlayState,
+    pub gql_overlay: GraphQlOverlay,
     /// An introspection fetch is in flight for this tab.
     pub gql_fetching: bool,
     pub form_fields: Vec<FormField>,
@@ -1168,7 +1299,7 @@ impl RequestTabState {
             body_editor: make_nyawit_editor(text.body, text.body_syntax),
             graphql_variables_editor: make_nyawit_editor(text.graphql_variables, "json"),
             gql_schema: None,
-            gql_overlay: iced_code_editor::LspOverlayState::new(),
+            gql_overlay: GraphQlOverlay::default(),
             gql_fetching: false,
             form_fields: Vec::new(),
             form_viewers: std::collections::HashMap::new(),
@@ -1787,8 +1918,7 @@ impl RequestTabState {
     /// selection colours — until the app was restarted and they were rebuilt
     /// from the persisted theme (issue #38).
     pub fn sync_editor_themes(&mut self) {
-        let style = crate::ui::theme::Palette::code_editor_style();
-        self.grpc.request_editor.set_theme(style);
+        self.grpc.request_editor.sync_theme();
         // Every Nyawit editor follows the app's active theme (built
         // from its tokens in the adapter), body and response alike.
         self.body_editor.sync_theme();
@@ -2562,30 +2692,6 @@ pub fn has_json_shape(content: &str) -> bool {
 /// themed from the app's active theme by the adapter.
 pub fn make_nyawit_editor(content: &str, syntax: &str) -> NyawitEditor {
     NyawitEditor::new(content, syntax, false)
-}
-
-/// Create a themed `CodeEditor` for the given content and syntax.
-pub fn make_code_editor(content: &str, syntax: &str) -> CodeEditor {
-    use crate::ui::theme::{MONO, Palette};
-    let mut ed = CodeEditor::new(content, syntax);
-    ed.set_theme(Palette::code_editor_style());
-    ed.set_font(MONO);
-    ed.set_font_size(crate::ui::theme::TEXT_MD, true);
-    ed.set_line_height(crate::ui::theme::EDITOR_LINE_HEIGHT);
-    ed.set_indent_style(iced_code_editor::IndentStyle::Spaces(4));
-    ed.set_show_whitespace(false);
-    ed.set_fold_markers(iced_code_editor::FoldMarkers::OnGutterHover);
-    ed.set_fold_marker_position(iced_code_editor::FoldMarkerPosition::BeforeLineNumbers);
-    ed.set_gutter_layout(iced_code_editor::GutterLayout {
-        width: crate::ui::theme::GUTTER_WIDTH,
-        number_size: crate::ui::theme::GUTTER_NUMBER_SIZE,
-        number_right_padding: crate::ui::theme::GUTTER_NUMBER_PADDING,
-    });
-    ed.set_content_padding(
-        crate::ui::theme::EDITOR_PADDING,
-        crate::ui::theme::EDITOR_PADDING,
-    );
-    ed
 }
 
 pub struct TabManager {
@@ -3614,7 +3720,7 @@ mod session_round_trip_tests {
         let snap: TabSnapshot = (&tab).into();
         let encoded = serde_json::to_string(&snap).unwrap();
         let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
-        let restored = make_code_editor(&decoded.body, "json");
+        let restored = make_nyawit_editor(&decoded.body, "json");
         restored.content()
     }
 

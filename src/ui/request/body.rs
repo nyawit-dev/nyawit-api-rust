@@ -399,15 +399,15 @@ fn completion_popup<'a>(
     use iced::widget::scrollable;
 
     let overlay = &tab.gql_overlay;
-    if !overlay.completion_visible || overlay.completion_items.is_empty() {
+    if !overlay.is_visible() {
         return None;
     }
-    let position = overlay.completion_position.unwrap_or_default();
+    let position = overlay.position.unwrap_or_default();
     let mut list = column![].spacing(0);
-    for (index, item) in overlay.completion_items.iter().take(12).enumerate() {
-        let selected = index == overlay.completion_selected;
+    for (index, item) in overlay.items().into_iter().take(12).enumerate() {
+        let selected = index == overlay.selected_index();
         list = list.push(
-            button(text(item.as_str()).size(TEXT_SM).color(t.text))
+            button(text(item).size(TEXT_SM).color(t.text))
                 .width(Length::Fill)
                 .padding([SPACE_XS, SPACE_MD])
                 .style(move |_, status| {
@@ -425,7 +425,7 @@ fn completion_popup<'a>(
                     }
                 })
                 .on_press(Message::Request(RequestMsg::GraphQlOverlay(
-                    iced_code_editor::LspOverlayMessage::CompletionSelected(index),
+                    crate::message::GraphQlOverlayMsg::Selected(index),
                 ))),
         );
     }

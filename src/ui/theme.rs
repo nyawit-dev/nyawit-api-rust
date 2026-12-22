@@ -86,9 +86,6 @@ pub const REFERENCE_PANES: iced::Size = iced::Size::new(1136.0, 748.0);
 /// The code editors' line-number gutter, and the space above the first
 /// line and below the last.
 pub const GUTTER_WIDTH: f32 = 52.0;
-pub const GUTTER_NUMBER_SIZE: f32 = TEXT_SM;
-pub const GUTTER_NUMBER_PADDING: f32 = SPACE_XL;
-pub const EDITOR_PADDING: f32 = SPACE_MD;
 /// Line height of the code editors and viewers (13 px text).
 pub const EDITOR_LINE_HEIGHT: f32 = LINE_MD;
 /// Thickness of the active-tab indicator and the loading bar.
@@ -139,7 +136,6 @@ pub struct ThemeSpec {
     pub chrome: Color,
     /// Preferred syntect syntax highlighting theme name.
     /// If `None`, auto-selects based on background brightness.
-    pub syntax_theme: Option<&'static str>,
     /// HTTP method colors. Light themes need their own set: the dark-theme
     /// greens and oranges measure about 2.2:1 on white.
     pub methods: MethodColors,
@@ -255,7 +251,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-eighties.dark"),
     },
     ThemeSpec {
         name: "Amber",
@@ -276,7 +271,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-mocha.dark"),
     },
     ThemeSpec {
         name: "Midnight",
@@ -297,7 +291,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-ocean.dark"),
     },
     ThemeSpec {
         name: "Nord",
@@ -318,7 +311,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-ocean.dark"),
     },
     ThemeSpec {
         name: "Dracula",
@@ -339,7 +331,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-eighties.dark"),
     },
     ThemeSpec {
         name: "Kanagawa",
@@ -360,7 +351,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-eighties.dark"),
     },
     ThemeSpec {
         name: "Solarized",
@@ -381,7 +371,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("Solarized (dark)"),
     },
     ThemeSpec {
         name: "Light",
@@ -402,7 +391,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: LIGHT_METHODS,
         status: LIGHT_STATUS,
         accent_text: Some(Color::from_rgb(0.427, 0.157, 0.851)), // #6d28d9
-        syntax_theme: Some("InspiredGitHub"),
     },
     ThemeSpec {
         name: "Hutan Malam",
@@ -423,7 +411,6 @@ pub const THEMES: &[ThemeSpec] = &[
         methods: DARK_METHODS,
         status: DARK_STATUS,
         accent_text: None,
-        syntax_theme: Some("base16-ocean.dark"),
     },
 ];
 
@@ -881,49 +868,6 @@ impl Palette {
 
     fn soft(color: Color) -> Color {
         soft(color, Self::is_dark())
-    }
-
-    /// Code-editor style from Palette — makes editor bg match all other panels.
-    pub fn code_editor_style() -> iced_code_editor::Style {
-        let accent = Self::accent();
-        let t = Self::current();
-        let syntax = Self::tokens().syntax;
-        iced_code_editor::Style {
-            background: Self::surface(),
-            text_color: Self::text(),
-            gutter_background: Self::surface(),
-            gutter_border: Self::border_subtle(),
-            line_number_color: Self::text_subtle(),
-            scrollbar_background: Color::TRANSPARENT,
-            scroller_color: Color {
-                r: Self::text_subtle().r,
-                g: Self::text_subtle().g,
-                b: Self::text_subtle().b,
-                a: 0.5,
-            },
-            current_line_highlight: Color::TRANSPARENT,
-            whitespace_color: Color {
-                r: Self::text_subtle().r,
-                g: Self::text_subtle().g,
-                b: Self::text_subtle().b,
-                a: 0.4,
-            },
-            selection_color: Color {
-                r: accent.r,
-                g: accent.g,
-                b: accent.b,
-                a: 0.28,
-            },
-            syntax_theme_name: t.syntax_theme,
-            json_key_color: syntax.key,
-            token_colors: Some(iced_code_editor::TokenColors {
-                key: Some(syntax.key),
-                string: Some(syntax.string),
-                number: Some(syntax.number),
-                literal: Some(syntax.literal),
-                punctuation: Some(syntax.punctuation),
-            }),
-        }
     }
 }
 

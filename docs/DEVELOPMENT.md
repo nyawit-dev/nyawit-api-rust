@@ -136,23 +136,16 @@ The other integration suites are `nyawit-store/tests/` (storage, workspace, data
 
 ## Decisions worth remembering
 
-### The editor fork and the engine live in their own repos
+### The editor library and the engine live in their own repos
 
-Two dependencies are separate repos, used as Cargo dependencies pinned by tag. Contributors clone only this repo; cargo fetches both on the first build.
+Two dependencies are separate repos, used as Cargo dependencies pinned by revision/tag. Contributors clone only this repo; cargo fetches both on the first build.
 
-- **[iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman)** is a fork of [LuDog71's widget](https://github.com/LuDog71FR/iced-code-editor). It carries Nyawit API's patches (text buffer and canvas performance, cursor, selection and theme fixes) and a trimmed iced feature set without `highlighter`, so `two-face` and its embedded syntax and theme assets aren't built. The editor highlights with syntect on pure Rust `fancy-regex`, so there is no oniguruma C dependency. Its `locales/` dir is load bearing for its i18n. Nyawit API declares the crates.io dependency and redirects it with `[patch.crates-io] iced-code-editor = { git = ..., tag = "v0.3.13" }`, so every build compiles the fork, never the registry version.
+- **[nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components)** is Nyawit Dev's own editor and component library (GPL-3.0-or-later). Every editor surface — body, GraphQL, scripts, response, examples, Git diff, gRPC request JSON — runs on it through the iced adapter in `src/ui/widgets/nyawit_editor.rs`, themed from the app's tokens; the GraphQL completion menu's state is its `CompletionPopup` model and the Git Log graph is its `GitLogGraph` model. It is pinned by `rev` in `Cargo.toml`.
 - **[nyawit-engine](https://github.com/nyawit-dev/nyawit-engine)** is the scripting language: Nyawit Dev's fork of `rustman-engine` (MIT, by Animesh Chaudhri), extended with `*`/`/`/`%` operators and hash/HMAC, regex, string, JSON-path and collection helper built-ins (v0.2.0). It is a git dependency pinned to `tag = "v0.2.0"`; keep `upstream` (rust-man-org) reachable in the fork for syncs.
 
-A build only moves when a tag in `Cargo.toml` moves. To bump either: push the change to its repo, tag it, update the tag here, and build once so `Cargo.lock` records the new commit (`cargo update -p nyawit-engine`, or `-p iced-code-editor`, refreshes just that entry).
+A build only moves when a pin in `Cargo.toml` moves. To bump either: push the change to its repo, update the `rev`/`tag` here, and build once so `Cargo.lock` records the new commit.
 
-For local work against a checkout, override the pin instead of editing the dependency: swap the `iced-code-editor` entry in `[patch.crates-io]` to `{ path = "../rust-man-org/iced-code-editor-rustman" }`, and add:
-
-```toml
-[patch."https://github.com/nyawit-dev/nyawit-engine"]
-nyawit-engine = { path = "../rust-man-org/nyawit-engine" }
-```
-
-Things to watch. A newer upstream editor has to be re-forked and re-tagged by hand; `cargo update` never bumps it. No test pins the fork's API, so a re-fork that changes the `Style` fields or the `Message` type could break `ui/theme.rs` and the editor message wiring. The engine evolves with the app: a new built-in is a commit there, a new tag, and a tag bump here. Keep both as plain Cargo dependencies, with no submodules and no committed sibling path deps, or clone-and-build breaks for contributors.
+Things to watch. The editor library evolves with the app: a new component or editor behaviour is a commit there, then a `rev` bump here, and the workspace tests exercise the adapter against it. The engine evolves the same way: a new built-in is a commit there, a new tag, and a tag bump here. Keep both as plain Cargo dependencies, with no submodules and no committed sibling path deps, or clone-and-build breaks for contributors.
 
 ### Large responses
 

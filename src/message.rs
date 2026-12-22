@@ -523,6 +523,15 @@ pub enum AuthField {
     OAuth1IncludeBodyHash,
 }
 
+/// A click in the GraphQL completion menu. The keyboard side (arrows
+/// and Enter while the menu is up) is intercepted in the body handler
+/// and never travels as a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphQlOverlayMsg {
+    /// Candidate `index` was clicked; it becomes active and is applied.
+    Selected(usize),
+}
+
 #[derive(Debug, Clone)]
 pub enum RequestMsg {
     UrlChanged(String),
@@ -568,7 +577,7 @@ pub enum RequestMsg {
         result: Result<crate::domain::graphql_schema::GqlSchema, String>,
     },
     /// The GraphQL completion overlay's own interactions.
-    GraphQlOverlay(iced_code_editor::LspOverlayMessage),
+    GraphQlOverlay(GraphQlOverlayMsg),
     FormFieldAdded,
     FormFieldRemoved(String),
     FormFieldKeyChanged(String, String),
@@ -1031,7 +1040,7 @@ pub enum GrpcMsg {
     /// streaming methods carry a marker the handler resolves back).
     MethodSelected(String),
     /// An event from the request JSON editor.
-    RequestEdited(iced_code_editor::Message),
+    RequestEdited(crate::ui::widgets::nyawit_editor::Msg),
     /// Server reflection finished (or failed) for one Discover.
     Discovered {
         tab_id: String,

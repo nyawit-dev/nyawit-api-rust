@@ -147,9 +147,6 @@ iced = { version = "0.14", features = ["tokio", "advanced", "image", "svg"] }
 iced_core = "0.14"
 # Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"
-# Full-featured code editor widget (line numbers, syntect highlight, selection,
-# undo). The rust-man-org fork is pinned by tag in [patch.crates-io] below.
-iced-code-editor = { version = "0.3.13", features = ["lsp-process"] }
 # Editor buatan Nyawit Dev sendiri (library komponen + highlight registry +
 # tema Hutan), dipakai adapter iced untuk script dan response viewer.
 nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "0be426f", features = ["tree-sitter-all"] }
@@ -214,19 +211,6 @@ iced_runtime = "0.14"
 
 # The spreadsheet tests hand-build a minimal .xlsx at runtime.
 zip.workspace = true
-
-# The editor widget is the rust-man-org fork of upstream iced-code-editor,
-# pinned by tag. For local work against a checkout, swap this to:
-# iced-code-editor = { path = "../rust-man-org/iced-code-editor-rustman" }
-[patch.crates-io]
-iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
-# iced_aw (transitive via iced-code-editor) declares crate-type cdylib+rlib
-# upstream, so Cargo links iced_aw.dll too; on Windows GNU/MinGW that DLL
-# exports >65535 symbols and GNU ld dies with "export ordinal too large".
-# We only link it statically, so the vendored copy in patches/iced_aw is
-# identical to crates.io 0.13.1 except crate-type = ["rlib"]. Relative path,
-# so it works on every machine (no local-machine patch needed).
-iced_aw = { path = "patches/iced_aw" }
 
 [lints]
 workspace = true

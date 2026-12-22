@@ -286,7 +286,7 @@ cargo test --workspace
 - **WebSocket.** tokio-tungstenite.
 - **Storage.** Bruno/OpenCollection YAML folders are the source of truth; session, history and other machine-local state live in the app data directory, outside the project folder.
 - **Collection version control.** git2 (vendored libgit2 and OpenSSL) for local commits, and your system git for remotes.
-- **Code editor and highlighting.** The request body editor is Nyawit API's [iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman) fork (upstream by LuDog71), pinned to a tag and backed by syntect. The script editor and response viewer use [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) through an iced adapter.
+- **Code editor and highlighting.** Every editor surface — request body, GraphQL, scripts, response viewer, examples, Git diff and the gRPC request JSON — uses [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components), Nyawit Dev's own editor and component library, through an iced adapter themed from the app.
 - **Self update.** self-replace.
 - **Scripting.** [nyawit-engine](https://github.com/nyawit-dev/nyawit-engine), its own crate, not JS or QuickJS.
 
@@ -298,9 +298,8 @@ cargo test --workspace
 
 ## Thanks
 
-Two things Nyawit API relies on live in their own repos under [rust-man-org](https://github.com/rust-man-org), pinned by tag and fetched by cargo.
+One thing Nyawit API relies on lives in its own repo, pinned by tag and fetched by cargo.
 
-- **[iced-code-editor](https://github.com/LuDog71FR/iced-code-editor)** by **LuDog71** is the editor behind the request body and the response viewer. Nyawit API uses its own MIT-licensed fork, [iced-code-editor-rustman](https://github.com/rust-man-org/iced-code-editor-rustman), so it can be patched without waiting on a release. Thank you for building it.
 - **[nyawit-engine](https://github.com/nyawit-dev/nyawit-engine)** is the scripting language, written for Nyawit API.
 
 Nyawit API also stands on [iced](https://github.com/iced-rs/iced), [reqwest](https://github.com/seanmonstar/reqwest), [tokio](https://github.com/tokio-rs/tokio), [syntect](https://github.com/trishume/syntect), [rusqlite](https://github.com/rusqlite/rusqlite) and [git2-rs](https://github.com/rust-lang/git2-rs).

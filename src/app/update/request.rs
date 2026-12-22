@@ -564,7 +564,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::BodyEdited(msg) => {
             // GraphQL completion owns the navigation keys while its menu
             // is up: arrows move the selection, Enter confirms.
-            if tab.body_type == BodyType::GraphQL && tab.gql_overlay.completion_visible {
+            if tab.body_type == BodyType::GraphQL && tab.gql_overlay.is_visible() {
                 use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
                 match &msg {
                     EditorMessage::Action(nyawit_editor::Action::MoveDown { .. }) => {
@@ -635,27 +635,9 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
             return Task::none();
         }
-        RequestMsg::GraphQlOverlay(msg) => {
-            use iced_code_editor::LspOverlayMessage;
-            match msg {
-                LspOverlayMessage::CompletionSelected(index) => {
-                    tab.gql_overlay.completion_selected = index;
-                    return apply_graphql_completion(tab);
-                }
-                LspOverlayMessage::CompletionConfirm => {
-                    return apply_graphql_completion(tab);
-                }
-                LspOverlayMessage::CompletionNavigateUp => tab.gql_overlay.navigate(-1),
-                LspOverlayMessage::CompletionNavigateDown => tab.gql_overlay.navigate(1),
-                LspOverlayMessage::CompletionClosed
-                | LspOverlayMessage::HoverEntered
-                | LspOverlayMessage::HoverExited => {
-                    if matches!(msg, LspOverlayMessage::CompletionClosed) {
-                        tab.gql_overlay.clear_completions();
-                    }
-                }
-            }
-            return Task::none();
+        RequestMsg::GraphQlOverlay(crate::message::GraphQlOverlayMsg::Selected(index)) => {
+            tab.gql_overlay.select(index);
+            return apply_graphql_completion(tab);
         }
         // Handled before the tab borrow (it needs `state.http()`), see
         // the early return at the top of `apply`.
