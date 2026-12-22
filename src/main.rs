@@ -40,6 +40,11 @@ mod golden_tests;
 mod test_support;
 
 fn main() -> iced::Result {
+    // First, so even a startup panic leaves a local record
+    // (version + location + masked message, no request data);
+    // `panic = "abort"` in release means this hook is the only
+    // crash trace there is.
+    nyawit_store::install_panic_hook(&app::data_dir());
     // English until `restore_settings` applies a saved locale at boot.
     rust_i18n::set_locale("en");
     prefer_integrated_gpu_on_linux();

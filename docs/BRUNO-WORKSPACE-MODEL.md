@@ -67,8 +67,14 @@ root's `.nyawit/env-secrets.json`, owner-only permissions, keyed by
 workspace + owning folder + environment + variable), so it survives a
 restart without ever entering the project files, exports (unless the
 export dialog's explicit "Include secrets" switch is on), generated
-docs, or git. Unlike Bruno's store it is not encrypted — plain JSON
-protected by file permissions only.
+docs, or git. The store is encrypted at rest with AES-256-GCM under
+a random key in a separate owner-only file (`env-secrets.key`, same
+directory), so the secrets file alone — in a backup, a sync folder,
+or a stray commit — reveals nothing, and a tampered file is refused
+rather than overwritten. It is not OS-keyring encryption like
+Bruno's: anyone who can read both files as the same OS user can
+decrypt. Plain version-1 stores from older builds still load and
+are rewritten encrypted on the next save.
 
 ## Legacy formats
 

@@ -1595,8 +1595,8 @@ fn yaml_auth(value: &Value, name: &str, warnings: &mut Vec<String>) -> Option<Au
 fn oauth1_private_key(value: &Value, nested: &Value) -> String {
     for holder in [nested, value] {
         match field(holder, "privateKey") {
-            Some(Value::Object(_)) => {
-                let text = text_of(field(field(holder, "privateKey").unwrap(), "value"));
+            Some(key @ Value::Object(_)) => {
+                let text = text_of(field(key, "value"));
                 if !text.is_empty() {
                     return text;
                 }

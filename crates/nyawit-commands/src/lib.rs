@@ -327,65 +327,192 @@ pub fn token_valid(config: &McpConfig, presented: Option<&str>) -> bool {
 }
 
 /// Masks credential-looking values anywhere in a JSON tree, for the
-/// audit log and for results that echo arguments.
+/// audit log and for results that echo arguments. Three shapes:
+/// a credential-named field (`"bearer_token": "…"`), a key/value
+/// row whose key names a credential (`{"key": "Authorization",
+/// "value": "…"}` — the shape headers and params travel in), and
+/// credential shapes inside free-text strings (a Git diff, a curl
+/// command, a JSON body) via
+/// [`nyawit_core::secrets::mask_secret_text`]. `{{variable}}`
+/// references stay visible: they name where a secret is kept.
 pub fn mask_secrets(value: &Value) -> Value {
+    use nyawit_core::secrets::{SECRET_MASK, is_credential_name, mask_secret_text};
     match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, item)| {
-                    let lowered = key.to_ascii_lowercase();
-                    let sensitive = [
-                        "token",
-                        "password",
-                        "passwd",
-                        "secret",
-                        "authorization",
-                        "api_key",
-                        "apikey",
-                        "cookie",
-                        "credential",
-                    ]
-                    .iter()
-                    .any(|word| lowered.contains(word));
-                    let item = if sensitive && item.is_string() {
-                        let text = item.as_str().unwrap_or_default();
-                        if (text.starts_with("{{") && text.ends_with("}}")) || text.is_empty() {
-                            item.clone()
+        Value::Object(map) => {
+            let row_is_credential = ["key", "name"].iter().any(|field| {
+                map.get(*field)
+                    .and_then(Value::as_str)
+                    .is_some_and(is_credential_name)
+            });
+            Value::Object(
+                map.iter()
+                    .map(|(key, item)| {
+                        let sensitive = sensitive_key(key)
+                            || (row_is_credential && key.eq_ignore_ascii_case("value"));
+                        let item = if sensitive && item.is_string() {
+                            let text = item.as_str().unwrap_or_default();
+                            if text.is_empty() || is_reference(text) {
+                                item.clone()
+                            } else {
+                                Value::String(SECRET_MASK.to_owned())
+                            }
                         } else {
-                            Value::String("••••••".to_owned())
-                        }
-                    } else {
-                        mask_secrets(item)
-                    };
-                    (key.clone(), item)
-                })
-                .collect(),
-        ),
+                            mask_secrets(item)
+                        };
+                        (key.clone(), item)
+                    })
+                    .collect(),
+            )
+        }
         Value::Array(items) => Value::Array(items.iter().map(mask_secrets).collect()),
+        Value::String(text) => Value::String(mask_secret_text(text)),
         other => other.clone(),
     }
 }
 
-/// Appends one audit line. Best-effort: a failed audit write never
-/// blocks the human's own work, but the agent's call still ran only
-/// after its permission checks.
+/// Whether a JSON field name holds a credential by name. Wider
+/// than [`nyawit_core::secrets::is_credential_name`] (which judges
+/// header/param names by their last word): field names like
+/// `bearer_token`, `oauth_client_secret` and `private_key` count.
+fn sensitive_key(key: &str) -> bool {
+    let lowered = key.to_ascii_lowercase();
+    [
+        "token",
+        "password",
+        "passwd",
+        "secret",
+        "authorization",
+        "api_key",
+        "apikey",
+        "cookie",
+        "credential",
+        "private_key",
+        "access_key",
+    ]
+    .iter()
+    .any(|word| lowered.contains(word))
+        || lowered == "auth"
+        || lowered.ends_with("_auth")
+        || lowered.ends_with("-auth")
+}
+
+/// A `{{variable}}` reference, optionally behind an auth scheme:
+/// it names where a secret is kept, so it is not masked.
+fn is_reference(text: &str) -> bool {
+    let text = text.trim();
+    let text = ["Bearer ", "Basic ", "bearer ", "basic "]
+        .iter()
+        .find_map(|scheme| text.strip_prefix(scheme))
+        .unwrap_or(text)
+        .trim_start();
+    text.starts_with("{{") && text.ends_with("}}")
+}
+
+/// Largest the audit log grows before it rotates: the current
+/// file plus one rotated generation bound retention at about
+/// twice this, however long the app runs.
+pub const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
+const AUDIT_ROTATED_FILE: &str = "mcp-audit.jsonl.1";
+const AUDIT_LOCK_FILE: &str = "mcp-audit.jsonl.lock";
+
+/// Appends one audit line, masked. Best-effort: a failed audit
+/// write never blocks the human's own work, but the agent's call
+/// still ran only after its permission checks.
+///
+/// Appends are serialized with an inter-process file lock (the
+/// GUI's server and a headless stdio session share this file, and
+/// interleaved half-lines would corrupt the JSONL), the file is
+/// owner-only on Unix, and at [`AUDIT_MAX_BYTES`] it rotates to
+/// `mcp-audit.jsonl.1`, replacing the previous generation.
 pub fn audit(dir: &Path, entry: &Value) {
+    audit_capped(dir, entry, AUDIT_MAX_BYTES);
+}
+
+fn audit_capped(dir: &Path, entry: &Value, max_bytes: u64) {
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    // The lock file is separate from the log so rotation (a
+    // rename) never swaps the file other processes are locking.
+    let _lock = open_private_append(&dir.join(AUDIT_LOCK_FILE)).inspect(|file| {
+        let _ = file.lock();
+    });
     let path = dir.join(AUDIT_FILE);
-    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "{}", mask_secrets(entry));
+    if max_bytes > 0 && fs::metadata(&path).is_ok_and(|meta| meta.len() >= max_bytes) {
+        let _ = fs::rename(&path, dir.join(AUDIT_ROTATED_FILE));
+    }
+    if let Some(mut file) = open_private_append(&path) {
+        let line = format!("{}\n", mask_secrets(entry));
+        let _ = file.write_all(line.as_bytes());
     }
 }
 
+/// Opens `path` for appending, owner-only on Unix from creation.
+fn open_private_append(path: &Path) -> Option<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).ok()
+}
+
 /// The last `limit` audit entries, newest last, for the MCP menu.
+/// Reads only the tail of the file (growing the window until it
+/// holds `limit` entries), never the whole log.
 pub fn audit_tail(dir: &Path, limit: usize) -> Vec<Value> {
-    let Ok(text) = fs::read_to_string(dir.join(AUDIT_FILE)) else {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let current = audit_tail_file(&dir.join(AUDIT_FILE), limit);
+    if current.len() >= limit {
+        return current;
+    }
+    // Just after a rotation the current file holds only the newest
+    // entry or two; the menu still shows the last `limit`, so the
+    // rotated generation supplies the rest.
+    let mut entries = audit_tail_file(&dir.join(AUDIT_ROTATED_FILE), limit - current.len());
+    entries.extend(current);
+    entries
+}
+
+fn audit_tail_file(path: &Path, limit: usize) -> Vec<Value> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    if limit == 0 {
+        return Vec::new();
+    }
+    let Ok(mut file) = fs::File::open(path) else {
         return Vec::new();
     };
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(limit)..]
-        .iter()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    let Ok(len) = file.metadata().map(|meta| meta.len()) else {
+        return Vec::new();
+    };
+    let mut window: u64 = 64 * 1024;
+    loop {
+        let start = len.saturating_sub(window);
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return Vec::new();
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        // A window that starts mid-file starts mid-line: that
+        // first partial line is not an entry.
+        let body = if start > 0 {
+            text.split_once('\n').map_or("", |(_, rest)| rest)
+        } else {
+            &text
+        };
+        let entries: Vec<Value> = body
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        if entries.len() >= limit || start == 0 {
+            return entries[entries.len().saturating_sub(limit)..].to_vec();
+        }
+        window = window.saturating_mul(4);
+    }
 }
 
 /// Validates an agent-supplied relative path stays inside `root`:
@@ -427,6 +554,98 @@ pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
             .ok_or_else(|| format!("path '{relative}' is refused"))?;
     }
     Ok(joined)
+}
+
+/// Writes `text` to `relative` inside `root` (docs and runner
+/// report output), refusing any path that leaves the collection.
+/// The confinement is checked again after the parent folders are
+/// created, so a symlink swapped in between cannot redirect the
+/// write outside. (A swap between that last check and the write
+/// itself would need another local actor racing the agent; the
+/// agent has no tool that creates symlinks.)
+pub(crate) fn write_confined(root: &Path, relative: &str, text: &str) -> Result<(), String> {
+    let target = confined(root, relative)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("cannot create output folder: {e}"))?;
+    }
+    let target = confined(root, relative)?;
+    fs::write(&target, text).map_err(|e| format!("cannot write output: {e}"))
+}
+
+/// Refuses a collection tree containing a symlink that points
+/// outside the collection. A cloned repository can carry such a
+/// link; without this, an agent edit inside the linked folder
+/// would read and write files the human never checked. Symlinks
+/// that stay inside the collection are fine.
+#[allow(clippy::items_after_statements)]
+pub(crate) fn ensure_no_escaping_symlinks(root: &Path) -> Result<(), String> {
+    let canonical_root =
+        fs::canonicalize(root).map_err(|e| format!("collection folder cannot be opened: {e}"))?;
+    fn walk(dir: &Path, canonical_root: &Path, depth: usize) -> Result<(), String> {
+        // A symlink loop inside the collection must not hang the
+        // check; real collection trees are nowhere near this deep.
+        if depth > 32 {
+            return Ok(());
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                // Resolve the link target lexically as well as by
+                // canonicalizing: a dangling link to outside does
+                // not canonicalize, but a write through it would
+                // still create the outside file.
+                let lexical = fs::read_link(&path).ok().map(|target| {
+                    let joined = if target.is_absolute() {
+                        target
+                    } else {
+                        path.parent()
+                            .map_or(target.clone(), |parent| parent.join(&target))
+                    };
+                    let mut normalized = PathBuf::new();
+                    for component in joined.components() {
+                        match component {
+                            Component::ParentDir => {
+                                normalized.pop();
+                            }
+                            Component::CurDir => {}
+                            other => normalized.push(other.as_os_str()),
+                        }
+                    }
+                    normalized
+                });
+                let escapes = match fs::canonicalize(&path) {
+                    Ok(target) => !target.starts_with(canonical_root),
+                    Err(_) => lexical
+                        .as_deref()
+                        .is_some_and(|target| !target.starts_with(canonical_root)),
+                };
+                if escapes {
+                    return Err(format!(
+                        "the collection contains a link ({}) pointing outside it; \
+                         AI access is refused until the user removes it",
+                        path.file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    ));
+                }
+            } else if kind.is_dir() {
+                // The collection reader never enters these, and
+                // `.git` can be huge; the agent cannot reach them
+                // through a tool either.
+                let name = entry.file_name();
+                if !matches!(name.to_str(), Some(".git" | ".nyawit" | "node_modules")) {
+                    walk(&path, canonical_root, depth + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    walk(&canonical_root, &canonical_root, 0)
 }
 
 /// The executor: one per MCP session. The config is re-read on every
@@ -626,4 +845,92 @@ pub fn host_allowed(permissions: &Permissions, host: &str) -> bool {
         .allowed_hosts
         .iter()
         .any(|allowed| allowed.trim().eq_ignore_ascii_case(&host))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("nyawit-commands-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn mask_secrets_covers_rows_fields_and_free_text() {
+        let masked = mask_secrets(&json!({
+            "bearer_token": "sk-live-123",
+            "reference": "{{token}}",
+            "headers": [
+                {"key": "Authorization", "value": "Bearer abc12345"},
+                {"key": "Cookie", "value": "sid=s3ssion"},
+                {"key": "Content-Type", "value": "application/json"},
+            ],
+            "params": [{"key": "api_key", "value": "k1-live"}],
+            "url": "https://me:hunter2@x.io/a?api_key=k1-live&page=2",
+            "body": "{\"password\": \"hunter2\"}",
+            "diff": "+      token: t0k-live\n+      name: Authorization\n+        value: Bearer abc12345",
+        }));
+        let text = masked.to_string();
+        for secret in [
+            "sk-live-123",
+            "abc12345",
+            "s3ssion",
+            "k1-live",
+            "hunter2",
+            "t0k-live",
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        assert!(text.contains("{{token}}"), "reference kept: {text}");
+        assert!(text.contains("application/json"), "{text}");
+        assert!(text.contains("page=2"), "{text}");
+    }
+
+    #[test]
+    fn concurrent_audit_appends_never_interleave() {
+        // The GUI server and a headless session append to the same
+        // file; every line must stay one whole JSON object.
+        let dir = temp_dir("audit-race");
+        std::thread::scope(|scope| {
+            for worker in 0..8 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    for index in 0..50 {
+                        audit(dir, &json!({"worker": worker, "index": index}));
+                    }
+                });
+            }
+        });
+        let text = fs::read_to_string(dir.join(AUDIT_FILE)).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 400, "audit lines lost or merged");
+        for line in lines {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            assert!(entry.get("worker").is_some(), "torn line: {line}");
+        }
+        assert_eq!(audit_tail(&dir, 5).len(), 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audit_log_rotates_and_tail_reads_the_newest() {
+        let dir = temp_dir("audit-rotate");
+        for index in 0..20 {
+            audit_capped(&dir, &json!({"index": index, "pad": "x".repeat(64)}), 512);
+        }
+        let current = fs::metadata(dir.join(AUDIT_FILE)).unwrap().len();
+        assert!(current < 1024, "current log unbounded: {current}");
+        assert!(
+            dir.join(AUDIT_ROTATED_FILE).exists(),
+            "no rotated generation"
+        );
+        let tail = audit_tail(&dir, 3);
+        assert_eq!(tail.len(), 3);
+        assert_eq!(tail[2]["index"], 19, "newest entry last");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

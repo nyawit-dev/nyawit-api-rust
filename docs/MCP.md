@@ -586,8 +586,14 @@ Setiap panggilan tool dicatat di audit log: waktu, tool, collection tujuan,
 argumen (dengan nilai bernama kredensial termasking — rujukan `{{variable}}`
 tetap tercatat apa adanya), dan hasil sukses/gagal beserta pesan errornya.
 Audit log tersimpan di data lokal aplikasi sebagai `mcp-audit.jsonl` (satu
-objek JSON per baris) dan bisa dilihat dari menu MCP. AI tidak punya tool
-untuk membaca, mengubah, atau menghapusnya. Perubahan file oleh AI juga
+objek JSON per baris, izin file pemilik-saja di Unix) dan bisa dilihat dari
+menu MCP. Maskingnya tidak hanya berdasarkan nama field: baris header/param
+bernama kredensial, serta bentuk kredensial di dalam teks bebas (diff Git,
+perintah curl, body JSON, query string), ikut termasking. Penulisan log
+dikunci antar-proses supaya sesi GUI dan sesi headless yang bersamaan tidak
+saling merusak baris, dan log berotasi pada 1 MiB ke `mcp-audit.jsonl.1`
+(satu generasi lama dipertahankan) supaya tidak tumbuh tanpa batas. AI
+tidak punya tool untuk membaca, mengubah, atau menghapusnya. Perubahan file oleh AI juga
 terlihat biasa di Git diff Anda, karena hasilnya file project normal; audit
 log melengkapi, bukan menggantikan, riwayat Git.
 

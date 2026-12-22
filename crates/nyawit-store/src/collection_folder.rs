@@ -231,11 +231,13 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
     let files = std::thread::scope(|scope| {
         let handles: Vec<_> = paths
             .chunks(chunk)
-            .map(|part| scope.spawn(|| read_all(part)))
+            .map(|part| (part, scope.spawn(|| read_all(part))))
             .collect();
         let mut files = Vec::with_capacity(paths.len());
-        for handle in handles {
-            files.extend(handle.join().expect("a scan worker panicked"));
+        for (part, handle) in handles {
+            // As in `parallel_scan`: retry a panicked worker's
+            // chunk here instead of failing the whole read.
+            files.extend(handle.join().unwrap_or_else(|_| read_all(part)));
         }
         files
     });
@@ -1120,11 +1122,24 @@ where
     std::thread::scope(|scope| {
         let handles: Vec<_> = items
             .chunks(chunk)
-            .map(|part| scope.spawn(|| part.iter().map(&map).collect::<Vec<R>>()))
+            .map(|part| {
+                (
+                    part,
+                    scope.spawn(|| part.iter().map(&map).collect::<Vec<R>>()),
+                )
+            })
             .collect();
         let mut out = Vec::with_capacity(items.len());
-        for handle in handles {
-            out.extend(handle.join().expect("a scan worker panicked"));
+        for (part, handle) in handles {
+            // A panicked worker (unwind builds; release aborts in
+            // the worker) is retried on this thread rather than
+            // taking the whole scan down with it: a transient
+            // failure succeeds, a deterministic one panics here
+            // where the panic hook records it.
+            let part_out = handle
+                .join()
+                .unwrap_or_else(|_| part.iter().map(&map).collect());
+            out.extend(part_out);
         }
         out
     })

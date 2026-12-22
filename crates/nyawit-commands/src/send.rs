@@ -19,7 +19,7 @@ use nyawit_script::Engine;
 use serde_json::{Value, json};
 
 use crate::ops::{Loaded, find_request, load};
-use crate::{AllowedCollection, Executor, confined, host_allowed};
+use crate::{AllowedCollection, Executor, confined, host_allowed, write_confined};
 
 struct Scripting {
     engine: Engine,
@@ -437,18 +437,14 @@ pub(crate) fn run(
             .get("output")
             .and_then(Value::as_str)
             .ok_or_else(|| "missing required argument 'output'".to_owned())?;
-        let target = confined(&loaded.root, output)?;
+        confined(&loaded.root, output)?;
         let text = match format {
             "json" => serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?,
             "junit" => junit(&summary),
             "html" => html_report(&summary),
             other => return Err(format!("unknown report format '{other}'")),
         };
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create report folder: {e}"))?;
-        }
-        std::fs::write(&target, text).map_err(|e| format!("cannot write report: {e}"))?;
+        write_confined(&loaded.root, output, &text)?;
         return Ok(json!({
             "output": output,
             "total": summary["total"],

@@ -165,6 +165,264 @@ pub fn redact_url(url: &str) -> String {
     out
 }
 
+/// The mask every text surface shows instead of a credential value.
+pub const SECRET_MASK: &str = "••••••";
+
+/// `text` with credential values masked, for surfaces that carry free
+/// text rather than structured fields: a Git diff, a curl command, an
+/// audit-log argument, a panic message. Masking by field name alone
+/// cannot see inside those strings, so this masks by shape:
+///
+/// - `name: value` / `name=value` / `"name": "value"` where `name`
+///   is a credential name ([`is_credential_name`]) — a `:` value is
+///   masked to the end of the line (an `Authorization:` or `Cookie:`
+///   header carries the whole credential there), an `=` value to the
+///   next delimiter (query string, form body);
+/// - the password in a URL's `user:password@`;
+/// - a `Bearer`/`Basic` token, and curl's `-u user:password` and
+///   `-b`/`--cookie` arguments;
+/// - a `value:` line whose preceding `name:`/`key:` line names a
+///   credential (the YAML/JSON row shape request files use).
+///
+/// `{{variable}}` references, empty values and booleans (`secret:
+/// true`) stay: they name where a secret is kept, or hold none. This
+/// is a display mask, not a parser — it errs toward masking a word
+/// of prose after `token:` rather than letting a value through.
+pub fn mask_secret_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    // A `name: Authorization` row makes the next `value:` row a
+    // credential, across lines (YAML) as within one (JSON).
+    let mut pending_row = false;
+    for chunk in text.split_inclusive('\n') {
+        let (line, newline) = match chunk.strip_suffix('\n') {
+            Some(line) => (line.strip_suffix('\r').unwrap_or(line), "\n"),
+            None => (chunk, ""),
+        };
+        out.push_str(&mask_secret_line(line, &mut pending_row));
+        out.push_str(newline);
+    }
+    out
+}
+
+fn mask_secret_line(line: &str, pending_row: &mut bool) -> String {
+    let mut out = String::with_capacity(line.len());
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // curl basic-auth and cookie arguments: `-u user:pass`,
+        // `--user user:pass`, `-b sid=…`, `--cookie sid=…`.
+        let at_word_start = i == 0
+            || !line[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        if at_word_start && let Some(rest) = curl_flag_value(&line[i..]) {
+            let flag_len = line.len() - i - rest.len();
+            out.push_str(&line[i..i + flag_len]);
+            let token_len = rest
+                .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+                .unwrap_or(rest.len());
+            let token = &rest[..token_len];
+            match token.split_once(':') {
+                Some((user, pass)) if !pass.is_empty() && !pass.starts_with("{{") => {
+                    out.push_str(user);
+                    out.push(':');
+                    out.push_str(SECRET_MASK);
+                }
+                _ if token.contains('=') && !token.starts_with("{{") => {
+                    out.push_str(SECRET_MASK);
+                }
+                _ => out.push_str(token),
+            }
+            i += flag_len + token_len;
+            continue;
+        }
+        // `Bearer <token>` / `Basic <token>` anywhere in the line.
+        if at_word_start && let Some(token_start) = bearer_token_start(&line[i..]) {
+            let token = &line[i + token_start..];
+            let token_len = token
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | '}' | ']' | ')')
+                })
+                .unwrap_or(token.len());
+            let value = &token[..token_len];
+            if value.len() >= 8 && !value.starts_with("{{") {
+                out.push_str(&line[i..i + token_start]);
+                out.push_str(SECRET_MASK);
+                i += token_start + token_len;
+                continue;
+            }
+        }
+        // URL userinfo password: `://user:pass@`.
+        if line[i..].starts_with("://") {
+            let authority = &line[i + 3..];
+            let authority_len = authority
+                .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
+                .unwrap_or(authority.len());
+            if let Some(at) = authority[..authority_len].rfind('@')
+                && let Some(colon) = authority[..at].find(':')
+            {
+                let pass = &authority[colon + 1..at];
+                if !pass.is_empty() && !pass.starts_with("{{") {
+                    out.push_str(&line[i..i + 3 + colon + 1]);
+                    out.push_str(SECRET_MASK);
+                    i += 3 + at;
+                    continue;
+                }
+            }
+        }
+        // `name: value` / `name=value`, the name possibly quoted.
+        if (bytes[i] == b':' || bytes[i] == b'=')
+            && let Some((_, key)) = key_before(line, i)
+        {
+            let separator = bytes[i] as char;
+            let after = &line[i + 1..];
+            let value_offset = after.len() - after.trim_start().len();
+            let value = after.trim_start();
+            let row_name = matches!(key.to_ascii_lowercase().as_str(), "name" | "key");
+            if row_name {
+                // The row's name decides whether its `value`
+                // (later on this line, or the next) is secret.
+                let named = value
+                    .trim_matches(|c| matches!(c, '"' | '\'' | ',' | '}' | ']' | ' '))
+                    .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ','))
+                    .next()
+                    .unwrap_or_default();
+                *pending_row = is_credential_name(named);
+            }
+            let mask_this =
+                is_credential_name(key) || (key.eq_ignore_ascii_case("value") && *pending_row);
+            if mask_this && !value.is_empty() {
+                if key.eq_ignore_ascii_case("value") {
+                    *pending_row = false;
+                }
+                let (masked, consumed) = mask_value(value, separator);
+                if let Some(masked) = masked {
+                    out.push_str(&line[i..=i]);
+                    out.push_str(&after[..value_offset]);
+                    out.push_str(&masked);
+                    i += 1 + value_offset + consumed;
+                    continue;
+                }
+            }
+        }
+        // Copy one char (UTF-8 safe: `i` only ever rests on a
+        // boundary because every jump above lands on ASCII).
+        let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&line[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
+}
+
+/// The value after a curl `-u`/`--user`/`-b`/`--cookie` flag at the
+/// start of `text`, when the flag stands as its own word.
+fn curl_flag_value(text: &str) -> Option<&str> {
+    for flag in ["-u ", "--user ", "--user=", "-b ", "--cookie ", "--cookie="] {
+        if let Some(rest) = text.strip_prefix(flag) {
+            return Some(rest.trim_start_matches(['\'', '"']));
+        }
+    }
+    None
+}
+
+/// Where the token after `Bearer `/`Basic ` starts in `text`, when
+/// `text` begins with that scheme as its own word.
+fn bearer_token_start(text: &str) -> Option<usize> {
+    for scheme in ["Bearer ", "Basic ", "bearer ", "basic "] {
+        if let Some(rest) = text.strip_prefix(scheme) {
+            let skipped = rest.len() - rest.trim_start().len();
+            return Some(scheme.len() + skipped);
+        }
+    }
+    None
+}
+
+/// The key token ending just before the separator at `at`: letters,
+/// digits, `-`, `_` and `.`, optionally quoted (`"password":`).
+fn key_before(line: &str, at: usize) -> Option<(usize, &str)> {
+    let before = line[..at].trim_end();
+    let before = before.strip_suffix(['"', '\'']).unwrap_or(before);
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+        .map_or(0, |(index, c)| index + c.len_utf8());
+    let key = &before[start..];
+    (!key.is_empty() && key.chars().next().is_some_and(|c| c.is_ascii_alphabetic()))
+        .then_some((start, key))
+}
+
+/// Masks one credential value. Returns the replacement text and how
+/// many bytes of `value` it consumed, or `None` when the value
+/// holds no secret (empty, a `{{variable}}` reference, a boolean).
+fn mask_value(value: &str, separator: char) -> (Option<String>, usize) {
+    // A quoted value masks inside its quotes, keeping them (and
+    // whatever follows) intact.
+    if let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\''))
+        && let Some(end) = value[1..].find(quote)
+    {
+        let inner = &value[1..1 + end];
+        if inner.is_empty() || is_reference(inner) || is_non_secret_word(inner) {
+            return (None, 0);
+        }
+        return (Some(format!("{quote}{SECRET_MASK}{quote}")), end + 2);
+    }
+    if is_reference(value) {
+        return (None, 0);
+    }
+    if separator == ':' {
+        // To the end of the line, keeping a trailing quote, comma,
+        // bracket or curl line-continuation that closes the value.
+        let trimmed = value.trim_end();
+        let suffix_len = trimmed
+            .chars()
+            .rev()
+            .take_while(|c| matches!(c, '\'' | '"' | ',' | '}' | ']' | ')' | '\\' | ' '))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let core = &trimmed[..trimmed.len() - suffix_len];
+        if core.is_empty() || is_non_secret_word(core) {
+            return (None, 0);
+        }
+        let suffix = &trimmed[trimmed.len() - suffix_len..];
+        return (Some(format!("{SECRET_MASK}{suffix}")), value.len());
+    }
+    // `name=value`: to the next delimiter.
+    let token_len = value
+        .find(|c: char| {
+            c.is_whitespace() || matches!(c, '&' | ';' | ',' | '\'' | '"' | '}' | ']' | ')')
+        })
+        .unwrap_or(value.len());
+    let token = &value[..token_len];
+    if token.is_empty() || is_non_secret_word(token) {
+        return (None, 0);
+    }
+    (Some(SECRET_MASK.to_owned()), token_len)
+}
+
+/// Whether `value` only names where a secret is kept: a
+/// `{{variable}}` reference, optionally behind an auth scheme
+/// (`Bearer {{token}}`).
+fn is_reference(value: &str) -> bool {
+    let value = value.trim();
+    let value = ["Bearer ", "Basic ", "bearer ", "basic "]
+        .iter()
+        .find_map(|scheme| value.strip_prefix(scheme))
+        .unwrap_or(value)
+        .trim_start();
+    value.starts_with("{{")
+}
+
+/// Words that follow a credential name without holding a credential:
+/// `secret: true`, `token: null`, a bare count.
+fn is_non_secret_word(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "none"
+    ) || value.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Blanks every header value of `source` that names no `{{variable}}`.
 /// Its headers exist to authenticate the fetch, so any literal value is
 /// taken for a credential, while `Bearer {{token}}` keeps the token where
@@ -182,7 +440,10 @@ pub fn strip_source_secrets(source: &mut CollectionSource) {
 /// collection variable whose name flags a credential and whose value is
 /// no `{{variable}}` reference — the same rule the file workspace applies
 /// to environment variables. Names stay, so a shared `{}` variable can be
-/// filled in again where it is kept.
+/// filled in again where it is kept. Free-text fields (body, GraphQL
+/// variables, scripts, docs, examples) are masked by shape with
+/// [`mask_secret_text`]: a login body's literal `"password": "…"` is a
+/// credential even though no field name on the request says so.
 pub fn strip_collection_secrets(collection: &mut ImportedCollection) {
     if let Some(source) = &mut collection.collection.source {
         strip_source_secrets(source);
@@ -192,13 +453,59 @@ pub fn strip_collection_secrets(collection: &mut ImportedCollection) {
             value.clear();
         }
     }
-    collection.requests.iter_mut().for_each(strip_secrets);
+    collection
+        .requests
+        .iter_mut()
+        .for_each(strip_request_for_sharing);
     collection.groups.iter_mut().for_each(strip_group_secrets);
 }
 
 fn strip_group_secrets(group: &mut ImportedGroup) {
-    group.requests.iter_mut().for_each(strip_secrets);
+    group
+        .requests
+        .iter_mut()
+        .for_each(strip_request_for_sharing);
     group.groups.iter_mut().for_each(strip_group_secrets);
+}
+
+/// [`strip_secrets`] plus the free-text fields a shared file
+/// carries: body, GraphQL variables, scripts and docs masked by
+/// shape, credential form rows blanked, and examples treated the
+/// same (their response `Set-Cookie` included).
+fn strip_request_for_sharing(request: &mut SavedRequest) {
+    strip_secrets(request);
+    for text in [
+        &mut request.body,
+        &mut request.graphql_variables,
+        &mut request.pre_request_script,
+        &mut request.test_script,
+        &mut request.docs,
+        &mut request.description,
+    ] {
+        *text = mask_secret_text(text);
+    }
+    for field in &mut request.form_data_fields {
+        if is_credential_name(&field.key) && is_secret_value(&field.value) {
+            field.value.clear();
+        }
+    }
+    for example in &mut request.examples {
+        example.description = mask_secret_text(&example.description);
+        example.request.url = redact_url(&example.request.url);
+        for row in example
+            .request
+            .headers
+            .iter_mut()
+            .chain(example.request.params.iter_mut())
+            .chain(example.response.headers.iter_mut())
+        {
+            if is_credential_name(&row.key) && is_secret_value(&row.value) {
+                row.value.clear();
+            }
+        }
+        example.request.body = mask_secret_text(&example.request.body);
+        example.response.body = mask_secret_text(&example.response.body);
+    }
 }
 
 #[cfg(test)]
@@ -517,5 +824,73 @@ mod tests {
         );
         let plain = "https://x.io/a?page=2&key={{key}}";
         assert_eq!(redact_url(plain), plain);
+    }
+
+    #[test]
+    fn free_text_masks_credentials_by_shape_and_keeps_references() {
+        // A Git diff of a request file: auth fields, header rows
+        // (name/value across lines), a query secret in the URL.
+        let diff = "\
++    url: https://me:hunter2@x.io/a?api_key=k1-live&page=2
++    auth:
++      type: bearer
++      token: t0k-live
++    headers:
++      - name: Authorization
++        value: Bearer abc12345
++      - name: Content-Type
++        value: application/json
++      - name: token
++        secret: true
+";
+        let masked = mask_secret_text(diff);
+        for secret in ["hunter2", "k1-live", "t0k-live", "abc12345"] {
+            assert!(!masked.contains(secret), "{secret} leaked:\n{masked}");
+        }
+        assert!(masked.contains("page=2"), "{masked}");
+        assert!(masked.contains("application/json"), "{masked}");
+        assert!(masked.contains("secret: true"), "{masked}");
+
+        // A curl command: header, cookie, basic auth, query, body.
+        let curl = "\
+curl 'https://x.io/a?access_token=tok-live&page=1' \\
+  -H 'Authorization: Bearer abc12345' \\
+  -H 'Cookie: sid=s3ssion; theme=dark' \\
+  -H 'X-Custom-Token: custom-live' \\
+  -b 'sid=cook-live' \\
+  -u admin:hunter2 \\
+  --data '{\"password\": \"hunter2\", \"page\": 2}'";
+        let masked = mask_secret_text(curl);
+        for secret in [
+            "tok-live",
+            "abc12345",
+            "s3ssion",
+            "custom-live",
+            "cook-live",
+            "hunter2",
+        ] {
+            assert!(!masked.contains(secret), "{secret} leaked:\n{masked}");
+        }
+        assert!(masked.contains("page=1"), "{masked}");
+        assert!(masked.contains("admin:"), "the user name stays: {masked}");
+
+        // References and ordinary text are untouched.
+        let plain = "token: {{token}}\nAuthorization: Bearer {{token}}\n\
+                     api_key={{api_key}}&page=2\nthe token expires soon";
+        assert_eq!(mask_secret_text(plain), plain);
+
+        // JSON rows on one line, and a form body.
+        let masked = mask_secret_text(
+            "{\"name\": \"api_key\", \"value\": \"k1-live\"} grant_type=password&password=hunter2",
+        );
+        assert!(!masked.contains("k1-live"), "{masked}");
+        assert!(!masked.contains("hunter2"), "{masked}");
+        assert!(masked.contains("grant_type=password"), "{masked}");
+
+        // Non-ASCII text before a credential name must not panic
+        // the masker (it runs inside the panic hook).
+        let masked = mask_secret_text("café ☕ épassword: hunter2 token=abc12345");
+        assert!(!masked.contains("hunter2"), "{masked}");
+        assert!(!masked.contains("abc12345"), "{masked}");
     }
 }
