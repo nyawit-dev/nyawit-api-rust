@@ -16,6 +16,10 @@ use crate::ui::theme::{
     TEXT_LG, TEXT_MD, TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured};
+use nyawit_components::git_graph::{
+    GitGraphCommit, GitGraphRow, GitLogGraph, git_elbow_in_points, git_elbow_out_points,
+    git_lane_color,
+};
 
 use super::section;
 
@@ -34,14 +38,14 @@ const SHORT_HASH: usize = 7;
 /// Author characters shown per commit before the ellipsis.
 const AUTHOR_SHOWN: usize = 20;
 const CHECKBOX: f32 = 14.0;
-/// One branch lane in the Log graph, at `IntelliJ`'s spacing: lanes
-/// sit 14 px apart, joined by a 2 px line through a 7 px commit dot.
-const GRAPH_LANE: f32 = 14.0;
-const GRAPH_LINE: f32 = 2.0;
-const GRAPH_DOT: f32 = 3.5;
-/// Lanes drawn at most; a commit in a wider lane still lists, only its
-/// dot falls off the graph's right edge.
-const GRAPH_LANES: usize = 6;
+/// The Log graph's lane model, colours and elbow geometry come from
+/// the shared `GitLogGraph` component in nyawit-components; this file
+/// only draws it with iced quads and lays out the commit columns.
+/// Column widths for the commit meta, as in Zed's git graph: the
+/// message flexes, date/author/hash keep fixed columns.
+const DATE_COLUMN: f32 = 118.0;
+const AUTHOR_COLUMN: f32 = 138.0;
+const HASH_COLUMN: f32 = 64.0;
 /// Branch/tag labels drawn per commit; the rest collapse into `+n`.
 const REF_LABELS_SHOWN: usize = 3;
 
@@ -743,7 +747,7 @@ fn tint(color: Color) -> Color {
     Color { a: 0.12, ..color }
 }
 
-/// The Log tab of the bottom Git tool window, after `IntelliJ`'s: the
+/// The Log tab of the bottom Git tool window: the
 /// branch graph and commits on the left at the window's full width, the
 /// selected commit's changed files in their own pane on the right.
 /// `width` is the tool window's width, for fitting commit summaries.
@@ -756,16 +760,25 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Eleme
     let commits_width = (width - COMMIT_FILES_PANE).max(240.0);
     let mut list = column![container(search).padding([SPACE_XS, SPACE_LG])];
     let query = state.git_history_search.to_lowercase();
-    let now = chrono::Utc::now();
-    let rows = graph_rows(&state.git_log);
-    // The graph column keeps one width for the whole Log, as in
-    // `IntelliJ`, so labels and messages line up down the list.
-    let graph_width = rows.iter().map(|row| row.lanes).max().unwrap_or(0) as f32 * GRAPH_LANE;
-    let graph: HashMap<&str, GraphRow> = state
+    // The shared GitLogGraph component lays out the lanes: one colour
+    // per branch, kept from its tip to where it folds in, the
+    // checked-out branch down lane 0. The graph column keeps one
+    // width for the whole Log so labels and messages line up.
+    let graph_commits: Vec<GitGraphCommit> = state
+        .git_log
+        .iter()
+        .map(|c| {
+            let commit = GitGraphCommit::new(c.id.clone(), c.parents.iter().cloned());
+            if c.is_head { commit.head() } else { commit }
+        })
+        .collect();
+    let graph_model = GitLogGraph::new(&graph_commits);
+    let graph_width = graph_model.width();
+    let graph: HashMap<&str, GitGraphRow> = state
         .git_log
         .iter()
         .map(|c| c.id.as_str())
-        .zip(rows)
+        .zip(graph_model.rows)
         .collect();
     let matches = |c: &crate::services::vcs::CommitInfo| commit_matches(c, &query);
     let matching = state.git_log.iter().filter(|c| matches(c)).count();
@@ -780,7 +793,6 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Eleme
             state,
             t,
             commit,
-            now,
             graph.get(commit.id.as_str()),
             graph_width,
             commits_width,
@@ -904,7 +916,7 @@ fn commit_files<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
 /// hues. `None` when the commit carries no label.
 fn ref_chips<'a>(
     t: &'static Tokens,
-    commit: &crate::services::vcs::CommitInfo,
+    commit: &'a crate::services::vcs::CommitInfo,
 ) -> (Option<Element<'a, Message>>, f32) {
     use crate::services::vcs::RefKind;
     // Dark ink on the bright fills of a dark theme, white on the deep
@@ -1006,53 +1018,78 @@ fn ref_chips<'a>(
     (Some(chips.into()), width)
 }
 
-/// One graph lane's color; lane 0 is the checked-out branch's, in the
-/// accent, and the rest cycle the theme's method colors.
-fn lane_color(t: &'static Tokens, lane: usize) -> Color {
-    match lane {
-        0 => t.accent_text,
-        1 => t.methods.post,
-        2 => t.methods.get,
-        3 => t.methods.patch,
-        4 => t.status.warning,
-        _ => t.methods.delete,
+/// A lane colour from the shared palette, as an iced colour.
+fn lane_color(t: &'static Tokens, color: usize) -> Color {
+    let c = git_lane_color(color, t.dark);
+    Color::from_rgb8(c.r, c.g, c.b)
+}
+
+/// The author's initials for the avatar disc, first letters of the
+/// first two words.
+fn author_initials(author: &str) -> String {
+    let initials: String = author
+        .split_whitespace()
+        .take(2)
+        .filter_map(|word| word.chars().next())
+        .collect::<String>()
+        .to_uppercase();
+    if initials.is_empty() {
+        "?".to_owned()
+    } else {
+        initials
     }
+}
+
+/// A stable avatar colour for an author, from the lane palette by a
+/// hash of the email, so the same author keeps the same disc.
+fn author_color(t: &'static Tokens, email: &str) -> Color {
+    let hash = email.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(b as usize)
+    });
+    lane_color(t, hash)
+}
+
+/// "22 Dec 2026 20:01" in local time, the Log's date column.
+fn commit_date(timestamp: i64) -> String {
+    chrono::DateTime::from_timestamp(timestamp, 0).map_or_default(|then| {
+        then.with_timezone(&chrono::Local)
+            .format("%d %b %Y %H:%M")
+            .to_string()
+    })
 }
 
 fn commit_row<'a>(
     state: &AppState,
     t: &'static Tokens,
-    commit: &crate::services::vcs::CommitInfo,
-    now: chrono::DateTime<chrono::Utc>,
-    graph: Option<&GraphRow>,
+    commit: &'a crate::services::vcs::CommitInfo,
+    graph: Option<&GitGraphRow>,
     graph_width: f32,
     width: f32,
 ) -> Element<'a, Message> {
     let hash: String = commit.id.chars().take(SHORT_HASH).collect();
-    let ago = time_ago(commit.timestamp, now);
+    let date = commit_date(commit.timestamp);
     let author = short_author(&commit.author);
     let expanded = state
         .git
         .expanded_commit
         .as_ref()
         .is_some_and(|e| e.id == commit.id);
-    let meta_width = Measured::new(hash.as_str(), TEXT_CAPTION, Face::Mono).width()
-        + Measured::new(ago.as_str(), TEXT_CAPTION, Face::Regular).width()
-        + Measured::new(author.as_str(), TEXT_CAPTION, Face::Regular).width();
+    // Fixed meta columns as in Zed's git graph; the narrowest windows
+    // drop the author, then the date, before squeezing the message.
+    let show_author = width >= 720.0;
+    let show_date = width >= 560.0;
+    let meta_width = HASH_COLUMN
+        + if show_author { AUTHOR_COLUMN } else { 0.0 }
+        + if show_date { DATE_COLUMN } else { 0.0 };
     let (chips, chips_width) = ref_chips(t, commit);
-    let budget = width
-        - SPACE_LG
-        - SPACE_MD
-        - 3.0 * SPACE_MD
-        - CONTROL_SM
-        - graph_width
-        - chips_width
-        - meta_width;
+    // Row padding, the graph, chips, meta columns, the gaps before
+    // chips/message and the list scrollbar.
+    let budget = width - SPACE_LG - SPACE_MD - graph_width - chips_width - meta_width - 32.0;
     let summary = commit.message.trim().lines().next().unwrap_or_default();
     let label = Measured::new(summary, TEXT_MD, Face::Regular);
     let fitted = label.fitted(budget);
-    // No chevron, as in `IntelliJ`'s Log: the message itself is the
-    // row's click target, right after the labels.
+    // The message itself is the row's click target, right after the
+    // labels; clicking opens the commit's files in the right pane.
     let summary = iced::widget::button(
         text(fitted.unwrap_or_else(|| label.into_text()))
             .size(TEXT_MD)
@@ -1068,33 +1105,106 @@ fn commit_row<'a>(
             tokens: t,
             is_head: commit.is_head,
             width: graph_width,
+            selected: expanded,
         }),
         None => Space::new().width(graph_width).into(),
     };
-    let mut line = row![strip]
-        .spacing(SPACE_MD - 2.0)
-        .align_y(Alignment::Center);
+    let mut line = row![strip].align_y(Alignment::Center);
     if let Some(chips) = chips {
-        line = line.push(chips);
+        line = line.push(container(chips).padding(Padding {
+            left: SPACE_MD - 2.0,
+            ..Padding::ZERO
+        }));
     }
-    let base = container(
-        line.push(summary)
-            .push(Space::new().width(Length::Fill))
-            .push(text(author).size(TEXT_CAPTION).color(t.text_muted))
-            .push(text(hash).size(TEXT_CAPTION).font(MONO).color(t.text_muted))
-            .push(text(ago).size(TEXT_CAPTION).color(t.text_subtle)),
-    )
-    .height(ROW_HEIGHT)
-    .padding(Padding {
-        left: SPACE_LG,
-        right: SPACE_MD,
-        ..Padding::ZERO
-    })
-    .align_y(Alignment::Center)
-    .style(move |_| container::Style {
-        background: expanded.then_some(Background::Color(t.hover)),
-        ..Default::default()
-    });
+    line = line
+        .push(container(summary).padding(Padding {
+            left: SPACE_MD - 2.0,
+            ..Padding::ZERO
+        }))
+        .push(Space::new().width(Length::Fill));
+    if show_date {
+        line = line.push(crate::ui::components::vsep(t, ROW_HEIGHT)).push(
+            container(
+                text(date)
+                    .size(TEXT_CAPTION)
+                    .color(t.text_muted)
+                    .wrapping(iced_core::text::Wrapping::None),
+            )
+            .width(DATE_COLUMN)
+            .padding(Padding {
+                left: SPACE_MD,
+                ..Padding::ZERO
+            }),
+        );
+    }
+    if show_author {
+        let avatar = container(
+            text(author_initials(&commit.author))
+                .size(9.0)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(if t.dark {
+                    Color::from_rgb(0.07, 0.07, 0.09)
+                } else {
+                    Color::WHITE
+                }),
+        )
+        .width(18.0)
+        .height(18.0)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(author_color(t, &commit.author_email))),
+            border: Border {
+                radius: 9.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        line = line.push(crate::ui::components::vsep(t, ROW_HEIGHT)).push(
+            container(
+                row![
+                    avatar,
+                    text(author)
+                        .size(TEXT_CAPTION)
+                        .color(t.text_muted)
+                        .wrapping(iced_core::text::Wrapping::None)
+                ]
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center),
+            )
+            .width(AUTHOR_COLUMN)
+            .padding(Padding {
+                left: SPACE_MD,
+                ..Padding::ZERO
+            }),
+        );
+    }
+    line = line.push(crate::ui::components::vsep(t, ROW_HEIGHT)).push(
+        container(
+            text(hash)
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(t.text_muted)
+                .wrapping(iced_core::text::Wrapping::None),
+        )
+        .width(HASH_COLUMN)
+        .padding(Padding {
+            left: SPACE_MD,
+            ..Padding::ZERO
+        }),
+    );
+    let base = container(line)
+        .height(ROW_HEIGHT)
+        .padding(Padding {
+            left: SPACE_LG,
+            right: SPACE_MD,
+            ..Padding::ZERO
+        })
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: expanded.then_some(Background::Color(t.accent_soft)),
+            ..Default::default()
+        });
     let restore = icon_button(t, icons::rotate_ccw(), IconSize::Small).on_press_maybe(
         (!state.git.jobs.is_busy()).then(|| Message::Git(GitMsg::AskRestore(commit.id.clone()))),
     );
@@ -1104,7 +1214,8 @@ fn commit_row<'a>(
         .align_x(Alignment::End)
         .align_y(Alignment::Center)
         .padding(Padding {
-            right: SPACE_XS,
+            // Left of the meta columns, over the message's tail.
+            right: meta_width + SPACE_MD,
             ..Padding::ZERO
         })
         .style(move |_| container::Style {
@@ -1114,152 +1225,22 @@ fn commit_row<'a>(
     hover(base, actions)
 }
 
-/// One row of the Log's branch graph, as `IntelliJ` draws it: the
-/// commit's own lane, the lanes arriving at its dot from above, the
-/// lanes passing straight by, and the lanes leaving the dot toward
-/// its parents below. A lane other than the commit's own in
-/// `incoming` is a branch folding into this commit; one in
-/// `outgoing` is a merge reaching for its second parent, or this
-/// branch folding into a lane already running below.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct GraphRow {
-    lane: usize,
-    /// Lanes this row spans, for the graph column's fixed width.
-    lanes: usize,
-    incoming: Vec<usize>,
-    passing: Vec<usize>,
-    outgoing: Vec<usize>,
-}
-
-/// The branch graph for a newest-first, all-branches log, one row per
-/// commit: each lane waits for the commit it leads to, a tip no lane
-/// waits for opens one, a merge opens a lane for its second parent,
-/// and lanes that meet fold into one. Lanes keep their slot when they
-/// end, so a branch's line never jumps sideways. The checked-out
-/// commit's lane is reserved first, as in `IntelliJ`'s Log, so the
-/// current branch always runs down lane 0 even when another branch's
-/// tip is newer — but no line is drawn above a tip, the reserved
-/// lane included, until a child commit actually leads into it.
-fn graph_rows(log: &[crate::services::vcs::CommitInfo]) -> Vec<GraphRow> {
-    // A slot holds the commit its lane leads to next and whether a
-    // child commit opened that lead (a reserved or freshly opened
-    // lane has no line above its tip), or `None` once the lane has
-    // ended or folded into another.
-    let mut lanes: Vec<Option<(String, bool)>> = Vec::new();
-    if let Some(head) = log.iter().find(|c| c.is_head) {
-        lanes.push(Some((head.id.clone(), false)));
-    }
-    let mut out = Vec::with_capacity(log.len());
-    for commit in log {
-        let waiting: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.as_ref().is_some_and(|(id, _)| id == &commit.id))
-            .map(|(lane, _)| lane)
-            .collect();
-        let lane = match waiting.first() {
-            Some(lane) => *lane,
-            None => match lanes.iter().position(Option::is_none) {
-                Some(lane) => lane,
-                None => {
-                    lanes.push(None);
-                    lanes.len() - 1
-                }
-            },
-        };
-        let incoming: Vec<usize> = waiting
-            .iter()
-            .copied()
-            .filter(|lane| lanes[*lane].as_ref().is_some_and(|(_, child)| *child))
-            .collect();
-        let passing: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| {
-                slot.as_ref()
-                    .is_some_and(|(id, child)| *child && id != &commit.id)
-            })
-            .map(|(lane, _)| lane)
-            .collect();
-        for lane in &waiting {
-            lanes[*lane] = None;
-        }
-        lanes[lane] = None;
-        let mut outgoing: Vec<usize> = Vec::new();
-        for (index, parent) in commit.parents.iter().enumerate() {
-            if outgoing
-                .iter()
-                .any(|lane| lanes[*lane].as_ref().is_some_and(|(id, _)| id == parent))
-            {
-                continue;
-            }
-            // A merge's second parent another lane already leads to:
-            // the curve reaches into that lane below. The first
-            // parent always runs straight down this lane, even when
-            // a sibling lane leads to it too — the two fold together
-            // at the parent's dot, as in `IntelliJ`.
-            if index > 0
-                && let Some(existing) = lanes
-                    .iter()
-                    .position(|slot| slot.as_ref().is_some_and(|(id, _)| id == parent))
-            {
-                outgoing.push(existing);
-                continue;
-            }
-            let target = if index == 0 {
-                lane
-            } else {
-                let empty = lanes
-                    .iter()
-                    .enumerate()
-                    .find(|(i, slot)| *i > lane && slot.is_none())
-                    .map(|(i, _)| i)
-                    .or_else(|| lanes.iter().position(Option::is_none));
-                match empty {
-                    Some(slot) => slot,
-                    None if lanes.len() < GRAPH_LANES => {
-                        lanes.push(None);
-                        lanes.len() - 1
-                    }
-                    None => continue,
-                }
-            };
-            lanes[target] = Some((parent.clone(), true));
-            outgoing.push(target);
-        }
-        let span = incoming
-            .iter()
-            .chain(&passing)
-            .chain(&outgoing)
-            .chain(std::iter::once(&lane))
-            .max()
-            .map_or(0, |last| (last + 1).min(GRAPH_LANES));
-        out.push(GraphRow {
-            lane,
-            lanes: span,
-            incoming,
-            passing,
-            outgoing,
-        });
-    }
-    out
-}
-
-/// The Log graph of one commit row, drawn as `IntelliJ` draws it:
-/// every lane a continuous 2 px line running the row's full height
-/// through the commit dot, branches folding in and merges reaching
-/// out as smooth curves with vertical tangents at the lane and a
-/// level arrival at the dot, each lane in its own colour, the dot
-/// filled on top of the lines. Adjacent rows share the same lane
-/// centres, so the lines meet at the row boundary without a gap.
+/// The Log graph of one commit row, drawn from the shared
+/// `GitLogGraph` model as Zed draws its git graph: every branch a
+/// vivid lane of its own, continuous vertical lines, branch and
+/// merge elbows bending in rounded quarter-circles into the commit
+/// dot, the dot a ring in the branch colour. Adjacent rows share
+/// the same lane centres, so lines meet at the row boundary without
+/// a gap.
 ///
 /// Drawn with the renderer's own quads rather than canvas geometry,
 /// which the software renderer fallback silently drops.
 struct GraphWidget {
-    row: GraphRow,
+    row: GitGraphRow,
     tokens: &'static Tokens,
     is_head: bool,
     width: f32,
+    selected: bool,
 }
 
 impl<Theme, Renderer> iced::advanced::widget::Widget<Message, Theme, Renderer> for GraphWidget
@@ -1291,9 +1272,10 @@ where
     ) {
         use iced::{Point, Rectangle};
 
+        let style = nyawit_components::git_graph::GitGraphStyle::default();
         let area = layout.bounds();
         let centre = area.y + area.height / 2.0;
-        let x = |lane: usize| area.x + lane as f32 * GRAPH_LANE + GRAPH_LANE / 2.0;
+        let x = |lane: usize| area.x + style.lane_x(lane);
         let dot = Point::new(x(self.row.lane), centre);
         let quad = |renderer: &mut Renderer, bounds: Rectangle, color: Color, radius: f32| {
             renderer.fill_quad(
@@ -1308,89 +1290,94 @@ where
                 Background::Color(color),
             );
         };
-        let vertical = |renderer: &mut Renderer, lane: usize, from: f32, to: f32| {
+        let vertical = |renderer: &mut Renderer, lane: usize, color: usize, from: f32, to: f32| {
             quad(
                 renderer,
                 Rectangle {
-                    x: x(lane) - GRAPH_LINE / 2.0,
+                    x: x(lane) - style.line_width / 2.0,
                     y: from,
-                    width: GRAPH_LINE,
+                    width: style.line_width,
                     height: to - from,
                 },
-                lane_color(self.tokens, lane),
+                lane_color(self.tokens, color),
                 0.0,
             );
         };
-        // A curve between a lane at the row's edge and the dot,
-        // sampled densely enough to read as one smooth line.
-        let curve = |renderer: &mut Renderer, lane: usize, from: Point, to: Point| {
-            // One cubic for both directions: vertical tangent at
-            // the lane, level arrival at (or departure from) the
-            // dot, the bend spread over the whole half row.
-            let (p0, p1, p2, p3) = (
-                from,
-                Point::new(from.x, centre),
-                Point::new(to.x, centre),
-                to,
-            );
-            let color = lane_color(self.tokens, lane);
-            for step in 0..=28 {
-                let t = step as f32 / 28.0;
-                let u = 1.0 - t;
-                let px = u * u * u * p0.x
-                    + 3.0 * u * u * t * p1.x
-                    + 3.0 * u * t * t * p2.x
-                    + t * t * t * p3.x;
-                let py = u * u * u * p0.y
-                    + 3.0 * u * u * t * p1.y
-                    + 3.0 * u * t * t * p2.y
-                    + t * t * t * p3.y;
-                quad(
-                    renderer,
-                    Rectangle {
-                        x: px - GRAPH_LINE / 2.0,
-                        y: py - GRAPH_LINE / 2.0,
-                        width: GRAPH_LINE,
-                        height: GRAPH_LINE,
-                    },
-                    color,
-                    GRAPH_LINE / 2.0,
-                );
+        // A rounded elbow from the shared model, stamped densely
+        // along its points so it reads as one smooth line, never
+        // dashed.
+        let elbow = |renderer: &mut Renderer, points: &[(f32, f32)], color: usize| {
+            let fill = lane_color(self.tokens, color);
+            for pair in points.windows(2) {
+                let (x1, y1) = pair[0];
+                let (x2, y2) = pair[1];
+                let steps = ((x2 - x1).abs().max((y2 - y1).abs()) as usize).max(1);
+                for step in 0..=steps {
+                    let t = step as f32 / steps as f32;
+                    quad(
+                        renderer,
+                        Rectangle {
+                            x: x1 + (x2 - x1) * t - style.line_width / 2.0,
+                            y: y1 + (y2 - y1) * t - style.line_width / 2.0,
+                            width: style.line_width,
+                            height: style.line_width,
+                        },
+                        fill,
+                        style.line_width / 2.0,
+                    );
+                }
             }
         };
         // Passing lanes first, straight through the whole row.
-        for lane in &self.row.passing {
-            vertical(renderer, *lane, area.y, area.y + area.height);
+        for seg in &self.row.passing {
+            vertical(renderer, seg.lane, seg.color, area.y, area.y + area.height);
         }
         // Lanes arriving at the dot: straight down its own lane, a
-        // curve in from a folding branch's lane.
-        for lane in &self.row.incoming {
-            if *lane == self.row.lane {
-                vertical(renderer, *lane, area.y, centre);
+        // rounded elbow in from a folding branch's lane.
+        for seg in &self.row.incoming {
+            if seg.lane == self.row.lane {
+                vertical(renderer, seg.lane, seg.color, area.y, centre);
             } else {
-                curve(renderer, *lane, Point::new(x(*lane), area.y), dot);
-            }
-        }
-        // Lanes leaving the dot toward the parents: straight down its
-        // own lane, a curve out to a merge's second parent.
-        for lane in &self.row.outgoing {
-            if *lane == self.row.lane {
-                vertical(renderer, *lane, centre, area.y + area.height);
-            } else {
-                curve(
+                elbow(
                     renderer,
-                    *lane,
-                    dot,
-                    Point::new(x(*lane), area.y + area.height),
+                    &git_elbow_in_points(
+                        (x(seg.lane), area.y),
+                        (dot.x, dot.y),
+                        style.corner_radius,
+                    ),
+                    seg.color,
                 );
             }
         }
-        // The dot on top of the lines, ringed in the canvas colour so
-        // a curve arriving level does not bleed into it; the
-        // checked-out commit carries a canvas centre, as `IntelliJ`
-        // marks the current branch's head.
-        let color = lane_color(self.tokens, self.row.lane);
-        for (radius, fill) in [(GRAPH_DOT + 1.0, self.tokens.canvas), (GRAPH_DOT, color)] {
+        // Lanes leaving the dot toward the parents: straight down its
+        // own lane, a rounded elbow out to a merge's second parent.
+        for seg in &self.row.outgoing {
+            if seg.lane == self.row.lane {
+                vertical(renderer, seg.lane, seg.color, centre, area.y + area.height);
+            } else {
+                elbow(
+                    renderer,
+                    &git_elbow_out_points(
+                        (dot.x, dot.y),
+                        (x(seg.lane), area.y + area.height),
+                        style.corner_radius,
+                    ),
+                    seg.color,
+                );
+            }
+        }
+        // The dot on top of the lines: a ring in the branch colour
+        // with the row's background inside, as Zed draws it; the
+        // checked-out commit is filled, ringed in the background so
+        // an elbow arriving level does not bleed into it.
+        let backdrop = if self.selected {
+            self.tokens.accent_soft
+        } else {
+            self.tokens.canvas
+        };
+        let color = lane_color(self.tokens, self.row.color);
+        let ring = style.dot_radius;
+        for (radius, fill) in [(ring + 1.0, backdrop), (ring, color)] {
             quad(
                 renderer,
                 Rectangle {
@@ -1403,8 +1390,8 @@ where
                 radius,
             );
         }
-        if self.is_head {
-            let radius = GRAPH_DOT - 1.8;
+        if !self.is_head {
+            let radius = ring - 1.8;
             quad(
                 renderer,
                 Rectangle {
@@ -1413,7 +1400,7 @@ where
                     width: radius * 2.0,
                     height: radius * 2.0,
                 },
-                self.tokens.canvas,
+                backdrop,
                 radius,
             );
         }
@@ -1468,21 +1455,6 @@ fn note_owned<'a>(t: &'static Tokens, message: String) -> Element<'a, Message> {
         .padding([0.0, SPACE_LG])
         .align_y(Alignment::Center)
         .into()
-}
-
-/// "45s", "12m", "3h", "5d", then the date.
-fn time_ago(timestamp: i64, now: chrono::DateTime<chrono::Utc>) -> String {
-    let Some(then) = chrono::DateTime::from_timestamp(timestamp, 0) else {
-        return String::new();
-    };
-    let elapsed = now - then;
-    match () {
-        () if elapsed.num_minutes() < 1 => format!("{}s", elapsed.num_seconds().max(0)),
-        () if elapsed.num_hours() < 1 => format!("{}m", elapsed.num_minutes()),
-        () if elapsed.num_days() < 1 => format!("{}h", elapsed.num_hours()),
-        () if elapsed.num_days() < 7 => format!("{}d", elapsed.num_days()),
-        () => then.format("%b %-d").to_string(),
-    }
 }
 
 /// Whether a commit matches the Log's search `query` (already
@@ -1632,77 +1604,15 @@ mod tests {
     }
 
     #[test]
-    fn the_graph_follows_branches_and_merges() {
-        let commit = |id: &str, parents: &[&str]| crate::services::vcs::CommitInfo {
-            id: id.into(),
-            message: id.into(),
-            timestamp: 0,
-            author: "Ada".into(),
-            author_email: "ada@example.invalid".into(),
-            parents: parents.iter().map(|p| (*p).to_owned()).collect(),
-            refs: Vec::new(),
-            is_head: false,
-        };
-        // merge <- main, feature; both <- base
-        let log = vec![
-            commit("merge", &["main", "feature"]),
-            commit("main", &["base"]),
-            commit("feature", &["base"]),
-            commit("base", &[]),
-        ];
-        let rows = graph_rows(&log);
-        // The merge dot reaches out to lane 1 for its second parent;
-        // both branches run straight; at the base, lane 1 folds
-        // into the dot from above.
-        assert_eq!(rows[0].lane, 0);
-        assert_eq!(rows[0].incoming, Vec::<usize>::new());
-        assert_eq!(rows[0].outgoing, [0, 1]);
-        assert_eq!(rows[1].lane, 0);
-        assert_eq!(rows[1].incoming, [0]);
-        assert_eq!(rows[1].passing, [1]);
-        assert_eq!(rows[1].outgoing, [0]);
-        assert_eq!(rows[2].lane, 1);
-        assert_eq!(rows[2].incoming, [1]);
-        assert_eq!(rows[2].passing, [0]);
-        assert_eq!(rows[2].outgoing, [1]);
-        assert_eq!(rows[3].lane, 0);
-        assert_eq!(rows[3].incoming, [0, 1]);
-        assert_eq!(rows[3].outgoing, Vec::<usize>::new());
-        let linear = vec![commit("b", &["a"]), commit("a", &[])];
-        let rows = graph_rows(&linear);
-        assert_eq!(rows[0].incoming, Vec::<usize>::new());
-        assert_eq!(rows[0].outgoing, [0]);
-        assert_eq!(rows[1].incoming, [0]);
-        assert_eq!(rows[1].outgoing, Vec::<usize>::new());
-
-        // An unmerged branch whose tip is newer than HEAD: the current
-        // branch keeps lane 0, the other tip opens lane 1, no line
-        // runs above either tip, and both fold into the shared base.
-        let mut main_tip = commit("main-tip", &["base"]);
-        main_tip.is_head = true;
-        let log = vec![
-            commit("feature-tip", &["base"]),
-            main_tip,
-            commit("base", &[]),
-        ];
-        let rows = graph_rows(&log);
-        assert_eq!(rows[0].lane, 1);
-        assert_eq!(rows[0].incoming, Vec::<usize>::new());
-        assert_eq!(rows[0].passing, Vec::<usize>::new());
-        assert_eq!(rows[1].lane, 0);
-        assert_eq!(rows[1].incoming, Vec::<usize>::new());
-        assert_eq!(rows[1].passing, [1]);
-        assert_eq!(rows[2].lane, 0);
-        assert_eq!(rows[2].incoming, [0, 1]);
-    }
-
-    #[test]
-    fn commit_ages_are_compact() {
-        let now = chrono::DateTime::from_timestamp(1_000_000, 0).unwrap();
-        assert_eq!(time_ago(1_000_000 - 45, now), "45s");
-        assert_eq!(time_ago(1_000_000 - 12 * 60, now), "12m");
-        assert_eq!(time_ago(1_000_000 - 3 * 3600, now), "3h");
-        assert_eq!(time_ago(1_000_000 - 5 * 86_400, now), "5d");
+    fn the_log_graph_comes_from_the_shared_component() {
+        // The lane model itself is tested in nyawit-components; here
+        // the Log's own pieces: date column and avatar initials.
+        assert_eq!(author_initials("Nyawit Dev"), "ND");
+        assert_eq!(author_initials("Ringga"), "R");
+        assert_eq!(author_initials("  "), "?");
+        let date = commit_date(1_000_000);
+        assert_eq!(date.len(), "12 Jan 1970 13:46".len(), "{date}");
+        assert!(date.contains("1970"), "{date}");
     }
 
     #[test]

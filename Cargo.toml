@@ -152,7 +152,10 @@ ttf-parser = "0.25"
 iced-code-editor = { version = "0.3.13", features = ["lsp-process"] }
 # Editor buatan Nyawit Dev sendiri (library komponen + highlight registry +
 # tema Hutan), dipakai adapter iced untuk script dan response viewer.
-nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "8ea2d9c", features = ["tree-sitter-all"] }
+nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "0be426f", features = ["tree-sitter-all"] }
+# Komponen katalog Nyawit Dev (model framework-agnostic); grafik lane
+# Log Git digambar adapter iced dari model GitLogGraph di sini.
+nyawit-components = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "0be426f" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # HTTP client

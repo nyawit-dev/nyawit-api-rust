@@ -3439,6 +3439,7 @@ dependencies = [
  "image",
  "log",
  "nyawit-commands",
+ "nyawit-components",
  "nyawit-core",
  "nyawit-editor",
  "nyawit-formats",
@@ -3500,6 +3501,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyawit-components"
+version = "0.2.0"
+source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=0be426f#0be426fa84cde60a8a03536b6d24589c5ff20701"
+dependencies = [
+ "nyawit-editor-theme",
+]
+
+[[package]]
 name = "nyawit-core"
 version = "0.7.0"
 dependencies = [
@@ -3516,7 +3525,7 @@ dependencies = [
 [[package]]
 name = "nyawit-editor"
 version = "0.2.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=8ea2d9c#8ea2d9c83e224a8d0450b51ffe3e3b5d694c4ede"
+source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=0be426f#0be426fa84cde60a8a03536b6d24589c5ff20701"
 dependencies = [
  "nyawit-editor-core",
  "nyawit-editor-highlight",
@@ -3528,12 +3537,12 @@ dependencies = [
 [[package]]
 name = "nyawit-editor-core"
 version = "0.2.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=8ea2d9c#8ea2d9c83e224a8d0450b51ffe3e3b5d694c4ede"
+source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=0be426f#0be426fa84cde60a8a03536b6d24589c5ff20701"
 
 [[package]]
 name = "nyawit-editor-highlight"
 version = "0.2.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=8ea2d9c#8ea2d9c83e224a8d0450b51ffe3e3b5d694c4ede"
+source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=0be426f#0be426fa84cde60a8a03536b6d24589c5ff20701"
 dependencies = [
  "nyawit-editor-theme",
  "tree-sitter",
@@ -3549,7 +3558,7 @@ dependencies = [
 [[package]]
 name = "nyawit-editor-theme"
 version = "0.2.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=8ea2d9c#8ea2d9c83e224a8d0450b51ffe3e3b5d694c4ede"
+source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=0be426f#0be426fa84cde60a8a03536b6d24589c5ff20701"
 
 [[package]]
 name = "nyawit-engine"
