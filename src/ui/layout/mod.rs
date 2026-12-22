@@ -112,30 +112,47 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         root
     };
-    // The version & notifications panel floats above the
-    // bottom-right cluster, mirroring the branch popup bottom-left,
-    // and closes the same way: Esc, its X, the cluster, or a click
-    // anywhere outside it.
-    let root: Element<Message> = if state.version_panel_open {
+    // The version panel and the notifications panel float above
+    // the bottom-right cluster, mirroring the branch popup
+    // bottom-left, and close the same way: Esc, their X, the
+    // cluster, or a click anywhere outside them. They are separate
+    // panels — the bell opens notifications, the version opens
+    // version & updates — and only one is open at a time.
+    let status_panel = if state.version_panel_open {
+        Some(status_bar::version_panel(state, t))
+    } else if state.notifications_panel_open {
+        Some(status_bar::notifications_panel(state, t))
+    } else {
+        None
+    };
+    let root: Element<Message> = if let Some(panel) = status_panel {
         let popup = container(column![
             Space::new().height(Length::Fill),
             row![
                 Space::new().width(Length::Fill),
-                iced::widget::opaque(status_bar::version_panel(state, t)),
+                iced::widget::opaque(panel),
             ],
         ])
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(iced::Padding {
             right: crate::ui::theme::SPACE_MD,
-            bottom: crate::ui::theme::STATUS_BAR_HEIGHT + crate::ui::theme::SPACE_MD,
+            bottom: crate::ui::theme::SPACE_MD,
             ..iced::Padding::ZERO
         });
-        let popup =
-            mouse_area(popup).on_press(Message::App(crate::message::AppMsg::CloseVersionPanel));
+        // The scrim stops above the status bar, so the bell and the
+        // version stay clickable while a panel is open: clicking the
+        // other one switches panels directly instead of only closing.
+        let popup = column![
+            container(
+                mouse_area(popup).on_press(Message::App(crate::message::AppMsg::CloseStatusPanels)),
+            )
+            .height(Length::Fill),
+            Space::new().height(crate::ui::theme::STATUS_BAR_HEIGHT),
+        ];
         let popup = crate::ui::widgets::overlay::escape_catcher(
             popup,
-            Message::App(crate::message::AppMsg::CloseVersionPanel),
+            Message::App(crate::message::AppMsg::CloseStatusPanels),
         );
         iced::widget::stack![root, popup].into()
     } else {
@@ -1142,6 +1159,7 @@ mod popup_dismiss_tests {
         let events = [
             Event::Mouse(mouse::Event::CursorMoved { position: at }),
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
         ];
         let mut messages = Vec::new();
         let _ = ui.update(
@@ -1182,7 +1200,7 @@ mod popup_dismiss_tests {
         );
     }
 
-    /// The same for the bottom-right version & notifications panel.
+    /// The same for the bottom-right version panel.
     #[test]
     fn clicking_outside_the_version_panel_closes_it() {
         let (_dir, mut state) = app("version-panel-outside");
@@ -1191,14 +1209,66 @@ mod popup_dismiss_tests {
         assert!(
             outside
                 .iter()
-                .any(|m| matches!(m, Message::App(AppMsg::CloseVersionPanel))),
+                .any(|m| matches!(m, Message::App(AppMsg::CloseStatusPanels))),
             "{outside:?}"
         );
         let inside = press(&state, Point::new(1150.0, 720.0));
         assert!(
             !inside
                 .iter()
-                .any(|m| matches!(m, Message::App(AppMsg::CloseVersionPanel))),
+                .any(|m| matches!(m, Message::App(AppMsg::CloseStatusPanels))),
+            "a press on the panel stays inside: {inside:?}"
+        );
+    }
+
+    /// With one bottom-right panel open, the other cluster button
+    /// stays reachable: a press on it switches panels instead of
+    /// being swallowed by the dismiss scrim.
+    #[test]
+    fn pressing_the_other_cluster_button_switches_panels() {
+        let (_dir, mut state) = app("status-panel-switch");
+        state.notifications_panel_open = true;
+        let to_version = press(&state, Point::new(1240.0, 786.0));
+        assert!(
+            to_version
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::ToggleVersionPanel))),
+            "{to_version:?}"
+        );
+        assert!(
+            !to_version
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::CloseStatusPanels))),
+            "{to_version:?}"
+        );
+        state.notifications_panel_open = false;
+        state.version_panel_open = true;
+        let to_notifications = press(&state, Point::new(1200.0, 786.0));
+        assert!(
+            to_notifications
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::ToggleNotificationsPanel))),
+            "{to_notifications:?}"
+        );
+    }
+
+    /// And for the separate bottom-right notifications panel.
+    #[test]
+    fn clicking_outside_the_notifications_panel_closes_it() {
+        let (_dir, mut state) = app("notifications-panel-outside");
+        state.notifications_panel_open = true;
+        let outside = press(&state, Point::new(300.0, 200.0));
+        assert!(
+            outside
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::CloseStatusPanels))),
+            "{outside:?}"
+        );
+        let inside = press(&state, Point::new(1150.0, 720.0));
+        assert!(
+            !inside
+                .iter()
+                .any(|m| matches!(m, Message::App(AppMsg::CloseStatusPanels))),
             "a press on the panel stays inside: {inside:?}"
         );
     }

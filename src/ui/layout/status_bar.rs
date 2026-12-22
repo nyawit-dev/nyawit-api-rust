@@ -127,9 +127,8 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
 /// does: the branch (click for the branch popup), ahead/behind with
 /// Pull and Push (each asking in its own dialog), a conflicts flag
 /// when files wait to be settled, and the Log toggle for the bottom
-/// Git tool window. Any status line follows; the version &
-/// notifications cluster sits on the right, carrying the update
-/// state in its panel.
+/// Git tool window. Any status line follows; the bell and version
+/// cluster sits on the right, each opening its own panel.
 pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let mut left = row![].spacing(SPACE_MD).align_y(Alignment::Center);
     if let Some(branch) = &state.git_branch {
@@ -297,13 +296,12 @@ fn log_toggle<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
 }
 
 /// The bottom-right cluster: the notifications bell (with an unread
-/// count) and the running version. One click opens the version &
-/// notifications panel above it, where checking for updates and the
-/// recent notifications live together.
+/// count) and the running version, as two separate buttons. The
+/// bell opens the notifications panel; the version opens the
+/// version & updates panel.
 fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let unread = state.notifications.iter().filter(|n| !n.read).count();
-    let open = state.version_panel_open;
-    let mut content = row![icons::bell().size(TEXT_SM).color(if unread > 0 {
+    let mut bell = row![icons::bell().size(TEXT_SM).color(if unread > 0 {
         t.accent_text
     } else {
         t.text_muted
@@ -311,7 +309,7 @@ fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     if unread > 0 {
-        content = content.push(
+        bell = bell.push(
             container(
                 text(if unread > 99 {
                     "99+".to_owned()
@@ -332,15 +330,7 @@ fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
             }),
         );
     }
-    content = content.push(
-        text(concat!("v", env!("CARGO_PKG_VERSION")))
-            .size(TEXT_SM)
-            .font(MONO)
-            .color(t.text),
-    );
-    content = content.push(icons::chevron_up().size(TEXT_CAPTION).color(t.text_muted));
-    tooltip(
-        t,
+    let cluster_button = |content: iced::widget::Row<'a, Message>, open: bool| {
         iced::widget::button(content)
             .padding([2.0, SPACE_MD])
             .style(move |_, status| {
@@ -356,10 +346,37 @@ fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
                     ..Default::default()
                 }
             })
+    };
+    row![
+        tooltip(
+            t,
+            cluster_button(bell, state.notifications_panel_open)
+                .on_press(Message::App(AppMsg::ToggleNotificationsPanel)),
+            "Notifications",
+            None,
+        ),
+        tooltip(
+            t,
+            cluster_button(
+                row![
+                    text(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .size(TEXT_SM)
+                        .font(MONO)
+                        .color(t.text),
+                    icons::chevron_up().size(TEXT_CAPTION).color(t.text_muted),
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+                state.version_panel_open,
+            )
             .on_press(Message::App(AppMsg::ToggleVersionPanel)),
-        "Version, updates and notifications",
-        None,
-    )
+            "Version and updates",
+            None,
+        ),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// One notification in the panel: the tone icon, then the whole
@@ -389,13 +406,38 @@ fn notification_line<'a>(msg: &'a str, t: &'a Tokens) -> Element<'a, Message> {
     .into()
 }
 
-/// The panel above the bottom-right cluster: the running version,
-/// the update state with its one action (check, install or restart),
-/// and the recent notifications, newest first.
-pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    use crate::ui::components::Surface;
-    use crate::ui::components::button::{Size, Variant, button_on};
+/// The card both bottom-right panels share: 360 wide, raised,
+/// hairline border and shadow, floating above the cluster.
+fn status_panel_card<'a>(
+    body: iced::widget::Column<'a, Message>,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
+    container(body)
+        .width(360.0)
+        .padding(SPACE_LG)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            text_color: Some(t.text),
+            border: iced::Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: RADIUS_LG.into(),
+            },
+            shadow: iced::Shadow {
+                color: t.shadow,
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            ..Default::default()
+        })
+        .into()
+}
 
+/// The version panel above the bottom-right cluster: the running
+/// version and the update state with its one action (check, install
+/// or restart). Notifications live in their own panel.
+#[cfg_attr(not(feature = "self-update"), allow(unused_mut))]
+pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     // Header: name and running version.
     let mut body = column![
         row![
@@ -420,6 +462,8 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
     #[cfg(feature = "self-update")]
     {
         use crate::app::UpdateState;
+        use crate::ui::components::Surface;
+        use crate::ui::components::button::{Size, Variant, button_on};
         let (line, action): (String, Option<(&str, UpdateMsg)>) = match &state.update {
             UpdateState::Idle => (
                 "Check for a newer release.".to_owned(),
@@ -464,19 +508,31 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
         }
         body = body.push(update_row);
     }
+    #[cfg(not(feature = "self-update"))]
+    let _ = state;
 
-    // Notifications, newest first.
+    status_panel_card(body, t)
+}
+
+/// The notifications panel above the bottom-right cluster: the
+/// recent notifications, newest first. Version and updates live in
+/// their own panel.
+pub(super) fn notifications_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    use crate::ui::components::Surface;
+    use crate::ui::components::button::{Size, Variant, button_on};
+
     let mut header = row![
         text(if state.notifications.is_empty() {
             "Notifications".to_owned()
         } else {
             format!("Notifications ({})", state.notifications.len())
         })
-        .size(TEXT_SM)
+        .size(TEXT_MD)
         .font(crate::ui::theme::UI_FONT_MEDIUM)
         .color(t.text),
         Space::new().width(Length::Fill),
     ]
+    .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     if !state.notifications.is_empty() {
         header = header.push(
@@ -484,7 +540,11 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
                 .on_press(Message::App(AppMsg::ClearNotifications)),
         );
     }
-    body = body.push(header);
+    header = header.push(
+        icon_button(t, icons::close(), IconSize::Small)
+            .on_press(Message::App(AppMsg::ToggleNotificationsPanel)),
+    );
+    let mut body = column![header].spacing(SPACE_MD);
     if state.notifications.is_empty() {
         body = body.push(
             text("No notifications yet.")
@@ -510,25 +570,7 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
         }
     }
 
-    container(body)
-        .width(360.0)
-        .padding(SPACE_LG)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(t.raised)),
-            text_color: Some(t.text),
-            border: iced::Border {
-                color: t.border,
-                width: HAIRLINE,
-                radius: RADIUS_LG.into(),
-            },
-            shadow: iced::Shadow {
-                color: t.shadow,
-                offset: iced::Vector::new(0.0, 4.0),
-                blur_radius: 16.0,
-            },
-            ..Default::default()
-        })
-        .into()
+    status_panel_card(body, t)
 }
 
 #[cfg(test)]

@@ -1516,13 +1516,17 @@ pub enum AppMsg {
     /// A status-bar toast timed out. Carries the text it was shown for, so a
     /// newer message that replaced it in the meantime is left alone.
     DismissStatus(String),
-    /// The bottom-right version & notifications cluster was clicked:
-    /// open its panel, or close it. Opening marks notifications read.
+    /// The bottom-right version was clicked: open the version &
+    /// updates panel, or close it. Closes the notifications panel.
     ToggleVersionPanel,
-    /// Close the version & notifications panel (a click outside it, or
-    /// Esc). Idempotent, unlike the toggle.
-    CloseVersionPanel,
-    /// Empty the notifications list in the version panel.
+    /// The bottom-right bell was clicked: open the notifications
+    /// panel, or close it. Opening marks notifications read and
+    /// closes the version panel.
+    ToggleNotificationsPanel,
+    /// Close whichever bottom-right panel is open (a click outside
+    /// it, or Esc). Idempotent, unlike the toggles.
+    CloseStatusPanels,
+    /// Empty the notifications list in the notifications panel.
     ClearNotifications,
     /// Ctrl+L: move keyboard focus to the URL bar.
     FocusUrlBar,

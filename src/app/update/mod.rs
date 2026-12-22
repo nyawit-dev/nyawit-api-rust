@@ -113,7 +113,7 @@ fn push_notification(state: &mut AppState, text: String) {
     }
     state.notifications.push(super::Notification {
         text,
-        read: state.version_panel_open,
+        read: state.notifications_panel_open,
     });
     let excess = state.notifications.len().saturating_sub(NOTIFICATIONS_KEPT);
     state.notifications.drain(..excess);
@@ -881,9 +881,16 @@ mod notification_tests {
         assert_eq!(state.notifications.len(), 1);
         assert_eq!(state.notifications[0].text, "Could not open folder");
         assert!(!state.notifications[0].read);
-        // Opening the bottom-right panel marks them read; clearing empties it.
+        // The version panel and the notifications panel are separate:
+        // opening one closes the other, and only the notifications
+        // panel marks them read.
         let _ = update(&mut state, Message::App(AppMsg::ToggleVersionPanel));
         assert!(state.version_panel_open);
+        assert!(!state.notifications_panel_open);
+        assert!(!state.notifications[0].read);
+        let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
+        assert!(state.notifications_panel_open);
+        assert!(!state.version_panel_open);
         assert!(state.notifications[0].read);
         let _ = update(&mut state, Message::App(AppMsg::ClearNotifications));
         assert!(state.notifications.is_empty());

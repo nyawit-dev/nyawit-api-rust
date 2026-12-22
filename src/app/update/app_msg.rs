@@ -533,13 +533,21 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         }
         AppMsg::ToggleVersionPanel => {
             state.version_panel_open = !state.version_panel_open;
-            if state.version_panel_open {
+            state.notifications_panel_open = false;
+        }
+        AppMsg::ToggleNotificationsPanel => {
+            state.notifications_panel_open = !state.notifications_panel_open;
+            state.version_panel_open = false;
+            if state.notifications_panel_open {
                 for notification in &mut state.notifications {
                     notification.read = true;
                 }
             }
         }
-        AppMsg::CloseVersionPanel => state.version_panel_open = false,
+        AppMsg::CloseStatusPanels => {
+            state.version_panel_open = false;
+            state.notifications_panel_open = false;
+        }
         AppMsg::ClearNotifications => state.notifications.clear(),
         AppMsg::FocusUrlBar => return focus_url_bar(state),
         AppMsg::CycleTab(step) => {

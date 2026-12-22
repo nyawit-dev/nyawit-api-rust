@@ -176,12 +176,15 @@ pub struct AppState {
     pub _data_lock: Option<crate::services::storage::DataDirLock>,
     pub data_dir: PathBuf,
     pub status_message: Option<String>,
-    /// Recent notifications for the bottom-right version panel,
-    /// newest last. Status toasts and update events land here so
-    /// they can be read after the toast itself has faded.
+    /// Recent notifications for the bottom-right notifications
+    /// panel, newest last. Status toasts and update events land
+    /// here so they can be read after the toast itself has faded.
     pub notifications: Vec<Notification>,
-    /// The bottom-right version & notifications panel is open.
+    /// The bottom-right version panel (detail & updates) is open.
     pub version_panel_open: bool,
+    /// The bottom-right notifications panel is open. Separate from
+    /// the version panel; opening one closes the other.
+    pub notifications_panel_open: bool,
     /// Why the database couldn't be opened. The app then runs on memory
     /// alone, and the status bar says so for as long as it runs.
     pub storage_error: Option<String>,
