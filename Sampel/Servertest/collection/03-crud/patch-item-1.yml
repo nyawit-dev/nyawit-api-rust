@@ -1,18 +1,22 @@
 info:
-  name: "Patch Item 1"
+  name: Patch Item 1
   type: http
   seq: 6
 http:
   method: PATCH
-  url: "{{url}}api/items/1"
+  url: '{{url}}api/items/1'
+  auth: inherit
   headers:
-    - name: "C"
-      value: "o"
-    - name: "a"
-      value: "p"
+  - name: C
+    value: o
+  - name: a
+    value: p
   body:
     type: json
-    data: |-
-      {"price":99}
-  auth:
-    type: none
+    data: '{"price":99}'
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

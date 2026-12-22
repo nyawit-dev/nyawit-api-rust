@@ -1,13 +1,17 @@
 info:
-  name: "Basic Auth"
+  name: Basic Auth
   type: http
   seq: 5
 http:
   method: GET
-  url: "{{url}}api/basic"
-  body:
-    type: none
+  url: '{{url}}api/basic'
   auth:
     type: basic
-    username: "tester"
-    password: "testpass"
+    username: tester
+    password: testpass
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

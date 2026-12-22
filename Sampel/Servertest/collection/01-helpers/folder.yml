@@ -1,4 +1,6 @@
 info:
-  name: "01 Helpers"
+  name: 01-helpers
   type: folder
-request: {}
+  seq: 1
+request:
+  auth: inherit

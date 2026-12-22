@@ -1,11 +1,14 @@
 info:
-  name: "Headers and Cookies"
+  name: Headers and Cookies
   type: http
   seq: 21
 http:
   method: GET
-  url: "{{url}}headers"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}headers'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

@@ -1,18 +1,22 @@
 info:
-  name: "Echo Body Text"
+  name: Echo Body Text
   type: http
   seq: 6
 http:
   method: POST
-  url: "{{url}}echo/body"
+  url: '{{url}}echo/body'
+  auth: inherit
   headers:
-    - name: "C"
-      value: "o"
-    - name: "t"
-      value: "e"
+  - name: C
+    value: o
+  - name: t
+    value: e
   body:
     type: text
-    data: |-
-      raw body text
-  auth:
-    type: none
+    data: raw body text
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

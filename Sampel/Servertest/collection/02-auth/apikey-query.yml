@@ -1,18 +1,21 @@
 info:
-  name: "ApiKey Query"
+  name: ApiKey Query
   type: http
   seq: 6
 http:
   method: GET
-  url: "{{url}}api/apikey"
+  url: '{{url}}api/apikey'
+  auth: inherit
   params:
-    - name: "a"
-      value: "p"
-      type: query
-    - name: "s"
-      value: "e"
-      type: query
-  body:
-    type: none
-  auth:
-    type: none
+  - name: a
+    value: p
+    type: query
+  - name: s
+    value: e
+    type: query
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

@@ -1,11 +1,14 @@
 info:
-  name: "Methods PUT"
+  name: Methods PUT
   type: http
   seq: 9
 http:
   method: PUT
-  url: "{{url}}methods"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}methods'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

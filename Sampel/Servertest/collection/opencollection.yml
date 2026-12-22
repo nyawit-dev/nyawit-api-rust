@@ -2,4 +2,8 @@ opencollection: 1.0.0
 info:
   name: Servertest
 bundled: false
-extensions: {}
+extensions:
+  bruno:
+    ignore:
+    - node_modules
+    - .git

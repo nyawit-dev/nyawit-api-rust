@@ -1,11 +1,14 @@
 info:
-  name: "Index"
+  name: Index
   type: http
   seq: 1
 http:
   method: GET
-  url: "{{url}}"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

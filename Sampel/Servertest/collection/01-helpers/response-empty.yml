@@ -1,11 +1,14 @@
 info:
-  name: "Response Empty"
+  name: Response Empty
   type: http
   seq: 19
 http:
   method: GET
-  url: "{{url}}response/empty"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}response/empty'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

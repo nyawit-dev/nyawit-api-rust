@@ -1,4 +1,6 @@
 info:
-  name: "05 Realtime"
+  name: 05-realtime
   type: folder
-request: {}
+  seq: 9
+request:
+  auth: inherit

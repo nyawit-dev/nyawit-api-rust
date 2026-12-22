@@ -67,7 +67,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build (release)
-        run: cargo build --release
+        run: cargo build --release -p nyawit
 
       - name: Check distro build (no self-update feature)
         run: cargo check --workspace --no-default-features --all-targets

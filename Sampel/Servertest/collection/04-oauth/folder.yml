@@ -1,4 +1,6 @@
 info:
-  name: "04 OAuth2"
+  name: 04-oauth
   type: folder
-request: {}
+  seq: 7
+request:
+  auth: inherit

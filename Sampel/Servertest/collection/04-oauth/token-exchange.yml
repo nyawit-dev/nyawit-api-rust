@@ -1,22 +1,32 @@
 info:
-  name: "Token Exchange"
+  name: Token Exchange
   type: http
   seq: 2
 http:
   method: POST
-  url: "{{url}}oauth/token"
+  url: '{{url}}oauth/token'
+  auth: inherit
   body:
     type: form-urlencoded
     data:
-      - name: "grant_type"
-        value: "authorization_code"
-      - name: "code"
-        value: "{{code}}"
-      - name: "code_verifier"
-        value: "{{code_verifier}}"
-      - name: "client_id"
-        value: "testclient"
-      - name: "redirect_uri"
-        value: "http://127.0.0.1:3000/callback"
-  auth:
-    type: none
+    - name: grant_type
+      value: authorization_code
+      type: text
+    - name: code
+      value: '{{code}}'
+      type: text
+    - name: code_verifier
+      value: '{{code_verifier}}'
+      type: text
+    - name: client_id
+      value: testclient
+      type: text
+    - name: redirect_uri
+      value: http://127.0.0.1:3000/callback
+      type: text
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

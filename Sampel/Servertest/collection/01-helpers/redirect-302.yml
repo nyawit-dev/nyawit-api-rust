@@ -1,11 +1,14 @@
 info:
-  name: "Redirect 302"
+  name: Redirect 302
   type: http
   seq: 23
 http:
   method: GET
-  url: "{{url}}redirect/302"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}redirect/302'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

@@ -1,11 +1,14 @@
 info:
-  name: "Methods POST"
+  name: Methods POST
   type: http
   seq: 8
 http:
   method: POST
-  url: "{{url}}methods"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}methods'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

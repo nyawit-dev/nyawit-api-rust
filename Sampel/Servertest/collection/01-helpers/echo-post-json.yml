@@ -1,18 +1,22 @@
 info:
-  name: "Echo POST JSON"
+  name: Echo POST JSON
   type: http
   seq: 4
 http:
   method: POST
-  url: "{{url}}echo"
+  url: '{{url}}echo'
+  auth: inherit
   headers:
-    - name: "C"
-      value: "o"
-    - name: "a"
-      value: "p"
+  - name: C
+    value: o
+  - name: a
+    value: p
   body:
     type: json
-    data: |-
-      {"hello":"world","n":42}
-  auth:
-    type: none
+    data: '{"hello":"world","n":42}'
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

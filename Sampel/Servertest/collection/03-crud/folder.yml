@@ -1,4 +1,6 @@
 info:
-  name: "03 CRUD Items"
+  name: 03-crud
   type: folder
-request: {}
+  seq: 5
+request:
+  auth: inherit

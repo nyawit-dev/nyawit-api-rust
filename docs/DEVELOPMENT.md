@@ -8,9 +8,9 @@ Where something is stubbed or half wired, I say so. The verified inventory of wh
 
 You need Rust 1.88 or newer: the code is edition 2024 and uses let chains, and several dependencies (wgpu, image, zip, time) need 1.88. The latest stable Rust works. Two dependencies come from `rust-man-org` repos on GitHub (the engine and the editor fork) and cargo fetches them. You also need a C compiler and CMake, because git2 builds vendored libgit2 and OpenSSL and rusqlite bundles SQLite, all from source. On Linux add the X, xkb and dbus dev packages: `libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential`.
 
-- `cargo build --release` builds the app at `target/release/nyawit`. A plain `cargo build` in the root builds only the app package.
+- `cargo build --release -p nyawit` builds the iced app at `target/release/nyawit`. A plain `cargo build`/`cargo run` in the root builds/runs only the GPUI frontend (workspace default member `crates/nyawit-gpui` during the GPUI migration — see docs/GPUI-MIGRATION.md).
 - `cargo build --release -p nyawit-cli` builds the command line runner at `target/release/nyawit-cli`.
-- `cargo run` for day to day work.
+- `cargo run` runs the GPUI frontend for day to day work during the migration; `cargo run -p nyawit` runs the iced app.
 
 For distro packaging, build with `--no-default-features`. That compiles out the in-app updater (the launch check, the Updates card in Settings → About, the update banner, and the binary-swapping code), so the package manager is the only thing that delivers updates.
 

@@ -1,18 +1,22 @@
 info:
-  name: "Update Item 1 PUT"
+  name: Update Item 1 PUT
   type: http
   seq: 5
 http:
   method: PUT
-  url: "{{url}}api/items/1"
+  url: '{{url}}api/items/1'
+  auth: inherit
   headers:
-    - name: "C"
-      value: "o"
-    - name: "a"
-      value: "p"
+  - name: C
+    value: o
+  - name: a
+    value: p
   body:
     type: json
-    data: |-
-      {"name":"Renamed","price":1}
-  auth:
-    type: none
+    data: '{"name":"Renamed","price":1}'
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

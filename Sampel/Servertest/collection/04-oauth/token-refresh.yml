@@ -1,18 +1,26 @@
 info:
-  name: "Token Refresh"
+  name: Token Refresh
   type: http
   seq: 3
 http:
   method: POST
-  url: "{{url}}oauth/token"
+  url: '{{url}}oauth/token'
+  auth: inherit
   body:
     type: form-urlencoded
     data:
-      - name: "grant_type"
-        value: "refresh_token"
-      - name: "refresh_token"
-        value: "{{refresh_token}}"
-      - name: "client_id"
-        value: "testclient"
-  auth:
-    type: none
+    - name: grant_type
+      value: refresh_token
+      type: text
+    - name: refresh_token
+      value: '{{refresh_token}}'
+      type: text
+    - name: client_id
+      value: testclient
+      type: text
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

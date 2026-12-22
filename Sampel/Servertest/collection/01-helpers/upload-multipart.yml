@@ -1,18 +1,23 @@
 info:
-  name: "Upload Multipart"
+  name: Upload Multipart
   type: http
   seq: 25
 http:
   method: POST
-  url: "{{url}}upload"
+  url: '{{url}}upload'
+  auth: inherit
   body:
-    type: multipart-form
+    type: form-urlencoded
     data:
-      - name: "n"
-        value: "o"
-        type: text
-      - name: "h"
-        value: "e"
-        type: text
-  auth:
-    type: none
+    - name: n
+      value: o
+      type: text
+    - name: h
+      value: e
+      type: text
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

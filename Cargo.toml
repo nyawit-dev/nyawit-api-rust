@@ -11,6 +11,11 @@ path = "src/main.rs"
 
 [workspace]
 members = ["crates/*"]
+# Selama migrasi GPUI, `cargo run`/`cargo build` polos di root membuka app
+# GPUI. Binary iced yang berlaku tetap dibangun eksplisit: `cargo run -p nyawit`
+# / `cargo build --release -p nyawit` (dipakai workflow rilis). Lihat
+# docs/GPUI-MIGRATION.md.
+default-members = ["crates/nyawit-gpui"]
 
 [workspace.package]
 version = "0.7.0"
@@ -217,6 +222,12 @@ zip.workspace = true
 # iced-code-editor = { path = "../rust-man-org/iced-code-editor-rustman" }
 [patch.crates-io]
 iced-code-editor = { git = "https://github.com/rust-man-org/iced-code-editor-rustman", tag = "v0.3.13" }
+# TEMP-LOCAL (mesin ini saja, JANGAN ikut commit): iced_aw 0.13.1 sebagai
+# cdylib meledakkan limit export ordinal linker GNU/MinGW
+# ("export ordinal too large") saat `cargo run` binary iced. Patch lokal ini
+# salinan registry yang sama dengan crate-type=["rlib"] — lihat
+# docs/GPUI-MIGRATION.md. Hapus baris ini sebelum commit/push.
+iced_aw = { path = "C:/Users/ringga/AppData/Local/nyawit-dev/patches/iced_aw" }
 
 [lints]
 workspace = true

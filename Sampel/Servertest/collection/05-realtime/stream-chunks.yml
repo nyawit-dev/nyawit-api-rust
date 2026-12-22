@@ -1,11 +1,14 @@
 info:
-  name: "Stream Chunks"
+  name: Stream Chunks
   type: http
   seq: 4
 http:
   method: GET
-  url: "{{url}}stream/3/100"
-  body:
-    type: none
-  auth:
-    type: none
+  url: '{{url}}stream/3/100'
+  auth: inherit
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
