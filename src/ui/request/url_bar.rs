@@ -106,14 +106,6 @@ pub fn view<'a>(
                 .width(Length::Fill),
         );
     }
-    if grpc {
-        // The panel under the bar, like the SSE feed.
-        outer = outer.push(
-            container(crate::ui::request::grpc::view(tab))
-                .height(440)
-                .width(Length::Fill),
-        );
-    }
     outer.into()
 }
 

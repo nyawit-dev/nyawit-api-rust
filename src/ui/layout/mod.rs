@@ -662,6 +662,16 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
             .height(Length::Fill)
             .into();
     }
+    if tab.is_grpc() {
+        // A gRPC tab is not an HTTP request: its own toolbar, editor and
+        // response take the whole area, with no Params/Headers tabs or
+        // second HTTP response pane underneath.
+        return container(request::grpc::view(tab))
+            .style(canvas_style)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
     let side_by_side = state.horizontal_layout;
     let prefs = state.window_prefs;
     iced::widget::responsive(move |size| {
