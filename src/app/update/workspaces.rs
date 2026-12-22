@@ -2831,4 +2831,53 @@ mod tests {
         assert!(legacy.join("ping.bru").is_file());
         assert!(!legacy.join("ping.yml").exists());
     }
+
+    #[test]
+    fn switching_to_a_bru_workspace_without_migration_opens_it_as_is() {
+        let dir = TempDir::new("bru-switch-without");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        // A second workspace whose collections/ holds a .bru folder.
+        create(&mut state, "Team");
+        let team_id = state.workspaces.active_id().to_owned();
+        let legacy = state.workspace_dir.join("collections/legacy");
+        write_bru_folder(&legacy);
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        assert_eq!(state.workspaces.active().name, "Default");
+
+        send(&mut state, WorkspaceMsg::Switch(team_id));
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask { .. })
+        ));
+        assert_eq!(state.workspaces.active().name, "Default");
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        assert!(state.bru_migration_dialog.is_none());
+        assert_eq!(state.workspaces.active().name, "Team");
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn open_workspace_picking_a_bru_collection_without_migration_opens_it() {
+        let dir = TempDir::new("bru-open-folder-without");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        write_bru_folder(&legacy);
+
+        // Open workspace… with a collection folder picked instead.
+        send(
+            &mut state,
+            WorkspaceMsg::FolderPickedForOpen(Some(legacy.clone())),
+        );
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask { .. })
+        ));
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+    }
 }

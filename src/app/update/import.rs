@@ -32,6 +32,25 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             pick_project_folder()
         }
 
+        ImportMsg::ProjectFolderPicked(Some(path)) => {
+            // A workspace, or a legacy `.bru` collection, opens in
+            // place through the same flow as Open workspace… — the
+            // migration dialog asks first, and "open without
+            // migrating" works. Importing it as a project folder
+            // instead read none of its `.bru` files and failed with
+            // "holds no importable requests".
+            if nyawit_store::bruno_workspace::is_workspace(&path)
+                || nyawit_store::collection_folder::is_legacy_bru_folder(&path)
+            {
+                Task::done(Message::Workspace(
+                    crate::message::WorkspaceMsg::FolderPickedForOpen(Some(path)),
+                ))
+            } else {
+                import_project_folder(path)
+            }
+        }
+        ImportMsg::ProjectFolderPicked(None) => Task::none(),
+
         ImportMsg::OpenExportDialog(col_id) => {
             state.export_dialog_collection = Some(col_id);
             state.sidebar.export_include_secrets = false;
@@ -522,39 +541,48 @@ const PROJECT_MAX_FILES: usize = 2000;
 /// A single project file past this size is skipped, never read whole.
 const PROJECT_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 /// Extensions a project folder may contribute: the Nyawit native files
-/// (`.nyawit.yml`, environments) and the `OpenCollection` YAML trees.
-/// Legacy `.nyawit.json` files still qualify through `json`.
-/// Anything else (README, images, binaries) never reaches the importer.
-const PROJECT_EXTENSIONS: [&str; 4] = ["json", "yml", "yaml", "toml"];
+/// (`.nyawit.yml`, environments), the `OpenCollection` YAML trees, and
+/// legacy Bruno `.bru` requests. Legacy `.nyawit.json` files still
+/// qualify through `json`. Anything else (README, images, binaries)
+/// never reaches the importer.
+const PROJECT_EXTENSIONS: [&str; 5] = ["json", "yml", "yaml", "toml", "bru"];
 /// Directory names never descended into, whatever they hold.
 const PROJECT_SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
 
-/// Ask for a project folder, read it (bounded, off the UI thread) and
-/// import what `nyawit_formats::import::project` makes of it, exactly like
-/// a picked collection file: same outcome, same clash handling via
-/// [`ImportMsg::CollectionsImported`].
+/// Ask for a project folder. What opens it is decided once the folder
+/// is known ([`ImportMsg::ProjectFolderPicked`]): a workspace or a
+/// legacy `.bru` collection opens in place, anything else imports.
 fn pick_project_folder() -> Task<Message> {
     Task::perform(
         async {
-            let folder = rfd::AsyncFileDialog::new()
+            rfd::AsyncFileDialog::new()
                 .set_title("Open Nyawit Project folder")
                 .pick_folder()
-                .await?;
-            let root = folder.path().to_path_buf();
-            Some(
-                tokio::task::spawn_blocking(move || {
-                    let files = read_project_folder(&root)?;
-                    nyawit_formats::import::project::import_project(&files)
-                })
                 .await
-                .map_err(|e| e.to_string())
-                .and_then(|outcome| outcome),
-            )
+                .map(|folder| folder.path().to_path_buf())
+        },
+        |picked| Message::Import(ImportMsg::ProjectFolderPicked(picked)),
+    )
+}
+
+/// Read a picked project folder (bounded, off the UI thread) and
+/// import what `nyawit_formats::import::project` makes of it, exactly
+/// like a picked collection file: same outcome, same clash handling
+/// via [`ImportMsg::CollectionsImported`].
+fn import_project_folder(root: std::path::PathBuf) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let files = read_project_folder(&root)?;
+                nyawit_formats::import::project::import_project(&files)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|outcome| outcome)
         },
         |outcome| match outcome {
-            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
-            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
-            None => Message::App(AppMsg::Noop),
+            Ok(outcome) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+            Err(e) => Message::Import(ImportMsg::Error(e)),
         },
     )
 }
@@ -983,6 +1011,52 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_bru_folder_opens_through_the_migration_dialog() {
+        let dir = TempDir::new("project-folder-bru");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        std::fs::create_dir_all(legacy.join("environments")).unwrap();
+        std::fs::write(
+            legacy.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy API","type":"collection"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            legacy.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+
+        // Open Collection… with a .bru folder: the migration dialog
+        // asks, instead of the import failing on unread .bru files.
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Import(super::ImportMsg::ProjectFolderPicked(Some(
+                legacy.clone(),
+            ))),
+        );
+        crate::app::settle(&mut state, task);
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(crate::state::workspaces::BruMigrationDialog::Ask { .. })
+        ));
+        assert!(state.collections.iter().all(|c| c.name != "Legacy API"));
+
+        // Open without migrating opens it as-is, .bru untouched.
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Workspace(
+                crate::message::WorkspaceMsg::BruOpenWithoutMigration,
+            ),
+        );
+        crate::app::settle(&mut state, task);
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
     fn a_project_walk_keeps_only_bounded_text_files() {
         let dir = TempDir::new("project-walk");
         let root = dir.path();
@@ -996,6 +1070,7 @@ mod tests {
         write("requests/b.yml", b"y: 1");
         write("environments/local.YML", b"x: y");
         write("environments/dev.toml", b"k=1");
+        write("auth/login.bru", b"x");
         // Never descended into, whatever they hold.
         write(".git/ignored.json", b"{}");
         write("node_modules/pkg.json", b"{}");
@@ -1012,6 +1087,7 @@ mod tests {
             paths,
             [
                 "nyawit.collection.json",
+                "auth/login.bru",
                 "environments/dev.toml",
                 "environments/local.YML",
                 "requests/a.nyawit.json",

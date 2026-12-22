@@ -1347,6 +1347,10 @@ pub enum ImportMsg {
     /// Pick a project folder to open as a collection (see
     /// `nyawit_formats::import::project::import_project`).
     ImportCollectionFolder,
+    /// The folder the project picker chose: a workspace or a legacy
+    /// `.bru` collection opens through the migration dialog, anything
+    /// else is imported as a project folder.
+    ProjectFolderPicked(Option<std::path::PathBuf>),
     /// Export dialog: the collection as a Nyawit project folder.
     ExportCollectionProject(String),
 }
