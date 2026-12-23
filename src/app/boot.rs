@@ -22,10 +22,43 @@ use super::store::Store;
 mod bench;
 
 /// Where the app keeps its database, git repositories and log.
+/// `NYAWIT_DATA_DIR` overrides it outright (portable installs, and the CI
+/// smoke test, which must boot against a throwaway profile on every OS
+/// without depending on where each platform puts the real one).
 pub(crate) fn data_dir() -> PathBuf {
+    data_dir_from(std::env::var_os("NYAWIT_DATA_DIR"))
+}
+
+fn data_dir_from(overridden: Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(dir) = overridden.filter(|dir| !dir.is_empty()) {
+        return PathBuf::from(dir);
+    }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("nyawit")
+}
+
+/// The CI smoke test's self-exit: with `NYAWIT_SMOKE_EXIT_AFTER_MS` set,
+/// the app asks itself to quit that many milliseconds after boot (see
+/// `AppMsg::SmokeExit`, which waits for the boot load and writes the
+/// ready marker first). Unset — every real run — no task is scheduled.
+fn smoke_exit_delay(value: Option<&str>) -> Option<std::time::Duration> {
+    value
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis)
+}
+
+fn with_smoke_exit(task: Task<Message>) -> Task<Message> {
+    let delay = smoke_exit_delay(std::env::var("NYAWIT_SMOKE_EXIT_AFTER_MS").ok().as_deref());
+    match delay {
+        Some(delay) => Task::batch([
+            task,
+            Task::perform(async move { tokio::time::sleep(delay).await }, |()| {
+                Message::App(crate::message::AppMsg::SmokeExit(0))
+            }),
+        ]),
+        None => task,
+    }
 }
 
 pub(crate) fn init() -> (AppState, Task<Message>) {
@@ -54,10 +87,10 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
             folders: bru_folders,
             pending: crate::state::workspaces::BruOpenAction::Boot,
         });
-        return (state, Task::none());
+        return (state, with_smoke_exit(Task::none()));
     }
     let load_task = boot_load_task(&state);
-    (state, load_task)
+    (state, with_smoke_exit(load_task))
 }
 
 /// The background load of the active workspace, landing through
@@ -1499,6 +1532,23 @@ fn keep_unreadable_session(conn: &FileStore, error: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn data_dir_override_and_smoke_delay_parse() {
+        assert_eq!(
+            data_dir_from(Some("/tmp/nyawit-smoke".into())),
+            PathBuf::from("/tmp/nyawit-smoke")
+        );
+        // Empty means unset: fall back to the platform data dir.
+        assert!(data_dir_from(Some(String::new().into())).ends_with("nyawit"));
+        assert!(data_dir_from(None).ends_with("nyawit"));
+        assert_eq!(
+            smoke_exit_delay(Some("1500")),
+            Some(std::time::Duration::from_millis(1500))
+        );
+        assert_eq!(smoke_exit_delay(Some("soon")), None);
+        assert_eq!(smoke_exit_delay(None), None);
+    }
 
     /// Boot shows the window before the workspace is read: the
     /// placeholder holds no store or lock (nothing can be saved over the

@@ -113,7 +113,7 @@ Never bless to make a refactor pass.
 
 ### Visual regression tests
 
-`visual_regression` in `src/app/boot/bench.rs` is an opt-in screenshot comparison, ignored by default like the benchmarks beside it: `cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1`. It renders the app headlessly (tiny-skia, the same `renderer.screenshot` path as the benchmarks) at a fixed 1280×800 for the default theme and one other dark theme, and compares the RGBA pixels with the baselines in `tests/fixtures/visual/`. A pixel counts as different when any channel moves by more than 16 (anti-aliasing shimmer stays under that); a shot fails when more than 0.5% of pixels differ. A missing baseline fails with the bless instructions rather than a panic, and an empty or short screenshot skips that case with a `VISUAL SKIP` note.
+`visual_regression` in `src/app/boot/bench.rs` is a screenshot comparison, ignored by default like the benchmarks beside it but run as a CI gate job on Linux: `cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1`. It renders the app headlessly (tiny-skia, the same `renderer.screenshot` path as the benchmarks) at a fixed 1280×800 for the default theme and one other dark theme, and compares the RGBA pixels with the baselines in `tests/fixtures/visual/`. A pixel counts as different when any channel moves by more than 16 (anti-aliasing shimmer stays under that); a shot fails when more than 0.5% of pixels differ, and its actual PNG is written under `NYAWIT_VISUAL_ACTUAL_DIR` when set (CI uploads it as an artifact). A missing baseline fails with the bless instructions rather than a panic, and an empty or short screenshot skips that case with a `VISUAL SKIP` note — unless `NYAWIT_VISUAL_STRICT=1`, as CI sets, where every skip and a missing renderer fail so the gate can never pass without comparing.
 
 Baselines are bound to the fonts, OS, iced version and rasterizer that produced them — pixel-identical output across machines is not promised. Bless only on the same kind of machine that will run the comparison (the CI runner OS), and review the PNG diff before committing: `NYAWIT_VISUAL_BLESS=1 cargo test --bin nyawit app::boot::bench::visual_regression -- --ignored --nocapture --test-threads=1` (refused when `CI` is set). Never bless to make a refactor pass.
 
@@ -127,12 +127,18 @@ Baselines are bound to the fonts, OS, iced version and rasterizer that produced 
 
 The other integration suites are `nyawit-store/tests/` (storage, workspace, data directory), `nyawit-git/tests/vcs.rs`, and `nyawit-cli/tests/cli.rs`.
 
+### Smoke test
+
+`scripts/smoke-test.py --app <nyawit> --cli <nyawit-cli>` sends a real request through `nyawit-cli` to a throwaway local server, then boots the GUI itself against a throwaway profile (`NYAWIT_DATA_DIR` overrides the platform data dir) with `NYAWIT_SMOKE_EXIT_AFTER_MS` set: the app writes `ready` to `NYAWIT_SMOKE_READY_FILE` only after the window is up and the boot load has landed, then exits by itself. CI runs it on Linux (under Xvfb), macOS and Windows against the release binaries.
+
 ### CI and lints
 
-`.github/workflows/ci-iced.yml` builds the release app on Linux x86_64 and aarch64 and checks the `--no-default-features` build there; the release build keeps those extra architectures. Tests and lint now run on Linux, macOS and Windows in a matrix with `fail-fast: false` and `shell: bash` on every OS (Windows defaults to pwsh, and the lint job relies on bash for `$LIB_CRATES`). Tests run in both feature sets on all three OSes, and clippy covers both feature sets on the library crates. The lint policy:
+CI/CD runs on master only: `.github/workflows/ci-iced.yml` fires for master pushes and pull requests targeting master, never for development pushes. It builds the release app on Linux x86_64 and aarch64, runs tests and lint on Linux, macOS and Windows in a matrix with `fail-fast: false` and `shell: bash` on every OS, runs the smoke test on all three OSes and the visual regression gate on Linux, and parses every workflow file so a `release.yml` syntax error is caught in the PR gate. The final `CI gate` job is the one required status check for branch protection on master. Tests run in both feature sets on all three OSes with `RUSTFLAGS=-D warnings`. The lint policy has no exceptions:
 
-- Every crate in `crates/` must pass `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. `unsafe_code` is forbidden and `unreachable_pub` warns.
-- The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`). CI enforces fmt + clippy on the library crates and runs workspace-wide fmt/clippy as information only (`continue-on-error`); the enforced gate for the app is `cargo clippy --workspace --all-targets -- -D warnings` run locally/in review.
+- The whole workspace, app included, must pass `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` in both feature sets, with the curated pedantic set in the root `[workspace.lints]` and `clippy.toml`. There is no `continue-on-error` anywhere in the gate.
+- `unsafe_code` is forbidden and `unreachable_pub` warns. The app package opts into `[workspace.lints]` (`[lints] workspace = true` in the root `Cargo.toml`, with scoped crate-level allows in `src/main.rs`).
+
+Releases are cut from master only (`release.yml` refuses a tag whose commit is not on master or whose `CI gate` check is not green) and are created as drafts: platform jobs upload into the draft, and the final job publishes only after verifying all 15 platform artefacts plus `SHA256SUMS` are present and non-empty, so users and the in-app updater never see a half-built release.
 
 ## Decisions worth remembering
 

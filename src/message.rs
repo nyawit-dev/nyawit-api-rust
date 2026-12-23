@@ -1534,6 +1534,12 @@ pub enum AppMsg {
     /// `boot::take_boot_result` (it is neither `Clone` nor `Debug`, so it
     /// cannot ride in the message itself).
     BootLoaded,
+    /// CI smoke test only (`NYAWIT_SMOKE_EXIT_AFTER_MS`): quit once the
+    /// boot load has landed, writing the ready marker named by
+    /// `NYAWIT_SMOKE_READY_FILE` first. The payload counts retries while
+    /// the load is still running, so a hung boot reports `boot-timeout`
+    /// in the marker instead of hanging the job. Never sent in real runs.
+    SmokeExit(u32),
     /// The background search index finished scanning request metadata;
     /// the palette searches it beside the requests already in memory.
     IndexReady(Vec<crate::app::lazy::IndexEntry>),

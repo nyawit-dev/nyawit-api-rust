@@ -10,17 +10,65 @@ on:
         required: false
         type: string
 
+# Releases are cut from master only, and never published half-built:
+# the release is created as a draft, every platform job uploads into
+# the draft, and the final job publishes only after all 15 artefacts
+# plus SHA256SUMS are verified present. The in-app updater and users
+# therefore never see a version whose downloads are still missing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      checks: read
     outputs:
       release-id: ${{ steps.release.outputs.id }}
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the master-ancestor check below needs it.
+          fetch-depth: 0
+
+      - name: Refuse to release a commit that is not on master
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$GITHUB_SHA is not on master. CI/CD runs on master only; merge to master first, then tag." >&2
+            exit 1
+          fi
+          echo "$GITHUB_SHA is on master"
+
+      # The CI gate must be green on this exact commit: tagging a master
+      # commit whose gate is red (or has not run) must not produce a
+      # release. The gate job is named "CI gate" in ci-iced.yml.
+      - name: Refuse to release without a green CI gate on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+            > check-runs.json
+          python3 - <<'PYEOF'
+          import json, sys
+          runs = [r for r in json.load(open("check-runs.json"))["check_runs"]
+                  if r["name"] == "CI gate"]
+          if not runs:
+              print("::error::no CI gate check on this commit yet; "
+                    "wait for CI on master, then re-run the release", file=sys.stderr)
+              sys.exit(1)
+          latest = max(runs, key=lambda r: r["id"])
+          if latest["conclusion"] != "success":
+              print(f"::error::CI gate on this commit is {latest['conclusion']!r}, "
+                    "not success; fix master first", file=sys.stderr)
+              sys.exit(1)
+          print("CI gate is green on this commit")
+          PYEOF
 
       - name: Determine version and tag
         id: ver
@@ -81,7 +129,11 @@ jobs:
             Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
 
             Download the installer for your platform below. The app will also auto-update if you already have it installed.
-          draft: false
+          # Draft until the final job verifies every artefact and
+          # SHA256SUMS, then publishes. Never flip this back: a public
+          # release with missing platform assets is what users download
+          # and what the updater offers.
+          draft: true
           prerelease: false
           generate_release_notes: true
 
@@ -183,13 +235,18 @@ jobs:
             target/release/nyawit "$VERSION" "$DEB_ARCH" \
             "nyawit_${VERSION}_${DEB_ARCH}.deb"
 
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          files: |
-            nyawit-linux-${{ matrix.arch }}.tar.gz
-            nyawit-cli-${{ matrix.arch }}-linux.tar.gz
+      # Upload into the draft with gh, not action-gh-release: gh never
+      # changes the draft state, so a platform job finishing early
+      # cannot publish a half-built release.
+      - name: Upload to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "nyawit-linux-${{ matrix.arch }}.tar.gz" \
+            "nyawit-cli-${{ matrix.arch }}-linux.tar.gz" \
             nyawit_*.deb
 
   # ── Nyawit API iced · macOS universal binary ─────────────────────────────────
@@ -316,13 +373,15 @@ jobs:
             "Nyawit-macos-universal.dmg" \
             "Nyawit.app"
 
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          files: |
-            Nyawit-macos-universal.dmg
-            Nyawit-macos-universal.tar.gz
+      - name: Upload to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            Nyawit-macos-universal.dmg \
+            Nyawit-macos-universal.tar.gz \
             nyawit-cli-universal-macos.tar.gz
 
   # ── Nyawit API iced · Windows ────────────────────────────────────────────────
@@ -401,39 +460,118 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item $out | Select-Object Name, Length
 
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          files: |
-            nyawit-windows-${{ matrix.arch }}.zip
-            nyawit-cli-${{ matrix.arch }}-windows.zip
-            nyawit-${{ matrix.arch }}-setup.exe
-
-  # ── Checksums the in-app updater verifies downloads against ──────────────────
-  checksums:
-    name: Publish SHA256SUMS
-    needs: [prepare, build-linux-iced, build-macos-iced, build-windows-iced]
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Hash the release archives
+      - name: Upload to the draft release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
+          gh release upload $env:TAG --repo $env:GITHUB_REPOSITORY --clobber `
+            "nyawit-windows-${{ matrix.arch }}.zip" `
+            "nyawit-cli-${{ matrix.arch }}-windows.zip" `
+            "nyawit-${{ matrix.arch }}-setup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # ── Verify completeness, checksum, then publish ───────────────────────────
+  # The only job allowed to publish, and only with the full artefact set:
+  # 15 platform files (Linux x86_64+aarch64, macOS universal, Windows
+  # x86_64+aarch64) plus SHA256SUMS, which the in-app updater verifies
+  # downloads against. Anything missing fails here and the release stays
+  # a draft — invisible to users and to the updater.
+  checksums:
+    name: Verify artefacts, publish SHA256SUMS, release
+    needs: [prepare, build-linux-iced, build-macos-iced, build-windows-iced]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+
+    steps:
+      - name: Download the draft artefacts and verify the set is complete
+        run: |
           set -euo pipefail
+          expected=(
+            "nyawit-linux-x86_64.tar.gz"
+            "nyawit-cli-x86_64-linux.tar.gz"
+            "nyawit_${VERSION}_amd64.deb"
+            "nyawit-linux-aarch64.tar.gz"
+            "nyawit-cli-aarch64-linux.tar.gz"
+            "nyawit_${VERSION}_arm64.deb"
+            "Nyawit-macos-universal.dmg"
+            "Nyawit-macos-universal.tar.gz"
+            "nyawit-cli-universal-macos.tar.gz"
+            "nyawit-windows-x86_64.zip"
+            "nyawit-cli-x86_64-windows.zip"
+            "nyawit-x86_64-setup.exe"
+            "nyawit-windows-aarch64.zip"
+            "nyawit-cli-aarch64-windows.zip"
+            "nyawit-aarch64-setup.exe"
+          )
+          printf '%s\n' "${expected[@]}" | sort > expected.txt
           mkdir assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
-            --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.dmg' \
-            --pattern '*.deb' --pattern '*.exe'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+          # SHA256SUMS from an earlier attempt is regenerated below; it is
+          # not part of the platform set being verified here.
+          rm -f assets/SHA256SUMS
+          (cd assets && ls -1 | sort) > actual.txt
+          if ! diff -u expected.txt actual.txt; then
+            echo "::error::release artefact set is incomplete or has extras; staying draft" >&2
+            exit 1
+          fi
+          for file in assets/*; do
+            if [ ! -s "$file" ]; then
+              echo "::error::$file is empty; staying draft" >&2
+              exit 1
+            fi
+          done
+          echo "all ${#expected[@]} artefacts present and non-empty"
+
+      - name: Hash the release archives
+        run: |
+          set -euo pipefail
           (cd assets && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
+          (cd assets && sha256sum --check ../SHA256SUMS)
 
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          files: SHA256SUMS
+      - name: Upload SHA256SUMS to the draft
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS
+
+      - name: Verify the release asset list, then publish
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets,isDraft > release.json
+          python3 - <<'PYEOF'
+          import json, os, sys
+          version = os.environ["VERSION"]
+          expected = {
+              "nyawit-linux-x86_64.tar.gz", "nyawit-cli-x86_64-linux.tar.gz",
+              f"nyawit_{version}_amd64.deb",
+              "nyawit-linux-aarch64.tar.gz", "nyawit-cli-aarch64-linux.tar.gz",
+              f"nyawit_{version}_arm64.deb",
+              "Nyawit-macos-universal.dmg", "Nyawit-macos-universal.tar.gz",
+              "nyawit-cli-universal-macos.tar.gz",
+              "nyawit-windows-x86_64.zip", "nyawit-cli-x86_64-windows.zip",
+              "nyawit-x86_64-setup.exe",
+              "nyawit-windows-aarch64.zip", "nyawit-cli-aarch64-windows.zip",
+              "nyawit-aarch64-setup.exe",
+              "SHA256SUMS",
+          }
+          release = json.load(open("release.json"))
+          actual = {a["name"] for a in release["assets"]}
+          empty = [a["name"] for a in release["assets"] if a["size"] == 0]
+          if actual != expected or empty:
+              print(f"::error::asset list mismatch; missing={sorted(expected-actual)} "
+                    f"extra={sorted(actual-expected)} empty={empty}; staying draft",
+                    file=sys.stderr)
+              sys.exit(1)
+          print(f"asset list verified: {len(actual)} files, draft={release['isDraft']}")
+          PYEOF
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          echo "published $TAG with the complete artefact set"
