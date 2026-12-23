@@ -249,6 +249,10 @@ pub struct AppState {
     /// each switched-on extension, bound to the manifest set at
     /// approval time (see `ui::sidebar::extensions::grant_matches`).
     pub extension_grants: std::collections::BTreeMap<String, Vec<String>>,
+    /// Extensions panel local model: stores and marketplace
+    /// installs (see `ui::sidebar::extensions`; the registry fetch
+    /// is not connected yet, so this persists in the session).
+    pub extension_ui: crate::ui::sidebar::extensions::ExtUiState,
     pub export_dialog_collection: Option<String>,
     /// The open runner dialog (collection or flow run), if any. Its
     /// rendering rides `export_dialog_collection`'s modal slot, but the

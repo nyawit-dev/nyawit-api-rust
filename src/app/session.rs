@@ -105,6 +105,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         request_chain: state.productivity.chain.clone(),
         extension_enabled: state.extension_enabled.clone(),
         extension_grants: state.extension_grants.clone(),
+        extension_ui: state.extension_ui.clone(),
     }
 }
 
@@ -150,6 +151,11 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
             ext.actionable.then_some((current, granted.clone()))
         })
         .collect();
+    // Stores and marketplace installs, repaired the same way the
+    // switches above are: the official store always exists, a
+    // custom store cannot forge being built-in, and installs of
+    // extensions (or versions) this build does not list drop out.
+    state.extension_ui = sess.extension_ui.clone().sanitized();
     state.theme_idx = sess.theme_idx;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);

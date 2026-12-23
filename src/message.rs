@@ -328,6 +328,40 @@ pub enum SidebarMsg {
     ExtensionSelected(String),
     /// Switch a built-in extension (by id) on or off; recorded in the session.
     ExtensionToggled(String),
+    /// Show this Extensions panel section (Installed/Marketplace/Stores).
+    ExtensionTabChanged(crate::ui::sidebar::extensions::ExtTab),
+    /// Choose which version of a marketplace extension to install
+    /// (extension id, version), before installing.
+    ExtensionVersionChosen(String, String),
+    /// Ask to install this marketplace extension at the chosen
+    /// version; opens the permission approval in its detail.
+    ExtensionInstallAsked(String),
+    /// Ask to update this installed extension; opens the approval
+    /// for the new version's permission set.
+    ExtensionUpdateAsked(String),
+    /// Ask to uninstall this marketplace extension (built-ins can
+    /// only be disabled, never uninstalled).
+    ExtensionUninstallAsked(String),
+    /// Confirm the pending install/update/uninstall/store removal.
+    ExtensionConfirmConfirmed,
+    /// Cancel the pending confirmation; nothing changes.
+    ExtensionConfirmCancelled,
+    /// Enable/disable an installed marketplace extension.
+    ExtensionMarketToggled(String),
+    /// Pin/unpin an installed extension to its current version.
+    ExtensionPinToggled(String),
+    /// Roll an installed extension back to its kept previous version.
+    ExtensionRollback(String),
+    /// The Add Store form's name field.
+    ExtensionStoreNameChanged(String),
+    /// The Add Store form's URL field.
+    ExtensionStoreUrlChanged(String),
+    /// Add the custom store from the form.
+    ExtensionStoreAdded,
+    /// Ask to remove this custom store (the official store stays).
+    ExtensionStoreRemoveAsked(String),
+    /// Dismiss the Extensions panel notice line.
+    ExtensionNoticeDismissed,
     /// Delete the one history entry with this id.
     HistoryEntryDeleted(String),
     /// Delete history entries older than this many days.

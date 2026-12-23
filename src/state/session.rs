@@ -152,6 +152,15 @@ pub struct AppSession {
     /// before grants were recorded, which therefore also read off.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extension_grants: BTreeMap<String, Vec<String>>,
+    /// Extensions panel local model: custom stores and marketplace
+    /// installs with their pins, kept previous versions and
+    /// approved permission sets. Absent means only the official
+    /// store and nothing installed from it.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::ui::sidebar::extensions::ExtUiState::is_default"
+    )]
+    pub extension_ui: crate::ui::sidebar::extensions::ExtUiState,
 }
 
 impl Default for AppSession {
@@ -201,6 +210,7 @@ impl Default for AppSession {
             request_chain: Vec::new(),
             extension_enabled: BTreeMap::new(),
             extension_grants: BTreeMap::new(),
+            extension_ui: Default::default(),
         }
     }
 }

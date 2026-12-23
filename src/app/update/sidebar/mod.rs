@@ -1,6 +1,7 @@
 mod collection_menu;
 mod delete;
 mod environments;
+mod extensions;
 mod folder_dialog;
 mod history;
 mod tree;
@@ -36,11 +37,28 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::HistoryQueryChanged(query) => state.sidebar.history_query = query,
         SidebarMsg::ExtensionQueryChanged(query) => state.sidebar.extension_query = query,
         SidebarMsg::ExtensionSelected(id) => {
-            if crate::ui::sidebar::extensions::builtin(&id).is_some() {
+            if crate::ui::sidebar::extensions::builtin(&id).is_some()
+                || crate::ui::sidebar::extensions::market_entry(&id).is_some()
+            {
                 state.sidebar.extension_selected = Some(id);
             }
         }
         SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
+        SidebarMsg::ExtensionTabChanged(_)
+        | SidebarMsg::ExtensionVersionChosen(..)
+        | SidebarMsg::ExtensionInstallAsked(_)
+        | SidebarMsg::ExtensionUpdateAsked(_)
+        | SidebarMsg::ExtensionUninstallAsked(_)
+        | SidebarMsg::ExtensionConfirmConfirmed
+        | SidebarMsg::ExtensionConfirmCancelled
+        | SidebarMsg::ExtensionMarketToggled(_)
+        | SidebarMsg::ExtensionPinToggled(_)
+        | SidebarMsg::ExtensionRollback(_)
+        | SidebarMsg::ExtensionStoreNameChanged(_)
+        | SidebarMsg::ExtensionStoreUrlChanged(_)
+        | SidebarMsg::ExtensionStoreAdded
+        | SidebarMsg::ExtensionStoreRemoveAsked(_)
+        | SidebarMsg::ExtensionNoticeDismissed => extensions::handle(state, msg),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
         SidebarMsg::HistoryPruned(days) => history::prune(state, days),
         SidebarMsg::DeleteAsked(_)

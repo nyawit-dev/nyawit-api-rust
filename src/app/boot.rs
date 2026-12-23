@@ -1642,6 +1642,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         mcp_agent: None,
         extension_enabled: std::collections::BTreeMap::new(),
         extension_grants: std::collections::BTreeMap::new(),
+        extension_ui: Default::default(),
         export_dialog_collection: None,
         runner_dialog: None,
         save_dialog: None,

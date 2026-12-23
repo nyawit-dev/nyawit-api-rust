@@ -7,6 +7,7 @@ use crate::domain::environment::AppEnvironment;
 use crate::domain::group::ImportedCollection;
 use crate::message::SidebarPanel;
 use crate::ui::sidebar::collections::TreeCache;
+use crate::ui::sidebar::extensions::{ExtConfirm, ExtTab};
 use crate::ui::sidebar::history::HistoryCache;
 
 /// How many history entries the History panel lists, as many as are kept.
@@ -588,6 +589,19 @@ pub struct SidebarState {
     pub extension_query: String,
     /// The extension whose detail fills the main area, if any.
     pub extension_selected: Option<String>,
+    /// Which Extensions section is showing.
+    pub extension_tab: ExtTab,
+    /// Version chosen for install, as (extension id, version);
+    /// `None` means the latest.
+    pub extension_version_choice: Option<(String, String)>,
+    /// Install/update/uninstall/store-removal awaiting confirmation.
+    pub extension_confirm: Option<ExtConfirm>,
+    /// Add Store form drafts and its validation error.
+    pub extension_store_name: String,
+    pub extension_store_url: String,
+    pub extension_store_error: Option<String>,
+    /// One-line result of the last Extensions action.
+    pub extension_notice: Option<String>,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
@@ -783,6 +797,13 @@ impl Default for SidebarState {
             history_query: String::new(),
             extension_query: String::new(),
             extension_selected: None,
+            extension_tab: ExtTab::default(),
+            extension_version_choice: None,
+            extension_confirm: None,
+            extension_store_name: String::new(),
+            extension_store_url: String::new(),
+            extension_store_error: None,
+            extension_notice: None,
             coll_editing: None,
             coll_edit_rows: Vec::new(),
             collapsed: false,
