@@ -758,3 +758,47 @@ fn examples_collapse_under_their_request_and_open_in_a_tab() {
     assert_eq!(state.tabs.tabs.len(), count);
     assert_eq!(state.tabs.active_tab().id, tab_id);
 }
+
+#[test]
+fn a_rename_the_folder_cannot_hold_is_refused_and_reverted() {
+    let (mut state, _dir) = app();
+    // Empty, hidden, a path and a duplicate sibling name all revert.
+    for bad in ["", "   ", ".hidden", "a/b", "../../x", "r2", "R2"] {
+        send(
+            &mut state,
+            side(SidebarMsg::RenameStarted(RenameTarget::Request {
+                id: "r1".into(),
+                collection_id: "a".into(),
+            })),
+        );
+        send(&mut state, side(SidebarMsg::RenameEdited(bad.into())));
+        send(&mut state, side(SidebarMsg::RenameFinished));
+        assert_eq!(
+            state.requests["a"][0].name, "r1",
+            "rename to {bad:?} is refused"
+        );
+        assert!(
+            state.status_message.is_some(),
+            "and says why for {bad:?}"
+        );
+    }
+    // A root folder may not take the reserved environments name.
+    let group = crate::domain::group::Group::new("a".into(), true, "users".into(), 0);
+    let group_id = group.id.clone();
+    state.groups.push(group);
+    send(
+        &mut state,
+        side(SidebarMsg::RenameStarted(RenameTarget::Group {
+            id: group_id.clone(),
+        })),
+    );
+    send(
+        &mut state,
+        side(SidebarMsg::RenameEdited("environments".into())),
+    );
+    send(&mut state, side(SidebarMsg::RenameFinished));
+    assert_eq!(
+        state.groups.iter().find(|g| g.id == group_id).unwrap().name,
+        "users"
+    );
+}

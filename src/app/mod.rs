@@ -1,5 +1,5 @@
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use iced::{Element, Size};
@@ -200,6 +200,12 @@ pub struct AppState {
     pub storage_error: Option<String>,
     /// The modified tab waiting on the discard confirmation, by id.
     pub close_confirm_tab: Option<String>,
+    /// Tabs whose last save failed (the queued store write reported
+    /// back an error): their in-memory request already holds the
+    /// edit, so comparing tab against bucket would call them clean
+    /// while disk still holds the old request. They stay dirty —
+    /// and quit keeps asking — until a save lands.
+    pub save_failed_tabs: HashSet<String>,
     pub collab_dialog: Option<crate::state::workspaces::CollabDialog>,
     pub git_restore_confirm: Option<String>,
     pub spinner_frame: u32,
@@ -561,6 +567,9 @@ impl AppState {
                 .into_iter()
                 .filter(|(_, v)| !v.is_empty()),
         );
+        for name in &defaults.disabled_variables {
+            variables.remove(name);
+        }
         let scoped = self.collection_folder_envs(collection_id);
         merged_variables_scoped(&variables, global.as_ref(), &scoped, self.active_env())
             .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
@@ -607,6 +616,9 @@ impl AppState {
                         .into_iter()
                         .filter(|(_, v)| !v.is_empty()),
                 );
+                for name in &defaults.disabled_variables {
+                    merged_collection.variables.remove(name);
+                }
                 Some(&merged_collection)
             }
             None => None,

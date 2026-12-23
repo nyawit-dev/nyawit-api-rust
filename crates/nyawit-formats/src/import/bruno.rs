@@ -696,6 +696,10 @@ struct Body {
     file_path: String,
     file_name: String,
     file_mime: String,
+    /// Upload the file body over tus (Nyawit API's own flag; Bruno
+    /// has no equivalent, so it rides as an extra field Bruno
+    /// ignores and a Bruno save may drop).
+    file_tus: bool,
     /// The binary/file body (name and type; bytes are not in the file,
     /// as with a form file field, so the file is picked again on open).
     binary: BinaryBody,
@@ -714,6 +718,7 @@ impl Default for Body {
             file_path: String::new(),
             file_name: String::new(),
             file_mime: String::new(),
+            file_tus: false,
             binary: BinaryBody::default(),
             content_type: None,
         }
@@ -737,6 +742,7 @@ impl Body {
         req.body_file_path = self.file_path;
         req.body_file_name = self.file_name;
         req.body_file_mime = self.file_mime;
+        req.body_file_tus = self.file_tus;
         req.binary_body = self.binary;
         if let Some(content_type) = self.content_type
             && !req
@@ -1909,6 +1915,7 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
                 file_mime: text_of(
                     field(&entry, "contentType").or_else(|| field(&entry, "content-type")),
                 ),
+                file_tus: entry.get("tus").and_then(Value::as_bool) == Some(true),
                 ..Body::new(BodyType::Binary, String::new())
             }
         }
@@ -2296,6 +2303,9 @@ pub fn defaults_into(
         .iter()
         .map(|(name, value)| {
             let mut row = json!({ "name": name, "value": value });
+            if defaults.disabled_variables.contains(name) {
+                row["enabled"] = json!(false);
+            }
             if let Some(d) = descriptions.get(name) {
                 row["description"] = json!(d);
             }
@@ -2304,7 +2314,11 @@ pub fn defaults_into(
         .collect();
     for name in defaults.secret_variables.keys() {
         if !variables.contains_key(name) {
-            vars.push(json!({ "name": name, "secret": true }));
+            let mut row = json!({ "name": name, "secret": true });
+            if defaults.disabled_variables.contains(name) {
+                row["enabled"] = json!(false);
+            }
+            vars.push(row);
         }
     }
     if !vars.is_empty() {
@@ -2399,6 +2413,11 @@ pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefau
             let name = text_of(field(row, "name").or_else(|| field(row, "key")));
             if name.is_empty() {
                 continue;
+            }
+            if row.get("disabled").and_then(Value::as_bool) == Some(true)
+                || row.get("enabled").and_then(Value::as_bool) == Some(false)
+            {
+                defaults.disabled_variables.insert(name.clone());
             }
             if row.get("secret").and_then(Value::as_bool) == Some(true) {
                 defaults.secret_variables.entry(name).or_default();
@@ -2737,6 +2756,9 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
             if let Some(mime) = mime {
                 item["contentType"] = json!(mime);
             }
+            if req.body_file_tus {
+                item["tus"] = json!(true);
+            }
             json!({ "type": "file", "data": [item] })
         }
     }
@@ -3050,6 +3072,57 @@ http:
         assert_eq!(req.method.as_str(), "PROPFIND");
         assert_eq!(req.body_type, BodyType::Binary);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
+    }
+
+    #[test]
+    fn a_tus_file_body_and_a_disabled_variable_survive_a_yaml_round_trip() {
+        let text = "\
+info:
+  name: Upload
+  type: http
+  seq: 1
+http:
+  method: POST
+  url: https://x.io/files
+  body:
+    type: file
+    data:
+      - filePath: big.bin
+        selected: true
+        tus: true
+";
+        let outcome = import_yaml(text).expect("imports");
+        let req = request(&outcome.collections[0], "Upload");
+        assert!(req.body_file_tus, "tus reads from the file body");
+        let yaml = export_yaml(&outcome.collections[0], WITH_SECRETS);
+        assert!(yaml.contains("tus: true"), "{yaml}");
+        let again = import_yaml(&yaml).expect("re-imports");
+        assert!(request(&again.collections[0], "Upload").body_file_tus);
+
+        // A disabled collection variable keeps its value and its
+        // disabled flag instead of coming back enabled.
+        let root: Value = serde_json::json!({
+            "request": { "variables": [
+                { "name": "host", "value": "https://x.io" },
+                { "name": "legacy", "value": "https://old.io", "enabled": false },
+            ]},
+        });
+        let defaults = defaults_of(&root, &mut Vec::new());
+        assert_eq!(defaults.variables["legacy"], "https://old.io");
+        assert!(defaults.disabled_variables.contains("legacy"));
+        assert!(!defaults.disabled_variables.contains("host"));
+        let mut owner = serde_json::json!({});
+        defaults_into(
+            &mut owner,
+            &defaults,
+            &defaults.variables,
+            &defaults.variable_descriptions,
+        );
+        let vars = owner["request"]["variables"].as_array().unwrap();
+        let legacy = vars.iter().find(|v| v["name"] == "legacy").unwrap();
+        assert_eq!(legacy["enabled"], serde_json::json!(false));
+        let host = vars.iter().find(|v| v["name"] == "host").unwrap();
+        assert!(host.get("enabled").is_none(), "{host}");
     }
 
     #[test]

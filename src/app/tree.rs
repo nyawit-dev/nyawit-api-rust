@@ -46,8 +46,15 @@ pub fn relink_tab(
     let named = |r: &SavedRequest| r.name == tab.title || r.name == tab.url;
     let mut candidates: Vec<&SavedRequest> =
         requests.values().flatten().filter(|r| named(r)).collect();
-    // Prefer the collection the link pointed at, when it still exists.
-    candidates.sort_by_key(|r| r.collection_id != link.0);
+    // The link's own collection is the only place an edited tab may
+    // reattach by resemblance: a same-named request in another
+    // collection is a different file, and attaching there would
+    // overwrite it on the next save. Cross-collection reattachment
+    // (the folder moved, so the collection id changed) is allowed
+    // only when the linked collection is gone entirely and exactly
+    // one request elsewhere matches the tab's content exactly.
+    let own_collection_gone = !requests.contains_key(&link.0);
+    candidates.retain(|r| r.collection_id == link.0 || own_collection_gone);
     // An edited tab matches nothing exactly; score the same-named
     // candidates by how much of the tab they already hold, so the edit
     // lands back in the file it came from even among duplicates that
@@ -68,10 +75,21 @@ pub fn relink_tab(
             + usize::from(r.auth_type == tab.auth_type)
             + usize::from(r.timeout_ms == tab.timeout_ms)
     };
-    let exact = candidates.iter().find(|r| tab.matches_saved(Some(r)));
+    let exact_matches: Vec<&SavedRequest> = candidates
+        .iter()
+        .copied()
+        .filter(|r| tab.matches_saved(Some(r)))
+        .collect();
+    let exact = match exact_matches.as_slice() {
+        [only] => Some(*only),
+        // Several exact matches in the tab's own collection are
+        // interchangeable; across collections they are not proof.
+        [first, ..] if first.collection_id == link.0 => Some(*first),
+        _ => None,
+    };
     let closest = candidates
         .iter()
-        .filter(|r| r.method == tab.method)
+        .filter(|r| r.collection_id == link.0 && r.method == tab.method && r.url == tab.url)
         .fold(None::<(&&SavedRequest, usize)>, |best, r| {
             let score = score(r);
             match best {
@@ -79,9 +97,9 @@ pub fn relink_tab(
                 _ => Some((r, score)),
             }
         })
-        .map(|(r, _)| r);
+        .map(|(r, _)| *r);
     let unique = match candidates.as_slice() {
-        [only] => Some(only),
+        [only] if only.collection_id == link.0 => Some(*only),
         _ => None,
     };
     let found = exact.or(closest).or(unique);
@@ -212,6 +230,12 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
             existing.description.clone_from(&col.description);
             existing.tags.clone_from(&col.tags);
             existing.variables.clone_from(&col.variables);
+            // Replace-import takes the whole collection, defaults
+            // and variable descriptions included — leaving the old
+            // ones behind made the replaced collection keep
+            // settings the import had changed or removed.
+            existing.variable_descriptions.clone_from(&col.variable_descriptions);
+            existing.defaults.clone_from(&col.defaults);
         }
     } else {
         state.collections.push(col.clone());
@@ -800,5 +824,91 @@ mod drop_tests {
         // Corrupt data (a <-> b) must not hang the walk.
         let groups = vec![group("a", "b", false, 0), group("b", "a", false, 0)];
         assert!(!group_is_within(&groups, "a", "zzz"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_import_updates_defaults_and_variable_descriptions() {
+        let dir = crate::test_support::TempDir::new("insert-replace");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let mut first = crate::test_support::sample_collection();
+        first.collection.defaults.variables.insert(
+            "host".into(),
+            "https://old.example".into(),
+        );
+        first
+            .collection
+            .variable_descriptions
+            .insert("host".into(), "old description".into());
+        insert_collection(&mut state, first);
+        let id = state.collections[0].id.clone();
+
+        let mut second = crate::test_support::sample_collection();
+        second.collection.id.clone_from(&id);
+        second.collection.defaults.variables.insert(
+            "host".into(),
+            "https://new.example".into(),
+        );
+        second
+            .collection
+            .variable_descriptions
+            .insert("host".into(), "new description".into());
+        insert_collection(&mut state, second);
+
+        let collection = state.collections.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(
+            collection.defaults.variables["host"], "https://new.example",
+            "defaults follow the replacing import"
+        );
+        assert_eq!(
+            collection.variable_descriptions["host"], "new description",
+            "variable descriptions follow the replacing import"
+        );
+    }
+
+    #[test]
+    fn relink_never_attaches_an_edited_tab_to_another_collection() {
+        let dir = crate::test_support::TempDir::new("relink-scope");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let mut mine = SavedRequest::new_in("mine".into(), "Health".into());
+        mine.id = "mine-req".into();
+        mine.url = "https://x.io/health".into();
+        let mut theirs = SavedRequest::new_in("theirs".into(), "Health".into());
+        theirs.id = "their-req".into();
+        theirs.url = "https://x.io/health".into();
+        state.requests.insert("mine".into(), vec![mine.clone()]);
+        state.requests.insert("theirs".into(), vec![theirs]);
+        state.tabs.open_request(&mine);
+        // The link broke and the tab carries an edit: resemblance to
+        // the other collection's same-named request must not attach
+        // it there, where a save would overwrite that file.
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.saved_as = Some(("mine".into(), "gone".into()));
+            tab.set_url("https://x.io/health".into());
+            tab.reset_body_editor("edited");
+        }
+        let requests = state.requests.clone();
+        assert!(relink_tab(&requests, state.tabs.active_tab_mut()));
+        assert_eq!(
+            state.tabs.active_tab().saved_as,
+            Some(("mine".into(), "mine-req".into())),
+            "reattaches inside its own collection only"
+        );
+
+        // With its own collection gone and only a resembling (not
+        // identical) request elsewhere, it stays unattached.
+        state.requests.remove("mine");
+        state.tabs.active_tab_mut().saved_as = Some(("mine".into(), "gone".into()));
+        let requests = state.requests.clone();
+        assert!(!relink_tab(&requests, state.tabs.active_tab_mut()));
+        assert_eq!(
+            state.tabs.active_tab().saved_as,
+            Some(("mine".into(), "gone".into()))
+        );
     }
 }

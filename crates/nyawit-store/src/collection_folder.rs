@@ -170,6 +170,72 @@ fn folder_name(root: &Path) -> String {
         .unwrap_or_else(|| "Collection".to_owned())
 }
 
+/// The marker's ignore list (`extensions.bruno.ignore` in
+/// `opencollection.yml`, `ignore` in `bruno.json`), normalized to
+/// `/`-separated relative paths. An unreadable or unparseable marker
+/// yields no entries here; the readers that need the marker itself
+/// report that failure on their own path.
+fn ignore_entries(root: &Path) -> Vec<String> {
+    let normalize = |entry: &str| {
+        entry
+            .replace('\\', "/")
+            .trim()
+            .trim_start_matches("./")
+            .trim_matches('/')
+            .to_owned()
+    };
+    let yml = root.join(OPENCOLLECTION_YML);
+    if yml.is_file() {
+        let Ok(text) = fs::read_to_string(&yml) else {
+            return Vec::new();
+        };
+        let Ok(doc) = crate::yaml_from_str::<serde_json::Value>(&text) else {
+            return Vec::new();
+        };
+        return doc
+            .pointer("/extensions/bruno/ignore")
+            .and_then(|v| v.as_array())
+            .map_or_else(Vec::new, |list| {
+                list.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(normalize)
+                    .filter(|e| !e.is_empty())
+                    .collect()
+            });
+    }
+    let json = root.join(BRUNO_JSON);
+    let Ok(text) = fs::read_to_string(&json) else {
+        return Vec::new();
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    doc.get("ignore")
+        .and_then(|v| v.as_array())
+        .map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(|v| v.as_str())
+                .map(normalize)
+                .filter(|e| !e.is_empty())
+                .collect()
+        })
+}
+
+/// Whether the `/`-separated path `relative` (below the collection
+/// root) is covered by the marker's ignore list: an entry naming the
+/// path itself or an ancestor folder covers it, and a bare-name entry
+/// (`node_modules`, `.git`) covers that name at any depth, as Bruno
+/// reads its own list.
+fn is_ignored(entries: &[String], relative: &str) -> bool {
+    entries.iter().any(|entry| {
+        relative == entry
+            || relative
+                .strip_prefix(entry.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+            || (!entry.contains('/') && relative.split('/').any(|part| part == entry))
+    })
+}
+
 /// Every text file of a collection folder as `(relative path, text)`
 /// pairs in walk order — the input shape of `nyawit_formats`' project
 /// importer. Only `.yml` / `.yaml` / `.json` / legacy `.bru` files are
@@ -178,7 +244,12 @@ fn folder_name(root: &Path) -> String {
 /// skipped rather than failing the whole collection.
 fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
     const PARALLEL_FROM: usize = 64;
-    fn collect(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
+    fn collect(
+        dir: &Path,
+        root: &Path,
+        ignore: &[String],
+        out: &mut Vec<(String, PathBuf)>,
+    ) -> Result<()> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
             .map_err(|e| CollectionFolderError::io("read", dir, e))?
             .flatten()
@@ -189,26 +260,29 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
             if path.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    collect(&path, root, out)?;
+                    collect(&path, root, ignore, out)?;
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("yml" | "yaml" | "json" | "bru")
             ) {
-                let relative = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
                 out.push((relative, path));
             }
         }
         Ok(())
     }
     let mut paths = Vec::new();
-    collect(root, root, &mut paths)?;
+    collect(root, root, &ignore_entries(root), &mut paths)?;
     // Reading thousands of small files one by one is mostly waiting on
     // the filesystem (on Windows, on the antivirus too): read them in
     // parallel, keeping walk order, skipping non-UTF-8 as before.
@@ -244,57 +318,96 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
     Ok(files)
 }
 
-/// The relative paths of every collection file under `root` — YAML and
-/// legacy `.bru` (VCS and local state directories excluded) — the set a
-/// write manages, and therefore the set stale-file cleanup may remove
-/// from. A `.bru` file in the set is one the YAML tree replaces: that
-/// removal is the format migration.
+/// The relative paths of every file under `root` a write manages —
+/// and therefore the only set stale-file cleanup may remove from.
+/// A file is managed only when it is recognizably the collection's
+/// own: the marker, a parseable `folder.yml`, a parseable environment
+/// under `environments/`, or a request the importer would read
+/// (YAML or legacy `.bru`; a `.bru` in the set is one the YAML tree
+/// replaces — that removal is the format migration). Anything else
+/// that happens to live in the folder — a `docker-compose.yml`, a
+/// Bruno app, a request kind the importer cannot read, a file that
+/// no longer parses — is not the write's to delete: a save must
+/// never destroy a file it did not load. Ignored paths (the
+/// marker's ignore list) are likewise left entirely alone.
 fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
-    fn collect(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
+    fn collect(dir: &Path, root: &Path, ignore: &[String], out: &mut BTreeSet<String>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
             if path.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    collect(&path, root, out);
+                    collect(&path, root, ignore, out);
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("yml" | "yaml" | "bru")
-            ) && !is_app_file(&path)
+            ) && is_managed_file(&path, &relative)
             {
-                out.insert(
-                    path.strip_prefix(root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                );
+                out.insert(relative);
             }
         }
     }
     let mut files = BTreeSet::new();
-    collect(root, root, &mut files);
+    collect(root, root, &ignore_entries(root), &mut files);
     files
 }
 
-/// Whether the YAML file at `path` is a Bruno app (`info.type: app`):
-/// a standalone HTML/JS file in the collection, not a request. Apps are
-/// not the tree exporter's to write, so a save must never remove one as
-/// stale — they are excluded from the managed set.
-fn is_app_file(path: &Path) -> bool {
-    if !matches!(
-        path.extension().and_then(|ext| ext.to_str()),
-        Some("yml" | "yaml")
-    ) {
-        return false;
+/// Whether the file at `relative` below a collection root is one a
+/// write manages (see [`managed_yaml_files`]): recognizably the
+/// collection's own and parseable as what it claims to be.
+fn is_managed_file(path: &Path, relative: &str) -> bool {
+    if relative == OPENCOLLECTION_YML {
+        return true;
     }
+    let name = relative.rsplit('/').next().unwrap_or(relative);
     let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
-    app_name_of(&text).is_some()
+    if relative.starts_with("environments/") {
+        // An environment document: YAML naming itself or listing
+        // variables, or a `.bru` file with a `vars` block. A broken
+        // or foreign file here survives the save that could not
+        // have loaded it.
+        if name.ends_with(".bru") {
+            return bru::parse_blocks(&text)
+                .iter()
+                .any(|block| block.name == "vars" || block.name.starts_with("vars:"));
+        }
+        return crate::yaml_from_str::<serde_json::Value>(&text).is_ok_and(|doc| {
+            doc.get("name").is_some_and(|n| n.is_string())
+                || doc.get("variables").is_some_and(|v| v.is_array())
+                || doc
+                    .get("info")
+                    .and_then(|info| info.get("type"))
+                    .and_then(|t| t.as_str())
+                    == Some("environment")
+        });
+    }
+    match name {
+        "folder.yml" | "folder.yaml" => {
+            crate::yaml_from_str::<serde_json::Value>(&text).is_ok_and(|doc| {
+                doc.get("info").is_some_and(|info| {
+                    info.get("type").and_then(|t| t.as_str()) == Some("folder")
+                        || info.get("name").is_some_and(|n| n.is_string())
+                })
+            })
+        }
+        "collection.bru" | "folder.bru" => !bru::parse_blocks(&text).is_empty(),
+        _ if name.ends_with(".bru") => scan_bru_stub(&text).is_some(),
+        _ => scan_yaml_stub(&text).is_some(),
+    }
 }
 
 /// The app name a YAML document declares, when it is a Bruno app file
@@ -336,7 +449,12 @@ pub enum CollectionFileKind {
 /// order. Hidden/VCS directories and `environments/` are skipped, as
 /// they are for requests.
 pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
-    fn collect(dir: &Path, root: &Path, out: &mut Vec<CollectionFileEntry>) {
+    fn collect(
+        dir: &Path,
+        root: &Path,
+        ignore: &[String],
+        out: &mut Vec<CollectionFileEntry>,
+    ) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -346,20 +464,23 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str())
-                    && !name.starts_with('.')
-                    && !(dir == root && name == "environments")
-                {
-                    collect(&path, root, out);
-                }
-                continue;
-            }
             let relative = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
+            if path.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && !(dir == root && name == "environments")
+                {
+                    collect(&path, root, ignore, out);
+                }
+                continue;
+            }
             match path.extension().and_then(|ext| ext.to_str()) {
                 Some("js") => out.push(CollectionFileEntry {
                     relative,
@@ -387,7 +508,7 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
         }
     }
     let mut out = Vec::new();
-    collect(root, root, &mut out);
+    collect(root, root, &ignore_entries(root), &mut out);
     out
 }
 
@@ -395,25 +516,58 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
 /// the collection root) to the marker's ignore list, so the folder is
 /// left out of the collection from then on. The files stay on disk.
 pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
+    // A marker that does not parse is refused, never rewritten from
+    // an empty document: that would erase the collection's name,
+    // variables and defaults to add one ignore entry.
+    let unreadable = |path: &Path, why: String| CollectionFolderError::Unreadable {
+        path: path.display().to_string(),
+        why,
+    };
     let yml = root.join(OPENCOLLECTION_YML);
     if yml.is_file() {
         let text =
             fs::read_to_string(&yml).map_err(|e| CollectionFolderError::io("read", &yml, e))?;
-        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
-        let ignore = doc
+        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text)
+            .map_err(|e| unreadable(&yml, format!("couldn't parse the marker: {e}")))?;
+        if !doc.is_object() {
+            return Err(unreadable(
+                &yml,
+                "the marker is not a YAML mapping".to_owned(),
+            ));
+        }
+        if doc.pointer("/extensions/bruno/ignore").is_none() {
+            // Seed the defaults Bruno writes, keeping any other
+            // extensions the marker already carries.
+            if doc.get("extensions").is_some_and(|v| !v.is_object())
+                || doc
+                    .pointer("/extensions/bruno")
+                    .is_some_and(|v| !v.is_object())
+            {
+                return Err(unreadable(
+                    &yml,
+                    "extensions.bruno is not a mapping".to_owned(),
+                ));
+            }
+            if !doc["extensions"].is_object() {
+                doc["extensions"] = serde_json::json!({});
+            }
+            if !doc["extensions"]["bruno"].is_object() {
+                doc["extensions"]["bruno"] = serde_json::json!({});
+            }
+            doc["extensions"]["bruno"]["ignore"] =
+                serde_json::json!(["node_modules", ".git"]);
+        }
+        let Some(list) = doc
             .pointer_mut("/extensions/bruno/ignore")
-            .and_then(|v| v.as_array_mut());
-        match ignore {
-            Some(list) => {
-                if !list.iter().any(|v| v.as_str() == Some(relative)) {
-                    list.push(serde_json::Value::String(relative.to_owned()));
-                }
-            }
-            None => {
-                doc["extensions"] = serde_json::json!({
-                    "bruno": { "ignore": ["node_modules", ".git", relative] }
-                });
-            }
+            .and_then(|v| v.as_array_mut())
+        else {
+            return Err(unreadable(
+                &yml,
+                "extensions.bruno.ignore is not a list".to_owned(),
+            ));
+        };
+        if !list.iter().any(|v| v.as_str() == Some(relative)) {
+            list.push(serde_json::Value::String(relative.to_owned()));
         }
         let text = serde_yaml_bw::to_string(&doc).expect("plain data always serializes");
         return atomic_write(&yml, &text);
@@ -421,17 +575,22 @@ pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
     let json = root.join(BRUNO_JSON);
     let text =
         fs::read_to_string(&json).map_err(|e| CollectionFolderError::io("read", &json, e))?;
-    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    let list = doc
-        .get_mut("ignore")
-        .and_then(|v| v.as_array_mut())
-        .map(|list| {
-            if !list.iter().any(|v| v.as_str() == Some(relative)) {
-                list.push(serde_json::Value::String(relative.to_owned()));
-            }
-        });
-    if list.is_none() {
-        doc["ignore"] = serde_json::json!(["node_modules", ".git", relative]);
+    let mut doc: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| unreadable(&json, format!("couldn't parse the marker: {e}")))?;
+    if !doc.is_object() {
+        return Err(unreadable(
+            &json,
+            "the marker is not a JSON object".to_owned(),
+        ));
+    }
+    if doc.get("ignore").is_none() {
+        doc["ignore"] = serde_json::json!(["node_modules", ".git"]);
+    }
+    let Some(list) = doc.get_mut("ignore").and_then(|v| v.as_array_mut()) else {
+        return Err(unreadable(&json, "ignore is not a list".to_owned()));
+    };
+    if !list.iter().any(|v| v.as_str() == Some(relative)) {
+        list.push(serde_json::Value::String(relative.to_owned()));
     }
     let text = serde_json::to_string_pretty(&doc).expect("plain data always serializes");
     atomic_write(&json, &text)
@@ -816,20 +975,28 @@ pub struct RequestMeta {
 /// project importer uses. Only directory entries are listed (the walk
 /// stops at the first `.bru` request); no file is read.
 fn is_legacy_bru(root: &Path) -> bool {
-    fn walk(dir: &Path, is_root: bool) -> bool {
+    fn walk(dir: &Path, root: &Path, ignore: &[String], is_root: bool) -> bool {
         let Ok(entries) = fs::read_dir(dir) else {
             return false;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
             if path.is_dir() {
                 if is_root && name == "environments" {
                     continue;
                 }
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
-                    && walk(&path, false)
+                    && walk(&path, root, ignore, false)
                 {
                     return true;
                 }
@@ -844,7 +1011,7 @@ fn is_legacy_bru(root: &Path) -> bool {
     if root.join(OPENCOLLECTION_YML).is_file() {
         return false;
     }
-    walk(root, true)
+    walk(root, root, &ignore_entries(root), true)
 }
 
 /// Whether `root` is a legacy `.bru` collection folder (see
@@ -874,16 +1041,24 @@ pub struct BruFolderInfo {
 /// Counts the `.bru` files of the legacy folder at `root`, or `None`
 /// when it is not a legacy `.bru` folder at all.
 pub fn legacy_bru_info(root: &Path) -> Option<BruFolderInfo> {
-    fn walk(dir: &Path, root: &Path, info: &mut BruFolderInfo) {
+    fn walk(dir: &Path, root: &Path, ignore: &[String], info: &mut BruFolderInfo) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
             if path.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    walk(&path, root, info);
+                    walk(&path, root, ignore, info);
                 }
             } else if path.extension().and_then(|ext| ext.to_str()) == Some("bru") {
                 info.bru_files += 1;
@@ -907,7 +1082,7 @@ pub fn legacy_bru_info(root: &Path) -> Option<BruFolderInfo> {
         request_files: 0,
         environment_files: 0,
     };
-    walk(root, root, &mut info);
+    walk(root, root, &ignore_entries(root), &mut info);
     Some(info)
 }
 
@@ -951,6 +1126,11 @@ pub struct BruMigrationReport {
     /// folder (Bruno keeps them in local app data), so the caller
     /// stores these locally instead of losing them.
     pub environments_read: Vec<AppEnvironment>,
+    /// What the importer could not read (a broken or unsupported
+    /// file): those files stay on disk untouched — the write never
+    /// removes a file it did not load — and the caller surfaces
+    /// these instead of reporting a clean migration.
+    pub warnings: Vec<String>,
 }
 
 /// Migrates the legacy `.bru` folder at `root` to `OpenCollection`
@@ -975,6 +1155,7 @@ pub fn migrate_legacy_bru(
             yaml_files: 0,
             bru_files_removed: 0,
             environments_read: Vec::new(),
+            warnings: Vec::new(),
         });
     };
     progress(BruMigrationProgress {
@@ -984,6 +1165,10 @@ pub fn migrate_legacy_bru(
         current: String::new(),
     });
     let outcome = read(root)?;
+    // Files that failed to import are not in the tree the write
+    // produces; the managed-set rule keeps them on disk, and the
+    // warnings ride the report so the caller can say so.
+    let warnings = outcome.warnings.clone();
     let imported = outcome.collections.into_iter().next().ok_or_else(|| {
         CollectionFolderError::Unreadable {
             path: root.display().to_string(),
@@ -1057,6 +1242,7 @@ pub fn migrate_legacy_bru(
         yaml_files: written,
         bru_files_removed: removed,
         environments_read: outcome.environments,
+        warnings,
     })
 }
 
@@ -1304,12 +1490,21 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         })
         .collect();
     entries.sort();
+    let ignore = ignore_entries(root);
     let mut group_names: Vec<String> = Vec::new();
     let mut request_paths: Vec<PathBuf> = Vec::new();
     for (path, is_dir) in entries {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let relative = if chain.is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{name}", chain.join("/"))
+        };
+        if is_ignored(&ignore, &relative) {
+            continue;
+        }
         if is_dir {
             if chain.is_empty() && name == "environments" {
                 continue;
@@ -2548,9 +2743,13 @@ fn write_scoped_inner(
         old_set.retain(|path| !path.starts_with("environments/"));
     }
 
+    let ignore = ignore_entries(root);
     let mut changed = 0;
     for (relative, text) in &tree {
-        if !in_scope(relative) || preserve_paths.contains(relative) {
+        if !in_scope(relative)
+            || preserve_paths.contains(relative)
+            || (relative != OPENCOLLECTION_YML && is_ignored(&ignore, relative))
+        {
             continue;
         }
         let path = root.join(relative);
@@ -3970,5 +4169,151 @@ mod tests {
         let outcome = read(&root).unwrap();
         assert!(outcome.collections[0].requests[0].bearer_token.is_empty());
         assert!(!root.join(".nyawit").exists());
+    }
+
+    #[test]
+    fn an_ignored_folder_is_not_read_and_its_files_survive_a_save() {
+        let dir = TempDir::new("collection-folder-ignore");
+        let root = dir.path().join("demo");
+        create(&root, "Demo").unwrap();
+        let mut collection = Collection::new("Demo".to_owned());
+        collection.id = "col".to_owned();
+        write(
+            &root,
+            &collection,
+            &[],
+            &[sample_request()],
+            Some(&[]),
+            ExportOptions::default(),
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("archive")).unwrap();
+        fs::write(
+            root.join("archive/old.yml"),
+            "info:\n  name: Old\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: https://x.io/old\n",
+        )
+        .unwrap();
+        ignore_path(&root, "archive").unwrap();
+
+        // Neither the full read nor the lazy scan sees it.
+        let outcome = read(&root).unwrap();
+        assert_eq!(outcome.collections[0].requests.len(), 1);
+        assert!(
+            outcome.collections[0]
+                .all_requests()
+                .iter()
+                .all(|r| r.name != "Old")
+        );
+        let shallow = read_shallow(&root).unwrap();
+        assert!(shallow.outcome.collections[0].groups.is_empty());
+        assert!(index_metadata(&root).iter().all(|m| m.name != "Old"));
+
+        // And the next save leaves its files exactly as they were.
+        let before = fs::read_to_string(root.join("archive/old.yml")).unwrap();
+        write(
+            &root,
+            &collection,
+            &[],
+            &[sample_request()],
+            Some(&[]),
+            ExportOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("archive/old.yml")).unwrap(),
+            before
+        );
+        let marker = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap();
+        assert!(marker.contains("archive"), "{marker}");
+    }
+
+    #[test]
+    fn a_save_never_deletes_foreign_or_broken_files() {
+        let dir = TempDir::new("collection-folder-foreign");
+        let root = dir.path().join("demo");
+        create(&root, "Demo").unwrap();
+        let mut collection = Collection::new("Demo".to_owned());
+        collection.id = "col".to_owned();
+        write(
+            &root,
+            &collection,
+            &[],
+            &[sample_request()],
+            Some(&[sample_env()]),
+            ExportOptions::default(),
+        )
+        .unwrap();
+        // A neighbour's compose file, a request file that no longer
+        // parses, a broken .bru and a broken environment: none of
+        // them was loaded, so none of them is the save's to delete.
+        fs::write(
+            root.join("docker-compose.yml"),
+            "services:\n  db:\n    image: postgres\n",
+        )
+        .unwrap();
+        fs::write(root.join("broken.yml"), "info: [unclosed\n").unwrap();
+        fs::write(root.join("broken.bru"), "this is not a bru file {{{").unwrap();
+        fs::write(root.join("environments/broken.yml"), "name: [unclosed\n").unwrap();
+        write(
+            &root,
+            &collection,
+            &[],
+            &[sample_request()],
+            Some(&[sample_env()]),
+            ExportOptions::default(),
+        )
+        .unwrap();
+        for kept in [
+            "docker-compose.yml",
+            "broken.yml",
+            "broken.bru",
+            "environments/broken.yml",
+        ] {
+            assert!(root.join(kept).is_file(), "{kept} survives the save");
+        }
+    }
+
+    #[test]
+    fn ignore_refuses_a_marker_that_does_not_parse() {
+        let dir = TempDir::new("collection-folder-ignore-corrupt");
+        let root = dir.path().join("demo");
+        fs::create_dir_all(&root).unwrap();
+        let corrupt = "info: [unclosed\n";
+        fs::write(root.join(OPENCOLLECTION_YML), corrupt).unwrap();
+        assert!(ignore_path(&root, "archive").is_err());
+        assert_eq!(
+            fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap(),
+            corrupt,
+            "the marker is left exactly as it was"
+        );
+    }
+
+    #[test]
+    fn migration_reports_unreadable_files_and_leaves_them_on_disk() {
+        let dir = TempDir::new("collection-folder-bru-migrate-warnings");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+        fs::write(root.join("broken.bru"), "not a request at all {{{").unwrap();
+        let report = migrate_legacy_bru(&root, &mut |_| {}).unwrap();
+        assert_eq!(report.requests, 1);
+        assert!(
+            !report.warnings.is_empty(),
+            "the unreadable file is reported: {report:?}"
+        );
+        assert!(
+            root.join("broken.bru").is_file(),
+            "and stays on disk untouched"
+        );
+        assert!(!root.join("ping.bru").exists(), "the migrated one goes");
     }
 }

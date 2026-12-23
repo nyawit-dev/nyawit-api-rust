@@ -249,6 +249,14 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
     };
     let name = collection.name.clone();
     let imported = crate::app::tree::collection_from_state(state, collection);
+    // Only this collection's environments (plus the workspace
+    // globals) ride along: another collection's folder environments
+    // — secrets included — are not this export's to carry.
+    let environments: Vec<_> = state
+        .scoped_environments(Some(col_id))
+        .into_iter()
+        .cloned()
+        .collect();
     let options = crate::services::import::ExportOptions {
         include_secrets: state.sidebar.export_include_secrets,
     };
@@ -258,7 +266,7 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
             "Export Postman Collection",
             crate::services::import::postman::export_with_environments(
                 &imported,
-                &state.environments,
+                &environments,
                 options,
             ),
         ),
@@ -276,13 +284,13 @@ fn export_collection(state: &mut AppState, col_id: &str, format: Format) -> Task
             &["yml", "yaml"],
             crate::services::import::export_yaml_with_environments(
                 &imported,
-                &state.environments,
+                &environments,
                 options,
             ),
         ),
         Format::Project => save_project_tree(nyawit_formats::import::project::export_project(
             &imported,
-            &state.environments,
+            &environments,
             options,
         )),
     }
@@ -359,23 +367,28 @@ fn write_tree(root: &std::path::Path, files: &[(String, String)]) -> std::io::Re
 fn exported(state: &AppState, col_id: &str, format: Format) -> Option<(String, String)> {
     let collection = state.collections.iter().find(|c| c.id == col_id)?;
     let imported = crate::app::tree::collection_from_state(state, collection);
+    let environments: Vec<_> = state
+        .scoped_environments(Some(col_id))
+        .into_iter()
+        .cloned()
+        .collect();
     let options = crate::services::import::ExportOptions {
         include_secrets: state.sidebar.export_include_secrets,
     };
     let text = match format {
         Format::Postman => crate::services::import::postman::export_with_environments(
             &imported,
-            &state.environments,
+            &environments,
             options,
         ),
         Format::Nyawit => crate::services::import::native_export(&imported, options),
         Format::BrunoYaml => crate::services::import::export_yaml_with_environments(
             &imported,
-            &state.environments,
+            &environments,
             options,
         ),
         Format::Project => {
-            nyawit_formats::import::project::export_project(&imported, &state.environments, options)
+            nyawit_formats::import::project::export_project(&imported, &environments, options)
                 .into_iter()
                 .map(|(path, content)| format!("{path}\n{content}"))
                 .collect::<Vec<_>>()
@@ -399,12 +412,17 @@ pub(super) fn share_export(
     };
     let name = collection.name.clone();
     let imported = crate::app::tree::collection_from_state(state, collection);
+    let environments: Vec<_> = state
+        .scoped_environments(Some(col_id))
+        .into_iter()
+        .cloned()
+        .collect();
     let options = crate::services::import::ExportOptions::default();
     match format {
         ShareFormat::Zip => {
             let mut files = crate::services::import::export_opencollection_tree(
                 &imported,
-                &state.environments,
+                &environments,
                 options,
             );
             // App and JS files ride along, as they do in Bruno's ZIP.
@@ -426,7 +444,7 @@ pub(super) fn share_export(
             &["yml", "yaml"],
             crate::services::import::export_yaml_with_environments(
                 &imported,
-                &state.environments,
+                &environments,
                 options,
             ),
         ),
@@ -435,7 +453,7 @@ pub(super) fn share_export(
             "Export Postman Collection",
             crate::services::import::postman::export_with_environments(
                 &imported,
-                &state.environments,
+                &environments,
                 options,
             ),
         ),
@@ -1300,5 +1318,52 @@ mod tests {
             "a path escaping the picked folder is refused"
         );
         assert!(!root.parent().unwrap().join("evil.json").exists());
+    }
+
+    #[test]
+    fn an_export_carries_only_its_own_collections_environments() {
+        let dir = TempDir::new("export-scoped-envs");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let collection = crate::test_support::sample_collection();
+        crate::app::tree::insert_collection(&mut state, collection);
+        let id = state.collections[0].id.clone();
+        let env = |id: &str, name: &str, value: &str| {
+            crate::domain::environment::AppEnvironment {
+                id: id.into(),
+                name: name.into(),
+                variables: [("apiKey".to_owned(), value.to_owned())].into(),
+                is_active: false,
+                var_meta: Default::default(),
+                extends: None,
+            }
+        };
+        // Another collection's folder environment, secrets and all,
+        // plus a workspace-global one that may ride along.
+        state
+            .environments
+            .push(env("other-env", "Other", "other-secret-value"));
+        state.folder_environments.insert(
+            "other-env".into(),
+            dir.path().join("other-collection"),
+        );
+        state
+            .environments
+            .push(env("global-env", "Globalish", "global-value"));
+        state.sidebar.export_include_secrets = true;
+        for format in [
+            super::Format::Postman,
+            super::Format::BrunoYaml,
+            super::Format::Project,
+        ] {
+            let text = super::exported(&state, &id, format).unwrap().1;
+            assert!(
+                !text.contains("other-secret-value"),
+                "{format:?} must not carry another collection's environment"
+            );
+            assert!(
+                text.contains("global-value"),
+                "{format:?} still carries the workspace global"
+            );
+        }
     }
 }

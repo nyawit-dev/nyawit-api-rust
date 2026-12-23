@@ -196,3 +196,59 @@ fn ignore_folder_writes_marker_and_leaves_tree() {
     assert!(marker.contains("users"), "{marker}");
     assert!(root.join("users").exists(), "files stay");
 }
+
+#[test]
+fn remove_closes_its_environments_and_refuses_dirty_tabs() {
+    let (mut state, _dir) = app();
+    send(&mut state, SidebarMsg::NewCollection);
+    let collection_id = state.collections[0].id.clone();
+    let root = state.folder_collections[&collection_id].clone();
+    // A folder environment of this collection, and a dirty tab of it.
+    state.environments.push(crate::domain::environment::AppEnvironment {
+        id: "col-env".into(),
+        name: "ColEnv".into(),
+        variables: [("apiKey".to_owned(), "col-secret".to_owned())].into(),
+        is_active: false,
+        var_meta: Default::default(),
+        extends: None,
+    });
+    state
+        .folder_environments
+        .insert("col-env".into(), root.clone());
+    let mut request =
+        crate::domain::collection::SavedRequest::new_in(collection_id.clone(), "Health".into());
+    request.id = "req".into();
+    request.url = "https://x.io/health".into();
+    state
+        .requests
+        .insert(collection_id.clone(), vec![request.clone()]);
+    state.tabs.open_request(&request);
+    state.tabs.active_tab_mut().set_url("https://x.io/changed".into());
+    state.tabs.active_tab_mut().modified = true;
+
+    send(
+        &mut state,
+        SidebarMsg::RemoveCollectionAsked(collection_id.clone()),
+    );
+    send(&mut state, SidebarMsg::RemoveCollectionConfirmed);
+    assert!(
+        state.collections.iter().any(|c| c.id == collection_id),
+        "a dirty tab blocks the removal instead of being closed silently"
+    );
+
+    // Discard the edit; now the removal goes through and takes the
+    // collection's environment with it (not left as a global).
+    state.tabs.active_tab_mut().set_url("https://x.io/health".into());
+    state.tabs.active_tab_mut().modified = false;
+    send(
+        &mut state,
+        SidebarMsg::RemoveCollectionAsked(collection_id.clone()),
+    );
+    send(&mut state, SidebarMsg::RemoveCollectionConfirmed);
+    assert!(!state.collections.iter().any(|c| c.id == collection_id));
+    assert!(
+        !state.environments.iter().any(|e| e.id == "col-env"),
+        "the folder environment closes with its collection"
+    );
+    assert!(!state.folder_environments.contains_key("col-env"));
+}

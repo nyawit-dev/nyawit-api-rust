@@ -688,6 +688,7 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
                     yaml_files: 0,
                     bru_files_removed: 0,
                     environments: Vec::new(),
+                    warnings: Vec::new(),
                 };
                 let mut result = Ok(());
                 for (folder_index, path) in paths.iter().enumerate() {
@@ -712,6 +713,7 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
                             summary.yaml_files += report.yaml_files;
                             summary.bru_files_removed += report.bru_files_removed;
                             summary.environments.extend(report.environments_read);
+                            summary.warnings.extend(report.warnings);
                         }
                         Err(e) => {
                             result = Err(format!("{}: {e}", path.display()));
@@ -764,10 +766,17 @@ fn finish_bru_migration(
             return Task::none();
         }
     };
-    let status = format!(
+    let mut status = format!(
         "Migrated {} .bru files to YAML ({} requests, {} YAML files).",
         summary.bru_files_removed, summary.requests, summary.yaml_files
     );
+    if !summary.warnings.is_empty() {
+        status.push_str(&format!(
+            " {} file(s) couldn't be imported and stayed untouched: {}",
+            summary.warnings.len(),
+            summary.warnings.join("; ")
+        ));
+    }
     let environments = summary.environments;
     let task = match pending {
         BruOpenAction::CollectionFolder(path) => {
