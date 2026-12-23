@@ -77,20 +77,38 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 
 ## Why Nyawit API
 
-| | Nyawit API | Postman | Bruno |
-|---|---|---|---|
-| Price | Free forever | Freemium / $14mo | Free |
-| Install size | ~30 MB | ~350 MB | ~100 MB |
-| No account | Yes | No | Yes |
-| Zero telemetry | Yes | No | Yes |
-| Native GUI (no webview) | Yes | No | No |
-| Native HTTP (no CORS) | Yes | No | No |
-| WebSocket support | Yes | Yes | No |
-| Git for collections | Yes (local + remote) | No | Yes |
-| Command palette | Yes | Yes | Yes |
-| Pre/post scripts | Yes (JavaScript, plus assertions) | Yes | Yes |
-| Command line runner | Yes (`nyawit-cli`) | Yes (Newman) | Yes (Bruno CLI) |
-| Large response viewer | Yes | No | No |
+Nyawit API is a fork of [Rustman](https://github.com/rust-man-org/rustman)
+(MIT), kept connected to upstream so Rustman's improvements keep flowing
+in. The table below compares Nyawit API with its upstream and with the two
+clients most people come from.
+
+| | Nyawit API | Rustman (upstream) | Postman | Bruno |
+|---|---|---|---|---|
+| Price | Free forever | Free | Freemium / $14mo | Free |
+| Install size | ~30 MB | ~30 MB | ~350 MB | ~100 MB |
+| No account | Yes | Yes | No | Yes |
+| Zero telemetry | Yes | Yes | No | Yes |
+| Native GUI (no webview) | Yes | Yes | No | No |
+| Native HTTP (no CORS) | Yes | Yes | No | No |
+| Collection format | Bruno/OpenCollection YAML, opens in Bruno directly | Own SQLite storage | Cloud / JSON export | `.bru` / YAML files |
+| WebSocket / SSE / gRPC | Yes, incl. gRPC streaming | WebSocket | Yes | No |
+| Git for collections | Yes (workspace, collection and hybrid, Bruno's three ways) | Yes | No | Yes |
+| Command palette | Yes | Yes | Yes | Yes |
+| Pre/post scripts | Yes (JavaScript `bru.*`/`pm.*`, plus assertions) | Own scripting language | Yes | Yes |
+| Command line runner | Yes (`nyawit-cli`) | Yes | Yes (Newman) | Yes (Bruno CLI) |
+| Large files and responses | Streamed to/from disk, minimal RAM | In memory | No | No |
+| AI agents (MCP) | Yes, off by default, per-collection permission | No | No | No |
+| Editor | nyawit-editor-components, app-themed | syntect-based | Monaco | CodeMirror |
+
+What Nyawit API adds over upstream Rustman: the Bruno workspace/collection
+model with two-way Bruno interoperability and optional `.bru` migration,
+Postman-standard body types, full JavaScript scripting, the Android
+Studio-style Git UI with a Zed-style Log graph, MCP for AI agents inside
+collections you check, encrypted environment secrets, giant-file streaming,
+and the responsive tab/pane UI. What stays Rustman's: the native iced GUI,
+the reqwest engine, no account, no telemetry, and the MIT licence of the
+upstream parts (the linked nyawit-editor-components library is GPL-3.0-or-later,
+so combined binaries follow GPL obligations).
 
 ## Features
 
