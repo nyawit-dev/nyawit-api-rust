@@ -99,20 +99,20 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 - **Native GUI.** Built with [iced](https://github.com/iced-rs/iced) and drawn with wgpu. No webview and no Electron.
 - **The 0.4.0 layout.** Underline tabs, one URL field with the method inside it, and the response status, time and size in the response tab bar. Loading and error states have a Retry button. The title bar has a search box; **Use system title bar** in Settings → General switches to your desktop's window frame.
 - **Command palette.** Ctrl/Cmd+K (or Ctrl/Cmd+P) searches open tabs, saved requests, history and commands, shown in groups.
-- **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, Shortcuts, and About (version and updates).
-- **Themes.** Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized and Light, picked from preview cards in Settings → Appearance.
+- **Settings pages.** General (title bar, request timeout, global scripts), Appearance (theme, layout, zoom), Network & TLS, Git, AI / MCP, Shortcuts, and About (version and updates).
+- **Themes.** Nine themes (Violet, Amber, Midnight, Nord, Dracula, Kanagawa, Solarized, Light and Hutan Malam), picked from preview cards in Settings → Appearance. The whole window, title bar included, follows the active theme.
 - **Sessions.** Open tabs, unsaved edits included, come back on the next launch with the layout, split, zoom and sidebar. The session is written when you save it manually (Ctrl/Cmd+Shift+S or **Save Session** in the command palette) and when the app exits — there is no background autosave timer, and unsaved request edits stay unsaved until you save the request.
 - **Portable Linux build.** No WebKitGTK, GTK or pdfium dependency, so one binary runs on Debian, Arch, NixOS, immutable distros and minimal systems. HTML responses show as readable text.
 
 ### Requests and responses
 
 - **HTTP through reqwest.** No browser CORS limits. gzip, deflate, brotli and zstd responses are decoded, and the response keeps its real `Content-Encoding`, `Content-Length` and size on the wire. The response header shows how many redirects were followed.
-- **Large responses.** Bodies up to 10 MB are kept; past that, the first 10 MB is shown. The viewer pages through the body, and search covers all of it.
+- **Large responses.** Responses stream to disk in small reused chunks with a capped in-memory preview, so even a 100 GB response needs little RAM. The viewer pages through the body, search covers all of it, and downloads can resume with Range where the server supports it.
 - **Network & TLS.** Send HTTP/1.1 only, ignore certificate errors (the status bar shows a **TLS checks off** chip while that is on), or force TLS 1.2 or 1.3.
 - **Timeout.** Settings → General → Request timeout applies to every request. The default is 30 s.
 - **Auth.** Bearer, Basic, API key (header or query), Cookie, JWT (HS256), and OAuth2 (authorization code + PKCE in the browser, device code, client-credentials and password grants, refresh-token storage in a local-only token store with auto-renew, manual refresh, and token revocation).
-- **Bodies.** JSON, Text, GraphQL (query and variables), and forms. A form goes out URL-encoded, or as multipart once a field holds a file; the file gets a Content-Type guessed from its extension. A text body is sent as `text/plain` unless you set a `Content-Type`.
-- **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. The URL bar shows the expanded URL under the field.
+- **Bodies, the Postman way.** `none`, `form-data` (text and file fields mixed in one multipart request), `x-www-form-urlencoded`, `raw` (JSON, XML, text, HTML or JavaScript, with `//` and `/* */` comments stripped from raw JSON before sending), `binary` (one file streamed from disk as the whole body, tus resume where supported), and GraphQL with separate Query and Variables panes split by a draggable divider.
+- **Environment variables.** `{{variable}}` from the active environment works in the URL, params, headers, auth fields, form fields, the body and WebSocket URLs. Hover any `{{variable}}` to see and edit its value; typing `{{` never steals focus, and a long URL scrolls with the cursor so its end stays reachable and copyable.
 - **GraphQL subscriptions.** Write a `subscription { … }` operation in a GraphQL body and hit **Subscribe**: it runs over WebSocket against the same endpoint (`http(s)://` becomes `ws(s)://`), speaking modern `graphql-ws` or the legacy Apollo `subscriptions-transport-ws` dialect (toggle beside the button). Variables and `{{environment}}` expansion work as for a send, enabled header rows ride the handshake (an `Authorization` row also goes in the `connection_init` payload), payloads stream into a feed under the variables editor, and a dropped socket reconnects with backoff (1 s doubling to 30 s, 10 attempts) until you hit **Stop**.
 - **WebSocket, SSE and gRPC.** Start one from the "+" menu on the tab strip, the sidebar New menu, or the command palette — or type a `ws://`, `sse://` or `grpc://` URL and the panel switches mode. The URL bar's protocol menu converts a tab between HTTP, WebSocket, SSE and gRPC. Binary frames show as size and hex, and the message list keeps the newest 1,000.
 - **Code editor.** Syntax highlighting and line numbers for the request body and the response, with full text selection.
@@ -131,7 +131,7 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Collections, history and Git
 
 - **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If a file can't be written, the status bar says so and the tab stays marked unsaved.
-- **Tabs.** The open-tabs menu (the chevron on the tab strip) pins a tab (pinned tabs group first and survive bulk closes), duplicates it as an unsaved draft, moves it, closes the others or everything to its right — tabs with unsaved changes are kept and reported, never dropped — and reopens the most recently closed tab.
+- **Tabs.** Clicking a request in the sidebar opens or focuses its tab, and a closed tab reopens from the sidebar, Open in New Tab, or Ctrl/Cmd+Shift+T for recently closed. The open-tabs menu pins a tab (pinned tabs group first and survive bulk closes), duplicates it as an unsaved draft, moves it, closes the others or everything to its right — tabs with unsaved changes are kept and reported, never dropped — and reopens the most recently closed tab.
 - **Environments.** An environment's menu duplicates it as "<name> copy" in the same scope (secret values copy into local app data, never into the file) and compares it against another environment variable by variable: only in one side, different, and matching, with secrets masked.
 - **History.** Each entry records the request as it was sent, and opens as a new draft. Search by method, URL or status, delete single entries, clear everything, or delete entries older than 30 days.
 - **Git for collections.** The Source Control panel commits the workspace and collection YAML files as they are on disk, shows the log and the working diff, restores any commit, makes and switches branches, and handles several repos. Clone, fetch, pull and push go through your system git, so they use the SSH keys and logins you already have.
@@ -241,8 +241,6 @@ A few things are still missing.
 - **Git commits are manual by default.** The optional **Commit on save** in Settings → Git commits a workspace folder after autosave. Merge conflicts can be resolved in the app's conflict dialog.
 - **Query-param secrets are stripped by name.** Git commits and exports blank auth fields, cookies, credential headers and query params whose name looks like a credential — a secret under an innocent param name stays in the file.
 - **Timeouts: global default, per-request override.** Settings → General sets the default (30 s); a request can carry its own timeout beside Send.
-- **gRPC streaming is not supported yet.** Reflection and dynamic unary calls work; streaming methods are listed but calling one is refused.
-- **Oversized responses are truncated.** Bodies past 10 MB keep their first 10 MB in the viewer; the rest is not streamed to disk.
 - **The CLI doesn't save what scripts change.** `set_env` in a `nyawit-cli` run lasts for that run only.
 
 ## Download
@@ -266,10 +264,10 @@ The Linux archive holds the binary, its icon and desktop entry, and `install-des
 You need:
 
 - [Rust](https://www.rust-lang.org/tools/install) 1.88 or newer. Nyawit API uses edition 2024 and let chains, and some dependencies need 1.88. The latest stable Rust works.
-- A C compiler and CMake. git2 builds vendored libgit2 and OpenSSL from source.
+- A C compiler and CMake. git2 builds vendored libgit2 from source.
 - On Linux, the system libraries listed below.
 
-The scripting engine and the editor fork come from `rust-man-org` repos on GitHub. Cargo fetches them, so there is nothing extra to clone.
+The editor library (nyawit-editor-components) comes from GitHub, pinned by revision. Cargo fetches it, so there is nothing extra to clone.
 
 ```sh
 git clone https://github.com/nyawit-dev/nyawit-api-rust
@@ -311,7 +309,7 @@ cargo test --workspace
 - **HTTP.** reqwest with rustls.
 - **WebSocket.** tokio-tungstenite.
 - **Storage.** Bruno/OpenCollection YAML folders are the source of truth; session, history and other machine-local state live in the app data directory, outside the project folder.
-- **Collection version control.** git2 (vendored libgit2 and OpenSSL) for local commits, and your system git for remotes.
+- **Collection version control.** git2 (vendored libgit2) for local work, and your system git for remotes. Git follows Bruno's three shapes: workspace-level, collection-level, or a collection connected to its own repo inside a workspace (Connect to Git), with a Git icon beside connected collections.
 - **Code editor and highlighting.** Every editor surface — request body, GraphQL, scripts, response viewer, examples, Git diff and the gRPC request JSON — uses [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components), Nyawit Dev's own editor and component library, through an iced adapter themed from the app.
 - **Self update.** self-replace.
 - **Scripting.** Full JavaScript (`bru.*`/`req.*`/`res.*`) through rquickjs in `nyawit-script`; the older built-in language still runs for old scripts.
@@ -329,7 +327,7 @@ One thing Nyawit API relies on lives in its own repo, pinned by tag and fetched 
 
 - **[nyawit-engine](https://github.com/nyawit-dev/nyawit-engine)** is the scripting language, written for Nyawit API.
 
-Nyawit API also stands on [iced](https://github.com/iced-rs/iced), [reqwest](https://github.com/seanmonstar/reqwest), [tokio](https://github.com/tokio-rs/tokio), [syntect](https://github.com/trishume/syntect), [rusqlite](https://github.com/rusqlite/rusqlite) and [git2-rs](https://github.com/rust-lang/git2-rs).
+Nyawit API also stands on [iced](https://github.com/iced-rs/iced), [reqwest](https://github.com/seanmonstar/reqwest), [tokio](https://github.com/tokio-rs/tokio) and [git2-rs](https://github.com/rust-lang/git2-rs).
 
 ## AI and contributions
 

@@ -1029,7 +1029,7 @@
 <section class="hero">
   <div class="hero-kicker">Built in Rust with iced &nbsp;·&nbsp; <span>MIT License</span></div>
   <h1>Stop paying for your API client. <em>Seriously.</em></h1>
-  <p>I wanted an API client that keeps my data on my machine and doesn't ask me to log in, so I wrote Nyawit API in Rust. It is free and open source. Version 0.4.0 is the UI overhaul.</p>
+  <p>I wanted an API client that keeps my data on my machine and doesn't ask me to log in, so I wrote Nyawit API in Rust. It is free and open source. Version 0.9.0 is the big plan release: protocols completed, giant files streamed, secrets encrypted, and the whole UI made responsive.</p>
   <div class="hero-cta">
     <a href="#download" class="btn-dl">
       Download Free
@@ -1150,8 +1150,8 @@
 <!-- WHAT'S NEW -->
 <section class="roadmap-section" id="whats-new">
   <div class="sec-label">What's new</div>
-  <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">What's new in 0.4.0</h2>
-  <p style="font-size:.95rem;color:var(--dim);max-width:520px;line-height:1.75;margin-bottom:2rem">0.4.0 is the UI overhaul: a new design, about 115 bugs fixed, faster requests and history, saving in the background, and safer Git.</p>
+  <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">What's new in 0.9.0</h2>
+  <p style="font-size:.95rem;color:var(--dim);max-width:520px;line-height:1.75;margin-bottom:2rem">0.9.0 is the big plan release: protocols completed, giant files streamed, secrets encrypted, and the whole UI made responsive.</p>
 
   <div class="rm-grid">
 
@@ -1535,16 +1535,16 @@
       <div class="rm-item">
         <div class="rm-item-top">
           <div class="rm-item-t">gRPC streaming</div>
-          <span class="rm-chip ch-plan">Planned</span>
+          <span class="rm-chip ch-ship">Shipped in 0.9.0</span>
         </div>
-        <div class="rm-item-d">Reflection and dynamic unary calls work today; streaming methods are listed but refused. Local <code>.proto</code>/descriptor loading, reflection v1alpha, binary metadata and custom CA follow.</div>
+        <div class="rm-item-d">Server, client and bidirectional streaming, local <code>.proto</code>/descriptor loading, reflection v1alpha, binary metadata and custom CA.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
           <div class="rm-item-t">Large responses and raw file bodies</div>
-          <span class="rm-chip ch-plan">Planned</span>
+          <span class="rm-chip ch-ship">Shipped in 0.9.0</span>
         </div>
-        <div class="rm-item-d">Stream an oversized response straight to a file with a preview, and send a file as a raw <code>application/octet-stream</code> body without multipart.</div>
+        <div class="rm-item-d">Responses and uploads stream in small chunks with a capped preview, so a 100 GB file or response needs little RAM; raw/binary file bodies included.</div>
       </div>
     </div>
   </div>

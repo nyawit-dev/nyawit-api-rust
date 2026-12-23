@@ -16,11 +16,11 @@ All application branding, workspace crates, binaries, data directory/DB, OS meta
 Retained from upstream (with visible attribution):
 - `LICENSE` (ringkasan gabungan), `LICENSE-MIT` (teks MIT upstream dengan copyright `Copyright (c) 2026 Animesh Chaudhri`, dipertahankan), `LICENSE-GPL-3.0-or-later` (kontribusi Nyawit Dev); lihat `docs/LISENSI.md`
 - Visible upstream attribution (`Fork of Rustman by Animesh Chaudhri`, `https://github.com/rust-man-org/rustman`) in Settings → About (`src/ui/settings/about.rs`), Windows binary metadata (`build.rs`), `Cargo.toml` description, Linux `.desktop` comment, `readme.md`, and `docs/*.html`
-- External git dependencies under `rust-man-org` (`rustman-engine` and `iced-code-editor-rustman`)
+- The editor library is Nyawit Dev's own `nyawit-editor-components`, pinned by revision; no `rust-man-org` editor fork remains
 
 ## Upstream sync
-Branches: `master` plus one permanent sync branch, `sync/upstream`. No other
-long-lived branches.
+Branches: `master`, `development`, and `feature-experimental`. The upstream
+sync workflow keeps pulling Rustman updates.
 `.github/workflows/upstream-sync.yml` runs weekly (Mon 03:00 UTC) and on manual dispatch:
 merges `master` and `upstream/master` into `sync/upstream`, then merges
 `sync/upstream` into `master` automatically when the merge is clean, and resets
@@ -42,14 +42,6 @@ Not in upstream Rustman. The base data directory holds `workspaces.json`
 (the registry: workspace list, active id, last-opened order) plus the git
 repositories and log. The `Default` workspace is the base directory itself,
 so pre-workspace data migrates in place with nothing moved; every other
-workspace lives in `workspaces/<id>/`. Each workspace folder is file-based
-and committable to git: nested `*.nyawit.yaml` files (own versioned format,
-see `docs/WORKSPACE-FORMAT.md`) are the source of truth for collections,
-folders, requests and environments, with a rebuildable SQLite/FTS index
-cache in `.nyawit/`; `nyawit.db` keeps only history, session and secrets,
-all gitignored. Code: `crates/nyawit-store/src/workspaces.rs` (registry),
-`crates/nyawit-store/src/file_workspace.rs` (file format + index),
-`src/app/update/workspaces.rs` (switch/create/rename/delete),
-`src/ui/sidebar/workspaces.rs` (switcher).
+workspace lives in `workspaces/<id>/`. Each workspace folder is file-based and committable to git: Bruno/OpenCollection YAML (`workspace.yml` + `collections/`) is the source of truth for collections, folders, requests and environments, with local-only state kept outside the project folder. See `docs/BRUNO-WORKSPACE-MODEL.md`.
 On upstream sync, conflicts are most likely in `src/app/boot.rs`,
 `src/message.rs`, `src/app/mod.rs` and `src/ui/layout/mod.rs`.
