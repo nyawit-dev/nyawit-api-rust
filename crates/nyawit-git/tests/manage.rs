@@ -28,7 +28,9 @@ fn write(path: &Path, name: &str, text: &str) {
 }
 
 fn read(path: &Path, name: &str) -> String {
-    std::fs::read_to_string(path.join(name)).unwrap()
+    std::fs::read_to_string(path.join(name))
+        .unwrap()
+        .replace("\r\n", "\n")
 }
 
 #[test]
