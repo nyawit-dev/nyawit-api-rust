@@ -355,7 +355,7 @@ kosong atau tool ditolak, lihat [bagian 8](#8-pemecahan-masalah).
 
 ## 4. Daftar tool
 
-Registry berisi **39 tool** (37 tool collection + 2 tool jendela terbuka). Nama tool berbahasa Inggris (standar yang
+Registry berisi **44 tool** (42 tool collection + 2 tool jendela terbuka). Nama tool berbahasa Inggris (standar yang
 diharapkan agent MCP); deskripsinya di bawah ini dalam Bahasa Indonesia.
 Kolom **Izin** adalah kelompok izin per collection yang dibutuhkan tool itu
 (lihat [bagian 5](#5-izin-per-collection)): **Baca**, **Tulis**, **Hapus**,
@@ -380,6 +380,7 @@ valid dan MCP yang menyala.
 | `collection.update_docs` | Menulis docs Markdown tingkat collection (opsional description/tags). | Tulis |
 | `collection.variables` | Variabel `{{...}}` tingkat collection (non-secret menurut konstruksinya; nilai bernama kredensial termasking). | Baca |
 | `collection.set_variable` | Menulis satu variabel collection non-secret, dengan description opsional. | Tulis |
+| `collection.search` | Pencarian teks penuh di dalam collection ini saja: nama, path, URL, headers, params, body, scripts, docs, tags, dan example. Nilai kredensial termasking dan tidak bisa dicari. Mengembalikan path, field, dan cuplikan per temuan. | Baca |
 | `collection.validate` | Memeriksa collection bisa di-parse, dan mendaftar `{{variable}}` yang dipakai request tetapi tidak didefinisikan environment maupun variabel collection. | Baca |
 | `folder.create` | Membuat folder di dalam collection; parent `''` adalah root, parent bersarang dibuat seperlunya bila path penuh ditulis di `name` dengan `/`. | Tulis |
 | `folder.update_docs` | Menulis docs Markdown, description, dan tags sebuah folder. | Tulis |
@@ -398,6 +399,8 @@ valid dan MCP yang menyala.
 | `request.update` | Mengubah hanya field yang diberikan; sisanya tetap. Aplikasi yang menulis YAML, jadi file tetap valid Bruno/OpenCollection. | Tulis |
 | `request.send` | Mengirim satu request dengan environment collection; mengembalikan status, headers, body, timing, dan hasil test/assert. Localhost selalu boleh (bila izin Kirim menyala), host lain hanya bila Anda daftarkan di menu MCP. Nilai secret dipakai tetapi tidak pernah dikembalikan. | Kirim |
 | `request.to_curl` | Request sebagai perintah curl dengan variabel ter-resolve dari environment collection; kredensial termasking. | Baca |
+| `request.codegen` | Satu request sebagai kode siap jalan: `rust`, `kotlin`, `csharp`, `swift`, `node`, `python`, `javascript`, `go`, atau `curl`. Variabel ter-resolve dari environment collection; nilai kredensial dan secret termasking di kode yang dihasilkan, tidak pernah terbawa keluar. | Baca |
+| `request.bulk_update` | Mengubah banyak request dalam satu batch semua-atau-tidak-sama-sekali: tiap entri menyebut path dan `patch` (field `request.update`) dan/atau `add_tags`/`remove_tags`. Satu path hilang, satu patch ditolak (termasuk kredensial literal), atau rename bertabrakan: tidak ada yang berubah. | Tulis |
 
 Field yang boleh dibawa `request.create`/`request.update`: `name`, `method`
 (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS`), `url` (boleh memakai
@@ -453,13 +456,18 @@ aktif Anda.
 | `example.delete` | Menghapus satu contoh. | Hapus |
 | `example.from_last_response` | Menyimpan response terakhir yang diterima `request.send` untuk request ini sebagai contoh bernama. | Tulis |
 
-### 4.7 Docs
+### 4.7 Import/export dan docs
+
+| Tool | Guna | Izin |
+|---|---|---|
+| `collection.import` | Mengimpor isi file collection (Postman, OpenAPI/Swagger, Insomnia, HAR, Bruno/OpenCollection, native Nyawit) atau perintah curl/HTTPie ke collection ini, opsional di bawah satu folder. Semua-atau-tidak-sama-sekali: duplikat menolak seluruh impor. Kredensial literal di isi dibuang; pakai `{{variable}}`. Isi berjalan di dalam panggilan tool — tidak ada path disk yang dibaca. | Tulis |
+| `collection.export` | Menulis collection ini sebagai `native`, `postman`, `openapi`, `openapi-yaml`, `bruno`, atau `har` ke path relatif di dalam collection. Secret tidak pernah disertakan; tidak ada opsi untuk menyertakannya. | Tulis |
 
 | Tool | Guna | Izin |
 |---|---|---|
 | `docs.generate` | Menulis dokumentasi HTML mandiri untuk collection ini ke path di dalamnya (misalnya `docs/api.html`). Kredensial termasking di halaman. | Tulis |
 
-### 4.8 Jendela terbuka (hanya saat aplikasi berjalan)
+### 4.9 Jendela terbuka (hanya saat aplikasi berjalan)
 
 | Tool | Izin | Keterangan |
 | --- | --- | --- |

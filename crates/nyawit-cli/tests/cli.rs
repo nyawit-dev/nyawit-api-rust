@@ -998,3 +998,136 @@ fn git_actions_work_on_a_collection_folder() {
         "name: ping\n"
     );
 }
+
+#[test]
+fn ad_hoc_request_sends_without_a_collection() {
+    let (base, server) = serve();
+    let output = cli(&[
+        "request",
+        "POST",
+        &format!("{base}/ok"),
+        "-H",
+        "Accept: application/json",
+        "--query",
+        "verbose=true",
+        "-d",
+        "{\"name\":\"ada\"}",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], 200);
+    assert_eq!(report["body"], "ok");
+    let heads = heads(&server);
+    assert!(
+        heads[0].starts_with("POST /ok?verbose=true"),
+        "{}",
+        heads[0]
+    );
+
+    // A curl command sends as-is; --fail turns a 500 into exit 1.
+    let output = cli(&[
+        "request",
+        "--curl",
+        &format!("curl -X GET {base}/fail"),
+        "--fail",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stdout(&output).contains("HTTP 500"), "{}", stdout(&output));
+    heads(&server);
+}
+
+#[test]
+fn export_codegen_validate_and_import_round_trip() {
+    let dir = TempDir::new("cli-tools");
+    let file = collection_file(&dir);
+
+    let output = cli(&["export", &file, "--format", "postman"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Shop"), "{}", stdout(&output));
+    assert!(stdout(&output).contains("Healthy"), "{}", stdout(&output));
+
+    for (lang, marker) in [
+        ("rust", "reqwest::blocking::Client"),
+        ("kotlin", "OkHttpClient()"),
+        ("csharp", "new HttpClient()"),
+        ("swift", "URLSession.shared"),
+        ("node", "await fetch("),
+    ] {
+        let output = cli(&[
+            "codegen",
+            &file,
+            "--request",
+            "Healthy",
+            "--lang",
+            lang,
+            "--var",
+            "base=https://api.example.com",
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{lang}: {}", stderr(&output));
+        assert!(
+            stdout(&output).contains(marker),
+            "{lang}: {}",
+            stdout(&output)
+        );
+        assert!(
+            stdout(&output).contains("https://api.example.com/ok"),
+            "{lang}: {}",
+            stdout(&output)
+        );
+    }
+
+    // base/token are unresolved here: warnings, not errors, until
+    // --strict makes them fail.
+    let output = cli(&["validate", &file, "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["errors"], 0);
+    assert!(report["warnings"].as_u64().unwrap() >= 1, "{report}");
+    let output = cli(&["validate", &file, "--strict"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+
+    // Import writes an OpenCollection folder that validates back;
+    // writing into it again needs --force.
+    let target = dir.path().join("imported");
+    let target_arg = target.to_string_lossy().into_owned();
+    let output = cli(&["import", &file, "--to", &target_arg]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(target.join("opencollection.yml").is_file());
+    let output = cli(&[
+        "validate",
+        &target_arg,
+        "--var",
+        "base=https://x.io",
+        "--var",
+        "token=t",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let output = cli(&["import", &file, "--to", &target_arg]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    let output = cli(&["import", &file, "--to", &target_arg, "--force"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn parallel_runner_reports_in_collection_order() {
+    let (base, server) = serve();
+    let dir = TempDir::new("cli-parallel");
+    let file = collection_file(&dir);
+    let output = cli(&[
+        "run",
+        &file,
+        "--parallel",
+        "2",
+        "--var",
+        &format!("base={base}"),
+        "--var",
+        "token=t",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(heads(&server).len(), 2);
+    let printed = stdout(&output);
+    let healthy = printed.find("Healthy").expect("Healthy reported");
+    let broken = printed.find("Broken").expect("Broken reported");
+    assert!(healthy < broken, "report order changed: {printed}");
+}

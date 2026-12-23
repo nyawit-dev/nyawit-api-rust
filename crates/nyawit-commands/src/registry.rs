@@ -584,5 +584,86 @@ pub fn tools() -> Vec<ToolDef> {
                 &["collection", "output"],
             ),
         },
+        ToolDef {
+            name: "collection.search",
+            title: "Search collection (full text)",
+            description: "Full-text search inside this allowed collection only: request names, paths, URLs, headers, params, bodies, scripts, docs, tags and examples. Credential values are masked and never searchable. Returns path, field and a snippet per match.",
+            group: Group::Read,
+            input_schema: schema(
+                with_collection(json!({
+                    "query": {"type": "string"},
+                    "folder": path_prop("Folder to limit the search to"),
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+                })),
+                &["collection", "query"],
+            ),
+        },
+        ToolDef {
+            name: "request.codegen",
+            title: "Generate code for a request",
+            description: "One request as ready-to-run code: rust, kotlin, csharp, swift, node, python, javascript, go or curl. Variables resolve from a collection environment; credential and secret values are masked in the generated code, never carried out.",
+            group: Group::Read,
+            input_schema: schema(
+                with_collection(json!({
+                    "path": path_prop("Request"),
+                    "language": {"type": "string", "enum": ["rust", "kotlin", "csharp", "swift", "node", "python", "javascript", "go", "curl"]},
+                    "environment": {"type": "string", "description": "Collection environment name"},
+                })),
+                &["collection", "path", "language"],
+            ),
+        },
+        ToolDef {
+            name: "collection.export",
+            title: "Export collection to a file inside it",
+            description: "Writes this collection as native, postman, openapi, openapi-yaml, bruno or har to a relative path inside the collection. Secrets are never included; there is no option to include them.",
+            group: Group::Write,
+            input_schema: schema(
+                with_collection(json!({
+                    "format": {"type": "string", "enum": ["native", "postman", "openapi", "openapi-yaml", "bruno", "har"]},
+                    "output": {"type": "string", "description": "Relative path inside the collection, e.g. 'exports/api.postman.json'"},
+                })),
+                &["collection", "format", "output"],
+            ),
+        },
+        ToolDef {
+            name: "collection.import",
+            title: "Import into this collection",
+            description: "Imports collection-file content (Postman, OpenAPI/Swagger, Insomnia, HAR, Bruno/OpenCollection, Nyawit native) or a curl/HTTPie command into this allowed collection, optionally under a folder. All-or-nothing: duplicates refuse the whole import. Literal credentials in the content are dropped; use {{variables}}. Content travels in the call — no disk paths are read.",
+            group: Group::Write,
+            input_schema: schema(
+                with_collection(json!({
+                    "content": {"type": "string", "description": "The collection file's text, or a curl/HTTPie command"},
+                    "folder": path_prop("Destination folder"),
+                    "name": {"type": "string", "description": "Request name when importing a curl/HTTPie command"},
+                })),
+                &["collection", "content"],
+            ),
+        },
+        ToolDef {
+            name: "request.bulk_update",
+            title: "Bulk-update requests",
+            description: "Updates many requests in one all-or-nothing batch: each entry names a path and a patch (the request.update fields) and/or add_tags/remove_tags. If any path is missing, any patch is refused (literal credentials included), or a rename would collide, nothing changes.",
+            group: Group::Write,
+            input_schema: schema(
+                with_collection(json!({
+                    "updates": {
+                        "type": "array",
+                        "maxItems": 500,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": path_prop("Request"),
+                                "patch": {"type": "object", "description": "Fields as in request.update"},
+                                "add_tags": {"type": "array", "items": {"type": "string"}},
+                                "remove_tags": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["path"],
+                            "additionalProperties": false,
+                        },
+                    },
+                })),
+                &["collection", "updates"],
+            ),
+        },
     ]
 }

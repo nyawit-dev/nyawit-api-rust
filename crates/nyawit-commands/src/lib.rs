@@ -11,6 +11,7 @@
 //! values and request credentials are masked in every result, and an
 //! agent may only write credentials as `{{variable}}` references.
 
+mod extra;
 mod gui_server;
 mod ops;
 mod protocol;

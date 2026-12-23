@@ -81,15 +81,15 @@ pub(crate) fn save(loaded: &Loaded) -> Result<(), String> {
 
 // ---------- argument helpers ----------
 
-fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-fn req_s<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn req_s<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     s(args, key).ok_or_else(|| format!("missing required argument '{key}'"))
 }
 
-fn str_list(args: &Value, key: &str) -> Option<Vec<String>> {
+pub(crate) fn str_list(args: &Value, key: &str) -> Option<Vec<String>> {
     args.get(key).and_then(Value::as_array).map(|items| {
         items
             .iter()
@@ -100,7 +100,7 @@ fn str_list(args: &Value, key: &str) -> Option<Vec<String>> {
 
 /// A name the agent may give a folder/request: one path segment, never
 /// a traversal, never a reserved marker name.
-fn check_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty()
         || name.contains('/')
@@ -115,7 +115,7 @@ fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// Splits an item path into folder chain + leaf name. `""` is root.
-fn split_path(path: &str) -> Result<(Vec<String>, String), String> {
+pub(crate) fn split_path(path: &str) -> Result<(Vec<String>, String), String> {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     for part in &parts {
         check_name(part)?;
@@ -129,7 +129,7 @@ fn split_path(path: &str) -> Result<(Vec<String>, String), String> {
     }
 }
 
-fn chain_of(path: &str) -> Result<Vec<String>, String> {
+pub(crate) fn chain_of(path: &str) -> Result<Vec<String>, String> {
     if path.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -146,7 +146,10 @@ fn chain_of(path: &str) -> Result<Vec<String>, String> {
 
 // ---------- tree navigation ----------
 
-fn find_group<'a>(groups: &'a [ImportedGroup], chain: &[String]) -> Option<&'a ImportedGroup> {
+pub(crate) fn find_group<'a>(
+    groups: &'a [ImportedGroup],
+    chain: &[String],
+) -> Option<&'a ImportedGroup> {
     let (first, rest) = chain.split_first()?;
     let group = groups.iter().find(|g| &g.name == first)?;
     if rest.is_empty() {
@@ -156,7 +159,7 @@ fn find_group<'a>(groups: &'a [ImportedGroup], chain: &[String]) -> Option<&'a I
     }
 }
 
-fn find_group_mut<'a>(
+pub(crate) fn find_group_mut<'a>(
     groups: &'a mut [ImportedGroup],
     chain: &[String],
 ) -> Option<&'a mut ImportedGroup> {
@@ -170,7 +173,7 @@ fn find_group_mut<'a>(
 }
 
 /// The request list living at `chain` (root when empty).
-fn requests_at<'a>(
+pub(crate) fn requests_at<'a>(
     imported: &'a ImportedCollection,
     chain: &[String],
 ) -> Option<&'a [SavedRequest]> {
@@ -181,7 +184,7 @@ fn requests_at<'a>(
     }
 }
 
-fn requests_at_mut<'a>(
+pub(crate) fn requests_at_mut<'a>(
     imported: &'a mut ImportedCollection,
     chain: &[String],
 ) -> Option<&'a mut Vec<SavedRequest>> {
@@ -226,7 +229,7 @@ fn find_request_mut<'a>(
 /// Creates the folder chain if missing; returns nothing, the caller
 /// re-borrows. New groups get the collection/group parent ids the
 /// writer expects.
-fn ensure_folder(imported: &mut ImportedCollection, chain: &[String]) {
+pub(crate) fn ensure_folder(imported: &mut ImportedCollection, chain: &[String]) {
     fn walk(
         groups: &mut Vec<ImportedGroup>,
         chain: &[String],
@@ -421,7 +424,7 @@ fn example_json(example: &RequestExample) -> Value {
 }
 
 /// Credentials may only ever be written as a whole `{{variable}}`.
-fn check_credential(field: &str, value: &str) -> Result<(), String> {
+pub(crate) fn check_credential(field: &str, value: &str) -> Result<(), String> {
     let value = value.trim();
     if value.is_empty() || (value.starts_with("{{") && value.ends_with("}}")) {
         Ok(())
@@ -454,7 +457,7 @@ fn parse_kv(args: &Value, key: &str) -> Option<Vec<KeyValue>> {
 
 /// Applies the request fields present in `args` to `request`.
 #[allow(clippy::too_many_lines)]
-fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> Result<(), String> {
+pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> Result<(), String> {
     if let Some(name) = s(args, "name") {
         check_name(name)?;
         request.name.clone_from(&name.trim().to_owned());
@@ -637,6 +640,13 @@ pub(crate) fn run(
     match tool {
         "request.send" | "runner.run" | "runner.report" => {
             return send::run(executor, allowed, tool, args);
+        }
+        "collection.search"
+        | "request.codegen"
+        | "collection.export"
+        | "collection.import"
+        | "request.bulk_update" => {
+            return crate::extra::run(executor, allowed, tool, args);
         }
         _ => {}
     }

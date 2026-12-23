@@ -15,11 +15,40 @@ pub enum CodeLang {
     Python,
     JavaScript,
     Go,
+    Rust,
+    Kotlin,
+    CSharp,
+    Swift,
+    Node,
 }
 
 impl CodeLang {
-    pub fn all() -> [Self; 3] {
-        [Self::Python, Self::JavaScript, Self::Go]
+    pub fn all() -> [Self; 8] {
+        [
+            Self::Python,
+            Self::JavaScript,
+            Self::Go,
+            Self::Rust,
+            Self::Kotlin,
+            Self::CSharp,
+            Self::Swift,
+            Self::Node,
+        ]
+    }
+
+    /// The `--lang` / MCP spelling of this language.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "python" => Self::Python,
+            "javascript" | "js" | "fetch" => Self::JavaScript,
+            "go" => Self::Go,
+            "rust" => Self::Rust,
+            "kotlin" => Self::Kotlin,
+            "csharp" | "c#" | "cs" => Self::CSharp,
+            "swift" => Self::Swift,
+            "node" | "nodejs" | "node.js" => Self::Node,
+            _ => return None,
+        })
     }
 
     pub fn as_str(self) -> &'static str {
@@ -27,6 +56,11 @@ impl CodeLang {
             Self::Python => "python",
             Self::JavaScript => "javascript",
             Self::Go => "go",
+            Self::Rust => "rust",
+            Self::Kotlin => "kotlin",
+            Self::CSharp => "csharp",
+            Self::Swift => "swift",
+            Self::Node => "node",
         }
     }
 }
@@ -38,15 +72,20 @@ pub fn generate(req: &ResolvedRequest<'_>, lang: CodeLang) -> Result<String, Str
         CodeLang::Python => python(req),
         CodeLang::JavaScript => javascript(req),
         CodeLang::Go => go(req),
+        CodeLang::Rust => rust(req),
+        CodeLang::Kotlin => kotlin(req),
+        CodeLang::CSharp => csharp(req),
+        CodeLang::Swift => swift(req),
+        CodeLang::Node => node(req),
     }
 }
 
 /// One entry of Bruno's Generate Code picker: a language and, where
 /// Bruno offers more than one client for it, the variant pill. The
-/// languages are the main ones Bruno lists (Shell, Go, Java,
-/// JavaScript, PHP, Python, Ruby); Bruno's long tail (C, Clojure,
-/// Crystal, C#, HTTP, Kotlin, Node.js, Objective-C, OCaml,
-/// Powershell, R, Rust, Swift) is not generated here.
+/// languages are the main ones Bruno lists, plus C#, Kotlin,
+/// Node.js, Rust and Swift; Bruno's remaining long tail (C, Clojure,
+/// Crystal, HTTP, Objective-C, OCaml, Powershell, R) is not
+/// generated here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeTarget {
     ShellCurl,
@@ -61,17 +100,23 @@ pub enum CodeTarget {
     PythonHttpClient,
     PythonRequests,
     RubyNative,
+    RustReqwest,
+    KotlinOkHttp,
+    CSharpHttpClient,
+    SwiftUrlSession,
+    NodeFetch,
 }
 
 impl CodeTarget {
     /// The picker rows in Bruno's order: Shell first (its default),
     /// then the rest alphabetically, variants in Bruno's pill order.
-    pub fn languages() -> [(&'static str, &'static [Self]); 7] {
+    pub fn languages() -> [(&'static str, &'static [Self]); 12] {
         [
             (
                 "Shell",
                 &[Self::ShellCurl, Self::ShellHttpie, Self::ShellWget],
             ),
+            ("C#", &[Self::CSharpHttpClient]),
             ("Go", &[Self::Go]),
             ("Java", &[Self::JavaNetHttp]),
             (
@@ -82,9 +127,13 @@ impl CodeTarget {
                     Self::JavaScriptFetch,
                 ],
             ),
+            ("Kotlin", &[Self::KotlinOkHttp]),
+            ("Node.js", &[Self::NodeFetch]),
             ("PHP", &[Self::PhpCurl]),
             ("Python", &[Self::PythonHttpClient, Self::PythonRequests]),
             ("Ruby", &[Self::RubyNative]),
+            ("Rust", &[Self::RustReqwest]),
+            ("Swift", &[Self::SwiftUrlSession]),
         ]
     }
 
@@ -110,6 +159,11 @@ impl CodeTarget {
             Self::PythonHttpClient => "python3",
             Self::PythonRequests => "requests",
             Self::RubyNative => "native",
+            Self::RustReqwest => "reqwest",
+            Self::KotlinOkHttp => "okhttp",
+            Self::CSharpHttpClient => "httpclient",
+            Self::SwiftUrlSession => "urlsession",
+            Self::NodeFetch => "fetch",
         }
     }
 
@@ -137,6 +191,11 @@ pub fn generate_target(req: &ResolvedRequest<'_>, target: CodeTarget) -> Result<
         CodeTarget::PythonHttpClient => python_http_client(req),
         CodeTarget::PythonRequests => python(req),
         CodeTarget::RubyNative => ruby(req),
+        CodeTarget::RustReqwest => rust(req),
+        CodeTarget::KotlinOkHttp => kotlin(req),
+        CodeTarget::CSharpHttpClient => csharp(req),
+        CodeTarget::SwiftUrlSession => swift(req),
+        CodeTarget::NodeFetch => node(req),
     }
 }
 
@@ -1042,6 +1101,540 @@ fn go(req: &ResolvedRequest<'_>) -> Result<String, String> {
     ))
 }
 
+/// Which string-literal dialect [`quote_for`] writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    /// Rust and Swift: `\u{1f}` for control characters.
+    BraceUnicode,
+    /// Kotlin: `\u001f`, and `$` must not start a template.
+    Kotlin,
+    /// C#: `\u001f`.
+    CSharp,
+}
+
+fn quote_for(text: &str, dialect: Quote) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '$' if dialect == Quote::Kotlin => out.push_str("\\$"),
+            c if (c as u32) < 0x20 => match dialect {
+                Quote::BraceUnicode => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+                Quote::Kotlin | Quote::CSharp => {
+                    out.push_str(&format!("\\u{:04x}", c as u32));
+                }
+            },
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Headers with the form content type filled in when the body shape
+/// implies one and the request set none (multipart builders set their
+/// own, boundary included, so they are left alone).
+fn headers_for(req: &ResolvedRequest<'_>, shape: &BodyShape<'_>) -> Vec<(String, String)> {
+    let mut headers = sent_headers(req);
+    if matches!(shape, BodyShape::UrlEncoded(_)) && !has_header(&headers, "Content-Type") {
+        headers.push((
+            "Content-Type".to_owned(),
+            "application/x-www-form-urlencoded".to_owned(),
+        ));
+    }
+    headers
+}
+
+/// Rust with `reqwest` (blocking client; the `multipart` feature for
+/// file forms). File fields decode from their inline base64 with a
+/// tiny decoder written into the snippet, so no extra crate is named.
+fn rust(req: &ResolvedRequest<'_>) -> Result<String, String> {
+    let shape = body_shape(req)?;
+    let headers = headers_for(req, &shape);
+    let mut lines = vec![
+        "// Cargo.toml: reqwest = { version = \"0.12\", features = [\"blocking\", \"multipart\", \"rustls-tls\"] }".to_owned(),
+        "fn main() -> Result<(), Box<dyn std::error::Error>> {".to_owned(),
+        "    let client = reqwest::blocking::Client::new();".to_owned(),
+    ];
+    let mut chain = vec![format!(
+        "    let mut request = client.request(reqwest::Method::from_bytes({}.as_bytes())?, {})",
+        quote_for(req.method.as_str(), Quote::BraceUnicode),
+        quote_for(&req.full_url(), Quote::BraceUnicode)
+    )];
+    for (name, value) in &headers {
+        chain.push(format!(
+            "        .header({}, {})",
+            quote_for(name, Quote::BraceUnicode),
+            quote_for(value, Quote::BraceUnicode)
+        ));
+    }
+    match &shape {
+        BodyShape::None => {}
+        BodyShape::Raw(text) => {
+            chain.push(format!(
+                "        .body({})",
+                quote_for(text, Quote::BraceUnicode)
+            ));
+        }
+        BodyShape::UrlEncoded(fields) => {
+            let pairs: Vec<String> = fields
+                .iter()
+                .map(|(k, v)| {
+                    format!(
+                        "({}, {})",
+                        quote_for(k, Quote::BraceUnicode),
+                        quote_for(v, Quote::BraceUnicode)
+                    )
+                })
+                .collect();
+            chain.push(format!("        .form(&[{}])", pairs.join(", ")));
+        }
+        BodyShape::Multipart(fields) => {
+            lines.push("    let mut form = reqwest::blocking::multipart::Form::new();".to_owned());
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(value) => lines.push(format!(
+                        "    form = form.text({}, {});",
+                        quote_for(&field.name, Quote::BraceUnicode),
+                        quote_for(value, Quote::BraceUnicode)
+                    )),
+                    FieldValue::File {
+                        file_name,
+                        data,
+                        mime_type,
+                    } => lines.push(format!(
+                        "    form = form.part({}, reqwest::blocking::multipart::Part::bytes(decode_base64({})).file_name({}).mime_str({})?);",
+                        quote_for(&field.name, Quote::BraceUnicode),
+                        quote_for(data.as_deref().unwrap_or_default(), Quote::BraceUnicode),
+                        quote_for(file_name.as_deref().unwrap_or_default(), Quote::BraceUnicode),
+                        quote_for(
+                            mime_type.as_deref().unwrap_or("application/octet-stream"),
+                            Quote::BraceUnicode
+                        ),
+                    )),
+                }
+            }
+            chain.push("        .multipart(form)".to_owned());
+        }
+    }
+    lines.extend(chain);
+    lines.push("        ;".to_owned());
+    // `request` is only mutated by the chain above when headers/body
+    // exist; keep the binding warning-free either way.
+    lines[3] = lines[3].replace("let mut request", "let request");
+    lines.push("    let response = request.send()?;".to_owned());
+    lines.push("    println!(\"{}\", response.status());".to_owned());
+    lines.push("    println!(\"{}\", response.text()?);".to_owned());
+    lines.push("    Ok(())".to_owned());
+    lines.push("}".to_owned());
+    if matches!(shape, BodyShape::Multipart(_)) {
+        lines.push(String::new());
+        lines.push("fn decode_base64(text: &str) -> Vec<u8> {".to_owned());
+        lines.push("    let value = |byte: u8| -> u32 {".to_owned());
+        lines.push("        match byte {".to_owned());
+        lines.push("            b'A'..=b'Z' => u32::from(byte - b'A'),".to_owned());
+        lines.push("            b'a'..=b'z' => u32::from(byte - b'a' + 26),".to_owned());
+        lines.push("            b'0'..=b'9' => u32::from(byte - b'0' + 52),".to_owned());
+        lines.push("            b'+' => 62,".to_owned());
+        lines.push("            b'/' => 63,".to_owned());
+        lines.push("            _ => 0,".to_owned());
+        lines.push("        }".to_owned());
+        lines.push("    };".to_owned());
+        lines.push(
+            "    let bytes: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();"
+                .to_owned(),
+        );
+        lines.push("    let mut out = Vec::new();".to_owned());
+        lines.push("    for chunk in bytes.chunks(4) {".to_owned());
+        lines.push("        let mut acc = 0u32;".to_owned());
+        lines.push("        for (index, byte) in chunk.iter().enumerate() {".to_owned());
+        lines.push("            acc |= value(*byte) << (18 - 6 * index);".to_owned());
+        lines.push("        }".to_owned());
+        lines.push("        out.push((acc >> 16) as u8);".to_owned());
+        lines.push(
+            "        if chunk.len() > 2 && chunk[2] != b'=' { out.push((acc >> 8) as u8); }"
+                .to_owned(),
+        );
+        lines.push(
+            "        if chunk.len() > 3 && chunk[3] != b'=' { out.push(acc as u8); }".to_owned(),
+        );
+        lines.push("    }".to_owned());
+        lines.push("    out".to_owned());
+        lines.push("}".to_owned());
+    }
+    Ok(lines.join("\n") + "\n")
+}
+
+/// Kotlin with OkHttp, the client Android and JVM projects reach for.
+fn kotlin(req: &ResolvedRequest<'_>) -> Result<String, String> {
+    let shape = body_shape(req)?;
+    let headers = headers_for(req, &shape);
+    let mut lines = vec![
+        "import java.util.Base64".to_owned(),
+        "import okhttp3.FormBody".to_owned(),
+        "import okhttp3.MediaType.Companion.toMediaType".to_owned(),
+        "import okhttp3.MultipartBody".to_owned(),
+        "import okhttp3.OkHttpClient".to_owned(),
+        "import okhttp3.Request".to_owned(),
+        "import okhttp3.RequestBody.Companion.toRequestBody".to_owned(),
+        String::new(),
+    ];
+    let body_expr = match &shape {
+        // OkHttp refuses a null body for POST/PUT/PATCH.
+        BodyShape::None if matches!(req.method.as_str(), "POST" | "PUT" | "PATCH" | "PROPFIND") => {
+            "\"\".toRequestBody(null)".to_owned()
+        }
+        BodyShape::None => "null".to_owned(),
+        BodyShape::Raw(text) => {
+            let media = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+                .map_or("text/plain", |(_, value)| value.as_str());
+            format!(
+                "{}.toRequestBody({}.toMediaType())",
+                quote_for(text, Quote::Kotlin),
+                quote_for(media, Quote::Kotlin)
+            )
+        }
+        BodyShape::UrlEncoded(fields) => {
+            lines.push("val form = FormBody.Builder()".to_owned());
+            for (key, value) in fields {
+                lines.push(format!(
+                    "    .add({}, {})",
+                    quote_for(key, Quote::Kotlin),
+                    quote_for(value, Quote::Kotlin)
+                ));
+            }
+            lines.push("    .build()".to_owned());
+            "form".to_owned()
+        }
+        BodyShape::Multipart(fields) => {
+            lines.push("val form = MultipartBody.Builder()".to_owned());
+            lines.push("    .setType(MultipartBody.FORM)".to_owned());
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(value) => lines.push(format!(
+                        "    .addFormDataPart({}, {})",
+                        quote_for(&field.name, Quote::Kotlin),
+                        quote_for(value, Quote::Kotlin)
+                    )),
+                    FieldValue::File {
+                        file_name,
+                        data,
+                        mime_type,
+                    } => lines.push(format!(
+                        "    .addFormDataPart({}, {}, Base64.getDecoder().decode({}).toRequestBody({}.toMediaType()))",
+                        quote_for(&field.name, Quote::Kotlin),
+                        quote_for(file_name.as_deref().unwrap_or_default(), Quote::Kotlin),
+                        quote_for(data.as_deref().unwrap_or_default(), Quote::Kotlin),
+                        quote_for(
+                            mime_type.as_deref().unwrap_or("application/octet-stream"),
+                            Quote::Kotlin
+                        ),
+                    )),
+                }
+            }
+            lines.push("    .build()".to_owned());
+            "form".to_owned()
+        }
+    };
+    if !matches!(shape, BodyShape::None) {
+        lines.push(String::new());
+    }
+    lines.push("val request = Request.Builder()".to_owned());
+    lines.push(format!(
+        "    .url({})",
+        quote_for(&req.full_url(), Quote::Kotlin)
+    ));
+    for (name, value) in &headers {
+        // OkHttp's form/multipart builders set Content-Type themselves.
+        if matches!(shape, BodyShape::UrlEncoded(_) | BodyShape::Multipart(_))
+            && name.eq_ignore_ascii_case("Content-Type")
+        {
+            continue;
+        }
+        lines.push(format!(
+            "    .header({}, {})",
+            quote_for(name, Quote::Kotlin),
+            quote_for(value, Quote::Kotlin)
+        ));
+    }
+    lines.push(format!(
+        "    .method({}, {})",
+        quote_for(req.method.as_str(), Quote::Kotlin),
+        body_expr
+    ));
+    lines.push("    .build()".to_owned());
+    lines.push(String::new());
+    lines.push("OkHttpClient().newCall(request).execute().use { response ->".to_owned());
+    lines.push("    println(response.code)".to_owned());
+    lines.push("    println(response.body?.string())".to_owned());
+    lines.push("}".to_owned());
+    Ok(lines.join("\n") + "\n")
+}
+
+/// C# with `HttpClient` (top-level statements, .NET 6+).
+fn csharp(req: &ResolvedRequest<'_>) -> Result<String, String> {
+    let shape = body_shape(req)?;
+    let headers = headers_for(req, &shape);
+    let mut lines = vec![
+        "using System;".to_owned(),
+        "using System.Collections.Generic;".to_owned(),
+        "using System.Net.Http;".to_owned(),
+        "using System.Net.Http.Headers;".to_owned(),
+        "using System.Text;".to_owned(),
+        String::new(),
+        "using var client = new HttpClient();".to_owned(),
+        format!(
+            "using var request = new HttpRequestMessage(new HttpMethod({}), {});",
+            quote_for(req.method.as_str(), Quote::CSharp),
+            quote_for(&req.full_url(), Quote::CSharp)
+        ),
+    ];
+    for (name, value) in &headers {
+        if name.eq_ignore_ascii_case("Content-Type") {
+            continue; // set on the content below
+        }
+        lines.push(format!(
+            "request.Headers.TryAddWithoutValidation({}, {});",
+            quote_for(name, Quote::CSharp),
+            quote_for(value, Quote::CSharp)
+        ));
+    }
+    let content_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+        .map(|(_, value)| value.clone());
+    match &shape {
+        BodyShape::None => {}
+        BodyShape::Raw(text) => {
+            lines.push(format!(
+                "request.Content = new StringContent({}, Encoding.UTF8, {});",
+                quote_for(text, Quote::CSharp),
+                quote_for(
+                    content_type.as_deref().unwrap_or("text/plain"),
+                    Quote::CSharp
+                )
+            ));
+        }
+        BodyShape::UrlEncoded(fields) => {
+            let pairs: Vec<String> = fields
+                .iter()
+                .map(|(k, v)| {
+                    format!(
+                        "new KeyValuePair<string, string>({}, {})",
+                        quote_for(k, Quote::CSharp),
+                        quote_for(v, Quote::CSharp)
+                    )
+                })
+                .collect();
+            lines.push(format!(
+                "request.Content = new FormUrlEncodedContent(new[] {{ {} }});",
+                pairs.join(", ")
+            ));
+        }
+        BodyShape::Multipart(fields) => {
+            lines.push("var form = new MultipartFormDataContent();".to_owned());
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(value) => lines.push(format!(
+                        "form.Add(new StringContent({}), {});",
+                        quote_for(value, Quote::CSharp),
+                        quote_for(&field.name, Quote::CSharp)
+                    )),
+                    FieldValue::File {
+                        file_name,
+                        data,
+                        mime_type,
+                    } => {
+                        lines.push(format!(
+                            "var fileContent = new ByteArrayContent(Convert.FromBase64String({}));",
+                            quote_for(data.as_deref().unwrap_or_default(), Quote::CSharp)
+                        ));
+                        lines.push(format!(
+                            "fileContent.Headers.ContentType = new MediaTypeHeaderValue({});",
+                            quote_for(
+                                mime_type.as_deref().unwrap_or("application/octet-stream"),
+                                Quote::CSharp
+                            )
+                        ));
+                        lines.push(format!(
+                            "form.Add(fileContent, {}, {});",
+                            quote_for(&field.name, Quote::CSharp),
+                            quote_for(file_name.as_deref().unwrap_or_default(), Quote::CSharp)
+                        ));
+                    }
+                }
+            }
+            lines.push("request.Content = form;".to_owned());
+        }
+    }
+    lines.push(String::new());
+    lines.push("using var response = await client.SendAsync(request);".to_owned());
+    lines.push("Console.WriteLine((int)response.StatusCode);".to_owned());
+    lines.push("Console.WriteLine(await response.Content.ReadAsStringAsync());".to_owned());
+    Ok(lines.join("\n") + "\n")
+}
+
+/// Swift with `URLSession` (async/await). Multipart is assembled by
+/// hand, as URLSession has no form builder.
+fn swift(req: &ResolvedRequest<'_>) -> Result<String, String> {
+    let shape = body_shape(req)?;
+    let mut headers = headers_for(req, &shape);
+    let mut lines = vec![
+        "// Top-level await: run as main.swift or in a playground.".to_owned(),
+        "import Foundation".to_owned(),
+        String::new(),
+        format!(
+            "var request = URLRequest(url: URL(string: {})!)",
+            quote_for(&req.full_url(), Quote::BraceUnicode)
+        ),
+        format!(
+            "request.httpMethod = {}",
+            quote_for(req.method.as_str(), Quote::BraceUnicode)
+        ),
+    ];
+    match &shape {
+        BodyShape::None => {}
+        BodyShape::Raw(text) => {
+            lines.push(format!(
+                "request.httpBody = Data({}.utf8)",
+                quote_for(text, Quote::BraceUnicode)
+            ));
+        }
+        BodyShape::UrlEncoded(fields) => {
+            lines.push(format!(
+                "request.httpBody = Data({}.utf8)",
+                quote_for(&url_encode_fields(fields), Quote::BraceUnicode)
+            ));
+        }
+        BodyShape::Multipart(fields) => {
+            if !has_header(&headers, "Content-Type") {
+                headers.push((
+                    "Content-Type".to_owned(),
+                    "multipart/form-data; boundary=----nyawit".to_owned(),
+                ));
+            }
+            lines.push("var body = Data()".to_owned());
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(value) => {
+                        let part = format!(
+                            "------nyawit\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{value}\r\n",
+                            field.name
+                        );
+                        lines.push(format!(
+                            "body.append(Data({}.utf8))",
+                            quote_for(&part, Quote::BraceUnicode)
+                        ));
+                    }
+                    FieldValue::File {
+                        file_name,
+                        data,
+                        mime_type,
+                    } => {
+                        let head = format!(
+                            "------nyawit\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                            field.name,
+                            file_name.as_deref().unwrap_or("file"),
+                            mime_type.as_deref().unwrap_or("application/octet-stream")
+                        );
+                        lines.push(format!(
+                            "body.append(Data({}.utf8))",
+                            quote_for(&head, Quote::BraceUnicode)
+                        ));
+                        lines.push(format!(
+                            "body.append(Data(base64Encoded: {}) ?? Data())",
+                            quote_for(data.as_deref().unwrap_or_default(), Quote::BraceUnicode)
+                        ));
+                        lines.push("body.append(Data(\"\\r\\n\".utf8))".to_owned());
+                    }
+                }
+            }
+            lines.push("body.append(Data(\"------nyawit--\\r\\n\".utf8))".to_owned());
+            lines.push("request.httpBody = body".to_owned());
+        }
+    }
+    for (name, value) in &headers {
+        lines.push(format!(
+            "request.setValue({}, forHTTPHeaderField: {})",
+            quote_for(value, Quote::BraceUnicode),
+            quote_for(name, Quote::BraceUnicode)
+        ));
+    }
+    lines.push(String::new());
+    lines.push("let (data, response) = try await URLSession.shared.data(for: request)".to_owned());
+    lines.push("print((response as? HTTPURLResponse)?.statusCode ?? 0)".to_owned());
+    lines.push("print(String(decoding: data, as: UTF8.self))".to_owned());
+    Ok(lines.join("\n") + "\n")
+}
+
+/// Node.js 18+ with the built-in `fetch`; files decode through
+/// `Buffer`, which is what makes this Node rather than browser JS.
+fn node(req: &ResolvedRequest<'_>) -> Result<String, String> {
+    let mut headers = sent_headers(req);
+    let shape = body_shape(req)?;
+    if matches!(shape, BodyShape::UrlEncoded(_)) && !has_header(&headers, "Content-Type") {
+        headers.push((
+            "Content-Type".to_owned(),
+            "application/x-www-form-urlencoded".to_owned(),
+        ));
+    }
+    let mut lines =
+        vec!["// Node.js 18+; top-level await needs an .mjs file (or type: module).".to_owned()];
+    let mut options: Vec<String> = vec![format!("method: {}", lit(req.method.as_str()))];
+    if !headers.is_empty() {
+        options.push(format!("headers: {}", dict_literal(&headers)));
+    }
+    match &shape {
+        BodyShape::None => {}
+        BodyShape::Raw(text) => options.push(format!("body: {}", lit(text))),
+        BodyShape::UrlEncoded(fields) => {
+            options.push(format!(
+                "body: new URLSearchParams({})",
+                dict_literal(fields)
+            ));
+        }
+        BodyShape::Multipart(fields) => {
+            lines.push("const form = new FormData();".to_owned());
+            for field in fields {
+                match &field.value {
+                    FieldValue::Text(value) => lines.push(format!(
+                        "form.append({}, {});",
+                        lit(&field.name),
+                        lit(value)
+                    )),
+                    FieldValue::File {
+                        file_name,
+                        data,
+                        mime_type,
+                    } => lines.push(format!(
+                        "form.append({}, new Blob([Buffer.from({}, \"base64\")], {{ type: {} }}), {});",
+                        lit(&field.name),
+                        lit(data.as_deref().unwrap_or_default()),
+                        lit(mime_type.as_deref().unwrap_or("application/octet-stream")),
+                        lit(file_name.as_deref().unwrap_or_default()),
+                    )),
+                }
+            }
+            options.push("body: form".to_owned());
+        }
+    }
+    lines.push(format!(
+        "const response = await fetch({}, {{\n  {}\n}});",
+        lit(&req.full_url()),
+        options.join(",\n  ")
+    ));
+    lines.push("console.log(response.status);".to_owned());
+    lines.push("console.log(await response.text());".to_owned());
+    Ok(lines.join("\n") + "\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1206,7 +1799,20 @@ mod tests {
             .collect();
         assert_eq!(
             languages,
-            ["Shell", "Go", "Java", "JavaScript", "PHP", "Python", "Ruby"]
+            [
+                "Shell",
+                "C#",
+                "Go",
+                "Java",
+                "JavaScript",
+                "Kotlin",
+                "Node.js",
+                "PHP",
+                "Python",
+                "Ruby",
+                "Rust",
+                "Swift",
+            ]
         );
         assert_eq!(CodeTarget::ShellCurl.language(), "Shell");
         assert_eq!(CodeTarget::JavaScriptFetch.variant(), "fetch");
@@ -1219,5 +1825,64 @@ mod tests {
             CodeTarget::first_of("Python"),
             Some(CodeTarget::PythonHttpClient)
         );
+    }
+
+    #[test]
+    fn rust_kotlin_csharp_swift_and_node_carry_method_url_auth_and_body() {
+        let request = sample();
+        let resolved = request.resolve(None);
+        let cases = [
+            (CodeLang::Rust, "reqwest::blocking::Client"),
+            (CodeLang::Kotlin, "OkHttpClient()"),
+            (CodeLang::CSharp, "new HttpClient()"),
+            (CodeLang::Swift, "URLSession.shared"),
+            (CodeLang::Node, "Buffer.from"),
+        ];
+        for (lang, marker) in cases {
+            let code = generate(&resolved, lang).unwrap();
+            if lang != CodeLang::Node {
+                assert!(code.contains(marker), "{lang:?}: {code}");
+            }
+            assert!(
+                code.contains("https://api.example.com/items?verbose=true"),
+                "{lang:?}: {code}"
+            );
+            assert!(code.contains("Bearer tok123"), "{lang:?}: {code}");
+            assert!(code.contains("ada"), "{lang:?}: {code}");
+            assert_eq!(CodeLang::parse(lang.as_str()), Some(lang));
+        }
+        // Node's marker shows on a file form, where Buffer decodes it.
+        assert_eq!(CodeLang::parse("c#"), Some(CodeLang::CSharp));
+        assert_eq!(CodeLang::parse("node.js"), Some(CodeLang::Node));
+        assert_eq!(CodeLang::parse("cobol"), None);
+    }
+
+    #[test]
+    fn the_new_languages_decode_a_multipart_file_from_inline_base64() {
+        let mut req = sample();
+        req.body_type = BodyType::FormData;
+        req.body = String::new();
+        req.form_data_fields = vec![FormField {
+            id: "f2".to_owned(),
+            key: "doc".to_owned(),
+            value: String::new(),
+            field_type: FormFieldType::File,
+            enabled: true,
+            file_name: Some("a.txt".to_owned()),
+            file_data: Some("aGVsbG8=".to_owned()),
+            mime_type: Some("text/plain".to_owned()),
+        }];
+        let resolved = req.resolve(None);
+        for (lang, marker) in [
+            (CodeLang::Rust, "decode_base64(\"aGVsbG8=\")"),
+            (CodeLang::Kotlin, "Base64.getDecoder().decode(\"aGVsbG8=\")"),
+            (CodeLang::CSharp, "Convert.FromBase64String(\"aGVsbG8=\")"),
+            (CodeLang::Swift, "Data(base64Encoded: \"aGVsbG8=\")"),
+            (CodeLang::Node, "Buffer.from(\"aGVsbG8=\", \"base64\")"),
+        ] {
+            let code = generate(&resolved, lang).unwrap();
+            assert!(code.contains(marker), "{lang:?}: {code}");
+            assert!(code.contains("a.txt"), "{lang:?}: {code}");
+        }
     }
 }

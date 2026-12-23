@@ -12,6 +12,7 @@ mod git;
 mod mcp;
 mod report;
 mod source;
+mod tools;
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -42,6 +43,22 @@ fn main() -> ExitCode {
     }
     match args::utf8(std::env::args_os().skip(1)).and_then(args::parse) {
         Ok(Command::Run(options)) => match run(&options) {
+            Ok(0) => ExitCode::SUCCESS,
+            Ok(_) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("nyawit-cli: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Request(options)) => match tools::request(&options) {
+            Ok(0) => ExitCode::SUCCESS,
+            Ok(_) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("nyawit-cli: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Transfer(options)) => match tools::transfer(&options) {
             Ok(0) => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
             Err(e) => {
@@ -302,6 +319,23 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         if rows.len() > 1 && !options.json {
             writeln!(out, "\nIteration: {}", iteration + 1).map_err(output_error)?;
         }
+        if options.parallel > 1 {
+            let (mut parallel_outcomes, bailed) =
+                run_parallel(options, &requests, &global, &env, &row.vars, iteration)?;
+            if !options.json {
+                for outcome in &parallel_outcomes {
+                    report::line(&mut out, outcome).map_err(output_error)?;
+                }
+                if bailed {
+                    writeln!(out, "Bailed after the first failure.").map_err(output_error)?;
+                }
+            }
+            outcomes.append(&mut parallel_outcomes);
+            if bailed {
+                break 'iterations;
+            }
+            continue 'iterations;
+        }
         for (saved, initial_vars) in &requests {
             if sent_any && !options.delay.is_zero() {
                 std::thread::sleep(options.delay);
@@ -359,6 +393,112 @@ fn run(options: &RunOptions) -> Result<usize, String> {
     out.flush().map_err(output_error)?;
     write_reports(options, &outcomes)?;
     Ok(report::failures(&outcomes))
+}
+
+/// One iteration with `--parallel N`: up to N requests in flight,
+/// claimed in collection order, reported in collection order. Each
+/// worker has its own scripting engine and environment copy, so
+/// variables scripts set do not carry between parallel requests
+/// (sequential runs keep Bruno's carry-over). `--bail` stops claiming
+/// new requests after the first failure; in-flight ones finish.
+fn run_parallel(
+    options: &RunOptions,
+    requests: &[(&SavedRequest, Vec<(String, String)>)],
+    global: &nyawit_core::domain::model::Scripts,
+    env: &nyawit_core::domain::environment::AppEnvironment,
+    row_vars: &[(String, serde_json::Value)],
+    iteration: usize,
+) -> Result<(Vec<Outcome>, bool), String> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let slots: Mutex<Vec<Option<Outcome>>> =
+        Mutex::new((0..requests.len()).map(|_| None).collect());
+    let failure: Mutex<Option<String>> = Mutex::new(None);
+    let workers = options.parallel.min(requests.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let client = match try_build_client(&TlsOptions {
+                    accept_invalid_certs: options.insecure,
+                    ..TlsOptions::default()
+                }) {
+                    Ok(client) => client,
+                    Err(e) => {
+                        *failure.lock().expect("failure lock") = Some(e);
+                        stop.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                };
+                let runner = Runner::new(
+                    ReqwestTransport::new(client),
+                    SendOptions {
+                        timeout: options.timeout,
+                        ..SendOptions::default()
+                    },
+                );
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(e) => {
+                        *failure.lock().expect("failure lock") =
+                            Some(format!("cannot start the async runtime: {e}"));
+                        stop.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                };
+                let host = Scripting {
+                    enabled: options.scripts,
+                    engine: Engine::new(),
+                };
+                for (name, value) in row_vars {
+                    host.engine.set_runtime_var(name, value.clone());
+                }
+                let mut env = env.clone();
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let index = next.fetch_add(1, Ordering::SeqCst);
+                    let Some((saved, initial_vars)) = requests.get(index) else {
+                        return;
+                    };
+                    let request = Request::from((*saved).clone());
+                    let scopes = VarScopes {
+                        collection: initial_vars.clone(),
+                        ..VarScopes::default()
+                    };
+                    let run = runtime.block_on(runner.run_scoped(
+                        &host,
+                        global,
+                        request,
+                        Some(&mut env),
+                        &scopes,
+                    ));
+                    let outcome = Outcome::new(iteration, &saved.name, run);
+                    if options.bail && !outcome.passed {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                    slots.lock().expect("slots lock")[index] = Some(outcome);
+                }
+            });
+        }
+    });
+    if let Some(error) = failure.into_inner().expect("failure lock") {
+        return Err(error);
+    }
+    let outcomes: Vec<Outcome> = slots
+        .into_inner()
+        .expect("slots lock")
+        .into_iter()
+        .flatten()
+        .collect();
+    let bailed = options.bail && outcomes.iter().any(|outcome| !outcome.passed);
+    Ok((outcomes, bailed))
 }
 
 /// `docs generate`: the standalone HTML page for the source's
