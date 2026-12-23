@@ -13,9 +13,10 @@ use crate::state::response_view::{Failure, FailureKind};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_with_icon, button_with_trailing_icon};
+use crate::ui::components::card::card;
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::tab_bar::{Tab, TabBar};
-use crate::ui::components::{card, hairline, status_dot};
+use crate::ui::components::{hairline, status_dot};
 use crate::ui::theme::{
     CONTROL_LG, LINE_MD, LINE_SM, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
     SPACE_XS, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
@@ -88,7 +89,6 @@ pub fn empty(t: &Tokens) -> Element<'_, Message> {
     .height(Length::Fill)
     .into()
 }
-
 
 pub fn failed<'a>(
     tab: &'a RequestTabState,
@@ -188,7 +188,7 @@ fn failure_card<'a>(
             .push(Space::new().height(SPACE_XL))
             .push(super::console::view(tab, t, CARD_CONSOLE_HEIGHT));
     }
-    card::card(t, content).width(CARD_WIDTH).into()
+    card(t, content).width(CARD_WIDTH).into()
 }
 
 fn failure_icon(kind: FailureKind, t: &Tokens) -> Element<'_, Message> {
@@ -308,7 +308,7 @@ fn transfer_card<'a>(
     let mut content = column![
         text(title).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
         Space::new().height(SPACE_MD),
-        iced::widget::progress_bar(0.0..=1.0, fraction).height(Length::Fixed(8.0)),
+        container(iced::widget::progress_bar(0.0..=1.0, fraction)).height(Length::Fixed(8.0)),
         Space::new().height(SPACE_XS),
         row![
             text(amounts).size(TEXT_SM).color(t.text_muted),

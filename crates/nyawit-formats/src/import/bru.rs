@@ -1035,11 +1035,11 @@ pub fn request_of(
                         _ => {}
                     }
                 }
-            req.binary_body = BinaryBody {
-                file_name: (!req.body_file_name.is_empty()).then(|| req.body_file_name.clone()),
-                data: None,
-                mime_type: (!req.body_file_mime.is_empty()).then(|| req.body_file_mime.clone()),
-            };
+                req.binary_body = BinaryBody {
+                    file_name: (!req.body_file_name.is_empty()).then(|| req.body_file_name.clone()),
+                    data: None,
+                    mime_type: (!req.body_file_mime.is_empty()).then(|| req.body_file_mime.clone()),
+                };
             }
         }
         _ => {}
@@ -1288,7 +1288,7 @@ body:file {
         let outcome = import(text).expect("imports");
         let req = &outcome.collections[0].requests[0];
         assert_eq!(req.method.as_str(), "PROPFIND");
-        assert_eq!(req.body_type, BodyType::Binary);
+        assert_eq!(req.body_type, BodyType::File);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
         assert_eq!(
             req.binary_body.mime_type.as_deref(),
@@ -1473,7 +1473,10 @@ example {
         .unwrap();
         assert_eq!(req.form_data_fields.len(), 2);
         assert_eq!(req.form_data_fields[1].field_type, FormFieldType::File);
-        assert_eq!(req.form_data_fields[1].value, "/tmp/a.png");
+        assert_eq!(
+            req.form_data_fields[1].file_path.as_deref(),
+            Some("/tmp/a.png")
+        );
     }
 
     #[test]

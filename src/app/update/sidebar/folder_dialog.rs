@@ -136,6 +136,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         });
     }
 

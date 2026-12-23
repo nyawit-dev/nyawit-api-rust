@@ -181,9 +181,7 @@ fn sync_url_to_params(tab: &mut RequestTabState) {
 fn kept_message(closed: usize, kept: usize) -> Option<String> {
     match (closed, kept) {
         (_, 0) => None,
-        (0, kept) => Some(format!(
-            "Kept {kept} tab(s) with unsaved changes open"
-        )),
+        (0, kept) => Some(format!("Kept {kept} tab(s) with unsaved changes open")),
         (closed, kept) => Some(format!(
             "Closed {closed} tab(s); kept {kept} with unsaved changes open"
         )),
@@ -588,7 +586,8 @@ fn oauth_get_token(state: &mut AppState) -> Task<Message> {
             },
         )
     } else {
-        state.status_message = Some(crate::i18n::tr("Opening the browser for OAuth2 sign-in…").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("Opening the browser for OAuth2 sign-in…").to_owned());
         let (auth_url, token_url, client_id, client_secret, scopes) = (
             action.auth_url,
             action.token_url,
@@ -775,7 +774,6 @@ fn oauth_revoke(state: &mut AppState) -> Task<Message> {
         },
     )
 }
-
 
 /// Cancel: set the running flow's flag; its result message clears the
 /// in-flight state when the wait/poll loop notices.
@@ -1124,8 +1122,11 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 Ok(picked) => {
                     target.checkpoint(crate::state::tabs::Keeps::Form);
                     target.binary_body.mime_type = guess_mime(&picked.name);
-                    target.binary_body.file_name = Some(picked.name);
-                    target.binary_body.data = Some(picked.base64);
+                    target.binary_body.file_name = Some(picked.name.clone());
+                    target.binary_body.data = None;
+                    target.body_file_name = picked.name;
+                    target.body_file_path = picked.path;
+                    target.body_file_size = Some(picked.size);
                     target.body_type = BodyType::Binary;
                     target.modified = true;
                 }
@@ -1448,8 +1449,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::DuplicateTab(id) => {
             if !state.tabs.duplicate(&id) {
-                state.status_message =
-                    Some("Example and diff tabs can't be duplicated".to_owned());
+                state.status_message = Some("Example and diff tabs can't be duplicated".to_owned());
             }
             return Task::none();
         }
@@ -1947,7 +1947,8 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let tab_id = tab.id.clone();
             state.import_dialog_open = false;
             state.importing = true;
-            state.status_message = Some(crate::i18n::tr("Choose a file holding the command…").to_owned());
+            state.status_message =
+                Some(crate::i18n::tr("Choose a file holding the command…").to_owned());
             return Task::perform(
                 async move {
                     let file = rfd::AsyncFileDialog::new()
@@ -2785,7 +2786,6 @@ mod command_import_tests {
     use super::*;
     use crate::domain::request::{AuthType, HttpMethod};
     use crate::test_support::TempDir;
-    use base64::engine::general_purpose::STANDARD;
     use iced::widget::text_editor::{Action, Edit};
 
     fn import(tab: &mut RequestTabState, cmd: &str) -> Vec<String> {
@@ -2856,12 +2856,11 @@ mod command_import_tests {
     }
 
     #[test]
-    fn an_unsupported_method_is_noted() {
+    fn a_custom_method_is_kept() {
         let mut tab = RequestTabState::new();
         tab.method = HttpMethod::Delete;
-        let notes = import(&mut tab, "curl -X purge https://x.io");
-        assert_eq!(tab.method, HttpMethod::Get);
-        assert!(notes.iter().any(|n| n.contains("PURGE")), "{notes:?}");
+        let _notes = import(&mut tab, "curl -X purge https://x.io");
+        assert_eq!(tab.method, HttpMethod::Custom("PURGE".into()));
     }
 
     #[test]
@@ -3046,9 +3045,10 @@ mod command_import_tests {
         );
 
         let field = &state.tabs.active_tab().form_fields[0];
+        assert!(field.file_data.is_none(), "streamed from its path");
         assert_eq!(
-            field.file_data.as_deref(),
-            Some(STANDARD.encode(b"PNGDATA").as_str())
+            field.file_path.as_deref(),
+            Some(path.to_string_lossy().as_ref())
         );
         assert_eq!(
             field.mime_type.as_deref(),
@@ -3086,7 +3086,7 @@ mod command_import_tests {
 
         let status = state.status_message.unwrap_or_default();
         assert!(
-            status.starts_with("Field a:") && status.contains("isn't a regular file"),
+            status.starts_with("Field a:") && status.contains("not a file"),
             "{status}"
         );
         assert!(state.tabs.active_tab().form_fields[0].file_data.is_none());

@@ -15,8 +15,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use nyawit_core::oauth::{
-    DeviceAuthorization, DevicePoll, OAuthError as CoreOAuthError, PkcePair, authorization_url, classify_device_poll,
-    generate_state,
+    DeviceAuthorization, DevicePoll, OAuthError as CoreOAuthError, PkcePair, authorization_url,
+    classify_device_poll, generate_state,
 };
 use nyawit_core::url::percent_encode;
 
@@ -405,26 +405,7 @@ async fn fetch_grant_token_once(
     })
 }
 
-/// Reads a token endpoint's answer: the [`TokenResponse`] on success,
-/// else the structured `OAuth2` error (RFC 6749 §5.2) — never the raw
-/// body, which a broken endpoint could fill with reflected credentials
-/// or internals. A non-`OAuth2` error body is reported by status only.
-async fn parse_token_response(response: reqwest::Response) -> Result<TokenResponse, String> {
-    let status = response.status();
-    if status.is_success() {
-        return response
-            .json::<TokenResponse>()
-            .await
-            .map_err(|err| format!("invalid token response: {err}"));
-    }
-    let body = response.text().await.unwrap_or_default();
-    Err(match CoreOAuthError::parse(&body) {
-        Some(error) => format!("token endpoint returned {status}: {error}"),
-        None => format!("token endpoint returned {status}"),
-    })
-}
-
-/// Like [`parse_token_response`], but keeps the structured error apart
+/// Keeps the structured error apart
 /// so the device polling loop can classify it (RFC 8628 §3.5).
 async fn parse_token_response_classified(
     response: reqwest::Response,
@@ -440,10 +421,12 @@ async fn parse_token_response_classified(
             });
     }
     let body = response.text().await.unwrap_or_default();
-    Err(CoreOAuthError::parse(&body).unwrap_or_else(|| CoreOAuthError {
-        error: "server_error".to_owned(),
-        error_description: Some(format!("token endpoint returned {status}")),
-    }))
+    Err(
+        CoreOAuthError::parse(&body).unwrap_or_else(|| CoreOAuthError {
+            error: "server_error".to_owned(),
+            error_description: Some(format!("token endpoint returned {status}")),
+        }),
+    )
 }
 
 async fn send_token_form(

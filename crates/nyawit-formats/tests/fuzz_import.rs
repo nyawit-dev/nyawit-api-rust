@@ -815,7 +815,7 @@ fn yaml_aliases_do_not_expand_quadratically() {
     // built: the work stays proportional to the text.
     for n in [250, 500, 1000] {
         let err = swagger::import(&alias_bomb(n)).unwrap_err();
-        assert!(err.contains("too many values"), "{n}: {err}");
+        assert!(err.contains("budget"), "{n}: {err}");
     }
 
     // 4x the text: linear would be ~4x, the expansion ~16x.
@@ -973,6 +973,7 @@ fn random_collection(rng: &mut Rng) -> ImportedCollection {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     };
     let requests = (0..rng.below(4)).map(|i| random_request(rng, i)).collect();
     let groups = (0..rng.below(3))
@@ -989,6 +990,7 @@ fn random_collection(rng: &mut Rng) -> ImportedCollection {
                 .map(|i| random_request(rng, 10 + i))
                 .collect(),
             groups: Vec::new(),
+            defaults: Default::default(),
         })
         .collect();
     ImportedCollection {
@@ -1006,7 +1008,8 @@ fn native_export_imports_back_identically() {
             .map(|_| random_collection(&mut rng))
             .collect();
         let text = native_export_all(&collections, WITH_SECRETS);
-        let back = native_import(&text).expect("a native export imports");
+        let back =
+            native_import(&text).unwrap_or_else(|e| panic!("a native export imports: {e}\n{text}"));
         assert_eq!(native_export_all(&back, WITH_SECRETS), text);
     }
 }

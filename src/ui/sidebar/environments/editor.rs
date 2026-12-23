@@ -339,11 +339,7 @@ fn compare_table<'a>(
         ..Default::default()
     });
     let content = container(
-        column![
-            text(summary).size(TEXT_SM).color(t.text_muted),
-            grid,
-        ]
-        .spacing(SPACE_MD),
+        column![text(summary).size(TEXT_SM).color(t.text_muted), grid,].spacing(SPACE_MD),
     )
     .width(Length::Fill)
     .max_width(MAX_WIDTH)

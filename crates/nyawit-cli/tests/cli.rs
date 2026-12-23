@@ -85,6 +85,7 @@ fn collection() -> (Collection, Vec<SavedRequest>) {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     };
     let requests = vec![
         request(&collection, "Healthy", "/ok", 0),
@@ -1018,12 +1019,8 @@ fn ad_hoc_request_sends_without_a_collection() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["status"], 200);
     assert_eq!(report["body"], "ok");
-    let heads = heads(&server);
-    assert!(
-        heads[0].starts_with("POST /ok?verbose=true"),
-        "{}",
-        heads[0]
-    );
+    let seen = heads(&server);
+    assert!(seen[0].starts_with("POST /ok?verbose=true"), "{}", seen[0]);
 
     // A curl command sends as-is; --fail turns a 500 into exit 1.
     let output = cli(&[

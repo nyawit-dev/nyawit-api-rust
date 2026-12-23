@@ -14,7 +14,9 @@ use crate::state::tabs::RequestTabState;
 
 /// Collection Protobuf settings for the active tab, if any proto files
 /// are configured: (files, import dirs, collection folder).
-fn proto_settings(state: &AppState) -> Option<(Vec<String>, Vec<String>, Option<std::path::PathBuf>)> {
+fn proto_settings(
+    state: &AppState,
+) -> Option<(Vec<String>, Vec<String>, Option<std::path::PathBuf>)> {
     let tab = state.tabs.active_tab();
     let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone())?;
     let group_id = state.tab_group_id(tab);
@@ -323,7 +325,15 @@ fn call(state: &mut AppState) -> Task<Message> {
         return Task::perform(
             async move {
                 grpc_service::call_proto(
-                    endpoint, tls, &service, &method, &request_json, metadata, files, dirs, base,
+                    endpoint,
+                    tls,
+                    &service,
+                    &method,
+                    &request_json,
+                    metadata,
+                    files,
+                    dirs,
+                    base,
                 )
                 .await
             },

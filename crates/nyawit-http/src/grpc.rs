@@ -330,6 +330,33 @@ impl std::fmt::Debug for GrpcStreamHandle {
 /// the call.
 #[allow(clippy::too_many_arguments)]
 pub async fn start_stream(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    metadata: Vec<(String, String)>,
+    options: &GrpcOptions,
+    request_buffer: usize,
+    event_buffer: usize,
+) -> Result<(GrpcStreamHandle, mpsc::Receiver<GrpcStreamEvent>), String> {
+    let prepared = prepare(endpoint, tls, service, method, &metadata, options, true).await?;
+    let (request_tx, request_rx) = mpsc::channel::<String>(request_buffer.max(1));
+    let (event_tx, event_rx) = mpsc::channel::<GrpcStreamEvent>(event_buffer.max(1));
+    let cancel = CancellationToken::new();
+    let handle = GrpcStreamHandle {
+        requests: std::sync::Mutex::new(Some(request_tx)),
+        cancel: cancel.clone(),
+        input: prepared.method.input(),
+    };
+    tokio::spawn(run_stream(
+        prepared,
+        request_rx,
+        event_tx,
+        cancel,
+        options.idle_timeout,
+    ));
+    Ok((handle, event_rx))
+}
 
 /// Services declared in collection `.proto` files, without contacting
 /// the server (for servers without reflection).
@@ -364,28 +391,37 @@ pub async fn call_unary_with_proto(
     tls: bool,
     service: &str,
     method: &str,
+    request_json: &str,
     metadata: Vec<(String, String)>,
-    options: &GrpcOptions,
-    request_buffer: usize,
-    event_buffer: usize,
-) -> Result<(GrpcStreamHandle, mpsc::Receiver<GrpcStreamEvent>), String> {
-    let prepared = prepare(endpoint, tls, service, method, &metadata, options, true).await?;
-    let (request_tx, request_rx) = mpsc::channel::<String>(request_buffer.max(1));
-    let (event_tx, event_rx) = mpsc::channel::<GrpcStreamEvent>(event_buffer.max(1));
-    let cancel = CancellationToken::new();
-    let handle = GrpcStreamHandle {
-        requests: std::sync::Mutex::new(Some(request_tx)),
-        cancel: cancel.clone(),
-        input: prepared.method.input(),
+    files: &[String],
+    import_dirs: &[String],
+    base_dir: Option<std::path::PathBuf>,
+) -> Result<String, String> {
+    let pool = crate::proto::pool_from_proto_files(files, import_dirs, base_dir.as_deref())?;
+    let channel = connect_channel(&endpoint, tls, &GrpcOptions::default(), false).await?;
+    let service_name = service.trim().trim_start_matches('.');
+    let method_desc = find_method(&pool, service_name, method)?;
+    if method_desc.is_client_streaming() || method_desc.is_server_streaming() {
+        return Err(format!(
+            "'{}' is a streaming method — streaming calls are not supported yet",
+            method_desc.full_name()
+        ));
+    }
+    let message = json_to_dynamic(&method_desc.input(), request_json)?;
+    let mut request = Request::new(message);
+    *request.metadata_mut() = build_metadata(&metadata)?;
+    let path = format!("/{service_name}/{}", method_desc.name())
+        .parse()
+        .map_err(|_| "That service and method do not form a valid gRPC path".to_owned())?;
+    let mut grpc = tonic::client::Grpc::new(channel);
+    let codec = DynamicCodec {
+        output: method_desc.output(),
     };
-    tokio::spawn(run_stream(
-        prepared,
-        request_rx,
-        event_tx,
-        cancel,
-        options.idle_timeout,
-    ));
-    Ok((handle, event_rx))
+    let response = grpc
+        .unary(request, path, codec)
+        .await
+        .map_err(|e| status_error(&e))?;
+    dynamic_to_json(response.get_ref())
 }
 
 /// Runs a streaming call to completion collecting its response
@@ -822,32 +858,6 @@ fn metadata_pairs(map: &MetadataMap) -> Vec<(String, String)> {
             ),
         })
         .collect()
-    request_json: &str,
-    metadata: Vec<(String, String)>,
-    files: &[String],
-    import_dirs: &[String],
-    base_dir: Option<std::path::PathBuf>,
-) -> Result<String, String> {
-    let pool = crate::proto::pool_from_proto_files(files, import_dirs, base_dir.as_deref())?;
-    let channel = connect_channel(&endpoint, tls).await?;
-    let service_name = service.trim().trim_start_matches('.');
-    let method_desc = find_method(&pool, service_name, method)?;
-    if method_desc.is_client_streaming() || method_desc.is_server_streaming() {
-        return Err(format!(
-            "'{}' is a streaming method — streaming calls are not supported yet",
-            method_desc.full_name()
-        ));
-    }
-    let message = json_to_dynamic(&method_desc.input(), request_json)?;
-    let mut request = Request::new(message);
-    *request.metadata_mut() = build_metadata(&metadata)?;
-    let path = format!("/{service_name}/{}", method_desc.name())
-        .parse()
-        .map_err(|_| "That service and method do not form a valid gRPC path".to_owned())?;
-    let mut grpc = tonic::client::Grpc::new(channel);
-    let codec = DynamicCodec { output: method_desc.output() };
-    let response = grpc.unary(request, path, codec).await.map_err(|e| status_error(&e))?;
-    dynamic_to_json(response.get_ref())
 }
 
 /// Connects to `endpoint`, choosing the scheme from the address or `tls`.

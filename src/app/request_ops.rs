@@ -13,7 +13,7 @@ use crate::{
     jobs::JobKind,
     message::{AppMsg, FormatTarget, Message},
     services::format,
-    services::http::{HttpResult, ReqwestTransport},
+    services::http::HttpResult,
     state::tabs::RequestTabState,
 };
 
@@ -238,7 +238,7 @@ fn restore_oauth_from_store(state: &mut AppState) {
     if token_url.is_empty() || client_id.is_empty() {
         return;
     }
-    let root = super::update::request::oauth_state_root(state);
+    let root = crate::app::update::request::oauth_state_root(state);
     if let Ok(Some(set)) = nyawit_store::oauth_tokens::get(&root, &token_url, &client_id) {
         let tab = state.tabs.active_tab_mut();
         if tab.oauth_access_token.trim().is_empty() {
@@ -506,8 +506,12 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
         state.status_message = Some(warning);
     }
-    for value in [&mut defaults.proxy_url, &mut defaults.client_cert_path,
-                  &mut defaults.client_key_path, &mut defaults.ca_cert_path] {
+    for value in [
+        &mut defaults.proxy_url,
+        &mut defaults.client_cert_path,
+        &mut defaults.client_key_path,
+        &mut defaults.ca_cert_path,
+    ] {
         *value = nyawit_core::template::substitute(value, scoped_env.as_ref());
     }
     let client = match collection_client(state, &defaults) {
@@ -656,7 +660,6 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         },
     ))
 }
-
 
 /// The HTTP client for one send: collection/folder proxy + certificate
 /// settings override the app-wide ones for this send alone. `direct`
@@ -1084,6 +1087,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         }];
         state
             .folder_collections
@@ -1184,6 +1188,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         }];
         state.environments = vec![
             AppEnvironment {
@@ -1378,7 +1383,7 @@ mod tests {
 
         let dir = TempDir::new("oauth-restore");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
-        let root = super::update::request::oauth_state_root(&state);
+        let root = crate::app::update::request::oauth_state_root(&state);
         nyawit_store::oauth_tokens::put(
             &root,
             nyawit_store::oauth_tokens::OAuthTokenSet {
@@ -1539,6 +1544,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         };
         state.groups = vec![group("a", "b"), group("b", "a")];
         let placement = Placement {

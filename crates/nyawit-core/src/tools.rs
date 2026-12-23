@@ -2,7 +2,7 @@
 //! and UUIDs. Pure functions; the dialog that shows them lives in the app.
 
 use base64::{Engine as _, engine::general_purpose};
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::{Hmac, Mac};
 use sha2::{Sha256, Sha384, Sha512};
 
 // ── JWT ───────────────────────────────────────────────────────────────────────
@@ -38,11 +38,7 @@ pub fn decode_jwt(token: &str) -> Result<DecodedJwt, String> {
     }
     let header = decode_segment(parts[0], "header")?;
     let payload = decode_segment(parts[1], "payload")?;
-    let claim = |name: &str| {
-        payload
-            .get(name)
-            .and_then(serde_json::Value::as_i64)
-    };
+    let claim = |name: &str| payload.get(name).and_then(serde_json::Value::as_i64);
     Ok(DecodedJwt {
         algorithm: header
             .get("alg")

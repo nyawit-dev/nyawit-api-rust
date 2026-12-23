@@ -92,7 +92,7 @@ fn tab_label(kind: &RequestTab) -> &'static str {
     })
 }
 
-const BODY_TYPES: [(BodyType, &str); 6] = [
+const BODY_TYPES: [(BodyType, &str); 7] = [
     (BodyType::None, "None"),
     (BodyType::Json, "JSON"),
     (BodyType::Text, "Text"),

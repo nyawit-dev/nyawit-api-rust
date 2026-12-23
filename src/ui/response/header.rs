@@ -13,7 +13,6 @@ use crate::message::{Message, ResponseMsg};
 use crate::state::response_view::ResponseView;
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::icon_button::IconSize;
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{icon_button, status_dot, tooltip, vsep};
 use crate::ui::icons;
 use crate::ui::theme::{INLINE_SEPARATOR, SPACE_MD, TEXT_SM, Tokens};

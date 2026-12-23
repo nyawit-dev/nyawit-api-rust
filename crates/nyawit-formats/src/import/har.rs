@@ -580,15 +580,10 @@ mod tests {
         }"#;
         let outcome = import(text).expect("a minimal HAR imports");
         let req = &outcome.collections[0].requests[0];
-        assert_eq!(req.method, HttpMethod::Get);
+        assert_eq!(req.method, HttpMethod::Custom("PROPFIND".into()));
         assert_eq!(req.body_type, BodyType::Json);
         assert_eq!(req.body, "{\"a\": 1}");
-        assert_eq!(outcome.warnings.len(), 1);
-        assert!(
-            outcome.warnings[0].contains("PROPFIND") || outcome.warnings[0].contains("method"),
-            "{}",
-            outcome.warnings[0]
-        );
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
     }
 
     #[test]

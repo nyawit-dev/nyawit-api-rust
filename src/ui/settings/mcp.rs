@@ -28,26 +28,44 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .unwrap_or_else(|| format!("http://127.0.0.1:{}/mcp", config.control_port));
     let agent = state.mcp_agent.as_ref().map_or_else(
         || crate::i18n::tr("no agent connected yet").to_owned(),
-        |(name, last)| crate::i18n::tr_format("{name} connected, last tool: {last}", &[("name", name.clone()), ("last", last.clone())]),
+        |(name, last)| {
+            crate::i18n::tr_format(
+                "{name} connected, last tool: {last}",
+                &[("name", name.clone()), ("last", last.clone())],
+            )
+        },
     );
     let status = if !config.enabled {
         crate::i18n::tr("Off (the default) — the MCP server is not running and no AI can connect. Turn it on and check a collection to allow an agent.").to_owned()
     } else if config.collections.is_empty() {
-        crate::i18n::tr_format("On, but no collection is checked — an agent sees nothing. Server: {server} ({agent})", &[("server", server.clone()), ("agent", agent.clone())])
+        crate::i18n::tr_format(
+            "On, but no collection is checked — an agent sees nothing. Server: {server} ({agent})",
+            &[("server", server.clone()), ("agent", agent.clone())],
+        )
     } else {
         crate::i18n::tr_format(
             "On — {count} collection(s) allowed{last}",
             &[
                 ("count", config.collections.len().to_string()),
-                ("last", last.map_or_else(String::new, |entry| {
-                    crate::i18n::tr_format(
-                        ", last agent call: {tool} ({result})",
-                        &[
-                            ("tool", entry["tool"].as_str().unwrap_or("?").to_owned()),
-                            ("result", if entry["ok"] == serde_json::json!(true) { "ok".to_owned() } else { crate::i18n::tr("refused").to_owned() }),
-                        ],
-                    )
-                })),
+                (
+                    "last",
+                    last.map_or_else(String::new, |entry| {
+                        crate::i18n::tr_format(
+                            ", last agent call: {tool} ({result})",
+                            &[
+                                ("tool", entry["tool"].as_str().unwrap_or("?").to_owned()),
+                                (
+                                    "result",
+                                    if entry["ok"] == serde_json::json!(true) {
+                                        "ok".to_owned()
+                                    } else {
+                                        crate::i18n::tr("refused").to_owned()
+                                    },
+                                ),
+                            ],
+                        )
+                    }),
+                ),
             ],
         )
     };
@@ -73,7 +91,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         let subtitle = match root {
             Some(_) if checked => crate::i18n::tr("AI may control this collection").to_owned(),
             Some(_) => crate::i18n::tr("Not visible to AI").to_owned(),
-            None => crate::i18n::tr("No folder — only folder collections can be allowed").to_owned(),
+            None => {
+                crate::i18n::tr("No folder — only folder collections can be allowed").to_owned()
+            }
         };
         let mut block = column![
             row![
@@ -96,13 +116,16 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             let p = &allowed.permissions;
             let chip = |label: &'static str, on: bool, permission: McpPermission| {
                 let handle = handle.clone();
-                iced::widget::button(text(crate::i18n::tr(label)).size(TEXT_SM).line_height(line(LINE_SM)).color(
-                    if on {
-                        t.on_accent
-                    } else {
-                        t.on_raised.text_muted
-                    },
-                ))
+                iced::widget::button(
+                    text(crate::i18n::tr(label))
+                        .size(TEXT_SM)
+                        .line_height(line(LINE_SM))
+                        .color(if on {
+                            t.on_accent
+                        } else {
+                            t.on_raised.text_muted
+                        }),
+                )
                 .on_press(Message::Settings(SettingsMsg::McpPermissionToggled(
                     handle, permission,
                 )))

@@ -168,7 +168,7 @@ fn http_mcp_serves_only_checked_collections_and_ui_tools() {
         .filter_map(|tool| tool["name"].as_str())
         .collect();
     assert!(names.contains(&"ui.inspect") && names.contains(&"ui.screenshot"));
-    assert_eq!(names.len(), 39);
+    assert_eq!(names.len(), 44);
     // Only the checked collection exists.
     let (_, _, reply) = http(
         f.port,

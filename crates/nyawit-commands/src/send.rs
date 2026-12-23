@@ -395,7 +395,10 @@ pub(crate) fn run(
     // single request.send has nowhere to jump to, so only its skip
     // shows. The cursor caps a loop that never ends.
     let mut cursor = FlowCursor::new(
-        selected.iter().map(|(_, saved)| saved.name.clone()).collect(),
+        selected
+            .iter()
+            .map(|(_, saved)| saved.name.clone())
+            .collect(),
     );
     let mut at = (!selected.is_empty()).then_some(0usize);
     while let Some(index) = at {

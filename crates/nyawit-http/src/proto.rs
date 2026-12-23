@@ -48,7 +48,8 @@ pub fn pool_from_proto_files(
         }
     }
     let mut pool = DescriptorPool::global();
-    let mut pending: Vec<&FileDescriptorProto> = order.iter().filter_map(|p| loaded.get(p)).collect();
+    let mut pending: Vec<&FileDescriptorProto> =
+        order.iter().filter_map(|p| loaded.get(p)).collect();
     while !pending.is_empty() {
         let mut progressed = false;
         let mut remaining = Vec::new();
@@ -109,9 +110,10 @@ fn load(
     }
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .map_or_else(|| "file.proto".to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = path.file_name().map_or_else(
+        || "file.proto".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
     let proto = parse(&text, &name)?;
     let dependencies = proto.dependency.clone();
     loaded.insert(canonical.clone(), proto);
@@ -200,7 +202,12 @@ fn qualify(name: &str, package: &str, known: &HashSet<String>) -> String {
     format!(".{trimmed}")
 }
 
-fn resolve_message(message: &mut DescriptorProto, prefix: &str, known: &HashSet<String>, enums: &HashSet<String>) {
+fn resolve_message(
+    message: &mut DescriptorProto,
+    prefix: &str,
+    known: &HashSet<String>,
+    enums: &HashSet<String>,
+) {
     let full = if prefix.is_empty() {
         message.name.clone().unwrap_or_default()
     } else {
@@ -221,7 +228,6 @@ fn resolve_message(message: &mut DescriptorProto, prefix: &str, known: &HashSet<
         resolve_message(nested, &full, known, enums);
     }
 }
-
 
 // ── Parser ───────────────────────────────────────────────────────────────────
 
@@ -245,7 +251,13 @@ pub fn parse(text: &str, file_name: &str) -> Result<FileDescriptorProto, String>
             "syntax" => {
                 parser.next();
                 parser.expect("=")?;
-                proto.syntax = Some(parser.next().unwrap_or_default().trim_matches('"').to_owned());
+                proto.syntax = Some(
+                    parser
+                        .next()
+                        .unwrap_or_default()
+                        .trim_matches('"')
+                        .to_owned(),
+                );
                 parser.expect(";")?;
             }
             "package" => {
@@ -258,7 +270,11 @@ pub fn parse(text: &str, file_name: &str) -> Result<FileDescriptorProto, String>
                 if matches!(parser.peek().as_deref(), Some("public" | "weak")) {
                     parser.next();
                 }
-                let dependency = parser.next().unwrap_or_default().trim_matches('"').to_owned();
+                let dependency = parser
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches('"')
+                    .to_owned();
                 proto.dependency.push(dependency);
                 parser.expect(";")?;
             }
@@ -339,7 +355,10 @@ impl Parser {
     fn expect(&mut self, wanted: &str) -> Result<(), String> {
         match self.next() {
             Some(token) if token == wanted => Ok(()),
-            other => Err(format!("expected '{wanted}', found '{}'", other.unwrap_or_default())),
+            other => Err(format!(
+                "expected '{wanted}', found '{}'",
+                other.unwrap_or_default()
+            )),
         }
     }
 
@@ -694,12 +713,7 @@ mod tests {
              rpc Watch(HelloRequest) returns (stream HelloReply); }\n",
         )
         .unwrap();
-        let pool = pool_from_proto_files(
-            &["greeter.proto".to_owned()],
-            &[],
-            Some(&dir),
-        )
-        .unwrap();
+        let pool = pool_from_proto_files(&["greeter.proto".to_owned()], &[], Some(&dir)).unwrap();
         let service = pool.get_service_by_name("greet.v1.Greeter").unwrap();
         assert_eq!(service.methods().count(), 2);
         let method = service.methods().next().unwrap();

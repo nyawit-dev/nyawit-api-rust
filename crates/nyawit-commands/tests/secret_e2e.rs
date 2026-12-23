@@ -99,6 +99,8 @@ fn secret_request(collection_id: &str) -> SavedRequest {
         file_name: None,
         file_data: None,
         mime_type: None,
+        file_path: None,
+        file_size: None,
     }];
     request.examples = vec![RequestExample {
         name: "Success".to_owned(),

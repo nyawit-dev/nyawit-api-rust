@@ -2995,16 +2995,16 @@ mod import_export_tests {
     }
 
     #[test]
-    fn methods_nyawit_cannot_send_import_as_get_with_a_warning() {
+    fn custom_methods_import_as_custom() {
         let outcome = import(
             r#"{"info": {"name": "c"}, "item": [{"name": "Find", "request": {"method": "PROPFIND", "url": "https://x.io"}}]}"#,
         )
         .unwrap();
-        assert_eq!(outcome.collections[0].requests[0].method, HttpMethod::Get);
         assert_eq!(
-            outcome.warnings,
-            ["\"Find\" uses PROPFIND, which Nyawit API can't send, so it was imported as GET"]
+            outcome.collections[0].requests[0].method,
+            HttpMethod::Custom("PROPFIND".into())
         );
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
     }
 
     // ── Scripts, descriptions, variables ──────────────────────────────────
@@ -3375,7 +3375,7 @@ mod import_export_tests {
     }
 
     #[test]
-    fn a_body_mode_nyawit_cannot_send_warns_and_imports_as_no_body() {
+    fn a_file_body_imports_as_binary() {
         for mode in ["file", "binary"] {
             let outcome = import(&format!(
                 r#"{{"info": {{"name": "c"}}, "item": [{{"name": "Up", "request": {{
@@ -3383,13 +3383,11 @@ mod import_export_tests {
                     "body": {{"mode": "{mode}", "file": {{"src": "a.bin"}}}}}}}}]}}"#
             ))
             .unwrap();
-            assert_eq!(outcome.collections[0].requests[0].body_type, BodyType::None);
             assert_eq!(
-                outcome.warnings,
-                [format!(
-                    "\"Up\" has a {mode} body, which Nyawit API can't send, so it was imported without a body"
-                )]
+                outcome.collections[0].requests[0].body_type,
+                BodyType::Binary
             );
+            assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
         }
         // A disabled body sends nothing, so it needs no warning.
         let outcome = import(

@@ -10,9 +10,10 @@ use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_XS, TEXT_CAPTION, Tokens};
 const HEIGHT: f32 = CONTROL_SM - SPACE_XS;
 
 /// What a keycap shows: key names, or one icon glyph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyCap<'a> {
     Text(&'a str),
+    Owned(String),
     Icon(char),
 }
 
@@ -21,6 +22,7 @@ pub enum KeyCap<'a> {
 pub fn kbd<'a, M: 'a>(t: &'a Tokens, keys: KeyCap<'a>, surface: Surface) -> Element<'a, M> {
     let label = match keys {
         KeyCap::Text(s) => text(s),
+        KeyCap::Owned(s) => text(s),
         KeyCap::Icon(c) => text(c).font(crate::ui::icons::ICON_FONT),
     };
     container(label.size(TEXT_CAPTION).color(surface.text_muted(t)))

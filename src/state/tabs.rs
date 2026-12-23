@@ -3246,7 +3246,7 @@ impl TabManager {
         snap.saved_as = None;
         snap.pinned = false;
         snap.modified = true;
-        let mut tab = RequestTabState::from_snapshot(snap);
+        let mut tab = RequestTabState::from_snapshot_deferred(snap);
         tab.revealed = true;
         self.tabs.insert(idx + 1, tab);
         self.active = idx + 1;
@@ -3346,7 +3346,7 @@ impl TabManager {
         if self.tabs.iter().any(|t| t.id == snap.id) {
             snap.id = uuid::Uuid::new_v4().to_string();
         }
-        let mut tab = RequestTabState::from_snapshot(snap);
+        let mut tab = RequestTabState::from_snapshot_deferred(snap);
         tab.revealed = true;
         if self.shows_start() {
             self.tabs[0] = tab;
@@ -4640,7 +4640,7 @@ mod session_round_trip_tests {
         let mut tab = tab_with("https://a");
         tab.pinned = true;
         let snap: TabSnapshot = (&tab).into();
-        let restored = RequestTabState::from_snapshot(snap);
+        let restored = RequestTabState::from_snapshot_deferred(snap);
         assert!(restored.pinned);
         // Sessions written before pinning still load, unpinned.
         let mut value = serde_json::to_value(TabSnapshot::from(&tab_with("https://a"))).unwrap();
@@ -4754,7 +4754,7 @@ mod example_tab_tests {
         );
         // Reopening (session restore) lands read-only again.
         let snap: TabSnapshot = tabs.active_tab().into();
-        let restored = RequestTabState::from_snapshot(snap);
+        let restored = RequestTabState::from_snapshot_deferred(snap);
         assert!(restored.example.as_ref().unwrap().edit.is_none());
     }
 

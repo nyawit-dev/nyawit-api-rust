@@ -128,9 +128,8 @@ pub fn add_remote(path: &Path, name: &str, url: &str) -> Result<(), GitError> {
 pub fn set_remote_url(path: &Path, name: &str, url: &str) -> Result<(), GitError> {
     let (name, url) = (check_remote_name(name)?, check_url(url)?);
     let repo = open(path)?;
-    repo.find_remote(name).map_err(|_| {
-        GitError::Command(format!("There is no remote named {name:?}"))
-    })?;
+    repo.find_remote(name)
+        .map_err(|_| GitError::Command(format!("There is no remote named {name:?}")))?;
     repo.remote_set_url(name, url)?;
     Ok(())
 }
@@ -159,9 +158,9 @@ pub fn remove_remote(path: &Path, name: &str) -> Result<(), GitError> {
 /// `git fetch <name>`, for one remote of several.
 pub fn fetch_remote(path: &Path, name: &str) -> Result<String, GitError> {
     let name = check_remote_name(name)?;
-    open(path)?.find_remote(name).map_err(|_| {
-        GitError::Command(format!("There is no remote named {name:?}"))
-    })?;
+    open(path)?
+        .find_remote(name)
+        .map_err(|_| GitError::Command(format!("There is no remote named {name:?}")))?;
     remote::run_in(path, &["fetch", name])
 }
 
@@ -169,9 +168,9 @@ pub fn fetch_remote(path: &Path, name: &str) -> Result<String, GitError> {
 /// from then on.
 pub fn push_remote(path: &Path, name: &str) -> Result<String, GitError> {
     let name = check_remote_name(name)?;
-    open(path)?.find_remote(name).map_err(|_| {
-        GitError::Command(format!("There is no remote named {name:?}"))
-    })?;
+    open(path)?
+        .find_remote(name)
+        .map_err(|_| GitError::Command(format!("There is no remote named {name:?}")))?;
     remote::run_in(path, &["push", "-u", name, "HEAD"])
 }
 
@@ -182,7 +181,11 @@ pub fn push_remote(path: &Path, name: &str) -> Result<String, GitError> {
 pub fn list_tags(path: &Path) -> Result<Vec<TagInfo>, GitError> {
     let repo = open(path)?;
     let mut out = Vec::new();
-    for name in repo.tag_names(None)?.iter().filter_map(|n| n.ok().flatten()) {
+    for name in repo
+        .tag_names(None)?
+        .iter()
+        .filter_map(|n| n.ok().flatten())
+    {
         let Ok(object) = repo.revparse_single(&format!("refs/tags/{name}")) else {
             continue;
         };
@@ -218,10 +221,7 @@ pub fn create_tag(
 ) -> Result<(), GitError> {
     let name = check_tag_name(name)?;
     let repo = open(path)?;
-    if repo
-        .find_reference(&format!("refs/tags/{name}"))
-        .is_ok()
-    {
+    if repo.find_reference(&format!("refs/tags/{name}")).is_ok() {
         return Err(GitError::Command(format!(
             "A tag named {name:?} already exists"
         )));
@@ -229,7 +229,13 @@ pub fn create_tag(
     let head = repo.head()?.peel_to_commit()?;
     match message.map(str::trim).filter(|m| !m.is_empty()) {
         Some(message) => {
-            repo.tag(name, head.as_object(), &signature(identity)?, message, false)?;
+            repo.tag(
+                name,
+                head.as_object(),
+                &signature(identity)?,
+                message,
+                false,
+            )?;
         }
         None => {
             repo.tag_lightweight(name, head.as_object(), false)?;

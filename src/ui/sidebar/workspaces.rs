@@ -191,7 +191,10 @@ fn workspace_row(
         menu::row_action(
             t,
             icons::close(),
-            crate::i18n::tr_format("Close '{name}' (files stay)", &[("name", workspace.name.clone())]),
+            crate::i18n::tr_format(
+                "Close '{name}' (files stay)",
+                &[("name", workspace.name.clone())],
+            ),
             Message::Workspace(WorkspaceMsg::CloseWorkspace(workspace.id.clone())),
             false,
         )
@@ -233,7 +236,9 @@ fn workspace_row(
 fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_MD).color(t.on_raised.text_muted),
-        text(crate::i18n::tr("New workspace…")).size(TEXT_SM + 1.0).color(t.text),
+        text(crate::i18n::tr("New workspace…"))
+            .size(TEXT_SM + 1.0)
+            .color(t.text),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);

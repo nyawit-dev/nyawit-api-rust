@@ -30,6 +30,7 @@ fn workspace(state: &mut AppState) -> (String, String) {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     };
     let users = Group::new("acme".into(), true, "Users".into(), 0);
     let admins = Group::new(users.id.clone(), false, "Admins".into(), 0);
@@ -321,6 +322,7 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     });
     state
         .folder_collections
@@ -384,6 +386,7 @@ fn deleting_an_external_folder_collection_unlinks_it_without_deleting_files_on_d
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     });
     state
         .folder_collections

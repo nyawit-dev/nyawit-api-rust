@@ -796,7 +796,8 @@ fn finish_bru_migration(
                 .retain(|known| !folders.iter().any(|f| same_folder(known, &f.path)));
             match crate::app::boot::write_folder_collection(state, &collection_id) {
                 Ok(()) => {
-                    state.status_message = Some(crate::i18n::tr("Migrated to YAML and saved.").to_owned());
+                    state.status_message =
+                        Some(crate::i18n::tr("Migrated to YAML and saved.").to_owned());
                 }
                 Err(e) => {
                     state.status_message =
@@ -1825,7 +1826,8 @@ fn open_conflicts(state: &mut AppState) {
     crate::app::boot::persist_workspace_folders(state);
     match collect_conflicts(state) {
         Ok(files) if files.is_empty() => {
-            state.status_message = Some(crate::i18n::tr("No merge conflicts in the workspace files.").to_owned());
+            state.status_message =
+                Some(crate::i18n::tr("No merge conflicts in the workspace files.").to_owned());
         }
         Ok(files) => {
             state.collab_dialog = Some(CollabDialog::Conflicts {

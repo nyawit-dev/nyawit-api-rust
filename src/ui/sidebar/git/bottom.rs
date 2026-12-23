@@ -57,7 +57,10 @@ pub fn view(state: &AppState) -> Option<Element<'_, Message>> {
 fn header<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
     let mut head = row![
-        text(crate::i18n::tr("Git")).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
+        text(crate::i18n::tr("Git"))
+            .size(TEXT_SM)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
         tab(t, "Log", GitBottomTab::Log, state.git.bottom_tab),
         tab(
             t,
@@ -71,13 +74,20 @@ fn header<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     .align_y(Alignment::Center);
     if state.git.bottom_tab == GitBottomTab::Log {
         head = head.push(
-            text(crate::i18n::tr_format("{count} commits", &[("count", state.git_log.len().to_string())]))
-                .size(TEXT_CAPTION)
-                .color(t.text_subtle),
+            text(crate::i18n::tr_format(
+                "{count} commits",
+                &[("count", state.git_log.len().to_string())],
+            ))
+            .size(TEXT_CAPTION)
+            .color(t.text_subtle),
         );
     }
     if state.git.jobs.is_busy() {
-        head = head.push(text(crate::i18n::tr("Working…")).size(TEXT_SM).color(t.text_muted));
+        head = head.push(
+            text(crate::i18n::tr("Working…"))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        );
     }
     head = head.push(Space::new().width(Length::Fill));
     // Fetch lives with the Log, as in IntelliJ's Git window toolbar;

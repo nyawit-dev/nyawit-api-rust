@@ -251,6 +251,7 @@ pub(crate) fn ensure_folder(imported: &mut ImportedCollection, chain: &[String])
                     docs: String::new(),
                     description: String::new(),
                     tags: Vec::new(),
+                    defaults: Default::default(),
                     requests: Vec::new(),
                     groups: Vec::new(),
                 });

@@ -21,7 +21,9 @@ use crate::ui::theme::{
     line,
 };
 
-pub use model::{HistoryCache, matches_query, split_url};
+#[cfg(test)]
+pub use model::matches_query;
+pub use model::{HistoryCache, split_url};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();

@@ -19,7 +19,6 @@ const ROW: f32 = 52.0;
 /// The card sits a little above the middle of the pane area.
 const LIFT: f32 = 64.0;
 
-
 pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
         image(icons::logo_handle())
@@ -31,10 +30,12 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
                 .line_height(line(LINE_LG))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
-            text(crate::i18n::tr("Everything stays on this machine. No account, no telemetry."))
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
-                .color(t.text_muted),
+            text(crate::i18n::tr(
+                "Everything stays on this machine. No account, no telemetry."
+            ))
+            .size(TEXT_MD)
+            .line_height(line(LINE_MD))
+            .color(t.text_muted),
         ],
     ]
     .spacing(SPACE_LG)
@@ -60,7 +61,10 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::file_input(),
             "Import collection",
-            detail(t, crate::i18n::tr("Postman, OpenAPI or a Nyawit API export")),
+            detail(
+                t,
+                crate::i18n::tr("Postman, OpenAPI or a Nyawit API export")
+            ),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
         ),
@@ -85,7 +89,13 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             }
         }),
         row![
-            kbd(t, KeyCap::Text(crate::ui::settings::shortcuts::active_display_static("command_palette")), Surface::Canvas),
+            kbd(
+                t,
+                KeyCap::Text(crate::ui::settings::shortcuts::active_display_static(
+                    "command_palette"
+                )),
+                Surface::Canvas
+            ),
             text(crate::i18n::tr("searches requests and runs any command"))
                 .size(TEXT_SM)
                 .color(t.text_muted),
@@ -163,7 +173,7 @@ fn action<'a>(
     .spacing(SPACE_LG)
     .align_y(Alignment::Center);
     if let Some(keys) = keys {
-        content = content.push(kbd(t, KeyCap::Text(&keys), Surface::Canvas));
+        content = content.push(kbd(t, KeyCap::Owned(keys), Surface::Canvas));
     }
     iced::widget::button(container(content).center_y(Length::Fill))
         .on_press(on_press)

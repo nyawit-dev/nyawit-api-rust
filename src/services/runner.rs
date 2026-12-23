@@ -16,11 +16,11 @@
 
 use std::time::Duration;
 
+use nyawit_core::contract::OpenApiContract;
 use nyawit_core::data_file::{DataRow, value_text};
 use nyawit_core::domain::environment::{AppEnvironment, merged_variables};
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::{Request, Scripts};
-use nyawit_core::contract::OpenApiContract;
 use nyawit_core::run::{FlowCursor, Run, Runner, SendOptions};
 use nyawit_core::secrets::redact_url;
 use nyawit_script::Engine;
@@ -319,7 +319,10 @@ pub async fn run_collection(
             }
             let requests = collection.requests_with_defaults();
             let mut cursor = FlowCursor::new(
-                requests.iter().map(|(saved, _)| saved.name.clone()).collect(),
+                requests
+                    .iter()
+                    .map(|(saved, _)| saved.name.clone())
+                    .collect(),
             );
             let mut at = (!requests.is_empty()).then_some(0usize);
             while let Some(index) = at {
@@ -328,20 +331,34 @@ pub async fn run_collection(
                     cancelled = true;
                     break 'outer;
                 }
-                let mut request = Request::from(saved.clone());
+                let mut request = Request::from((*saved).clone());
                 defaults.apply_to_model(&mut request);
                 // Folder/secret variable layers for this request.
                 let mut scoped = {
                     let mut variables = collection.collection.variables.clone();
-                    variables.extend(defaults.variables.iter().map(|(k, v)| (k.clone(), v.clone())));
-                    variables.extend(defaults.secret_variables.iter()
-                        .filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())));
-                    let mut merged = merged_variables(&variables, global_env.as_ref(), env.as_ref());
+                    variables.extend(
+                        defaults
+                            .variables
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone())),
+                    );
+                    variables.extend(
+                        defaults
+                            .secret_variables
+                            .iter()
+                            .filter(|(_, v)| !v.is_empty())
+                            .map(|(k, v)| (k.clone(), v.clone())),
+                    );
+                    let mut merged =
+                        merged_variables(&variables, global_env.as_ref(), env.as_ref());
                     if !row.vars.is_empty() {
                         let target = merged.get_or_insert_with(|| AppEnvironment {
-                            id: "runner-data".to_owned(), name: "runner-data".to_owned(),
-                            variables: Default::default(), is_active: true,
-                            var_meta: Default::default(), extends: None,
+                            id: "runner-data".to_owned(),
+                            name: "runner-data".to_owned(),
+                            variables: Default::default(),
+                            is_active: true,
+                            var_meta: Default::default(),
+                            extends: None,
                         });
                         for (name, value) in &row.vars {
                             target.variables.insert(name.clone(), value_text(value));
@@ -1009,6 +1026,8 @@ mod tests {
             error,
             tests,
             assertions: Vec::new(),
+            contract_violations: Vec::new(),
+            skipped: false,
         }
     }
 
@@ -1163,7 +1182,7 @@ mod tests {
         };
         let rows = nyawit_core::data_file::parse_csv("name\nalice\nbob\n").unwrap();
         let run = run_collection(
-            reqwest::Client::new(),
+            ReqwestTransport::new(reqwest::Client::new()),
             vec![imported],
             &Scripts::default(),
             Some(env),
@@ -1262,7 +1281,12 @@ mod tests {
         let imported = ImportedCollection {
             collection: collection.clone(),
             requests: vec![
-                make("First", "/first", "", "pm.execution.setNextRequest('Third');"),
+                make(
+                    "First",
+                    "/first",
+                    "",
+                    "pm.execution.setNextRequest('Third');",
+                ),
                 make("Second", "/second", "", ""),
                 make(
                     "Third",
@@ -1295,7 +1319,7 @@ mod tests {
         }))
         .unwrap();
         let run = run_collection(
-            reqwest::Client::new(),
+            ReqwestTransport::new(reqwest::Client::new()),
             vec![imported],
             &Scripts::default(),
             Some(env),

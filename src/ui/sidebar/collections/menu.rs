@@ -10,7 +10,6 @@ use crate::message::{
 };
 use crate::state::sidebar::{DeleteTarget, NewFileKind, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_LG, ICON_MD, SPACE_MD, SPACE_XS, TEXT_SM, Tokens, UI_FONT, UI_FONT_MEDIUM,
@@ -32,9 +31,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     };
     let shortcut_item = |label: &str, action: &str, msg: Message| -> Entry<'static, Message> {
         Item::new(label.to_owned(), msg)
-            .shortcut(
-                crate::ui::settings::shortcuts::active_display(action).unwrap_or_default(),
-            )
+            .shortcut(crate::ui::settings::shortcuts::active_display(action).unwrap_or_default())
             .into()
     };
     let delete = |label: &str, msg: SidebarMsg| -> Entry<'static, Message> {

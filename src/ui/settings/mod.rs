@@ -17,12 +17,12 @@ use iced::widget::{Space, Text, column, container, row, text, toggler};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::AppState;
+use crate::i18n::t;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
-use crate::i18n::t;
 
 use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL,

@@ -23,9 +23,13 @@ pub fn tooltip_at<'a, M: 'a>(
     shortcut: Option<String>,
     position: Position,
 ) -> Element<'a, M> {
-    let mut body = row![text(crate::i18n::tr_owned(&label.into())).size(TEXT_SM).color(t.text)]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center);
+    let mut body = row![
+        text(crate::i18n::tr_owned(&label.into()))
+            .size(TEXT_SM)
+            .color(t.text)
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
     if let Some(keys) = shortcut {
         body = body.push(text(keys).size(TEXT_SM).color(t.on_raised.text_muted));
     }
@@ -59,9 +63,4 @@ pub fn bubble(t: &Tokens) -> container::Style {
         },
         ..Default::default()
     }
-}
-
-/// "Ctrl T" style shortcut text for `key` with the platform modifier.
-pub fn shortcut(key: &str) -> String {
-    format!("{} {key}", crate::ui::theme::MOD_KEY)
 }

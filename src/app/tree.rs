@@ -620,6 +620,7 @@ mod drop_tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         }
     }
 
@@ -633,6 +634,7 @@ mod drop_tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         }
     }
 

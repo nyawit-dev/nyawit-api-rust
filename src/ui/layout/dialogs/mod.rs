@@ -153,11 +153,7 @@ fn note<'a>(s: impl Into<String>, color: Color) -> Element<'a, Message> {
     .into()
 }
 
-fn cancel<'a>(
-    t: &'a Tokens,
-    label: impl Into<String>,
-    message: Message,
-) -> Element<'a, Message> {
+fn cancel<'a>(t: &'a Tokens, label: impl Into<String>, message: Message) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Secondary, Size::Large)
         .on_press(message)
         .into()
@@ -175,11 +171,7 @@ fn confirm<'a>(
 }
 
 /// The confirming action of a destructive dialog.
-fn danger<'a>(
-    t: &'a Tokens,
-    label: impl Into<String>,
-    message: Message,
-) -> Element<'a, Message> {
+fn danger<'a>(t: &'a Tokens, label: impl Into<String>, message: Message) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Danger, Size::Large)
         .on_press(message)
         .into()
@@ -284,7 +276,7 @@ fn option<'a>(
     icon: Text<'a>,
     title: impl text::IntoFragment<'a>,
     detail: impl text::IntoFragment<'a>,
-    keys: Option<&'a str>,
+    keys: Option<String>,
     on_press: Message,
 ) -> Element<'a, Message> {
     let tile = container(icon.size(ICON_MD).color(t.accent_text))
@@ -310,7 +302,7 @@ fn option<'a>(
     .spacing(SPACE_LG)
     .align_y(Alignment::Center);
     if let Some(keys) = keys {
-        content = content.push(kbd(t, KeyCap::Text(keys), Surface::Raised));
+        content = content.push(kbd(t, KeyCap::Owned(keys), Surface::Raised));
     }
     iced::widget::button(container(content).center_y(Length::Fill))
         .on_press(on_press)
@@ -719,7 +711,7 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 icons::clipboard_paste(),
                 t!("dialog.import_paste_title").to_string(),
                 t!("dialog.import_paste_desc").to_string(),
-                import_key.as_deref(),
+                import_key,
                 Message::Request(RequestMsg::ImportFromClipboard),
             ),
             option(
@@ -761,7 +753,6 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     }
     .view(t)
 }
-
 
 /// Bruno's example dialogs: Save Response as Example (name and
 /// description, Create Example), Rename Example, and the Delete

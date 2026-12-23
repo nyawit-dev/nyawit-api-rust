@@ -402,7 +402,11 @@ impl FlowCursor {
     /// iteration is over. `Err` words a jump that cannot be taken
     /// (an unknown name, or the step cap) for the run's report; the
     /// iteration ends either way.
-    pub fn advance(&mut self, current: usize, flow: &FlowDirective) -> Result<Option<usize>, String> {
+    pub fn advance(
+        &mut self,
+        current: usize,
+        flow: &FlowDirective,
+    ) -> Result<Option<usize>, String> {
         self.steps += 1;
         if self.steps > self.max_steps {
             return Err(format!(
@@ -643,7 +647,7 @@ mod tests {
             outcome: Err(TransportError::new("Connection failed: refused")),
         });
         assert_eq!(out.error.as_deref(), Some("Connection failed: refused"));
-        assert_eq!((out.status, out.duration_ms), (0, 0));
+        assert_eq!((out.status, out.duration_ms), (0, 40));
     }
 
     fn scripted_runner() -> Runner<Fake, Ticking> {

@@ -1157,7 +1157,9 @@ mod tests {
                     tags: Vec::new(),
                     requests: vec![upload],
                     groups: Vec::new(),
+                    defaults: Default::default(),
                 }],
+                defaults: Default::default(),
             }],
         };
 
@@ -1315,6 +1317,7 @@ mod tests {
                 tags: vec!["folder-tag".into()],
                 requests: vec![req, other],
                 groups: Vec::new(),
+                defaults: Default::default(),
             }],
         };
         let html = generate(std::slice::from_ref(&ic), &[]);

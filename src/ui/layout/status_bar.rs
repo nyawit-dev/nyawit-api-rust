@@ -471,12 +471,18 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
             ),
             UpdateState::Checking => (crate::i18n::tr("Checking for updates…").to_owned(), None),
             UpdateState::Available(info) => (
-                crate::i18n::tr_format("Nyawit API {version} is available.", &[("version", info.version.clone())]),
+                crate::i18n::tr_format(
+                    "Nyawit API {version} is available.",
+                    &[("version", info.version.clone())],
+                ),
                 Some(("Download and install", UpdateMsg::Install)),
             ),
             UpdateState::Installing => (crate::i18n::tr("Downloading update…").to_owned(), None),
             UpdateState::Ready(version) => (
-                crate::i18n::tr_format("Nyawit API {version} is installed.", &[("version", version.clone())]),
+                crate::i18n::tr_format(
+                    "Nyawit API {version} is installed.",
+                    &[("version", version.clone())],
+                ),
                 Some(("Restart to update", UpdateMsg::Restart)),
             ),
             UpdateState::RolledBack => (
@@ -529,7 +535,10 @@ pub(super) fn notifications_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Ele
         text(if state.notifications.is_empty() {
             crate::i18n::tr("Notifications").to_owned()
         } else {
-            crate::i18n::tr_format("Notifications ({count})", &[("count", state.notifications.len().to_string())])
+            crate::i18n::tr_format(
+                "Notifications ({count})",
+                &[("count", state.notifications.len().to_string())],
+            )
         })
         .size(TEXT_MD)
         .font(crate::ui::theme::UI_FONT_MEDIUM)

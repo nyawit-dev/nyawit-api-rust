@@ -18,7 +18,6 @@ use crate::ui::components::Surface;
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::{self, Align, Entry, Item};
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{hairline, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::METHOD_COLUMN;
@@ -413,7 +412,12 @@ fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
             style.border.radius = RADIUS_XS.into();
             style
         });
-    tooltip(t, x, t!("layout.close").to_string(), crate::ui::settings::shortcuts::active_display("close_tab"))
+    tooltip(
+        t,
+        x,
+        t!("layout.close").to_string(),
+        crate::ui::settings::shortcuts::active_display("close_tab"),
+    )
 }
 
 /// The active tab is a canvas-colored card with side borders whose bottom
@@ -524,7 +528,11 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
         entries.push(Entry::Separator);
         entries.push(
             Item::new(
-                if active.pinned { "Unpin tab" } else { "Pin tab" },
+                if active.pinned {
+                    "Unpin tab"
+                } else {
+                    "Pin tab"
+                },
                 req(RequestMsg::TogglePinTab(id.clone())),
             )
             .icon(icons::pin())
@@ -549,9 +557,12 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
         );
         entries.push(Entry::Separator);
         entries.push(
-            Item::new("Close other tabs", req(RequestMsg::CloseOtherTabs(id.clone())))
-                .icon(icons::close())
-                .into(),
+            Item::new(
+                "Close other tabs",
+                req(RequestMsg::CloseOtherTabs(id.clone())),
+            )
+            .icon(icons::close())
+            .into(),
         );
         entries.push(
             Item::new(
@@ -598,7 +609,13 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
-            kbd(t, KeyCap::Text(crate::ui::settings::shortcuts::active_display_static("command_palette")), Surface::Canvas),
+            kbd(
+                t,
+                KeyCap::Text(crate::ui::settings::shortcuts::active_display_static(
+                    "command_palette"
+                )),
+                Surface::Canvas
+            ),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
@@ -620,7 +637,6 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
         })
         .into()
 }
-
 
 #[cfg(test)]
 mod tests {

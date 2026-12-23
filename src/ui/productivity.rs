@@ -14,8 +14,8 @@ use crate::ui::components::field::field_on;
 use crate::ui::components::menu::panel_style;
 use crate::ui::components::scroll;
 use crate::ui::theme::{
-    HAIRLINE, MONO, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_LG,
-    TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM,
+    HAIRLINE, MONO, RADIUS_SM, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_LG, TEXT_MD,
+    TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM,
 };
 
 fn msg(m: ProductivityMsg) -> Message {
@@ -700,7 +700,7 @@ mod screenshot_tests {
             );
             ui.draw(&mut renderer, &theme, &style, mouse::Cursor::Unavailable);
             cache = Some(ui.into_cache());
-            let pixels = renderer.screenshot(Size::new(1280.0, 800.0), 1.0, Color::BLACK);
+            let pixels = renderer.screenshot(Size::new(1280, 800), 1.0, Color::BLACK);
             assert_eq!(pixels.len(), 1280 * 800 * 4, "screenshot {name}");
             let path = format!("{dir}/{name}.png");
             image::save_buffer(&path, &pixels, 1280, 800, image::ColorType::Rgba8)

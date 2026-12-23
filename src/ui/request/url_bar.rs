@@ -15,7 +15,6 @@ use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::hover_box::hover_box;
 use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
 use crate::ui::components::menu::{self, Align, Entry, Item};
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::components::{Surface, field, status_dot, tooltip};
 use crate::ui::icons;
 use crate::ui::request::variables::{self, VariableSettings};
@@ -452,14 +451,20 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
                     Message::Request(RequestMsg::OpenImportDialog),
                 )
                 .icon(icons::import())
-                .shortcut(crate::ui::settings::shortcuts::active_display("import_curl").unwrap_or_default())
+                .shortcut(
+                    crate::ui::settings::shortcuts::active_display("import_curl")
+                        .unwrap_or_default(),
+                )
                 .into(),
                 Item::new(
                     t!("dialog.copy_as_curl").to_string(),
                     Message::Request(RequestMsg::ExportCurl),
                 )
                 .icon(icons::curl())
-                .shortcut(crate::ui::settings::shortcuts::active_display("copy_as_curl").unwrap_or_default())
+                .shortcut(
+                    crate::ui::settings::shortcuts::active_display("copy_as_curl")
+                        .unwrap_or_default(),
+                )
                 .into(),
             ],
             MENU_WIDTH,

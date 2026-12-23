@@ -182,9 +182,7 @@ where
             // Intercept the send chord so body editors don't also act on it.
             let is_send = match self.send_map {
                 Some(map) => map(key, *modifiers),
-                None => {
-                    *key == keyboard::Key::Named(Named::Enter) && modifiers.command()
-                }
+                None => *key == keyboard::Key::Named(Named::Enter) && modifiers.command(),
             };
             if is_send && let Some(on_send) = &self.on_send {
                 shell.publish(on_send.clone());

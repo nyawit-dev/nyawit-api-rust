@@ -277,7 +277,7 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             examples_expanded,
             ..
         } => {
-            let method = text(method.as_str())
+            let method = text(method.as_str().to_owned())
                 .size(TEXT_CAPTION)
                 .font(MONO)
                 .color(t.method_color(method.as_str()))

@@ -556,7 +556,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
         }
     }
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
-        && let Ok(manifest) = serde_yaml::from_str::<serde_json::Value>(text)
+        && let Ok(manifest) = serde_yaml_bw::from_str::<serde_json::Value>(text)
     {
         let mut defaults = bruno::defaults_of(&manifest, &mut Vec::new());
         defaults.variables.clear();
@@ -574,6 +574,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
         }],
         environments,
         warnings: Vec::new(),
+        cookies: Vec::new(),
         operation_ids: Default::default(),
     }
 }
@@ -1204,7 +1205,8 @@ fn bru_defaults(defaults: &bru::Defaults) -> nyawit_core::domain::collection::Co
         ..Default::default()
     };
     if let Some(bru::AuthSetting::Set(auth)) = &defaults.auth {
-        let mut probe = nyawit_core::domain::collection::SavedRequest::new_in(String::new(), String::new());
+        let mut probe =
+            nyawit_core::domain::collection::SavedRequest::new_in(String::new(), String::new());
         auth.clone().apply_to(&mut probe);
         out.auth = nyawit_core::domain::collection::AuthDefaults::from_request(&probe);
     }
@@ -1212,7 +1214,15 @@ fn bru_defaults(defaults: &bru::Defaults) -> nyawit_core::domain::collection::Co
     out
 }
 
-fn folder_meta(dir: &Path, legacy_bru: bool) -> (String, String, Vec<String>, nyawit_core::domain::collection::CollectionDefaults) {
+fn folder_meta(
+    dir: &Path,
+    legacy_bru: bool,
+) -> (
+    String,
+    String,
+    Vec<String>,
+    nyawit_core::domain::collection::CollectionDefaults,
+) {
     if legacy_bru {
         let Ok(text) = fs::read_to_string(dir.join("folder.bru")) else {
             return Default::default();
@@ -1220,7 +1230,12 @@ fn folder_meta(dir: &Path, legacy_bru: bool) -> (String, String, Vec<String>, ny
         let mut warnings = Vec::new();
         let defaults = bru::defaults_of(&text, "", &mut warnings);
         let converted = bru_defaults(&defaults);
-        return (defaults.docs, defaults.description, defaults.tags, converted);
+        return (
+            defaults.docs,
+            defaults.description,
+            defaults.tags,
+            converted,
+        );
     }
     for name in ["folder.yml", "folder.yaml"] {
         if let Ok(text) = fs::read_to_string(dir.join(name))
@@ -1480,9 +1495,18 @@ fn shallow_outcome(root: &Path, legacy_bru: bool) -> ImportOutcome {
         let name = outcome.collections[0].collection.name.clone();
         let mut warnings = Vec::new();
         let defaults = bru::defaults_of(&text, &name, &mut warnings);
-        outcome.collections[0].collection.docs.clone_from(&defaults.docs);
-        outcome.collections[0].collection.description.clone_from(&defaults.description);
-        outcome.collections[0].collection.tags.clone_from(&defaults.tags);
+        outcome.collections[0]
+            .collection
+            .docs
+            .clone_from(&defaults.docs);
+        outcome.collections[0]
+            .collection
+            .description
+            .clone_from(&defaults.description);
+        outcome.collections[0]
+            .collection
+            .tags
+            .clone_from(&defaults.tags);
         for (key, value) in &defaults.variables {
             outcome.collections[0]
                 .collection
@@ -3036,6 +3060,7 @@ mod tests {
                 docs: String::new(),
                 description: String::new(),
                 tags: Vec::new(),
+                defaults: Default::default(),
             })
             .collect();
 

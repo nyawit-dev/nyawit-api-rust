@@ -330,10 +330,33 @@ impl ScriptHost for Engine {
 /// JavaScript; one carrying none is tried as legacy first.
 fn looks_like_javascript(source: &str) -> bool {
     const MARKERS: &[&str] = &[
-        "bru.", "req.", "res.", "res(", "expect(", "console.", "const ", "let ", "var ",
-        "pm.", "postman.", "tests[", "responseBody", "responseCode", "tv4.", "_.",
-        "function", "=>", "await ", "async ", "new ", "JSON.", "Math.", "Object.", "Array.",
-        "throw ", "class ",
+        "bru.",
+        "req.",
+        "res.",
+        "res(",
+        "expect(",
+        "console.",
+        "const ",
+        "let ",
+        "var ",
+        "pm.",
+        "postman.",
+        "tests[",
+        "responseBody",
+        "responseCode",
+        "tv4.",
+        "_.",
+        "function",
+        "=>",
+        "await ",
+        "async ",
+        "new ",
+        "JSON.",
+        "Math.",
+        "Object.",
+        "Array.",
+        "throw ",
+        "class ",
     ];
     MARKERS.iter().any(|marker| source.contains(marker))
 }
@@ -718,10 +741,13 @@ mod tests {
                 input(),
             )
             .unwrap();
-        assert!(effects.contains(&Effect::SetEnv {
-            name: "fromPm".into(),
-            value: "7".into(),
-        }), "{effects:?}");
+        assert!(
+            effects.contains(&Effect::SetEnv {
+                name: "fromPm".into(),
+                value: "7".into(),
+            }),
+            "{effects:?}"
+        );
         assert!(effects.contains(&Effect::SetCollectionVar {
             name: "coll2".into(),
             value: Some("x".into()),
@@ -776,7 +802,10 @@ mod tests {
         tests.sort();
         assert_eq!(
             tests,
-            [(&"bad schema fails".to_owned(), false), (&"schema".to_owned(), true)],
+            [
+                (&"bad schema fails".to_owned(), false),
+                (&"schema".to_owned(), true)
+            ],
             "{effects:?}"
         );
     }

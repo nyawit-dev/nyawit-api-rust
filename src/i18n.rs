@@ -225,6 +225,7 @@ fn parse_value(value: &str) -> String {
     } else {
         value.to_owned()
     }
+}
 
 /// The localized rendering of an English UI literal: the English text is
 /// itself a locale key (see `locales/id.yml`), so a missing translation
@@ -415,10 +416,7 @@ mod tests {
                             escaped = true;
                         } else if *byte == b'"' {
                             quoted = !quoted;
-                        } else if !quoted
-                            && *byte == b':'
-                            && bytes.get(index + 1) == Some(&b' ')
-                        {
+                        } else if !quoted && *byte == b':' && bytes.get(index + 1) == Some(&b' ') {
                             split = Some(index);
                             break;
                         }
@@ -446,9 +444,7 @@ mod tests {
                     };
                     let name = &rest[name_start..name_start + end];
                     if !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                     {
                         found.push(name.to_owned());
                     }

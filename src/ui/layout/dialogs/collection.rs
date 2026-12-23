@@ -6,9 +6,9 @@ use iced::widget::{Space, column, container, row, text, text_editor};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::AppState;
+use crate::i18n::t;
 use crate::message::{Message, SidebarMsg};
 use crate::state::sidebar::{NewFileKind, SettingsRowKind, SettingsTab, ShareFormat, ShareTab};
-use crate::i18n::t;
 use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{Surface, field, scroll};
@@ -191,7 +191,10 @@ pub(super) fn new_file_dialog(state: &AppState) -> Element<'_, Message> {
             (
                 "New App",
                 "Name",
-                crate::i18n::tr_format("Creates a standalone app file in collection \"{collection}\".", &[("collection", collection.to_owned())]),
+                crate::i18n::tr_format(
+                    "Creates a standalone app file in collection \"{collection}\".",
+                    &[("collection", collection.to_owned())],
+                ),
             )
         }
         NewFileKind::Js => ("New Script", "Filename", String::new()),
@@ -293,7 +296,11 @@ pub(super) fn share_dialog(state: &AppState) -> Element<'_, Message> {
                 };
                 body = body.push(link_button(
                     t,
-                    &format!("{mark}{}  {}", crate::i18n::tr_owned(name), crate::i18n::tr_owned(badge)),
+                    &format!(
+                        "{mark}{}  {}",
+                        crate::i18n::tr_owned(name),
+                        crate::i18n::tr_owned(badge)
+                    ),
                     side(SidebarMsg::ShareFormatChanged(format)),
                 ));
             }
@@ -400,18 +407,27 @@ pub(super) fn move_workspace_dialog(state: &AppState) -> Element<'_, Message> {
             t,
             crate::i18n::tr_format(
                 "Move \"{name}\" into the \"{workspace}\" workspace?",
-                &[("name", mv.name.clone()), ("workspace", mv.workspace_name.clone())],
+                &[
+                    ("name", mv.name.clone()),
+                    ("workspace", mv.workspace_name.clone())
+                ],
             ),
         ),
         Space::new().height(SPACE_MD),
-        text(crate::i18n::tr_format("From: {path}", &[("path", mv.path.display().to_string())]))
-            .size(TEXT_SM)
-            .font(MONO)
-            .color(t.on_raised.text_muted),
-        text(crate::i18n::tr_format("Destination: {path}", &[("path", mv.destination.display().to_string())]))
-            .size(TEXT_SM)
-            .font(MONO)
-            .color(t.on_raised.text_muted),
+        text(crate::i18n::tr_format(
+            "From: {path}",
+            &[("path", mv.path.display().to_string())]
+        ))
+        .size(TEXT_SM)
+        .font(MONO)
+        .color(t.on_raised.text_muted),
+        text(crate::i18n::tr_format(
+            "Destination: {path}",
+            &[("path", mv.destination.display().to_string())]
+        ))
+        .size(TEXT_SM)
+        .font(MONO)
+        .color(t.on_raised.text_muted),
         note(
             "The collection will be reloaded from the new location and any open request tabs will be closed.",
             t.on_raised.text_muted,
@@ -518,12 +534,11 @@ pub(super) fn openapi_dialog(state: &AppState) -> Element<'_, Message> {
     .view(t)
 }
 
-
 fn settings_field<'a>(
     t: &'static Tokens,
     label_text: &str,
     placeholder: &str,
-    value: &str,
+    value: &'a str,
     field: &'static str,
 ) -> Element<'a, Message> {
     column![
@@ -538,7 +553,7 @@ fn settings_field<'a>(
 fn row_editor<'a>(
     t: &'static Tokens,
     kind: SettingsRowKind,
-    rows: Vec<Vec<String>>,
+    rows: Vec<Vec<&'a str>>,
     placeholders: &[&str],
     enabled: Option<Vec<bool>>,
     add_label: String,
@@ -569,8 +584,12 @@ fn row_editor<'a>(
         ));
         body = body.push(line);
     }
-    body.push(link_button(t, &add_label, side(SidebarMsg::SettingsRowAdded(kind))))
-        .into()
+    body.push(link_button(
+        t,
+        &add_label,
+        side(SidebarMsg::SettingsRowAdded(kind)),
+    ))
+    .into()
 }
 
 fn choice_row<'a>(
@@ -585,7 +604,10 @@ fn choice_row<'a>(
         line = line.push(link_button(
             t,
             &format!("{mark}{}", crate::i18n::tr_owned(text_label)),
-            side(SidebarMsg::SettingsFieldChanged(field.to_owned(), (*value).to_owned())),
+            side(SidebarMsg::SettingsFieldChanged(
+                field.to_owned(),
+                (*value).to_owned(),
+            )),
         ));
     }
     line.into()
@@ -641,7 +663,9 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
                     .color(t.on_raised.text_muted),
                 Space::new().height(SPACE_MD),
                 label(t, "Version"),
-                text(crate::i18n::tr("Not Set")).size(TEXT_MD).color(t.on_raised.text_muted),
+                text(crate::i18n::tr("Not Set"))
+                    .size(TEXT_MD)
+                    .color(t.on_raised.text_muted),
                 Space::new().height(SPACE_MD),
                 text(crate::i18n::tr_format(
                     "Environments: {environments}    Requests: {requests}",
@@ -684,9 +708,21 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             row_editor(
                 t,
                 SettingsRowKind::Headers,
-                settings.defaults.headers.iter().map(|h| vec![h.key.clone(), h.value.clone()]).collect(),
+                settings
+                    .defaults
+                    .headers
+                    .iter()
+                    .map(|h| vec![h.key.as_str(), h.value.as_str()])
+                    .collect(),
                 &["Header", "Value"],
-                Some(settings.defaults.headers.iter().map(|h| h.enabled).collect()),
+                Some(
+                    settings
+                        .defaults
+                        .headers
+                        .iter()
+                        .map(|h| h.enabled)
+                        .collect()
+                ),
                 t!("collection.settings.add_header").to_string(),
             ),
         ]
@@ -697,7 +733,11 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             row_editor(
                 t,
                 SettingsRowKind::Vars,
-                settings.var_rows.iter().map(|(n, v, d)| vec![n.clone(), v.clone(), d.clone()]).collect(),
+                settings
+                    .var_rows
+                    .iter()
+                    .map(|(n, v, d)| vec![n.as_str(), v.as_str(), d.as_str()])
+                    .collect(),
                 &["Variable", "Value", "Description"],
                 None,
                 t!("collection.settings.add_variable").to_string(),
@@ -708,17 +748,29 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             use nyawit_core::domain::request::AuthType;
             let auth = &settings.defaults.auth;
             let kinds: [(&str, &str); 11] = [
-                ("none", "None"), ("bearer", "Bearer"), ("basic", "Basic"),
-                ("apikey", "API Key"), ("oauth2", "OAuth 2.0"), ("digest", "Digest"),
-                ("ntlm", "NTLM"), ("awsv4", "AWS SigV4"), ("oauth1", "OAuth 1.0"),
-                ("jwt", "JWT"), ("cookie", "Cookie"),
+                ("none", "None"),
+                ("bearer", "Bearer"),
+                ("basic", "Basic"),
+                ("apikey", "API Key"),
+                ("oauth2", "OAuth 2.0"),
+                ("digest", "Digest"),
+                ("ntlm", "NTLM"),
+                ("awsv4", "AWS SigV4"),
+                ("oauth1", "OAuth 1.0"),
+                ("jwt", "JWT"),
+                ("cookie", "Cookie"),
             ];
             let current = match auth.auth_type {
-                AuthType::None => "none", AuthType::Bearer => "bearer",
-                AuthType::Basic => "basic", AuthType::ApiKey => "apikey",
-                AuthType::OAuth2 => "oauth2", AuthType::Digest => "digest",
-                AuthType::Ntlm => "ntlm", AuthType::AwsV4 => "awsv4",
-                AuthType::OAuth1 => "oauth1", AuthType::JwtUser => "jwt",
+                AuthType::None => "none",
+                AuthType::Bearer => "bearer",
+                AuthType::Basic => "basic",
+                AuthType::ApiKey => "apikey",
+                AuthType::OAuth2 => "oauth2",
+                AuthType::Digest => "digest",
+                AuthType::Ntlm => "ntlm",
+                AuthType::AwsV4 => "awsv4",
+                AuthType::OAuth1 => "oauth1",
+                AuthType::JwtUser => "jwt",
                 AuthType::Cookie => "cookie",
             };
             let mut picker = row![].spacing(SPACE_XS);
@@ -738,7 +790,9 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             ];
             let fields: Vec<(&str, &str, &str, &'static str)> = match auth.auth_type {
                 AuthType::None => Vec::new(),
-                AuthType::Bearer => vec![("Token", "{{token}}", &auth.bearer_token, "bearer_token")],
+                AuthType::Bearer => {
+                    vec![("Token", "{{token}}", &auth.bearer_token, "bearer_token")]
+                }
                 AuthType::Basic => vec![
                     ("Username", "", &auth.basic_user, "basic_user"),
                     ("Password", "{{password}}", &auth.basic_pass, "basic_pass"),
@@ -747,21 +801,56 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
                     ("Key", "X-Api-Key", &auth.api_key_name, "api_key_name"),
                     ("Value", "{{apiKey}}", &auth.api_key_value, "api_key_value"),
                 ],
-                AuthType::Cookie => vec![("Cookies", "session={{session}}", &auth.cookie_string, "cookie_string")],
+                AuthType::Cookie => vec![(
+                    "Cookies",
+                    "session={{session}}",
+                    &auth.cookie_string,
+                    "cookie_string",
+                )],
                 AuthType::JwtUser => vec![
                     ("Secret", "{{jwtSecret}}", &auth.jwt_secret, "jwt_secret"),
                     ("Subject", "", &auth.jwt_subject, "jwt_subject"),
                     ("Algorithm", "HS256", &auth.jwt_algo, "jwt_algo"),
                 ],
                 AuthType::OAuth2 => vec![
-                    ("Token URL", "https://…/oauth/token", &auth.oauth_token_url, "oauth_token_url"),
-                    ("Authorization URL", "https://…/oauth/authorize", &auth.oauth_auth_url, "oauth_auth_url"),
+                    (
+                        "Token URL",
+                        "https://…/oauth/token",
+                        &auth.oauth_token_url,
+                        "oauth_token_url",
+                    ),
+                    (
+                        "Authorization URL",
+                        "https://…/oauth/authorize",
+                        &auth.oauth_auth_url,
+                        "oauth_auth_url",
+                    ),
                     ("Client ID", "", &auth.oauth_client_id, "oauth_client_id"),
-                    ("Client Secret", "{{clientSecret}}", &auth.oauth_client_secret, "oauth_client_secret"),
+                    (
+                        "Client Secret",
+                        "{{clientSecret}}",
+                        &auth.oauth_client_secret,
+                        "oauth_client_secret",
+                    ),
                     ("Scopes", "", &auth.oauth_scopes, "oauth_scopes"),
-                    ("Grant", "client_credentials", &auth.oauth_grant, "oauth_grant"),
-                    ("Access Token", "{{accessToken}}", &auth.oauth_access_token, "oauth_access_token"),
-                    ("Refresh Token", "{{refreshToken}}", &auth.oauth_refresh_token, "oauth_refresh_token"),
+                    (
+                        "Grant",
+                        "client_credentials",
+                        &auth.oauth_grant,
+                        "oauth_grant",
+                    ),
+                    (
+                        "Access Token",
+                        "{{accessToken}}",
+                        &auth.oauth_access_token,
+                        "oauth_access_token",
+                    ),
+                    (
+                        "Refresh Token",
+                        "{{refreshToken}}",
+                        &auth.oauth_refresh_token,
+                        "oauth_refresh_token",
+                    ),
                 ],
                 AuthType::Digest => vec![
                     ("Username", "", &auth.digest_user, "digest_user"),
@@ -773,20 +862,65 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
                     ("Domain", "", &auth.ntlm_domain, "ntlm_domain"),
                 ],
                 AuthType::AwsV4 => vec![
-                    ("Access Key ID", "", &auth.aws_access_key_id, "aws_access_key_id"),
-                    ("Secret Access Key", "{{awsSecret}}", &auth.aws_secret_access_key, "aws_secret_access_key"),
-                    ("Session Token", "", &auth.aws_session_token, "aws_session_token"),
+                    (
+                        "Access Key ID",
+                        "",
+                        &auth.aws_access_key_id,
+                        "aws_access_key_id",
+                    ),
+                    (
+                        "Secret Access Key",
+                        "{{awsSecret}}",
+                        &auth.aws_secret_access_key,
+                        "aws_secret_access_key",
+                    ),
+                    (
+                        "Session Token",
+                        "",
+                        &auth.aws_session_token,
+                        "aws_session_token",
+                    ),
                     ("Service", "execute-api", &auth.aws_service, "aws_service"),
                     ("Region", "us-east-1", &auth.aws_region, "aws_region"),
                     ("Profile", "", &auth.aws_profile_name, "aws_profile_name"),
                 ],
                 AuthType::OAuth1 => vec![
-                    ("Consumer Key", "", &auth.oauth1_consumer_key, "oauth1_consumer_key"),
-                    ("Consumer Secret", "{{consumerSecret}}", &auth.oauth1_consumer_secret, "oauth1_consumer_secret"),
-                    ("Access Token", "", &auth.oauth1_access_token, "oauth1_access_token"),
-                    ("Access Token Secret", "{{tokenSecret}}", &auth.oauth1_access_token_secret, "oauth1_access_token_secret"),
-                    ("Callback URL", "", &auth.oauth1_callback_url, "oauth1_callback_url"),
-                    ("Signature Method", "HMAC-SHA1", &auth.oauth1_signature_method, "oauth1_signature_method"),
+                    (
+                        "Consumer Key",
+                        "",
+                        &auth.oauth1_consumer_key,
+                        "oauth1_consumer_key",
+                    ),
+                    (
+                        "Consumer Secret",
+                        "{{consumerSecret}}",
+                        &auth.oauth1_consumer_secret,
+                        "oauth1_consumer_secret",
+                    ),
+                    (
+                        "Access Token",
+                        "",
+                        &auth.oauth1_access_token,
+                        "oauth1_access_token",
+                    ),
+                    (
+                        "Access Token Secret",
+                        "{{tokenSecret}}",
+                        &auth.oauth1_access_token_secret,
+                        "oauth1_access_token_secret",
+                    ),
+                    (
+                        "Callback URL",
+                        "",
+                        &auth.oauth1_callback_url,
+                        "oauth1_callback_url",
+                    ),
+                    (
+                        "Signature Method",
+                        "HMAC-SHA1",
+                        &auth.oauth1_signature_method,
+                        "oauth1_signature_method",
+                    ),
                 ],
             };
             for (label_text, placeholder, value, field) in fields {
@@ -834,10 +968,21 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             row_editor(
                 t,
                 SettingsRowKind::Assertions,
-                settings.defaults.assertions.iter()
-                    .map(|a| vec![a.expression.clone(), a.operator.clone(), a.value.clone()]).collect(),
+                settings
+                    .defaults
+                    .assertions
+                    .iter()
+                    .map(|a| vec![a.expression.as_str(), a.operator.as_str(), a.value.as_str()])
+                    .collect(),
                 &["res.status", "eq", "200"],
-                Some(settings.defaults.assertions.iter().map(|a| a.enabled).collect()),
+                Some(
+                    settings
+                        .defaults
+                        .assertions
+                        .iter()
+                        .map(|a| a.enabled)
+                        .collect()
+                ),
                 t!("collection.settings.add_assertion").to_string(),
             ),
         ]
@@ -848,18 +993,35 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             label(t, "Method"),
             choice_row(
                 t,
-                &[("", "Default"), ("GET", "GET"), ("POST", "POST"), ("PUT", "PUT"),
-                  ("PATCH", "PATCH"), ("DELETE", "DELETE")],
+                &[
+                    ("", "Default"),
+                    ("GET", "GET"),
+                    ("POST", "POST"),
+                    ("PUT", "PUT"),
+                    ("PATCH", "PATCH"),
+                    ("DELETE", "DELETE")
+                ],
                 &settings.defaults.preset_method,
                 "preset_method",
             ),
             Space::new().height(SPACE_MD),
-            settings_field(t, "URL", "{{baseUrl}}/", &settings.defaults.preset_url, "preset_url"),
+            settings_field(
+                t,
+                "URL",
+                "{{baseUrl}}/",
+                &settings.defaults.preset_url,
+                "preset_url"
+            ),
             label(t, "Body type"),
             choice_row(
                 t,
-                &[("", "Default"), ("json", "JSON"), ("text", "Text"),
-                  ("form-data", "Form"), ("graphql", "GraphQL")],
+                &[
+                    ("", "Default"),
+                    ("json", "JSON"),
+                    ("text", "Text"),
+                    ("form-data", "Form"),
+                    ("graphql", "GraphQL")
+                ],
                 &settings.defaults.preset_body_type,
                 "preset_body_type",
             ),
@@ -870,27 +1032,60 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             Space::new().height(SPACE_MD),
             choice_row(
                 t,
-                &[("", "Inherit"), ("direct", "Direct"), ("proxy", "Proxy"), ("pac", "PAC")],
+                &[
+                    ("", "Inherit"),
+                    ("direct", "Direct"),
+                    ("proxy", "Proxy"),
+                    ("pac", "PAC")
+                ],
                 &settings.defaults.proxy_mode,
                 "proxy_mode",
             ),
             Space::new().height(SPACE_MD),
             settings_field(
                 t,
-                if settings.defaults.proxy_mode == "pac" { "PAC URL" } else { "Proxy URL" },
+                if settings.defaults.proxy_mode == "pac" {
+                    "PAC URL"
+                } else {
+                    "Proxy URL"
+                },
                 "http://proxy.corp:8080",
                 &settings.defaults.proxy_url,
                 "proxy_url",
             ),
-            settings_field(t, "No proxy", "localhost,*.corp", &settings.defaults.proxy_no_proxy, "proxy_no_proxy"),
+            settings_field(
+                t,
+                "No proxy",
+                "localhost,*.corp",
+                &settings.defaults.proxy_no_proxy,
+                "proxy_no_proxy"
+            ),
         ]
         .into(),
         SettingsTab::ClientCertificates => column![
             paragraph(t, t!("collection.settings.certs_hint").to_string()),
             Space::new().height(SPACE_MD),
-            settings_field(t, "Client certificate (PEM)", "certs/client.pem", &settings.defaults.client_cert_path, "client_cert_path"),
-            settings_field(t, "Client key (PEM)", "certs/client.key", &settings.defaults.client_key_path, "client_key_path"),
-            settings_field(t, "CA certificate (PEM)", "certs/ca.pem", &settings.defaults.ca_cert_path, "ca_cert_path"),
+            settings_field(
+                t,
+                "Client certificate (PEM)",
+                "certs/client.pem",
+                &settings.defaults.client_cert_path,
+                "client_cert_path"
+            ),
+            settings_field(
+                t,
+                "Client key (PEM)",
+                "certs/client.key",
+                &settings.defaults.client_key_path,
+                "client_key_path"
+            ),
+            settings_field(
+                t,
+                "CA certificate (PEM)",
+                "certs/ca.pem",
+                &settings.defaults.ca_cert_path,
+                "ca_cert_path"
+            ),
         ]
         .into(),
         SettingsTab::Secrets => column![
@@ -899,7 +1094,11 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             row_editor(
                 t,
                 SettingsRowKind::Secrets,
-                settings.secret_rows.iter().map(|(n, v)| vec![n.clone(), v.clone()]).collect(),
+                settings
+                    .secret_rows
+                    .iter()
+                    .map(|(n, v)| vec![n.as_str(), v.as_str()])
+                    .collect(),
                 &["Variable", "Value (stored locally only)"],
                 None,
                 t!("collection.settings.add_secret").to_string(),
@@ -913,7 +1112,12 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             row_editor(
                 t,
                 SettingsRowKind::ProtoFiles,
-                settings.defaults.proto_files.iter().map(|f| vec![f.clone()]).collect(),
+                settings
+                    .defaults
+                    .proto_files
+                    .iter()
+                    .map(|f| vec![f.as_str()])
+                    .collect(),
                 &["proto/greeter.proto"],
                 None,
                 t!("collection.settings.add_proto").to_string(),
@@ -923,7 +1127,12 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             row_editor(
                 t,
                 SettingsRowKind::ProtoDirs,
-                settings.defaults.proto_import_dirs.iter().map(|d| vec![d.clone()]).collect(),
+                settings
+                    .defaults
+                    .proto_import_dirs
+                    .iter()
+                    .map(|d| vec![d.as_str()])
+                    .collect(),
                 &["proto/"],
                 None,
                 t!("collection.settings.add_proto_dir").to_string(),

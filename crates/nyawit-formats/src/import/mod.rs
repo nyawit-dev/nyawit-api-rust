@@ -25,9 +25,7 @@ pub use registry::{Confidence, FormatRegistry, Importer};
 /// An OpenAPI/Swagger contract document (JSON or YAML) ready to check
 /// exchanges against: the parse the CLI's `--contract` and the runner
 /// dialog's contract picker share.
-pub fn load_openapi_contract(
-    text: &str,
-) -> Result<nyawit_core::contract::OpenApiContract, String> {
+pub fn load_openapi_contract(text: &str) -> Result<nyawit_core::contract::OpenApiContract, String> {
     let value = yaml::to_json(text)
         .map_err(|e| format!("the contract is not readable JSON or YAML: {e}"))?;
     nyawit_core::contract::OpenApiContract::new(value)
@@ -137,7 +135,9 @@ impl<'a> From<&'a ImportedCollection> for NativeCollectionRef<'a> {
 /// One collection in Nyawit API's native format (YAML, `*.nyawit.yml`).
 pub fn native_export(collection: &ImportedCollection, options: ExportOptions) -> String {
     let collection = options.apply(collection);
-    serde_yaml_bw::to_string(&NativeCollectionRef::from(&*collection))
+    // serde_yaml, not serde_yaml_bw: the bw emitter writes invalid YAML
+    // for strings holding line separators and other exotic scalars.
+    serde_yaml::to_string(&NativeCollectionRef::from(&*collection))
         .expect("plain data always serializes")
 }
 
@@ -145,7 +145,7 @@ pub fn native_export(collection: &ImportedCollection, options: ExportOptions) ->
 pub fn native_export_all(collections: &[ImportedCollection], options: ExportOptions) -> String {
     let collections: Vec<_> = collections.iter().map(|c| options.apply(c)).collect();
     let files: Vec<NativeCollectionRef<'_>> = collections.iter().map(|c| (&**c).into()).collect();
-    serde_yaml_bw::to_string(&files).expect("plain data always serializes")
+    serde_yaml::to_string(&files).expect("plain data always serializes")
 }
 
 /// A native collection file: one collection, or a sequence of them. YAML is
@@ -159,7 +159,16 @@ pub fn native_import(text: &str) -> Result<Vec<ImportedCollection>, String> {
         groups: file.groups,
     };
     let err = |e: String| format!("Not a Nyawit API collection: {e}");
-    let value = yaml::to_json(text).map_err(err)?;
+    let value = match yaml::to_json(text) {
+        Ok(value) => value,
+        // serde_yaml_bw cannot read back some scalars serde_yaml writes
+        // (line separators and friends); our own export must round-trip.
+        // A budget refusal is never retried through the other parser.
+        Err(e) if !e.contains("budget") => {
+            serde_yaml::from_str(text).map_err(|e| err(e.to_string()))?
+        }
+        Err(e) => return Err(err(e)),
+    };
     let files: Vec<NativeCollectionFile> = match value {
         serde_json::Value::Array(_) => {
             serde_json::from_value(value).map_err(|e| err(e.to_string()))?

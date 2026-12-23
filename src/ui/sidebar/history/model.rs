@@ -33,7 +33,13 @@ struct Key {
 }
 
 impl Key {
-    fn matches(&self, history: &[HistorySummary], today: NaiveDate, width: f32, query: &str) -> bool {
+    fn matches(
+        &self,
+        history: &[HistorySummary],
+        today: NaiveDate,
+        width: f32,
+        query: &str,
+    ) -> bool {
         self.len == history.len()
             && history.first().is_some_and(|e| e.id == self.newest)
             && history.last().is_some_and(|e| e.id == self.oldest)

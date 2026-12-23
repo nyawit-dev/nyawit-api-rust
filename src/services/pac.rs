@@ -249,15 +249,18 @@ pub(crate) fn build_pac_client(
     let proxy = reqwest::Proxy::all(format!("http://{host_port}"))
         .map_err(|e| format!("invalid PAC proxy '{host_port}': {e}"))?
         .no_proxy(reqwest::NoProxy::from_string(LOOPBACK));
-    let client = nyawit_http::try_build_client_with_proxy_and_jar(options, proxy.clone(), jar)
-        .or_else(|err| {
-            log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
-            nyawit_http::try_build_client_with_proxy_and_jar(
-                &TlsOptions::default(),
-                proxy.clone(),
-                jar,
-            )
-        })?;
+    let client =
+        nyawit_http::try_build_client_with_proxy_and_jar(options, proxy.clone(), jar.clone())
+            .or_else(|err| {
+                log::warn!(
+                    "TLS options rejected ({err}); falling back to the default TLS settings"
+                );
+                nyawit_http::try_build_client_with_proxy_and_jar(
+                    &TlsOptions::default(),
+                    proxy.clone(),
+                    jar,
+                )
+            })?;
     Ok((client, proxy))
 }
 

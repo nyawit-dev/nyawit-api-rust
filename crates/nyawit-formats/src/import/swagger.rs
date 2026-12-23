@@ -660,11 +660,11 @@ mod tests {
         let spec = r#"{"openapi": "3.0.0", "info": {"title": "T"},
             "paths": {"/debug": {"trace": {"summary": "Trace it"}}}}"#;
         let outcome = super::import(spec).unwrap();
-        assert_eq!(outcome.collections[0].requests[0].method, HttpMethod::Get);
         assert_eq!(
-            outcome.warnings,
-            ["TRACE /debug uses a method Nyawit API can't send, so it was imported as GET"]
+            outcome.collections[0].requests[0].method,
+            HttpMethod::Custom("TRACE".into())
         );
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
     }
 
     #[test]

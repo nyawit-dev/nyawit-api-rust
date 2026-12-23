@@ -136,9 +136,17 @@ fn branch_row<'a>(
     ]
     .align_y(Alignment::Center);
     if branch.is_head {
-        content = content.push(text(crate::i18n::tr("current")).size(TEXT_CAPTION).color(t.text_subtle));
+        content = content.push(
+            text(crate::i18n::tr("current"))
+                .size(TEXT_CAPTION)
+                .color(t.text_subtle),
+        );
     } else if branch.is_remote {
-        content = content.push(text(crate::i18n::tr("remote")).size(TEXT_CAPTION).color(t.text_subtle));
+        content = content.push(
+            text(crate::i18n::tr("remote"))
+                .size(TEXT_CAPTION)
+                .color(t.text_subtle),
+        );
     }
     let switch = (idle && !branch.is_head && !branch.is_remote)
         .then(|| Message::Git(GitMsg::SwitchBranch(branch.name.clone())));
@@ -200,10 +208,18 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 );
             }
             Some(RepoHealth::NotARepository) => {
-                content = content.push(text(crate::i18n::tr("Not a repo")).size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(
+                    text(crate::i18n::tr("Not a repo"))
+                        .size(TEXT_CAPTION)
+                        .color(t.status.error),
+                );
             }
             Some(RepoHealth::Failed(_)) => {
-                content = content.push(text(crate::i18n::tr("Unreadable")).size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(
+                    text(crate::i18n::tr("Unreadable"))
+                        .size(TEXT_CAPTION)
+                        .color(t.status.error),
+                );
             }
             None => {}
         }
@@ -273,10 +289,18 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 );
             }
             Some(RepoHealth::NotARepository) => {
-                content = content.push(text(crate::i18n::tr("Not a repo")).size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(
+                    text(crate::i18n::tr("Not a repo"))
+                        .size(TEXT_CAPTION)
+                        .color(t.status.error),
+                );
             }
             Some(RepoHealth::Failed(_)) => {
-                content = content.push(text(crate::i18n::tr("Unreadable")).size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(
+                    text(crate::i18n::tr("Unreadable"))
+                        .size(TEXT_CAPTION)
+                        .color(t.status.error),
+                );
             }
             None => {}
         }
@@ -335,14 +359,17 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     ]
     .spacing(SPACE_XS);
     if let Some(collection_id) = connect_collection {
-        let remote = text_input(crate::i18n::tr("Remote URL (Connect to Git)"), &state.git_remote_input)
-            .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
-            .on_submit_maybe(idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(
-                collection_id.clone(),
-            ))))
-            .size(TEXT_SM)
-            .padding([SPACE_XS, SPACE_MD])
-            .style(move |_, s| field::field(t, s));
+        let remote = text_input(
+            crate::i18n::tr("Remote URL (Connect to Git)"),
+            &state.git_remote_input,
+        )
+        .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
+        .on_submit_maybe(idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(
+            collection_id.clone(),
+        ))))
+        .size(TEXT_SM)
+        .padding([SPACE_XS, SPACE_MD])
+        .style(move |_, s| field::field(t, s));
         let connect = button(t, "Connect to Git", Variant::Secondary, Size::Compact)
             .on_press_maybe(
                 idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(collection_id))),

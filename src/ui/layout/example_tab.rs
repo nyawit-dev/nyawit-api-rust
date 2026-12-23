@@ -141,7 +141,9 @@ fn header<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let open = tab.example.as_ref().expect("example tab");
     let breadcrumb = row![
         text(open.request_name.as_str()).size(TEXT_MD),
-        text(crate::i18n::tr(" / ")).size(TEXT_MD).color(t.text_muted),
+        text(crate::i18n::tr(" / "))
+            .size(TEXT_MD)
+            .color(t.text_muted),
         text(open.example.name.as_str())
             .size(TEXT_MD)
             .font(UI_FONT_MEDIUM),
@@ -252,7 +254,9 @@ fn request_pane<'a>(
         .into(),
     );
     let body_head = row![
-        text(crate::i18n::tr("Body")).size(TEXT_MD).font(UI_FONT_MEDIUM),
+        text(crate::i18n::tr("Body"))
+            .size(TEXT_MD)
+            .font(UI_FONT_MEDIUM),
         Space::new().width(Length::Fill),
         text(body_type_label(&request.body_type))
             .size(TEXT_SM)
@@ -262,7 +266,10 @@ fn request_pane<'a>(
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     let body: Element<'a, Message> = if request.body.is_empty() {
-        text(crate::i18n::tr("No Body")).size(TEXT_MD).color(t.text_muted).into()
+        text(crate::i18n::tr("No Body"))
+            .size(TEXT_MD)
+            .color(t.text_muted)
+            .into()
     } else {
         variables::nyawit_editor(
             open.request_body_editor
@@ -362,9 +369,13 @@ fn response_pane<'a>(
     let content: Element<'a, Message> = if open.show_headers {
         headers_table(t, &response.headers, settings)
     } else if response.body.is_empty() {
-        container(text(crate::i18n::tr("No Body")).size(TEXT_MD).color(t.text_muted))
-            .padding([SPACE_MD, SPACE_LG])
-            .into()
+        container(
+            text(crate::i18n::tr("No Body"))
+                .size(TEXT_MD)
+                .color(t.text_muted),
+        )
+        .padding([SPACE_MD, SPACE_LG])
+        .into()
     } else {
         tab.response_editor
             .view()
@@ -409,7 +420,12 @@ fn headers_table<'a>(
     };
     let mut rows = column![
         container(
-            row![cell(crate::i18n::tr("Key"), true), vhairline(t), cell(crate::i18n::tr("Value"), true)].align_y(Alignment::Center),
+            row![
+                cell(crate::i18n::tr("Key"), true),
+                vhairline(t),
+                cell(crate::i18n::tr("Value"), true)
+            ]
+            .align_y(Alignment::Center),
         )
         .style(move |_| container::Style {
             background: Some(Background::Color(t.hover)),
@@ -580,7 +596,10 @@ fn edit_request_pane<'a>(
         border: Border::default(),
     });
     let body: Element<'a, Message> = if edit.body_type == BodyType::None {
-        text(crate::i18n::tr("No Body")).size(TEXT_MD).color(t.text_muted).into()
+        text(crate::i18n::tr("No Body"))
+            .size(TEXT_MD)
+            .color(t.text_muted)
+            .into()
     } else {
         container(variables::nyawit_editor(
             edit.request_body_editor
@@ -614,7 +633,9 @@ fn edit_request_pane<'a>(
             settings,
         ),
         row![
-            text(crate::i18n::tr("Body")).size(TEXT_MD).font(UI_FONT_MEDIUM),
+            text(crate::i18n::tr("Body"))
+                .size(TEXT_MD)
+                .font(UI_FONT_MEDIUM),
             Space::new().width(Length::Fill),
             body_type,
         ]

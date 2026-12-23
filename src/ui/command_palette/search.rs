@@ -237,7 +237,9 @@ fn tabs(corpus: &Corpus<'_>, query: &str) -> Vec<Hit> {
             sub: tab.path.to_owned(),
             host: None,
             end: if tab.index < 9 {
-                End::Shortcut(crate::ui::settings::shortcuts::switch_tab_display(tab.index + 1))
+                End::Shortcut(crate::ui::settings::shortcuts::switch_tab_display(
+                    tab.index + 1,
+                ))
             } else {
                 End::None
             },
@@ -325,7 +327,9 @@ pub fn ago(elapsed_ms: i64) -> String {
     match minutes {
         0 => crate::i18n::tr("just now").to_owned(),
         1..=59 => crate::i18n::tr_format("{count} min ago", &[("count", minutes.to_string())]),
-        60..=1439 => crate::i18n::tr_format("{count} h ago", &[("count", (minutes / 60).to_string())]),
+        60..=1439 => {
+            crate::i18n::tr_format("{count} h ago", &[("count", (minutes / 60).to_string())])
+        }
         _ => crate::i18n::tr_format("{count} d ago", &[("count", (minutes / 1440).to_string())]),
     }
 }

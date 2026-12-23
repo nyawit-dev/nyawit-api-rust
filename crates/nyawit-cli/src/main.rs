@@ -350,8 +350,12 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         // Scripts steer the walk: setNextRequest jumps (backwards too),
         // setNextRequest(null) ends the iteration, skipRequest leaves a
         // request unsent. The cursor caps a loop that never ends.
-        let mut cursor =
-            FlowCursor::new(requests.iter().map(|(saved, _)| saved.name.clone()).collect());
+        let mut cursor = FlowCursor::new(
+            requests
+                .iter()
+                .map(|(saved, _)| saved.name.clone())
+                .collect(),
+        );
         let mut at = (!requests.is_empty()).then_some(0usize);
         while let Some(index) = at {
             let (saved, initial_vars) = &requests[index];
@@ -509,7 +513,7 @@ fn run_parallel(
                         Some(&mut env),
                         &scopes,
                     ));
-                    let outcome = Outcome::new(iteration, &saved.name, run);
+                    let outcome = Outcome::new(iteration, &saved.name, run, None);
                     if options.bail && !outcome.passed {
                         stop.store(true, Ordering::SeqCst);
                     }

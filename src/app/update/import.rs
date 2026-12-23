@@ -14,7 +14,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app::AppState;
 use crate::message::{AppMsg, ImportMsg, Message, RequestMsg};
-use crate::services::http::ReqwestTransport;
 use crate::services::import::ImportOutcome;
 use crate::services::source::{self, Fetch, Fetched};
 
@@ -95,7 +94,8 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
                 .map(|c| crate::app::tree::collection_from_state(state, c))
                 .collect();
             if all.is_empty() {
-                state.status_message = Some(crate::i18n::tr("Nothing to export — no collections yet").to_owned());
+                state.status_message =
+                    Some(crate::i18n::tr("Nothing to export — no collections yet").to_owned());
                 return Task::none();
             }
             let yaml = crate::services::import::native_export_all(
@@ -213,6 +213,9 @@ fn fetch_source(
         timeout: state.request_timeout(),
         body_limit: crate::consts::IMPORT_FILE_LIMIT,
         retry: nyawit_core::retry::RetryPolicy::default(),
+        cancel: Default::default(),
+        on_progress: None,
+        spool_dir: None,
     };
     Task::perform(
         async move {
@@ -531,7 +534,9 @@ fn pick_collection_file() -> Task<Message> {
         async {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter("Bruno | JSON | YAML", &COLLECTION_FILE_EXTENSIONS)
-                .set_title(crate::i18n::tr("Import a collection (Bruno, Postman, OpenAPI, HTTPie or Nyawit API)"))
+                .set_title(crate::i18n::tr(
+                    "Import a collection (Bruno, Postman, OpenAPI, HTTPie or Nyawit API)",
+                ))
                 .pick_file()
                 .await?;
             let limit = crate::consts::IMPORT_FILE_LIMIT;
@@ -918,14 +923,15 @@ mod tests {
     }
 
     #[test]
-    fn importing_a_postman_file_reports_its_warnings() {
+    fn importing_a_postman_custom_method_needs_no_warning() {
         let postman = r#"{"info":{"name":"Dav","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
             "item":[{"name":"Find","request":{"method":"PROPFIND","url":"https://dav.example/files"}}]}"#;
         let outcome =
             crate::services::import::import_collection(postman).expect("valid Postman file");
         assert!(
-            !outcome.warnings.is_empty(),
-            "PROPFIND has no Nyawit method"
+            outcome.warnings.is_empty(),
+            "PROPFIND imports as a custom method: {:?}",
+            outcome.warnings
         );
         let dir = TempDir::new("postman-warnings");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
@@ -934,10 +940,12 @@ mod tests {
             crate::message::Message::Import(super::ImportMsg::CollectionsImported(outcome)),
         );
         assert!(
-            state
+            !state
                 .status_message
                 .as_deref()
-                .is_some_and(|m| m.contains("1 warning"))
+                .is_some_and(|m| m.contains("warning")),
+            "{:?}",
+            state.status_message
         );
     }
 

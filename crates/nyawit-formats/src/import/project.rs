@@ -123,7 +123,12 @@ pub fn export_opencollection_tree(
             }
             variables.retain(|name, _| !defaults.secret_variables.contains_key(name));
         }
-        bruno::defaults_into(&mut root, &defaults, &variables, &collection.collection.variable_descriptions);
+        bruno::defaults_into(
+            &mut root,
+            &defaults,
+            &variables,
+            &collection.collection.variable_descriptions,
+        );
     }
     insert_file(
         &mut files,
@@ -232,7 +237,12 @@ pub fn export_project(
     if let Some(docs) = bruno::docs_object(&collection.collection.docs) {
         root["docs"] = docs;
     }
-    bruno::defaults_into(&mut root, &collection.collection.defaults, &collection.collection.variables, &collection.collection.variable_descriptions);
+    bruno::defaults_into(
+        &mut root,
+        &collection.collection.defaults,
+        &collection.collection.variables,
+        &collection.collection.variable_descriptions,
+    );
     insert_file(
         &mut files,
         "opencollection.yml".to_owned(),
@@ -482,9 +492,10 @@ fn set_group_meta(
     }
 }
 
-
 /// A `.bru` defaults block as collection/folder Settings defaults.
-fn bru_defaults_to_collection(defaults: &bru::Defaults) -> nyawit_core::domain::collection::CollectionDefaults {
+fn bru_defaults_to_collection(
+    defaults: &bru::Defaults,
+) -> nyawit_core::domain::collection::CollectionDefaults {
     let mut out = nyawit_core::domain::collection::CollectionDefaults {
         headers: defaults.headers.clone(),
         variables: defaults.variables.iter().cloned().collect(),
@@ -647,7 +658,8 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
                 bruno::docs_text(folder.get("docs")),
                 bruno::docs_text(folder.get("description")),
                 bruno::info_tags(folder),
-                folder.get("defaults")
+                folder
+                    .get("defaults")
                     .and_then(|d| serde_json::from_value(d.clone()).ok())
                     .unwrap_or_default(),
             );
@@ -799,7 +811,7 @@ fn apply_native_body(root: &Value, req: &mut SavedRequest, name: &str, warnings:
             req.body = String::new();
             req.form_data_fields = parse_form_fields(body.get("fields"));
         }
-        "binary" | "file" => {
+        "binary" => {
             req.body_type = BodyType::Binary;
             req.body = String::new();
             let text = |key: &str| {
@@ -1904,7 +1916,12 @@ fn opencollection_files(
             if let Some(docs) = bruno::docs_object(&group.docs) {
                 folder["docs"] = docs;
             }
-            bruno::defaults_into(&mut folder, &group.defaults, &group.defaults.variables, &group.defaults.variable_descriptions);
+            bruno::defaults_into(
+                &mut folder,
+                &group.defaults,
+                &group.defaults.variables,
+                &group.defaults.variable_descriptions,
+            );
             if group.defaults.auth.is_empty() && folder.get("request").is_none() {
                 folder["request"] = json!({ "auth": "inherit" });
             }
@@ -2505,6 +2522,7 @@ mod tests {
             tags: Vec::new(),
             requests: vec![bearer],
             groups: Vec::new(),
+            defaults: Default::default(),
         };
         let groups = vec![
             ImportedGroup {
@@ -2518,6 +2536,7 @@ mod tests {
                 tags: Vec::new(),
                 requests: vec![login, oauth, form],
                 groups: Vec::new(),
+                defaults: Default::default(),
             },
             ImportedGroup {
                 id: "g-display".to_owned(),
@@ -2530,6 +2549,7 @@ mod tests {
                 tags: Vec::new(),
                 requests: Vec::new(),
                 groups: vec![customer],
+                defaults: Default::default(),
             },
         ];
         let env = new_environment(

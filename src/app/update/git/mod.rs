@@ -300,12 +300,8 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             Task::none()
         }
         GitMsg::ManageTagNameChanged(value) => edit(&mut state.git.manage_tag_name, value),
-        GitMsg::ManageTagMessageChanged(value) => {
-            edit(&mut state.git.manage_tag_message, value)
-        }
-        GitMsg::ManageRemoteNameChanged(value) => {
-            edit(&mut state.git.manage_remote_name, value)
-        }
+        GitMsg::ManageTagMessageChanged(value) => edit(&mut state.git.manage_tag_message, value),
+        GitMsg::ManageRemoteNameChanged(value) => edit(&mut state.git.manage_remote_name, value),
         GitMsg::ManageRemoteUrlChanged(value) => edit(&mut state.git.manage_remote_url, value),
         GitMsg::ManageRenameRemoteStarted(name) => {
             state.git.manage_remote_name.clone_from(&name);
@@ -1262,11 +1258,13 @@ fn clone(state: &mut AppState) -> Task<Message> {
 fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Message> {
     let url = state.git_remote_input.trim().to_owned();
     if url.is_empty() {
-        state.status_message = Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
         return Task::none();
     }
     let Some(root) = state.folder_collections.get(collection_id).cloned() else {
-        state.status_message = Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
         return Task::none();
     };
     if !nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
@@ -1791,6 +1789,7 @@ mod unsaved_tab_tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         };
         let mut req = SavedRequest::new_in("c".into(), "r1".into());
         req.id = "r1".into();

@@ -140,7 +140,11 @@ fn build<'a, M: 'a>(
     if let Some(icon) = leading {
         content = content.push(icon.size(TEXT_SM));
     }
-    content = content.push(text(crate::i18n::tr_owned(&label.into())).size(size.text_size()).font(font));
+    content = content.push(
+        text(crate::i18n::tr_owned(&label.into()))
+            .size(size.text_size())
+            .font(font),
+    );
     if let Some(icon) = trailing {
         content = content.push(icon.size(TEXT_SM));
     }
@@ -169,7 +173,12 @@ pub fn fixed<'a, M: 'a>(
         UI_FONT_MEDIUM
     };
     iced::widget::button(
-        container(text(crate::i18n::tr_owned(&label.into())).size(size.text_size()).font(font)).center(Length::Fill),
+        container(
+            text(crate::i18n::tr_owned(&label.into()))
+                .size(size.text_size())
+                .font(font),
+        )
+        .center(Length::Fill),
     )
     .width(width)
     .height(size.height())

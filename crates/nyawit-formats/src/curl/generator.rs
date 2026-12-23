@@ -250,6 +250,7 @@ mod tests {
                 file_name: Some(file_name),
                 data: None,
                 mime_type: None,
+                path: Default::default(),
             },
         }
     }

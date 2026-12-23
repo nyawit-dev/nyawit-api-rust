@@ -174,7 +174,6 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 }
                 tab.transfer = Some(progress);
             }
-            Task::none()
         }
         AppMsg::HttpResponse { generation, result } => {
             let HttpResult {

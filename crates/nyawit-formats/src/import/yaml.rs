@@ -162,6 +162,6 @@ mod tests {
             vec!["x"; 400].join(","),
             vec!["*a"; 400].join(",")
         );
-        assert!(to_json(&text).unwrap_err().contains("too many values"));
+        assert!(to_json(&text).unwrap_err().contains("budget"));
     }
 }

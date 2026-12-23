@@ -104,8 +104,8 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         .collect();
     // Requests in folders never opened are searchable through the
     // background metadata index, VS Code style.
-    let in_memory: std::collections::HashSet<&str> =
-        requests.iter().map(|r| r.id.as_str()).collect();
+    let in_memory: std::collections::HashSet<String> =
+        requests.iter().map(|r| r.id.clone()).collect();
     for entry in &state.lazy.index {
         if !in_memory.contains(entry.request_id.as_str()) {
             requests.push(OwnedRequest {
@@ -234,6 +234,7 @@ mod tests {
                 docs: String::new(),
                 description: String::new(),
                 tags: Vec::new(),
+                defaults: Default::default(),
             });
             for r in 0..count / 10 {
                 let mut request = SavedRequest::new_in(cid.clone(), format!("Request {r} of {c}"));

@@ -1256,6 +1256,12 @@ fn rust(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => {
+            chain.push(format!(
+                "        .body(std::fs::File::open({})?)",
+                quote_for(path, Quote::BraceUnicode)
+            ));
+        }
         BodyShape::Raw(text) => {
             chain.push(format!(
                 "        .body({})",
@@ -1288,6 +1294,7 @@ fn rust(req: &ResolvedRequest<'_>) -> Result<String, String> {
                         file_name,
                         data,
                         mime_type,
+                        ..
                     } => lines.push(format!(
                         "    form = form.part({}, reqwest::blocking::multipart::Part::bytes(decode_base64({})).file_name({}).mime_str({})?);",
                         quote_for(&field.name, Quote::BraceUnicode),
@@ -1371,6 +1378,10 @@ fn kotlin(req: &ResolvedRequest<'_>) -> Result<String, String> {
             "\"\".toRequestBody(null)".to_owned()
         }
         BodyShape::None => "null".to_owned(),
+        BodyShape::File(path) => format!(
+            "java.io.File({}).readBytes().toRequestBody(null)",
+            quote_for(path, Quote::Kotlin)
+        ),
         BodyShape::Raw(text) => {
             let media = headers
                 .iter()
@@ -1408,6 +1419,7 @@ fn kotlin(req: &ResolvedRequest<'_>) -> Result<String, String> {
                         file_name,
                         data,
                         mime_type,
+                        ..
                     } => lines.push(format!(
                         "    .addFormDataPart({}, {}, Base64.getDecoder().decode({}).toRequestBody({}.toMediaType()))",
                         quote_for(&field.name, Quote::Kotlin),
@@ -1493,6 +1505,12 @@ fn csharp(req: &ResolvedRequest<'_>) -> Result<String, String> {
         .map(|(_, value)| value.clone());
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => {
+            lines.push(format!(
+                "request.Content = new StreamContent(File.OpenRead({}));",
+                quote_for(path, Quote::CSharp)
+            ));
+        }
         BodyShape::Raw(text) => {
             lines.push(format!(
                 "request.Content = new StringContent({}, Encoding.UTF8, {});",
@@ -1532,6 +1550,7 @@ fn csharp(req: &ResolvedRequest<'_>) -> Result<String, String> {
                         file_name,
                         data,
                         mime_type,
+                        ..
                     } => {
                         lines.push(format!(
                             "var fileContent = new ByteArrayContent(Convert.FromBase64String({}));",
@@ -1582,6 +1601,12 @@ fn swift(req: &ResolvedRequest<'_>) -> Result<String, String> {
     ];
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => {
+            lines.push(format!(
+                "request.httpBody = try Data(contentsOf: URL(fileURLWithPath: {}))",
+                quote_for(path, Quote::BraceUnicode)
+            ));
+        }
         BodyShape::Raw(text) => {
             lines.push(format!(
                 "request.httpBody = Data({}.utf8)",
@@ -1618,6 +1643,7 @@ fn swift(req: &ResolvedRequest<'_>) -> Result<String, String> {
                         file_name,
                         data,
                         mime_type,
+                        ..
                     } => {
                         let head = format!(
                             "------nyawit\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
@@ -1674,6 +1700,10 @@ fn node(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => {
+            lines.push("import { readFile } from \"node:fs/promises\";".to_owned());
+            options.push(format!("body: await readFile({})", lit(path)));
+        }
         BodyShape::Raw(text) => options.push(format!("body: {}", lit(text))),
         BodyShape::UrlEncoded(fields) => {
             options.push(format!(
@@ -1694,6 +1724,7 @@ fn node(req: &ResolvedRequest<'_>) -> Result<String, String> {
                         file_name,
                         data,
                         mime_type,
+                        ..
                     } => lines.push(format!(
                         "form.append({}, new Blob([Buffer.from({}, \"base64\")], {{ type: {} }}), {});",
                         lit(&field.name),
@@ -1956,6 +1987,8 @@ mod tests {
             file_name: Some("a.txt".to_owned()),
             file_data: Some("aGVsbG8=".to_owned()),
             mime_type: Some("text/plain".to_owned()),
+            file_path: None,
+            file_size: Default::default(),
         }];
         let resolved = req.resolve(None);
         for (lang, marker) in [

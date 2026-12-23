@@ -265,6 +265,7 @@ fn flatten(imported: ImportedCollection, workspace: &mut Workspace) {
                 docs: group.docs,
                 description: group.description,
                 tags: group.tags,
+                defaults: group.defaults,
             });
             workspace.requests.extend(group.requests);
             walk(group.groups, workspace);

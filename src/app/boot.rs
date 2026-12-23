@@ -660,10 +660,16 @@ pub(crate) fn load_workspace(
 
     // Collection/folder secret values likewise: folders carry names only.
     for collection in &mut collections {
-        let owner = folder_collections.get(&collection.id)
-            .map_or_else(|| collection.id.clone(), |p| p.to_string_lossy().into_owned());
+        let owner = folder_collections.get(&collection.id).map_or_else(
+            || collection.id.clone(),
+            |p| p.to_string_lossy().into_owned(),
+        );
         let _ = nyawit_store::collection_secrets::restore_into(
-            state_root, &owner, "", &mut collection.defaults.secret_variables);
+            state_root,
+            &owner,
+            "",
+            &mut collection.defaults.secret_variables,
+        );
     }
     {
         // Group -> owning collection, by walking parents.
@@ -672,8 +678,10 @@ pub(crate) fn load_workspace(
             let mut current = group;
             let owner = loop {
                 if current.parent_is_collection {
-                    break folder_collections.get(&current.parent_id)
-                        .map_or_else(|| current.parent_id.clone(), |p| p.to_string_lossy().into_owned());
+                    break folder_collections.get(&current.parent_id).map_or_else(
+                        || current.parent_id.clone(),
+                        |p| p.to_string_lossy().into_owned(),
+                    );
                 }
                 match groups.iter().find(|g| g.id == current.parent_id) {
                     Some(parent) => current = parent,
@@ -685,7 +693,11 @@ pub(crate) fn load_workspace(
         for group in &mut groups {
             if let Some(owner) = owner_of.get(&group.id) {
                 let _ = nyawit_store::collection_secrets::restore_into(
-                    state_root, owner, &group.id, &mut group.defaults.secret_variables);
+                    state_root,
+                    owner,
+                    &group.id,
+                    &mut group.defaults.secret_variables,
+                );
             }
         }
     }

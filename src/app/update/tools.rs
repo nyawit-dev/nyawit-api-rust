@@ -170,8 +170,9 @@ pub(super) fn handle(state: &mut AppState, msg: ToolsMsg) -> Task<Message> {
             }
             Task::none()
         }
-        ToolsMsg::GqlPasteFromClipboard => iced::clipboard::read()
-            .map(|text| Message::Tools(ToolsMsg::GqlClipboardRead(text))),
+        ToolsMsg::GqlPasteFromClipboard => {
+            iced::clipboard::read().map(|text| Message::Tools(ToolsMsg::GqlClipboardRead(text)))
+        }
         ToolsMsg::GqlClipboardRead(text) => {
             if let Some(dialog) = &mut state.tools_dialog {
                 let text = text.unwrap_or_default();
@@ -200,9 +201,7 @@ pub(super) fn handle(state: &mut AppState, msg: ToolsMsg) -> Task<Message> {
             if let (Some(dialog), Some(schema)) = (&mut state.tools_dialog, schema)
                 && let Some(type_name) = dialog.gql_selected_type.clone()
             {
-                dialog.gql_snippet = schema
-                    .field_snippet(&type_name, &field)
-                    .unwrap_or_default();
+                dialog.gql_snippet = schema.field_snippet(&type_name, &field).unwrap_or_default();
             }
             Task::none()
         }
@@ -280,14 +279,13 @@ fn refresh_jwt(state: &mut AppState) {
                 }
             }
             if !dialog.jwt_secret.is_empty() {
-                out.push_str(&match tools::verify_jwt_hmac(
-                    &dialog.jwt_input,
-                    &dialog.jwt_secret,
-                ) {
-                    Ok(true) => "\n\nSignature: verified ✓".to_owned(),
-                    Ok(false) => "\n\nSignature: does not match this secret ✗".to_owned(),
-                    Err(e) => format!("\n\nSignature: {e}"),
-                });
+                out.push_str(
+                    &match tools::verify_jwt_hmac(&dialog.jwt_input, &dialog.jwt_secret) {
+                        Ok(true) => "\n\nSignature: verified ✓".to_owned(),
+                        Ok(false) => "\n\nSignature: does not match this secret ✗".to_owned(),
+                        Err(e) => format!("\n\nSignature: {e}"),
+                    },
+                );
             }
             dialog.jwt_output = out;
             dialog.jwt_error = None;
@@ -360,9 +358,8 @@ fn refresh_timestamp(state: &mut AppState) {
         }
         Err(e) => {
             dialog.timestamp_output.clear();
-            dialog.timestamp_error = Some(format!(
-                "{e} — or a date like 2026-12-23 07:42:57 (UTC)"
-            ));
+            dialog.timestamp_error =
+                Some(format!("{e} — or a date like 2026-12-23 07:42:57 (UTC)"));
         }
     }
 }
@@ -392,8 +389,7 @@ fn refresh_openapi(state: &mut AppState) {
     let options = crate::services::import::ExportOptions {
         include_secrets: dialog.openapi_include_secrets,
     };
-    let (paths, operations) =
-        nyawit_formats::import::openapi_export::summary(&imported, options);
+    let (paths, operations) = nyawit_formats::import::openapi_export::summary(&imported, options);
     let preview = if dialog.openapi_json {
         crate::services::import::openapi_export(&imported, options)
     } else {
@@ -473,24 +469,29 @@ mod tests {
         let mut state = open(&dir, ToolsTab::Jwt);
         let token = nyawit_core::jwt::make_jwt_at("user-42", "secret", 1_700_000_000);
         let _ = handle(&mut state, ToolsMsg::JwtInputChanged(token));
-        let _ = handle(
-            &mut state,
-            ToolsMsg::JwtSecretChanged("secret".to_owned()),
-        );
+        let _ = handle(&mut state, ToolsMsg::JwtSecretChanged("secret".to_owned()));
         let dialog = state.tools_dialog.as_ref().unwrap();
-        assert!(dialog.jwt_output.contains("user-42"), "{}", dialog.jwt_output);
-        assert!(dialog.jwt_output.contains("verified"), "{}", dialog.jwt_output);
+        assert!(
+            dialog.jwt_output.contains("user-42"),
+            "{}",
+            dialog.jwt_output
+        );
+        assert!(
+            dialog.jwt_output.contains("verified"),
+            "{}",
+            dialog.jwt_output
+        );
     }
 
     #[test]
     fn base64_and_timestamp_tabs_convert() {
         let dir = TempDir::new("tools-convert");
         let mut state = open(&dir, ToolsTab::Base64);
-        let _ = handle(
-            &mut state,
-            ToolsMsg::Base64InputChanged("hello".to_owned()),
+        let _ = handle(&mut state, ToolsMsg::Base64InputChanged("hello".to_owned()));
+        assert_eq!(
+            state.tools_dialog.as_ref().unwrap().base64_output,
+            "aGVsbG8="
         );
-        assert_eq!(state.tools_dialog.as_ref().unwrap().base64_output, "aGVsbG8=");
         let _ = handle(&mut state, ToolsMsg::Base64Swapped);
         assert_eq!(state.tools_dialog.as_ref().unwrap().base64_output, "hello");
 
@@ -518,8 +519,10 @@ mod tests {
         use iced::{Color, Pixels, Size, mouse};
         use iced_runtime::user_interface::UserInterface;
 
-        let dir = std::env::var_os("NYAWIT_TOOLS_SHOTS")
-            .map_or_else(|| std::path::PathBuf::from("/var/tmp/tools-shots"), Into::into);
+        let dir = std::env::var_os("NYAWIT_TOOLS_SHOTS").map_or_else(
+            || std::path::PathBuf::from("/var/tmp/tools-shots"),
+            Into::into,
+        );
         std::fs::create_dir_all(&dir).unwrap();
         {
             let mut fonts = font_system().write().unwrap();
@@ -532,13 +535,11 @@ mod tests {
                 fonts.load_font(std::borrow::Cow::Borrowed(bytes));
             }
         }
-        let mut renderer = iced::futures::executor::block_on(
-            <iced::Renderer as Headless>::new(
-                crate::ui::theme::UI_FONT,
-                Pixels(16.0),
-                Some("tiny-skia"),
-            ),
-        )
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
         .expect("software renderer");
 
         let scratch = TempDir::new("tools-shots");
@@ -549,15 +550,27 @@ mod tests {
         state.collections.push(collection);
         let mut requests = Vec::new();
         for (name, method, url) in [
-            ("List products", "GET", "https://api.example.com/v1/products?limit=10"),
-            ("Create product", "POST", "https://api.example.com/v1/products"),
-            ("Get product", "GET", "https://api.example.com/v1/products/{{id}}"),
+            (
+                "List products",
+                "GET",
+                "https://api.example.com/v1/products?limit=10",
+            ),
+            (
+                "Create product",
+                "POST",
+                "https://api.example.com/v1/products",
+            ),
+            (
+                "Get product",
+                "GET",
+                "https://api.example.com/v1/products/{{id}}",
+            ),
         ] {
-            let mut request = crate::domain::collection::SavedRequest::new_in(
-                collection_id.clone(),
-                name.into(),
-            );
-            request.method = method.parse().unwrap_or_default();
+            let mut request =
+                crate::domain::collection::SavedRequest::new_in(collection_id.clone(), name.into());
+            request.method = method
+                .parse()
+                .unwrap_or(crate::domain::request::HttpMethod::Get);
             request.url = url.into();
             requests.push(request);
         }
@@ -641,7 +654,7 @@ mod tests {
     #[test]
     fn openapi_tab_generates_a_preview() {
         let dir = TempDir::new("tools-openapi");
-        let mut state = open(&dir, ToolsTab::OpenApi);
+        let state = open(&dir, ToolsTab::OpenApi);
         // No collections in a scratch workspace: the tab says so.
         let dialog = state.tools_dialog.as_ref().unwrap();
         assert!(dialog.openapi_summary.contains("No collection"));

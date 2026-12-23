@@ -110,6 +110,8 @@ pub(crate) fn request_from_curl(command: &str) -> Result<SavedRequest, String> {
                 file_name: field.is_file.then(|| field.value.clone()),
                 file_data: None,
                 mime_type: field.content_type.clone(),
+                file_path: field.is_file.then(|| field.value.clone()),
+                file_size: None,
             })
             .collect();
     } else if let Some(body) = parsed.body {
@@ -184,6 +186,8 @@ fn apply_body_auth(request: &mut SavedRequest, options: &AdHocOptions) {
                 file_name: None,
                 file_data: None,
                 mime_type: None,
+                file_path: None,
+                file_size: None,
             })
             .collect();
     } else if options.body_type.as_deref() == Some("form")
@@ -205,6 +209,8 @@ fn apply_body_auth(request: &mut SavedRequest, options: &AdHocOptions) {
                     file_name: None,
                     file_data: None,
                     mime_type: None,
+                    file_path: None,
+                    file_size: None,
                 }
             })
             .collect();

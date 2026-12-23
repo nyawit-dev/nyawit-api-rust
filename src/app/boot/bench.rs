@@ -381,6 +381,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     };
     let mut groups = Vec::new();
     let mut requests = Vec::with_capacity(count);
@@ -394,6 +395,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         };
         let mut group_requests = Vec::new();
         for i in (f..count).step_by(SYNTH_FOLDERS) {
@@ -412,6 +414,7 @@ fn make_synthetic_with(dir: &Path, count: usize) -> String {
             tags: Vec::new(),
             requests: group_requests,
             groups: Vec::new(),
+            defaults: Default::default(),
         });
     }
     // The collection is a Bruno folder in the workspace, as boot reads it.
@@ -1414,6 +1417,7 @@ fn feature_screenshots() {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         });
         let mut request = SavedRequest::new_in(cid.into(), format!("List {name}"));
         request.url = url.into();
@@ -1525,7 +1529,7 @@ fn graphql_subscription_screenshots() {
         tab.graphql_variables_editor = make_nyawit_editor("{\n  \"symbol\": \"SAWIT\"\n}", "json");
     }
     std::fs::create_dir_all(&dir).unwrap();
-    let mut shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
         let _ = frames.screenshot_frame(state);
         let pixels = frames.screenshot_frame(state);
         assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "empty frame");

@@ -1508,7 +1508,6 @@ pub enum SaveDialogMsg {
 
 // ── Command palette ───────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone)]
 /// The global search & replace dialog (Ctrl+Shift+H).
 #[derive(Debug, Clone)]
 pub enum GlobalSearchMsg {
@@ -1523,6 +1522,7 @@ pub enum GlobalSearchMsg {
     ReplaceAll,
 }
 
+#[derive(Debug, Clone)]
 pub enum PaletteMsg {
     Open,
     Close,
@@ -2004,9 +2004,7 @@ pub enum RunnerMsg {
     PickContractFile,
     /// The picked contract, read and parsed: its name and the contract,
     /// or why it couldn't be used.
-    ContractFilePicked(
-        Result<(String, nyawit_core::contract::OpenApiContract), String>,
-    ),
+    ContractFilePicked(Result<(String, nyawit_core::contract::OpenApiContract), String>),
     /// Drop the chosen contract.
     ClearContractFile,
     /// Bruno's runner Filters (Include/Exclude Tags).

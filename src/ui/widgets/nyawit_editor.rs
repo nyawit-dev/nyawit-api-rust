@@ -507,8 +507,9 @@ impl NyawitEditor {
             .chunks()
             .flat_map(str::chars)
             .find(|c| !c.is_whitespace());
-        let last = rope
-            .chunks()
+        let chunks: Vec<&str> = rope.chunks().collect();
+        let last = chunks
+            .iter()
             .rev()
             .flat_map(|chunk| chunk.chars().rev())
             .find(|c| !c.is_whitespace());

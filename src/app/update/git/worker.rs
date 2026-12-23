@@ -513,7 +513,10 @@ fn manage_dispatch(
 /// Whether the action rewrites working-tree files the app must reload.
 fn manage_changes_tree(action: &crate::state::git::ManageAction) -> bool {
     use crate::state::git::ManageAction as A;
-    matches!(action, A::StashPush { .. } | A::StashApply(_) | A::StashPop(_))
+    matches!(
+        action,
+        A::StashPush { .. } | A::StashApply(_) | A::StashPop(_)
+    )
 }
 
 /// Manage action on a folder repository: its files are the saved form,

@@ -199,6 +199,14 @@ pub fn full_tab() -> TabSnapshot {
         active_response_tab: ResponseTab::Tests,
         modified: false,
         timeout_ms: None,
+        binary_body: Default::default(),
+        body_file_mime: Default::default(),
+        body_file_name: Default::default(),
+        body_file_path: Default::default(),
+        body_file_size: Default::default(),
+        body_file_tus: Default::default(),
+        network: Default::default(),
+        pinned: Default::default(),
     }
 }
 
@@ -281,6 +289,14 @@ pub fn scratch_tab() -> TabSnapshot {
         tags: Vec::new(),
         example: None,
         git_diff_path: None,
+        binary_body: Default::default(),
+        body_file_mime: Default::default(),
+        body_file_name: Default::default(),
+        body_file_path: Default::default(),
+        body_file_size: Default::default(),
+        body_file_tus: Default::default(),
+        network: Default::default(),
+        pinned: Default::default(),
     }
 }
 

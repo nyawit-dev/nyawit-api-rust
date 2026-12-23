@@ -125,7 +125,10 @@ fn repository_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status: Element<'a, Message> = if state.git.jobs.is_busy() {
-        text(crate::i18n::tr("Working…")).size(TEXT_SM).color(t.text_muted).into()
+        text(crate::i18n::tr("Working…"))
+            .size(TEXT_SM)
+            .color(t.text_muted)
+            .into()
     } else {
         Space::new().into()
     };
@@ -218,7 +221,13 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     );
     match identity {
         Some(identity) => iced::widget::button(
-            text(crate::i18n::tr_format("Committing as {name} <{email}>", &[("name", identity.name.clone()), ("email", identity.email.clone())]))
+            text(crate::i18n::tr_format(
+                "Committing as {name} <{email}>",
+                &[
+                    ("name", identity.name.clone()),
+                    ("email", identity.email.clone()),
+                ],
+            ))
             .size(TEXT_CAPTION)
             .color(t.text_subtle),
         )

@@ -192,9 +192,7 @@ pub fn delete_history_entry(store: &FileStore, id: &str) -> Result<bool, String>
     if entries.len() == before {
         return Ok(false);
     }
-    store
-        .write_history(&entries)
-        .map_err(|e| e.to_string())?;
+    store.write_history(&entries).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -205,9 +203,7 @@ pub fn prune_history(store: &FileStore, cutoff_ms: i64) -> Result<usize, String>
     entries.retain(|e| e.timestamp >= cutoff_ms);
     let removed = before - entries.len();
     if removed > 0 {
-        store
-            .write_history(&entries)
-            .map_err(|e| e.to_string())?;
+        store.write_history(&entries).map_err(|e| e.to_string())?;
     }
     Ok(removed)
 }

@@ -848,6 +848,7 @@ fn export_never_panics_and_its_output_parses() {
                                 file_name: rng.chance(50).then_some("a;type=x\"b.png"),
                                 data: None,
                                 mime_type: None,
+                                path: Default::default(),
                             }
                         } else {
                             FieldValue::Text(field_text(&mut rng, true))

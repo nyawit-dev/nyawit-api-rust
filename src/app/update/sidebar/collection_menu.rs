@@ -14,8 +14,7 @@ use crate::message::{AppMsg, Message, SidebarMsg};
 use crate::state::sidebar::{
     CollectionFile, CollectionSettings, CreateCollectionDialog, FileEditor, InfoDialog,
     MoveWorkspace, NewFileDialog, NewFileKind, OpenApiDialog, RemoveCollection, SettingsRowKind,
-    SettingsTab,
-    ShareDialog, ShareFormat, ShareTab,
+    SettingsTab, ShareDialog, ShareFormat, ShareTab,
 };
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
@@ -1112,7 +1111,8 @@ fn item_path(state: &AppState, id: &str) -> Option<PathBuf> {
 fn reveal_item(state: &mut AppState, id: &str) -> Task<Message> {
     state.sidebar.context_menu = None;
     let Some(path) = item_path(state, id) else {
-        state.status_message = Some(crate::i18n::tr("This item has no folder on disk yet").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("This item has no folder on disk yet").to_owned());
         return Task::none();
     };
     let target = if path.is_dir() {
@@ -1126,7 +1126,8 @@ fn reveal_item(state: &mut AppState, id: &str) -> Task<Message> {
 fn open_terminal(state: &mut AppState, id: &str) -> Task<Message> {
     state.sidebar.context_menu = None;
     let Some(path) = item_path(state, id) else {
-        state.status_message = Some(crate::i18n::tr("This item has no folder on disk yet").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("This item has no folder on disk yet").to_owned());
         return Task::none();
     };
     let dir = if path.is_dir() {
@@ -1192,7 +1193,8 @@ fn ignore_folder(state: &mut AppState, id: &str) -> Task<Message> {
         return Task::none();
     };
     let Some(root) = state.folder_collections.get(&collection_id).cloned() else {
-        state.status_message = Some(crate::i18n::tr("Ignore needs a collection folder on disk").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("Ignore needs a collection folder on disk").to_owned());
         return Task::none();
     };
     let relative = crate::app::boot::group_chain(state, Some(id)).join("/");
@@ -1310,10 +1312,21 @@ fn settings_opened(state: &mut AppState, id: &str) -> Task<Message> {
                 collection.description.clone(),
                 collection.tags.clone(),
                 collection.defaults.clone(),
-                collection.variables.iter().map(|(name, value)| (
-                    name.clone(), value.clone(),
-                    collection.variable_descriptions.get(name).cloned().unwrap_or_default(),
-                )).collect::<Vec<_>>(),
+                collection
+                    .variables
+                    .iter()
+                    .map(|(name, value)| {
+                        (
+                            name.clone(),
+                            value.clone(),
+                            collection
+                                .variable_descriptions
+                                .get(name)
+                                .cloned()
+                                .unwrap_or_default(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
             )
         } else if let Some(group) = state.groups.iter().find(|g| g.id == id) {
             let Some(root) = workspace::root_collection_of(&state.groups, id) else {
@@ -1326,10 +1339,23 @@ fn settings_opened(state: &mut AppState, id: &str) -> Task<Message> {
                 group.description.clone(),
                 group.tags.clone(),
                 group.defaults.clone(),
-                group.defaults.variables.iter().map(|(name, value)| (
-                    name.clone(), value.clone(),
-                    group.defaults.variable_descriptions.get(name).cloned().unwrap_or_default(),
-                )).collect::<Vec<_>>(),
+                group
+                    .defaults
+                    .variables
+                    .iter()
+                    .map(|(name, value)| {
+                        (
+                            name.clone(),
+                            value.clone(),
+                            group
+                                .defaults
+                                .variable_descriptions
+                                .get(name)
+                                .cloned()
+                                .unwrap_or_default(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
             )
         } else {
             return Task::none();
@@ -1344,8 +1370,11 @@ fn settings_opened(state: &mut AppState, id: &str) -> Task<Message> {
         description,
         tags,
         tag_input: String::new(),
-        secret_rows: defaults.secret_variables.iter()
-            .map(|(n, v)| (n.clone(), v.clone())).collect(),
+        secret_rows: defaults
+            .secret_variables
+            .iter()
+            .map(|(n, v)| (n.clone(), v.clone()))
+            .collect(),
         pre_editor: iced::widget::text_editor::Content::with_text(&defaults.pre_request_script),
         test_editor: iced::widget::text_editor::Content::with_text(&defaults.test_script),
         defaults,
@@ -1354,9 +1383,10 @@ fn settings_opened(state: &mut AppState, id: &str) -> Task<Message> {
     Task::none()
 }
 
-
 fn settings_field_changed(state: &mut AppState, field: &str, value: String) {
-    let Some(settings) = &mut state.sidebar.collection_settings else { return };
+    let Some(settings) = &mut state.sidebar.collection_settings else {
+        return;
+    };
     let d = &mut settings.defaults;
     let a = &mut d.auth;
     match field {
@@ -1414,54 +1444,96 @@ fn settings_field_changed(state: &mut AppState, field: &str, value: String) {
     }
 }
 
-fn settings_row_changed(state: &mut AppState, kind: SettingsRowKind, index: usize, part: usize, value: String) {
-    let Some(settings) = &mut state.sidebar.collection_settings else { return };
+fn settings_row_changed(
+    state: &mut AppState,
+    kind: SettingsRowKind,
+    index: usize,
+    part: usize,
+    value: String,
+) {
+    let Some(settings) = &mut state.sidebar.collection_settings else {
+        return;
+    };
     match kind {
         SettingsRowKind::Headers => {
             if let Some(row) = settings.defaults.headers.get_mut(index) {
-                if part == 0 { row.key = value; } else { row.value = value; }
+                if part == 0 {
+                    row.key = value;
+                } else {
+                    row.value = value;
+                }
             }
         }
         SettingsRowKind::Vars => {
             if let Some(row) = settings.var_rows.get_mut(index) {
-                match part { 0 => row.0 = value, 1 => row.1 = value, _ => row.2 = value }
+                match part {
+                    0 => row.0 = value,
+                    1 => row.1 = value,
+                    _ => row.2 = value,
+                }
             }
         }
         SettingsRowKind::Secrets => {
             if let Some(row) = settings.secret_rows.get_mut(index) {
-                if part == 0 { row.0 = value; } else { row.1 = value; }
+                if part == 0 {
+                    row.0 = value;
+                } else {
+                    row.1 = value;
+                }
             }
         }
         SettingsRowKind::Assertions => {
             if let Some(row) = settings.defaults.assertions.get_mut(index) {
-                match part { 0 => row.expression = value, 1 => row.operator = value, _ => row.value = value }
+                match part {
+                    0 => row.expression = value,
+                    1 => row.operator = value,
+                    _ => row.value = value,
+                }
             }
         }
         SettingsRowKind::ProtoFiles => {
-            if let Some(row) = settings.defaults.proto_files.get_mut(index) { *row = value; }
+            if let Some(row) = settings.defaults.proto_files.get_mut(index) {
+                *row = value;
+            }
         }
         SettingsRowKind::ProtoDirs => {
-            if let Some(row) = settings.defaults.proto_import_dirs.get_mut(index) { *row = value; }
+            if let Some(row) = settings.defaults.proto_import_dirs.get_mut(index) {
+                *row = value;
+            }
         }
     }
 }
 
 fn settings_row_added(state: &mut AppState, kind: SettingsRowKind) {
-    let Some(settings) = &mut state.sidebar.collection_settings else { return };
+    let Some(settings) = &mut state.sidebar.collection_settings else {
+        return;
+    };
     match kind {
-        SettingsRowKind::Headers => settings.defaults.headers
+        SettingsRowKind::Headers => settings
+            .defaults
+            .headers
             .push(nyawit_core::domain::request::KeyValue::new_empty()),
         SettingsRowKind::Vars => settings.var_rows.push(Default::default()),
         SettingsRowKind::Secrets => settings.secret_rows.push(Default::default()),
-        SettingsRowKind::Assertions => settings.defaults.assertions.push(
-            nyawit_core::domain::collection::Assertion::new(String::new(), "eq".to_owned(), String::new())),
+        SettingsRowKind::Assertions => {
+            settings
+                .defaults
+                .assertions
+                .push(nyawit_core::domain::collection::Assertion::new(
+                    String::new(),
+                    "eq".to_owned(),
+                    String::new(),
+                ))
+        }
         SettingsRowKind::ProtoFiles => settings.defaults.proto_files.push(String::new()),
         SettingsRowKind::ProtoDirs => settings.defaults.proto_import_dirs.push(String::new()),
     }
 }
 
 fn settings_row_removed(state: &mut AppState, kind: SettingsRowKind, index: usize) {
-    let Some(settings) = &mut state.sidebar.collection_settings else { return };
+    let Some(settings) = &mut state.sidebar.collection_settings else {
+        return;
+    };
     match kind {
         SettingsRowKind::Headers if index < settings.defaults.headers.len() => {
             settings.defaults.headers.remove(index);
@@ -1486,13 +1558,19 @@ fn settings_row_removed(state: &mut AppState, kind: SettingsRowKind, index: usiz
 }
 
 fn settings_row_toggled(state: &mut AppState, kind: SettingsRowKind, index: usize) {
-    let Some(settings) = &mut state.sidebar.collection_settings else { return };
+    let Some(settings) = &mut state.sidebar.collection_settings else {
+        return;
+    };
     match kind {
         SettingsRowKind::Headers => {
-            if let Some(row) = settings.defaults.headers.get_mut(index) { row.enabled = !row.enabled; }
+            if let Some(row) = settings.defaults.headers.get_mut(index) {
+                row.enabled = !row.enabled;
+            }
         }
         SettingsRowKind::Assertions => {
-            if let Some(row) = settings.defaults.assertions.get_mut(index) { row.enabled = !row.enabled; }
+            if let Some(row) = settings.defaults.assertions.get_mut(index) {
+                row.enabled = !row.enabled;
+            }
         }
         _ => {}
     }
@@ -1505,15 +1583,24 @@ fn settings_saved(state: &mut AppState) -> Task<Message> {
     // Draft -> model defaults: scripts from editors, vars/secrets rows.
     settings.defaults.pre_request_script = settings.pre_editor.text();
     settings.defaults.test_script = settings.test_editor.text();
-    let variables: std::collections::BTreeMap<String, String> = settings.var_rows.iter()
+    let variables: std::collections::BTreeMap<String, String> = settings
+        .var_rows
+        .iter()
         .filter(|(name, _, _)| !name.trim().is_empty())
-        .map(|(name, value, _)| (name.trim().to_owned(), value.clone())).collect();
-    let descriptions: std::collections::BTreeMap<String, String> = settings.var_rows.iter()
+        .map(|(name, value, _)| (name.trim().to_owned(), value.clone()))
+        .collect();
+    let descriptions: std::collections::BTreeMap<String, String> = settings
+        .var_rows
+        .iter()
         .filter(|(name, _, desc)| !name.trim().is_empty() && !desc.trim().is_empty())
-        .map(|(name, _, desc)| (name.trim().to_owned(), desc.clone())).collect();
-    settings.defaults.secret_variables = settings.secret_rows.iter()
+        .map(|(name, _, desc)| (name.trim().to_owned(), desc.clone()))
+        .collect();
+    settings.defaults.secret_variables = settings
+        .secret_rows
+        .iter()
         .filter(|(name, _)| !name.trim().is_empty())
-        .map(|(name, value)| (name.trim().to_owned(), value.clone())).collect();
+        .map(|(name, value)| (name.trim().to_owned(), value.clone()))
+        .collect();
     if settings.group_id.is_some() {
         settings.defaults.variables = variables.clone();
         settings.defaults.variable_descriptions = descriptions.clone();
@@ -1538,7 +1625,11 @@ fn settings_saved(state: &mut AppState) -> Task<Message> {
             None => false,
         }
     } else {
-        match state.collections.iter_mut().find(|c| c.id == settings.collection_id) {
+        match state
+            .collections
+            .iter_mut()
+            .find(|c| c.id == settings.collection_id)
+        {
             Some(collection) => {
                 let changed = collection.docs != settings.docs
                     || collection.description != settings.description
@@ -1558,35 +1649,50 @@ fn settings_saved(state: &mut AppState) -> Task<Message> {
         }
     };
     if !changed {
-        state.status_message = Some(crate::i18n::translate("collection.settings.no_changes").to_string());
+        state.status_message =
+            Some(crate::i18n::translate("collection.settings.no_changes").to_string());
         return Task::none();
     }
     // Secret values to local app data only; the folder write below
     // carries names with `secret: true` and no values.
     {
-        let owner = state.folder_collections.get(&settings.collection_id)
-            .map_or_else(|| settings.collection_id.clone(), |p| p.to_string_lossy().into_owned());
+        let owner = state
+            .folder_collections
+            .get(&settings.collection_id)
+            .map_or_else(
+                || settings.collection_id.clone(),
+                |p| p.to_string_lossy().into_owned(),
+            );
         let scope = settings.group_id.clone().unwrap_or_default();
         let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir);
         if let Err(e) = nyawit_store::collection_secrets::sync(
-            &state_root, &owner, &scope, &settings.defaults.secret_variables) {
+            &state_root,
+            &owner,
+            &scope,
+            &settings.defaults.secret_variables,
+        ) {
             state.status_message = Some(format!("Couldn't save secret values locally: {e}"));
             return Task::none();
         }
     }
-    if state.folder_collections.contains_key(&settings.collection_id) {
+    if state
+        .folder_collections
+        .contains_key(&settings.collection_id)
+    {
         match crate::app::boot::write_folder_collection(state, &settings.collection_id) {
             Ok(()) => {
                 if let Some(open) = &mut state.sidebar.collection_settings {
                     open.docs_original.clone_from(&open.docs);
                     open.defaults.clone_from(&settings.defaults);
                 }
-                state.status_message = Some(crate::i18n::translate(
-                    if settings.group_id.is_some() {
+                state.status_message = Some(
+                    crate::i18n::translate(if settings.group_id.is_some() {
                         "collection.settings.folder_saved"
                     } else {
                         "collection.settings.saved"
-                    }).to_string());
+                    })
+                    .to_string(),
+                );
             }
             Err(e) => {
                 state.status_message = Some(format!("Couldn't save: {e}"));
@@ -1594,11 +1700,16 @@ fn settings_saved(state: &mut AppState) -> Task<Message> {
         }
     } else {
         // Native collection: persist through the store.
-        if let Some(collection) = state.collections.iter()
-            .find(|c| c.id == settings.collection_id).cloned() {
+        if let Some(collection) = state
+            .collections
+            .iter()
+            .find(|c| c.id == settings.collection_id)
+            .cloned()
+        {
             state.write(vec![nyawit_core::store::Change::PutCollection(collection)]);
         }
-        state.status_message = Some(crate::i18n::translate("collection.settings.saved").to_string());
+        state.status_message =
+            Some(crate::i18n::translate("collection.settings.saved").to_string());
     }
     state.session_dirty = true;
     Task::none()
@@ -1617,7 +1728,8 @@ fn share_git_init(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let Some(root) = state.folder_collections.get(&share.collection_id).cloned() else {
-        state.status_message = Some(crate::i18n::tr("Share needs a collection folder on disk").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("Share needs a collection folder on disk").to_owned());
         return Task::none();
     };
     if root.join(".git").exists() {
@@ -1658,7 +1770,8 @@ fn share_embed_copy(state: &mut AppState) -> Task<Message> {
             let markdown = format!(
                 "[![Fetch in Bruno](https://fetch.usebruno.com/button.svg)](https://fetch.usebruno.com?url={remote} \"{name}\")"
             );
-            state.status_message = Some(crate::i18n::tr("Embed button copied to the clipboard").to_owned());
+            state.status_message =
+                Some(crate::i18n::tr("Embed button copied to the clipboard").to_owned());
             iced::clipboard::write(markdown)
         }
         None => {
@@ -1735,11 +1848,13 @@ fn remove_confirmed(state: &mut AppState) -> Task<Message> {
 pub(super) fn move_asked(state: &mut AppState, id: &str) -> Task<Message> {
     state.sidebar.context_menu = None;
     let Some(root) = state.folder_collections.get(id).cloned() else {
-        state.status_message = Some(crate::i18n::tr("That collection is not a folder collection.").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("That collection is not a folder collection.").to_owned());
         return Task::none();
     };
     if root.starts_with(&state.workspace_dir) {
-        state.status_message = Some(crate::i18n::tr("That collection is already inside this workspace.").to_owned());
+        state.status_message =
+            Some(crate::i18n::tr("That collection is already inside this workspace.").to_owned());
         return Task::none();
     }
     let name = state

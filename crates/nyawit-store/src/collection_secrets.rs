@@ -77,8 +77,7 @@ fn save(state_root: &Path, secrets: &[CollectionSecret]) -> Result<(), String> {
         .write_all(text.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     drop(handle);
-    std::fs::rename(&tmp, &path)
-        .map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

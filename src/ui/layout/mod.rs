@@ -29,7 +29,10 @@ pub(crate) use tab_bar::{reveal_active_tab, sync_strip_labels};
 use style::{canvas_style, icon_btn_style};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
-    crate::ui::settings::shortcuts::set_active_state(&state.keybindings, state.keybinding_capture.as_deref());
+    crate::ui::settings::shortcuts::set_active_state(
+        &state.keybindings,
+        state.keybinding_capture.as_deref(),
+    );
     let t = state.tokens();
     let custom_frame = !state.window_prefs.system_title_bar;
     // A press anywhere also closes an open collection row menu; the nested

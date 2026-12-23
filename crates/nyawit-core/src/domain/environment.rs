@@ -410,7 +410,10 @@ mod tests {
                 ("tok", EnvDiffKind::Different),
             ]
         );
-        assert!(diffs.last().unwrap().secret, "secret is flagged for masking");
+        assert!(
+            diffs.last().unwrap().secret,
+            "secret is flagged for masking"
+        );
         assert_eq!(diffs[1].second, None);
     }
 

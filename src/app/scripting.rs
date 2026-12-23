@@ -137,6 +137,8 @@ mod tests {
             error: None,
             redirects: Vec::new(),
             attempts: 1,
+            file_path: None,
+            file_sha256: None,
         };
 
         let pre = pre_request_host_input(&tab, None);
@@ -239,6 +241,8 @@ mod tests {
             error: None,
             redirects: Vec::new(),
             attempts: 1,
+            file_path: None,
+            file_sha256: None,
         };
 
         let input = test_host_input(&tab, None, &resp);
@@ -267,6 +271,8 @@ mod tests {
             error: None,
             redirects: Vec::new(),
             attempts: 1,
+            file_path: None,
+            file_sha256: None,
         };
 
         let input = test_host_input(&tab, None, &resp);

@@ -106,9 +106,7 @@ fn context_shortcut(state: &mut AppState, action: &str) -> Task<Message> {
         "tree_copy" if is_group || request.is_some() || is_file => {
             super::collection_menu::handle(state, SidebarMsg::CopyItem(id))
         }
-        "tree_rename" if is_collection => {
-            start_rename(state, RenameTarget::Collection { id })
-        }
+        "tree_rename" if is_collection => start_rename(state, RenameTarget::Collection { id }),
         "tree_rename" if is_group => start_rename(state, RenameTarget::Group { id }),
         "tree_rename" if request.is_some() => {
             let collection_id = request.map_or_default(|r| r.collection_id);
@@ -375,6 +373,7 @@ pub(in crate::app::update) fn new_collection(state: &mut AppState, name: &str) -
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     };
     if state
         .store
@@ -439,7 +438,10 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
     // Collection/folder Presets: a new request starts from them.
     {
         let defaults = state.defaults_for(Some(&collection_id), group_id.as_deref());
-        if let Ok(method) = defaults.preset_method.parse::<nyawit_core::domain::request::HttpMethod>() {
+        if let Ok(method) = defaults
+            .preset_method
+            .parse::<nyawit_core::domain::request::HttpMethod>()
+        {
             request.method = method;
         }
         if !defaults.preset_url.is_empty() {

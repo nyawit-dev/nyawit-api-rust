@@ -15,7 +15,7 @@ pub(crate) struct Outcome {
     /// counts (`iterationIndex` there).
     pub(crate) iteration: usize,
     pub(crate) name: String,
-    pub(crate) method: &'static str,
+    pub(crate) method: String,
     pub(crate) url: String,
     /// `0` when no response came back.
     pub(crate) status: u16,
@@ -127,7 +127,7 @@ impl Outcome {
         Self {
             iteration,
             name: name.to_owned(),
-            method: run.request.method.as_str(),
+            method: run.request.method.as_str().to_owned(),
             url: redact_url(&run.url),
             status: response.status,
             duration_ms: response.duration_ms,
@@ -463,7 +463,7 @@ pub(crate) fn html(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()>
             };
             writeln!(out, "      <tr>")?;
             writeln!(out, "        <td>{}</td>", escape(&outcome.name))?;
-            writeln!(out, "        <td>{}</td>", escape(outcome.method))?;
+            writeln!(out, "        <td>{}</td>", escape(&outcome.method))?;
             writeln!(out, "        <td>{}</td>", escape(&outcome.url))?;
             writeln!(out, "        <td>{}</td>", escape(&status))?;
             writeln!(out, "        <td>{}</td>", escape(&duration))?;
@@ -585,7 +585,7 @@ pub(crate) fn junit(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()
         writeln!(
             out,
             "      <property name=\"method\" value=\"{}\"/>",
-            escape(outcome.method)
+            escape(&outcome.method)
         )?;
         writeln!(
             out,

@@ -149,9 +149,7 @@ fn as_global_scripts(bytes: &[u8]) -> Content<GlobalScriptFile<String>> {
 fn problem(bytes: &[u8], marker: &str, error: &str) -> FileProblem {
     match serde_yaml_bw::from_slice::<serde_yaml_bw::Value>(bytes) {
         Err(e) => FileProblem::Malformed(e.to_string()),
-        Ok(serde_yaml_bw::Value::Mapping(map))
-            if map.contains_key(marker) =>
-        {
+        Ok(serde_yaml_bw::Value::Mapping(map)) if map.contains_key(marker) => {
             FileProblem::Unsupported(error.to_owned())
         }
         Ok(_) => FileProblem::Foreign,

@@ -60,10 +60,7 @@ fn section<'a>(
 ) -> Element<'a, Message> {
     column![
         row![
-            text(title)
-                .size(TEXT_LG)
-                .font(UI_FONT_MEDIUM)
-                .color(t.text),
+            text(title).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
             text(count.to_string())
                 .size(TEXT_CAPTION)
                 .color(t.text_subtle),
@@ -165,8 +162,14 @@ fn stash_form<'a>(state: &'a AppState, t: &'static Tokens, busy: bool) -> Elemen
             .on_toggle(|_| Message::Git(GitMsg::ManageStashUntrackedToggled))
             .size(14)
             .text_size(TEXT_SM),
-        button_with_icon(t, icons::archive(), "Stash", Variant::Secondary, Size::Regular)
-            .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageStashPush))),
+        button_with_icon(
+            t,
+            icons::archive(),
+            "Stash",
+            Variant::Secondary,
+            Size::Regular
+        )
+        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageStashPush))),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
@@ -229,8 +232,14 @@ fn tag_form<'a>(state: &'a AppState, t: &'static Tokens, busy: bool) -> Element<
             |value| Message::Git(GitMsg::ManageTagMessageChanged(value)),
             Length::FillPortion(2),
         ),
-        button_with_icon(t, icons::tag(), "Tag HEAD", Variant::Secondary, Size::Regular)
-            .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageCreateTag))),
+        button_with_icon(
+            t,
+            icons::tag(),
+            "Tag HEAD",
+            Variant::Secondary,
+            Size::Regular
+        )
+        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageCreateTag))),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
@@ -298,8 +307,14 @@ fn remote_form<'a>(state: &'a AppState, t: &'static Tokens, busy: bool) -> Eleme
     } else {
         form = form
             .push(
-                button_with_icon(t, icons::plus(), "Add remote", Variant::Secondary, Size::Regular)
-                    .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageAddRemote))),
+                button_with_icon(
+                    t,
+                    icons::plus(),
+                    "Add remote",
+                    Variant::Secondary,
+                    Size::Regular,
+                )
+                .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageAddRemote))),
             )
             .push(
                 button(t, "Save URL", Variant::Ghost, Size::Regular)

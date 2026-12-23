@@ -311,6 +311,7 @@ mod tests {
             tags: Vec::new(),
             requests,
             groups: Vec::new(),
+            defaults: Default::default(),
         }
     }
 

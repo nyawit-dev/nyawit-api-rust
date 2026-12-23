@@ -174,6 +174,7 @@ mod tests {
             size: Default::default(),
             redirects: Vec::new(),
             attempts: 1,
+            file: None,
         }
     }
 

@@ -13,7 +13,9 @@ use crate::state::tabs::RequestTabState;
 
 pub(super) fn open(state: &mut AppState, id: String) -> Task<Message> {
     let Some(store) = &state.store else {
-        state.status_message = Some(crate::i18n::tr("History is unavailable: the store couldn't be opened").to_owned());
+        state.status_message = Some(
+            crate::i18n::tr("History is unavailable: the store couldn't be opened").to_owned(),
+        );
         return Task::none();
     };
     let read = store.read(move |store| storage::history_entry(store, &id).map_err(StoreError::new));
@@ -39,7 +41,10 @@ pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntr
                 );
             }
         }
-        Ok(None) => state.status_message = Some(crate::i18n::tr("That history entry no longer exists").to_owned()),
+        Ok(None) => {
+            state.status_message =
+                Some(crate::i18n::tr("That history entry no longer exists").to_owned())
+        }
         Err(e) => state.status_message = Some(format!("Couldn't open the history entry: {e}")),
     }
 }
@@ -273,10 +278,7 @@ mod tests {
         recorded(&mut state, &first);
         recorded(&mut state, &second);
 
-        let _ = send(
-            &mut state,
-            SidebarMsg::HistoryEntryDeleted("hist-a".into()),
-        );
+        let _ = send(&mut state, SidebarMsg::HistoryEntryDeleted("hist-a".into()));
         assert_eq!(
             state
                 .history
@@ -329,7 +331,10 @@ mod tests {
         let entry = nyawit_testkit::history_entry();
         recorded(&mut state, &entry);
         let summary = &state.history[0];
-        assert!(crate::ui::sidebar::history::matches_query(summary, "post products"));
+        assert!(crate::ui::sidebar::history::matches_query(
+            summary,
+            "post products"
+        ));
         assert!(crate::ui::sidebar::history::matches_query(summary, "201"));
         assert!(!crate::ui::sidebar::history::matches_query(summary, "get"));
         assert!(crate::ui::sidebar::history::matches_query(summary, ""));

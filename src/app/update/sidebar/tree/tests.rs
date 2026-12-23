@@ -23,6 +23,7 @@ fn app() -> (AppState, TempDir) {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         };
         state.collections.push(collection.clone());
         state.sidebar.expanded.insert(cid.into());
@@ -563,6 +564,7 @@ fn bench_tree_view() {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         });
         state.sidebar.expanded.insert(cid.clone());
         for g in 0..5 {
@@ -620,6 +622,7 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     });
     state
         .folder_collections
@@ -634,6 +637,7 @@ fn show_collection_location_reports_external_and_inside_workspace_folders() {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        defaults: Default::default(),
     });
     state.folder_collections.insert("in".into(), inside.clone());
 

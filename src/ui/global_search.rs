@@ -11,8 +11,7 @@ use crate::ui::components::button::{Size, Variant, button};
 use crate::ui::components::menu::panel_style;
 use crate::ui::components::{field, scroll};
 use crate::ui::theme::{
-    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, Tokens,
-    UI_FONT_MEDIUM,
+    HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, TEXT_XL, UI_FONT_MEDIUM,
 };
 
 pub fn view(state: &AppState) -> Element<'_, Message> {

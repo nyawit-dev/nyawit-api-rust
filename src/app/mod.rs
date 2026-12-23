@@ -494,7 +494,6 @@ impl AppState {
             .collect()
     }
 
-
     /// Collection Settings defaults in force for a request: collection,
     /// then each ancestor folder root-first, then its own folder.
     pub(crate) fn defaults_for(
@@ -509,10 +508,14 @@ impl AppState {
         let mut chain = Vec::new();
         let mut current = group_id.map(str::to_owned);
         while let Some(id) = current {
-            let Some(group) = self.groups.iter().find(|g| g.id == id) else { break };
+            let Some(group) = self.groups.iter().find(|g| g.id == id) else {
+                break;
+            };
             chain.push(group.defaults.clone());
             current = (!group.parent_is_collection).then(|| group.parent_id.clone());
-            if chain.len() > 64 { break; }
+            if chain.len() > 64 {
+                break;
+            }
         }
         for defaults in chain.iter().rev() {
             out = defaults.merged_over(&out);
@@ -523,7 +526,9 @@ impl AppState {
     /// The folder a tab's saved request lives in, if it is saved.
     pub(crate) fn tab_group_id(&self, tab: &crate::state::tabs::RequestTabState) -> Option<String> {
         let (collection_id, request_id) = tab.saved_as.as_ref()?;
-        self.requests.get(collection_id)?.iter()
+        self.requests
+            .get(collection_id)?
+            .iter()
             .find(|r| &r.id == request_id)
             .and_then(|r| r.group_id.clone())
     }
@@ -541,7 +546,12 @@ impl AppState {
             .map_or_else(Default::default, |c| c.variables.clone());
         let defaults = self.defaults_for(collection_id, group_id);
         variables.extend(defaults.variables);
-        variables.extend(defaults.secret_variables.into_iter().filter(|(_, v)| !v.is_empty()));
+        variables.extend(
+            defaults
+                .secret_variables
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty()),
+        );
         let scoped = self.collection_folder_envs(collection_id);
         merged_variables_scoped(&variables, global.as_ref(), &scoped, self.active_env())
             .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
@@ -576,12 +586,18 @@ impl AppState {
                 let tab = self.tabs.active_tab();
                 let group_id = if tab.saved_as.as_ref().map(|(c, _)| c.as_str()) == collection_id {
                     self.tab_group_id(tab)
-                } else { None };
+                } else {
+                    None
+                };
                 let defaults = self.defaults_for(collection_id, group_id.as_deref());
                 merged_collection = collection.clone();
                 merged_collection.variables.extend(defaults.variables);
                 merged_collection.variables.extend(
-                    defaults.secret_variables.into_iter().filter(|(_, v)| !v.is_empty()));
+                    defaults
+                        .secret_variables
+                        .into_iter()
+                        .filter(|(_, v)| !v.is_empty()),
+                );
                 Some(&merged_collection)
             }
             None => None,
@@ -837,10 +853,21 @@ fn view(state: &AppState) -> Element<'_, Message> {
 fn app_icon() -> Option<iced::window::Icon> {
     const ICON_BYTES: &[u8] = include_bytes!("../../public/icon.png");
 
-    match iced::window::icon::from_file_data(ICON_BYTES, Some(image::ImageFormat::Png)) {
-        Ok(icon) => Some(icon),
+    let decoded = image::load_from_memory_with_format(ICON_BYTES, image::ImageFormat::Png)
+        .map(|img| img.to_rgba8());
+    match decoded {
+        Ok(rgba) => {
+            let (width, height) = rgba.dimensions();
+            match iced::window::icon::from_rgba(rgba.into_raw(), width, height) {
+                Ok(icon) => Some(icon),
+                Err(err) => {
+                    log::warn!("could not build the app icon from public/icon.png: {err}");
+                    None
+                }
+            }
+        }
         Err(err) => {
-            log::warn!("could not build the app icon from public/icon.png: {err}");
+            log::warn!("could not decode public/icon.png: {err}");
             None
         }
     }

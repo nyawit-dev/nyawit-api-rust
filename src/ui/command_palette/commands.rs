@@ -5,7 +5,6 @@ use crate::message::{
     ToolsMsg,
 };
 use crate::state::tools::ToolsTab;
-use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
 
 /// One action the palette can run.
@@ -20,6 +19,10 @@ pub struct Command {
 }
 
 impl Command {
+    pub fn label_text(&self) -> &'static str {
+        crate::i18n::tr(self.label)
+    }
+
     pub fn shortcut(&self) -> Option<String> {
         self.key
             .and_then(crate::ui::settings::shortcuts::active_display)
@@ -76,9 +79,12 @@ pub static COMMANDS: [Command; 36] = [
     command("Focus URL Bar", Some("focus_url"), icons::globe, || {
         Message::App(AppMsg::FocusUrlBar)
     }),
-    command("Export Request as cURL", Some("copy_as_curl"), icons::curl, || {
-        Message::Request(RequestMsg::ExportCurl)
-    }),
+    command(
+        "Export Request as cURL",
+        Some("copy_as_curl"),
+        icons::curl,
+        || Message::Request(RequestMsg::ExportCurl),
+    ),
     command("Import cURL / HTTPie Command", None, icons::import, || {
         Message::Request(RequestMsg::OpenImportDialog)
     }),
@@ -172,19 +178,24 @@ pub static COMMANDS: [Command; 36] = [
             tab: ToolsTab::Timestamp,
             collection_id: None,
         })
-    })),
+    }),
     command("UUID Generator", None, icons::refresh, || {
         Message::Tools(ToolsMsg::Opened {
             tab: ToolsTab::Uuid,
             collection_id: None,
         })
-    })),
-    command("Generate OpenAPI From Collection", None, icons::export, || {
-        Message::Tools(ToolsMsg::Opened {
-            tab: ToolsTab::OpenApi,
-            collection_id: None,
-        })
-    })),
+    }),
+    command(
+        "Generate OpenAPI From Collection",
+        None,
+        icons::export,
+        || {
+            Message::Tools(ToolsMsg::Opened {
+                tab: ToolsTab::OpenApi,
+                collection_id: None,
+            })
+        },
+    ),
     command("GraphQL Schema Explorer", None, icons::search, || {
         Message::Tools(ToolsMsg::Opened {
             tab: ToolsTab::GraphQl,

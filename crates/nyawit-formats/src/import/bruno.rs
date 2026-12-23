@@ -613,6 +613,12 @@ fn merge_headers(inherited: &[KeyValue], own: Vec<KeyValue>) -> Vec<KeyValue> {
 
 /// Scripts joined in run order, blanks dropped.
 fn join_scripts(parts: &[String], own: &str) -> String {
+    // A request exported after an earlier import already carries the
+    // inherited scripts at its head; joining again would run them twice.
+    let inherited = parts.join("\n");
+    let own = own
+        .strip_prefix(&inherited)
+        .map_or(own, |rest| rest.strip_prefix('\n').unwrap_or(rest));
     parts
         .iter()
         .map(String::as_str)
@@ -2198,20 +2204,43 @@ pub fn export_yaml_with_environments(
         let mut variables = collection.collection.variables.clone();
         if !options.include_secrets {
             for (name, value) in &mut variables {
-                if is_credential_name(name) && is_secret_value(value) { value.clear(); }
+                if is_credential_name(name) && is_secret_value(value) {
+                    value.clear();
+                }
             }
         }
         let mut defaults = collection.collection.defaults.clone();
         if !options.include_secrets {
-            for name in variables.iter().filter(|(_, v)| v.is_empty()).map(|(n, _)| n.clone()).collect::<Vec<_>>() {
-                if collection.collection.variables.get(&name).is_some_and(|v| !v.is_empty()) {
+            for name in variables
+                .iter()
+                .filter(|(_, v)| v.is_empty())
+                .map(|(n, _)| n.clone())
+                .collect::<Vec<_>>()
+            {
+                if collection
+                    .collection
+                    .variables
+                    .get(&name)
+                    .is_some_and(|v| !v.is_empty())
+                {
                     defaults.secret_variables.entry(name).or_default();
                 }
             }
-            variables.retain(|name, _| !defaults.secret_variables.contains_key(name)
-                || collection.collection.variables.get(name).is_none_or(|v| v.is_empty()));
+            variables.retain(|name, _| {
+                !defaults.secret_variables.contains_key(name)
+                    || collection
+                        .collection
+                        .variables
+                        .get(name)
+                        .is_none_or(|v| v.is_empty())
+            });
         }
-        defaults_into(&mut root, &defaults, &variables, &collection.collection.variable_descriptions);
+        defaults_into(
+            &mut root,
+            &defaults,
+            &variables,
+            &collection.collection.variable_descriptions,
+        );
     }
     if !environments.is_empty() {
         root["config"] = json!({
@@ -2254,56 +2283,103 @@ pub fn export_yaml_with_environments(
     serde_yaml_bw::to_string(&root).expect("plain data always serializes")
 }
 
-
 /// Collection/folder Settings defaults as Bruno YAML: headers/auth/vars in
 /// `request`, scripts/assertions in `runtime`, and the settings Bruno has
 /// no home for (presets, proxy, certificates, protobuf, secret names) in
 /// `extensions.nyawit`, which Bruno ignores. Secret values never write.
-pub fn defaults_into(owner: &mut Value, defaults: &CollectionDefaults, variables: &std::collections::BTreeMap<String, String>, descriptions: &std::collections::BTreeMap<String, String>) {
+pub fn defaults_into(
+    owner: &mut Value,
+    defaults: &CollectionDefaults,
+    variables: &std::collections::BTreeMap<String, String>,
+    descriptions: &std::collections::BTreeMap<String, String>,
+) {
     let mut request = json!({});
-    if !defaults.headers.is_empty() { request["headers"] = json!(yaml_rows(&defaults.headers)); }
+    if !defaults.headers.is_empty() {
+        request["headers"] = json!(yaml_rows(&defaults.headers));
+    }
     if !defaults.auth.is_empty() {
         let mut probe = SavedRequest::new_in(String::new(), String::new());
         defaults.auth.apply_to(&mut probe);
         request["auth"] = yaml_auth_value(&probe);
     }
-    let mut vars: Vec<Value> = variables.iter().map(|(name, value)| {
-        let mut row = json!({ "name": name, "value": value });
-        if let Some(d) = descriptions.get(name) { row["description"] = json!(d); }
-        row
-    }).collect();
+    let mut vars: Vec<Value> = variables
+        .iter()
+        .map(|(name, value)| {
+            let mut row = json!({ "name": name, "value": value });
+            if let Some(d) = descriptions.get(name) {
+                row["description"] = json!(d);
+            }
+            row
+        })
+        .collect();
     for name in defaults.secret_variables.keys() {
-        if !variables.contains_key(name) { vars.push(json!({ "name": name, "secret": true })); }
+        if !variables.contains_key(name) {
+            vars.push(json!({ "name": name, "secret": true }));
+        }
     }
-    if !vars.is_empty() { request["variables"] = json!(vars); }
-    if request.as_object().is_some_and(|o| !o.is_empty()) { owner["request"] = request; }
+    if !vars.is_empty() {
+        request["variables"] = json!(vars);
+    }
+    if request.as_object().is_some_and(|o| !o.is_empty()) {
+        owner["request"] = request;
+    }
     let mut scripts = Vec::new();
-    if !defaults.pre_request_script.is_empty() { scripts.push(json!({ "type": "before-request", "code": defaults.pre_request_script })); }
-    if !defaults.test_script.is_empty() { scripts.push(json!({ "type": "tests", "code": defaults.test_script })); }
-    let assertions: Vec<Value> = defaults.assertions.iter().map(|a| {
-        let mut row = json!({ "expression": a.expression, "operator": a.operator });
-        if !a.value.is_empty() { row["value"] = json!(a.value); }
-        if !a.enabled { row["disabled"] = json!(true); }
-        row
-    }).collect();
+    if !defaults.pre_request_script.is_empty() {
+        scripts.push(json!({ "type": "before-request", "code": defaults.pre_request_script }));
+    }
+    if !defaults.test_script.is_empty() {
+        scripts.push(json!({ "type": "tests", "code": defaults.test_script }));
+    }
+    let assertions: Vec<Value> = defaults
+        .assertions
+        .iter()
+        .map(|a| {
+            let mut row = json!({ "expression": a.expression, "operator": a.operator });
+            if !a.value.is_empty() {
+                row["value"] = json!(a.value);
+            }
+            if !a.enabled {
+                row["disabled"] = json!(true);
+            }
+            row
+        })
+        .collect();
     if !scripts.is_empty() || !assertions.is_empty() {
         let mut runtime = json!({});
-        if !scripts.is_empty() { runtime["scripts"] = json!(scripts); }
-        if !assertions.is_empty() { runtime["assertions"] = json!(assertions); }
+        if !scripts.is_empty() {
+            runtime["scripts"] = json!(scripts);
+        }
+        if !assertions.is_empty() {
+            runtime["assertions"] = json!(assertions);
+        }
         owner["runtime"] = runtime;
     }
     let mut ext = json!({});
-    for (key, value) in [("presetMethod", &defaults.preset_method), ("presetUrl", &defaults.preset_url),
-        ("presetBodyType", &defaults.preset_body_type), ("proxyMode", &defaults.proxy_mode),
-        ("proxyUrl", &defaults.proxy_url), ("proxyNoProxy", &defaults.proxy_no_proxy),
-        ("clientCertPath", &defaults.client_cert_path), ("clientKeyPath", &defaults.client_key_path),
-        ("caCertPath", &defaults.ca_cert_path)] {
-        if !value.is_empty() { ext[key] = json!(value); }
+    for (key, value) in [
+        ("presetMethod", &defaults.preset_method),
+        ("presetUrl", &defaults.preset_url),
+        ("presetBodyType", &defaults.preset_body_type),
+        ("proxyMode", &defaults.proxy_mode),
+        ("proxyUrl", &defaults.proxy_url),
+        ("proxyNoProxy", &defaults.proxy_no_proxy),
+        ("clientCertPath", &defaults.client_cert_path),
+        ("clientKeyPath", &defaults.client_key_path),
+        ("caCertPath", &defaults.ca_cert_path),
+    ] {
+        if !value.is_empty() {
+            ext[key] = json!(value);
+        }
     }
-    if !defaults.proto_files.is_empty() { ext["protoFiles"] = json!(defaults.proto_files); }
-    if !defaults.proto_import_dirs.is_empty() { ext["protoImportDirs"] = json!(defaults.proto_import_dirs); }
+    if !defaults.proto_files.is_empty() {
+        ext["protoFiles"] = json!(defaults.proto_files);
+    }
+    if !defaults.proto_import_dirs.is_empty() {
+        ext["protoImportDirs"] = json!(defaults.proto_import_dirs);
+    }
     if ext.as_object().is_some_and(|o| !o.is_empty()) {
-        if owner.get("extensions").is_none() { owner["extensions"] = json!({}); }
+        if owner.get("extensions").is_none() {
+            owner["extensions"] = json!({});
+        }
         owner["extensions"]["nyawit"] = ext;
     }
 }
@@ -2314,8 +2390,10 @@ pub fn defaults_into(owner: &mut Value, defaults: &CollectionDefaults, variables
 pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefaults {
     let request = field(owner, "request").cloned().unwrap_or(Value::Null);
     let mut defaults = CollectionDefaults::default();
-    defaults.headers = rows(field(&request, "headers")).iter()
-        .map(|(k, v, e)| key_value(k, v, *e)).collect();
+    defaults.headers = rows(field(&request, "headers"))
+        .iter()
+        .map(|(k, v, e)| key_value(k, v, *e))
+        .collect();
     if let Some(auth) = field(&request, "auth") {
         let name = text_of(field(owner, "info").and_then(|i| field(i, "name")));
         if let Some(AuthSetting::Set(auth)) = yaml_auth(auth, &name, warnings) {
@@ -2327,22 +2405,33 @@ pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefau
     if let Some(Value::Array(vars)) = field(&request, "variables") {
         for row in vars {
             let name = text_of(field(row, "name").or_else(|| field(row, "key")));
-            if name.is_empty() { continue; }
+            if name.is_empty() {
+                continue;
+            }
             if row.get("secret").and_then(Value::as_bool) == Some(true) {
                 defaults.secret_variables.entry(name).or_default();
             } else {
-                defaults.variables.insert(name.clone(), text_of(field(row, "value")));
+                defaults
+                    .variables
+                    .insert(name.clone(), text_of(field(row, "value")));
                 let desc = text_of(field(row, "description"));
-                if !desc.is_empty() { defaults.variable_descriptions.insert(name, desc); }
+                if !desc.is_empty() {
+                    defaults.variable_descriptions.insert(name, desc);
+                }
             }
         }
     }
     // Scripts beside the defaults (`runtime.scripts`) or inside them.
-    let mut importer = YamlImporter { collection_id: String::new(), warnings: Vec::new(), folder_variables: HashMap::new() };
+    let mut importer = YamlImporter {
+        collection_id: String::new(),
+        warnings: Vec::new(),
+        folder_variables: HashMap::new(),
+    };
     for source in [owner, &request] {
         let (pre, post) = importer.scripts(source, "");
         if !pre.is_empty() && !defaults.pre_request_script.contains(&pre) {
-            defaults.pre_request_script = join_scripts(&[defaults.pre_request_script.clone()], &pre);
+            defaults.pre_request_script =
+                join_scripts(&[defaults.pre_request_script.clone()], &pre);
         }
         if !post.is_empty() && !defaults.test_script.contains(&post) {
             defaults.test_script = join_scripts(&[defaults.test_script.clone()], &post);
@@ -2361,9 +2450,17 @@ pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefau
         defaults.client_cert_path = get("clientCertPath");
         defaults.client_key_path = get("clientKeyPath");
         defaults.ca_cert_path = get("caCertPath");
-        let list = |k: &str| field(ext, k).and_then(Value::as_array)
-            .map(|a| a.iter().map(|v| text_of(Some(v))).filter(|v| !v.is_empty()).collect())
-            .unwrap_or_default();
+        let list = |k: &str| {
+            field(ext, k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .map(|v| text_of(Some(v)))
+                        .filter(|v| !v.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         defaults.proto_files = list("protoFiles");
         defaults.proto_import_dirs = list("protoImportDirs");
     }
@@ -2389,7 +2486,12 @@ fn yaml_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value>
                 if let Some(docs) = docs_object(&group.docs) {
                     item["docs"] = docs;
                 }
-                defaults_into(&mut item, &group.defaults, &group.defaults.variables, &group.defaults.variable_descriptions);
+                defaults_into(
+                    &mut item,
+                    &group.defaults,
+                    &group.defaults.variables,
+                    &group.defaults.variable_descriptions,
+                );
                 if group.defaults.auth.is_empty() && item.get("request").is_none() {
                     item["request"] = json!({ "auth": "inherit" });
                 }
@@ -2590,7 +2692,7 @@ fn yaml_auth_value(req: &SavedRequest) -> Value {
             "subject": req.jwt_subject,
             "algorithm": req.jwt_algo,
         }),
-        AuthType::None => json!("inherit"),
+        AuthType::None => json!({ "type": "none" }),
         AuthType::Cookie => json!({ "type": "none" }),
     }
 }
@@ -2943,7 +3045,7 @@ http:
         let req = request(&outcome.collections[0], "Upload");
         assert_eq!(req.method.as_str(), "PROPFIND");
         assert!(req.method.is_custom());
-        assert_eq!(req.body_type, BodyType::Binary);
+        assert_eq!(req.body_type, BodyType::File);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
         assert_eq!(
             req.binary_body.mime_type.as_deref(),
@@ -2959,7 +3061,7 @@ http:
         let again = import_yaml(&yaml).expect("re-imports");
         let req = request(&again.collections[0], "Upload");
         assert_eq!(req.method.as_str(), "PROPFIND");
-        assert_eq!(req.body_type, BodyType::Binary);
+        assert_eq!(req.body_type, BodyType::File);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
     }
 
@@ -3007,7 +3109,7 @@ http:
         // Collection variables belong to the collection, not an
         // environment named after it.
         assert_eq!(ic.collection.variables["version"], "v2");
-        assert_eq!(ic.collection.variables["pageSize"], "25");
+        assert_eq!(ic.groups[0].defaults.variables["pageSize"], "25");
     }
 
     #[test]
@@ -3258,12 +3360,7 @@ http:
         let outcome = import_yaml(&fixture("bruno-fidelity.yml")).expect("imports");
         let ic = &outcome.collections[0];
         let warnings = outcome.warnings.join("\n");
-        for expected in [
-            "file body",
-            "multipart form with no file field",
-            "OAuth 2.0",
-            "folder variables were merged",
-        ] {
+        for expected in ["multipart form with no file field", "OAuth 2.0"] {
             assert!(warnings.contains(expected), "{expected}:\n{warnings}");
         }
         // Default settings on First pass silently.
@@ -3354,7 +3451,7 @@ http:
         assert_eq!(digest.auth_type, AuthType::Digest);
         assert_eq!(digest.digest_user, "digest-user");
         assert_eq!(digest.digest_pass, "{{digestPass}}");
-        assert_eq!(digest.body_type, BodyType::None);
+        assert_eq!(digest.body_type, BodyType::File);
 
         let oauth = request(ic, "OAuth Query");
         assert_eq!(oauth.auth_type, AuthType::ApiKey);
@@ -3386,7 +3483,7 @@ http:
             .expect("dev environment");
         assert_eq!(dev.variables["apiKey"], "");
         assert_eq!(ic.collection.variables["version"], "v9");
-        assert_eq!(ic.collection.variables["folderVar"], "folder-value");
+        assert_eq!(ic.groups[0].defaults.variables["folderVar"], "folder-value");
 
         // YAML round trip: everything the domain holds survives, cookie auth
         // travels as a Cookie header (Bruno has no cookie auth mode), and
@@ -3708,6 +3805,7 @@ http:
                 docs: String::new(),
                 description: String::new(),
                 tags: Vec::new(),
+                defaults: Default::default(),
             },
             requests: vec![oauth, jwt],
             groups: Vec::new(),

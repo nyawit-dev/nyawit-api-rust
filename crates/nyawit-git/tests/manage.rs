@@ -49,7 +49,10 @@ fn remotes_can_be_added_renamed_repointed_and_removed() {
     // paths in disguise, are refused without changing anything.
     assert!(add_remote(dir.path(), "origin", "https://example.invalid/c.git").is_err());
     for bad in ["-f", "a/b", "..", "a b", ""] {
-        assert!(add_remote(dir.path(), bad, "https://example.invalid/c.git").is_err(), "{bad}");
+        assert!(
+            add_remote(dir.path(), bad, "https://example.invalid/c.git").is_err(),
+            "{bad}"
+        );
     }
     assert!(add_remote(dir.path(), "mirror", "  ").is_err());
     assert_eq!(list_remotes(dir.path()).unwrap().len(), 2);
@@ -122,7 +125,10 @@ fn stash_round_trips_and_keeps_entries_until_dropped() {
     write(dir.path(), "new.txt", "untracked\n");
     stash_push(dir.path(), &me(), "kerja sementara", true).unwrap();
     assert_eq!(read(dir.path(), "a.txt"), "one\n");
-    assert!(!dir.path().join("new.txt").exists(), "untracked stashed too");
+    assert!(
+        !dir.path().join("new.txt").exists(),
+        "untracked stashed too"
+    );
 
     let stashes = list_stashes(dir.path()).unwrap();
     assert_eq!(stashes.len(), 1);

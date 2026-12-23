@@ -138,8 +138,12 @@ pub(super) fn handle(state: &mut AppState, msg: ProductivityMsg) -> Task<Message
             Task::none()
         }
         ProductivityMsg::SelectFiltered => {
-            for row in filtered_rows(state) {
-                state.productivity.selected.insert(row.key);
+            let keys: Vec<String> = filtered_rows(state)
+                .into_iter()
+                .map(|row| row.key)
+                .collect();
+            for key in keys {
+                state.productivity.selected.insert(key);
             }
             Task::none()
         }
@@ -166,12 +170,14 @@ pub(super) fn handle(state: &mut AppState, msg: ProductivityMsg) -> Task<Message
         ProductivityMsg::AddSelectedToChain => {
             let selected = state.productivity.selected.clone();
             let mut added = 0;
-            for row in filtered_rows(state) {
-                if selected.contains(&row.key) {
-                    let name = row.request.name.clone();
-                    state.productivity.chain.push(ChainStep::new(row.key, name));
-                    added += 1;
-                }
+            let rows: Vec<(String, String)> = filtered_rows(state)
+                .into_iter()
+                .filter(|row| selected.contains(&row.key))
+                .map(|row| (row.key, row.request.name.clone()))
+                .collect();
+            for (key, name) in rows {
+                state.productivity.chain.push(ChainStep::new(key, name));
+                added += 1;
             }
             state.productivity.note = Some(format!("{added} request ditambahkan ke chain."));
             Task::none()
@@ -317,7 +323,7 @@ fn apply_bulk(state: &mut AppState) {
             if !selected.contains(&request_key(collection_id, &request.id)) {
                 continue;
             }
-            if apply_bulk_edit([request], &edit) == 1 {
+            if apply_bulk_edit([&mut *request], &edit) == 1 {
                 changed.push(request.clone());
             }
         }

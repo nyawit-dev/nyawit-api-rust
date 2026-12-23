@@ -11,7 +11,9 @@ use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::Surface;
 use crate::ui::components::field;
-use crate::ui::theme::{CONTROL_LG, MOD_KEY, RADIUS_SM, SPACE_MD, SPACE_XL, TEXT_MD, TEXT_SM, Tokens};
+use crate::ui::theme::{
+    CONTROL_LG, MOD_KEY, RADIUS_SM, SPACE_MD, SPACE_XL, TEXT_MD, TEXT_SM, Tokens,
+};
 
 use super::rule;
 
@@ -55,7 +57,12 @@ const SHORTCUTS: [ShortcutDef; 27] = [
     def("focus_url", "Focus the URL", "ctrl+l", &[]),
     def("find_in_response", "Find in the response", "ctrl+f", &[]),
     def("copy_as_curl", "Copy as cURL", "ctrl+e", &[]),
-    def("import_curl", "Import cURL from the clipboard", "ctrl+i", &[]),
+    def(
+        "import_curl",
+        "Import cURL from the clipboard",
+        "ctrl+i",
+        &[],
+    ),
     def("next_tab", "Next tab", "ctrl+tab", &["ctrl+pagedown"]),
     def(
         "previous_tab",
@@ -72,12 +79,27 @@ const SHORTCUTS: [ShortcutDef; 27] = [
     def("undo", "Undo", "ctrl+z", &[]),
     def("redo", "Redo", "ctrl+shift+z", &[]),
     def("focus_next_field", "Focus next field", "tab", &[]),
-    def("focus_previous_field", "Focus previous field", "shift+tab", &[]),
-    def("tree_new_request", "New request in selected folder", "ctrl+n", &[]),
+    def(
+        "focus_previous_field",
+        "Focus previous field",
+        "shift+tab",
+        &[],
+    ),
+    def(
+        "tree_new_request",
+        "New request in selected folder",
+        "ctrl+n",
+        &[],
+    ),
     def("tree_clone", "Clone selected item", "ctrl+d", &[]),
     def("tree_copy", "Copy selected item", "ctrl+c", &[]),
     def("tree_rename", "Rename selected item", "ctrl+r", &[]),
-    def("tree_open_terminal", "Open terminal for selected item", "ctrl+alt+t", &[]),
+    def(
+        "tree_open_terminal",
+        "Open terminal for selected item",
+        "ctrl+alt+t",
+        &[],
+    ),
 ];
 
 fn shortcut_def(id: &str) -> Option<&'static ShortcutDef> {
@@ -155,8 +177,8 @@ pub(crate) fn chords_for_action(bindings: &BTreeMap<String, String>, id: &str) -
         return Vec::new();
     };
     let mut chords = vec![primary];
-    let stock = !bindings.contains_key(id)
-        && !(id == "previous_tab" && bindings.contains_key("next_tab"));
+    let stock =
+        !bindings.contains_key(id) && !(id == "previous_tab" && bindings.contains_key("next_tab"));
     if stock && let Some(d) = shortcut_def(id) {
         chords.extend(d.aliases.iter().map(|alias| (*alias).to_owned()));
     }
@@ -307,9 +329,7 @@ pub(crate) fn parse_chord(input: &str) -> Result<Option<String>, String> {
     let mut shift = false;
     for modifier in modifiers {
         let flag = match modifier.as_str() {
-            "ctrl" | "control" | "cmd" | "command" | "super" | "meta" | "logo" | "win" => {
-                &mut ctrl
-            }
+            "ctrl" | "control" | "cmd" | "command" | "super" | "meta" | "logo" | "win" => &mut ctrl,
             "alt" | "option" => &mut alt,
             "shift" => &mut shift,
             other => {
@@ -490,7 +510,10 @@ pub(crate) fn display_effective(bindings: &BTreeMap<String, String>, id: &str) -
         let prefix = chord
             .rsplit_once('+')
             .map_or_else(String::new, |(prefix, _)| format!("{prefix}+"));
-        Some(format!("{}1–9", display_chord(&format!("{prefix}1")).trim_end_matches('1')))
+        Some(format!(
+            "{}1–9",
+            display_chord(&format!("{prefix}1")).trim_end_matches('1')
+        ))
     } else {
         Some(display_chord(&chord))
     }
@@ -633,7 +656,9 @@ fn editable_control<'a>(
         .width(145.0)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let mut controls = row![
-        container(input).height(CONTROL_LG).align_y(Alignment::Center),
+        container(input)
+            .height(CONTROL_LG)
+            .align_y(Alignment::Center),
         small_button(
             t,
             if capturing {
@@ -708,7 +733,14 @@ mod tests {
         assert_eq!(parsed("f5"), "f5");
         assert_eq!(parsed("ctrl++"), "ctrl++");
         assert_eq!(parse_chord(""), Ok(None));
-        for input in ["k", "shift+k", "ctrl+", "ctrl", "ctrl+ctrl+k", "ctrl+banana"] {
+        for input in [
+            "k",
+            "shift+k",
+            "ctrl+",
+            "ctrl",
+            "ctrl+ctrl+k",
+            "ctrl+banana",
+        ] {
             assert!(parse_chord(input).is_err(), "{input:?}");
         }
     }
@@ -718,39 +750,29 @@ mod tests {
         assert!(SHORTCUTS.iter().all(|d| is_editable(d.id)));
         let none = BTreeMap::new();
         // Ctrl+T is new-tab's stock chord.
-        assert!(validate_binding(
-            &none,
-            "save_request",
-            BindingChange::Chord("ctrl+t".into())
-        )
-        .is_err());
+        assert!(
+            validate_binding(&none, "save_request", BindingChange::Chord("ctrl+t".into())).is_err()
+        );
         // Moving new tab away frees it.
-        let moved = validate_binding(
-            &none,
-            "new_tab",
-            BindingChange::Chord("alt+t".into()),
-        )
-        .unwrap();
+        let moved =
+            validate_binding(&none, "new_tab", BindingChange::Chord("alt+t".into())).unwrap();
         let both = validate_binding(
             &moved,
             "save_request",
             BindingChange::Chord("ctrl+t".into()),
         )
         .unwrap();
-        assert_eq!(effective_chord(&both, "save_request").as_deref(), Some("ctrl+t"));
+        assert_eq!(
+            effective_chord(&both, "save_request").as_deref(),
+            Some("ctrl+t")
+        );
         // Aliases and the Alt+1–9 range are protected too.
-        assert!(validate_binding(
-            &none,
-            "save_request",
-            BindingChange::Chord("ctrl+p".into())
-        )
-        .is_err());
-        assert!(validate_binding(
-            &none,
-            "save_request",
-            BindingChange::Chord("alt+5".into())
-        )
-        .is_err());
+        assert!(
+            validate_binding(&none, "save_request", BindingChange::Chord("ctrl+p".into())).is_err()
+        );
+        assert!(
+            validate_binding(&none, "save_request", BindingChange::Chord("alt+5".into())).is_err()
+        );
         // Resetting into a stolen stock chord is rejected, not silent.
         assert!(validate_binding(&both, "new_tab", BindingChange::Stock).is_err());
     }
@@ -769,15 +791,12 @@ mod tests {
             Some("ctrl+shift+1")
         );
         assert!(expanded_chords(&rebound, "switch_to_tab").contains(&"ctrl+shift+9".to_owned()));
-        assert!(validate_binding(
-            &none,
-            "switch_to_tab",
-            BindingChange::Chord("alt+k".into())
-        )
-        .is_err());
+        assert!(
+            validate_binding(&none, "switch_to_tab", BindingChange::Chord("alt+k".into())).is_err()
+        );
 
-        let next = validate_binding(&none, "next_tab", BindingChange::Chord("alt+tab".into()))
-            .unwrap();
+        let next =
+            validate_binding(&none, "next_tab", BindingChange::Chord("alt+tab".into())).unwrap();
         assert_eq!(
             effective_chord(&next, "previous_tab").as_deref(),
             Some("alt+shift+tab")
@@ -802,7 +821,10 @@ mod tests {
         .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
         .collect();
         let normalized = normalize_keybindings(&raw);
-        assert_eq!(normalized.get("focus_url").map(String::as_str), Some("alt+l"));
+        assert_eq!(
+            normalized.get("focus_url").map(String::as_str),
+            Some("alt+l")
+        );
         assert_eq!(normalized.get("save_request").map(String::as_str), Some(""));
         assert_eq!(normalized.get("new_tab").map(String::as_str), Some("alt+t"));
         assert!(!normalized.contains_key("command_palette"));

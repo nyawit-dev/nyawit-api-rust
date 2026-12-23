@@ -757,9 +757,9 @@ fn a_loaded_view_brings_the_repositorys_identity_without_touching_settings() {
         warnings: Vec::new(),
         identity: Some(identity("Work Ada", "ada@work.invalid")),
         conflicts: Vec::new(),
-            stashes: Vec::new(),
-            tags: Vec::new(),
-            remotes: Vec::new(),
+        stashes: Vec::new(),
+        tags: Vec::new(),
+        remotes: Vec::new(),
     };
     settle(&mut state, GitMsg::Loaded(Box::new(view)));
     assert_eq!(

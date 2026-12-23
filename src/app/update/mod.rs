@@ -731,6 +731,8 @@ mod open_cost {
             duration_ms: 2,
             request,
             omitted: Vec::new(),
+            response_body: String::new(),
+            response_status_text: String::new(),
         }
     }
 

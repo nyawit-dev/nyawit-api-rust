@@ -88,21 +88,36 @@ fn friendly_path(segments: &[&str]) -> String {
     match segments {
         [] => String::new(),
         ["workspace.yml" | "workspace.yaml"] => crate::i18n::tr("Workspace settings").to_owned(),
-        ["opencollection.yml" | "opencollection.yaml"] => crate::i18n::tr("Collection settings").to_owned(),
-        ["folder.yml" | "folder.yaml"] => crate::i18n::tr("Folder settings").to_owned(),
-        ["environments", file] => {
-            crate::i18n::tr_format("Environment {name}", &[("name", strip_yaml(file).unwrap_or(file).to_owned())])
+        ["opencollection.yml" | "opencollection.yaml"] => {
+            crate::i18n::tr("Collection settings").to_owned()
         }
+        ["folder.yml" | "folder.yaml"] => crate::i18n::tr("Folder settings").to_owned(),
+        ["environments", file] => crate::i18n::tr_format(
+            "Environment {name}",
+            &[("name", strip_yaml(file).unwrap_or(file).to_owned())],
+        ),
         ["collections", collection] => (*collection).to_owned(),
         ["collections", collection, rest @ ..] if !rest.is_empty() => {
             format!("{collection} / {}", friendly_path(rest))
         }
-        [prefix @ .., "environments", file] if !prefix.is_empty() => crate::i18n::tr_format("{prefix} / Environment {name}", &[("prefix", friendly_path(prefix)), ("name", strip_yaml(file).unwrap_or(file).to_owned())]),
+        [prefix @ .., "environments", file] if !prefix.is_empty() => crate::i18n::tr_format(
+            "{prefix} / Environment {name}",
+            &[
+                ("prefix", friendly_path(prefix)),
+                ("name", strip_yaml(file).unwrap_or(file).to_owned()),
+            ],
+        ),
         [prefix @ .., "folder.yml" | "folder.yaml"] if !prefix.is_empty() => {
-            crate::i18n::tr_format("{prefix} · folder settings", &[("prefix", friendly_path(prefix))])
+            crate::i18n::tr_format(
+                "{prefix} · folder settings",
+                &[("prefix", friendly_path(prefix))],
+            )
         }
         [prefix @ .., "opencollection.yml" | "opencollection.yaml"] if !prefix.is_empty() => {
-            crate::i18n::tr_format("{prefix} · collection settings", &[("prefix", friendly_path(prefix))])
+            crate::i18n::tr_format(
+                "{prefix} · collection settings",
+                &[("prefix", friendly_path(prefix))],
+            )
         }
         [prefix @ .., file] => {
             let file = strip_yaml(file).unwrap_or(file);
@@ -199,7 +214,10 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
     if changes.len() > shown && shown >= CHANGES_SHOWN {
         list = list.push(note_owned(
             t,
-            crate::i18n::tr_format("… and {count} more", &[("count", (changes.len() - shown).to_string())]),
+            crate::i18n::tr_format(
+                "… and {count} more",
+                &[("count", (changes.len() - shown).to_string())],
+            ),
         ));
     }
     list.into()
@@ -249,9 +267,15 @@ fn group_header<'a>(
                 .size(TEXT_SM)
                 .font(crate::ui::theme::UI_FONT_MEDIUM)
                 .color(t.text),
-            text(crate::i18n::tr_format("{staged}/{total} staged", &[("staged", staged.to_string()), ("total", files.len().to_string())]))
-                .size(TEXT_CAPTION)
-                .color(t.text_subtle),
+            text(crate::i18n::tr_format(
+                "{staged}/{total} staged",
+                &[
+                    ("staged", staged.to_string()),
+                    ("total", files.len().to_string())
+                ]
+            ))
+            .size(TEXT_CAPTION)
+            .color(t.text_subtle),
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center),
@@ -563,9 +587,12 @@ pub fn diff_tab_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a,
     let mut head = column![title_row].spacing(SPACE_XS);
     if !fields.is_empty() {
         head = head.push(
-            text(crate::i18n::tr_format("Changed: {fields}", &[("fields", fields.join(", "))]))
-                .size(TEXT_SM)
-                .color(t.text_muted),
+            text(crate::i18n::tr_format(
+                "Changed: {fields}",
+                &[("fields", fields.join(", "))],
+            ))
+            .size(TEXT_SM)
+            .color(t.text_muted),
         );
     }
     let header = container(head).padding([SPACE_MD, SPACE_LG]);
@@ -1446,11 +1473,15 @@ fn note<'a>(t: &'static Tokens, message: &'static str) -> Element<'a, Message> {
 }
 
 fn note_owned<'a>(t: &'static Tokens, message: String) -> Element<'a, Message> {
-    container(text(crate::i18n::tr_owned(&message)).size(TEXT_SM).color(t.text_muted))
-        .height(ROW_HEIGHT)
-        .padding([0.0, SPACE_LG])
-        .align_y(Alignment::Center)
-        .into()
+    container(
+        text(crate::i18n::tr_owned(&message))
+            .size(TEXT_SM)
+            .color(t.text_muted),
+    )
+    .height(ROW_HEIGHT)
+    .padding([0.0, SPACE_LG])
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// Whether a commit matches the Log's search `query` (already
@@ -1491,6 +1522,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         }
     }
 

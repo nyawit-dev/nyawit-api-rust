@@ -10,9 +10,7 @@ use crate::state::tools::{Base64Mode, ToolsDialog, ToolsTab};
 use crate::ui::components::Surface;
 use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::scroll;
-use crate::ui::theme::{
-    MONO, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, Tokens,
-};
+use crate::ui::theme::{MONO, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_MD, TEXT_SM, Tokens};
 
 use super::locations::{name_field, translated_label};
 use super::{Dialog, note, panel, paragraph, title};
@@ -28,7 +26,12 @@ fn label(t: &'static Tokens, s: &str) -> Element<'static, Message> {
     translated_label(t, s.to_owned())
 }
 
-fn pill(t: &'static Tokens, text_label: &str, active: bool, msg: Message) -> Element<'static, Message> {
+fn pill(
+    t: &'static Tokens,
+    text_label: &str,
+    active: bool,
+    msg: Message,
+) -> Element<'static, Message> {
     button_on(
         t,
         Surface::Raised,
@@ -84,7 +87,7 @@ fn error_note(t: &'static Tokens, error: &Option<String>) -> Element<'static, Me
     }
 }
 
-pub(super) fn tools_dialog(state: &AppState) -> Element<'_, Message> {
+pub(crate) fn tools_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let Some(dialog) = &state.tools_dialog else {
         return Space::new().into();
@@ -117,11 +120,15 @@ pub(super) fn tools_dialog(state: &AppState) -> Element<'_, Message> {
     .view(t)
 }
 
-fn jwt_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Message> {
+fn jwt_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a, Message> {
     column![
         label(t, "Token"),
-        name_field(t, "eyJhbGciOi… (a leading Bearer is fine)", &dialog.jwt_input)
-            .on_input(|s| send(ToolsMsg::JwtInputChanged(s))),
+        name_field(
+            t,
+            "eyJhbGciOi… (a leading Bearer is fine)",
+            &dialog.jwt_input
+        )
+        .on_input(|s| send(ToolsMsg::JwtInputChanged(s))),
         error_note(t, &dialog.jwt_error),
         Space::new().height(SPACE_MD),
         label(t, "Secret (optional, verifies HS256/384/512)"),
@@ -135,7 +142,7 @@ fn jwt_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Message
     .into()
 }
 
-fn base64_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Message> {
+fn base64_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a, Message> {
     let controls = row![
         pill(
             t,
@@ -175,7 +182,7 @@ fn base64_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Mess
     .into()
 }
 
-fn timestamp_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Message> {
+fn timestamp_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a, Message> {
     column![
         row![
             column![
@@ -205,7 +212,7 @@ fn timestamp_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, M
     .into()
 }
 
-fn uuid_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Message> {
+fn uuid_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a, Message> {
     let mut generated = column![].spacing(SPACE_XS);
     for uuid in &dialog.uuid_generated {
         generated = generated.push(
@@ -227,8 +234,12 @@ fn uuid_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Messag
         panel(t, container(generated).padding([SPACE_MD, SPACE_LG])),
         Space::new().height(SPACE_XL),
         label(t, "Inspect a UUID"),
-        name_field(t, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", &dialog.uuid_input)
-            .on_input(|s| send(ToolsMsg::UuidInputChanged(s))),
+        name_field(
+            t,
+            "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+            &dialog.uuid_input
+        )
+        .on_input(|s| send(ToolsMsg::UuidInputChanged(s))),
         Space::new().height(SPACE_MD),
         text(dialog.uuid_output.clone())
             .size(TEXT_MD)
@@ -238,11 +249,11 @@ fn uuid_tab(t: &'static Tokens, dialog: &ToolsDialog) -> Element<'static, Messag
     .into()
 }
 
-fn openapi_tab(
-    state: &AppState,
+fn openapi_tab<'a>(
+    state: &'a AppState,
     t: &'static Tokens,
-    dialog: &ToolsDialog,
-) -> Element<'static, Message> {
+    dialog: &'a ToolsDialog,
+) -> Element<'a, Message> {
     let names: Vec<String> = state.collections.iter().map(|c| c.name.clone()).collect();
     let selected_name = dialog
         .openapi_collection
@@ -287,10 +298,9 @@ fn openapi_tab(
             .size(14)
             .text_size(TEXT_SM),
         Space::new().width(Length::Fill),
-        button_on(t, Surface::Raised, "Save…", Variant::Primary, Size::Regular)
-            .on_press_maybe(
-                (!dialog.openapi_preview.is_empty()).then_some(send(ToolsMsg::OpenApiSave)),
-            ),
+        button_on(t, Surface::Raised, "Save…", Variant::Primary, Size::Regular).on_press_maybe(
+            (!dialog.openapi_preview.is_empty()).then_some(send(ToolsMsg::OpenApiSave)),
+        ),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
@@ -307,11 +317,11 @@ fn openapi_tab(
     .into()
 }
 
-fn graphql_tab(
-    state: &AppState,
+fn graphql_tab<'a>(
+    state: &'a AppState,
     t: &'static Tokens,
-    dialog: &ToolsDialog,
-) -> Element<'static, Message> {
+    dialog: &'a ToolsDialog,
+) -> Element<'a, Message> {
     let schema = crate::app::update::tools::effective_schema(state);
     let controls = row![
         pill(

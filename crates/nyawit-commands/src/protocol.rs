@@ -42,7 +42,7 @@ pub struct UiRequest {
 #[derive(Clone)]
 pub struct UiReply(std::sync::Arc<UiReplySlot>);
 
-type UiReplySlot = std::sync::Mutex<Option<std::sync::mpsc::Sender<Result<Value, String>>>>;
+type UiReplySlot = std::sync::Mutex<Option<std::sync::mpsc::SyncSender<Result<Value, String>>>>;
 
 impl std::fmt::Debug for UiReply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

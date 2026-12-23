@@ -1657,6 +1657,7 @@ mod example_tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: Default::default(),
         });
         let mut request = SavedRequest::new_in("a".into(), "Untitled".into());
         request.id = "r1".into();

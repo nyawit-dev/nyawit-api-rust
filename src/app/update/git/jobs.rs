@@ -219,7 +219,9 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
                 return Some(blocking(move || worker::manage_folder(&path, action)));
             }
             let id = repo.clone();
-            with_tree(state, &id, move |tree| worker::manage_tree(repo, tree, action))
+            with_tree(state, &id, move |tree| {
+                worker::manage_tree(repo, tree, action)
+            })
         }
         GitJob::AddFolder { path, init } => Some(blocking(move || worker::add_folder(path, init))),
         GitJob::Clone { url } => {

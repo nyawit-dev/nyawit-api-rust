@@ -23,10 +23,14 @@ pub fn view<'a>(
     match tab.body_type {
         BodyType::None => container(
             column![
-                text(crate::i18n::tr("No body")).size(13).color(Palette::text_muted()),
-                text(crate::i18n::tr("Pick a body type at the end of the tab bar"))
-                    .size(11)
-                    .color(Palette::text_subtle()),
+                text(crate::i18n::tr("No body"))
+                    .size(13)
+                    .color(Palette::text_muted()),
+                text(crate::i18n::tr(
+                    "Pick a body type at the end of the tab bar"
+                ))
+                .size(11)
+                .color(Palette::text_subtle()),
             ]
             .spacing(4)
             .align_x(iced::Alignment::Center),
@@ -88,13 +92,16 @@ pub fn view<'a>(
                 )
                 .padding([2, 8]);
 
-            let explorer = button(text("Schema explorer").size(11).color(Palette::text_muted()))
-                .on_press(Message::Tools(ToolsMsg::Opened {
-                    tab: crate::state::tools::ToolsTab::GraphQl,
-                    collection_id: None,
-                }))
-                .padding([2, 8]);
-
+            let explorer = button(
+                text("Schema explorer")
+                    .size(11)
+                    .color(Palette::text_muted()),
+            )
+            .on_press(Message::Tools(ToolsMsg::Opened {
+                tab: crate::state::tools::ToolsTab::GraphQl,
+                collection_id: None,
+            }))
+            .padding([2, 8]);
 
             let mut pane = column![
                 row![

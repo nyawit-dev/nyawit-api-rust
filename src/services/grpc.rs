@@ -185,8 +185,15 @@ pub async fn call_proto(
     base_dir: Option<std::path::PathBuf>,
 ) -> Result<String, String> {
     nyawit_http::grpc::call_unary_with_proto(
-        endpoint, tls, service, method, request_json, metadata,
-        &files, &import_dirs, base_dir,
+        endpoint,
+        tls,
+        service,
+        method,
+        request_json,
+        metadata,
+        &files,
+        &import_dirs,
+        base_dir,
     )
     .await
 }

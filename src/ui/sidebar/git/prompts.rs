@@ -51,7 +51,10 @@ pub fn dialog<'a>(state: &'a AppState, t: &'static Tokens) -> Option<Element<'a,
                 .spacing(SPACE_XS);
                 if let Some(root) = enclosing {
                     body = body.push(
-                        text(crate::i18n::tr_format("It is inside the repository at {path}.", &[("path", root.display().to_string())]))
+                        text(crate::i18n::tr_format(
+                            "It is inside the repository at {path}.",
+                            &[("path", root.display().to_string())],
+                        ))
                         .size(TEXT_SM)
                         .color(t.text_muted),
                     );
@@ -106,7 +109,10 @@ pub fn dialog<'a>(state: &'a AppState, t: &'static Tokens) -> Option<Element<'a,
                 };
                 let note = crate::i18n::tr_format(
                     "Its folder and history stay on disk. {collections} collection(s) from {name} are in your workspace: keep them outside git, or remove them too?",
-                    &[("collections", collections.to_string()), ("name", name.clone())],
+                    &[
+                        ("collections", collections.to_string()),
+                        ("name", name.clone()),
+                    ],
                 );
                 let actions = row![
                     button(t, "Keep collections", Variant::Primary, Size::Compact)
@@ -132,9 +138,11 @@ pub fn dialog<'a>(state: &'a AppState, t: &'static Tokens) -> Option<Element<'a,
                         .size(TEXT_CAPTION)
                         .font(MONO)
                         .color(t.text_muted),
-                    text(crate::i18n::tr("Its uncommitted changes are thrown away. This can't be undone."))
-                        .size(TEXT_SM)
-                        .color(t.text_muted),
+                    text(crate::i18n::tr(
+                        "Its uncommitted changes are thrown away. This can't be undone."
+                    ))
+                    .size(TEXT_SM)
+                    .color(t.text_muted),
                 ]
                 .spacing(SPACE_XS);
                 let actions = row![
@@ -237,7 +245,10 @@ fn modal<'a>(
     width: f32,
 ) -> Element<'a, Message> {
     let content = column![
-        text(crate::i18n::tr(title)).size(TEXT_XL).font(UI_FONT_MEDIUM).color(t.text),
+        text(crate::i18n::tr(title))
+            .size(TEXT_XL)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
         body,
         row![Space::new().width(Length::Fill), actions]
             .spacing(SPACE_MD)
@@ -281,7 +292,11 @@ fn push_note(branch: &str, ahead: usize, behind: usize) -> String {
     if behind > 0 {
         crate::i18n::tr_format(
             "The remote's {branch} has {behind} commit(s) you don't have yet, and you have {ahead} it doesn't. Pull first so both sides combine; pushing now will most likely be refused.",
-            &[("branch", branch.to_owned()), ("behind", behind.to_string()), ("ahead", ahead.to_string())],
+            &[
+                ("branch", branch.to_owned()),
+                ("behind", behind.to_string()),
+                ("ahead", ahead.to_string()),
+            ],
         )
     } else {
         crate::i18n::tr_format(
@@ -300,16 +315,27 @@ fn pull_note(
     uncommitted: usize,
     names: &[String],
 ) -> String {
-    let mut note =
-        crate::i18n::tr_format("Bring {behind} new commit(s) on {branch} from the remote into your workspace.", &[("behind", behind.to_string()), ("branch", branch.to_owned())]);
+    let mut note = crate::i18n::tr_format(
+        "Bring {behind} new commit(s) on {branch} from the remote into your workspace.",
+        &[
+            ("behind", behind.to_string()),
+            ("branch", branch.to_owned()),
+        ],
+    );
     if ahead > 0 {
-        note.push_str(&crate::i18n::tr_format(" Your {ahead} local commit(s) stay; both sides combine.", &[("ahead", ahead.to_string())]));
+        note.push_str(&crate::i18n::tr_format(
+            " Your {ahead} local commit(s) stay; both sides combine.",
+            &[("ahead", ahead.to_string())],
+        ));
     }
     if uncommitted > 0 {
         let more = uncommitted.saturating_sub(names.len());
         let listed = match more {
             0 => names.join(", "),
-            n => crate::i18n::tr_format("{names} and {count} more", &[("names", names.join(", ")), ("count", n.to_string())]),
+            n => crate::i18n::tr_format(
+                "{names} and {count} more",
+                &[("names", names.join(", ")), ("count", n.to_string())],
+            ),
         };
         note.push_str(&crate::i18n::tr_format(" You also have {uncommitted} uncommitted change(s) ({listed}). If the remote changed the same files, you will be asked which version to keep — nothing is overwritten silently.", &[("uncommitted", uncommitted.to_string()), ("listed", listed)]));
     }
@@ -356,9 +382,13 @@ pub fn conflict_dialog<'a>(
     };
     let remaining = state.git.conflicts.len();
     let footer_note = if remaining > 1 {
-        crate::i18n::tr_format("{remaining} conflicted files. After settling every file, commit to finish combining both sides.", &[("remaining", remaining.to_string())])
+        crate::i18n::tr_format(
+            "{remaining} conflicted files. After settling every file, commit to finish combining both sides.",
+            &[("remaining", remaining.to_string())],
+        )
     } else {
-        crate::i18n::tr("After settling this file, commit to finish combining both sides.").to_owned()
+        crate::i18n::tr("After settling this file, commit to finish combining both sides.")
+            .to_owned()
     };
     let body = column![
         text(label).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
@@ -366,7 +396,9 @@ pub fn conflict_dialog<'a>(
             .size(TEXT_CAPTION)
             .font(MONO)
             .color(t.text_muted),
-        text(crate::i18n::tr(explain)).size(TEXT_SM).color(t.text_muted),
+        text(crate::i18n::tr(explain))
+            .size(TEXT_SM)
+            .color(t.text_muted),
         row![
             version_pane(t, "Mine", conflict.ours.as_deref()),
             version_pane(t, "Theirs", conflict.theirs.as_deref()),
@@ -450,8 +482,14 @@ const CONFLICT_PREVIEW_BYTES: usize = 8 * 1024;
 /// What initialising will do to a folder holding `entries` entries.
 fn init_note(entries: usize) -> String {
     match entries {
-        0 => crate::i18n::tr("The folder is empty. Nyawit API adds a .git folder and one file per collection.").to_owned(),
-        n => crate::i18n::tr_format("The folder is not empty: it holds {n} item(s). Nyawit API adds a .git folder and one file per collection next to them, and never changes files it didn't write.", &[("n", n.to_string())]),
+        0 => crate::i18n::tr(
+            "The folder is empty. Nyawit API adds a .git folder and one file per collection.",
+        )
+        .to_owned(),
+        n => crate::i18n::tr_format(
+            "The folder is not empty: it holds {n} item(s). Nyawit API adds a .git folder and one file per collection next to them, and never changes files it didn't write.",
+            &[("n", n.to_string())],
+        ),
     }
 }
 
@@ -459,11 +497,18 @@ fn switch_note(branch: &str, count: usize, names: &[String]) -> String {
     let more = count.saturating_sub(names.len());
     let listed = match more {
         0 => names.join(", "),
-        n => crate::i18n::tr_format("{names} and {count} more", &[("names", names.join(", ")), ("count", n.to_string())]),
+        n => crate::i18n::tr_format(
+            "{names} and {count} more",
+            &[("names", names.join(", ")), ("count", n.to_string())],
+        ),
     };
     crate::i18n::tr_format(
         "Switching to {branch} would overwrite {count} uncommitted change(s): {listed}. Commit them first, or discard them and switch.",
-        &[("branch", branch.to_owned()), ("count", count.to_string()), ("listed", listed.to_owned())],
+        &[
+            ("branch", branch.to_owned()),
+            ("count", count.to_string()),
+            ("listed", listed.to_owned()),
+        ],
     )
 }
 

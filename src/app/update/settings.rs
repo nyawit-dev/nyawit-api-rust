@@ -231,11 +231,17 @@ fn edit_keybinding(state: &mut AppState, id: &str, text: String) {
     }
     state.keybinding_drafts.insert(id.to_owned(), text.clone());
     match shortcuts::parse_chord(&text) {
-        Ok(None) => apply_binding_change(state, id, shortcuts::BindingChange::Disabled),
+        Ok(None) => {
+            apply_binding_change(state, id, shortcuts::BindingChange::Disabled);
+        }
         Ok(Some(canonical)) => {
-            if apply_binding_change(state, id, shortcuts::BindingChange::Chord(canonical.clone())) {
-                let shown = shortcuts::normalize_chord_for_action(id, &canonical)
-                    .unwrap_or(canonical);
+            if apply_binding_change(
+                state,
+                id,
+                shortcuts::BindingChange::Chord(canonical.clone()),
+            ) {
+                let shown =
+                    shortcuts::normalize_chord_for_action(id, &canonical).unwrap_or(canonical);
                 state.keybinding_drafts.insert(id.to_owned(), shown);
             }
         }

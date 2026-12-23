@@ -405,9 +405,7 @@ fn format_violation(format: &str, text: &str) -> Option<&'static str> {
     match format {
         "uuid" => {
             let parts: Vec<&str> = text.split('-').collect();
-            let hex = |s: &str, n: usize| {
-                s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit())
-            };
+            let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
             (parts.len() != 5
                 || !hex(parts[0], 8)
                 || !hex(parts[1], 4)
@@ -472,15 +470,13 @@ fn format_violation(format: &str, text: &str) -> Option<&'static str> {
             .then_some("expected an IPv6 address"),
         "uri" | "url" | "uri-reference" => {
             let ok = format == "uri-reference"
-                || text
-                    .split_once(':')
-                    .is_some_and(|(scheme, rest)| {
-                        !scheme.is_empty()
-                            && scheme
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
-                            && !rest.is_empty()
-                    });
+                || text.split_once(':').is_some_and(|(scheme, rest)| {
+                    !scheme.is_empty()
+                        && scheme
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+                        && !rest.is_empty()
+                });
             (!ok).then_some("expected scheme:…")
         }
         "byte" => {
@@ -764,9 +760,12 @@ impl OpenApiContract {
             return Err(format!("no path in the contract matches {path}"));
         };
         let item = self.deref(item);
-        let operation = item
-            .get(method.to_ascii_lowercase())
-            .ok_or_else(|| format!("the contract has no {} operation for {path}", method.to_uppercase()))?;
+        let operation = item.get(method.to_ascii_lowercase()).ok_or_else(|| {
+            format!(
+                "the contract has no {} operation for {path}",
+                method.to_uppercase()
+            )
+        })?;
         Ok(self.deref(operation))
     }
 
@@ -865,9 +864,7 @@ impl OpenApiContract {
                     Some((_, value)) => {
                         if let Some(schema) = header.get("schema") {
                             let coerced = coerce_header(value, schema);
-                            for violation in
-                                validate_json_schema_in(&self.spec, schema, &coerced)
-                            {
+                            for violation in validate_json_schema_in(&self.spec, schema, &coerced) {
                                 out.push(Violation::new(
                                     &format!("$headers.{name}"),
                                     violation.message,
@@ -905,7 +902,10 @@ impl OpenApiContract {
             let request_body = self.deref(request_body);
             if body.trim().is_empty() {
                 return if request_body.get("required").and_then(Value::as_bool) == Some(true) {
-                    vec![Violation::new("$", "the request body is required but empty")]
+                    vec![Violation::new(
+                        "$",
+                        "the request body is required but empty",
+                    )]
                 } else {
                     Vec::new()
                 };
@@ -945,8 +945,14 @@ impl OpenApiContract {
         if content.is_empty() {
             return Vec::new();
         }
-        let wanted = content_type
-            .map(|value| value.split(';').next().unwrap_or(value).trim().to_ascii_lowercase());
+        let wanted = content_type.map(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or(value)
+                .trim()
+                .to_ascii_lowercase()
+        });
         let entry = wanted.as_deref().and_then(|wanted| {
             content.iter().find(|(media, _)| {
                 let media = media.to_ascii_lowercase();
@@ -1121,11 +1127,25 @@ mod tests {
             schema,
             json!({"id": 0, "tags": ["x", "x", 3], "extra": true}),
         );
-        assert!(bad.iter().any(|v| v.contains("missing required property \"name\"")), "{bad:?}");
+        assert!(
+            bad.iter()
+                .any(|v| v.contains("missing required property \"name\"")),
+            "{bad:?}"
+        );
         assert!(bad.iter().any(|v| v.starts_with("$.id:")), "{bad:?}");
-        assert!(bad.iter().any(|v| v.starts_with("$.tags[1]: duplicates")), "{bad:?}");
-        assert!(bad.iter().any(|v| v.starts_with("$.tags[2]: expected string")), "{bad:?}");
-        assert!(bad.iter().any(|v| v.starts_with("$.extra: additional")), "{bad:?}");
+        assert!(
+            bad.iter().any(|v| v.starts_with("$.tags[1]: duplicates")),
+            "{bad:?}"
+        );
+        assert!(
+            bad.iter()
+                .any(|v| v.starts_with("$.tags[2]: expected string")),
+            "{bad:?}"
+        );
+        assert!(
+            bad.iter().any(|v| v.starts_with("$.extra: additional")),
+            "{bad:?}"
+        );
     }
 
     #[test]
@@ -1166,16 +1186,24 @@ mod tests {
                 "ratio": {"type": "number", "multipleOf": 0.25, "maximum": 1}
             }
         });
-        assert!(violations(schema.clone(), json!({
-            "email": "a@b.co",
-            "id": "123e4567-e89b-12d3-a456-426614174000",
-            "code": "ABC-12",
-            "ratio": 0.5
-        }))
-        .is_empty());
-        let bad = violations(schema, json!({
-            "email": "nope", "id": "x", "code": "abc", "ratio": 0.3
-        }));
+        assert!(
+            violations(
+                schema.clone(),
+                json!({
+                    "email": "a@b.co",
+                    "id": "123e4567-e89b-12d3-a456-426614174000",
+                    "code": "ABC-12",
+                    "ratio": 0.5
+                })
+            )
+            .is_empty()
+        );
+        let bad = violations(
+            schema,
+            json!({
+                "email": "nope", "id": "x", "code": "abc", "ratio": 0.3
+            }),
+        );
         assert_eq!(bad.len(), 4, "{bad:?}");
     }
 
@@ -1222,12 +1250,21 @@ mod tests {
     fn an_openapi_response_is_checked_against_its_operation() {
         let contract = contract();
         let headers = vec![
-            ("Content-Type".to_owned(), "application/json; charset=utf-8".to_owned()),
+            (
+                "Content-Type".to_owned(),
+                "application/json; charset=utf-8".to_owned(),
+            ),
             ("x-total".to_owned(), "3".to_owned()),
         ];
         assert!(
             contract
-                .validate_response("GET", "https://api.example.com/v1/pets/7?x=1", 200, &headers, "{\"id\": 7}")
+                .validate_response(
+                    "GET",
+                    "https://api.example.com/v1/pets/7?x=1",
+                    200,
+                    &headers,
+                    "{\"id\": 7}"
+                )
                 .is_empty()
         );
         // The literal template wins over /pets/{id}: no header demanded.
@@ -1252,7 +1289,10 @@ mod tests {
             &headers,
             "{}",
         );
-        assert!(undeclared[0].message.contains("500 is not declared"), "{undeclared:?}");
+        assert!(
+            undeclared[0].message.contains("500 is not declared"),
+            "{undeclared:?}"
+        );
         let unknown = contract.validate_response("DELETE", "/nope", 200, &[], "");
         assert!(unknown[0].message.contains("no path"), "{unknown:?}");
     }
@@ -1262,7 +1302,12 @@ mod tests {
         let contract = contract();
         assert!(
             contract
-                .validate_request("POST", "/v1/pets", Some("application/json"), "{\"name\": \"a\"}")
+                .validate_request(
+                    "POST",
+                    "/v1/pets",
+                    Some("application/json"),
+                    "{\"name\": \"a\"}"
+                )
                 .is_empty()
         );
         let bad = contract.validate_request("POST", "/v1/pets", Some("application/json"), "{}");

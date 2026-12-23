@@ -189,8 +189,7 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
     // Unknown keys survive the round trip: a manifest Bruno grows new
     // fields in must not lose them the first time Nyawit rewrites it
     // (e.g. to record a collection's remote).
-    let yaml_value: serde_yaml_bw::Value =
-        serde_yaml_bw::from_str(&text).unwrap_or_default();
+    let yaml_value: serde_yaml_bw::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
     let extras_of = |value: &serde_yaml_bw::Value, known: &[&str]| {
         let mut extra = serde_yaml_bw::Mapping::new();
         if let serde_yaml_bw::Value::Mapping(map) = value {
