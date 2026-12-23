@@ -241,6 +241,11 @@ pub struct JwtAuth {
 pub struct OAuth2Auth {
     pub token_url: String,
     pub auth_url: String,
+    /// Device authorization endpoint (RFC 8628), for the
+    /// `device_code` grant.
+    pub device_url: String,
+    /// Token revocation endpoint (RFC 7009), when configured.
+    pub revoke_url: String,
     pub client_id: String,
     pub client_secret: String,
     pub scopes: String,
@@ -252,7 +257,8 @@ pub struct OAuth2Auth {
     /// `None` when unknown.
     pub expires_at: Option<u64>,
     /// The grant: empty/`authorization_code` (browser flow),
-    /// `client_credentials` or `password` (token fetched when sent).
+    /// `device_code` (device flow), `client_credentials` or
+    /// `password` (token fetched when sent).
     pub grant: String,
     /// Where client credentials go in the token request:
     /// `basic_auth_header` (Bruno's default) or `body`.
@@ -762,6 +768,8 @@ impl From<SavedRequest> for Request {
                 oauth2: OAuth2Auth {
                     token_url: r.oauth_token_url,
                     auth_url: r.oauth_auth_url,
+                    device_url: r.oauth_device_url,
+                    revoke_url: r.oauth_revoke_url,
                     client_id: r.oauth_client_id,
                     client_secret: r.oauth_client_secret,
                     scopes: r.oauth_scopes,
@@ -869,6 +877,8 @@ impl From<Request> for SavedRequest {
             timeout_ms: r.timeout_ms,
             oauth_token_url: oauth2.token_url,
             oauth_auth_url: oauth2.auth_url,
+            oauth_device_url: oauth2.device_url,
+            oauth_revoke_url: oauth2.revoke_url,
             oauth_client_id: oauth2.client_id,
             oauth_client_secret: oauth2.client_secret,
             oauth_scopes: oauth2.scopes,
@@ -952,6 +962,10 @@ struct SavedRequestRef<'a> {
     oauth_token_url: &'a str,
     #[serde(skip_serializing_if = "str_ref_is_empty")]
     oauth_auth_url: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_device_url: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    oauth_revoke_url: &'a str,
     #[serde(skip_serializing_if = "str_ref_is_empty")]
     oauth_client_id: &'a str,
     #[serde(skip_serializing_if = "str_ref_is_empty")]
@@ -1065,6 +1079,8 @@ impl Serialize for Request {
             timeout_ms: self.timeout_ms,
             oauth_token_url: &auth.oauth2.token_url,
             oauth_auth_url: &auth.oauth2.auth_url,
+            oauth_device_url: &auth.oauth2.device_url,
+            oauth_revoke_url: &auth.oauth2.revoke_url,
             oauth_client_id: &auth.oauth2.client_id,
             oauth_client_secret: &auth.oauth2.client_secret,
             oauth_scopes: &auth.oauth2.scopes,
@@ -1133,6 +1149,8 @@ mod tests {
             oauth2: OAuth2Auth {
                 token_url: "https://idp/token".into(),
                 auth_url: "https://idp/authorize".into(),
+                device_url: "https://idp/device".into(),
+                revoke_url: "https://idp/revoke".into(),
                 client_id: "cid".into(),
                 client_secret: "csecret".into(),
                 scopes: "read write".into(),

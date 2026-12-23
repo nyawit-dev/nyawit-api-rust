@@ -382,70 +382,286 @@ fn walk_history(state: &mut AppState, forward: bool) {
     }
 }
 
-/// Starts the browser `OAuth2` flow for the active tab. Runs before the tab
-/// is borrowed for `apply`'s match, because it needs `state.http()` (a
-/// whole-state borrow) while the arm below only has the tab.
-fn oauth_get_token(state: &mut AppState) -> Task<Message> {
-    use crate::domain::request::AuthType;
-    let (auth_url, token_url, client_id, scopes, client_secret, tab_id, in_flight, is_oauth2) = {
-        let tab = state.tabs.active_tab_mut();
-        (
-            tab.oauth_auth_url.trim().to_owned(),
-            tab.oauth_token_url.trim().to_owned(),
-            tab.oauth_client_id.trim().to_owned(),
-            tab.oauth_scopes.trim().to_owned(),
-            (!tab.oauth_client_secret.is_empty()).then(|| tab.oauth_client_secret.clone()),
-            tab.id.clone(),
-            tab.oauth_in_flight,
-            tab.auth_type == AuthType::OAuth2,
-        )
+/// Where this workspace's locally stored `OAuth2` token sets live:
+/// app data, outside the workspace/collection folders.
+pub(crate) fn oauth_state_root(state: &AppState) -> PathBuf {
+    crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir)
+}
+
+/// Saves `tab`'s current token set to the local token store (0600,
+/// outside the project files), so the refresh token and expiry survive
+/// a save/reload. Best-effort: a store failure is logged, never blocks
+/// the flow that just obtained the token.
+pub(crate) fn persist_oauth_token(state_root: &Path, tab: &RequestTabState) {
+    if tab.oauth_token_url.trim().is_empty() || tab.oauth_client_id.trim().is_empty() {
+        return;
+    }
+    let set = nyawit_store::oauth_tokens::OAuthTokenSet {
+        token_url: tab.oauth_token_url.trim().to_owned(),
+        client_id: tab.oauth_client_id.trim().to_owned(),
+        access_token: tab.oauth_access_token.clone(),
+        refresh_token: (!tab.oauth_refresh_token.is_empty())
+            .then(|| tab.oauth_refresh_token.clone()),
+        expires_at: tab.oauth_expires_at,
+        scope: (!tab.oauth_scopes.trim().is_empty()).then(|| tab.oauth_scopes.trim().to_owned()),
+        token_type: Some("Bearer".to_owned()),
     };
-    if !is_oauth2 {
-        state.status_message =
-            Some("Get token is only available with OAuth 2.0 auth selected.".to_owned());
-        return Task::none();
+    if let Err(err) = nyawit_store::oauth_tokens::put(state_root, set) {
+        log::warn!("could not store the OAuth2 token set locally: {err}");
     }
-    if in_flight {
-        state.status_message =
-            Some("An OAuth2 sign-in is already running for this tab.".to_owned());
-        return Task::none();
+}
+
+/// Drops `tab`'s stored token set (revoked, or the provider said the
+/// refresh token is dead). Best-effort, like [`persist_oauth_token`].
+pub(crate) fn forget_oauth_token(state_root: &Path, tab: &RequestTabState) {
+    let _ = nyawit_store::oauth_tokens::remove(
+        state_root,
+        tab.oauth_token_url.trim(),
+        tab.oauth_client_id.trim(),
+    );
+}
+
+/// The fields every interactive `OAuth2` action reads off the active
+/// tab, cloned so the tab borrow ends before `state.http()`.
+struct OAuthAction {
+    grant: String,
+    auth_url: String,
+    device_url: String,
+    revoke_url: String,
+    token_url: String,
+    client_id: String,
+    client_secret: Option<String>,
+    scopes: String,
+    access_token: String,
+    refresh_token: String,
+    tab_id: String,
+    in_flight: bool,
+    is_oauth2: bool,
+}
+
+fn oauth_action_fields(state: &mut AppState) -> OAuthAction {
+    use crate::domain::request::AuthType;
+    let tab = state.tabs.active_tab_mut();
+    OAuthAction {
+        grant: tab.oauth_grant.trim().to_owned(),
+        auth_url: tab.oauth_auth_url.trim().to_owned(),
+        device_url: tab.oauth_device_url.trim().to_owned(),
+        revoke_url: tab.oauth_revoke_url.trim().to_owned(),
+        token_url: tab.oauth_token_url.trim().to_owned(),
+        client_id: tab.oauth_client_id.trim().to_owned(),
+        client_secret: (!tab.oauth_client_secret.is_empty())
+            .then(|| tab.oauth_client_secret.clone()),
+        scopes: tab.oauth_scopes.trim().to_owned(),
+        access_token: tab.oauth_access_token.clone(),
+        refresh_token: tab.oauth_refresh_token.clone(),
+        tab_id: tab.id.clone(),
+        in_flight: tab.oauth_in_flight,
+        is_oauth2: tab.auth_type == AuthType::OAuth2,
     }
-    let mut missing: Vec<&str> = Vec::new();
-    if auth_url.is_empty() {
-        missing.push("Auth URL");
+}
+
+/// The shared guards for an interactive `OAuth2` action: OAuth 2.0
+/// selected, no flow already running, and every field in `required`
+/// (label, value) present. Returns the status to show when refused.
+fn oauth_guard(action: &OAuthAction, required: &[(&str, &str)]) -> Option<String> {
+    if !action.is_oauth2 {
+        return Some("This is only available with OAuth 2.0 auth selected.".to_owned());
     }
-    if token_url.is_empty() {
-        missing.push("Token URL");
+    if action.in_flight {
+        return Some("An OAuth2 sign-in is already running for this tab.".to_owned());
     }
-    if client_id.is_empty() {
-        missing.push("Client ID");
-    }
-    if !missing.is_empty() {
-        state.status_message = Some(format!(
-            "Can't get an OAuth2 token yet: {} {} missing.",
+    let missing: Vec<&str> = required
+        .iter()
+        .filter(|(_, value)| value.trim().is_empty())
+        .map(|(label, _)| *label)
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "Can't continue yet: {} {} missing.",
             missing.join(", "),
             if missing.len() == 1 { "is" } else { "are" },
-        ));
+        )
+    })
+}
+
+/// Marks the active tab's flow running with a fresh cancel flag and
+/// returns the flag for the flow task.
+fn oauth_begin(state: &mut AppState) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let tab = state.tabs.active_tab_mut();
+    tab.oauth_in_flight = true;
+    tab.oauth_device_prompt = None;
+    tab.oauth_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    tab.oauth_cancel.clone()
+}
+
+fn oauth_http_client(state: &AppState) -> Result<reqwest::Client, String> {
+    state
+        .http()
+        .cloned()
+        .map_err(|err| format!("Couldn't set up the HTTP client: {err}"))
+}
+
+/// Starts the interactive `OAuth2` flow for the active tab: the
+/// authorization-code + `PKCE` browser flow, or the device grant's
+/// first step (the poll starts when the code arrives). Runs before the
+/// tab is borrowed for `apply`'s match, because it needs
+/// `state.http()` (a whole-state borrow) while the arm below only has
+/// the tab.
+fn oauth_get_token(state: &mut AppState) -> Task<Message> {
+    let action = oauth_action_fields(state);
+    let device = action.grant == "device_code";
+    if !device && !matches!(action.grant.as_str(), "" | "authorization_code") {
+        state.status_message = Some(
+            "This grant fetches its token when the request is sent; there is no sign-in to run."
+                .to_owned(),
+        );
         return Task::none();
     }
-    let client = match state.http() {
-        Ok(client) => client.clone(),
+    let required: &[(&str, &str)] = if device {
+        &[
+            ("Device Authorization URL", &action.device_url),
+            ("Access Token URL", &action.token_url),
+            ("Client ID", &action.client_id),
+        ]
+    } else {
+        &[
+            ("Auth URL", &action.auth_url),
+            ("Access Token URL", &action.token_url),
+            ("Client ID", &action.client_id),
+        ]
+    };
+    if let Some(refusal) = oauth_guard(&action, required) {
+        state.status_message = Some(refusal);
+        return Task::none();
+    }
+    let client = match oauth_http_client(state) {
+        Ok(client) => client,
         Err(err) => {
-            state.status_message = Some(format!("Couldn't set up the HTTP client: {err}"));
+            state.status_message = Some(err);
             return Task::none();
         }
     };
-    state.tabs.active_tab_mut().oauth_in_flight = true;
-    state.status_message = Some("Opening the browser for OAuth2 sign-in…".to_owned());
+    let cancel = oauth_begin(state);
+    let tab_id = action.tab_id;
+    if device {
+        state.status_message = Some("Requesting a device code…".to_owned());
+        let (device_url, client_id, client_secret, scopes) = (
+            action.device_url,
+            action.client_id,
+            action.client_secret,
+            action.scopes,
+        );
+        Task::perform(
+            async move {
+                nyawit_http::oauth::request_device_code(
+                    &client,
+                    &device_url,
+                    &client_id,
+                    client_secret.as_deref(),
+                    &scopes,
+                )
+                .await
+            },
+            move |result| {
+                Message::Request(RequestMsg::ForTab(
+                    tab_id.clone(),
+                    Box::new(RequestMsg::OAuthDeviceCodeReceived(result)),
+                ))
+            },
+        )
+    } else {
+        state.status_message = Some("Opening the browser for OAuth2 sign-in…".to_owned());
+        let (auth_url, token_url, client_id, client_secret, scopes) = (
+            action.auth_url,
+            action.token_url,
+            action.client_id,
+            action.client_secret,
+            action.scopes,
+        );
+        Task::perform(
+            async move {
+                nyawit_http::oauth::run_browser_flow(
+                    &client,
+                    &auth_url,
+                    &token_url,
+                    &client_id,
+                    client_secret.as_deref(),
+                    &scopes,
+                    cancel,
+                )
+                .await
+            },
+            move |result| {
+                Message::Request(RequestMsg::ForTab(
+                    tab_id.clone(),
+                    Box::new(RequestMsg::OAuthTokenReceived(result)),
+                ))
+            },
+        )
+    }
+}
+
+/// The device endpoint answered: show the user code on the tab and
+/// start polling for the token. The `device_code` credential goes
+/// straight into the poll task; only the prompt is kept on the tab.
+fn oauth_device_code_received(
+    state: &mut AppState,
+    tab_id: &str,
+    result: Result<nyawit_core::oauth::DeviceAuthorization, String>,
+) -> Task<Message> {
+    let device = match result {
+        Ok(device) => device,
+        Err(err) => {
+            if let Some(tab) = state.tabs.get_mut(tab_id) {
+                tab.oauth_in_flight = false;
+                tab.oauth_device_prompt = None;
+            }
+            state.status_message = Some(format!("OAuth2 device sign-in failed: {err}"));
+            return Task::none();
+        }
+    };
+    let (token_url, client_id, client_secret, cancel) = {
+        let Some(tab) = state.tabs.get_mut(tab_id) else {
+            return Task::none();
+        };
+        tab.oauth_device_prompt = Some(crate::state::tabs::OAuthDevicePrompt {
+            user_code: device.user_code.clone(),
+            verification_uri: device.verification_uri.clone(),
+            verification_uri_complete: device.verification_uri_complete.clone(),
+        });
+        (
+            tab.oauth_token_url.trim().to_owned(),
+            tab.oauth_client_id.trim().to_owned(),
+            (!tab.oauth_client_secret.is_empty()).then(|| tab.oauth_client_secret.clone()),
+            tab.oauth_cancel.clone(),
+        )
+    };
+    let client = match oauth_http_client(state) {
+        Ok(client) => client,
+        Err(err) => {
+            if let Some(tab) = state.tabs.get_mut(tab_id) {
+                tab.oauth_in_flight = false;
+                tab.oauth_device_prompt = None;
+            }
+            state.status_message = Some(err);
+            return Task::none();
+        }
+    };
+    state.status_message = Some(format!(
+        "Enter code {} at {} to approve this sign-in.",
+        device.user_code,
+        device.verification_link()
+    ));
+    let tab_id = tab_id.to_owned();
     Task::perform(
         async move {
-            nyawit_http::oauth::run_browser_flow(
+            nyawit_http::oauth::poll_device_token(
                 &client,
-                &auth_url,
                 &token_url,
+                &device,
                 &client_id,
                 client_secret.as_deref(),
-                &scopes,
+                &cancel,
             )
             .await
         },
@@ -458,10 +674,227 @@ fn oauth_get_token(state: &mut AppState) -> Task<Message> {
     )
 }
 
-fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
-    if matches!(msg, RequestMsg::OAuthGetToken) {
-        return oauth_get_token(state);
+/// Cancel: set the running flow's flag; its result message clears the
+/// in-flight state when the wait/poll loop notices.
+fn oauth_cancel_flow(state: &mut AppState) -> Task<Message> {
+    let tab = state.tabs.active_tab_mut();
+    if tab.oauth_in_flight {
+        tab.oauth_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        state.status_message = Some("Cancelling the OAuth2 sign-in…".to_owned());
     }
+    Task::none()
+}
+
+/// Refresh now: trade the stored refresh token for a fresh access
+/// token (the same exchange send-time auto-renew runs).
+fn oauth_refresh_token(state: &mut AppState) -> Task<Message> {
+    let action = oauth_action_fields(state);
+    if let Some(refusal) = oauth_guard(
+        &action,
+        &[
+            ("Access Token URL", &action.token_url),
+            ("Client ID", &action.client_id),
+            ("Refresh Token (sign in first)", &action.refresh_token),
+        ],
+    ) {
+        state.status_message = Some(refusal);
+        return Task::none();
+    }
+    let client = match oauth_http_client(state) {
+        Ok(client) => client,
+        Err(err) => {
+            state.status_message = Some(err);
+            return Task::none();
+        }
+    };
+    let _ = oauth_begin(state);
+    state.status_message = Some("Refreshing OAuth2 token…".to_owned());
+    let tab_id = action.tab_id;
+    let (token_url, refresh_token, client_id, client_secret) = (
+        action.token_url,
+        action.refresh_token,
+        action.client_id,
+        action.client_secret,
+    );
+    Task::perform(
+        async move {
+            nyawit_http::oauth::refresh(
+                &client,
+                &token_url,
+                &refresh_token,
+                &client_id,
+                client_secret.as_deref(),
+            )
+            .await
+        },
+        move |result| {
+            Message::Request(RequestMsg::ForTab(
+                tab_id.clone(),
+                Box::new(RequestMsg::OAuthTokenReceived(result)),
+            ))
+        },
+    )
+}
+
+/// Revoke: tell the provider the token is dead (the refresh token when
+/// held, so the access tokens minted from it die too), then clear the
+/// local copy when the endpoint confirms.
+fn oauth_revoke_token(state: &mut AppState) -> Task<Message> {
+    let action = oauth_action_fields(state);
+    let (token, hint) = if !action.refresh_token.is_empty() {
+        (action.refresh_token.clone(), "refresh_token")
+    } else {
+        (action.access_token.clone(), "access_token")
+    };
+    if let Some(refusal) = oauth_guard(
+        &action,
+        &[
+            ("Revocation URL", &action.revoke_url),
+            ("Client ID", &action.client_id),
+            ("Token (sign in first)", &token),
+        ],
+    ) {
+        state.status_message = Some(refusal);
+        return Task::none();
+    }
+    let client = match oauth_http_client(state) {
+        Ok(client) => client,
+        Err(err) => {
+            state.status_message = Some(err);
+            return Task::none();
+        }
+    };
+    let _ = oauth_begin(state);
+    state.status_message = Some("Revoking OAuth2 token…".to_owned());
+    let tab_id = action.tab_id;
+    let (revoke_url, client_id, client_secret) =
+        (action.revoke_url, action.client_id, action.client_secret);
+    Task::perform(
+        async move {
+            nyawit_http::oauth::revoke_token(
+                &client,
+                &revoke_url,
+                &token,
+                hint,
+                &client_id,
+                client_secret.as_deref(),
+            )
+            .await
+        },
+        move |result| {
+            Message::Request(RequestMsg::ForTab(
+                tab_id.clone(),
+                Box::new(RequestMsg::OAuthRevoked(result)),
+            ))
+        },
+    )
+}
+
+/// The revocation endpoint answered: on success the local token set
+/// (tab fields and the local store) is cleared with it; on failure the
+/// local copy stays, because the token may still be live.
+fn oauth_revoked(state: &mut AppState, tab_id: &str, result: Result<(), String>) -> Task<Message> {
+    match result {
+        Ok(()) => {
+            if let Some(tab) = state.tabs.get_mut(tab_id) {
+                tab.oauth_in_flight = false;
+                tab.oauth_device_prompt = None;
+                tab.oauth_access_token.clear();
+                tab.oauth_refresh_token.clear();
+                tab.oauth_expires_at = None;
+                tab.modified = true;
+                forget_oauth_token(
+                    &crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir),
+                    tab,
+                );
+            }
+            state.status_message =
+                Some("OAuth2 token revoked and cleared from this request.".to_owned());
+        }
+        Err(err) => {
+            if let Some(tab) = state.tabs.get_mut(tab_id) {
+                tab.oauth_in_flight = false;
+            }
+            state.status_message = Some(format!(
+                "OAuth2 revocation failed ({err}); the local token was kept"
+            ));
+        }
+    }
+    Task::none()
+}
+
+/// Load the locally stored token set for this tab's endpoint + client
+/// (the refresh token and expiry that never enter the project files).
+fn oauth_load_saved(state: &mut AppState) -> Task<Message> {
+    let action = oauth_action_fields(state);
+    if let Some(refusal) = oauth_guard(
+        &action,
+        &[
+            ("Access Token URL", &action.token_url),
+            ("Client ID", &action.client_id),
+        ],
+    ) {
+        state.status_message = Some(refusal);
+        return Task::none();
+    }
+    match nyawit_store::oauth_tokens::get(
+        &oauth_state_root(state),
+        &action.token_url,
+        &action.client_id,
+    ) {
+        Ok(Some(set)) => {
+            let now = nyawit_core::time::now_epoch_seconds();
+            let expired = set.refresh_due(now);
+            let tab = state.tabs.active_tab_mut();
+            tab.oauth_access_token = set.access_token;
+            if let Some(refresh_token) = set.refresh_token {
+                tab.oauth_refresh_token = refresh_token;
+            }
+            tab.oauth_expires_at = set.expires_at;
+            tab.modified = true;
+            state.status_message = Some(if expired {
+                "Saved OAuth2 token loaded; it has expired and will refresh on send.".to_owned()
+            } else {
+                "Saved OAuth2 token loaded.".to_owned()
+            });
+        }
+        Ok(None) => {
+            state.status_message =
+                Some("No saved OAuth2 token for this Access Token URL and Client ID.".to_owned());
+        }
+        Err(err) => {
+            state.status_message = Some(format!("Couldn't read the saved OAuth2 token: {err}"));
+        }
+    }
+    Task::none()
+}
+
+fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
+    // Interactive OAuth2 actions run before the tab borrow below: they
+    // need `state.http()` / the token store (whole-state borrows).
+    match msg {
+        RequestMsg::OAuthGetToken => return oauth_get_token(state),
+        RequestMsg::OAuthCancelFlow => return oauth_cancel_flow(state),
+        RequestMsg::OAuthRefreshToken => return oauth_refresh_token(state),
+        RequestMsg::OAuthRevokeToken => return oauth_revoke_token(state),
+        RequestMsg::OAuthLoadSavedToken => return oauth_load_saved(state),
+        RequestMsg::ForTab(tab_id, inner) => match *inner {
+            RequestMsg::OAuthDeviceCodeReceived(result) => {
+                return oauth_device_code_received(state, &tab_id, result);
+            }
+            RequestMsg::OAuthRevoked(result) => {
+                return oauth_revoked(state, &tab_id, result);
+            }
+            inner => {
+                return apply_tab(state, RequestMsg::ForTab(tab_id, Box::new(inner)));
+            }
+        },
+        msg => return apply_tab(state, msg),
+    }
+}
+
+fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     if matches!(msg, RequestMsg::GraphQLFetchSchema) {
         return graphql_fetch_schema(state);
     }
@@ -1012,6 +1445,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::OAuthTokenReceived(result) => {
             tab.oauth_in_flight = false;
+            tab.oauth_device_prompt = None;
             match result {
                 Ok(token) => {
                     tab.oauth_access_token = token.access_token;
@@ -1022,20 +1456,56 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     }
                     // `None` when the provider stated no lifetime, which also
                     // clears a stale expiry from the token this one replaces.
-                    let now_epoch_seconds =
-                        u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default();
+                    let now_epoch_seconds = nyawit_core::time::now_epoch_seconds();
                     tab.oauth_expires_at = nyawit_core::oauth::expires_at_epoch_seconds(
                         token.expires_in,
                         now_epoch_seconds,
                     );
                     tab.modified = true;
+                    // The refresh token + expiry also go to the local
+                    // token store, so they survive save/reload without
+                    // entering the project files.
+                    persist_oauth_token(
+                        &crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir),
+                        tab,
+                    );
                     state.status_message =
                         Some("OAuth2 access token received and saved to this request.".to_owned());
                 }
                 Err(err) => {
-                    state.status_message = Some(format!("OAuth2 sign-in failed: {err}"));
+                    // A dead refresh token (`invalid_grant`) will never
+                    // work again: clear it locally instead of retrying
+                    // it on every send.
+                    if err.contains("invalid_grant") {
+                        tab.oauth_access_token.clear();
+                        tab.oauth_refresh_token.clear();
+                        tab.oauth_expires_at = None;
+                        tab.modified = true;
+                        forget_oauth_token(
+                            &crate::app::boot::bruno_state_root(
+                                &state.data_dir,
+                                &state.workspace_dir,
+                            ),
+                            tab,
+                        );
+                        state.status_message = Some(format!(
+                            "OAuth2 token request failed ({err}); the stored token was cleared, sign in again"
+                        ));
+                    } else {
+                        state.status_message = Some(format!("OAuth2 token request failed: {err}"));
+                    }
                 }
             }
+        }
+        RequestMsg::OAuthDeviceCodeReceived(_)
+        | RequestMsg::OAuthCancelFlow
+        | RequestMsg::OAuthRefreshToken
+        | RequestMsg::OAuthRevokeToken
+        | RequestMsg::OAuthRevoked(_)
+        | RequestMsg::OAuthLoadSavedToken => {
+            // Handled before the tab borrow in `apply`; reaching here
+            // means one arrived in a shape the UI never sends.
+            let _ = tab;
         }
         RequestMsg::FormFieldTypeToggled(id) => {
             use crate::domain::request::FormFieldType;

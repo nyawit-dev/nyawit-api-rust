@@ -9,7 +9,7 @@ mod git;
 mod grpc;
 mod import;
 mod palette;
-mod request;
+pub(crate) mod request;
 mod response;
 pub(crate) mod runner;
 mod save_dialog;

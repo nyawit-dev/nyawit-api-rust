@@ -4,6 +4,7 @@ pub mod collection_registry;
 pub mod env_secrets;
 pub mod file_store;
 pub mod legacy_workspace;
+pub mod oauth_tokens;
 pub mod templates;
 
 mod data_dir;

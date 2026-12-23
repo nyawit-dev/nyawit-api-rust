@@ -255,6 +255,8 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         timeout_ms: None,
         oauth_token_url: String::new(),
         oauth_auth_url: String::new(),
+        oauth_device_url: String::new(),
+        oauth_revoke_url: String::new(),
         oauth_client_id: String::new(),
         oauth_client_secret: String::new(),
         oauth_scopes: String::new(),
@@ -369,6 +371,8 @@ pub fn full_saved_request() -> SavedRequest {
         timeout_ms: None,
         oauth_token_url: String::new(),
         oauth_auth_url: String::new(),
+        oauth_device_url: String::new(),
+        oauth_revoke_url: String::new(),
         oauth_client_id: String::new(),
         oauth_client_secret: String::new(),
         oauth_scopes: String::new(),
@@ -482,6 +486,8 @@ pub fn request_variants() -> Vec<SavedRequest> {
     oauth2.auth_type = AuthType::OAuth2;
     oauth2.oauth_token_url = "{{base_url}}/oauth/token".into();
     oauth2.oauth_auth_url = "{{base_url}}/oauth/authorize".into();
+    oauth2.oauth_device_url = "{{base_url}}/oauth/device_authorization".into();
+    oauth2.oauth_revoke_url = "{{base_url}}/oauth/revoke".into();
     oauth2.oauth_client_id = "nyawit-test".into();
     oauth2.oauth_client_secret = "shh-secret".into();
     oauth2.oauth_scopes = "read write".into();

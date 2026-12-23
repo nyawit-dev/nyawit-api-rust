@@ -216,7 +216,39 @@ fn take_pending_oauth_refresh(tab_id: &str) -> Option<PendingOAuthRefresh> {
 }
 
 fn now_epoch_seconds() -> u64 {
-    u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default()
+    nyawit_core::time::now_epoch_seconds()
+}
+
+/// Restores the refresh token + expiry from the local token store when
+/// the tab has none (they never enter the project files, so a reopened
+/// request starts without them). A typed access token is never
+/// overwritten; an empty one is filled from the store.
+fn restore_oauth_from_store(state: &mut AppState) {
+    use crate::domain::request::AuthType;
+    let (token_url, client_id) = {
+        let tab = state.tabs.active_tab();
+        if tab.auth_type != AuthType::OAuth2 || !tab.oauth_refresh_token.is_empty() {
+            return;
+        }
+        (
+            tab.oauth_token_url.trim().to_owned(),
+            tab.oauth_client_id.trim().to_owned(),
+        )
+    };
+    if token_url.is_empty() || client_id.is_empty() {
+        return;
+    }
+    let root = super::update::request::oauth_state_root(state);
+    if let Ok(Some(set)) = nyawit_store::oauth_tokens::get(&root, &token_url, &client_id) {
+        let tab = state.tabs.active_tab_mut();
+        if tab.oauth_access_token.trim().is_empty() {
+            tab.oauth_access_token = set.access_token;
+            tab.oauth_expires_at = set.expires_at;
+        }
+        if let Some(refresh_token) = set.refresh_token {
+            tab.oauth_refresh_token = refresh_token;
+        }
+    }
 }
 
 /// The refresh call's arguments when `tab`'s `OAuth2` access token is due
@@ -317,13 +349,37 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     if let Some(pending) = oauth_pending {
         let tab = state.tabs.active_tab_mut();
         match apply_oauth_refresh(tab, pending.outcome, now_epoch_seconds()) {
-            Ok(()) => state.status_message = Some("OAuth2 token refreshed.".to_owned()),
+            Ok(()) => {
+                super::update::request::persist_oauth_token(
+                    &crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir),
+                    tab,
+                );
+                state.status_message = Some("OAuth2 token refreshed.".to_owned());
+            }
+            Err(error) if error.contains("invalid_grant") => {
+                // The refresh token is dead (revoked/rotated away):
+                // clear it instead of retrying on every send.
+                tab.oauth_access_token.clear();
+                tab.oauth_refresh_token.clear();
+                tab.oauth_expires_at = None;
+                tab.modified = true;
+                super::update::request::forget_oauth_token(
+                    &crate::app::boot::bruno_state_root(&state.data_dir, &state.workspace_dir),
+                    tab,
+                );
+                state.status_message = Some(format!(
+                    "OAuth2 token refresh failed ({error}); the stored token was cleared, sign in again"
+                ));
+            }
             Err(error) => {
                 state.status_message = Some(format!(
                     "OAuth2 token refresh failed ({error}); sending anyway"
                 ));
             }
         }
+    }
+    if !oauth_consumed {
+        restore_oauth_from_store(state);
     }
     // OAuth2 auto-renew, phase one: the tab's access token is due and a
     // refresh is configured. Trade the refresh token on a task, park the
@@ -1167,6 +1223,45 @@ mod tests {
         assert_eq!(error, "nope");
         assert_eq!(tab.oauth_access_token, "newer");
         assert_eq!(tab.oauth_refresh_token, "rtok2");
+    }
+
+    #[test]
+    fn a_saved_token_set_restores_the_refresh_token_a_reopened_tab_lacks() {
+        use crate::domain::request::AuthType;
+
+        let dir = TempDir::new("oauth-restore");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let root = super::update::request::oauth_state_root(&state);
+        nyawit_store::oauth_tokens::put(
+            &root,
+            nyawit_store::oauth_tokens::OAuthTokenSet {
+                token_url: "https://idp.example/token".into(),
+                client_id: "cid".into(),
+                access_token: "saved-access".into(),
+                refresh_token: Some("saved-refresh".into()),
+                expires_at: Some(1_800_000_000),
+                scope: None,
+                token_type: Some("Bearer".into()),
+            },
+        )
+        .unwrap();
+
+        let tab = state.tabs.active_tab_mut();
+        tab.auth_type = AuthType::OAuth2;
+        tab.oauth_token_url = "https://idp.example/token".into();
+        tab.oauth_client_id = "cid".into();
+        restore_oauth_from_store(&mut state);
+        let tab = state.tabs.active_tab();
+        assert_eq!(tab.oauth_access_token, "saved-access");
+        assert_eq!(tab.oauth_refresh_token, "saved-refresh");
+        assert_eq!(tab.oauth_expires_at, Some(1_800_000_000));
+
+        // A tab that already holds a refresh token is left alone.
+        state.tabs.active_tab_mut().oauth_refresh_token = "typed".into();
+        state.tabs.active_tab_mut().oauth_access_token = "typed-access".into();
+        restore_oauth_from_store(&mut state);
+        assert_eq!(state.tabs.active_tab().oauth_refresh_token, "typed");
+        assert_eq!(state.tabs.active_tab().oauth_access_token, "typed-access");
     }
 
     #[test]

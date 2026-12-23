@@ -161,6 +161,14 @@ pub struct SavedRequest {
     /// `OAuth2` authorization endpoint URL.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_auth_url: String,
+    /// `OAuth2` device authorization endpoint URL (RFC 8628). Empty
+    /// (and absent from the file) unless the device grant is used.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_device_url: String,
+    /// `OAuth2` token revocation endpoint URL (RFC 7009). Empty (and
+    /// absent from the file) unless revocation is configured.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_revoke_url: String,
     /// `OAuth2` client id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_client_id: String,
@@ -261,7 +269,9 @@ pub struct SavedRequest {
     /// OAuth 1.0 placement: `header` (default), `query` or `body`. Empty (and absent from the file) unless set.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth1_placement: String,
-    /// `OAuth2` grant: empty/`authorization_code`, `client_credentials` or `password`. Empty (and absent from the file) unless set.
+    /// `OAuth2` grant: empty/`authorization_code`, `device_code`,
+    /// `client_credentials` or `password`. Empty (and absent from the
+    /// file) unless set.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_grant: String,
     /// `OAuth2` credentials placement: `basic_auth_header` (Bruno's default) or `body`. Empty (and absent from the file) unless set.
@@ -465,6 +475,8 @@ impl SavedRequest {
             timeout_ms: None,
             oauth_token_url: String::new(),
             oauth_auth_url: String::new(),
+            oauth_device_url: String::new(),
+            oauth_revoke_url: String::new(),
             oauth_client_id: String::new(),
             oauth_client_secret: String::new(),
             oauth_scopes: String::new(),

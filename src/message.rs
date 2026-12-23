@@ -516,6 +516,8 @@ pub enum AuthField {
     Oauth1Version,
     Oauth1Realm,
     Oauth1Placement,
+    OauthDeviceUrl,
+    OauthRevokeUrl,
     OauthGrant,
     OauthCredentialsPlacement,
     OauthUsername,
@@ -741,6 +743,21 @@ pub enum RequestMsg {
     /// failed. Delivered wrapped in `ForTab` for the tab that asked, so a
     /// tab switch while the browser is open cannot land the token elsewhere.
     OAuthTokenReceived(Result<nyawit_core::oauth::TokenResponse, String>),
+    /// The device authorization endpoint answered (or not): show the
+    /// user code and start polling. Delivered wrapped in `ForTab`.
+    OAuthDeviceCodeReceived(Result<nyawit_core::oauth::DeviceAuthorization, String>),
+    /// Cancel the interactive `OAuth2` flow running on the active tab.
+    OAuthCancelFlow,
+    /// Trade the active tab's refresh token for a fresh access token now.
+    OAuthRefreshToken,
+    /// Revoke the active tab's token at its revocation URL, then clear
+    /// the stored token set.
+    OAuthRevokeToken,
+    /// Result of `OAuthRevokeToken`. Delivered wrapped in `ForTab`.
+    OAuthRevoked(Result<(), String>),
+    /// Load the locally stored token set for the active tab's token
+    /// URL + client id (see `nyawit_store::oauth_tokens`).
+    OAuthLoadSavedToken,
 }
 
 /// The protocol a tab speaks. There is no persisted field for it: the tab's

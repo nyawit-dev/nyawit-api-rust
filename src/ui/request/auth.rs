@@ -11,7 +11,7 @@ use crate::{
         icons::{self, eye, eye_closed},
         request::variables::{self, VariableSettings},
         styles::{self, tip},
-        theme::{ICON_SM, Palette, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT},
+        theme::{ICON_SM, MONO, Palette, TEXT_CAPTION, TEXT_LG, TEXT_MD, TEXT_SM, Tokens, UI_FONT},
     },
 };
 
@@ -84,6 +84,10 @@ const OAUTH2_GRANTS: &[Choice] = &[
     Choice {
         id: "",
         label: "Authorization Code",
+    },
+    Choice {
+        id: "device_code",
+        label: "Device Code",
     },
     Choice {
         id: "client_credentials",
@@ -328,11 +332,28 @@ pub fn view<'a>(
             use crate::message::AuthField as F;
             let grant = tab.oauth_grant.as_str();
             let is_browser = grant.is_empty() || grant == "authorization_code";
-            let can_get_token = is_browser
-                && !tab.oauth_auth_url.trim().is_empty()
-                && !tab.oauth_token_url.trim().is_empty()
-                && !tab.oauth_client_id.trim().is_empty()
+            let is_device = grant == "device_code";
+            let is_interactive = is_browser || is_device;
+            let has_token_url = !tab.oauth_token_url.trim().is_empty();
+            let has_client_id = !tab.oauth_client_id.trim().is_empty();
+            let can_get_token = is_interactive
+                && has_token_url
+                && has_client_id
+                && if is_device {
+                    !tab.oauth_device_url.trim().is_empty()
+                } else {
+                    !tab.oauth_auth_url.trim().is_empty()
+                }
                 && !tab.oauth_in_flight;
+            let can_refresh = has_token_url
+                && has_client_id
+                && !tab.oauth_refresh_token.is_empty()
+                && !tab.oauth_in_flight;
+            let can_revoke = !tab.oauth_revoke_url.trim().is_empty()
+                && has_client_id
+                && (!tab.oauth_refresh_token.is_empty() || !tab.oauth_access_token.is_empty())
+                && !tab.oauth_in_flight;
+            let can_load_saved = has_token_url && has_client_id && !tab.oauth_in_flight;
             let mut fields = column![picker_row(
                 "Grant Type",
                 OAUTH2_GRANTS,
@@ -349,14 +370,34 @@ pub fn view<'a>(
                     |s| Message::Request(RequestMsg::OAuthAuthUrlChanged(s)),
                 ));
             }
-            fields = fields
-                .push(labeled_input(
+            if is_device {
+                fields = fields.push(auth_field_input(
                     settings,
-                    "Access Token URL",
-                    "https://provider.example/token",
-                    &tab.oauth_token_url,
-                    |s| Message::Request(RequestMsg::OAuthTokenUrlChanged(s)),
-                ))
+                    "Device Auth URL",
+                    "https://provider.example/device_authorization",
+                    tab,
+                    F::OauthDeviceUrl,
+                    false,
+                ));
+            }
+            fields = fields.push(labeled_input(
+                settings,
+                "Access Token URL",
+                "https://provider.example/token",
+                &tab.oauth_token_url,
+                |s| Message::Request(RequestMsg::OAuthTokenUrlChanged(s)),
+            ));
+            if is_interactive {
+                fields = fields.push(auth_field_input(
+                    settings,
+                    "Revocation URL",
+                    "https://provider.example/revoke (optional)",
+                    tab,
+                    F::OauthRevokeUrl,
+                    false,
+                ));
+            }
+            fields = fields
                 .push(labeled_input(
                     settings,
                     "Client ID",
@@ -367,7 +408,7 @@ pub fn view<'a>(
                 .push(labeled_input_secure(
                     settings,
                     "Client Secret",
-                    "Client secret",
+                    "Client secret (empty for a public PKCE/device client)",
                     &tab.oauth_client_secret,
                     true,
                     |s| Message::Request(RequestMsg::OAuthClientSecretChanged(s)),
@@ -398,7 +439,7 @@ pub fn view<'a>(
                 &tab.oauth_scopes,
                 |s| Message::Request(RequestMsg::OAuthScopesChanged(s)),
             ));
-            if !is_browser {
+            if !is_interactive {
                 fields = fields.push(picker_row(
                     "Credentials Placement",
                     CREDENTIALS_PLACEMENTS,
@@ -418,32 +459,77 @@ pub fn view<'a>(
                 true,
                 |s| Message::Request(RequestMsg::OAuthAccessTokenChanged(s)),
             ));
-            if is_browser {
-                fields = fields
-                        .push(
-                            row![
-                                Space::new().width(LABEL_WIDTH),
-                                button(text("Get token in browser").size(TEXT_SM))
-                                    .on_press_maybe(can_get_token.then_some(Message::Request(
-                                        RequestMsg::OAuthGetToken
-                                    )))
-                                    .style(styles::ghost_button)
-                                    .padding([5, 10]),
-                            ]
-                            .spacing(8)
-                            .align_y(Alignment::Center),
-                        )
-                        .push(hint(
-                            "The token from the browser flow is saved in this request's Access Token field",
-                        ));
+            fields = fields.push(token_status(tab));
+            if let Some(prompt) = &tab.oauth_device_prompt {
+                fields = fields.push(device_prompt(prompt));
+            }
+            if is_interactive {
+                let mut actions = row![Space::new().width(LABEL_WIDTH)].spacing(8);
+                actions = actions.push(
+                    button(
+                        text(if is_device {
+                            "Get device code"
+                        } else {
+                            "Get token in browser"
+                        })
+                        .size(TEXT_SM),
+                    )
+                    .on_press_maybe(
+                        can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken)),
+                    )
+                    .style(styles::ghost_button)
+                    .padding([5, 10]),
+                );
+                if tab.oauth_in_flight {
+                    actions = actions.push(
+                        button(text("Cancel").size(TEXT_SM))
+                            .on_press(Message::Request(RequestMsg::OAuthCancelFlow))
+                            .style(styles::ghost_button)
+                            .padding([5, 10]),
+                    );
+                }
+                actions = actions
+                    .push(
+                        button(text("Refresh token").size(TEXT_SM))
+                            .on_press_maybe(
+                                can_refresh
+                                    .then_some(Message::Request(RequestMsg::OAuthRefreshToken)),
+                            )
+                            .style(styles::ghost_button)
+                            .padding([5, 10]),
+                    )
+                    .push(
+                        button(text("Load saved token").size(TEXT_SM))
+                            .on_press_maybe(
+                                can_load_saved
+                                    .then_some(Message::Request(RequestMsg::OAuthLoadSavedToken)),
+                            )
+                            .style(styles::ghost_button)
+                            .padding([5, 10]),
+                    )
+                    .push(
+                        button(text("Revoke token").size(TEXT_SM))
+                            .on_press_maybe(
+                                can_revoke
+                                    .then_some(Message::Request(RequestMsg::OAuthRevokeToken)),
+                            )
+                            .style(styles::ghost_button)
+                            .padding([5, 10]),
+                    );
+                fields = fields.push(actions.align_y(Alignment::Center));
+                fields = fields.push(hint(if is_device {
+                    "Approve the code on another device; the token is saved to this request and the local token store"
+                } else {
+                    "Authorization code + PKCE (S256) in your browser; the token is saved to this request and the local token store"
+                }));
             } else {
                 fields = fields.push(hint(
-                        "A token is fetched from the Access Token URL when sent, unless a saved Access Token is still valid",
-                    ));
+                    "A token is fetched from the Access Token URL when sent, unless a saved Access Token is still valid",
+                ));
             }
             fields
                 .push(hint(
-                    "Sent as  Authorization: Bearer <access token> when one is set",
+                    "Sent as  Authorization: Bearer <access token> when one is set; an expired token refreshes itself on send",
                 ))
                 .into()
         }
@@ -687,6 +773,82 @@ pub fn view<'a>(
     container(col).padding([12, 14]).width(Length::Fill).into()
 }
 
+/// One line under the Access Token field: whether a token is held,
+/// whether a refresh token backs it, and when it expires.
+fn token_status(tab: &RequestTabState) -> Element<'static, Message> {
+    let now = nyawit_core::time::now_epoch_seconds();
+    let message = if tab.oauth_access_token.trim().is_empty() {
+        if tab.oauth_refresh_token.is_empty() {
+            "No access token yet".to_owned()
+        } else {
+            "No access token; a refresh token is stored and will renew on send".to_owned()
+        }
+    } else {
+        let refresh = if tab.oauth_refresh_token.is_empty() {
+            "no refresh token"
+        } else {
+            "refresh token stored"
+        };
+        match tab.oauth_expires_at {
+            Some(expires_at) if expires_at <= now => {
+                format!("Access token expired ({refresh}); it refreshes on send")
+            }
+            Some(expires_at) => {
+                let when = chrono::DateTime::from_timestamp(
+                    i64::try_from(expires_at).unwrap_or(i64::MAX),
+                    0,
+                )
+                .map_or_else(
+                    || "an unknown time".to_owned(),
+                    |then| then.format("%Y-%m-%d %H:%M UTC").to_string(),
+                );
+                format!("Access token set, expires {when} ({refresh})")
+            }
+            None => format!("Access token set, no expiry known ({refresh})"),
+        }
+    };
+    row![
+        Space::new().width(LABEL_WIDTH),
+        text(message)
+            .size(TEXT_CAPTION)
+            .color(Palette::text_subtle()),
+    ]
+    .spacing(8)
+    .into()
+}
+
+/// The device-flow prompt: the user code big and monospaced, and where
+/// to enter it, shown while the poll runs.
+fn device_prompt(prompt: &crate::state::tabs::OAuthDevicePrompt) -> Element<'static, Message> {
+    let link = prompt
+        .verification_uri_complete
+        .as_deref()
+        .filter(|uri| !uri.is_empty())
+        .unwrap_or(&prompt.verification_uri);
+    row![
+        Space::new().width(LABEL_WIDTH),
+        container(
+            column![
+                text("Enter this code to approve the sign-in")
+                    .size(TEXT_CAPTION)
+                    .color(Palette::text_muted()),
+                text(prompt.user_code.clone())
+                    .size(TEXT_LG)
+                    .font(MONO)
+                    .color(Palette::text()),
+                text(link.to_owned())
+                    .size(TEXT_CAPTION)
+                    .color(Palette::text_subtle()),
+            ]
+            .spacing(4),
+        )
+        .padding([10, 12])
+        .style(styles::chip),
+    ]
+    .spacing(8)
+    .into()
+}
+
 /// One enterprise-auth field: the same hover-aware input as every
 /// other auth field, edited through `AuthFieldChanged`.
 fn auth_field_input<'a>(
@@ -836,7 +998,7 @@ fn labeled_input_secure<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{AUTH_TYPES, KEY_LOCATIONS};
+    use super::{AUTH_TYPES, KEY_LOCATIONS, OAUTH2_GRANTS};
 
     /// The pick list hands `Choice::id` to the parsers; every id must round-
     /// trip, or picking an entry would silently select something else.
@@ -846,6 +1008,10 @@ mod tests {
             let parsed: crate::domain::request::AuthType = c.id.parse().unwrap();
             assert_eq!(parsed.as_str(), c.id, "{}", c.label);
         }
+        assert!(
+            OAUTH2_GRANTS.iter().any(|c| c.id == "device_code"),
+            "the device grant is offered"
+        );
         for c in KEY_LOCATIONS {
             let parsed: crate::domain::request::ApiKeyLocation = c.id.parse().unwrap();
             assert_eq!(parsed.as_str(), c.id, "{}", c.label);
