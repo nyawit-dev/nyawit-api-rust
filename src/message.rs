@@ -1723,7 +1723,13 @@ pub enum UpdateMsg {
     Install,
     /// Result of an install: the new version on success.
     Installed(Result<String, String>),
-    /// Relaunch into the updated binary.
+    /// Swap the running binary with the previous one the last update
+    /// kept beside it (`nyawit-previous`).
+    Rollback,
+    /// Result of a rollback: the path now holding the version that was
+    /// running, on success.
+    RolledBack(Result<std::path::PathBuf, String>),
+    /// Relaunch into the updated (or rolled-back) binary.
     Restart,
 }
 

@@ -826,3 +826,15 @@ Supaya tidak ada yang dikira bisa padahal belum:
 - **Satu mesin, loopback saja.** Server aplikasi hanya mendengarkan
   `127.0.0.1` dan menolak Host/Origin non-loopback. Tidak ada akses dari
   mesin lain, dan tidak ada broker/proxy jarak jauh yang didukung.
+
+---
+
+## Dokumen terkait
+
+- [FORMAT-WORKSPACE.md](FORMAT-WORKSPACE.md) — format workspace dan
+  collection YAML yang ditulis tool MCP.
+- [SCRIPTING.md](SCRIPTING.md) — script pre-request/test yang bisa
+  ditulis AI di dalam collection tercentang.
+- [GRPC.md](GRPC.md) — klien gRPC dan batasnya.
+- [DISTRIBUSI.md](DISTRIBUSI.md) — paket rilis, pembaruan, dan rollback.
+- [LISENSI.md](LISENSI.md) — lisensi gabungan GPL-3.0-or-later dan MIT.

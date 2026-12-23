@@ -14,7 +14,7 @@ All application branding, workspace crates, binaries, data directory/DB, OS meta
 - **Assets & docs:** `public/icon.ico`, `public/icon.png`, `public/nyawit-logo.png`, `public/nyawit-logo.svg`, `public/nyawit-wordmark.png`, `public/nyawit-wordmark.svg`, `public/nyawit-banner.png`, `docs/nyawit-logo.png`, `docs/nyawit-logo.svg`, `docs/nyawit-scripting.png`, `readme.md`, `docs/index.html`, `docs/scripting.html`, `docs/DEVELOPMENT.md`
 
 Retained from upstream (with visible attribution):
-- `LICENSE` (MIT license with upstream copyright `Copyright (c) 2026 Animesh Chaudhri`)
+- `LICENSE` (ringkasan gabungan), `LICENSE-MIT` (teks MIT upstream dengan copyright `Copyright (c) 2026 Animesh Chaudhri`, dipertahankan), `LICENSE-GPL-3.0-or-later` (kontribusi Nyawit Dev); lihat `docs/LISENSI.md`
 - Visible upstream attribution (`Fork of Rustman by Animesh Chaudhri`, `https://github.com/rust-man-org/rustman`) in Settings → About (`src/ui/settings/about.rs`), Windows binary metadata (`build.rs`), `Cargo.toml` description, Linux `.desktop` comment, `readme.md`, and `docs/*.html`
 - External git dependencies under `rust-man-org` (`rustman-engine` and `iced-code-editor-rustman`)
 

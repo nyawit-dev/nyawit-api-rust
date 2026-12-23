@@ -4,6 +4,7 @@ version = "0.8.0"
 edition = "2024"
 description = "Nyawit API — pure-Rust native API testing tool built with iced (fork of Rustman by Animesh Chaudhri)"
 authors = ["Nyawit Dev"]
+license = "GPL-3.0-or-later AND MIT"
 
 [[bin]]
 name = "nyawit"
@@ -16,7 +17,7 @@ members = ["crates/*"]
 version = "0.8.0"
 edition = "2024"
 authors = ["Nyawit Dev"]
-license = "MIT"
+license = "GPL-3.0-or-later AND MIT"
 publish = false
 
 [workspace.dependencies]

@@ -1,21 +1,25 @@
-MIT License
+Nyawit API — lisensi
 
-Copyright (c) 2026 Animesh Chaudhri
+Nyawit API adalah fork dari Rustman (https://github.com/rust-man-org/rustman)
+oleh Animesh Chaudhri.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+- Bagian warisan upstream Rustman tetap berlisensi MIT. Teks lengkapnya,
+  termasuk catatan hak cipta upstream, ada di LICENSE-MIT dan tidak diubah.
+- Kontribusi Nyawit Dev — kode baru, perubahan, dan penambahan yang dibuat
+  untuk Nyawit API — berlisensi GPL-3.0-or-later. Teks lengkapnya ada di
+  LICENSE-GPL-3.0-or-later.
+- Nyawit API juga me-link nyawit-editor-components
+  (https://github.com/nyawit-dev/nyawit-editor-components), library editor
+  dan komponen buatan Nyawit Dev yang berlisensi GPL-3.0-or-later.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Karena itu distribusi Nyawit API sebagai satu kesatuan — termasuk biner
+gabungan hasil rilis (.deb, installer Windows, .dmg, dan arsip tar/zip) —
+mengikuti kewajiban GPL-3.0-or-later: penerima berhak atas kode sumber
+yang sesuai (corresponding source), yang tersedia di repositori ini
+(https://github.com/nyawit-dev/nyawit-api-rust), dan boleh menyalin,
+mengubah, serta mendistribusikannya kembali di bawah syarat GPL tersebut.
+Catatan MIT upstream di LICENSE-MIT tetap berlaku untuk bagian warisan
+Rustman dan wajib dipertahankan.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Penjelasan Bahasa Indonesia yang lebih lengkap ada di docs/LISENSI.md.
+SPDX-License-Identifier: GPL-3.0-or-later AND MIT

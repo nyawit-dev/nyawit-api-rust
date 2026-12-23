@@ -354,6 +354,8 @@ pub enum UpdateState {
     Installing,
     /// Installed `version`; awaiting a restart to take effect.
     Ready(String),
+    /// Rolled back to the previous binary; awaiting a restart.
+    RolledBack,
     UpToDate,
     Failed(String),
 }

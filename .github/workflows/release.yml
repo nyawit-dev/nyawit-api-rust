@@ -124,7 +124,7 @@ jobs:
 
             Sorotan rilis ini: AI-friendly lewat MCP dengan pembatas yang ditegakkan kode — aplikasi sendiri menjadi MCP server selama terbuka (loopback saja), `nyawit-cli mcp` menjembatani agen ke jendela terbuka atau bekerja headless bila aplikasi tertutup, dan defaultnya mati: tidak ada server berjalan dan tidak ada collection tercentang sebelum Tuan menyalakannya di Settings → AI / MCP dan memilih collection yang boleh dikontrol AI (yang tidak dicentang tidak terlihat oleh agen, secret tidak pernah keluar, pencabutan dan Disconnect memutus sesi seketika, workspace/Git mutasi/shell tetap manusia, AI tanpa jalur CLI); grafik Log Git digambar ulang ala Zed dari komponen GitLogGraph library nyawit-editor-components (lane berwarna per branch, siku branch/merge membulat, titik commit bercincin, kolom pesan | tanggal | penulis | hash, diff tetap tab editor lebar penuh dan sisi kanannya bisa diedit dengan simpan eksplisit); panel notifikasi dan detail versi dipisah (lonceng untuk notifikasi saja, versi untuk detail versi/update saja, teks notifikasi panjang wrap utuh, tombol jendela berwarna macOS kuning-biru-merah); folder `.bru` kini terbuka dari semua jalur termasuk Open Collection… lewat dialog migrasi opsional yang sama (migrasikan ke YAML dengan progress detail, buka tanpa migrasi dan berfungsi penuh, atau batal); memindahkan jendela antar monitor beda DPI tidak lagi bergetar karena perubahan skala di tengah drag tidak lagi me-relayout dan menggambar ulang jendela pada setiap flip; dan Settings bisa di-scroll dengan scrollbar terlihat bergutter sendiri sehingga sakelar dan teks tidak tertimpa, daftar collection MCP tepat di bawah sakelar utama.
 
-            Lisensi: aplikasi ini me-link nyawit-editor-components (GPL-3.0-or-later), jadi distribusi biner gabungan rilis ini mengikuti kewajiban GPL-3.0-or-later; kode sumbernya tersedia di repositori ini. Bagian warisan Rustman tetap MIT.
+            Lisensi: kontribusi Nyawit Dev berlisensi GPL-3.0-or-later dan aplikasi ini me-link nyawit-editor-components (GPL-3.0-or-later), jadi distribusi biner gabungan rilis ini mengikuti kewajiban GPL-3.0-or-later; kode sumbernya tersedia di repositori ini. Bagian warisan Rustman tetap MIT. Teks lisensi ikut di dalam setiap paket (LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later).
 
             Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
 
@@ -205,13 +205,16 @@ jobs:
           cp public/icon.png dist/nyawit/
           cp packaging/linux/io.github.nyawit-dev.nyawit.desktop dist/nyawit/
           cp packaging/linux/install-desktop-entry.sh dist/nyawit/
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later dist/nyawit/
           chmod +x dist/nyawit/install-desktop-entry.sh dist/nyawit/nyawit
           tar czf nyawit-linux-${{ matrix.arch }}.tar.gz -C dist nyawit
 
       - name: Package CLI
         # Arch before OS, so the in-app updater (which matches "linux-<arch>")
         # can never pick the CLI archive instead of the app.
-        run: tar czf nyawit-cli-${{ matrix.arch }}-linux.tar.gz -C target/release nyawit-cli
+        run: |
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later target/release/
+          tar czf nyawit-cli-${{ matrix.arch }}-linux.tar.gz -C target/release nyawit-cli LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later
 
       - name: Build .deb package
         # The .deb owns /usr/bin/nyawit, so build a variant with the in-app
@@ -303,65 +306,32 @@ jobs:
             target/aarch64-apple-darwin/release/nyawit-cli \
             target/x86_64-apple-darwin/release/nyawit-cli \
             -output nyawit-cli
-          tar czf nyawit-cli-universal-macos.tar.gz nyawit-cli
+          tar czf nyawit-cli-universal-macos.tar.gz nyawit-cli LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later
 
       - name: Package universal binary (for in-app self-update)
         run: |
           cp nyawit-universal nyawit
-          tar czf Nyawit-macos-universal.tar.gz nyawit
+          tar czf Nyawit-macos-universal.tar.gz nyawit LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later
 
       - name: Build .app bundle
+        # packaging/macos/build-app.sh owns the bundle layout, Info.plist
+        # (numeric CFBundleVersion, category, copyright) and the licence
+        # files in Contents/Resources, so it can be verified off a Mac.
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          mkdir -p Nyawit.app/Contents/MacOS
-          mkdir -p Nyawit.app/Contents/Resources
-          cp nyawit-universal Nyawit.app/Contents/MacOS/nyawit
-
-          cat > Nyawit.app/Contents/Info.plist << EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleExecutable</key>
-            <string>nyawit</string>
-            <key>CFBundleIdentifier</key>
-            <string>io.github.nyawit-dev.nyawit</string>
-            <key>CFBundleName</key>
-            <string>Nyawit API</string>
-            <key>CFBundleDisplayName</key>
-            <string>Nyawit API</string>
-            <key>CFBundleVersion</key>
-            <string>${VERSION}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${VERSION}</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleIconFile</key>
-            <string>AppIcon</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-            <key>LSMinimumSystemVersion</key>
-            <string>11.0</string>
-          </dict>
-          </plist>
-          EOF
-
-      - name: Convert icon to .icns
-        run: |
-          mkdir -p AppIcon.iconset
-          sips -z 16   16   public/icon.png --out AppIcon.iconset/icon_16x16.png
-          sips -z 32   32   public/icon.png --out AppIcon.iconset/icon_16x16@2x.png
-          sips -z 32   32   public/icon.png --out AppIcon.iconset/icon_32x32.png
-          sips -z 64   64   public/icon.png --out AppIcon.iconset/icon_32x32@2x.png
-          sips -z 128  128  public/icon.png --out AppIcon.iconset/icon_128x128.png
-          sips -z 256  256  public/icon.png --out AppIcon.iconset/icon_128x128@2x.png
-          sips -z 256  256  public/icon.png --out AppIcon.iconset/icon_256x256.png
-          iconutil -c icns AppIcon.iconset -o Nyawit.app/Contents/Resources/AppIcon.icns
+          chmod +x packaging/macos/build-app.sh
+          packaging/macos/build-app.sh nyawit-universal "$VERSION" Nyawit.app
+          plutil -lint Nyawit.app/Contents/Info.plist
+          test -f Nyawit.app/Contents/Resources/AppIcon.icns
+          test -f Nyawit.app/Contents/Resources/LICENSE-GPL-3.0-or-later
 
       - name: Create DMG
         run: |
           brew install create-dmg
+          mkdir -p dmg-stage
+          cp -R Nyawit.app dmg-stage/
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later dmg-stage/
           create-dmg \
             --volname "Nyawit API" \
             --volicon "Nyawit.app/Contents/Resources/AppIcon.icns" \
@@ -371,7 +341,8 @@ jobs:
             --app-drop-link 600 185 \
             --hide-extension "Nyawit.app" \
             "Nyawit-macos-universal.dmg" \
-            "Nyawit.app"
+            "dmg-stage"
+          hdiutil verify Nyawit-macos-universal.dmg
 
       - name: Upload to the draft release
         env:
@@ -425,8 +396,8 @@ jobs:
       - name: Package binary
         shell: pwsh
         run: |
-          Compress-Archive -Path target\release\nyawit.exe -DestinationPath nyawit-windows-${{ matrix.arch }}.zip
-          Compress-Archive -Path target\release\nyawit-cli.exe -DestinationPath nyawit-cli-${{ matrix.arch }}-windows.zip
+          Compress-Archive -Path target\release\nyawit.exe, LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later -DestinationPath nyawit-windows-${{ matrix.arch }}.zip
+          Compress-Archive -Path target\release\nyawit-cli.exe, LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later -DestinationPath nyawit-cli-${{ matrix.arch }}-windows.zip
 
       - name: Ensure NSIS is available
         shell: pwsh
@@ -448,8 +419,13 @@ jobs:
           $binary = (Resolve-Path target\release\nyawit.exe).Path
           $icon = (Resolve-Path public\icon.ico).Path
           $out = Join-Path $PWD "nyawit-${{ matrix.arch }}-setup.exe"
+          # Windows version resources need numeric x.y.z.0; strip any
+          # semver suffix (0.8.0-nyawit.1 -> 0.8.0.0).
+          $version4 = ($env:VERSION -replace '[-+].*$', '') + '.0'
           $nsisArgs = @(
             "/DVERSION=$env:VERSION"
+            "/DVERSION4=$version4"
+            "/DLICENSE_DIR=$PWD"
             "/DARCH=${{ matrix.arch }}"
             "/DBINARY=$binary"
             "/DICON=$icon"

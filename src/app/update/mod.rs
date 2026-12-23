@@ -163,6 +163,9 @@ fn update_notice(update: &super::UpdateState) -> Option<String> {
         UpdateState::Ready(version) => Some(format!(
             "Nyawit API {version} installed — restart to update"
         )),
+        UpdateState::RolledBack => {
+            Some("Rolled back to the previous version — restart to use it".to_owned())
+        }
         UpdateState::Failed(err) => Some(format!("Update failed: {err}")),
         UpdateState::UpToDate => Some(format!(
             "Nyawit API {} is up to date",

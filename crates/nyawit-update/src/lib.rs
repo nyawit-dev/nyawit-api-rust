@@ -15,6 +15,23 @@ use error::UpdateError;
 
 pub use restart::restart;
 
+/// The previous binary kept beside the running executable by the last
+/// update, when there is one. Its presence is what makes
+/// [`rollback`] possible; see `docs/DISTRIBUSI.md` for the manual
+/// procedure when the app itself will not start.
+pub fn previous_binary() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    archive::previous_path_for(&exe).filter(|path| path.exists())
+}
+
+/// Swaps the running executable with the previous binary the last update
+/// kept beside it, so the next launch runs the older version. The swap
+/// exchanges the two files, so calling this again undoes the rollback.
+/// Restart afterwards to run the restored version.
+pub fn rollback() -> Result<std::path::PathBuf, String> {
+    reported(archive::rollback_running_binary())
+}
+
 /// A release newer than the running build, and the archive that installs it.
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {

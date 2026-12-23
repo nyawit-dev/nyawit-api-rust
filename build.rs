@@ -39,7 +39,7 @@ fn configured_resource(icon_path: &str) -> winresource::WindowsResource {
     res.set("CompanyName", "Nyawit Dev");
     res.set(
         "LegalCopyright",
-        "MIT licensed — Original work: Rustman by Animesh Chaudhri",
+        "GPL-3.0-or-later (Nyawit Dev contributions) and MIT (Rustman by Animesh Chaudhri)",
     );
     res
 }

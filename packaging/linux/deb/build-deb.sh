@@ -15,6 +15,9 @@
 # tooling beyond dpkg-deb, install, du and a POSIX shell is required.
 
 set -euo pipefail
+# dpkg-deb refuses a control directory outside 0755-0775; a restrictive
+# caller umask (e.g. 027) must not break the package build.
+umask 022
 
 BINARY="${1:?usage: build-deb.sh <binary> <version> <deb-arch> <output.deb>}"
 VERSION="${2:?usage: build-deb.sh <binary> <version> <deb-arch> <output.deb>}"
@@ -28,7 +31,26 @@ ROOT_DIR="$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)"
 DESKTOP="$SCRIPT_DIR/../$APP_ID.desktop"
 ICON="$ROOT_DIR/public/icon.png"
 
-for required in "$BINARY" "$DESKTOP" "$ICON"; do
+# Fail on a malformed version/arch here, with a readable message, rather
+# than producing a .deb dpkg refuses (or worse, one it accepts wrongly).
+case "$VERSION" in
+    *[!0-9A-Za-z.+~-]*|'')
+        echo "error: version '$VERSION' is not a Debian version" >&2; exit 1 ;;
+esac
+case "$DEB_ARCH" in
+    amd64|arm64) ;;
+    *) echo "error: deb-arch must be amd64 or arm64, got '$DEB_ARCH'" >&2; exit 1 ;;
+esac
+# The binary must be an ELF executable; packaging a text file or a script
+# by mistake would otherwise ship silently.
+if [ "$(head -c 4 "$BINARY" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != "7f454c46" ]; then
+    echo "error: $BINARY is not an ELF binary" >&2
+    exit 1
+fi
+
+for required in "$BINARY" "$DESKTOP" "$ICON" \
+    "$ROOT_DIR/LICENSE" "$ROOT_DIR/LICENSE-MIT" \
+    "$ROOT_DIR/LICENSE-GPL-3.0-or-later"; do
     if [ ! -f "$required" ]; then
         echo "error: required input not found: $required" >&2
         exit 1
@@ -48,13 +70,33 @@ mkdir -p \
     "$PKG/DEBIAN" \
     "$PKG/usr/bin" \
     "$PKG/usr/share/applications" \
-    "$PKG/usr/share/icons/hicolor/256x256/apps"
+    "$PKG/usr/share/icons/hicolor/256x256/apps" \
+    "$PKG/usr/share/doc/nyawit"
 
 install -m 0755 "$BINARY" "$PKG/usr/bin/nyawit"
 install -m 0644 "$DESKTOP" "$PKG/usr/share/applications/$APP_ID.desktop"
 # A single hicolor 256x256 icon is enough: desktops scale it as needed and
 # this avoids a hard dependency on ImageMagick in the release runner.
 install -m 0644 "$ICON" "$PKG/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
+# Licence texts ship inside the package: the combined binary is
+# GPL-3.0-or-later (Nyawit Dev contributions and nyawit-editor-components)
+# with the Rustman heritage under MIT; see docs/LISENSI.md.
+install -m 0644 "$ROOT_DIR/LICENSE" "$PKG/usr/share/doc/nyawit/LICENSE"
+install -m 0644 "$ROOT_DIR/LICENSE-MIT" "$PKG/usr/share/doc/nyawit/LICENSE-MIT"
+install -m 0644 "$ROOT_DIR/LICENSE-GPL-3.0-or-later" \
+    "$PKG/usr/share/doc/nyawit/LICENSE-GPL-3.0-or-later"
+cat > "$PKG/usr/share/doc/nyawit/copyright" <<COPYRIGHT
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Nyawit API
+Source: https://github.com/nyawit-dev/nyawit-api-rust
+
+Files: *
+Copyright: Nyawit Dev; Rustman heritage (c) 2026 Animesh Chaudhri
+License: GPL-3.0-or-later AND MIT
+ Kontribusi Nyawit Dev berlisensi GPL-3.0-or-later; bagian warisan
+ Rustman tetap MIT. Teks lengkap ada di LICENSE, LICENSE-MIT, dan
+ LICENSE-GPL-3.0-or-later di direktori ini.
+COPYRIGHT
 
 INSTALLED_SIZE="$(du -sk "$PKG" | cut -f1)"
 
@@ -65,11 +107,16 @@ Section: development
 Priority: optional
 Architecture: $DEB_ARCH
 Installed-Size: $INSTALLED_SIZE
+Depends: libc6, libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcb1, libxcb-xkb1, libxi6, libdbus-1-3
+Recommends: libvulkan1 | libgl1
 Maintainer: Nyawit Dev <nyawit-dev@users.noreply.github.com>
 Homepage: https://github.com/nyawit-dev/nyawit-api-rust
 Description: Native API testing tool built with Rust and iced
  Nyawit API is a pure-Rust native API testing tool built with iced.
- It is a fork of Rustman by Animesh Chaudhri (MIT).
+ It is a fork of Rustman by Animesh Chaudhri. Nyawit Dev contributions
+ are GPL-3.0-or-later; the Rustman heritage stays MIT (see
+ /usr/share/doc/nyawit/LICENSE). This package build has no in-app
+ updater: the package manager delivers updates and rollback.
 CONTROL
 
 # Refresh desktop/icon caches after install/removal. Guarded: the underlying

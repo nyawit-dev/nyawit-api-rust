@@ -23,6 +23,8 @@ pub(crate) enum UpdateError {
     NotABinary([u8; 4]),
     #[error("current exe has no parent dir")]
     NoExeDir,
+    #[error("no previous binary at {0} to roll back to")]
+    NoPrevious(std::path::PathBuf),
     #[cfg(target_os = "windows")]
     #[error("{0}")]
     Archive(String),

@@ -141,7 +141,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 ### Self update
 
-Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Package builds leave the updater out (see [Build from source](#build-from-source)).
+Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Before replacing the binary the updater keeps the running version beside it as `nyawit-previous`, so rolling back is swapping the two files. Package builds leave the updater out and say so in Settings → About: the package manager owns the binary, delivers updates, and rolls back by reinstalling the previous package. Full procedure, in Indonesian: [docs/DISTRIBUSI.md](docs/DISTRIBUSI.md).
 
 ## Scripting
 
@@ -220,10 +220,10 @@ Grab the latest build from the [releases page](https://github.com/nyawit-dev/nya
 | Platform | File |
 |---|---|
 | macOS (Apple Silicon + Intel) | `Nyawit-macos-universal.dmg` |
-| Windows x86_64 | `nyawit-windows-x86_64.zip` |
-| Windows arm64 | `nyawit-windows-aarch64.zip` |
-| Linux x86_64 | `nyawit-linux-x86_64.tar.gz` |
-| Linux arm64 | `nyawit-linux-aarch64.tar.gz` |
+| Windows x86_64 | `nyawit-x86_64-setup.exe` or `nyawit-windows-x86_64.zip` |
+| Windows arm64 | `nyawit-aarch64-setup.exe` or `nyawit-windows-aarch64.zip` |
+| Linux x86_64 | `nyawit_<version>_amd64.deb` or `nyawit-linux-x86_64.tar.gz` |
+| Linux arm64 | `nyawit_<version>_arm64.deb` or `nyawit-linux-aarch64.tar.gz` |
 
 From 0.4.0 on, each release also has a `SHA256SUMS` file for checking the downloads.
 
@@ -287,6 +287,7 @@ cargo test --workspace
 ## Documentation
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, the workspace crates, the app's architecture, persistence and testing.
+- Indonesian guides: [docs/MCP.md](docs/MCP.md) (AI agents), [docs/GRPC.md](docs/GRPC.md), [docs/SCRIPTING.md](docs/SCRIPTING.md), [docs/FORMAT-WORKSPACE.md](docs/FORMAT-WORKSPACE.md) (workspace/collection format), [docs/DISTRIBUSI.md](docs/DISTRIBUSI.md) (packages, updates, rollback), [docs/BENCHMARK.md](docs/BENCHMARK.md) (10k/50k-request benchmark), [docs/LISENSI.md](docs/LISENSI.md) (licence).
 - [nyawit-dev.github.io/nyawit-api-rust/scripting.html](https://nyawit-dev.github.io/nyawit-api-rust/scripting.html): the scripting reference, with worked examples and an LLM prompt you can copy.
 - [nyawit-dev.github.io/nyawit-api-rust/#roadmap](https://nyawit-dev.github.io/nyawit-api-rust/#roadmap): what I am building next.
 
@@ -306,4 +307,4 @@ New features go through an issue first: open one and agree on the design, then s
 
 ## License
 
-The Rustman heritage is MIT; see [LICENSE](LICENSE). Nyawit API links [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) (GPL-3.0-or-later), so distributing the combined binary follows the GPL-3.0-or-later obligations, with the corresponding source in this repository.
+Nyawit Dev contributions are GPL-3.0-or-later and the Rustman heritage stays MIT (SPDX: `GPL-3.0-or-later AND MIT`); see [LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT) and [LICENSE-GPL-3.0-or-later](LICENSE-GPL-3.0-or-later), explained in [docs/LISENSI.md](docs/LISENSI.md). Nyawit API also links [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) (GPL-3.0-or-later), so distributing the combined binary follows the GPL-3.0-or-later obligations, with the corresponding source in this repository. The licence texts ship inside every release package.
