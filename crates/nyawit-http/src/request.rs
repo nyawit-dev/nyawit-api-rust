@@ -24,9 +24,6 @@ pub(crate) struct Built {
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
-    /// A streamed file body: exempt from the whole-exchange timeout
-    /// and impossible to resend after a redirect or challenge.
-    pub(crate) large: bool,
 }
 
 pub(crate) async fn build(
@@ -47,8 +44,6 @@ pub(crate) async fn build(
     if matches!(&body, ResolvedBody::FormData(_)) {
         headers.retain(|name, value| !is_multipart_type(name, value));
     }
-    let large = matches!(&body, ResolvedBody::Binary { path, .. } if !path.trim().is_empty())
-        || matches!(&body, ResolvedBody::FormData(fields) if fields.iter().any(|f| matches!(&f.value, FieldValue::File { path: Some(_), .. })));
     let builder = client.request(reqwest_method(&method), url);
     let request = with_body(builder.headers(header_map(headers, &auth)?), body, options)
         .await?
@@ -58,7 +53,6 @@ pub(crate) async fn build(
         request,
         auth,
         has_payload,
-        large,
     })
 }
 

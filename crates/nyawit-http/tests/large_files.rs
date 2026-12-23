@@ -236,10 +236,44 @@ async fn large_download_spools_to_disk_with_preview_and_checksum() {
 }
 
 #[tokio::test]
+async fn the_timeout_still_applies_when_a_spool_dir_is_set() {
+    // The GUI always sets a spool directory; that must not switch
+    // the user's timeout off (it used to, for every send).
+    let dir = temp_dir("spool-timeout");
+    let url = serve(move |_req| {
+        std::thread::sleep(Duration::from_secs(3));
+        respond("200 OK", &[], b"too late")
+    });
+    let mut req = SavedRequest::new_in(String::new(), "slow".to_owned());
+    req.url = format!("{url}/slow.bin");
+    let options = SendOptions {
+        timeout: Duration::from_millis(200),
+        spool_dir: Some(dir.join("downloads")),
+        ..SendOptions::default()
+    };
+    let started = std::time::Instant::now();
+    let execution = Runner::new(ReqwestTransport::new(client()), options)
+        .execute(req.resolve(None))
+        .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "send outlived its timeout: {:?}",
+        started.elapsed()
+    );
+    let error = execution.outcome.unwrap_err().to_string();
+    assert!(
+        error.to_ascii_lowercase().contains("timed out"),
+        "expected a timeout, got: {error}"
+    );
+}
+
+#[tokio::test]
 async fn download_resumes_with_range_from_part_file() {
     let dir = temp_dir("resume");
     let payload = dir.join("payload.bin");
-    let size = 4 * 1024 * 1024u64;
+    // Large enough that cancelling on the first progress report
+    // reliably lands mid-download, leaving a `.part` to resume from.
+    let size = 32 * 1024 * 1024u64;
     let sha = write_pattern(&payload, size);
     let bytes = Arc::new(std::fs::read(&payload).unwrap());
     let served = bytes.clone();
@@ -264,26 +298,39 @@ async fn download_resumes_with_range_from_part_file() {
         }
         respond("200 OK", &[], &served)
     });
-    let dest = dir.join("downloads").join("payload.bin");
-    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-    // A previous attempt left half behind.
-    let half = (size / 2) as usize;
-    std::fs::write(large::part_path(&dest), &bytes[..half]).unwrap();
-    std::fs::write(
-        large::meta_path(&dest),
-        serde_json::json!({
-            "url": format!("{url}/payload.bin"),
-            "etag": null,
-            "total": size,
-        })
-        .to_string(),
-    )
-    .unwrap();
     let mut req = SavedRequest::new_in(String::new(), "big".to_owned());
     req.url = format!("{url}/payload.bin");
+    let downloads = dir.join("downloads");
+
+    // First send: cancelled once spooling starts, leaving resume state.
+    let cancel = TransferCancel::default();
+    let canceller = cancel.clone();
     let options = SendOptions {
         body_limit: 1024 * 1024,
-        spool_dir: Some(dir.join("downloads")),
+        spool_dir: Some(downloads.clone()),
+        cancel,
+        on_progress: Some(Arc::new(move |p: TransferProgress| {
+            if p.done > 0 {
+                canceller.cancel();
+            }
+        })),
+        ..SendOptions::default()
+    };
+    let first = Runner::new(ReqwestTransport::new(client()), options)
+        .execute(req.resolve(None))
+        .await;
+    assert!(first.outcome.is_err(), "cancelled send must not succeed");
+    let part_left = std::fs::read_dir(&downloads)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
+    assert!(part_left, "cancelled download keeps its .part for resume");
+
+    // Second send of the same request resumes with Range and lands
+    // the whole file, byte for byte.
+    let options = SendOptions {
+        body_limit: 1024 * 1024,
+        spool_dir: Some(downloads.clone()),
         ..SendOptions::default()
     };
     let response = Runner::new(ReqwestTransport::new(client()), options)
@@ -294,11 +341,25 @@ async fn download_resumes_with_range_from_part_file() {
     let file = response.file.expect("resumed file");
     assert_eq!(file.size, size);
     assert_eq!(file.sha256, sha);
-    assert_eq!(
-        ranges.lock().unwrap()[0].as_deref(),
-        Some(format!("bytes={half}-").as_str())
+    let ranges = ranges.lock().unwrap();
+    assert_eq!(ranges.len(), 2, "one cancelled send, one resume: {ranges:?}");
+    assert_eq!(ranges[0], None);
+    let resumed_from: u64 = ranges[1]
+        .as_deref()
+        .and_then(|range| range.strip_prefix("bytes="))
+        .and_then(|range| range.strip_suffix('-'))
+        .and_then(|range| range.parse().ok())
+        .expect("resume carries a Range offset");
+    assert!(
+        resumed_from > 0 && resumed_from < size,
+        "resumed from {resumed_from} of {size}"
     );
-    assert!(!large::part_path(&dest).exists(), "part renamed away");
+    drop(ranges);
+    let part_left = std::fs::read_dir(&downloads)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
+    assert!(!part_left, "part renamed away after resume");
 }
 
 #[tokio::test]

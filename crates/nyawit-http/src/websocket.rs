@@ -182,11 +182,13 @@ async fn run(
             .unwrap_or_default(),
     );
     let mut failures: u32 = 0;
+    let mut total_reconnects: u32 = 0;
     loop {
         if cancel.is_cancelled() || events.is_closed() {
             return;
         }
         let attempt = failures + 1;
+        let session_started = std::time::Instant::now();
         let outcome = serve_once(&url, attempt, &options, &mut outgoing, &events, &cancel).await;
         let reason = match outcome {
             ServeOutcome::Cancelled => return,
@@ -195,16 +197,22 @@ async fn run(
                 reason,
                 made_progress,
             } => {
-                if made_progress {
-                    // A socket that carried frames earned a fresh
-                    // budget; one that dies on every dial does not.
+                if RetryPolicy::progress_resets_budget(made_progress, session_started.elapsed())
+                {
+                    // A socket that carried frames for a good while
+                    // earned a fresh budget; one that sends a frame
+                    // and dies at once does not.
                     failures = 0;
                 }
                 reason
             }
         };
         failures += 1;
-        let Some(delay) = policy.delay_after(failures, None, seed) else {
+        total_reconnects += 1;
+        let delay = (total_reconnects <= RetryPolicy::MAX_TOTAL_RECONNECTS)
+            .then(|| policy.delay_after(failures, None, seed))
+            .flatten();
+        let Some(delay) = delay else {
             let _ = events
                 .send(WsEvent::Disconnected {
                     error: Some(reason),

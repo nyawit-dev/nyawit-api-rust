@@ -86,10 +86,10 @@ pub struct ResponseFile {
 /// How a request is sent.
 #[derive(Clone)]
 pub struct SendOptions {
-    /// For the whole exchange, from connecting to the body's last byte.
-    /// Large file transfers (a streamed upload, a spooled download) are
-    /// exempt: a 100 GB body cannot fit a 30 s budget, and the user's
-    /// cancel is the bound there.
+    /// For the whole exchange, from connecting to the body's last byte,
+    /// spooled downloads and streamed uploads included: setting a
+    /// `spool_dir` never switches the timeout off. A user moving a
+    /// very large file raises the timeout (and can always cancel).
     pub timeout: Duration,
     /// Bodies are read up to this many decoded bytes. Reading stops there
     /// rather than buffering a body of any size: a small gzip bomb

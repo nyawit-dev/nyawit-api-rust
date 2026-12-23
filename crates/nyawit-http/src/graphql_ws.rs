@@ -6,7 +6,8 @@
 //! [`run`] drives one subscription until the server completes it, a fatal
 //! error ends it, reconnect attempts run out, or the caller cancels.
 //! A dropped socket is retried with exponential backoff (1 s doubling to
-//! 30 s, [`MAX_RECONNECTS`] attempts, reset once a session is acked), so a
+//! 30 s, [`MAX_RECONNECTS`] consecutive attempts, reset once a session
+//! was acked and lived a while, with a hard total ceiling), so a
 //! server restart mid-subscription resumes the feed instead of killing it.
 
 use std::time::Duration;
@@ -214,7 +215,9 @@ pub async fn run(
     events: mpsc::Sender<GqlEvent>,
 ) {
     let mut attempt = 0u32;
+    let mut total_reconnects = 0u32;
     loop {
+        let session_started = std::time::Instant::now();
         match session(&spec, &cancel, &events).await {
             SessionEnd::Complete => {
                 let _ = events.send(GqlEvent::Complete).await;
@@ -234,11 +237,18 @@ pub async fn run(
                 return;
             }
             SessionEnd::Dropped { reason, acked } => {
-                if acked {
+                if nyawit_core::retry::RetryPolicy::progress_resets_budget(
+                    acked,
+                    session_started.elapsed(),
+                ) {
                     attempt = 0;
                 }
                 attempt += 1;
-                if attempt > MAX_RECONNECTS {
+                total_reconnects += 1;
+                if attempt > MAX_RECONNECTS
+                    || total_reconnects
+                        > nyawit_core::retry::RetryPolicy::MAX_TOTAL_RECONNECTS
+                {
                     let _ = events
                         .send(GqlEvent::Closed {
                             reason: Some(format!(

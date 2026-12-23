@@ -98,6 +98,23 @@ impl RetryPolicy {
         self
     }
 
+    /// Hard ceiling on reconnects over one connection's whole life,
+    /// however much progress each session made. Without it a server
+    /// that accepts, sends one frame and drops resets the budget
+    /// forever and the client redials without end.
+    pub const MAX_TOTAL_RECONNECTS: u32 = 100;
+
+    /// A session must also have lived this long before its progress
+    /// earns a fresh consecutive-failure budget: one frame and an
+    /// immediate drop is a failing server, not a healthy stream.
+    pub const PROGRESS_RESET_AFTER: Duration = Duration::from_secs(60);
+
+    /// Whether a dropped session's progress resets the
+    /// consecutive-failure budget (see [`Self::PROGRESS_RESET_AFTER`]).
+    pub fn progress_resets_budget(made_progress: bool, session: Duration) -> bool {
+        made_progress && session >= Self::PROGRESS_RESET_AFTER
+    }
+
     /// Whether `method` may be sent again under this policy.
     pub fn method_may_retry(&self, method: &HttpMethod) -> bool {
         self.allow_non_idempotent || is_idempotent(method)
@@ -245,6 +262,22 @@ mod tests {
             jitter: false,
             ..RetryPolicy::default()
         }
+    }
+
+    #[test]
+    fn brief_progress_does_not_reset_the_reconnect_budget() {
+        assert!(!RetryPolicy::progress_resets_budget(
+            true,
+            Duration::from_secs(1)
+        ));
+        assert!(!RetryPolicy::progress_resets_budget(
+            false,
+            Duration::from_secs(3600)
+        ));
+        assert!(RetryPolicy::progress_resets_budget(
+            true,
+            RetryPolicy::PROGRESS_RESET_AFTER
+        ));
     }
 
     #[test]

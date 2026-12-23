@@ -523,12 +523,14 @@ async fn sse_run(
             .unwrap_or_default(),
     );
     let mut failures: u32 = 0;
+    let mut total_reconnects: u32 = 0;
     let mut last_event_id: Option<String> = None;
     loop {
         if cancel.is_cancelled() || events.is_closed() {
             return;
         }
         let attempt = failures + 1;
+        let session_started = std::time::Instant::now();
         let outcome = sse_once(
             &client,
             &url,
@@ -548,7 +550,10 @@ async fn sse_run(
                 retry_hint,
                 made_progress,
             } => {
-                if made_progress {
+                if nyawit_core::retry::RetryPolicy::progress_resets_budget(
+                    made_progress,
+                    session_started.elapsed(),
+                ) {
                     failures = 0;
                 }
                 (reason, retryable, retry_hint)
@@ -563,7 +568,12 @@ async fn sse_run(
             return;
         }
         failures += 1;
-        let Some(delay) = policy.delay_after(failures, retry_hint, seed) else {
+        total_reconnects += 1;
+        let delay = (total_reconnects
+            <= nyawit_core::retry::RetryPolicy::MAX_TOTAL_RECONNECTS)
+            .then(|| policy.delay_after(failures, retry_hint, seed))
+            .flatten();
+        let Some(delay) = delay else {
             let _ = events
                 .send(SseStreamEvent::Ended {
                     error: Some(reason),

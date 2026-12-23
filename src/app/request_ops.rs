@@ -561,12 +561,18 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         );
     }
     // Phase two's verdict: a PAC failure never blocks the send — it warns
-    // here and the request goes out on the normal client, exactly as if PAC
-    // had said DIRECT. A PROXY verdict gets a client built for this send
-    // alone (same TLS options, PAC proxy instead of the environment ones).
+    // here and the request goes out directly, exactly as if PAC had said
+    // DIRECT. DIRECT means direct: a client that bypasses the
+    // environment proxies too, not the normal client. A PROXY verdict
+    // gets a client built for this send alone (same TLS options, PAC
+    // proxy instead of the environment ones).
     if let Some(Err(error)) = &pac_outcome {
         state.status_message = Some(format!("PAC check failed ({error}); sending directly"));
     }
+    let pac_direct = matches!(
+        &pac_outcome,
+        Some(Ok(crate::services::pac::PacDecision::Direct)) | Some(Err(_))
+    );
     let (client, pac_proxy) = match &pac_outcome {
         Some(Ok(crate::services::pac::PacDecision::Proxy { host_port })) => {
             match crate::services::pac::build_pac_client(
@@ -578,6 +584,26 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
                 Err(error) => {
                     state.status_message = Some(format!(
                         "Couldn't build the PAC proxy client ({error}); sending directly"
+                    ));
+                    match crate::services::pac::build_direct_client(
+                        &state.tls_options,
+                        state.cookie_jar.clone(),
+                    ) {
+                        Ok((direct_client, never)) => (direct_client, Some(never)),
+                        Err(_) => (client, None),
+                    }
+                }
+            }
+        }
+        _ if pac_direct => {
+            match crate::services::pac::build_direct_client(
+                &state.tls_options,
+                state.cookie_jar.clone(),
+            ) {
+                Ok((direct_client, never)) => (direct_client, Some(never)),
+                Err(error) => {
+                    state.status_message = Some(format!(
+                        "Couldn't build a direct client ({error}); sending normally"
                     ));
                     (client, None)
                 }
@@ -691,8 +717,10 @@ fn collection_client(
             nyawit_http::build_client_with_proxy(&tls, proxy)
         }
         "proxy" if !defaults.proxy_url.is_empty() => {
+            // Never echo the proxy URL or reqwest's error: both can
+            // carry the proxy password.
             let mut proxy = reqwest::Proxy::all(&defaults.proxy_url)
-                .map_err(|e| format!("invalid collection proxy '{}': {e}", defaults.proxy_url))?;
+                .map_err(|_| "invalid collection proxy URL".to_owned())?;
             if !defaults.proxy_no_proxy.is_empty() {
                 proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&defaults.proxy_no_proxy));
             }

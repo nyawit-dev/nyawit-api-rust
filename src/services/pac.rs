@@ -64,7 +64,8 @@ const LOOPBACK: &str = "localhost,127.0.0.0/8,::1";
 /// What PAC decided for one request URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PacDecision {
-    /// Send without a proxy (the normal client, environment proxies and all).
+    /// Send without a proxy: a direct client that also bypasses the
+    /// environment proxies, as `DIRECT` means.
     Direct,
     /// Send through this HTTP proxy `host:port` (an IPv6 host keeps its
     /// brackets: `[::1]:8080`).
@@ -262,6 +263,27 @@ pub(crate) fn build_pac_client(
                 )
             })?;
     Ok((client, proxy))
+}
+
+/// The client for a PAC `DIRECT` verdict (and for the direct
+/// fallback after a PAC failure): no proxy at all, environment
+/// proxies included. Returns the never-proxy sentinel too, so a
+/// per-request TLS rebuild in the transport keeps it direct instead
+/// of falling back to the environment proxies.
+pub(crate) fn build_direct_client(
+    options: &TlsOptions,
+    jar: crate::services::http::SharedCookieJar,
+) -> Result<(reqwest::Client, reqwest::Proxy), String> {
+    let client = nyawit_http::try_build_direct_client_with_jar(options, jar.clone()).or_else(
+        |err| {
+            log::warn!(
+                "TLS options rejected ({err}); falling back to the default TLS settings"
+            );
+            nyawit_http::try_build_direct_client_with_jar(&TlsOptions::default(), jar)
+        },
+    )?;
+    let never = reqwest::Proxy::custom(|_| None::<reqwest::Url>);
+    Ok((client, never))
 }
 
 // ── The subset evaluator ─────────────────────────────────────────────────────

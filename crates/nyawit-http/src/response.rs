@@ -36,14 +36,31 @@ enum Encoding {
 }
 
 impl Encoding {
-    fn of(headers: &HeaderMap) -> Option<Self> {
-        match headers.get(CONTENT_ENCODING)?.as_bytes() {
-            b"gzip" => Some(Self::Gzip),
-            b"deflate" => Some(Self::Deflate),
-            b"br" => Some(Self::Brotli),
-            b"zstd" => Some(Self::Zstd),
-            _ => None,
+    /// The decodings a `Content-Encoding` header calls for, in the
+    /// order they must be undone. Tokens are case-insensitive and may
+    /// be stacked (`gzip, br` means gzip was applied first, then
+    /// brotli, so brotli comes off first); `identity` is a no-op. Any
+    /// token we cannot decode keeps the whole body as received rather
+    /// than half-decoding it.
+    fn stack(headers: &HeaderMap) -> Option<Vec<Self>> {
+        let mut applied = Vec::new();
+        for value in headers.get_all(CONTENT_ENCODING) {
+            for token in value.to_str().ok()?.split(',') {
+                match token.trim().to_ascii_lowercase().as_str() {
+                    "" | "identity" => {}
+                    "gzip" | "x-gzip" => applied.push(Self::Gzip),
+                    "deflate" => applied.push(Self::Deflate),
+                    "br" => applied.push(Self::Brotli),
+                    "zstd" => applied.push(Self::Zstd),
+                    _ => return None,
+                }
+            }
         }
+        if applied.is_empty() {
+            return None;
+        }
+        applied.reverse();
+        Some(applied)
     }
 }
 
@@ -96,13 +113,38 @@ pub(crate) async fn read(
         .iter()
         .map(|(name, value)| (name.as_str(), String::from_utf8_lossy(value.as_bytes())))
         .collect();
-    let encoding = Encoding::of(response.headers());
+    let encoding = Encoding::stack(response.headers());
     let content_length = response.content_length();
+    // A resume offset counts decoded bytes already in the `.part`,
+    // while `Range`/`Content-Length` count wire bytes. The caller asks
+    // for `Accept-Encoding: identity` when resuming, so an encoded
+    // 206 means the server ignored that: appending its decoded body
+    // at the decoded offset would splice two different byte streams,
+    // so start over instead of resuming.
     let resuming = resume_offset > 0
         && spool_dest.is_some()
+        && encoding.is_none()
         && large::is_resume_response(response.headers(), status, resume_offset);
     let already = if resuming { resume_offset } else { 0 };
-    let total = content_length.map(|n| already + n);
+    // With an encoding, `Content-Length` is the wire size and the
+    // decoded total is unknown until the stream ends; comparing the
+    // decoded count against the wire total would call complete
+    // downloads short (or short ones complete). Only an identity
+    // body has a known total, and even then the addition is checked:
+    // a hostile `Content-Length` near `u64::MAX` must not overflow.
+    let total = if encoding.is_some() {
+        None
+    } else {
+        content_length.and_then(|n| already.checked_add(n))
+    };
+
+    if encoding.is_none()
+        && content_length.is_some_and(|n| already.checked_add(n).is_none())
+    {
+        return Err(SendError::Transfer(
+            "response declares an impossible Content-Length".to_owned(),
+        ));
+    }
 
     // Disk warning before a byte is written when the size is known.
     let mut disk_warning = None;
@@ -233,10 +275,14 @@ pub(crate) async fn read(
                 )));
             }
             let part = large::part_path(&dest);
-            tokio::fs::rename(&part, &dest)
-                .await
+            // Never silently overwrite a file that is already there
+            // (an earlier download, or the user's own file): land
+            // beside it under a fresh name and report that path.
+            let meta = large::meta_path(&dest);
+            let dest = large::rename_no_overwrite(&part, &dest)
                 .map_err(|e| SendError::Transfer(e.to_string()))?;
-            let _ = std::fs::remove_file(large::meta_path(&dest));
+            let _ = std::fs::remove_file(meta);
+            reporter.set_path(dest.clone());
             reporter.report(done, true);
             let size = done;
             (
@@ -294,12 +340,19 @@ async fn feed(
         hasher.update(&buffered);
         let preview = buffered[..buffered.len().min(PREVIEW_LIMIT)].to_vec();
         let part = large::part_path(dest);
-        let mut file = tokio::fs::File::create(&part)
-            .await
-            .map_err(|e| SendError::Transfer(TransferError::from(e).to_string()))?;
-        file.write_all(&buffered)
-            .await
-            .map_err(|e| SendError::Transfer(TransferError::from(e).to_string()))?;
+        // A `.part` whose sidecar names another URL is another
+        // download's resume state: never truncate it silently.
+        if let Some(existing) = large::read_meta(dest)
+            && existing.url != url
+            && part.exists()
+        {
+            return Err(SendError::Transfer(format!(
+                "{} belongs to an interrupted download of a different URL; move it aside and send again",
+                part.display()
+            )));
+        }
+        // Sidecar first, so a crash never leaves an anonymous `.part`
+        // a later send might mistake for its own.
         let meta = PartMeta {
             url: url.to_owned(),
             etag: headers.get("etag").map(str::to_owned),
@@ -308,6 +361,12 @@ async fn feed(
         if let Ok(text) = serde_json::to_string(&meta) {
             let _ = std::fs::write(large::meta_path(dest), text);
         }
+        let mut file = tokio::fs::File::create(&part)
+            .await
+            .map_err(|e| SendError::Transfer(TransferError::from(e).to_string()))?;
+        file.write_all(&buffered)
+            .await
+            .map_err(|e| SendError::Transfer(TransferError::from(e).to_string()))?;
         let mut reporter = Reporter::new(
             TransferKind::Download,
             total,
@@ -346,7 +405,7 @@ async fn feed(
                 let take = (PREVIEW_LIMIT - sink.preview.len()).min(slice.len());
                 sink.preview.extend_from_slice(&slice[..take]);
             }
-            sink.done += slice.len() as u64;
+            sink.done = sink.done.saturating_add(slice.len() as u64);
         }
     }
     Ok(())
@@ -383,10 +442,14 @@ enum Source {
 }
 
 impl Source {
-    fn new(response: reqwest::Response, encoding: Option<Encoding>, wire: Arc<AtomicU64>) -> Self {
+    fn new(
+        response: reqwest::Response,
+        encoding: Option<Vec<Encoding>>,
+        wire: Arc<AtomicU64>,
+    ) -> Self {
         match encoding {
             None => Self::Plain { response, wire },
-            Some(encoding) => {
+            Some(stack) => {
                 let counted = wire.clone();
                 let input = StreamReader::new(
                     response
@@ -396,18 +459,28 @@ impl Source {
                         })
                         .map_err(io::Error::other),
                 );
-                let decoded: std::pin::Pin<Box<dyn AsyncRead + Send>> = match encoding {
-                    Encoding::Gzip => Box::pin(GzipDecoder::new(input)),
-                    Encoding::Deflate => Box::pin(ZlibDecoder::new(input)),
-                    Encoding::Brotli => Box::pin(BrotliDecoder::new(input)),
-                    Encoding::Zstd => {
-                        let mut decoder = ZstdDecoder::new(input);
-                        decoder.multiple_members(true);
-                        Box::pin(decoder)
-                    }
-                };
+                // Wrap one decoder per layer, outermost (last applied)
+                // first, as `Encoding::stack` ordered them.
+                let mut reader: std::pin::Pin<Box<dyn AsyncRead + Send>> = Box::pin(input);
+                for encoding in stack {
+                    reader = match encoding {
+                        Encoding::Gzip => Box::pin(GzipDecoder::new(tokio::io::BufReader::new(reader))),
+                        Encoding::Deflate => {
+                            Box::pin(ZlibDecoder::new(tokio::io::BufReader::new(reader)))
+                        }
+                        Encoding::Brotli => {
+                            Box::pin(BrotliDecoder::new(tokio::io::BufReader::new(reader)))
+                        }
+                        Encoding::Zstd => {
+                            let mut decoder =
+                                ZstdDecoder::new(tokio::io::BufReader::new(reader));
+                            decoder.multiple_members(true);
+                            Box::pin(decoder)
+                        }
+                    };
+                }
                 Self::Decoded {
-                    reader: decoded,
+                    reader,
                     wire,
                     read_any: false,
                 }
@@ -600,13 +673,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unknown_or_stacked_encodings_are_kept_as_received() {
-        for encoding in ["compress", "gzip, br", "GZIP"] {
+    async fn unknown_encodings_are_kept_as_received() {
+        for encoding in ["compress", "gzip, compress"] {
             let out = read_limit(response(Some(encoding), vec![b"raw".to_vec()]), 64)
                 .await
                 .unwrap();
             assert_eq!(out.body, b"raw", "{encoding}");
         }
+    }
+
+    #[tokio::test]
+    async fn encoding_tokens_are_case_insensitive_and_stacked_layers_come_off() {
+        let text = b"stacked layers of encoding, undone in reverse";
+        let out = read_limit(
+            response(Some("GZIP"), vec![encoded("gzip", text).await]),
+            1024,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.body, text, "upper-case GZIP decodes");
+
+        // `gzip, br`: gzip applied first, brotli over it.
+        let wire = encoded("br", &encoded("gzip", text).await).await;
+        let out = read_limit(response(Some("gzip, br"), vec![wire]), 1024)
+            .await
+            .unwrap();
+        assert_eq!(out.body, text, "stacked gzip+br decodes");
     }
 
     #[tokio::test]

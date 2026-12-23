@@ -183,6 +183,12 @@ impl Reporter {
         self.warning = Some(warning);
     }
 
+    /// The file landed under a different name than first reported
+    /// (the intended name was taken): later reports name the real one.
+    pub fn set_path(&mut self, path: PathBuf) {
+        self.path = Some(path);
+    }
+
     pub fn report(&mut self, done: u64, force: bool) {
         if !force && self.last.elapsed() < REPORT_EVERY {
             return;
@@ -239,6 +245,10 @@ pub struct TransferDone {
     pub sha256: String,
     /// Bytes that were already there when this run started (resume).
     pub resumed_from: u64,
+    /// Where the file actually is: for a download, the path it landed
+    /// at (beside `dest` under a numbered name when that was taken,
+    /// never over an existing file); for an upload, the source path.
+    pub path: Option<PathBuf>,
 }
 
 /// Sidecar next to a `.part` file: what it is a partial copy of, so a
@@ -265,6 +275,53 @@ pub fn meta_path(dest: &Path) -> PathBuf {
 pub fn read_meta(dest: &Path) -> Option<PartMeta> {
     let text = std::fs::read_to_string(meta_path(dest)).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// Moves the finished `.part` file to `dest`, or beside it under a
+/// fresh `name-1.ext`, `name-2.ext`, … when `dest` already exists:
+/// a completed download never silently overwrites an earlier file
+/// (or the user's own file that happens to share the name). Returns
+/// the path the file actually landed at. The claim is a hard link,
+/// which fails rather than replacing an existing file, so two
+/// downloads finishing at once cannot both take one name; where hard
+/// links are unavailable it falls back to a checked rename.
+pub fn rename_no_overwrite(part: &Path, dest: &Path) -> std::io::Result<PathBuf> {
+    for index in 0..10_000u32 {
+        let candidate = if index == 0 {
+            dest.to_owned()
+        } else {
+            numbered_sibling(dest, index)
+        };
+        match std::fs::hard_link(part, &candidate) {
+            Ok(()) => {
+                std::fs::remove_file(part)?;
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) if !candidate.exists() => {
+                std::fs::rename(part, &candidate)?;
+                return Ok(candidate);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("every numbered variant of {} already exists", dest.display()),
+    ))
+}
+
+/// `report.pdf` at index 2 is `report-2.pdf`; a name with no
+/// extension just gains the suffix.
+fn numbered_sibling(dest: &Path, index: u32) -> PathBuf {
+    let stem = dest
+        .file_stem()
+        .map_or_else(|| "response".to_owned(), |s| s.to_string_lossy().into_owned());
+    let name = match dest.extension() {
+        Some(ext) => format!("{stem}-{index}.{}", ext.to_string_lossy()),
+        None => format!("{stem}-{index}"),
+    };
+    dest.with_file_name(name)
 }
 
 fn write_meta(dest: &Path, meta: &PartMeta) {
@@ -295,7 +352,7 @@ pub async fn stream_response_to_file(
         tokio::fs::create_dir_all(parent).await?;
     }
     let remaining = response.content_length();
-    let total = remaining.map(|n| already + n);
+    let total = remaining.and_then(|n| already.checked_add(n));
     let mut reporter = Reporter::new(
         TransferKind::Download,
         total,
@@ -363,8 +420,8 @@ pub async fn stream_response_to_file(
                 preview.extend_from_slice(&slice[..take]);
             }
         }
-        done += chunk.len() as u64;
-        wire += chunk.len() as u64;
+        done = done.saturating_add(chunk.len() as u64);
+        wire = wire.saturating_add(chunk.len() as u64);
         reporter.report(done, false);
     }
     file.flush().await?;
@@ -380,14 +437,16 @@ pub async fn stream_response_to_file(
             human(total)
         )));
     }
-    tokio::fs::rename(&part, dest).await?;
+    let landed = rename_no_overwrite(&part, dest)?;
     let _ = std::fs::remove_file(meta_path(dest));
+    reporter.set_path(landed.clone());
     reporter.report(done, true);
     Ok((
         TransferDone {
             size: done,
             sha256: hex(&hasher.finalize()),
             resumed_from: already,
+            path: Some(landed),
         },
         preview,
         wire,
@@ -450,6 +509,7 @@ pub async fn upload_file(
             size: done,
             sha256,
             resumed_from: 0,
+            path: Some(path.to_owned()),
         },
     ))
 }
@@ -554,7 +614,7 @@ pub async fn tus_upload(
         // Ask the server how much it already has.
         let head = client
             .head(&saved.upload_url)
-            .headers(headers.clone())
+            .headers(headers_for_target(url, &saved.upload_url, headers))
             .header("Tus-Resumable", "1.0.0")
             .send()
             .await;
@@ -566,6 +626,12 @@ pub async fn tus_upload(
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok())
             && server_offset <= size
+            && head
+                .headers()
+                .get("upload-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_none_or(|length| length == size)
         {
             upload_url = Some(saved.upload_url);
             offset = server_offset;
@@ -596,13 +662,27 @@ pub async fn tus_upload(
             .and_then(|v| v.to_str().ok())
             .ok_or(TransferError::TusUnsupported(created.status().as_u16()))?
             .to_owned();
-        upload_url = Some(join_url(url, &location));
-        offset = created
-            .headers()
-            .get("upload-offset")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
+        let joined = join_url(url, &location);
+        if !matches!(
+            reqwest::Url::parse(&joined).map(|u| u.scheme().to_owned()),
+            Ok(scheme) if scheme == "http" || scheme == "https"
+        ) {
+            return Err(TransferError::TusUnsupported(created.status().as_u16()));
+        }
+        upload_url = Some(joined);
+        offset = match created.headers().get("upload-offset") {
+            None => 0,
+            Some(value) => value
+                .to_str()
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|offset| *offset <= size)
+                .ok_or_else(|| {
+                    TransferError::Http(
+                        "tus server reported an invalid Upload-Offset on creation".to_owned(),
+                    )
+                })?,
+        };
         if let Some(state_path) = state_path {
             let state = TusState {
                 endpoint: url.to_owned(),
@@ -636,6 +716,11 @@ pub async fn tus_upload(
         hasher.update(&buf[..n]);
         hashed += n as u64;
     }
+    if hashed < offset {
+        return Err(TransferError::Http(
+            "file shrank below the tus resume offset".to_owned(),
+        ));
+    }
     let mut reporter = Reporter::new(
         TransferKind::Upload,
         Some(size),
@@ -646,6 +731,7 @@ pub async fn tus_upload(
     reporter.report(offset, true);
     let mut last_headers = HeaderMap::new();
     let mut last_status = StatusCode::NO_CONTENT;
+    let mut conflicts = 0u32;
     while offset < size {
         if cancel.is_cancelled() {
             return Err(TransferError::Cancelled);
@@ -666,7 +752,9 @@ pub async fn tus_upload(
             hasher.update(&buf[..n]);
         }
         if patch.is_empty() {
-            break;
+            return Err(TransferError::Http(
+                "file shrank during the tus upload".to_owned(),
+            ));
         }
         let patch_len = patch.len() as u64;
         let checksum = format!(
@@ -675,7 +763,7 @@ pub async fn tus_upload(
         );
         let response = client
             .patch(&upload_url)
-            .headers(headers.clone())
+            .headers(headers_for_target(url, &upload_url, headers))
             .header("Tus-Resumable", "1.0.0")
             .header("Upload-Offset", offset)
             .header("Upload-Checksum", checksum)
@@ -688,19 +776,32 @@ pub async fn tus_upload(
             .await
             .map_err(|e| TransferError::Http(e.to_string()))?;
         if response.status() == StatusCode::CONFLICT {
-            // Our offset disagreed with the server's: resync once from
-            // its header and retry from there.
+            // Our offset disagreed with the server's: resync from its
+            // header and retry from there, but only a bounded number
+            // of times and only to an offset inside the file — a
+            // server that keeps conflicting (or points past the end)
+            // must not loop or corrupt the upload.
+            conflicts += 1;
+            if conflicts > 5 {
+                return Err(TransferError::Http(
+                    "tus server kept rejecting the upload offset".to_owned(),
+                ));
+            }
             if let Some(server_offset) = response
                 .headers()
                 .get("upload-offset")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok())
+                .filter(|server_offset| *server_offset <= size)
             {
                 offset = server_offset;
                 file.seek(std::io::SeekFrom::Start(offset)).await?;
                 hasher = hash_prefix(path, offset, cancel).await?;
                 continue;
             }
+            return Err(TransferError::Http(
+                "tus server reported an invalid Upload-Offset on conflict".to_owned(),
+            ));
         }
         if !response.status().is_success() {
             return Err(TransferError::Http(format!(
@@ -711,13 +812,24 @@ pub async fn tus_upload(
         }
         last_status = response.status();
         last_headers = response.headers().clone();
-        offset = response
+        // The server must confirm exactly the bytes this PATCH
+        // carried: a missing, unparseable, rewound, short or
+        // overshooting offset means its copy no longer matches the
+        // file position and hash we have been advancing, so stop
+        // (the saved state lets a later send resume cleanly) rather
+        // than splice the upload.
+        let reported = response
             .headers()
             .get("upload-offset")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(offset + patch_len);
+            .and_then(|v| v.parse::<u64>().ok());
+        offset = validate_tus_offset(offset, patch_len, size, reported)?;
         reporter.report(offset, offset >= size);
+    }
+    if offset != size {
+        return Err(TransferError::Http(format!(
+            "tus upload stopped at {offset} of {size} bytes"
+        )));
     }
     if let Some(state_path) = state_path {
         let _ = std::fs::remove_file(state_path);
@@ -729,8 +841,45 @@ pub async fn tus_upload(
             size,
             sha256: hex(&hasher.finalize()),
             resumed_from,
+            path: Some(path.to_owned()),
         },
     ))
+}
+
+/// The user headers a tus follow-up request (HEAD/PATCH to the
+/// upload URL) may carry: all of them while the upload URL stays on
+/// the origin the user named, none of them once it leaves — the
+/// `Location` (or a saved state file) can point at another host, and
+/// the `Authorization`/API-key headers meant for the endpoint must
+/// not travel with it. The file bytes themselves go where the tus
+/// server directed, as the protocol requires.
+fn headers_for_target(endpoint: &str, target: &str, headers: &HeaderMap) -> HeaderMap {
+    let same_origin = match (reqwest::Url::parse(endpoint), reqwest::Url::parse(target)) {
+        (Ok(from), Ok(to)) => from.origin() == to.origin(),
+        _ => false,
+    };
+    if same_origin {
+        headers.clone()
+    } else {
+        HeaderMap::new()
+    }
+}
+
+/// A PATCH confirmation is only believable when it advances the
+/// offset by exactly the bytes sent, inside the file.
+fn validate_tus_offset(
+    offset: u64,
+    patch_len: u64,
+    size: u64,
+    reported: Option<u64>,
+) -> Result<u64, TransferError> {
+    let expected = offset.checked_add(patch_len).filter(|end| *end <= size);
+    match (expected, reported) {
+        (Some(expected), Some(reported)) if reported == expected => Ok(reported),
+        _ => Err(TransferError::Http(format!(
+            "tus server reported Upload-Offset {reported:?} after a {patch_len}-byte PATCH at {offset}; refusing to continue a mismatched upload"
+        ))),
+    }
 }
 
 async fn hash_prefix(
@@ -755,6 +904,11 @@ async fn hash_prefix(
         }
         hasher.update(&buf[..n]);
         done += n as u64;
+    }
+    if done < upto {
+        return Err(TransferError::Http(
+            "file shrank below the tus resume offset".to_owned(),
+        ));
     }
     Ok(hasher)
 }
@@ -872,4 +1026,63 @@ pub async fn download_to_file(
     )
     .await?;
     Ok((done, preview))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tus_credentials_stay_on_the_endpoint_origin() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer secret"),
+        );
+        let same = headers_for_target(
+            "https://api.test/upload",
+            "https://api.test/upload/123",
+            &headers,
+        );
+        assert!(same.contains_key(reqwest::header::AUTHORIZATION));
+        for target in [
+            "https://evil.test/upload/123",
+            "http://api.test/upload/123",
+            "https://api.test:8443/upload/123",
+        ] {
+            let stripped = headers_for_target("https://api.test/upload", target, &headers);
+            assert!(stripped.is_empty(), "{target} must not get credentials");
+        }
+    }
+
+    #[test]
+    fn tus_offsets_must_advance_by_exactly_the_patch() {
+        assert_eq!(validate_tus_offset(10, 5, 100, Some(15)).unwrap(), 15);
+        for reported in [None, Some(10), Some(14), Some(16), Some(101)] {
+            assert!(
+                validate_tus_offset(10, 5, 100, reported).is_err(),
+                "{reported:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rename_no_overwrite_lands_beside_an_existing_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "nyawit-rename-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("report.pdf");
+        std::fs::write(&dest, b"original").unwrap();
+        let part = part_path(&dest);
+        std::fs::write(&part, b"downloaded").unwrap();
+        let landed = rename_no_overwrite(&part, &dest).unwrap();
+        assert_eq!(landed, dir.join("report-1.pdf"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"original");
+        assert_eq!(std::fs::read(&landed).unwrap(), b"downloaded");
+        assert!(!part.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

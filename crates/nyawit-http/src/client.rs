@@ -195,6 +195,16 @@ pub fn try_build_client_with_proxy_and_jar(
     build_client(options, ProxyMode::Proxy(Box::new(proxy)), Some(jar))
 }
 
+/// A client that never proxies, sharing the persistent cookie jar:
+/// what a PAC `DIRECT` verdict (or an explicit direct choice) means.
+/// The environment proxies are bypassed, not merely left to decide.
+pub fn try_build_direct_client_with_jar(
+    options: &TlsOptions,
+    jar: SharedCookieJar,
+) -> Result<Client, String> {
+    build_client(options, ProxyMode::Direct, Some(jar))
+}
+
 /// [`try_build_client_with_proxy`]'s fallback-friendly form, mirroring
 /// [`build_client_with`]: the proxy is kept, only the TLS settings fall back.
 pub fn build_client_with_proxy(options: &TlsOptions, proxy: Proxy) -> Result<Client, String> {
@@ -259,7 +269,7 @@ fn build_client(
             builder = builder.no_proxy();
         }
         ProxyMode::Environment => {
-            for proxy in env_proxies() {
+            for proxy in env_proxies()? {
                 builder = builder.proxy(proxy);
             }
         }
@@ -313,25 +323,56 @@ fn read_pem(path: &Path, what: &str) -> Result<Vec<u8>, String> {
 /// lower-case forms) name, read as reqwest reads them, but never used for
 /// [`LOOPBACK`] hosts or those `NO_PROXY` lists. The first that applies to
 /// a URL wins, so a scheme's own proxy goes before `ALL_PROXY`.
-fn env_proxies() -> Vec<Proxy> {
-    let bypass = match first_env(&["NO_PROXY", "no_proxy"]) {
-        Some(listed) => format!("{LOOPBACK},{listed}"),
-        None => LOOPBACK.to_owned(),
-    };
-    let proxies = [
-        first_env(&["HTTP_PROXY", "http_proxy"]).and_then(|url| Proxy::http(url).ok()),
-        first_env(&["HTTPS_PROXY", "https_proxy"]).and_then(|url| Proxy::https(url).ok()),
-        first_env(&["ALL_PROXY", "all_proxy"]).and_then(|url| Proxy::all(url).ok()),
-    ];
-    proxies
-        .into_iter()
-        .flatten()
-        .map(|proxy| proxy.no_proxy(NoProxy::from_string(&bypass)))
-        .collect()
+fn env_proxies() -> Result<Vec<Proxy>, String> {
+    env_proxies_from(|name| std::env::var(name).ok())
 }
 
-fn first_env(names: &[&str]) -> Option<String> {
-    names.iter().find_map(|name| std::env::var(name).ok())
+/// [`env_proxies`] over a lookup, so the invalid-value behaviour is
+/// testable without mutating the process environment. A set but
+/// unparseable proxy variable is an error, never silently ignored:
+/// quietly sending direct (or through a different proxy) when the
+/// user configured one is how traffic leaks past a required proxy.
+/// The error names the variable only — the value can carry a
+/// password, and reqwest's parse error echoes it.
+fn env_proxies_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<Proxy>, String> {
+    let bypass = match first_env(&lookup, &["NO_PROXY", "no_proxy"]) {
+        Some((_, listed)) => format!("{LOOPBACK},{listed}"),
+        None => LOOPBACK.to_owned(),
+    };
+    let mut proxies = Vec::new();
+    for (names, make) in [
+        (
+            ["HTTP_PROXY", "http_proxy"].as_slice(),
+            Proxy::http as fn(String) -> Result<Proxy, reqwest::Error>,
+        ),
+        (
+            ["HTTPS_PROXY", "https_proxy"].as_slice(),
+            Proxy::https as fn(String) -> Result<Proxy, reqwest::Error>,
+        ),
+        (
+            ["ALL_PROXY", "all_proxy"].as_slice(),
+            Proxy::all as fn(String) -> Result<Proxy, reqwest::Error>,
+        ),
+    ] {
+        if let Some((name, url)) = first_env(&lookup, names) {
+            let proxy = make(url).map_err(|_| {
+                format!("invalid proxy in the {name} environment variable")
+            })?;
+            proxies.push(proxy.no_proxy(NoProxy::from_string(&bypass)));
+        }
+    }
+    Ok(proxies)
+}
+
+fn first_env<'a>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    names: &[&'a str],
+) -> Option<(&'a str, String)> {
+    names.iter().find_map(|name| {
+        lookup(name)
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| (*name, value))
+    })
 }
 
 /// [`try_build_client`], falling back to default TLS settings (and logging
@@ -371,6 +412,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_invalid_env_proxy_is_an_error_without_the_password() {
+        let lookup = |name: &str| match name {
+            "HTTPS_PROXY" => Some("http://user:s3cret@".to_owned()),
+            _ => None,
+        };
+        let err = env_proxies_from(lookup).unwrap_err();
+        assert!(err.contains("HTTPS_PROXY"), "{err}");
+        assert!(!err.contains("s3cret"), "password leaked: {err}");
+        // Unset and empty variables are simply no proxy.
+        assert!(env_proxies_from(|_| None).unwrap().is_empty());
+        assert!(env_proxies_from(|_| Some(String::new()))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            env_proxies_from(|name| (name == "ALL_PROXY")
+                .then(|| "http://127.0.0.1:8080".to_owned()))
+            .unwrap()
+            .len(),
+            1
+        );
     }
 
     #[test]

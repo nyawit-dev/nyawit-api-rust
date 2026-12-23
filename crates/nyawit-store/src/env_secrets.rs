@@ -64,6 +64,7 @@ pub struct EnvSecret {
 /// The plain payload, version 1 on disk and the plaintext inside
 /// the version-2 envelope.
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretsFile {
     #[serde(default = "version_one")]
     version: u32,
@@ -78,6 +79,7 @@ fn version_one() -> u32 {
 /// The encrypted store as written since version 2: the payload
 /// above, AES-256-GCM under the local key, base64 for JSON.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SecretsEnvelope {
     version: u32,
     cipher: String,
@@ -122,19 +124,69 @@ pub fn load(state_root: &Path) -> Result<Vec<EnvSecret>, String> {
     };
     let probe: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
-    match probe.get("version").and_then(serde_json::Value::as_u64) {
-        Some(2) => {
+    // The version decides how the rest is read, so it must be an
+    // integer this build understands. A non-integer version (`"2"`,
+    // `2.0`, `null`, …) used to fall through to the plain version-1
+    // reader, which saw no `secrets` in an envelope-shaped file and
+    // reported an empty store — and the next sync then overwrote
+    // the real secrets with that emptiness.
+    enum Version {
+        Two,
+        One,
+        Other(u64),
+        NonInteger,
+        /// Files from before the version field existed are plain
+        /// version-1 payloads. An envelope without a version is not
+        /// one of those, however empty it looks.
+        LegacyPlain,
+        Missing,
+        NotAnObject,
+    }
+    let version = match probe.as_object() {
+        None => Version::NotAnObject,
+        Some(object) => {
+            let envelope_shaped = ["cipher", "nonce", "ciphertext"]
+                .iter()
+                .any(|key| object.contains_key(*key));
+            match object.get("version") {
+                Some(version) => match version.as_u64() {
+                    Some(2) => Version::Two,
+                    Some(1) if !envelope_shaped => Version::One,
+                    Some(other) => Version::Other(other),
+                    None => Version::NonInteger,
+                },
+                None if !envelope_shaped && object.contains_key("secrets") => {
+                    Version::LegacyPlain
+                }
+                None => Version::Missing,
+            }
+        }
+    };
+    match version {
+        Version::Two => {
             let envelope: SecretsEnvelope = serde_json::from_value(probe)
                 .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
             decrypt(state_root, &envelope)
         }
-        Some(1) | None => {
+        Version::One | Version::LegacyPlain => {
             let file: SecretsFile = serde_json::from_value(probe)
                 .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
             Ok(file.secrets)
         }
-        Some(other) => Err(format!(
+        Version::Other(other) => Err(format!(
             "{} has unsupported secrets version {other}; refusing to touch it",
+            path.display()
+        )),
+        Version::NonInteger => Err(format!(
+            "{} has a non-integer secrets version; refusing to touch it",
+            path.display()
+        )),
+        Version::Missing => Err(format!(
+            "{} has no secrets version; refusing to touch it",
+            path.display()
+        )),
+        Version::NotAnObject => Err(format!(
+            "{} is not a secrets store object; refusing to touch it",
             path.display()
         )),
     }
@@ -173,6 +225,12 @@ fn decrypt(state_root: &Path, envelope: &SecretsEnvelope) -> Result<Vec<EnvSecre
         })?;
     let file: SecretsFile = serde_json::from_slice(&plaintext)
         .map_err(|e| format!("cannot parse decrypted secrets: {e}"))?;
+    if file.version != 1 {
+        return Err(format!(
+            "decrypted secrets payload has unsupported version {}; refusing to touch the store",
+            file.version
+        ));
+    }
     Ok(file.secrets)
 }
 
@@ -750,6 +808,51 @@ mod tests {
             on_disk
         );
         assert!(!key_path(&state).exists(), "no key minted over the store");
+    }
+
+    #[test]
+    fn a_non_integer_or_missing_version_is_never_read_as_empty_plaintext() {
+        // Each of these used to fall through to the plain reader,
+        // come back as an empty store, and let the next sync
+        // overwrite the real secrets.
+        for text in [
+            r#"{"version":"2","cipher":"aes-256-gcm","nonce":"AA==","ciphertext":"AA=="}"#,
+            r#"{"version":2.0,"cipher":"aes-256-gcm","nonce":"AA==","ciphertext":"AA=="}"#,
+            r#"{"version":null,"secrets":[]}"#,
+            r#"{"version":-1,"secrets":[]}"#,
+            r#"{"cipher":"aes-256-gcm","nonce":"AA==","ciphertext":"AA=="}"#,
+            r#"{"version":1,"cipher":"aes-256-gcm","nonce":"AA==","ciphertext":"AA=="}"#,
+            r#"{"version":3,"secrets":[]}"#,
+            r#"[]"#,
+            r#"{}"#,
+        ] {
+            let dir = TempDir::new("env-secrets-version");
+            let state = dir.path().join("state");
+            std::fs::create_dir_all(state.join(LOCAL_DIR)).unwrap();
+            std::fs::write(secrets_path(&state), text).unwrap();
+            assert!(load(&state).is_err(), "{text} must not load");
+            let workspace = dir.path().join("ws");
+            let dev = env("dev", &[("apiKey", "v1")], &["apiKey"]);
+            assert!(
+                sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).is_err(),
+                "{text} must not be overwritten"
+            );
+            assert_eq!(
+                std::fs::read_to_string(secrets_path(&state)).unwrap(),
+                text,
+                "{text} was modified"
+            );
+        }
+        // A genuinely old plain file without a version still loads.
+        let dir = TempDir::new("env-secrets-legacy-no-version");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(state.join(LOCAL_DIR)).unwrap();
+        std::fs::write(
+            secrets_path(&state),
+            r#"{"secrets":[{"workspace":"w","owner":"w","environment":"dev","variable":"apiKey","value":"v"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(load(&state).unwrap()[0].value, "v");
     }
 
     #[test]

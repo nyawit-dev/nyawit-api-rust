@@ -1,4 +1,5 @@
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use nyawit_core::domain::model::Auth;
 use nyawit_core::domain::resolved::{ResolvedBody, ResolvedRequest};
@@ -76,8 +77,11 @@ impl ReqwestTransport {
                 None => ProxyMode::Environment,
             },
             Some(None) => ProxyMode::Direct,
+            // Never echo the proxy URL or reqwest's error: both can
+            // carry the proxy password.
             Some(Some(url)) => ProxyMode::Proxy(Box::new(
-                Proxy::all(url).map_err(|e| SendError::Proxy(format!("{url}: {e}")))?,
+                Proxy::all(url)
+                    .map_err(|_| SendError::Proxy("invalid proxy URL".to_owned()))?,
             )),
         };
         try_build_client_for_request(&tls, proxy, self.jar.clone()).map_err(SendError::Proxy)
@@ -111,7 +115,7 @@ async fn exchange(
     options: &SendOptions,
 ) -> (Result<Response, SendError>, u32) {
     let policy = options.retry.clone().normalized();
-    let deadline = Instant::now() + options.timeout;
+    let deadline = deadline_from(Instant::now(), options.timeout);
     let may_retry = policy.max_attempts > 1 && policy.method_may_retry(&request.method);
     let seed = u64::from_le_bytes(
         nyawit_core::oauth::random_bytes()[..8]
@@ -161,7 +165,7 @@ async fn exchange(
                 attempt,
             );
         };
-        if Instant::now() + wait >= deadline {
+        if deadline.saturating_duration_since(Instant::now()) <= wait {
             return (
                 result.map(|mut r| {
                     r.attempts = attempt;
@@ -170,7 +174,18 @@ async fn exchange(
                 attempt,
             );
         }
-        tokio::time::sleep(wait).await;
+        if race_deadline_cancel(deadline, &options.cancel, tokio::time::sleep(wait))
+            .await
+            .is_err()
+        {
+            return (
+                result.map(|mut r| {
+                    r.attempts = attempt;
+                    r
+                }),
+                attempt,
+            );
+        }
         request = spare;
     }
 }
@@ -208,17 +223,21 @@ async fn exchange_once(
                 ))[..16]
             ))
         });
-        match large::tus_upload(
-            client,
-            &url,
-            &headers,
-            std::path::Path::new(path),
-            (!mime.is_empty()).then_some(mime.as_str()),
-            state_path.as_deref(),
-            options.on_progress.clone(),
+        match race_deadline_cancel(
+            deadline,
             &options.cancel,
+            large::tus_upload(
+                client,
+                &url,
+                &headers,
+                std::path::Path::new(path),
+                (!mime.is_empty()).then_some(mime.as_str()),
+                state_path.as_deref(),
+                options.on_progress.clone(),
+                &options.cancel,
+            ),
         )
-        .await
+        .await?
         {
             Ok((status, headers, _done)) => {
                 return Ok(Response {
@@ -246,12 +265,19 @@ async fn exchange_once(
         nyawit_core::domain::request::HttpMethod::Get
     );
     // Where a large response streams to, and the offset a previous
-    // interrupted download of this URL can resume from.
-    let spool_dest = options
-        .spool_dir
-        .as_ref()
-        .map(|dir| dir.join(spool_file_name(&url)));
-    let resume = match (&spool_dest, method_is_get) {
+    // interrupted download of this URL can resume from. The name is
+    // keyed by the full URL (query included), so two different
+    // resources that share a last path segment never share a file;
+    // the claim lock keeps two concurrent sends of even the same URL
+    // out of one `.part` (the second gets its own numbered file).
+    let (spool_dest, _spool_claim) = match &options.spool_dir {
+        Some(dir) => {
+            let (dest, claim) = claim_spool_dest(dir.join(spool_file_name(&url, &request.method)));
+            (Some(dest), claim)
+        }
+        None => (None, None),
+    };
+    let mut resume = match (&spool_dest, method_is_get) {
         (Some(dest), true) => large::resume_offset(dest, &url),
         _ => None,
     };
@@ -259,14 +285,26 @@ async fn exchange_once(
         request: mut next,
         mut auth,
         has_payload,
-        large: large_upload,
-    } = request::build(client, request, options).await?;
+    } = race_deadline_cancel(deadline, &options.cancel, request::build(client, request, options))
+        .await??;
     if let Some((offset, meta)) = &resume {
         for (name, value) in &large::range_headers(*offset, meta.etag.as_deref()) {
             next.headers_mut().insert(name.clone(), value.clone());
         }
+        // The `.part` holds decoded bytes and the offset counts them,
+        // so the continuation must be identity-encoded or `Range`
+        // would address compressed wire bytes instead.
+        next.headers_mut().insert(
+            reqwest::header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
     }
-    fetch_grant_token(client, &mut next, &auth).await?;
+    race_deadline_cancel(
+        deadline,
+        &options.cancel,
+        fetch_grant_token(client, &mut next, &auth),
+    )
+    .await??;
     apply_signing(&mut next, &auth)?;
     let origin = next.url().origin();
     let mut redirects = Vec::new();
@@ -274,14 +312,22 @@ async fn exchange_once(
         // A streamed body (a multipart upload) can't be sent twice, so its
         // redirect is returned rather than followed.
         let again = next.try_clone();
-        // Large transfers are bounded by the user's cancel, not by a
-        // whole-exchange timeout a 100 GB body could never meet.
-        *next.timeout_mut() = if large_upload || spool_dest.is_some() {
-            None
-        } else {
-            Some(deadline.saturating_duration_since(Instant::now()))
-        };
-        let response = send_with_challenge(client, next, &auth, deadline).await?;
+        // The user's timeout bounds the whole exchange, spooling or
+        // streamed upload included: a spool directory being set (the
+        // GUI always sets one) must not switch it off. The cancel
+        // token races the send as well, so a stalled transfer stops
+        // when the user says so, not only between chunks.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(SendError::Timeout);
+        }
+        *next.timeout_mut() = Some(remaining);
+        let response = race_deadline_cancel(
+            deadline,
+            &options.cancel,
+            send_with_challenge(client, next, &auth, deadline, &options.cancel),
+        )
+        .await??;
         let followed = if network.follow_redirects {
             again.zip(redirect::target(&response))
         } else {
@@ -289,8 +335,12 @@ async fn exchange_once(
         };
         let Some((again, to)) = followed else {
             let resume_offset = resume.as_ref().map_or(0, |(offset, _)| *offset);
-            let mut out =
-                response::read(response, options, &url, spool_dest.clone(), resume_offset).await?;
+            let mut out = race_deadline_cancel(
+                deadline,
+                &options.cancel,
+                response::read(response, options, &url, spool_dest.clone(), resume_offset),
+            )
+            .await??;
             out.redirects = redirects;
             return Ok(out);
         };
@@ -301,6 +351,10 @@ async fn exchange_once(
             status: response.status().as_u16(),
             to: to.to_string(),
         });
+        // A redirect target is a different resource: the resume
+        // offset (and its `Range`, dropped by `follow`) no longer
+        // applies, whatever the final response says.
+        resume = None;
         next = redirect::follow(again, response.status(), to, has_payload)?;
         if next.url().origin() == origin {
             // The signature covered the old URL; sign the new one.
@@ -375,6 +429,7 @@ async fn send_with_challenge(
     request: reqwest::Request,
     auth: &Auth<String>,
     deadline: Instant,
+    cancel: &nyawit_core::run::TransferCancel,
 ) -> Result<reqwest::Response, SendError> {
     let retry = request.try_clone();
     let body: Vec<u8> = request
@@ -389,7 +444,7 @@ async fn send_with_challenge(
             None => url.path().to_owned(),
         }
     };
-    let response = client
+    let mut response = client
         .execute(request)
         .await
         .map_err(SendError::Transport)?;
@@ -443,18 +498,49 @@ async fn send_with_challenge(
     let Some(answer) = answer else {
         return Ok(response);
     };
-    // Drain the challenge so its connection can carry the answer.
-    let _ = response.bytes().await;
+    // Drain the challenge so its connection can carry the answer —
+    // but only a bounded amount, discarding as we go: a 401 with a
+    // multi-gigabyte body must not be buffered (or read forever)
+    // just to answer it. Past the cap the response is dropped and
+    // the answer goes on a fresh connection.
+    const CHALLENGE_DRAIN_LIMIT: u64 = 64 * 1024;
+    let mut drained = 0u64;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(SendError::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(SendError::Timeout);
+        }
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                drained = drained.saturating_add(chunk.len() as u64);
+                if drained > CHALLENGE_DRAIN_LIMIT {
+                    break;
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    drop(response);
     let value = HeaderValue::try_from(answer)
         .map_err(|_| SendError::HeaderValue("authorization".to_owned()))?;
     retry.headers_mut().insert(AUTHORIZATION, value);
-    *retry.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(SendError::Timeout);
+    }
+    *retry.timeout_mut() = Some(remaining);
     client.execute(retry).await.map_err(SendError::Transport)
 }
 
 /// The file name a spooled response lands under: the URL's last path
-/// segment, sanitised, or a plain default.
-fn spool_file_name(url: &str) -> String {
+/// segment, sanitised, keyed by a hash of the method and the full URL
+/// (query included). Two resources that merely share a last segment
+/// (`/a/report.pdf`, `/b/report.pdf`, `?id=1` vs `?id=2`) therefore
+/// spool to different files and keep separate resume state, while
+/// the same request interrupted and resent still finds its `.part`.
+fn spool_file_name(url: &str, method: &nyawit_core::domain::request::HttpMethod) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let name = path.rsplit('/').next().unwrap_or_default();
     let clean: String = name
@@ -467,9 +553,174 @@ fn spool_file_name(url: &str) -> String {
             }
         })
         .collect();
-    if clean.is_empty() || clean == "." || clean == ".." {
-        "response.bin".to_owned()
-    } else {
-        clean
+    let clean = clean.trim_matches('.');
+    let (stem, extension) = match clean.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+            (stem.to_owned(), format!(".{extension}"))
+        }
+        _ if clean.is_empty() => ("response".to_owned(), ".bin".to_owned()),
+        _ => (clean.to_owned(), String::new()),
+    };
+    // Keep the whole name comfortably inside filesystem limits; the
+    // hash, not the stem, is what distinguishes resources.
+    let stem: String = stem.chars().take(100).collect();
+    let extension: String = extension.chars().take(16).collect();
+    let key = large::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+        format!("{method:?}\n{url}").as_bytes(),
+    ));
+    format!("{stem}-{}{extension}", &key[..12])
+}
+
+/// A claim on one spool destination for the length of a send: the
+/// lock file's presence tells a concurrent send of the same URL to
+/// spool elsewhere instead of sharing (and corrupting) one `.part`.
+struct SpoolClaim(PathBuf);
+
+impl Drop for SpoolClaim {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Claims `dest` for this send, or a numbered sibling when another
+/// send already holds it. Best effort: a spool directory that cannot
+/// be created or written still returns `dest` unclaimed, so a small
+/// response that never spools does not fail over it.
+fn claim_spool_dest(dest: PathBuf) -> (PathBuf, Option<SpoolClaim>) {
+    if let Some(parent) = dest.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return (dest, None);
+    }
+    for index in 0..100u32 {
+        let candidate = if index == 0 {
+            dest.clone()
+        } else {
+            let stem = dest
+                .file_stem()
+                .map_or_else(|| "response".to_owned(), |s| s.to_string_lossy().into_owned());
+            let name = match dest.extension() {
+                Some(ext) => format!("{stem}-{index}.{}", ext.to_string_lossy()),
+                None => format!("{stem}-{index}"),
+            };
+            dest.with_file_name(name)
+        };
+        let mut lock_name = candidate
+            .file_name()
+            .unwrap_or_default()
+            .to_os_string();
+        lock_name.push(".spool.lock");
+        let lock = candidate.with_file_name(lock_name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(_) => return (candidate, Some(SpoolClaim(lock))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return (dest, None),
+        }
+    }
+    (dest, None)
+}
+
+/// The longest timeout a send may carry. A typed or imported
+/// `timeout_ms` can be astronomically large; `Instant + Duration`
+/// panics on overflow, so the value is clamped to something a
+/// transfer could plausibly need and the addition is checked.
+const MAX_TIMEOUT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+fn deadline_from(now: Instant, timeout: Duration) -> Instant {
+    let timeout = timeout.min(MAX_TIMEOUT);
+    now.checked_add(timeout)
+        .unwrap_or_else(|| now + Duration::from_secs(60))
+}
+
+/// Runs `future` inside the send's deadline, with the user's cancel
+/// racing it: whichever fires first ends the send, so no phase
+/// (connect, challenge drain, body spool, tus, token fetch) can
+/// outlive the timeout or ignore a cancel while blocked on the
+/// network. The cancel token is a plain flag, so it is polled.
+async fn race_deadline_cancel<F, T>(
+    deadline: Instant,
+    cancel: &nyawit_core::run::TransferCancel,
+    future: F,
+) -> Result<T, SendError>
+where
+    F: std::future::Future<Output = T>,
+{
+    if cancel.is_cancelled() {
+        return Err(SendError::Cancelled);
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(SendError::Timeout);
+    }
+    tokio::pin!(future);
+    let sleep = tokio::time::sleep(remaining);
+    tokio::pin!(sleep);
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut future => return Ok(result),
+            () = &mut sleep => return Err(SendError::Timeout),
+            () = tokio::time::sleep(Duration::from_millis(25)) => {
+                if cancel.is_cancelled() {
+                    return Err(SendError::Cancelled);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nyawit_core::domain::request::HttpMethod;
+
+    #[test]
+    fn spool_names_distinguish_urls_that_share_a_last_segment() {
+        let a = spool_file_name("https://x.test/a/report.pdf", &HttpMethod::Get);
+        let b = spool_file_name("https://x.test/b/report.pdf", &HttpMethod::Get);
+        let c = spool_file_name("https://x.test/a/report.pdf?id=2", &HttpMethod::Get);
+        let again = spool_file_name("https://x.test/a/report.pdf", &HttpMethod::Get);
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a, again, "the same request finds its resume file");
+        assert!(a.starts_with("report-") && a.ends_with(".pdf"), "{a}");
+        assert!(
+            spool_file_name("https://x.test/", &HttpMethod::Get).starts_with("response-")
+        );
+    }
+
+    #[test]
+    fn a_huge_timeout_clamps_instead_of_panicking() {
+        let now = Instant::now();
+        let deadline = deadline_from(now, Duration::from_millis(u64::MAX));
+        assert!(deadline > now);
+        assert!(deadline.duration_since(now) <= MAX_TIMEOUT);
+        assert_eq!(
+            deadline_from(now, Duration::from_secs(5)).duration_since(now),
+            Duration::from_secs(5)
+        );
+    }
+
+    #[test]
+    fn a_second_claim_on_one_spool_dest_gets_its_own_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "nyawit-spool-claim-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dest = dir.join("report-abc.pdf");
+        let (first, claim_one) = claim_spool_dest(dest.clone());
+        let (second, claim_two) = claim_spool_dest(dest.clone());
+        assert_eq!(first, dest);
+        assert_ne!(second, dest, "concurrent sends must not share a .part");
+        drop(claim_one);
+        drop(claim_two);
+        let (third, _claim_three) = claim_spool_dest(dest.clone());
+        assert_eq!(third, dest, "the claim is released after the send");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
