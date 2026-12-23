@@ -33,6 +33,10 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             icons::dot(status_color),
             text(if ws.connected {
                 "Connected"
+            } else if ws.connecting && ws.notice.is_some() {
+                "Reconnecting…"
+            } else if ws.connecting {
+                "Connecting…"
             } else {
                 "Disconnected"
             })
@@ -44,6 +48,20 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .align_y(Alignment::Center),
     )
     .padding([4, 12]);
+    let status_bar = if let Some(notice) = &ws.notice {
+        container(
+            column![
+                status_bar,
+                text(notice.as_str())
+                    .size(TEXT_CAPTION)
+                    .color(Palette::accent()),
+            ]
+            .spacing(2),
+        )
+        .padding([0, 12])
+    } else {
+        container(status_bar)
+    };
 
     let mut feed = column![].spacing(4).padding([8, 10]);
     let hidden = ws.messages.len().saturating_sub(FEED_SHOWN);

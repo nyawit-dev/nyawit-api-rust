@@ -51,6 +51,7 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             tab.sse.connecting = true;
             tab.sse.connected = false;
             tab.sse.error = None;
+            tab.sse.notice = None;
             tab.sse.events.clear();
         }
         SseMsg::Disconnect => {
@@ -61,6 +62,23 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             if let Some(tab) = live_tab(state, &tab_id, generation) {
                 tab.sse.connecting = false;
                 tab.sse.connected = true;
+                tab.sse.notice = None;
+            }
+        }
+        SseMsg::Reconnecting {
+            tab_id,
+            generation,
+            attempt,
+            delay_ms,
+            reason,
+        } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation) {
+                tab.sse.connected = false;
+                tab.sse.connecting = true;
+                tab.sse.notice = Some(format!(
+                    "Reconnecting (attempt {attempt} in {}s): {reason}",
+                    (delay_ms as f64 / 1000.0).max(0.1)
+                ));
             }
         }
         SseMsg::EventReceived {
@@ -109,6 +127,7 @@ fn live_tab<'a>(
 fn disconnect(tab: &mut RequestTabState) {
     tab.sse.connected = false;
     tab.sse.connecting = false;
+    tab.sse.notice = None;
     if let Some(cancel) = tab.sse.cancel.take() {
         cancel.cancel();
     }
@@ -274,6 +293,48 @@ mod tests {
         );
         let sse = &state.tabs.active_tab().sse;
         assert!(!sse.connected && !sse.connecting && sse.error.is_none());
+    }
+
+    #[test]
+    fn reconnecting_shows_a_notice_and_connected_clears_it() {
+        let dir = TempDir::new("sse-reconnect");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("sse://example.com/s".to_owned());
+        send(&mut state, SseMsg::Connect);
+        let tab_id = state.tabs.active_tab().id.clone();
+        let generation = state.tabs.active_tab().sse.generation;
+        send(
+            &mut state,
+            SseMsg::Connected {
+                tab_id: tab_id.clone(),
+                generation,
+            },
+        );
+        send(
+            &mut state,
+            SseMsg::Reconnecting {
+                tab_id: tab_id.clone(),
+                generation,
+                attempt: 2,
+                delay_ms: 500,
+                reason: "the server closed the stream".into(),
+            },
+        );
+        let sse = &state.tabs.active_tab().sse;
+        assert!(sse.connecting && !sse.connected);
+        assert!(
+            sse.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("attempt 2")),
+            "{:?}",
+            sse.notice
+        );
+        send(&mut state, SseMsg::Connected { tab_id, generation });
+        let sse = &state.tabs.active_tab().sse;
+        assert!(sse.connected && sse.notice.is_none());
     }
 
     #[test]

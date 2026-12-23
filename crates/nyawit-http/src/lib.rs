@@ -19,5 +19,8 @@ pub use client::{
     try_build_client_with_proxy,
 };
 pub use nyawit_core::jwt::{make_jwt, make_jwt_at};
-pub use oauth::{TokenResponse, exchange_code, refresh, run_browser_flow};
+pub use oauth::{
+    OAuthError, OAuthErrorKind, TokenResponse, derive_revocation_url, exchange_code, refresh,
+    refresh_classified, refresh_with_retry, revoke, run_browser_flow,
+};
 pub use transport::ReqwestTransport;

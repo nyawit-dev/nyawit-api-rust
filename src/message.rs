@@ -741,6 +741,13 @@ pub enum RequestMsg {
     /// failed. Delivered wrapped in `ForTab` for the tab that asked, so a
     /// tab switch while the browser is open cannot land the token elsewhere.
     OAuthTokenReceived(Result<nyawit_core::oauth::TokenResponse, String>),
+    /// The revocation URL field changed (empty = derive from token URL).
+    OAuthRevocationUrlChanged(String),
+    /// Revoke the tab's OAuth2 tokens at the revocation endpoint.
+    OAuthRevoke,
+    /// Result of `OAuthRevoke`, delivered `ForTab`-wrapped like the
+    /// browser flow's result.
+    OAuthRevoked(Result<(), String>),
 }
 
 /// The protocol a tab speaks. There is no persisted field for it: the tab's
@@ -976,6 +983,14 @@ pub enum WsMsg {
     Disconnected {
         tab_id: String,
     },
+    /// The socket dropped and is redialling after `delay_ms`; the tab
+    /// stays in its connecting state meanwhile.
+    Reconnecting {
+        tab_id: String,
+        attempt: u32,
+        delay_ms: u64,
+        reason: String,
+    },
     Error {
         tab_id: String,
         error: String,
@@ -1015,6 +1030,15 @@ pub enum SseMsg {
         generation: u64,
         error: Option<String>,
     },
+    /// The stream dropped and is redialling after `delay_ms` (with
+    /// `Last-Event-ID` when the server sent ids).
+    Reconnecting {
+        tab_id: String,
+        generation: u64,
+        attempt: u32,
+        delay_ms: u64,
+        reason: String,
+    },
 }
 
 // ── gRPC ──────────────────────────────────────────────────────────────────────
@@ -1052,6 +1076,25 @@ pub enum GrpcMsg {
         tab_id: String,
         generation: u64,
         result: Result<String, String>,
+    },
+    /// The local schema path field changed (empty = reflection).
+    SchemaPathChanged(String),
+    /// Send the editor's request messages again on the live stream.
+    SendStreamMessage,
+    /// Half-close the live stream's request side.
+    HalfCloseStream,
+    /// The streaming call is live; its handle lands here so Send /
+    /// Half-close / Cancel can reach it.
+    StreamStarted {
+        tab_id: String,
+        generation: u64,
+        handle: std::sync::Arc<crate::services::grpc::GrpcStreamHandle>,
+    },
+    /// One event from the streaming call.
+    StreamEvent {
+        tab_id: String,
+        generation: u64,
+        event: crate::services::grpc::GrpcStreamEvent,
     },
 }
 

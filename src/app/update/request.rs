@@ -458,9 +458,96 @@ fn oauth_get_token(state: &mut AppState) -> Task<Message> {
     )
 }
 
+/// Revokes the active tab's OAuth2 tokens (refresh first, then access)
+/// at the revocation endpoint: the field's URL when typed, else the
+/// one derived from the token URL (`/token` → `/revoke`). Success
+/// clears both tokens on the tab; failure keeps them and says why.
+fn oauth_revoke(state: &mut AppState) -> Task<Message> {
+    use crate::domain::request::AuthType;
+    let tab = state.tabs.active_tab();
+    if tab.auth_type != AuthType::OAuth2 {
+        state.status_message =
+            Some("Revoke is only available with OAuth 2.0 auth selected.".to_owned());
+        return Task::none();
+    }
+    if tab.oauth_in_flight {
+        state.status_message =
+            Some("An OAuth2 operation is already running for this tab.".to_owned());
+        return Task::none();
+    }
+    let revocation_url = if tab.oauth_revocation_url.trim().is_empty() {
+        match nyawit_http::oauth::derive_revocation_url(&tab.oauth_token_url) {
+            Some(url) => url,
+            None => {
+                state.status_message = Some(
+                    "Can't derive a revocation URL from the Access Token URL —                      fill in the Revocation URL field."
+                        .to_owned(),
+                );
+                return Task::none();
+            }
+        }
+    } else {
+        tab.oauth_revocation_url.trim().to_owned()
+    };
+    let refresh_token = tab.oauth_refresh_token.clone();
+    let access_token = tab.oauth_access_token.clone();
+    if refresh_token.is_empty() && access_token.is_empty() {
+        state.status_message = Some("No OAuth2 tokens to revoke on this request.".to_owned());
+        return Task::none();
+    }
+    let client_id = tab.oauth_client_id.trim().to_owned();
+    let client_secret =
+        (!tab.oauth_client_secret.is_empty()).then(|| tab.oauth_client_secret.clone());
+    let tab_id = tab.id.clone();
+    let client = match state.http() {
+        Ok(client) => client.clone(),
+        Err(err) => {
+            state.status_message = Some(format!("Couldn't set up the HTTP client: {err}"));
+            return Task::none();
+        }
+    };
+    state.tabs.active_tab_mut().oauth_in_flight = true;
+    state.status_message = Some("Revoking OAuth2 tokens…".to_owned());
+    Task::perform(
+        async move {
+            // Refresh first: revoking it usually takes the access
+            // tokens with it; the access revoke after is belt and braces.
+            nyawit_http::oauth::revoke(
+                &client,
+                &revocation_url,
+                &refresh_token,
+                Some("refresh_token"),
+                &client_id,
+                client_secret.as_deref(),
+            )
+            .await
+            .map_err(|err| err.message)?;
+            nyawit_http::oauth::revoke(
+                &client,
+                &revocation_url,
+                &access_token,
+                Some("access_token"),
+                &client_id,
+                client_secret.as_deref(),
+            )
+            .await
+            .map_err(|err| err.message)
+        },
+        move |result| {
+            Message::Request(RequestMsg::ForTab(
+                tab_id.clone(),
+                Box::new(RequestMsg::OAuthRevoked(result)),
+            ))
+        },
+    )
+}
+
 fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     if matches!(msg, RequestMsg::OAuthGetToken) {
         return oauth_get_token(state);
+    }
+    if matches!(msg, RequestMsg::OAuthRevoke) {
+        return oauth_revoke(state);
     }
     if matches!(msg, RequestMsg::GraphQLFetchSchema) {
         return graphql_fetch_schema(state);
@@ -1023,7 +1110,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     // `None` when the provider stated no lifetime, which also
                     // clears a stale expiry from the token this one replaces.
                     let now_epoch_seconds =
-                        u64::try_from(nyawit_core::time::now_millis()).unwrap_or_default();
+                        u64::try_from(nyawit_core::time::now_millis() / 1000).unwrap_or_default();
                     tab.oauth_expires_at = nyawit_core::oauth::expires_at_epoch_seconds(
                         token.expires_in,
                         now_epoch_seconds,
@@ -1034,6 +1121,31 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 }
                 Err(err) => {
                     state.status_message = Some(format!("OAuth2 sign-in failed: {err}"));
+                }
+            }
+        }
+        RequestMsg::OAuthRevocationUrlChanged(v) => {
+            tab.oauth_revocation_url = v;
+        }
+        RequestMsg::OAuthRevoke => {
+            // Handled before the tab borrow in `apply` (see
+            // `oauth_revoke`); reaching here means it arrived
+            // ForTab-wrapped, which the UI never sends.
+            let _ = tab;
+        }
+        RequestMsg::OAuthRevoked(result) => {
+            tab.oauth_in_flight = false;
+            match result {
+                Ok(()) => {
+                    tab.oauth_access_token.clear();
+                    tab.oauth_refresh_token.clear();
+                    tab.oauth_expires_at = None;
+                    tab.modified = true;
+                    state.status_message =
+                        Some("OAuth2 tokens revoked and cleared from this request.".to_owned());
+                }
+                Err(err) => {
+                    state.status_message = Some(format!("OAuth2 revoke failed: {err}"));
                 }
             }
         }
@@ -1090,12 +1202,14 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
             tab.ws.connecting = true;
             tab.ws.connected = false;
+            tab.ws.notice = None;
             tab.ws.messages.clear();
         }
         RequestMsg::WsDisconnect => {
             tab.ws.outgoing_tx = None;
             tab.ws.connected = false;
             tab.ws.connecting = false;
+            tab.ws.notice = None;
         }
         RequestMsg::WsSend => {
             if let Some(tx) = tab.ws.outgoing_tx.clone() {

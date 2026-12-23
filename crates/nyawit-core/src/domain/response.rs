@@ -27,6 +27,18 @@ pub struct HttpResponse {
     /// The redirects followed to get here, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redirects: Vec<Redirect>,
+    /// Attempts made, counting retries (`1` = no retry happened).
+    #[serde(default = "one_attempt", skip_serializing_if = "is_one_attempt")]
+    pub attempts: u32,
+}
+
+fn one_attempt() -> u32 {
+    1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_one_attempt(attempts: &u32) -> bool {
+    *attempts <= 1
 }
 
 /// A redirect that was followed.

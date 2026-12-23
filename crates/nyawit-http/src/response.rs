@@ -66,6 +66,7 @@ pub(crate) async fn read(response: reqwest::Response, limit: usize) -> Result<Re
         truncated: size.decoded > limit,
         size,
         redirects: Vec::new(),
+        attempts: 1,
     })
 }
 

@@ -2,12 +2,16 @@
 //!
 //! Deliberately thin: it re-exports the engine's discovered-schema types,
 //! translates the tab's `grpc://`/`grpcs://` URL scheme to the host[:port]
-//! + TLS pair the engine takes, and forwards discover/call. The engine
-//!
-//!   builds its own tonic channel from that pair (no reqwest client), and
-//!   discovers the schema by server reflection on every operation.
+//! + TLS pair the engine takes, builds the engine options from the tab's
+//! local-schema path and the app's TLS settings (custom CA and mTLS
+//! identity are shared with HTTP), and forwards discover/call/stream.
 
-pub use nyawit_http::grpc::{GrpcMethod, GrpcService};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub use nyawit_http::grpc::{
+    GrpcMethod, GrpcOptions, GrpcSchema, GrpcService, GrpcStreamEvent, GrpcStreamHandle,
+};
 
 /// The endpoint and TLS flag for `url`: `grpcs://` strips to its host[:port]
 /// with TLS on, `grpc://` with TLS off (case-insensitively, leading spaces
@@ -28,8 +32,7 @@ pub fn endpoint_and_tls(url: &str) -> (String, bool) {
     }
 }
 
-/// Whether a method streams in either direction (listed by discovery, but
-/// not callable yet — the engine refuses those too).
+/// Whether a method streams in either direction.
 pub fn is_streaming(method: &GrpcMethod) -> bool {
     method.client_streaming || method.server_streaming
 }
@@ -44,9 +47,69 @@ pub fn method_label(method: &GrpcMethod) -> String {
     }
 }
 
-/// Lists the services/methods the server at `endpoint` exposes (reflection).
-pub async fn discover(endpoint: String, tls: bool) -> Result<Vec<GrpcService>, String> {
-    nyawit_http::grpc::discover_services(endpoint, tls).await
+/// Engine options from the tab's schema path and the app's TLS settings.
+///
+/// An empty schema path means server reflection. A `.proto` path (or
+/// several, separated by `;`) is compiled locally; anything else is
+/// read as a descriptor set. The custom CA / client identity configured
+/// for HTTP in Settings apply to gRPC too, so an internal-CA server is
+/// reachable without disabling verification anywhere.
+pub fn options(
+    schema_path: &str,
+    tls: &crate::services::http::TlsOptions,
+) -> Result<GrpcOptions, String> {
+    let schema = schema_from_path(schema_path)?;
+    let read = |path: &Option<PathBuf>, what: &str| -> Result<Option<Vec<u8>>, String> {
+        match path {
+            None => Ok(None),
+            Some(path) => std::fs::read(path)
+                .map(Some)
+                .map_err(|err| format!("cannot read {what} '{}': {err}", path.display())),
+        }
+    };
+    Ok(GrpcOptions {
+        schema,
+        ca_cert_pem: read(&tls.ca_cert_path, "CA certificate")?,
+        client_cert_pem: read(&tls.client_cert_path, "client certificate")?,
+        client_key_pem: read(&tls.client_key_path, "client key")?,
+        ..GrpcOptions::default()
+    })
+}
+
+fn schema_from_path(schema_path: &str) -> Result<GrpcSchema, String> {
+    let trimmed = schema_path.trim();
+    if trimmed.is_empty() {
+        return Ok(GrpcSchema::Reflection);
+    }
+    let paths: Vec<PathBuf> = trimmed
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if paths.iter().all(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("proto"))
+    }) {
+        return Ok(GrpcSchema::ProtoFiles(paths));
+    }
+    if paths.len() > 1 {
+        return Err("Give one descriptor set file, or .proto files separated by ';'".into());
+    }
+    let path = &paths[0];
+    let bytes = std::fs::read(path)
+        .map_err(|err| format!("cannot read the descriptor set '{}': {err}", path.display()))?;
+    Ok(GrpcSchema::DescriptorSet(bytes))
+}
+
+/// Lists the services/methods the server at `endpoint` exposes, or the
+/// local schema describes when `options` carries one.
+pub async fn discover(
+    endpoint: String,
+    tls: bool,
+    options: &GrpcOptions,
+) -> Result<Vec<GrpcService>, String> {
+    nyawit_http::grpc::discover_services_with(endpoint, tls, options).await
 }
 
 /// Calls the unary `service`/`method` with `request_json`, returning the
@@ -58,8 +121,45 @@ pub async fn call(
     method: &str,
     request_json: &str,
     metadata: Vec<(String, String)>,
+    options: &GrpcOptions,
 ) -> Result<String, String> {
-    nyawit_http::grpc::call_unary(endpoint, tls, service, method, request_json, metadata).await
+    nyawit_http::grpc::call_unary_with(
+        endpoint,
+        tls,
+        service,
+        method,
+        request_json,
+        metadata,
+        options,
+    )
+    .await
+}
+
+/// Starts a streaming call; see `nyawit_http::grpc::start_stream`.
+pub async fn start_stream(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    metadata: Vec<(String, String)>,
+    options: &GrpcOptions,
+) -> Result<
+    (
+        Arc<GrpcStreamHandle>,
+        tokio::sync::mpsc::Receiver<GrpcStreamEvent>,
+    ),
+    String,
+> {
+    let (handle, events) =
+        nyawit_http::grpc::start_stream(endpoint, tls, service, method, metadata, options, 16, 64)
+            .await?;
+    Ok((Arc::new(handle), events))
+}
+
+/// The request messages an editor text carries (array, NDJSON, or one
+/// object), as the streaming call feeds them.
+pub fn request_messages(text: &str) -> Result<Vec<String>, String> {
+    nyawit_http::grpc::parse_request_messages(text)
 }
 
 #[cfg(test)]
@@ -113,5 +213,20 @@ mod tests {
         );
         assert!(is_streaming(&method("Chat", true, false)));
         assert!(!is_streaming(&method("SayHello", false, false)));
+    }
+
+    #[test]
+    fn schema_paths_pick_reflection_proto_or_descriptor() {
+        assert_eq!(schema_from_path("").unwrap(), GrpcSchema::Reflection);
+        assert_eq!(schema_from_path("  ").unwrap(), GrpcSchema::Reflection);
+        assert_eq!(
+            schema_from_path("api/echo.proto; api/types.proto").unwrap(),
+            GrpcSchema::ProtoFiles(vec![
+                PathBuf::from("api/echo.proto"),
+                PathBuf::from("api/types.proto"),
+            ])
+        );
+        assert!(schema_from_path("missing.desc").is_err());
+        assert!(schema_from_path("a.desc;b.desc").is_err());
     }
 }

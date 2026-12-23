@@ -42,6 +42,10 @@ pub struct RunOutcome {
     /// `0` when no response came back.
     pub status: u16,
     pub duration_ms: u64,
+    /// Attempts made, counting retries under the measured retry policy
+    /// (idempotent methods only, transient statuses/connection
+    /// failures, inside the request timeout).
+    pub attempts: u32,
     /// Why nothing came back, or why a script didn't run to the end.
     pub error: Option<String>,
     pub tests: Vec<TestOutcome>,
@@ -114,6 +118,7 @@ impl RunOutcome {
             url: redact_url(&run.url),
             status: response.status,
             duration_ms: response.duration_ms,
+            attempts: response.attempts.max(1),
             passed: error.is_none()
                 && response.status > 0
                 && response.status < 400
@@ -382,6 +387,7 @@ fn result_json(outcome: &RunOutcome) -> serde_json::Value {
             "status": outcome.status,
             "responseTime": outcome.duration_ms,
             "duration": outcome.duration_ms,
+            "attempts": outcome.attempts,
         },
         "error": outcome.error,
         "status": if outcome.passed { "pass" } else { "fail" },
@@ -513,7 +519,11 @@ fn html_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::R
             let duration = if outcome.status == 0 {
                 String::new()
             } else {
-                format!("{} ms", outcome.duration_ms)
+                if outcome.attempts > 1 {
+                    format!("{} ms · {} attempts", outcome.duration_ms, outcome.attempts)
+                } else {
+                    format!("{} ms", outcome.duration_ms)
+                }
             };
             let (class, result) = if outcome.passed {
                 ("pass", "PASS")
@@ -846,6 +856,7 @@ mod tests {
             url: "https://x.io/items".into(),
             status,
             duration_ms: 12,
+            attempts: 1,
             passed: error.is_none() && status > 0 && status < 400 && tests.iter().all(|t| t.passed),
             error,
             tests,

@@ -441,9 +441,35 @@ pub fn view<'a>(
                         "A token is fetched from the Access Token URL when sent, unless a saved Access Token is still valid",
                     ));
             }
+            fields = fields
+                .push(labeled_input(
+                    settings,
+                    "Revocation URL",
+                    "Optional: derived from Access Token URL (/token → /revoke)",
+                    &tab.oauth_revocation_url,
+                    |s| Message::Request(RequestMsg::OAuthRevocationUrlChanged(s)),
+                ))
+                .push(
+                    row![
+                        Space::new().width(LABEL_WIDTH),
+                        button(text("Revoke tokens").size(TEXT_SM))
+                            .on_press_maybe(
+                                (!tab.oauth_in_flight
+                                    && (!tab.oauth_access_token.is_empty()
+                                        || !tab.oauth_refresh_token.is_empty()))
+                                .then_some(Message::Request(RequestMsg::OAuthRevoke)),
+                            )
+                            .style(styles::ghost_button)
+                            .padding([5, 10]),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
             fields
                 .push(hint(
-                    "Sent as  Authorization: Bearer <access token> when one is set",
+                    "Sent as  Authorization: Bearer <access token> when one is set. \
+                     A refresh token is traded automatically when the access token expires; \
+                     if the provider rejects it, it is cleared and you sign in again.",
                 ))
                 .into()
         }

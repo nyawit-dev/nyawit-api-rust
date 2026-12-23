@@ -1,6 +1,6 @@
 use iced::{
     Alignment, Element, Length,
-    widget::{Space, column, container, pick_list, row, text},
+    widget::{Space, column, container, pick_list, row, text, text_input},
 };
 
 use crate::{
@@ -25,8 +25,10 @@ const RESPONSE_PREVIEW_BYTES: usize = 64 * 1024;
 /// feed: one toolbar (service and method pickers, Discover, Call), then a
 /// bordered Request JSON panel and a bordered Response panel sharing the
 /// remaining height. No HTTP request tabs or second response pane below —
-/// a gRPC tab is not an HTTP request. Streaming methods are listed
-/// (marked) but Call refuses them with an explanation.
+/// a gRPC tab is not an HTTP request. Streaming methods are marked in
+/// the picker and run live: messages append to the response panel, and
+/// while a client/bidirectional stream is open Send feeds the editor's
+/// messages again and Half-close ends the request side.
 pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let grpc = &tab.grpc;
     let tokens = Palette::tokens();
@@ -81,6 +83,25 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     ]
     .spacing(10)
     .align_y(Alignment::Start);
+    if grpc.calling && grpc.stream_handle.is_some() {
+        toolbar = toolbar
+            .push(
+                column![
+                    Space::new().height(TEXT_CAPTION + 4.0),
+                    button(tokens, "Send", Variant::Secondary, Size::Large)
+                        .on_press(Message::Grpc(GrpcMsg::SendStreamMessage)),
+                ]
+                .spacing(0),
+            )
+            .push(
+                column![
+                    Space::new().height(TEXT_CAPTION + 4.0),
+                    button(tokens, "Half-close", Variant::Secondary, Size::Large)
+                        .on_press(Message::Grpc(GrpcMsg::HalfCloseStream)),
+                ]
+                .spacing(0),
+            );
+    }
     if busy {
         toolbar = toolbar.push(
             column![
@@ -101,12 +122,25 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             Palette::text_muted(),
         )
     } else if grpc.calling {
-        ("Calling the method…".to_owned(), Palette::text_muted())
+        (
+            if grpc.stream_handle.is_some() || grpc.stream_messages > 0 {
+                format!(
+                    "Streaming… {} response message(s) so far",
+                    grpc.stream_messages
+                )
+            } else {
+                "Calling the method…".to_owned()
+            },
+            Palette::text_muted(),
+        )
     } else if let Some(method) = grpc.selected_method_info() {
         if grpc_service::is_streaming(method) {
             (
-                "Streaming method — calls are not supported yet.".to_owned(),
-                Palette::error(),
+                format!(
+                    "{} → {} · streaming (editor: one object, a JSON array, or one object per line)",
+                    method.input_type, method.output_type
+                ),
+                Palette::text_subtle(),
             )
         } else {
             (
@@ -116,7 +150,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         }
     } else if grpc.services.is_empty() {
         (
-            "Discover reads the services this endpoint offers.".to_owned(),
+            "Discover reads the services this endpoint offers (reflection), or the local schema below.".to_owned(),
             Palette::text_subtle(),
         )
     } else {
@@ -188,11 +222,33 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     };
     let response_panel = panel("Response", response_body).height(Length::FillPortion(3));
 
+    let schema_row = row![
+        text("Local schema")
+            .size(TEXT_CAPTION)
+            .color(Palette::text_muted()),
+        text_input(
+            "Optional: path/to/service.proto (several separated by ;) or a descriptor set — empty uses reflection",
+            &grpc.schema_path,
+        )
+        .on_input(|path| Message::Grpc(GrpcMsg::SchemaPathChanged(path)))
+        .size(TEXT_SM)
+        .padding([7, 10])
+        .width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
     container(
-        column![toolbar, status_line, request_panel, response_panel]
-            .spacing(10)
-            .padding([12, 16])
-            .height(Length::Fill),
+        column![
+            toolbar,
+            schema_row,
+            status_line,
+            request_panel,
+            response_panel
+        ]
+        .spacing(10)
+        .padding([12, 16])
+        .height(Length::Fill),
     )
     .width(Length::Fill)
     .height(Length::Fill)

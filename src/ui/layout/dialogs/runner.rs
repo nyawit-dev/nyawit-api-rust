@@ -254,7 +254,11 @@ fn outcome_row<'a>(t: &'a Tokens, outcome: &RunOutcome) -> Element<'a, Message> 
     } else {
         outcome.status.to_string()
     };
-    let duration = format!("{} ms", outcome.duration_ms);
+    let duration = if outcome.attempts > 1 {
+        format!("{} ms · {} attempts", outcome.duration_ms, outcome.attempts)
+    } else {
+        format!("{} ms", outcome.duration_ms)
+    };
     let (result, result_color) = if outcome.passed {
         ("PASS", t.status.success)
     } else {
@@ -356,6 +360,7 @@ mod tests {
             url: "https://x.io/items?a&b".into(),
             status: 200,
             duration_ms: 12,
+            attempts: 1,
             error: None,
             tests: vec![TestOutcome {
                 name: "ok".into(),

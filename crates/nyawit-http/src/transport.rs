@@ -31,9 +31,85 @@ impl HttpTransport for ReqwestTransport {
         request: ResolvedRequest<'_>,
         options: &SendOptions,
     ) -> Result<Response, TransportError> {
-        exchange(&self.client, request, options)
-            .await
-            .map_err(|e| TransportError::new(e.to_string()))
+        let (result, attempts) = exchange(&self.client, request, options).await;
+        result.map_err(|e| TransportError::with_attempts(e.to_string(), attempts))
+    }
+}
+
+/// Sends `request` under `options.retry`: transient statuses and
+/// connection failures are retried with measured backoff (see
+/// [`nyawit_core::retry::RetryPolicy`]), all inside the one
+/// `options.timeout` deadline — a wait that would cross it ends the
+/// retrying and the last outcome stands. Returns the outcome and how
+/// many attempts were made. The request is cloned for a possible retry
+/// only when the policy could actually resend it.
+async fn exchange(
+    client: &Client,
+    mut request: ResolvedRequest<'_>,
+    options: &SendOptions,
+) -> (Result<Response, SendError>, u32) {
+    let policy = options.retry.clone().normalized();
+    let deadline = Instant::now() + options.timeout;
+    let may_retry = policy.max_attempts > 1 && policy.method_may_retry(&request.method);
+    let seed = u64::from_le_bytes(
+        nyawit_core::oauth::random_bytes()[..8]
+            .try_into()
+            .unwrap_or_default(),
+    );
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let spare = may_retry.then(|| request.clone());
+        let result = exchange_once(client, request, options, deadline).await;
+        let retry_after = match &result {
+            Ok(response) if policy.status_may_retry(response.status) => {
+                response.headers.get("retry-after").and_then(|value| {
+                    let now =
+                        u64::try_from(nyawit_core::time::now_millis() / 1000).unwrap_or_default();
+                    nyawit_core::retry::parse_retry_after(value, now)
+                })
+            }
+            Ok(_) => {
+                return (
+                    result.map(|mut r| {
+                        r.attempts = attempt;
+                        r
+                    }),
+                    attempt,
+                );
+            }
+            Err(error) if error.retryable() => None,
+            Err(_) => return (result, attempt),
+        };
+        let Some(spare) = spare else {
+            return (
+                result.map(|mut r| {
+                    r.attempts = attempt;
+                    r
+                }),
+                attempt,
+            );
+        };
+        let Some(wait) = policy.delay_after(attempt, retry_after, seed) else {
+            return (
+                result.map(|mut r| {
+                    r.attempts = attempt;
+                    r
+                }),
+                attempt,
+            );
+        };
+        if Instant::now() + wait >= deadline {
+            return (
+                result.map(|mut r| {
+                    r.attempts = attempt;
+                    r
+                }),
+                attempt,
+            );
+        }
+        tokio::time::sleep(wait).await;
+        request = spare;
     }
 }
 
@@ -42,12 +118,12 @@ impl HttpTransport for ReqwestTransport {
 /// before the first send; an `OAuth2` client-credentials/password grant
 /// fetches its token first when the saved one is missing or expired;
 /// Digest and NTLM answer their 401 challenge once per hop.
-async fn exchange(
+async fn exchange_once(
     client: &Client,
     request: ResolvedRequest<'_>,
     options: &SendOptions,
+    deadline: Instant,
 ) -> Result<Response, SendError> {
-    let deadline = Instant::now() + options.timeout;
     let Built {
         request: mut next,
         mut auth,

@@ -37,7 +37,7 @@ async fn binary_frames_arrive_with_their_bytes() {
     while received.len() < 3 {
         received.push(timeout(PATIENCE, events.recv()).await.unwrap().unwrap());
     }
-    assert!(matches!(received[0], WsEvent::Connected));
+    assert!(matches!(received[0], WsEvent::Connected { attempt: 1 }));
     assert!(matches!(&received[1], WsEvent::Binary(data) if data == &[0, 159, 146, 150]));
     assert!(matches!(&received[2], WsEvent::Text(text) if text == "after"));
     drop(server.await.unwrap());
@@ -54,7 +54,13 @@ async fn dropping_the_handle_sends_a_close_frame_and_ends_the_connection() {
         (first, after)
     });
 
-    let (handle, events) = connect(url).await.unwrap();
+    let (handle, mut events) = connect(url).await.unwrap();
+    // Dialing is asynchronous now; wait until the socket is live so
+    // the drop really closes an established connection.
+    assert!(matches!(
+        timeout(PATIENCE, events.recv()).await.unwrap().unwrap(),
+        WsEvent::Connected { attempt: 1 }
+    ));
     drop((handle, events));
 
     let (first, after) = server.await.unwrap();
