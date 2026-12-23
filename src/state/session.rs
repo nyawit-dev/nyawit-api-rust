@@ -152,10 +152,12 @@ pub struct AppSession {
     /// before grants were recorded, which therefore also read off.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extension_grants: BTreeMap<String, Vec<String>>,
-    /// Extensions panel local model: custom stores and marketplace
-    /// installs with their pins, kept previous versions and
-    /// approved permission sets. Absent means only the official
-    /// store and nothing installed from it.
+    /// Extensions panel state: the `nyawit-extensions` core
+    /// registries (stores, catalog cache, installed records with
+    /// pins, kept previous versions and approved permission
+    /// sets). Absent means only the official store with its
+    /// sample catalog and nothing installed from it. Sessions
+    /// saved by the previous local model are migrated on load.
     #[serde(
         default,
         skip_serializing_if = "crate::ui::sidebar::extensions::ExtUiState::is_default"

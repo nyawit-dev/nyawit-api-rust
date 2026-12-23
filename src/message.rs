@@ -332,7 +332,9 @@ pub enum SidebarMsg {
     ExtensionTabChanged(crate::ui::sidebar::extensions::ExtTab),
     /// Choose which version of a marketplace extension to install
     /// (extension id, version), before installing.
-    ExtensionVersionChosen(String, String),
+    ExtensionVersionChosen(String, nyawit_extensions::Version),
+    /// Close the extension detail in the main area.
+    ExtensionDetailClosed,
     /// Ask to install this marketplace extension at the chosen
     /// version; opens the permission approval in its detail.
     ExtensionInstallAsked(String),
@@ -346,11 +348,15 @@ pub enum SidebarMsg {
     ExtensionConfirmConfirmed,
     /// Cancel the pending confirmation; nothing changes.
     ExtensionConfirmCancelled,
-    /// Enable/disable an installed marketplace extension.
-    ExtensionMarketToggled(String),
+    // No enable/disable message for installed marketplace
+    // extensions yet: their switch renders disabled while
+    // download/activation is not connected, rather than flipping
+    // a choice that does nothing.
     /// Pin/unpin an installed extension to its current version.
     ExtensionPinToggled(String),
-    /// Roll an installed extension back to its kept previous version.
+    /// Ask to roll an installed extension back to its kept
+    /// previous version; opens the same permission approval as
+    /// install/update for the version landed on.
     ExtensionRollback(String),
     /// The Add Store form's name field.
     ExtensionStoreNameChanged(String),
@@ -360,6 +366,9 @@ pub enum SidebarMsg {
     ExtensionStoreAdded,
     /// Ask to remove this custom store (the official store stays).
     ExtensionStoreRemoveAsked(String),
+    /// Enable/disable a store (the official store included; a
+    /// disabled store offers nothing in the marketplace).
+    ExtensionStoreToggled(String),
     /// Dismiss the Extensions panel notice line.
     ExtensionNoticeDismissed,
     /// Delete the one history entry with this id.

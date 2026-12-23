@@ -38,7 +38,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::ExtensionQueryChanged(query) => state.sidebar.extension_query = query,
         SidebarMsg::ExtensionSelected(id) => {
             if crate::ui::sidebar::extensions::builtin(&id).is_some()
-                || crate::ui::sidebar::extensions::market_entry(&id).is_some()
+                || state.extension_ui.market_entry(&id).is_some()
+                || state.extension_ui.installed(&id).is_some()
             {
                 state.sidebar.extension_selected = Some(id);
             }
@@ -51,13 +52,14 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionUninstallAsked(_)
         | SidebarMsg::ExtensionConfirmConfirmed
         | SidebarMsg::ExtensionConfirmCancelled
-        | SidebarMsg::ExtensionMarketToggled(_)
         | SidebarMsg::ExtensionPinToggled(_)
         | SidebarMsg::ExtensionRollback(_)
         | SidebarMsg::ExtensionStoreNameChanged(_)
         | SidebarMsg::ExtensionStoreUrlChanged(_)
         | SidebarMsg::ExtensionStoreAdded
         | SidebarMsg::ExtensionStoreRemoveAsked(_)
+        | SidebarMsg::ExtensionStoreToggled(_)
+        | SidebarMsg::ExtensionDetailClosed
         | SidebarMsg::ExtensionNoticeDismissed => extensions::handle(state, msg),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
         SidebarMsg::HistoryPruned(days) => history::prune(state, days),

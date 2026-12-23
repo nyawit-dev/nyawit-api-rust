@@ -593,7 +593,7 @@ pub struct SidebarState {
     pub extension_tab: ExtTab,
     /// Version chosen for install, as (extension id, version);
     /// `None` means the latest.
-    pub extension_version_choice: Option<(String, String)>,
+    pub extension_version_choice: Option<(String, nyawit_extensions::Version)>,
     /// Install/update/uninstall/store-removal awaiting confirmation.
     pub extension_confirm: Option<ExtConfirm>,
     /// Add Store form drafts and its validation error.

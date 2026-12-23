@@ -152,9 +152,10 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         })
         .collect();
     // Stores and marketplace installs, repaired the same way the
-    // switches above are: the official store always exists, a
-    // custom store cannot forge being built-in, and installs of
-    // extensions (or versions) this build does not list drop out.
+    // switches above are: the official store always exists
+    // unmodified and a custom store cannot forge being official,
+    // but an installed record is never dropped just because the
+    // current catalog no longer lists its extension or version.
     state.extension_ui = sess.extension_ui.clone().sanitized();
     state.theme_idx = sess.theme_idx;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
