@@ -68,10 +68,11 @@ pub fn panel_splitter<'a, M: Clone + 'a>(
     })
 }
 
-/// Pane collapse like Bruno/Postman: no buttons floating on the
-/// divider. Dragging the line hard to an edge folds that pane fully
-/// away; dragging it back from the edge (or the layout icons in the
-/// title bar) brings it back.
+/// Pane collapse the Bruno/Postman way: no eye toggle and no
+/// buttons floating on the divider. Dragging the line hard to an
+/// edge folds that pane fully away; dragging it back from the edge
+/// brings it back. The title-bar layout icon only switches the
+/// split orientation.
 pub struct Collapse<M> {
     pub request_collapsed: bool,
     pub response_collapsed: bool,
@@ -110,6 +111,56 @@ struct PanelSplitter<'a, M> {
 struct State {
     dragging: bool,
     hovered: bool,
+    /// Cursor offset from the line where the press landed, so the
+    /// pane follows the drag instead of jumping to the cursor.
+    grab_offset: f32,
+}
+
+/// What one drag move does: collapse a pane, resize to an extent, or
+/// nothing (still folded against the edge).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DragOutcome {
+    Collapse(bool),
+    Resize(f32),
+    Hold,
+}
+
+/// The Bruno/Postman divider rule, pure for tests. `along` is the
+/// cursor position along the split, `extent` the request pane's
+/// current size, `grab_offset` where on the line the press landed.
+/// Dragging the line into an edge collapses that pane; while
+/// collapsed, the pane only reopens once the line is dragged back
+/// out past the edge — a tremble against the edge changes nothing.
+fn drag_outcome(
+    along: f32,
+    total: f32,
+    grab_offset: f32,
+    request_collapsed: bool,
+    response_collapsed: bool,
+    orientation: Orientation,
+) -> DragOutcome {
+    let line = along - grab_offset;
+    if request_collapsed {
+        return if line > COLLAPSE_EDGE {
+            DragOutcome::Resize(pane_extent(Some(line + HAIRLINE), 0.0, total, orientation))
+        } else {
+            DragOutcome::Hold
+        };
+    }
+    if response_collapsed {
+        return if line < total - COLLAPSE_EDGE {
+            DragOutcome::Resize(pane_extent(Some(line + HAIRLINE), 0.0, total, orientation))
+        } else {
+            DragOutcome::Hold
+        };
+    }
+    if line <= COLLAPSE_EDGE {
+        return DragOutcome::Collapse(true);
+    }
+    if line >= total - COLLAPSE_EDGE {
+        return DragOutcome::Collapse(false);
+    }
+    DragOutcome::Resize(pane_extent(Some(line + HAIRLINE), 0.0, total, orientation))
 }
 
 impl<M> PanelSplitter<'_, M> {
@@ -247,32 +298,50 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if self.near_line(area, cursor) {
                     state.dragging = true;
+                    state.grab_offset = cursor
+                        .position_over(area)
+                        .map_or(0.0, |p| self.along(area, p) - (self.extent - HAIRLINE));
                     shell.capture_event();
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
                 let along = self.along(area, *position);
-                if let Some(collapse) = &self.collapse {
-                    if along <= COLLAPSE_EDGE && !collapse.request_collapsed {
+                let (request_collapsed, response_collapsed) = self
+                    .collapse
+                    .as_ref()
+                    .map_or((false, false), |c| (c.request_collapsed, c.response_collapsed));
+                let outcome = if self.collapse.is_some() {
+                    drag_outcome(
+                        along,
+                        self.total(area),
+                        state.grab_offset,
+                        request_collapsed,
+                        response_collapsed,
+                        self.orientation,
+                    )
+                } else {
+                    DragOutcome::Resize(pane_extent(
+                        Some(along - state.grab_offset + HAIRLINE),
+                        0.0,
+                        self.total(area),
+                        self.orientation,
+                    ))
+                };
+                match outcome {
+                    DragOutcome::Collapse(request) => {
                         state.dragging = false;
-                        shell.publish((collapse.on_collapse)(true));
+                        if let Some(collapse) = &self.collapse {
+                            shell.publish((collapse.on_collapse)(request));
+                        }
                         return;
                     }
-                    if along >= self.total(area) - COLLAPSE_EDGE && !collapse.response_collapsed {
-                        state.dragging = false;
-                        shell.publish((collapse.on_collapse)(false));
-                        return;
+                    DragOutcome::Resize(extent) => {
+                        if (extent - self.extent).abs() >= 1.0 {
+                            self.extent = extent;
+                            shell.publish((self.on_resize)(extent));
+                        }
                     }
-                }
-                let extent = pane_extent(
-                    Some(along + HAIRLINE),
-                    0.0,
-                    self.total(area),
-                    self.orientation,
-                );
-                if (extent - self.extent).abs() >= 1.0 {
-                    self.extent = extent;
-                    shell.publish((self.on_resize)(extent));
+                    DragOutcome::Hold => {}
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
@@ -338,6 +407,42 @@ mod tests {
         assert_eq!(pane_extent(Some(5000.0), 320.0, 748.0, stacked), 548.0);
         // An in-range saved height is kept as-is.
         assert_eq!(pane_extent(Some(320.0), 320.0, 748.0, stacked), 320.0);
+    }
+
+    #[test]
+    fn dragging_to_the_edge_collapses_and_dragging_back_reopens() {
+        let side = Orientation::SideBySide;
+        // Line dragged into either edge folds that pane (Bruno/Postman).
+        assert_eq!(
+            drag_outcome(30.0, 1000.0, 0.0, false, false, side),
+            DragOutcome::Collapse(true)
+        );
+        assert_eq!(
+            drag_outcome(970.0, 1000.0, 0.0, false, false, side),
+            DragOutcome::Collapse(false)
+        );
+        // While folded, trembling against the edge holds; dragging
+        // back out past it reopens at the dragged size.
+        assert_eq!(
+            drag_outcome(20.0, 1000.0, 0.0, true, false, side),
+            DragOutcome::Hold
+        );
+        assert!(matches!(
+            drag_outcome(400.0, 1000.0, 0.0, true, false, side),
+            DragOutcome::Resize(_)
+        ));
+        assert_eq!(
+            drag_outcome(990.0, 1000.0, 0.0, false, true, side),
+            DragOutcome::Hold
+        );
+        // The grab offset is honoured: pressing 3px right of the line
+        // and moving 100px moves the line 100px, never jumps.
+        match drag_outcome(503.0, 1000.0, 3.0, false, false, side) {
+            DragOutcome::Resize(extent) => {
+                assert!((extent - 500.0 - HAIRLINE).abs() < 0.01, "{extent}");
+            }
+            other => panic!("expected resize, got {other:?}"),
+        }
     }
 
     #[test]

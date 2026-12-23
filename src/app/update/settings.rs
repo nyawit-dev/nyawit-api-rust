@@ -23,8 +23,21 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             for tab in &mut state.tabs.tabs {
                 tab.sync_editor_themes();
             }
+            // The Git diff editors live outside the tabs; they follow
+            // the theme too (Docs is inside sync_editor_themes).
+            if let Some(diff) = &mut state.git_diff {
+                if let Some(editor) = &mut diff.before {
+                    editor.sync_theme();
+                }
+                if let Some(editor) = &mut diff.after {
+                    editor.sync_theme();
+                }
+            }
         }
         SettingsMsg::LayoutDirectionToggled => state.horizontal_layout = !state.horizontal_layout,
+        SettingsMsg::AlwaysOpenNewTabToggled => {
+            state.always_open_new_tab = !state.always_open_new_tab;
+        }
         SettingsMsg::ZoomSelected(scale) => state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM),
         SettingsMsg::DefaultTimeoutChanged(v) => {
             state.default_timeout_ms = v.trim().parse().unwrap_or(0);

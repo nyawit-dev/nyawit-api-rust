@@ -51,6 +51,14 @@ pub fn input_id(row_id: &str, field: KvField) -> iced::widget::Id {
     iced::widget::Id::from(format!("kv-{field}-{row_id}"))
 }
 
+/// Stable key for one row's widget state.
+fn row_key(id: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// What each part of a row publishes; `append` comes from the placeholder row.
 pub struct Actions<M> {
     pub toggle: fn(String) -> M,
@@ -61,7 +69,7 @@ pub struct Actions<M> {
     /// Marks a cell's edit as a paste.
     pub paste: fn(M) -> M,
     /// A variable span was hovered (or left) in a cell.
-    pub variable_hover: fn(Option<VariableHoverHit>) -> M,
+    pub variable_hover: fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M,
 }
 
 impl<M> Clone for Actions<M> {
@@ -81,15 +89,18 @@ pub fn kv_table<'a, M: Clone + 'a>(
     variables: &VariableSettings,
 ) -> Element<'a, M> {
     let empty = rows.is_empty();
-    let mut table = column![];
-    for r in rows {
-        table = table.push(data_row(Table { t, variables }, r, actions));
-    }
-    table = table.push(placeholder_row(
-        Table { t, variables },
-        actions,
-        placeholder,
+    // Rows are keyed by row id, not position: deleting or inserting
+    // a row above the focused cell must not hand its widget state
+    // (focus, caret) to the neighbouring row.
+    let mut keyed: Vec<(u64, Element<'a, M>)> = rows
+        .into_iter()
+        .map(|r| (row_key(r.id), data_row(Table { t, variables }, r, actions)))
+        .collect();
+    keyed.push((
+        u64::MAX,
+        placeholder_row(Table { t, variables }, actions, placeholder),
     ));
+    let table = crate::ui::widgets::keyed_list::keyed_list(keyed);
     let mut content = column![table];
     if let (true, Some(help)) = (empty, help) {
         content = content.push(

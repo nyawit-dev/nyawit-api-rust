@@ -37,6 +37,10 @@ pub struct AppSession {
     /// (Settings → Layout). Not persisted before issue #68.
     #[serde(default)]
     pub horizontal_layout: bool,
+    /// Postman's "always open request in new tab"; absent = off
+    /// (Bruno's focus-the-open-tab behaviour).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_open_new_tab: bool,
     /// Request panel share of the request/response split (1–99).
     #[serde(default = "default_panel_split")]
     pub panel_split: u16,
@@ -153,6 +157,7 @@ impl Default for AppSession {
             sidebar_collapsed: false,
             theme_idx: 0,
             horizontal_layout: false,
+            always_open_new_tab: false,
             panel_split: 0,
             system_title_bar: false,
             request_width: None,

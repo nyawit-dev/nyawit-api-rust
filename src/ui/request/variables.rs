@@ -305,8 +305,11 @@ fn variable_names(text: &str) -> Vec<String> {
 }
 
 /// The hover message every field publishes: a hit, or leaving.
-pub fn hover_message(hit: Option<VariableHoverHit>) -> Message {
-    Message::Variable(VariableMsg::Hovered(hit))
+pub fn hover_message(
+    hit: Option<VariableHoverHit>,
+    left: Option<VariableHoverHit>,
+) -> Message {
+    Message::Variable(VariableMsg::Hovered { hit, left })
 }
 
 /// The `text_editor` highlighter: one line at a time, like the URL bar.
@@ -389,12 +392,12 @@ pub fn input<'a, M: 'a>(
     size: f32,
     padding: Padding,
     settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+    on_hover: impl Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
+    // Always wrapped, spans or not: typing the first `{{` must not
+    // change the widget type in this slot, or iced rebuilds the
+    // input's state and the field loses focus mid-keystroke.
     let spans = settings.spans(value);
-    if spans.is_empty() {
-        return content.into();
-    }
     let value = value.to_owned();
     let hover_spans: Vec<HoverSpan> = spans
         .iter()
@@ -475,12 +478,11 @@ pub fn secure_input<'a, M: 'a>(
     size: f32,
     padding: Padding,
     settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+    on_hover: impl Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
+    // Always wrapped (see `input`): the shape must not change when
+    // the first `{{` lands, or focus is lost.
     let spans = settings.spans(value);
-    if spans.is_empty() {
-        return content.into();
-    }
     let bullet = measure("•", font, size);
     let graphemes = |text: &str| text.chars().count() as f32;
     let hover_spans: Vec<HoverSpan> = spans
@@ -520,7 +522,7 @@ pub fn nyawit_editor<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     editor: &crate::ui::widgets::nyawit_editor::NyawitEditor,
     settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+    on_hover: impl Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
     let geometry = editor.variable_geometry();
     let mut hover_spans: Vec<HoverSpan> = Vec::new();
@@ -539,9 +541,7 @@ pub fn nyawit_editor<'a, M: 'a>(
             });
         }
     }
-    if hover_spans.is_empty() {
-        return content.into();
-    }
+    // Always wrapped (see `input`).
     overlay(
         content,
         |_, _| {},
@@ -571,7 +571,7 @@ pub fn read_only<'a, M: 'a>(
     color: Color,
     wrapping: text::Wrapping,
     settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+    on_hover: impl Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
     let spans = settings.spans(value);
     let mut fragments: Vec<iced::widget::text::Span<'static, (), Font>> = Vec::new();
@@ -607,9 +607,7 @@ pub fn read_only<'a, M: 'a>(
         .color(color)
         .wrapping(wrapping)
         .width(Length::Fill);
-    if spans.is_empty() {
-        return content.into();
-    }
+    // Always wrapped (see `input`).
     let hover_spans: Vec<HoverSpan> = spans
         .iter()
         .map(|span| HoverSpan {
@@ -666,7 +664,7 @@ pub fn text_editor<'a, M: 'a>(
     text: &str,
     geometry: TextEditorGeometry,
     settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+    on_hover: impl Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
     let TextEditorGeometry {
         font,
@@ -674,9 +672,8 @@ pub fn text_editor<'a, M: 'a>(
         padding,
         wrapping,
     } = geometry;
-    if !text.contains("{{") {
-        return content.into();
-    }
+    // Always wrapped (see `input`): the URL bar must keep focus
+    // while `{{` is being typed into it.
     let text = text.to_owned();
     let settings = settings.clone();
     overlay(
@@ -819,7 +816,8 @@ fn measure(text: &str, font: Font, size: f32) -> f32 {
 
 type DrawFn<'a> = Box<dyn Fn(&mut iced::Renderer, Rectangle) + 'a>;
 type SpansFn<'a> = Box<dyn Fn(Rectangle) -> Vec<HoverSpan> + 'a>;
-type HoverFn<'a, M> = Box<dyn Fn(Option<VariableHoverHit>) -> M + 'a>;
+type HoverFn<'a, M> =
+    Box<dyn Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a>;
 
 struct Hover<'a, M> {
     spans: SpansFn<'a>,
@@ -942,8 +940,9 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Overlay<'_, M> {
         });
         let state = tree.state.downcast_mut::<OverlayState>();
         if state.current != hit {
+            let left = state.current.clone();
             state.current.clone_from(&hit);
-            shell.publish((self.hover.on_hover)(hit));
+            shell.publish((self.hover.on_hover)(hit, left));
         }
     }
 

@@ -15,7 +15,7 @@ use crate::ui::theme::{
     UI_FONT_MEDIUM, line,
 };
 
-use super::{body_text, hint, rows, section, setting_row, switch};
+use super::{body_text, hint, rows, section, setting_row, switch, switch_maybe};
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let dir = crate::app::update::settings::mcp_dir(state);
@@ -102,10 +102,17 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     hint(t, subtitle),
                 ]
                 .width(Length::Fill),
-                switch(
+                // Only folder collections can be allowed; a
+                // non-folder row's switch is visibly disabled, not
+                // a live-looking button that does nothing.
+                switch_maybe(
                     t,
                     checked,
-                    Message::Settings(SettingsMsg::McpCollectionToggled(collection.id.clone(),)),
+                    root.map(|_| {
+                        Message::Settings(SettingsMsg::McpCollectionToggled(
+                            collection.id.clone(),
+                        ))
+                    }),
                 ),
             ]
             .spacing(SPACE_XL)
@@ -116,18 +123,23 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             let p = &allowed.permissions;
             let chip = |label: &'static str, on: bool, permission: McpPermission| {
                 let handle = handle.clone();
+                // Under Read-only, Write/Delete are inert: shown
+                // muted and not clickable, so toggling them cannot
+                // silently flip the stored permission underneath.
+                let inert = p.read_only
+                    && matches!(permission, McpPermission::Write | McpPermission::Delete);
                 iced::widget::button(
                     text(crate::i18n::tr(label))
                         .size(TEXT_SM)
                         .line_height(line(LINE_SM))
-                        .color(if on {
+                        .color(if on && !inert {
                             t.on_accent
                         } else {
                             t.on_raised.text_muted
                         }),
                 )
-                .on_press(Message::Settings(SettingsMsg::McpPermissionToggled(
-                    handle, permission,
+                .on_press_maybe((!inert).then_some(Message::Settings(
+                    SettingsMsg::McpPermissionToggled(handle, permission),
                 )))
                 .padding([SPACE_XS, SPACE_MD])
                 .style(move |_, status| {
@@ -137,9 +149,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                             | iced::widget::button::Status::Pressed
                     );
                     iced::widget::button::Style {
-                        background: Some(Background::Color(if on {
+                        background: Some(Background::Color(if on && !inert {
                             t.accent_fill
-                        } else if hovered {
+                        } else if hovered && !inert {
                             t.on_raised.hover
                         } else {
                             t.on_raised.selected

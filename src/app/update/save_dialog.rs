@@ -92,7 +92,15 @@ pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> 
         return Task::none();
     };
     match msg {
-        SaveDialogMsg::Close => state.save_dialog = None,
+        SaveDialogMsg::Close => {
+            let was_close_after_save = dialog.close_after_save;
+            state.save_dialog = None;
+            if was_close_after_save {
+                // The user backed out of saving this queued tab; it
+                // stays open and the batch prompt moves on.
+                super::request::advance_close_queue(state);
+            }
+        }
         SaveDialogMsg::NameChanged(name) => dialog.name = name,
         SaveDialogMsg::ParentSelected(id) => {
             dialog.parent = Some(id);
@@ -190,6 +198,7 @@ fn confirm(state: &mut AppState) -> Task<Message> {
                 state.quit_confirm = true;
             }
         }
+        super::request::advance_close_queue(state);
     }
     task
 }

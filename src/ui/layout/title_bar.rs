@@ -8,9 +8,9 @@ use iced::{Alignment, Background, Border, Element, Length, Padding};
 use crate::i18n::t;
 
 use crate::app::AppState;
-use crate::message::{LayoutMsg, Message, PaletteMsg, SettingsMsg, SidebarMsg, WindowMsg};
+use crate::message::{Message, PaletteMsg, SettingsMsg, SidebarMsg, WindowMsg};
 use crate::ui::components::Surface;
-use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
+use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{hairline, tooltip};
 use crate::ui::icons;
@@ -123,6 +123,10 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     } else {
         icons::rows()
     };
+    // Bruno/Postman chrome: sidebar toggle and the standard split
+    // layout icon (vertical/horizontal two-pane). There is no eye
+    // toggle for panes in either reference; a pane closes by
+    // dragging its divider to the edge and reopens by dragging back.
     let toggles = row![
         tooltip(
             t,
@@ -136,40 +140,6 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
             icon_button(t, layout_icon, IconSize::Medium)
                 .on_press(Message::Settings(SettingsMsg::LayoutDirectionToggled)),
             t!("layout.split_direction").to_string(),
-            None,
-        ),
-        // Bruno/Postman-style pane toggles live in the toolbar, not
-        // as buttons floating on the divider.
-        tooltip(
-            t,
-            icon_button_toggled(
-                t,
-                if state.window_prefs.request_collapsed {
-                    icons::eye_closed()
-                } else {
-                    icons::eye()
-                },
-                IconSize::Medium,
-                !state.window_prefs.request_collapsed,
-            )
-            .on_press(Message::Layout(LayoutMsg::ToggleRequestPane)),
-            "Toggle request pane".to_string(),
-            None,
-        ),
-        tooltip(
-            t,
-            icon_button_toggled(
-                t,
-                if state.window_prefs.response_collapsed {
-                    icons::eye_closed()
-                } else {
-                    icons::eye()
-                },
-                IconSize::Medium,
-                !state.window_prefs.response_collapsed,
-            )
-            .on_press(Message::Layout(LayoutMsg::ToggleResponsePane)),
-            "Toggle response pane".to_string(),
             None,
         ),
     ]

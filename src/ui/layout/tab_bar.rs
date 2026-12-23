@@ -189,7 +189,16 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
             for (i, tab) in state.tabs.tabs.iter().enumerate() {
-                tabs = tabs.push(tab_view(tab, i, i == state.tabs.active, t));
+                let menu_open = state.chrome.open_menu
+                    == Some(MenuId::TabContext(tab.id.clone()));
+                tabs = tabs.push(tab_view(
+                    tab,
+                    i,
+                    i == state.tabs.active,
+                    menu_open,
+                    !state.tabs.closed.is_empty(),
+                    t,
+                ));
             }
         }
         tabs = tabs
@@ -311,6 +320,8 @@ fn tab_view<'a>(
     tab: &'a RequestTabState,
     index: usize,
     active: bool,
+    menu_open: bool,
+    has_closed: bool,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let label = &tab.strip_label;
@@ -379,10 +390,105 @@ fn tab_view<'a>(
         } else {
             card.into()
         };
-    mouse_area(card)
-        .on_press(Message::Request(RequestMsg::SwitchTab(index)))
-        .on_middle_press(Message::Request(RequestMsg::CloseTab(tab.id.clone())))
-        .into()
+    // Bruno/Postman tab context menu on right-click; the popover
+    // wrapper is always in the tree so opening it never changes the
+    // tab's widget shape.
+    let panel = menu_open.then(|| menu::panel(t, tab_actions(tab, has_closed), 260.0));
+    menu::popover(
+        mouse_area(card)
+            .on_press(Message::Request(RequestMsg::SwitchTab(index)))
+            .on_middle_press(Message::Request(RequestMsg::CloseTab(tab.id.clone())))
+            .on_right_press(Message::App(AppMsg::MenuToggled(MenuId::TabContext(
+                tab.id.clone(),
+            )))),
+        panel,
+        Align::Start,
+        Message::App(AppMsg::MenuDismissed),
+    )
+}
+
+/// The Bruno/Postman tab menu for one tab: new, pin, duplicate
+/// (Bruno's Clone), move, then Bruno's close family — Close, Close
+/// Others (Postman's Close All but Current), Close Left, Close
+/// Right, Close All, Close Saved — and Postman's reopen. Shared by
+/// the tab's right-click menu and the overflow menu (active tab).
+fn tab_actions<'a>(tab: &RequestTabState, has_closed: bool) -> Vec<Entry<'a, Message>> {
+    let id = tab.id.clone();
+    let req = Message::Request;
+    let mut entries: Vec<Entry<'a, Message>> = vec![
+        Item::new("New tab", req(RequestMsg::NewTab))
+            .icon(icons::plus())
+            .into(),
+        Item::new(
+            if tab.pinned { "Unpin tab" } else { "Pin tab" },
+            req(RequestMsg::TogglePinTab(id.clone())),
+        )
+        .icon(icons::pin())
+        .into(),
+    ];
+    if !tab.is_example() && !tab.is_git_diff() {
+        entries.push(
+            Item::new("Duplicate tab", req(RequestMsg::DuplicateTab(id.clone())))
+                .icon(icons::copy())
+                .into(),
+        );
+    }
+    entries.push(
+        Item::new("Move tab left", req(RequestMsg::MoveTab(id.clone(), -1)))
+            .icon(icons::arrow_left())
+            .into(),
+    );
+    entries.push(
+        Item::new("Move tab right", req(RequestMsg::MoveTab(id.clone(), 1)))
+            .icon(icons::arrow_right())
+            .into(),
+    );
+    entries.push(Entry::Separator);
+    entries.push(
+        Item::new("Close tab", req(RequestMsg::CloseTab(id.clone())))
+            .icon(icons::close())
+            .into(),
+    );
+    entries.push(
+        Item::new("Close other tabs", req(RequestMsg::CloseOtherTabs(id.clone())))
+            .icon(icons::close())
+            .into(),
+    );
+    entries.push(
+        Item::new(
+            "Close tabs to the left",
+            req(RequestMsg::CloseTabsToLeft(id.clone())),
+        )
+        .icon(icons::close())
+        .into(),
+    );
+    entries.push(
+        Item::new(
+            "Close tabs to the right",
+            req(RequestMsg::CloseTabsToRight(id)),
+        )
+        .icon(icons::close())
+        .into(),
+    );
+    entries.push(
+        Item::new("Close all tabs", req(RequestMsg::CloseAllTabs))
+            .icon(icons::close())
+            .into(),
+    );
+    entries.push(
+        Item::new("Close saved tabs", req(RequestMsg::CloseSavedTabs))
+            .icon(icons::close())
+            .into(),
+    );
+    if has_closed {
+        entries.push(Entry::Separator);
+        entries.push(
+            Item::new("Reopen closed tab", req(RequestMsg::ReopenClosedTab))
+                .icon(icons::history())
+                .into(),
+        );
+    }
+    entries
 }
 
 /// The full title, and for a named request the URL it points at.
@@ -505,64 +611,35 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
                 })
                 .collect::<Vec<_>>(),
         );
-        // Tab management for the active tab, under the list it acts on.
-        let active = state.tabs.active_tab();
-        let id = active.id.clone();
-        let req = Message::Request;
-        entries.push(Entry::Separator);
-        entries.push(
-            Item::new(
-                if active.pinned {
-                    "Unpin tab"
-                } else {
-                    "Pin tab"
-                },
-                req(RequestMsg::TogglePinTab(id.clone())),
-            )
-            .icon(icons::pin())
-            .into(),
-        );
-        if !active.is_example() && !active.is_git_diff() {
-            entries.push(
-                Item::new("Duplicate tab", req(RequestMsg::DuplicateTab(id.clone())))
-                    .icon(icons::copy())
-                    .into(),
-            );
-        }
-        entries.push(
-            Item::new("Move tab left", req(RequestMsg::MoveTab(id.clone(), -1)))
-                .icon(icons::arrow_left())
-                .into(),
-        );
-        entries.push(
-            Item::new("Move tab right", req(RequestMsg::MoveTab(id.clone(), 1)))
-                .icon(icons::arrow_right())
-                .into(),
-        );
-        entries.push(Entry::Separator);
-        entries.push(
-            Item::new(
-                "Close other tabs",
-                req(RequestMsg::CloseOtherTabs(id.clone())),
-            )
-            .icon(icons::close())
-            .into(),
-        );
-        entries.push(
-            Item::new(
-                "Close tabs to the right",
-                req(RequestMsg::CloseTabsToRight(id)),
-            )
-            .icon(icons::close())
-            .into(),
-        );
+        // Postman's recently-closed list, newest first.
         if !state.tabs.closed.is_empty() {
-            entries.push(
-                Item::new("Reopen closed tab", req(RequestMsg::ReopenClosedTab))
-                    .icon(icons::history())
-                    .into(),
+            entries.push(Entry::Separator);
+            entries.push(Entry::Section("Recently closed".to_owned()));
+            entries.extend(
+                state
+                    .tabs
+                    .closed
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .take(10)
+                    .map(|(index, snap)| {
+                        Item::new(
+                            snap.title.clone(),
+                            Message::Request(RequestMsg::ReopenClosedTabAt(index)),
+                        )
+                        .icon(icons::history())
+                        .into()
+                    })
+                    .collect::<Vec<_>>(),
             );
         }
+        // Tab management for the active tab, under the list it acts on.
+        entries.push(Entry::Separator);
+        entries.extend(tab_actions(
+            state.tabs.active_tab(),
+            !state.tabs.closed.is_empty(),
+        ));
         menu::scrollable_panel(t, entries, MENU_WIDTH)
     });
     tooltip(

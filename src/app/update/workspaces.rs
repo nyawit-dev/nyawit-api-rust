@@ -1139,7 +1139,7 @@ pub(super) fn apply(
     sidebar.renaming = None;
     sidebar.drag = None;
     sidebar.context_menu = None;
-    sidebar.last_press = None;
+    sidebar.last_click = None;
     sidebar.close_environment_editor();
     sidebar.git_removed_names.clear();
     *sidebar.tree_cache.borrow_mut() = Default::default();

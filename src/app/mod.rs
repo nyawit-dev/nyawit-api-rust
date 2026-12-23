@@ -200,6 +200,14 @@ pub struct AppState {
     pub storage_error: Option<String>,
     /// The modified tab waiting on the discard confirmation, by id.
     pub close_confirm_tab: Option<String>,
+    /// Dirty tabs still waiting on their close prompt after a batch
+    /// close (Close Others / All / …): the prompt walks this queue
+    /// one tab at a time, so no edit is ever dropped silently.
+    pub close_confirm_queue: Vec<String>,
+    /// Postman's "always open request in new tab" (Settings →
+    /// General): a sidebar click opens a second tab instead of
+    /// focusing the open one. Off = Bruno's focus behaviour.
+    pub always_open_new_tab: bool,
     pub collab_dialog: Option<crate::state::workspaces::CollabDialog>,
     pub git_restore_confirm: Option<String>,
     pub spinner_frame: u32,

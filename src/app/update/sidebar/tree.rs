@@ -14,12 +14,21 @@ use crate::state::sidebar::{
     rename_input_id,
 };
 
-/// Two presses on one row within this window rename it.
+/// Two clicks on one request row within this window are Postman's
+/// double-click: the second opens the request in a new tab. Rename
+/// is never a double-click (Bruno and Postman both open the tab).
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
-        SidebarMsg::RequestOpened(id) => open_request(state, &id),
+        SidebarMsg::RequestOpened(id) => {
+            state.sidebar.context_menu = None;
+            open_request(state, &id, false);
+        }
+        SidebarMsg::RequestOpenedInNewTab(id) => {
+            state.sidebar.context_menu = None;
+            open_request(state, &id, true);
+        }
         SidebarMsg::ExamplesToggled(id) => {
             crate::app::lazy::load_request(state, &id);
             if !state.sidebar.expanded_examples.remove(&id) {
@@ -179,12 +188,16 @@ fn handle_gesture(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::ItemPressed(id) => {
             state.sidebar.context_menu = None;
-            state.sidebar.drag = Some(TreeDrag::pressed(id));
+            let mut drag = TreeDrag::pressed(id);
+            // Postman's Ctrl+Shift+click opens in a new tab.
+            drag.open_in_new_tab =
+                state.keyboard_modifiers.command() && state.keyboard_modifiers.shift();
+            state.sidebar.drag = Some(drag);
         }
         SidebarMsg::ItemDragStarted(id) => {
             if let Some(drag) = state.sidebar.drag.as_mut().filter(|d| d.item == id) {
                 drag.active = true;
-                state.sidebar.last_press = None;
+                state.sidebar.last_click = None;
             }
         }
         SidebarMsg::ItemDragHover { id, position } => {
@@ -235,7 +248,7 @@ fn finish_gesture(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     if !drag.active {
-        return click(state, drag.item);
+        return click(state, drag.item, drag.open_in_new_tab);
     }
     if let Some(target) = drag.target {
         drop_item(state, &drag.item, &target);
@@ -243,9 +256,14 @@ fn finish_gesture(state: &mut AppState) -> Task<Message> {
     Task::none()
 }
 
-/// Opens a request, or toggles a collection or folder. A second click on the
-/// same row within [`DOUBLE_CLICK`] renames it instead.
-fn click(state: &mut AppState, id: String) -> Task<Message> {
+/// Opens a request, or toggles a collection or folder.
+///
+/// Bruno's rule for a request click: already open → focus that tab,
+/// not open → add a tab and focus it. Postman's additions: a
+/// double-click, Ctrl+Shift+click, or the "always open in new tab"
+/// setting opens a second tab instead of focusing. A click is never
+/// a rename and never a no-op for a request row.
+fn click(state: &mut AppState, id: String, open_in_new_tab: bool) -> Task<Message> {
     // A saved example nested under its request opens read-only in
     // its own tab, as in Bruno; it is not a tree node and never drags.
     if let Some(rest) = id.strip_prefix("example:")
@@ -265,25 +283,11 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
     if id.starts_with("file:") {
         return super::collection_menu::handle(state, SidebarMsg::FileOpened(id));
     }
-    let double = state
-        .sidebar
-        .last_press
-        .as_ref()
-        .is_some_and(|(prev, at)| *prev == id && at.elapsed() < DOUBLE_CLICK);
-    state.sidebar.last_press = (!double).then(|| (id.clone(), Instant::now()));
     let kind = workspace::node_kind(&state.collections, &state.groups, &state.requests, &id);
     match kind {
         Some(NodeKind::Collection | NodeKind::Group) => {
-            let loading = toggle_expanded(state, &id);
-            if double {
-                let target = if kind == Some(NodeKind::Collection) {
-                    RenameTarget::Collection { id }
-                } else {
-                    RenameTarget::Group { id }
-                };
-                return Task::batch([loading, start_rename(state, target)]);
-            }
-            return loading;
+            state.sidebar.last_click = None;
+            return toggle_expanded(state, &id);
         }
         Some(NodeKind::Request) => {
             // Clicking a request reads its full file.
@@ -291,10 +295,16 @@ fn click(state: &mut AppState, id: String) -> Task<Message> {
             let Some(request) = find_request(&state.requests, &id) else {
                 return Task::none();
             };
-            state.tabs.open_request(request);
-            if double {
-                let collection_id = request.collection_id.clone();
-                return start_rename(state, RenameTarget::Request { id, collection_id });
+            let double = state
+                .sidebar
+                .last_click
+                .as_ref()
+                .is_some_and(|(prev, at)| *prev == id && at.elapsed() < DOUBLE_CLICK);
+            state.sidebar.last_click = (!double).then(|| (id.clone(), Instant::now()));
+            if open_in_new_tab || double || state.always_open_new_tab {
+                state.tabs.open_request_in_new_tab(request);
+            } else {
+                state.tabs.open_request(request);
             }
         }
         None => {}
@@ -327,7 +337,7 @@ fn find_request<'a>(
     requests.values().flatten().find(|r| r.id == id)
 }
 
-fn open_request(state: &mut AppState, id: &str) {
+fn open_request(state: &mut AppState, id: &str, in_new_tab: bool) {
     // From the palette the request may live in a folder never opened:
     // load its chain, then the request itself.
     let collection_id = state
@@ -350,7 +360,11 @@ fn open_request(state: &mut AppState, id: &str) {
     let Some(request) = find_request(&state.requests, id) else {
         return;
     };
-    state.tabs.open_request(request);
+    if in_new_tab {
+        state.tabs.open_request_in_new_tab(request);
+    } else {
+        state.tabs.open_request(request);
+    }
     let (collection_id, group_id) = (request.collection_id.clone(), request.group_id.clone());
     expand_to_request(state, &collection_id, group_id.as_deref());
 }

@@ -2198,6 +2198,7 @@ impl RequestTabState {
         }
         self.pre_request_editor.sync_theme();
         self.test_editor.sync_theme();
+        self.docs_editor.sync_theme();
         for viewer in self.form_viewers.values_mut() {
             viewer.apply_theme();
         }
@@ -3249,66 +3250,103 @@ impl TabManager {
         snap.modified = true;
         let mut tab = RequestTabState::from_snapshot_deferred(snap);
         tab.revealed = true;
-        self.tabs.insert(idx + 1, tab);
-        self.active = idx + 1;
+        // The copy is unpinned, so duplicating a pinned tab must not
+        // drop it inside the pinned block: it lands right after the
+        // block (after the original when that is already unpinned).
+        let at = if self.tabs[idx].pinned {
+            self.tabs.iter().filter(|t| t.pinned).count()
+        } else {
+            idx + 1
+        };
+        self.tabs.insert(at, tab);
+        self.active = at;
         true
     }
 
-    /// Closes every tab but `id`, the pinned ones, and any with unsaved
-    /// edits (never dropped silently; the caller reports them).
-    /// Returns (closed, kept for unsaved edits); closed tabs land on
-    /// the reopen stack.
-    pub fn close_others(&mut self, id: &str) -> (usize, usize) {
+    /// Closes every tab but `id` and the pinned ones. Dirty tabs are
+    /// never dropped silently: they stay open and their ids come back
+    /// so the caller can walk the close prompt over them one by one.
+    /// Returns (closed, dirty ids kept for the prompt); closed tabs
+    /// land on the reopen stack.
+    pub fn close_others(&mut self, id: &str) -> (usize, Vec<String>) {
+        if !self.tabs.iter().any(|t| t.id == id) {
+            return (0, Vec::new());
+        }
         let keep: Vec<String> = self
             .tabs
             .iter()
             .filter(|t| t.id == id || t.pinned)
             .map(|t| t.id.clone())
             .collect();
-        if keep.is_empty() {
-            return (0, 0);
-        }
-        let (doomed, kept) = self.doomed(|t| !keep.contains(&t.id));
-        for tab_id in &doomed {
-            self.close(tab_id);
-        }
+        let (closed, dirty) = self.close_picked(|t| !keep.contains(&t.id));
         if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
             self.active = idx;
         }
-        (doomed.len(), kept)
+        (closed, dirty)
     }
 
-    /// The unmodified tabs `pick` selects, and how many picked tabs
-    /// were kept for their unsaved edits.
-    fn doomed(&self, pick: impl Fn(&RequestTabState) -> bool) -> (Vec<String>, usize) {
+    /// The unmodified tabs `pick` selects, and the picked tabs kept
+    /// for their unsaved edits.
+    fn doomed(&self, pick: impl Fn(&RequestTabState) -> bool) -> (Vec<String>, Vec<String>) {
         let mut doomed = Vec::new();
-        let mut kept = 0;
+        let mut dirty = Vec::new();
         for tab in self.tabs.iter().filter(|t| pick(t)) {
             if tab.modified {
-                kept += 1;
+                dirty.push(tab.id.clone());
             } else {
                 doomed.push(tab.id.clone());
             }
         }
-        (doomed, kept)
+        (doomed, dirty)
     }
 
-    /// Closes the unpinned, unmodified tabs after `id`; returns
-    /// (closed, kept for unsaved edits).
-    pub fn close_to_right(&mut self, id: &str) -> (usize, usize) {
+    fn close_picked(&mut self, pick: impl Fn(&RequestTabState) -> bool) -> (usize, Vec<String>) {
+        let (doomed, dirty) = self.doomed(pick);
+        for tab_id in &doomed {
+            self.close(tab_id);
+        }
+        (doomed.len(), dirty)
+    }
+
+    /// Closes the unpinned tabs after `id`; dirty ones come back for
+    /// the prompt. Returns (closed, dirty ids).
+    pub fn close_to_right(&mut self, id: &str) -> (usize, Vec<String>) {
         let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
-            return (0, 0);
+            return (0, Vec::new());
         };
         let right: Vec<String> = self.tabs[idx + 1..]
             .iter()
             .filter(|t| !t.pinned)
             .map(|t| t.id.clone())
             .collect();
-        let (doomed, kept) = self.doomed(|t| right.contains(&t.id));
-        for tab_id in &doomed {
-            self.close(tab_id);
-        }
-        (doomed.len(), kept)
+        self.close_picked(|t| right.contains(&t.id))
+    }
+
+    /// Closes the unpinned tabs before `id` (Bruno's Close Tabs to
+    /// the Left); dirty ones come back for the prompt.
+    pub fn close_to_left(&mut self, id: &str) -> (usize, Vec<String>) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return (0, Vec::new());
+        };
+        let left: Vec<String> = self.tabs[..idx]
+            .iter()
+            .filter(|t| !t.pinned)
+            .map(|t| t.id.clone())
+            .collect();
+        self.close_picked(|t| left.contains(&t.id))
+    }
+
+    /// Closes every tab, pinned included (Bruno/Postman Close All);
+    /// dirty ones come back for the prompt.
+    pub fn close_all(&mut self) -> (usize, Vec<String>) {
+        self.close_picked(|_| true)
+    }
+
+    /// Closes every tab with no unsaved edits (Bruno's Close Saved
+    /// Tabs), pinned included; dirty tabs simply stay.
+    pub fn close_saved(&mut self) -> (usize, Vec<String>) {
+        let (closed, _) = self.close_picked(|t| !t.modified);
+        (closed, Vec::new())
     }
 
     /// Moves the tab with `id` one place left (`delta` -1) or right
@@ -3336,14 +3374,34 @@ impl TabManager {
         true
     }
 
-    /// Reopens the most recently closed tab at the end and activates
-    /// it. A tab whose id is open again (the saved request was
-    /// reopened meanwhile) gets a fresh id, so two tabs never share
-    /// one identity.
+    /// Reopens the most recently closed tab and activates it.
     pub fn reopen_closed(&mut self) -> bool {
-        let Some(mut snap) = self.closed.pop() else {
+        let Some(index) = self.closed.len().checked_sub(1) else {
             return false;
         };
+        self.reopen_closed_at(index)
+    }
+
+    /// Reopens the closed tab at `index` of the recently-closed stack
+    /// (newest last) and activates it. When its saved request is open
+    /// again already (reopened from the sidebar meanwhile), that tab
+    /// is focused and the stale snapshot dropped instead of creating
+    /// a second tab with the same identity. A pinned snapshot returns
+    /// to the pinned block; any other lands at the end.
+    pub fn reopen_closed_at(&mut self, index: usize) -> bool {
+        if index >= self.closed.len() {
+            return false;
+        }
+        let mut snap = self.closed.remove(index);
+        if let Some((collection_id, request_id)) = &snap.saved_as
+            && let Some(idx) = self.tabs.iter().position(|t| {
+                t.saved_as.as_ref().is_some_and(|(c, r)| c == collection_id && r == request_id)
+            })
+        {
+            self.switch_to(idx);
+            self.reveal_active();
+            return true;
+        }
         if self.tabs.iter().any(|t| t.id == snap.id) {
             snap.id = uuid::Uuid::new_v4().to_string();
         }
@@ -3363,15 +3421,33 @@ impl TabManager {
         true
     }
 
+    /// Bruno's click: focus the tab already showing `req` — matched by
+    /// (collection, request), never by request id alone, so two
+    /// collections holding the same id cannot steal each other's tab —
+    /// or open it in a new tab at the end.
     pub fn open_request(&mut self, req: &SavedRequest) {
-        let req_id = &req.id;
-        if let Some(idx) = self
-            .tabs
-            .iter()
-            .position(|t| t.saved_as.as_ref().map(|(_, id)| id) == Some(req_id))
-        {
+        if let Some(idx) = self.tabs.iter().position(|t| {
+            t.saved_as
+                .as_ref()
+                .is_some_and(|(c, r)| c == &req.collection_id && r == &req.id)
+        }) {
             self.switch_to(idx);
-        } else if self.shows_start() {
+        } else {
+            self.push_request(req);
+        }
+        self.reveal_active();
+    }
+
+    /// Postman's Open in New Tab: always a fresh tab for `req`, even
+    /// when one is already open. Both tabs keep the same `saved_as`;
+    /// a plain sidebar click focuses the first of them.
+    pub fn open_request_in_new_tab(&mut self, req: &SavedRequest) {
+        self.push_request(req);
+        self.reveal_active();
+    }
+
+    fn push_request(&mut self, req: &SavedRequest) {
+        if self.shows_start() {
             // Don't leave the hidden startup placeholder beside the newly
             // opened request as an extra duplicate tab.
             self.tabs[0] = RequestTabState::from_saved(req);
@@ -3380,7 +3456,6 @@ impl TabManager {
             self.tabs.push(RequestTabState::from_saved(req));
             self.active = self.tabs.len() - 1;
         }
-        self.reveal_active();
     }
 
     /// Opens example `index` of `req` in its read-only tab, or focuses
@@ -4588,7 +4663,7 @@ mod session_round_trip_tests {
 
         let c = tabs.tabs[2].id.clone();
         let (closed, kept) = tabs.close_others(&c);
-        assert_eq!((closed, kept), (1, 0));
+        assert_eq!((closed, kept.len()), (1, 0));
         assert_eq!(urls(&tabs), ["https://b", "https://c"], "pinned survives");
 
         tabs.toggle_pin(&b);
@@ -4601,11 +4676,15 @@ mod session_round_trip_tests {
         tabs.tabs[2].modified = true;
         let a = tabs.tabs[0].id.clone();
         let (closed, kept) = tabs.close_to_right(&a);
-        assert_eq!((closed, kept), (2, 1));
+        assert_eq!((closed, kept.len()), (2, 1));
         assert_eq!(urls(&tabs), ["https://a", "https://c"]);
 
         let (closed, kept) = tabs.close_others(&a);
-        assert_eq!((closed, kept), (0, 1), "the unsaved tab is never dropped");
+        assert_eq!(
+            (closed, kept.len()),
+            (0, 1),
+            "the unsaved tab is never dropped; it comes back for the prompt"
+        );
         assert_eq!(tabs.tabs.len(), 2);
     }
 
@@ -4646,6 +4725,85 @@ mod session_round_trip_tests {
         let pristine = tabs.tabs[1].id.clone();
         tabs.close(&pristine);
         assert!(tabs.closed.is_empty());
+    }
+
+    #[test]
+    fn duplicating_a_pinned_tab_lands_after_the_pinned_block() {
+        let mut tabs = manager(&["https://a", "https://b", "https://c"]);
+        let a = tabs.tabs[0].id.clone();
+        let b = tabs.tabs[1].id.clone();
+        tabs.toggle_pin(&a);
+        tabs.toggle_pin(&b);
+        assert!(tabs.duplicate(&a));
+        assert_eq!(
+            urls(&tabs),
+            ["https://a", "https://b", "https://a", "https://c"],
+            "the unpinned copy never splits the pinned block"
+        );
+        assert!(tabs.tabs[0].pinned && tabs.tabs[1].pinned && !tabs.tabs[2].pinned);
+        assert_eq!(tabs.active, 2);
+    }
+
+    #[test]
+    fn close_left_all_and_saved_follow_bruno() {
+        let mut tabs = manager(&["https://a", "https://b", "https://c", "https://d"]);
+        let a = tabs.tabs[0].id.clone();
+        tabs.toggle_pin(&a);
+        tabs.tabs[2].modified = true;
+        let d = tabs.tabs[3].id.clone();
+        let (closed, dirty) = tabs.close_to_left(&d);
+        assert_eq!((closed, dirty.len()), (1, 1), "pinned a stays, dirty c prompts");
+        assert_eq!(urls(&tabs), ["https://a", "https://c", "https://d"]);
+
+        let (closed, dirty) = tabs.close_saved();
+        assert_eq!((closed, dirty.len()), (2, 0), "saved tabs close, dirty stays");
+        assert_eq!(urls(&tabs), ["https://c"]);
+
+        let (closed, dirty) = tabs.close_all();
+        assert_eq!((closed, dirty.len()), (0, 1), "even Close All prompts for dirty");
+        tabs.tabs[0].modified = false;
+        let (closed, _) = tabs.close_all();
+        assert_eq!(closed, 1);
+        assert!(tabs.shows_start(), "closing the last tab is a fresh start");
+    }
+
+    #[test]
+    fn open_request_matches_collection_and_reopen_focuses() {
+        let mut req_a = SavedRequest::new_in_group("col-a".into(), None, "Same".into(), 0);
+        req_a.id = "same-id".into();
+        let mut req_b = SavedRequest::new_in_group("col-b".into(), None, "Same".into(), 0);
+        req_b.id = "same-id".into();
+        let mut tabs = TabManager::default();
+        tabs.open_request(&req_a);
+        tabs.open_request(&req_b);
+        assert_eq!(tabs.tabs.len(), 2, "same id, other collection: its own tab");
+        assert_eq!(
+            tabs.active_tab().saved_as,
+            Some(("col-b".into(), "same-id".into()))
+        );
+        tabs.open_request(&req_a);
+        assert_eq!(tabs.tabs.len(), 2, "already open: focus, no duplicate");
+        assert_eq!(tabs.active, 0);
+
+        // Open in New Tab makes a second tab with the same identity;
+        // a plain open still focuses the first.
+        tabs.open_request_in_new_tab(&req_a);
+        assert_eq!(tabs.tabs.len(), 3);
+        tabs.open_request(&req_a);
+        assert_eq!(tabs.active, 0);
+
+        // Close the first col-a tab, reopen it from the sidebar, then
+        // Reopen Closed focuses that tab instead of duplicating it.
+        let first = tabs.tabs[0].id.clone();
+        tabs.close(&first);
+        tabs.open_request(&req_a);
+        let count = tabs.tabs.len();
+        assert!(tabs.reopen_closed());
+        assert_eq!(tabs.tabs.len(), count, "no duplicate identity");
+        assert_eq!(
+            tabs.active_tab().saved_as,
+            Some(("col-a".into(), "same-id".into()))
+        );
     }
 
     #[test]

@@ -185,7 +185,7 @@ fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
 pub fn view<'a>(
     tab: &'a RequestTabState,
     settings: &VariableSettings,
-    _t: &Tokens,
+    t: &Tokens,
 ) -> Element<'a, Message> {
     let type_picker = row![
         field_label("Type"),
@@ -198,7 +198,7 @@ pub fn view<'a>(
             .text_size(TEXT_SM)
             .padding([5, 10])
             .style(styles::pick_list)
-            .width(180),
+            .width(Length::Fill),
         )
         .width(Length::Fill),
     ]
@@ -279,7 +279,7 @@ pub fn view<'a>(
                     .text_size(TEXT_SM)
                     .padding([5, 10])
                     .style(styles::pick_list)
-                    .width(180),
+                    .width(Length::Fill),
                 )
                 .width(Length::Fill),
             ]
@@ -326,7 +326,7 @@ pub fn view<'a>(
                     .text_size(TEXT_SM)
                     .padding([5, 10])
                     .style(styles::pick_list)
-                    .width(120),
+                    .width(Length::Fill),
                 )
                 .width(Length::Fill),
             ]
@@ -783,7 +783,15 @@ pub fn view<'a>(
 
     let col = column![type_picker, fields].spacing(10);
 
-    container(col).padding([12, 14]).width(Length::Fill).into()
+    // OAuth1/OAuth2/AWS field lists are taller than the pane: the
+    // whole auth form scrolls, as in Bruno/Postman, instead of
+    // clipping the fields below the fold.
+    crate::ui::components::scroll::visible(
+        t,
+        container(col).padding([12, 14]).width(Length::Fill),
+    )
+    .height(Length::Fill)
+    .into()
 }
 
 /// How the `OAuth2` action buttons lay out at `width` (the auth
@@ -945,7 +953,7 @@ fn picker_row(
             .text_size(TEXT_SM)
             .padding([5, 10])
             .style(styles::pick_list)
-            .width(220),
+            .width(Length::Fill),
         )
         .width(Length::Fill),
     ]

@@ -72,6 +72,15 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
         return Task::none();
     }
     let message = shift_click_extends_selection(state.keyboard_modifiers, message);
+    // A sidebar rename ends (and stores) when the user clicks away —
+    // another row, a tab, a menu — the way Bruno's inline rename
+    // commits on blur. Without this the row stayed a text input
+    // forever after its tab was closed, and clicking it could never
+    // open the request again. Escape still cancels (CancelRename),
+    // and the rename's own messages never finish it early.
+    if state.sidebar.renaming.is_some() && finishes_rename(&message) {
+        sidebar::finish_rename(state);
+    }
     if navigates_to_request(&message) {
         // The main area was managing variables (Environments panel):
         // going to a request tab returns it to the request view. The
@@ -369,10 +378,34 @@ fn navigates_to_request(message: &Message) -> bool {
                 | RequestMsg::DuplicateTab(_)
                 | RequestMsg::CloseOtherTabs(_)
                 | RequestMsg::CloseTabsToRight(_)
+                | RequestMsg::CloseTabsToLeft(_)
+                | RequestMsg::CloseAllTabs
+                | RequestMsg::CloseSavedTabs
                 | RequestMsg::ReopenClosedTab
-        ) | Message::Sidebar(SidebarMsg::RequestOpened(_) | SidebarMsg::HistoryEntryOpened(_))
+                | RequestMsg::ReopenClosedTabAt(_)
+        ) | Message::Sidebar(
+            SidebarMsg::RequestOpened(_)
+                | SidebarMsg::RequestOpenedInNewTab(_)
+                | SidebarMsg::HistoryEntryOpened(_),
+        )
             | Message::App(AppMsg::FocusUrlBar)
     )
+}
+
+/// Messages that commit an open sidebar rename, Bruno-blur style:
+/// pressing any tree row, opening a row menu, or navigating tabs.
+/// The rename field's own edits and its Enter/Escape are excluded.
+fn finishes_rename(message: &Message) -> bool {
+    use crate::message::SidebarMsg;
+    navigates_to_request(message)
+        || matches!(
+            message,
+            Message::Sidebar(
+                SidebarMsg::ItemPressed(_)
+                    | SidebarMsg::ContextMenuOpened(_)
+                    | SidebarMsg::PanelSelected(_)
+            )
+        )
 }
 
 /// Messages that move the user away from the hovered span (another
@@ -487,20 +520,10 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
         LayoutMsg::GraphQLQueryResized(px) => {
             state.window_prefs.graphql_query_height = Some(px.clamp(80.0, 4000.0));
         }
-        LayoutMsg::ToggleRequestPane => {
-            let prefs = &mut state.window_prefs;
-            prefs.request_collapsed = !prefs.request_collapsed;
-            if prefs.request_collapsed {
-                prefs.response_collapsed = false;
-            }
-        }
-        LayoutMsg::ToggleResponsePane => {
-            let prefs = &mut state.window_prefs;
-            prefs.response_collapsed = !prefs.response_collapsed;
-            if prefs.response_collapsed {
-                prefs.request_collapsed = false;
-            }
-        }
+        // No eye toggles: Bruno and Postman close a pane by dragging
+        // the divider to the edge (CollapsePane) and reopen it by
+        // dragging back; the title-bar layout icon only switches the
+        // split orientation.
         LayoutMsg::CollapsePane(request) => {
             let prefs = &mut state.window_prefs;
             prefs.request_collapsed = request;
@@ -678,7 +701,7 @@ mod dirty_tests {
     fn variable_hover_never_dirties_the_session_but_save_does() {
         use crate::message::VariableMsg;
         assert!(!marks_session_dirty(&Message::Variable(
-            VariableMsg::Hovered(None)
+            VariableMsg::Hovered { hit: None, left: None }
         )));
         assert!(!marks_session_dirty(&Message::Variable(
             VariableMsg::DraftChanged("x".to_owned())
@@ -766,7 +789,7 @@ mod open_cost {
         (0..RUNS)
             .map(|_| {
                 state.tabs = TabManager::default();
-                state.sidebar.last_press = None;
+                state.sidebar.last_click = None;
                 let batch = messages();
                 let start = Instant::now();
                 for msg in batch {
@@ -1053,17 +1076,16 @@ mod modal_focus_tests {
     }
 
     #[test]
-    fn pane_collapse_toggles_and_drag_to_edge() {
+    fn pane_collapse_is_drag_to_edge_only() {
+        // Bruno/Postman have no eye toggle for panes: dragging the
+        // divider to an edge collapses, dragging back reopens.
         use crate::message::LayoutMsg;
         let dir = TempDir::new("pane-collapse");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let layout = |state: &mut crate::app::AppState, msg| {
             let _ = super::update(state, Message::Layout(msg));
         };
-        layout(&mut state, LayoutMsg::ToggleRequestPane);
-        assert!(state.window_prefs.request_collapsed);
-        assert!(!state.window_prefs.response_collapsed);
-        layout(&mut state, LayoutMsg::ToggleResponsePane);
+        layout(&mut state, LayoutMsg::CollapsePane(false));
         assert!(!state.window_prefs.request_collapsed);
         assert!(state.window_prefs.response_collapsed);
         layout(&mut state, LayoutMsg::CollapsePane(true));

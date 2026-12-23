@@ -20,7 +20,7 @@ const CLOSE_GRACE_MS: u64 = 450;
 
 pub(super) fn handle(state: &mut AppState, msg: VariableMsg) -> Task<Message> {
     match msg {
-        VariableMsg::Hovered(hit) => hovered(state, hit),
+        VariableMsg::Hovered { hit, left } => hovered(state, hit, left),
         VariableMsg::CardEntered => {
             if let Some(hover) = &mut state.chrome.variable_hover {
                 hover.pinned = true;
@@ -115,11 +115,25 @@ fn active_collection_id(state: &AppState) -> Option<String> {
         .map(|(collection_id, _)| collection_id.clone())
 }
 
-fn hovered(state: &mut AppState, hit: Option<VariableHoverHit>) -> Task<Message> {
+fn hovered(
+    state: &mut AppState,
+    hit: Option<VariableHoverHit>,
+    left: Option<VariableHoverHit>,
+) -> Task<Message> {
     let Some(hit) = hit else {
+        // Leaving a span only closes the popover that span opened.
+        // Every field sees the same cursor move: moving from field A
+        // to field B publishes B's hit and A's leave in tree order,
+        // and A's leave must not kill B's popover when it lands last.
+        let Some(left) = left else {
+            return Task::none();
+        };
         let Some(hover) = &mut state.chrome.variable_hover else {
             return Task::none();
         };
+        if hover.name != left.name || hover.span != left.span {
+            return Task::none();
+        }
         if hover.editing || hover.pinned {
             return Task::none();
         }
@@ -567,7 +581,22 @@ mod tests {
         state.environments = vec![env("env-1", "dev", &[("base", "x")], true)];
         hover(&mut state, "base", None);
         state.chrome.variable_hover.as_mut().unwrap().pinned = false;
-        let _ = handle(&mut state, VariableMsg::Hovered(None));
+        let left = VariableHoverHit {
+            name: "base".into(),
+            span: iced::Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+        };
+        let _ = handle(
+            &mut state,
+            VariableMsg::Hovered {
+                hit: None,
+                left: Some(left),
+            },
+        );
         let seq = state.chrome.variable_hover.as_ref().unwrap().seq;
         let _ = handle(&mut state, VariableMsg::CardEntered);
         let _ = handle(&mut state, VariableMsg::CloseIfStale(seq));
@@ -576,5 +605,35 @@ mod tests {
         let seq = state.chrome.variable_hover.as_ref().unwrap().seq;
         let _ = handle(&mut state, VariableMsg::CloseIfStale(seq));
         assert!(state.chrome.variable_hover.is_none(), "stale close lands");
+    }
+
+    #[test]
+    fn leaving_one_field_never_kills_another_fields_popover() {
+        let dir = crate::test_support::TempDir::new("var-hover-race");
+        let mut state = state_with(dir.path());
+        state.environments = vec![env("env-1", "dev", &[("a", "1"), ("b", "2")], true)];
+        // Field B's hit lands first, then field A's leave: B stays.
+        hover(&mut state, "b", None);
+        state.chrome.variable_hover.as_mut().unwrap().pinned = false;
+        let seq = state.chrome.variable_hover.as_ref().unwrap().seq;
+        let left_a = VariableHoverHit {
+            name: "a".into(),
+            span: iced::Rectangle {
+                x: 100.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+        };
+        let _ = handle(
+            &mut state,
+            VariableMsg::Hovered {
+                hit: None,
+                left: Some(left_a),
+            },
+        );
+        let hover = state.chrome.variable_hover.as_ref().expect("B survives");
+        assert_eq!(hover.name, "b");
+        assert_eq!(hover.seq, seq, "no close was scheduled");
     }
 }

@@ -67,6 +67,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         sidebar_collapsed: state.sidebar.collapsed,
         theme_idx: state.theme_idx,
         horizontal_layout: state.horizontal_layout,
+        always_open_new_tab: state.always_open_new_tab,
         panel_split: state.panel_split,
         system_title_bar: state.window_prefs.system_title_bar,
         request_width: state.window_prefs.request_width,
@@ -132,6 +133,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     }
     state.sidebar_width = crate::state::session::clamp_sidebar_width(sess.sidebar_width);
     state.horizontal_layout = sess.horizontal_layout;
+    state.always_open_new_tab = sess.always_open_new_tab;
     state.git.log_height = sess
         .git_log_height
         .map(crate::state::git::clamp_git_log_height);

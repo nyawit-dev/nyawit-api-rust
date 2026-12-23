@@ -93,6 +93,9 @@ pub struct TreeDrag {
     pub active: bool,
     /// Valid drop slot currently under the pointer.
     pub target: Option<DropTarget>,
+    /// Ctrl+Shift was held at the press: a click opens the request in
+    /// a new tab (Postman) instead of focusing the open one.
+    pub open_in_new_tab: bool,
 }
 
 impl TreeDrag {
@@ -101,6 +104,7 @@ impl TreeDrag {
             item,
             active: false,
             target: None,
+            open_in_new_tab: false,
         }
     }
 }
@@ -562,10 +566,11 @@ pub struct SidebarState {
     pub expanded_examples: HashSet<String>,
     pub renaming: Option<Rename>,
     pub drag: Option<TreeDrag>,
+    /// Last request row clicked and when, for Postman's
+    /// double-click-opens-a-new-tab. Never used for rename.
+    pub last_click: Option<(String, Instant)>,
     /// Tree row whose action menu is open.
     pub context_menu: Option<String>,
-    /// Last row pressed and when, for double-click-to-rename.
-    pub last_press: Option<(String, Instant)>,
     /// The environment open in the main-area variables editor, if any.
     /// The Environments sidebar is only the list that selects it (Bruno's
     /// split); the editor itself lives in the main area, gated by
@@ -766,8 +771,8 @@ impl Default for SidebarState {
             expanded_examples: HashSet::new(),
             renaming: None,
             drag: None,
+            last_click: None,
             context_menu: None,
-            last_press: None,
             env_editing: None,
             env_edit_rows: Vec::new(),
             env_compare: None,

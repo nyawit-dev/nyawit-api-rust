@@ -565,7 +565,14 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay
                 shell.publish(self.on_dismiss.clone());
                 shell.capture_event();
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if over_panel => {
+            // A release inside the panel dismisses only when a panel
+            // item actually took it (buttons capture the release they
+            // fire on). Releasing over panel padding, a label, or
+            // after dragging in from outside keeps the menu open, as
+            // in Bruno/Postman menus.
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if over_panel && shell.is_event_captured() =>
+            {
                 shell.publish(self.on_dismiss.clone());
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })

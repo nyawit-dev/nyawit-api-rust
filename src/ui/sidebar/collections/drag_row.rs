@@ -15,7 +15,10 @@ use crate::app::tree::DropZones;
 use crate::state::sidebar::DropPosition;
 
 /// Travel, in logical px, that turns a press into a drag.
-pub const DRAG_THRESHOLD_PX: f32 = 4.0;
+/// 8px: a click with ordinary hand jitter still opens the request
+/// (Bruno's HTML5 drag starts further out than 4px); only a real
+/// travel becomes a drag that cancels the click.
+pub const DRAG_THRESHOLD_PX: f32 = 8.0;
 
 /// Whether the pointer at `now` has left the click radius around `origin`.
 pub fn past_threshold(origin: Point, now: Point) -> bool {
@@ -461,8 +464,9 @@ mod tests {
         let origin = Point::new(100.0, 50.0);
         assert!(!past_threshold(origin, origin));
         assert!(!past_threshold(origin, Point::new(102.0, 51.5)));
-        assert!(past_threshold(origin, Point::new(100.0, 54.0)));
-        assert!(past_threshold(origin, Point::new(96.0, 50.0)));
+        assert!(!past_threshold(origin, Point::new(100.0, 57.0)), "jitter");
+        assert!(past_threshold(origin, Point::new(100.0, 58.0)));
+        assert!(past_threshold(origin, Point::new(92.0, 50.0)));
     }
 
     #[test]

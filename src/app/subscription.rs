@@ -835,6 +835,8 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         Some(Message::GlobalSearch(crate::message::GlobalSearchMsg::Open))
     } else if bound("new_tab") {
         Some(Message::Request(RequestMsg::NewTab))
+    } else if bound("reopen_closed_tab") {
+        Some(Message::Request(RequestMsg::ReopenClosedTab))
     } else if bound("close_tab") {
         Some(Message::Request(RequestMsg::CloseCurrentTab))
     } else if bound("copy_as_curl") {
