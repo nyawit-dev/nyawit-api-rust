@@ -996,7 +996,7 @@ fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {
     }
     let message = state.git_commit_message.trim().to_owned();
     if message.is_empty() {
-        state.status_message = Some("Enter a commit message first".to_owned());
+        state.status_message = Some(crate::i18n::tr("Enter a commit message first").to_owned());
         return Task::none();
     }
     let repo = state.git_active_repo.clone();
@@ -1109,11 +1109,11 @@ fn clone(state: &mut AppState) -> Task<Message> {
 fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Message> {
     let url = state.git_remote_input.trim().to_owned();
     if url.is_empty() {
-        state.status_message = Some("Enter the collection's remote URL first".to_owned());
+        state.status_message = Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
         return Task::none();
     }
     let Some(root) = state.folder_collections.get(collection_id).cloned() else {
-        state.status_message = Some("That collection is not a folder collection".to_owned());
+        state.status_message = Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
         return Task::none();
     };
     if !nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {

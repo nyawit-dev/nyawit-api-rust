@@ -671,7 +671,7 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
 /// The collection a parsed file describes, plus warnings about what it
 /// held that Nyawit API can't represent.
 fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
-    let collection = Collection::new(file.info.name);
+    let mut collection = Collection::new(file.info.name);
     let mut importer = Importer {
         collection_id: collection.id.clone(),
         warnings: Vec::new(),
@@ -695,6 +695,16 @@ fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
         pre_scripts: &pre_scripts,
         test_scripts: &test_scripts,
     };
+    {
+        let mut probe = SavedRequest::new_in(String::new(), String::new());
+        root_auth.clone().apply_to(&mut probe);
+        collection.defaults = nyawit_core::domain::collection::CollectionDefaults {
+            auth: nyawit_core::domain::collection::AuthDefaults::from_request(&probe),
+            pre_request_script: pre_scripts.join("\n"),
+            test_script: test_scripts.join("\n"),
+            ..Default::default()
+        };
+    }
     let (requests, groups) = importer.items(root, &file.item);
     let converted = ImportedCollection {
         collection,
@@ -752,9 +762,9 @@ impl Importer {
         let auth = self.auth(folder.auth.as_ref(), parent.auth, &folder.name);
         let (own_pre, own_test) = scripts(folder.event.as_ref(), &folder.name, &mut self.warnings);
         let mut pre_scripts = parent.pre_scripts.to_vec();
-        pre_scripts.extend(own_pre);
+        pre_scripts.extend(own_pre.iter().cloned());
         let mut test_scripts = parent.test_scripts.to_vec();
-        test_scripts.extend(own_test);
+        test_scripts.extend(own_test.iter().cloned());
         let inside = Parent {
             group_id: Some(&id),
             auth: &auth,
@@ -762,6 +772,16 @@ impl Importer {
             test_scripts: &test_scripts,
         };
         let (requests, groups) = self.items(inside, &folder.item);
+        let defaults = {
+            let mut probe = SavedRequest::new_in(String::new(), String::new());
+            auth.clone().apply_to(&mut probe);
+            nyawit_core::domain::collection::CollectionDefaults {
+                auth: nyawit_core::domain::collection::AuthDefaults::from_request(&probe),
+                pre_request_script: own_pre.join("\n"),
+                test_script: own_test.join("\n"),
+                ..Default::default()
+            }
+        };
         ImportedGroup {
             parent_id: parent.group_id.unwrap_or(&self.collection_id).to_owned(),
             parent_is_collection: parent.group_id.is_none(),
@@ -770,6 +790,7 @@ impl Importer {
             docs: String::new(),
             description,
             tags: Vec::new(),
+            defaults,
             requests,
             groups,
             id,

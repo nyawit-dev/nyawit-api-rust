@@ -54,6 +54,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
                 (state.sidebar.context_menu.as_deref() != Some(&id)).then_some(id);
         }
         SidebarMsg::ContextMenuClosed => state.sidebar.context_menu = None,
+        SidebarMsg::ContextShortcut(action) => return context_shortcut(state, &action),
         SidebarMsg::MoveToWorkspace(id) => {
             return super::collection_menu::move_asked(state, &id);
         }
@@ -78,6 +79,47 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         gesture => return handle_gesture(state, gesture),
     }
     Task::none()
+}
+
+/// A rebindable tree chord while a row menu is open: acts on that row,
+/// exactly as the menu item with the same label does.
+fn context_shortcut(state: &mut AppState, action: &str) -> Task<Message> {
+    let Some(id) = state.sidebar.context_menu.clone() else {
+        return Task::none();
+    };
+    let is_collection = state.collections.iter().any(|c| c.id == id);
+    let is_group = state.groups.iter().any(|g| g.id == id);
+    let request = find_request(&state.requests, &id).cloned();
+    let is_file = state.sidebar.collection_files.iter().any(|f| f.id == id);
+    match action {
+        "tree_new_request" if is_collection || is_group => {
+            state.sidebar.context_menu = None;
+            new_request(state, &id, is_collection);
+            Task::none()
+        }
+        "tree_clone" if is_collection => {
+            super::collection_menu::handle(state, SidebarMsg::CloneCollectionOpened(id))
+        }
+        "tree_clone" if is_group || request.is_some() || is_file => {
+            super::collection_menu::handle(state, SidebarMsg::CloneItem(id))
+        }
+        "tree_copy" if is_group || request.is_some() || is_file => {
+            super::collection_menu::handle(state, SidebarMsg::CopyItem(id))
+        }
+        "tree_rename" if is_collection => {
+            start_rename(state, RenameTarget::Collection { id })
+        }
+        "tree_rename" if is_group => start_rename(state, RenameTarget::Group { id }),
+        "tree_rename" if request.is_some() => {
+            let collection_id = request.map_or_default(|r| r.collection_id);
+            start_rename(state, RenameTarget::Request { id, collection_id })
+        }
+        "tree_rename" if is_file => start_rename(state, RenameTarget::File { id }),
+        "tree_open_terminal" if is_collection || is_group => {
+            super::collection_menu::handle(state, SidebarMsg::OpenTerminal(id))
+        }
+        _ => Task::none(),
+    }
 }
 
 fn show_collection_location(state: &mut AppState, id: &str) {
@@ -394,6 +436,23 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
         "New Request".to_owned(),
         order,
     );
+    // Collection/folder Presets: a new request starts from them.
+    {
+        let defaults = state.defaults_for(Some(&collection_id), group_id.as_deref());
+        if let Ok(method) = defaults.preset_method.parse::<nyawit_core::domain::request::HttpMethod>() {
+            request.method = method;
+        }
+        if !defaults.preset_url.is_empty() {
+            request.url = defaults.preset_url.clone();
+        }
+        request.body_type = match defaults.preset_body_type.to_ascii_lowercase().as_str() {
+            "json" => nyawit_core::domain::request::BodyType::Json,
+            "text" | "xml" => nyawit_core::domain::request::BodyType::Text,
+            "form" | "form-data" | "formdata" => nyawit_core::domain::request::BodyType::FormData,
+            "graphql" => nyawit_core::domain::request::BodyType::GraphQL,
+            _ => request.body_type,
+        };
+    }
     // Identity is the file's place: mint the id the folder reads back.
     if let Some(id) = crate::app::boot::folder_request_id(
         state,

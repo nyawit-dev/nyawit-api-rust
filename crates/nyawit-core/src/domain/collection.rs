@@ -45,6 +45,394 @@ pub struct Collection {
     /// Tags (`info.tags`), normalized; absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Collection Settings defaults (Headers/Vars/Auth/…), absent when empty.
+    #[serde(default, skip_serializing_if = "CollectionDefaults::is_empty")]
+    pub defaults: CollectionDefaults,
+}
+
+
+/// Auth a collection/folder hands down, in the same field shape a request
+/// carries so every scheme Bruno supports round-trips, not only the common
+/// ones the Settings editor exposes first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthDefaults {
+    #[serde(default = "default_auth_type", skip_serializing_if = "auth_is_none")]
+    pub auth_type: AuthType,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bearer_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub basic_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub basic_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api_key_value: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cookie_string: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub jwt_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub jwt_subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub jwt_algo: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_token_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_auth_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_client_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_client_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_scopes: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_access_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_refresh_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_pass: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ntlm_domain: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_access_key_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_secret_access_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_session_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_service: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_region: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aws_profile_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_consumer_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_access_token_secret: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_callback_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_verifier: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_signature_method: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_private_key_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_timestamp: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_nonce: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_realm: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth1_placement: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_grant: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_credentials_placement: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_password: String,
+    #[serde(default = "default_api_key_location", skip_serializing_if = "api_key_location_is_header")]
+    pub api_key_location: ApiKeyLocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_expires_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oauth1_include_body_hash: bool,
+}
+fn default_api_key_location() -> ApiKeyLocation { ApiKeyLocation::Header }
+fn default_auth_type() -> AuthType { AuthType::None }
+fn auth_is_none(t: &AuthType) -> bool { *t == AuthType::None }
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn api_key_location_is_header(l: &ApiKeyLocation) -> bool { *l == ApiKeyLocation::Header }
+impl Default for AuthDefaults {
+    fn default() -> Self {
+        Self { auth_type: AuthType::None, api_key_location: ApiKeyLocation::Header, oauth_expires_at: None, oauth1_include_body_hash: false,
+            bearer_token: String::new(),
+            basic_user: String::new(),
+            basic_pass: String::new(),
+            api_key_name: String::new(),
+            api_key_value: String::new(),
+            cookie_string: String::new(),
+            jwt_secret: String::new(),
+            jwt_subject: String::new(),
+            jwt_algo: String::new(),
+            oauth_token_url: String::new(),
+            oauth_auth_url: String::new(),
+            oauth_client_id: String::new(),
+            oauth_client_secret: String::new(),
+            oauth_scopes: String::new(),
+            oauth_access_token: String::new(),
+            oauth_refresh_token: String::new(),
+            digest_user: String::new(),
+            digest_pass: String::new(),
+            ntlm_user: String::new(),
+            ntlm_pass: String::new(),
+            ntlm_domain: String::new(),
+            aws_access_key_id: String::new(),
+            aws_secret_access_key: String::new(),
+            aws_session_token: String::new(),
+            aws_service: String::new(),
+            aws_region: String::new(),
+            aws_profile_name: String::new(),
+            oauth1_consumer_key: String::new(),
+            oauth1_consumer_secret: String::new(),
+            oauth1_access_token: String::new(),
+            oauth1_access_token_secret: String::new(),
+            oauth1_callback_url: String::new(),
+            oauth1_verifier: String::new(),
+            oauth1_signature_method: String::new(),
+            oauth1_private_key: String::new(),
+            oauth1_private_key_type: String::new(),
+            oauth1_timestamp: String::new(),
+            oauth1_nonce: String::new(),
+            oauth1_version: String::new(),
+            oauth1_realm: String::new(),
+            oauth1_placement: String::new(),
+            oauth_grant: String::new(),
+            oauth_credentials_placement: String::new(),
+            oauth_username: String::new(),
+            oauth_password: String::new(),
+        }
+    }
+}
+impl AuthDefaults {
+    pub fn is_empty(&self) -> bool { self.auth_type == AuthType::None }
+    pub fn from_request(req: &SavedRequest) -> Self {
+        Self { auth_type: req.auth_type.clone(), api_key_location: req.api_key_location,
+            oauth_expires_at: req.oauth_expires_at, oauth1_include_body_hash: req.oauth1_include_body_hash,
+            bearer_token: req.bearer_token.clone(),
+            basic_user: req.basic_user.clone(),
+            basic_pass: req.basic_pass.clone(),
+            api_key_name: req.api_key_name.clone(),
+            api_key_value: req.api_key_value.clone(),
+            cookie_string: req.cookie_string.clone(),
+            jwt_secret: req.jwt_secret.clone(),
+            jwt_subject: req.jwt_subject.clone(),
+            jwt_algo: req.jwt_algo.clone(),
+            oauth_token_url: req.oauth_token_url.clone(),
+            oauth_auth_url: req.oauth_auth_url.clone(),
+            oauth_client_id: req.oauth_client_id.clone(),
+            oauth_client_secret: req.oauth_client_secret.clone(),
+            oauth_scopes: req.oauth_scopes.clone(),
+            oauth_access_token: req.oauth_access_token.clone(),
+            oauth_refresh_token: req.oauth_refresh_token.clone(),
+            digest_user: req.digest_user.clone(),
+            digest_pass: req.digest_pass.clone(),
+            ntlm_user: req.ntlm_user.clone(),
+            ntlm_pass: req.ntlm_pass.clone(),
+            ntlm_domain: req.ntlm_domain.clone(),
+            aws_access_key_id: req.aws_access_key_id.clone(),
+            aws_secret_access_key: req.aws_secret_access_key.clone(),
+            aws_session_token: req.aws_session_token.clone(),
+            aws_service: req.aws_service.clone(),
+            aws_region: req.aws_region.clone(),
+            aws_profile_name: req.aws_profile_name.clone(),
+            oauth1_consumer_key: req.oauth1_consumer_key.clone(),
+            oauth1_consumer_secret: req.oauth1_consumer_secret.clone(),
+            oauth1_access_token: req.oauth1_access_token.clone(),
+            oauth1_access_token_secret: req.oauth1_access_token_secret.clone(),
+            oauth1_callback_url: req.oauth1_callback_url.clone(),
+            oauth1_verifier: req.oauth1_verifier.clone(),
+            oauth1_signature_method: req.oauth1_signature_method.clone(),
+            oauth1_private_key: req.oauth1_private_key.clone(),
+            oauth1_private_key_type: req.oauth1_private_key_type.clone(),
+            oauth1_timestamp: req.oauth1_timestamp.clone(),
+            oauth1_nonce: req.oauth1_nonce.clone(),
+            oauth1_version: req.oauth1_version.clone(),
+            oauth1_realm: req.oauth1_realm.clone(),
+            oauth1_placement: req.oauth1_placement.clone(),
+            oauth_grant: req.oauth_grant.clone(),
+            oauth_credentials_placement: req.oauth_credentials_placement.clone(),
+            oauth_username: req.oauth_username.clone(),
+            oauth_password: req.oauth_password.clone(),
+        }
+    }
+    pub fn apply_to(&self, req: &mut SavedRequest) {
+        req.auth_type.clone_from(&self.auth_type);
+        req.api_key_location = self.api_key_location;
+        req.oauth_expires_at = self.oauth_expires_at;
+        req.oauth1_include_body_hash = self.oauth1_include_body_hash;
+        req.bearer_token.clone_from(&self.bearer_token);
+        req.basic_user.clone_from(&self.basic_user);
+        req.basic_pass.clone_from(&self.basic_pass);
+        req.api_key_name.clone_from(&self.api_key_name);
+        req.api_key_value.clone_from(&self.api_key_value);
+        req.cookie_string.clone_from(&self.cookie_string);
+        req.jwt_secret.clone_from(&self.jwt_secret);
+        req.jwt_subject.clone_from(&self.jwt_subject);
+        req.jwt_algo.clone_from(&self.jwt_algo);
+        req.oauth_token_url.clone_from(&self.oauth_token_url);
+        req.oauth_auth_url.clone_from(&self.oauth_auth_url);
+        req.oauth_client_id.clone_from(&self.oauth_client_id);
+        req.oauth_client_secret.clone_from(&self.oauth_client_secret);
+        req.oauth_scopes.clone_from(&self.oauth_scopes);
+        req.oauth_access_token.clone_from(&self.oauth_access_token);
+        req.oauth_refresh_token.clone_from(&self.oauth_refresh_token);
+        req.digest_user.clone_from(&self.digest_user);
+        req.digest_pass.clone_from(&self.digest_pass);
+        req.ntlm_user.clone_from(&self.ntlm_user);
+        req.ntlm_pass.clone_from(&self.ntlm_pass);
+        req.ntlm_domain.clone_from(&self.ntlm_domain);
+        req.aws_access_key_id.clone_from(&self.aws_access_key_id);
+        req.aws_secret_access_key.clone_from(&self.aws_secret_access_key);
+        req.aws_session_token.clone_from(&self.aws_session_token);
+        req.aws_service.clone_from(&self.aws_service);
+        req.aws_region.clone_from(&self.aws_region);
+        req.aws_profile_name.clone_from(&self.aws_profile_name);
+        req.oauth1_consumer_key.clone_from(&self.oauth1_consumer_key);
+        req.oauth1_consumer_secret.clone_from(&self.oauth1_consumer_secret);
+        req.oauth1_access_token.clone_from(&self.oauth1_access_token);
+        req.oauth1_access_token_secret.clone_from(&self.oauth1_access_token_secret);
+        req.oauth1_callback_url.clone_from(&self.oauth1_callback_url);
+        req.oauth1_verifier.clone_from(&self.oauth1_verifier);
+        req.oauth1_signature_method.clone_from(&self.oauth1_signature_method);
+        req.oauth1_private_key.clone_from(&self.oauth1_private_key);
+        req.oauth1_private_key_type.clone_from(&self.oauth1_private_key_type);
+        req.oauth1_timestamp.clone_from(&self.oauth1_timestamp);
+        req.oauth1_nonce.clone_from(&self.oauth1_nonce);
+        req.oauth1_version.clone_from(&self.oauth1_version);
+        req.oauth1_realm.clone_from(&self.oauth1_realm);
+        req.oauth1_placement.clone_from(&self.oauth1_placement);
+        req.oauth_grant.clone_from(&self.oauth_grant);
+        req.oauth_credentials_placement.clone_from(&self.oauth_credentials_placement);
+        req.oauth_username.clone_from(&self.oauth_username);
+        req.oauth_password.clone_from(&self.oauth_password);
+    }
+}
+
+/// Everything Bruno's collection/folder Settings holds beyond Overview:
+/// inherited headers/vars/auth/scripts/tests, new-request presets, proxy,
+/// client certificates, secret variables and protobuf sources. Absent from
+/// serialized collections/groups while empty, so old files stay identical.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CollectionDefaults {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub headers: Vec<KeyValue>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub variables: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub variable_descriptions: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "AuthDefaults::is_empty")] pub auth: AuthDefaults,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub pre_request_script: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub test_script: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub assertions: Vec<Assertion>,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub preset_method: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub preset_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub preset_body_type: String,
+    /// `""`/`inherit`, `direct`, `proxy` or `pac`.
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub proxy_mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub proxy_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub proxy_no_proxy: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub client_cert_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub client_key_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub ca_cert_path: String,
+    /// Secret variable values. Exporters write only the names; the app
+    /// keeps values in local app data (see nyawit-store collection secrets).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub secret_variables: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub proto_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub proto_import_dirs: Vec<String>,
+}
+impl CollectionDefaults {
+    pub fn is_empty(&self) -> bool { *self == Self::default() }
+    /// Drops blank rows/names and trims scalar settings, in place.
+    pub fn normalize(&mut self) {
+        self.headers.retain(|h| !h.key.trim().is_empty());
+        for h in &mut self.headers { h.key = h.key.trim().to_owned(); }
+        self.variables.retain(|k, _| !k.trim().is_empty());
+        self.secret_variables.retain(|k, _| !k.trim().is_empty());
+        self.assertions.retain(|a| !a.expression.trim().is_empty());
+        for v in [&mut self.preset_method, &mut self.preset_url, &mut self.preset_body_type,
+                  &mut self.proxy_mode, &mut self.proxy_url, &mut self.proxy_no_proxy,
+                  &mut self.client_cert_path, &mut self.client_key_path, &mut self.ca_cert_path] {
+            *v = v.trim().to_owned();
+        }
+        self.preset_method = self.preset_method.to_ascii_uppercase();
+        self.proxy_mode = self.proxy_mode.to_ascii_lowercase();
+        if self.proxy_mode == "inherit" { self.proxy_mode.clear(); }
+        for list in [&mut self.proto_files, &mut self.proto_import_dirs] {
+            let mut seen = Vec::new();
+            for item in list.drain(..) { let item = item.trim().to_owned(); if !item.is_empty() && !seen.contains(&item) { seen.push(item); } }
+            *list = seen;
+        }
+    }
+    /// `self` (the nearer folder) over `parent` (collection/ancestor).
+    pub fn merged_over(&self, parent: &Self) -> Self {
+        let mut out = parent.clone();
+        for h in &self.headers {
+            out.headers.retain(|o| !o.key.eq_ignore_ascii_case(&h.key));
+            out.headers.push(h.clone());
+        }
+        out.variables.extend(self.variables.iter().map(|(k, v)| (k.clone(), v.clone())));
+        out.variable_descriptions.extend(self.variable_descriptions.iter().map(|(k, v)| (k.clone(), v.clone())));
+        out.secret_variables.extend(self.secret_variables.iter().map(|(k, v)| (k.clone(), v.clone())));
+        if !self.auth.is_empty() { out.auth.clone_from(&self.auth); }
+        out.pre_request_script = join_default_scripts(&parent.pre_request_script, &self.pre_request_script);
+        out.test_script = join_default_scripts(&parent.test_script, &self.test_script);
+        for a in &self.assertions { if !out.assertions.contains(a) { out.assertions.push(a.clone()); } }
+        for (dst, src) in [(&mut out.preset_method, &self.preset_method), (&mut out.preset_url, &self.preset_url),
+            (&mut out.preset_body_type, &self.preset_body_type), (&mut out.proxy_mode, &self.proxy_mode),
+            (&mut out.proxy_url, &self.proxy_url), (&mut out.proxy_no_proxy, &self.proxy_no_proxy),
+            (&mut out.client_cert_path, &self.client_cert_path), (&mut out.client_key_path, &self.client_key_path),
+            (&mut out.ca_cert_path, &self.ca_cert_path)] {
+            if !src.is_empty() { dst.clone_from(src); }
+        }
+        for f in &self.proto_files { if !out.proto_files.contains(f) { out.proto_files.push(f.clone()); } }
+        for d in &self.proto_import_dirs { if !out.proto_import_dirs.contains(d) { out.proto_import_dirs.push(d.clone()); } }
+        out
+    }
+    /// Applies inheritance to a request about to be sent/run: the request's
+    /// own headers and auth win; scripts/assertions run before its own.
+    /// Exact duplicates (already baked in by an importer) are not repeated.
+    pub fn apply_to_request(&self, req: &mut SavedRequest) {
+        let inherited: Vec<KeyValue> = self.headers.iter()
+            .filter(|h| h.enabled && !req.headers.iter().any(|o| o.key.eq_ignore_ascii_case(&h.key)))
+            .cloned().collect();
+        req.headers.splice(0..0, inherited);
+        if req.auth_type == AuthType::None && !self.auth.is_empty() { self.auth.apply_to(req); }
+        req.pre_request_script = join_default_scripts(&self.pre_request_script, &req.pre_request_script);
+        req.test_script = join_default_scripts(&self.test_script, &req.test_script);
+        let mut assertions: Vec<Assertion> = self.assertions.iter().filter(|a| !req.assertions.contains(a)).cloned().collect();
+        assertions.append(&mut req.assertions);
+        req.assertions = assertions;
+    }
+}
+impl CollectionDefaults {
+    /// [`Self::apply_to_request`] for the send-time model.
+    pub fn apply_to_model(&self, req: &mut super::model::Request) {
+        let inherited: Vec<KeyValue> = self.headers.iter()
+            .filter(|h| h.enabled && !req.headers.iter().any(|o| o.key.eq_ignore_ascii_case(&h.key)))
+            .cloned().collect();
+        req.headers.splice(0..0, inherited);
+        if req.auth.active == super::model::AuthKind::None && !self.auth.is_empty() {
+            let mut probe = SavedRequest::new_in(String::new(), String::new());
+            self.auth.apply_to(&mut probe);
+            req.auth = super::model::Request::from(probe).auth;
+        }
+        req.scripts.pre_request = join_default_scripts(&self.pre_request_script, &req.scripts.pre_request);
+        req.scripts.test = join_default_scripts(&self.test_script, &req.scripts.test);
+        let mut assertions: Vec<Assertion> = self.assertions.iter().filter(|a| !req.assertions.contains(a)).cloned().collect();
+        assertions.append(&mut req.assertions);
+        req.assertions = assertions;
+    }
+}
+fn join_default_scripts(first: &str, second: &str) -> String {
+    let (a, b) = (first.trim(), second.trim());
+    if a.is_empty() { return second.to_owned(); }
+    if b.is_empty() || b == a || b.starts_with(&format!("{a}\n")) { return second.to_owned(); }
+    format!("{first}\n{second}")
 }
 
 /// The document a collection was imported from, and what the last fetch of
@@ -105,6 +493,7 @@ impl Collection {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: CollectionDefaults::default(),
         }
     }
 }

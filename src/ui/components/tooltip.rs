@@ -23,7 +23,7 @@ pub fn tooltip_at<'a, M: 'a>(
     shortcut: Option<String>,
     position: Position,
 ) -> Element<'a, M> {
-    let mut body = row![text(label.into()).size(TEXT_SM).color(t.text)]
+    let mut body = row![text(crate::i18n::tr_owned(&label.into())).size(TEXT_SM).color(t.text)]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center);
     if let Some(keys) = shortcut {

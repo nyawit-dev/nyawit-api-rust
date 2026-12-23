@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::collection::{Collection, SavedRequest};
+use super::collection::{Collection, CollectionDefaults, SavedRequest};
 
 /// A folder inside a collection. Groups nest to any depth.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,6 +23,9 @@ pub struct Group {
     /// Folder tags, inherited by every request under the folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Folder Settings defaults, absent when empty.
+    #[serde(default, skip_serializing_if = "CollectionDefaults::is_empty")]
+    pub defaults: CollectionDefaults,
 }
 
 impl Group {
@@ -42,6 +45,7 @@ impl Group {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: CollectionDefaults::default(),
         }
     }
 }
@@ -60,6 +64,8 @@ pub struct ImportedGroup {
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "CollectionDefaults::is_empty")]
+    pub defaults: CollectionDefaults,
     pub requests: Vec<SavedRequest>,
     pub groups: Vec<ImportedGroup>,
 }
@@ -76,6 +82,7 @@ impl From<&ImportedGroup> for Group {
             docs: g.docs.clone(),
             description: g.description.clone(),
             tags: g.tags.clone(),
+            defaults: g.defaults.clone(),
         }
     }
 }
@@ -254,6 +261,33 @@ impl ImportedCollection {
         seen
     }
 
+    /// Every request with the Settings defaults in force for it
+    /// (collection, then ancestor folders root-first), depth-first.
+    pub fn requests_with_defaults(&self) -> Vec<(&SavedRequest, CollectionDefaults)> {
+        fn walk<'a>(
+            g: &'a ImportedGroup,
+            parent: &CollectionDefaults,
+            out: &mut Vec<(&'a SavedRequest, CollectionDefaults)>,
+        ) {
+            let defaults = g.defaults.merged_over(parent);
+            for request in &g.requests {
+                out.push((request, defaults.clone()));
+            }
+            for child in &g.groups {
+                walk(child, &defaults, out);
+            }
+        }
+        let mut out: Vec<(&SavedRequest, CollectionDefaults)> = self
+            .requests
+            .iter()
+            .map(|r| (r, self.collection.defaults.clone()))
+            .collect();
+        for group in &self.groups {
+            walk(group, &self.collection.defaults, &mut out);
+        }
+        out
+    }
+
     /// [`Self::all_requests`], mutably, in the same order.
     pub fn all_requests_mut(&mut self) -> Vec<&mut SavedRequest> {
         fn walk<'a>(g: &'a mut ImportedGroup, out: &mut Vec<&'a mut SavedRequest>) {
@@ -293,6 +327,7 @@ fn subtree(
             docs: g.docs.clone(),
             description: g.description.clone(),
             tags: g.tags.clone(),
+            defaults: g.defaults.clone(),
             requests: direct_requests(requests, &g.id, false),
             groups: subtree(groups, requests, &g.id, false),
         })
@@ -329,6 +364,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: CollectionDefaults::default(),
         }
     }
 
@@ -365,6 +401,7 @@ mod tests {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            defaults: CollectionDefaults::default(),
         };
         let tree = ImportedCollection::from_parts(collection, &groups, &requests);
 

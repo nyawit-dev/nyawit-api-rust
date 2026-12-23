@@ -400,7 +400,7 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
     }
     crate::app::boot::persist_workspace_folders(state);
     let Some((label, dir)) = active_collection_dir(state) else {
-        state.status_message = Some("No collection to run git on yet.".to_owned());
+        state.status_message = Some(crate::i18n::tr("No collection to run git on yet.").to_owned());
         return Task::none();
     };
     if matches!(action, GitAction::Commit | GitAction::Push)
@@ -796,7 +796,7 @@ fn finish_bru_migration(
                 .retain(|known| !folders.iter().any(|f| same_folder(known, &f.path)));
             match crate::app::boot::write_folder_collection(state, &collection_id) {
                 Ok(()) => {
-                    state.status_message = Some("Migrated to YAML and saved.".to_owned());
+                    state.status_message = Some(crate::i18n::tr("Migrated to YAML and saved.").to_owned());
                 }
                 Err(e) => {
                     state.status_message =
@@ -1025,7 +1025,7 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
         return Task::none();
     }
     let Some(info) = state.workspaces.get(id).cloned() else {
-        state.status_message = Some("That workspace no longer exists.".to_owned());
+        state.status_message = Some(crate::i18n::tr("That workspace no longer exists.").to_owned());
         return Task::none();
     };
 
@@ -1825,7 +1825,7 @@ fn open_conflicts(state: &mut AppState) {
     crate::app::boot::persist_workspace_folders(state);
     match collect_conflicts(state) {
         Ok(files) if files.is_empty() => {
-            state.status_message = Some("No merge conflicts in the workspace files.".to_owned());
+            state.status_message = Some(crate::i18n::tr("No merge conflicts in the workspace files.").to_owned());
         }
         Ok(files) => {
             state.collab_dialog = Some(CollabDialog::Conflicts {

@@ -58,7 +58,7 @@ pub fn change_label(
     removed: &HashMap<String, String>,
 ) -> String {
     if path == GLOBAL_SCRIPTS_FILE || path == LEGACY_GLOBAL_SCRIPTS_FILE {
-        return "Global scripts".to_owned();
+        return crate::i18n::tr("Global scripts").to_owned();
     }
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if let [file] = segments.as_slice() {
@@ -87,26 +87,22 @@ fn strip_yaml(file: &str) -> Option<&str> {
 fn friendly_path(segments: &[&str]) -> String {
     match segments {
         [] => String::new(),
-        ["workspace.yml" | "workspace.yaml"] => "Workspace settings".to_owned(),
-        ["opencollection.yml" | "opencollection.yaml"] => "Collection settings".to_owned(),
-        ["folder.yml" | "folder.yaml"] => "Folder settings".to_owned(),
+        ["workspace.yml" | "workspace.yaml"] => crate::i18n::tr("Workspace settings").to_owned(),
+        ["opencollection.yml" | "opencollection.yaml"] => crate::i18n::tr("Collection settings").to_owned(),
+        ["folder.yml" | "folder.yaml"] => crate::i18n::tr("Folder settings").to_owned(),
         ["environments", file] => {
-            format!("Environment {}", strip_yaml(file).unwrap_or(file))
+            crate::i18n::tr_format("Environment {name}", &[("name", strip_yaml(file).unwrap_or(file).to_owned())])
         }
         ["collections", collection] => (*collection).to_owned(),
         ["collections", collection, rest @ ..] if !rest.is_empty() => {
             format!("{collection} / {}", friendly_path(rest))
         }
-        [prefix @ .., "environments", file] if !prefix.is_empty() => format!(
-            "{} / Environment {}",
-            friendly_path(prefix),
-            strip_yaml(file).unwrap_or(file)
-        ),
+        [prefix @ .., "environments", file] if !prefix.is_empty() => crate::i18n::tr_format("{prefix} / Environment {name}", &[("prefix", friendly_path(prefix)), ("name", strip_yaml(file).unwrap_or(file).to_owned())]),
         [prefix @ .., "folder.yml" | "folder.yaml"] if !prefix.is_empty() => {
-            format!("{} · folder settings", friendly_path(prefix))
+            crate::i18n::tr_format("{prefix} · folder settings", &[("prefix", friendly_path(prefix))])
         }
         [prefix @ .., "opencollection.yml" | "opencollection.yaml"] if !prefix.is_empty() => {
-            format!("{} · collection settings", friendly_path(prefix))
+            crate::i18n::tr_format("{prefix} · collection settings", &[("prefix", friendly_path(prefix))])
         }
         [prefix @ .., file] => {
             let file = strip_yaml(file).unwrap_or(file);
@@ -123,12 +119,12 @@ fn friendly_path(segments: &[&str]) -> String {
 /// then one group per collection or folder.
 pub fn change_group(change: &FileChange) -> String {
     if change.conflicted {
-        return "Conflicts".to_owned();
+        return crate::i18n::tr("Conflicts").to_owned();
     }
     let segments: Vec<&str> = change.path.split('/').filter(|s| !s.is_empty()).collect();
     match segments.as_slice() {
         ["collections", collection, ..] => (*collection).to_owned(),
-        ["environments", ..] => "Environments".to_owned(),
+        ["environments", ..] => crate::i18n::tr("Environments").to_owned(),
         [
             "workspace.yml"
             | "workspace.yaml"
@@ -137,9 +133,9 @@ pub fn change_group(change: &FileChange) -> String {
             | ".gitignore"
             | "global.yml"
             | "global.json",
-        ] => "Workspace".to_owned(),
+        ] => crate::i18n::tr("Workspace").to_owned(),
         [folder, _, ..] => (*folder).to_owned(),
-        _ => "Files".to_owned(),
+        _ => crate::i18n::tr("Files").to_owned(),
     }
 }
 
@@ -153,7 +149,7 @@ fn grouped(changes: &[FileChange]) -> Vec<(String, Vec<&FileChange>)> {
             None => groups.push((name, vec![change])),
         }
     }
-    groups.sort_by_key(|(name, _)| name != "Conflicts");
+    groups.sort_by_key(|(name, _)| name != crate::i18n::tr("Conflicts"));
     groups
 }
 
@@ -203,7 +199,7 @@ pub fn changes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
     if changes.len() > shown && shown >= CHANGES_SHOWN {
         list = list.push(note_owned(
             t,
-            format!("… and {} more", changes.len() - shown),
+            crate::i18n::tr_format("… and {count} more", &[("count", (changes.len() - shown).to_string())]),
         ));
     }
     list.into()
@@ -253,7 +249,7 @@ fn group_header<'a>(
                 .size(TEXT_SM)
                 .font(crate::ui::theme::UI_FONT_MEDIUM)
                 .color(t.text),
-            text(format!("{staged}/{} staged", files.len()))
+            text(crate::i18n::tr_format("{staged}/{total} staged", &[("staged", staged.to_string()), ("total", files.len().to_string())]))
                 .size(TEXT_CAPTION)
                 .color(t.text_subtle),
         ]
@@ -496,7 +492,7 @@ fn changed_fields(diff: &str) -> Vec<String> {
             continue;
         };
         if !fields.contains(&label) {
-            fields.push(label);
+            fields.push(crate::i18n::tr_owned(&label));
         }
         if fields.len() >= 6 {
             break;
@@ -539,7 +535,7 @@ pub fn diff_tab_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a,
     .align_y(Alignment::Center);
     if dirty {
         title_row = title_row.push(
-            text("\u{25cf} Unsaved changes")
+            text(crate::i18n::tr("● Unsaved changes"))
                 .size(TEXT_SM)
                 .font(crate::ui::theme::UI_FONT_MEDIUM)
                 .color(t.status.warning),
@@ -560,14 +556,14 @@ pub fn diff_tab_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a,
         title_row = title_row.push(tooltip::tooltip(
             t,
             save,
-            "Save this file (Ctrl+S). Editing alone never touches it.",
+            crate::i18n::tr("Save this file (Ctrl+S). Editing alone never touches it."),
             None,
         ));
     }
     let mut head = column![title_row].spacing(SPACE_XS);
     if !fields.is_empty() {
         head = head.push(
-            text(format!("Changed: {}", fields.join(", ")))
+            text(crate::i18n::tr_format("Changed: {fields}", &[("fields", fields.join(", "))]))
                 .size(TEXT_SM)
                 .color(t.text_muted),
         );
@@ -659,7 +655,7 @@ fn diff_body<'a>(
     let Some(diff) = diff else {
         return diff_note(
             t,
-            "Pick a changed file in Source control to see its diff.".to_owned(),
+            crate::i18n::tr("Pick a changed file in Source control to see its diff.").to_owned(),
         );
     };
     if diff.before.is_none() && diff.after.is_none() {
@@ -678,11 +674,11 @@ fn diff_body<'a>(
         .padding([SPACE_XS, SPACE_LG])
     };
     let titles = row![
-        title("Before \u{00b7} committed".to_owned()),
+        title(crate::i18n::tr("Before · committed").to_owned()),
         title(if diff.editable {
-            "After \u{00b7} working copy (editable)".to_owned()
+            crate::i18n::tr("After · working copy (editable)").to_owned()
         } else {
-            "After \u{00b7} working copy".to_owned()
+            crate::i18n::tr("After · working copy").to_owned()
         }),
     ];
     let before: Element<'a, Message> = match &diff.before {
@@ -696,7 +692,7 @@ fn diff_body<'a>(
         .into(),
         None => container(diff_note(
             t,
-            "Not in Git yet \u{2014} this file is new.".to_owned(),
+            crate::i18n::tr("Not in Git yet — this file is new.").to_owned(),
         ))
         .width(Length::FillPortion(1))
         .height(Length::Fill)
@@ -713,7 +709,7 @@ fn diff_body<'a>(
         .into(),
         None => container(diff_note(
             t,
-            "Deleted in the working tree \u{2014} nothing to edit.".to_owned(),
+            crate::i18n::tr("Deleted in the working tree — nothing to edit.").to_owned(),
         ))
         .width(Length::FillPortion(1))
         .height(Length::Fill)
@@ -752,7 +748,7 @@ fn tint(color: Color) -> Color {
 /// selected commit's changed files in their own pane on the right.
 /// `width` is the tool window's width, for fitting commit summaries.
 pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Element<'a, Message> {
-    let search = text_input("Search commits", &state.git_history_search)
+    let search = text_input(crate::i18n::tr("Search commits"), &state.git_history_search)
         .on_input(|v| Message::Git(GitMsg::HistorySearchChanged(v)))
         .size(TEXT_SM)
         .padding([SPACE_XS, SPACE_MD])
@@ -833,7 +829,7 @@ pub fn history<'a>(state: &'a AppState, t: &'static Tokens, width: f32) -> Eleme
 /// to pick one, as in `IntelliJ`'s Changed Files pane.
 fn commit_files_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let head = container(
-        text("Changed files")
+        text(crate::i18n::tr("Changed files"))
             .size(TEXT_CAPTION)
             .font(crate::ui::theme::UI_FONT_MEDIUM)
             .color(t.text_muted),
@@ -930,7 +926,7 @@ fn ref_chips<'a>(
     if commit.is_head && !commit.refs.iter().any(|r| r.is_current) {
         labels.push((
             "HEAD".to_owned(),
-            "HEAD is detached at this commit".to_owned(),
+            crate::i18n::tr("HEAD is detached at this commit").to_owned(),
             t.status.warning,
             on_label,
             t.status.warning,
@@ -939,7 +935,7 @@ fn ref_chips<'a>(
     for r in commit.refs.iter().take(REF_LABELS_SHOWN) {
         let (hint, background, foreground, border) = if r.is_current {
             (
-                format!("Current branch {}", r.name),
+                crate::i18n::tr_format("Current branch {name}", &[("name", r.name.clone())]),
                 t.status.warning,
                 on_label,
                 t.status.warning,
@@ -947,19 +943,19 @@ fn ref_chips<'a>(
         } else {
             match r.kind {
                 RefKind::LocalBranch => (
-                    format!("Branch {}", r.name),
+                    crate::i18n::tr_format("Branch {name}", &[("name", r.name.clone())]),
                     t.status.success,
                     on_label,
                     t.status.success,
                 ),
                 RefKind::RemoteBranch => (
-                    format!("Remote branch {}", r.name),
+                    crate::i18n::tr_format("Remote branch {name}", &[("name", r.name.clone())]),
                     t.accent,
                     on_label,
                     t.accent,
                 ),
                 RefKind::Tag => (
-                    format!("Tag {}", r.name),
+                    crate::i18n::tr_format("Tag {name}", &[("name", r.name.clone())]),
                     t.status.warning,
                     on_label,
                     t.status.warning,
@@ -1450,7 +1446,7 @@ fn note<'a>(t: &'static Tokens, message: &'static str) -> Element<'a, Message> {
 }
 
 fn note_owned<'a>(t: &'static Tokens, message: String) -> Element<'a, Message> {
-    container(text(message).size(TEXT_SM).color(t.text_muted))
+    container(text(crate::i18n::tr_owned(&message)).size(TEXT_SM).color(t.text_muted))
         .height(ROW_HEIGHT)
         .padding([0.0, SPACE_LG])
         .align_y(Alignment::Center)

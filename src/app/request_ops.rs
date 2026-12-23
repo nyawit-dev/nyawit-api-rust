@@ -317,7 +317,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     if let Some(pending) = oauth_pending {
         let tab = state.tabs.active_tab_mut();
         match apply_oauth_refresh(tab, pending.outcome, now_epoch_seconds()) {
-            Ok(()) => state.status_message = Some("OAuth2 token refreshed.".to_owned()),
+            Ok(()) => state.status_message = Some(crate::i18n::tr("OAuth2 token refreshed.").to_owned()),
             Err(error) => {
                 state.status_message = Some(format!(
                     "OAuth2 token refresh failed ({error}); sending anyway"
@@ -346,7 +346,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
                 tab.response = None;
                 let (generation, cancel) = tab.jobs.start(JobKind::Request);
                 let tab_id = tab.id.clone();
-                state.status_message = Some("Refreshing OAuth2 token…".to_owned());
+                state.status_message = Some(crate::i18n::tr("Refreshing OAuth2 token…").to_owned());
                 return Task::perform(
                     async move {
                         tokio::select! {
@@ -388,6 +388,9 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         .saved_as
         .as_ref()
         .map(|(id, _)| id.clone());
+    let tab_group_id = state.tab_group_id(state.tabs.active_tab());
+    let mut defaults = state.defaults_for(tab_collection_id.as_deref(), tab_group_id.as_deref());
+    defaults.apply_to_model(&mut model);
     let scopes = scripting::scopes_for(state, tab_collection_id.as_deref());
     let env = state.environments.iter_mut().find(|e| e.is_active);
     let env_id = env.as_ref().map(|e| e.id.clone());
@@ -409,16 +412,21 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // scripts left it. The scripts themselves ran against the active
     // environment alone above, so what they wrote is still saved there;
     // the merged view is only what gets resolved and sent.
-    let scoped_env = state.scoped_env_for(
+    let scoped_env = state.scoped_env_for_group(
         tab_collection_id
             .as_deref()
             .or(Some(model.collection_id.as_str())),
+        tab_group_id.as_deref(),
     );
     if let Some(warning) = unresolved_variables_warning(&model, scoped_env.as_ref()) {
         state.status_message = Some(warning);
     }
-    let client = match state.http() {
-        Ok(client) => client.clone(),
+    for value in [&mut defaults.proxy_url, &mut defaults.client_cert_path,
+                  &mut defaults.client_key_path, &mut defaults.ca_cert_path] {
+        *value = nyawit_core::template::substitute(value, scoped_env.as_ref());
+    }
+    let client = match collection_client(state, &defaults) {
+        Ok(client) => client,
         Err(e) => {
             fail_before_sending(state, format!("Couldn't set up the HTTP client: {e}"));
             return Task::none();
@@ -434,8 +442,13 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // doubles. The fetch is cancellable like the send it precedes: an abort
     // lands as `Noop` and parks nothing.
     let pac_outcome = pac_pending.map(|pending| pending.outcome);
+    let effective_pac = match defaults.proxy_mode.as_str() {
+        "pac" if !defaults.proxy_url.is_empty() => Some(defaults.proxy_url.clone()),
+        "direct" | "proxy" => None,
+        _ => state.pac_url.clone(),
+    };
     if pac_outcome.is_none()
-        && let Some(pac_url) = state.pac_url.clone()
+        && let Some(pac_url) = effective_pac
     {
         let resolved_url = model.resolve(scoped_env.as_ref()).full_url();
         let tab = state.tabs.active_tab_mut();
@@ -512,6 +525,49 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             None => Message::App(AppMsg::Noop),
         },
     )
+}
+
+
+/// The HTTP client for one send: collection/folder proxy + certificate
+/// settings override the app-wide ones for this send alone. `direct`
+/// bypasses environment proxies; `proxy` uses the typed proxy URL
+/// (variables resolved by the caller through the model is not possible
+/// here, so the URL is used as typed, `{{variables}}` included in the
+/// Settings hint). No override: the cached app client.
+fn collection_client(
+    state: &AppState,
+    defaults: &nyawit_core::domain::collection::CollectionDefaults,
+) -> Result<reqwest::Client, String> {
+    let mut tls = state.tls_options.clone();
+    let mut overridden = false;
+    if !defaults.ca_cert_path.is_empty() {
+        tls.ca_cert_path = Some(std::path::PathBuf::from(&defaults.ca_cert_path));
+        overridden = true;
+    }
+    if !defaults.client_cert_path.is_empty() {
+        tls.client_cert_path = Some(std::path::PathBuf::from(&defaults.client_cert_path));
+        overridden = true;
+    }
+    if !defaults.client_key_path.is_empty() {
+        tls.client_key_path = Some(std::path::PathBuf::from(&defaults.client_key_path));
+        overridden = true;
+    }
+    match defaults.proxy_mode.as_str() {
+        "direct" => {
+            let proxy = reqwest::Proxy::custom(|_| None::<reqwest::Url>);
+            nyawit_http::build_client_with_proxy(&tls, proxy)
+        }
+        "proxy" if !defaults.proxy_url.is_empty() => {
+            let mut proxy = reqwest::Proxy::all(&defaults.proxy_url)
+                .map_err(|e| format!("invalid collection proxy '{}': {e}", defaults.proxy_url))?;
+            if !defaults.proxy_no_proxy.is_empty() {
+                proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&defaults.proxy_no_proxy));
+            }
+            nyawit_http::build_client_with_proxy(&tls, proxy)
+        }
+        _ if overridden => nyawit_http::build_client_with(&tls),
+        _ => state.http().cloned(),
+    }
 }
 
 fn send_options(timeout: Duration) -> SendOptions {
@@ -635,7 +691,7 @@ pub(crate) fn save_request(
                     if let Some(tab) = state.tabs.get_mut(tab_id) {
                         tab.modified = false;
                     }
-                    state.status_message = Some("Saved!".to_owned());
+                    state.status_message = Some(crate::i18n::tr("Saved!").to_owned());
                 }
                 Err(e) => {
                     state.status_message = Some(format!("Couldn't save the request: {e}"));
@@ -650,7 +706,7 @@ pub(crate) fn save_request(
     match &state.store {
         Some(store) if store.writable() => {
             tab.modified = false;
-            state.status_message = Some("Saved!".to_owned());
+            state.status_message = Some(crate::i18n::tr("Saved!").to_owned());
             let (tab_id, request) = (tab_id.to_owned(), Box::new(queued));
             store.write_with(
                 move |store| store.apply(&[Change::PutRequest(request)]),

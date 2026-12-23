@@ -22,8 +22,8 @@ pub fn view<'a>(
     match tab.body_type {
         BodyType::None => container(
             column![
-                text("No body").size(13).color(Palette::text_muted()),
-                text("Pick a body type at the end of the tab bar")
+                text(crate::i18n::tr("No body")).size(13).color(Palette::text_muted()),
+                text(crate::i18n::tr("Pick a body type at the end of the tab bar"))
                     .size(11)
                     .color(Palette::text_subtle()),
             ]

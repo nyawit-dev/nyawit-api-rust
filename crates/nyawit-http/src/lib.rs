@@ -7,6 +7,7 @@ mod client;
 mod error;
 pub mod grpc;
 pub mod oauth;
+pub mod proto;
 mod redirect;
 mod request;
 mod response;

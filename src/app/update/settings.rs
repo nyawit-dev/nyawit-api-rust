@@ -9,8 +9,14 @@ const MAX_ZOOM: f64 = 2.0;
 
 pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
     match msg {
-        SettingsMsg::PageSelected(page) => state.settings_page = Some(page),
-        SettingsMsg::Closed => state.settings_page = None,
+        SettingsMsg::PageSelected(page) => {
+            state.settings_page = Some(page);
+            state.keybinding_capture = None;
+        }
+        SettingsMsg::Closed => {
+            state.settings_page = None;
+            state.keybinding_capture = None;
+        }
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);
@@ -50,15 +56,37 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.pac_url_input = v;
         }
         SettingsMsg::KeybindingEdited(id, text) => edit_keybinding(state, &id, text),
+        SettingsMsg::KeybindingCaptureStarted(id) => {
+            use crate::ui::settings::shortcuts;
+            if shortcuts::is_editable(&id) {
+                state.keybinding_capture = if state.keybinding_capture.as_deref() == Some(&id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                state.keybinding_error = None;
+            }
+        }
+        SettingsMsg::KeybindingCaptured(chord) => capture_keybinding(state, &chord),
+        SettingsMsg::KeybindingDisabled(id) => {
+            apply_binding_change(
+                state,
+                &id,
+                crate::ui::settings::shortcuts::BindingChange::Disabled,
+            );
+        }
         SettingsMsg::KeybindingReset(id) => {
-            state.keybindings.remove(&id);
-            state.keybinding_drafts.remove(&id);
-            state.keybinding_error = None;
+            apply_binding_change(
+                state,
+                &id,
+                crate::ui::settings::shortcuts::BindingChange::Stock,
+            );
         }
         SettingsMsg::KeybindingsReset => {
             state.keybindings.clear();
             state.keybinding_drafts.clear();
             state.keybinding_error = None;
+            state.keybinding_capture = None;
         }
         #[cfg(feature = "self-update")]
         SettingsMsg::AutoCheckUpdatesToggled => {
@@ -154,20 +182,65 @@ fn edit_keybinding(state: &mut AppState, id: &str, text: String) {
     }
     state.keybinding_drafts.insert(id.to_owned(), text.clone());
     match shortcuts::parse_chord(&text) {
-        Ok(None) => {
-            state.keybindings.insert(id.to_owned(), String::new());
-            state.keybinding_error = None;
-        }
+        Ok(None) => apply_binding_change(state, id, shortcuts::BindingChange::Disabled),
         Ok(Some(canonical)) => {
-            if Some(canonical.as_str()) == shortcuts::default_chord(id) {
-                state.keybindings.remove(id);
-            } else {
-                state.keybindings.insert(id.to_owned(), canonical.clone());
+            if apply_binding_change(state, id, shortcuts::BindingChange::Chord(canonical.clone())) {
+                let shown = shortcuts::normalize_chord_for_action(id, &canonical)
+                    .unwrap_or(canonical);
+                state.keybinding_drafts.insert(id.to_owned(), shown);
             }
-            state.keybinding_drafts.insert(id.to_owned(), canonical);
-            state.keybinding_error = None;
         }
         Err(error) => state.keybinding_error = Some(error),
+    }
+}
+
+/// A real key press while capturing. Escape cancels capture, except when
+/// capturing Close dialog itself, where Escape is the chord being set
+/// (the Capture button cancels instead). Invalid or conflicting chords
+/// keep capture alive so another press can replace them.
+fn capture_keybinding(state: &mut AppState, chord: &str) {
+    use crate::ui::settings::shortcuts;
+    let Some(id) = state.keybinding_capture.clone() else {
+        return;
+    };
+    if chord == "escape" && id != "close_dialog" {
+        state.keybinding_capture = None;
+        state.keybinding_error = None;
+        return;
+    }
+    match shortcuts::parse_chord(chord) {
+        Ok(Some(canonical)) => {
+            if apply_binding_change(state, &id, shortcuts::BindingChange::Chord(canonical)) {
+                state.keybinding_capture = None;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => state.keybinding_error = Some(error),
+    }
+}
+
+/// Applies a validated binding change; returns whether it landed.
+fn apply_binding_change(
+    state: &mut AppState,
+    id: &str,
+    change: crate::ui::settings::shortcuts::BindingChange,
+) -> bool {
+    use crate::ui::settings::shortcuts;
+    match shortcuts::validate_binding(&state.keybindings, id, change) {
+        Ok(bindings) => {
+            state.keybindings = bindings;
+            state.keybinding_drafts.remove(id);
+            if id == "next_tab" {
+                state.keybinding_drafts.remove("previous_tab");
+            }
+            state.keybinding_error = None;
+            state.session_dirty = true;
+            true
+        }
+        Err(error) => {
+            state.keybinding_error = Some(error);
+            false
+        }
     }
 }
 

@@ -63,7 +63,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
-            kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
+            kbd(t, KeyCap::Text(crate::ui::settings::shortcuts::active_display_static("command_palette")), Surface::Canvas),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
@@ -81,10 +81,6 @@ fn search(t: &Tokens) -> Element<'_, Message> {
     tooltip(t, field, t!("layout.command_palette").to_string(), None)
 }
 
-#[cfg(target_os = "macos")]
-const PALETTE_KEYS: &str = "Cmd K";
-#[cfg(not(target_os = "macos"))]
-const PALETTE_KEYS: &str = "Ctrl K";
 
 pub fn search_style(
     t: &Tokens,

@@ -476,9 +476,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             // `StoreFailed`, so the next press (or the exit flush) retries.
             if state.session_dirty {
                 persist_session(state);
-                state.status_message = Some("Session saved".to_owned());
+                state.status_message = Some(crate::i18n::tr("Session saved").to_owned());
             } else {
-                state.status_message = Some("Nothing to save".to_owned());
+                state.status_message = Some(crate::i18n::tr("Nothing to save").to_owned());
             }
         }
         AppMsg::StoreFailed(error) => {

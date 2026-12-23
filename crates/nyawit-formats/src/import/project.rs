@@ -99,28 +99,18 @@ pub fn export_opencollection_tree(
     if let Some(docs) = bruno::docs_object(&collection.collection.docs) {
         root["docs"] = docs;
     }
-    // Collection-scope variables ride in the root's request defaults,
-    // where Bruno keeps collection variables, descriptions included.
-    if !collection.collection.variables.is_empty() {
-        let variables: Vec<Value> = collection
-            .collection
-            .variables
-            .iter()
-            .map(|(name, value)| {
-                let secret =
-                    !options.include_secrets && is_credential_name(name) && is_secret_value(value);
-                let mut variable = if secret {
-                    json!({ "name": name, "secret": true })
-                } else {
-                    json!({ "name": name, "value": value })
-                };
-                if let Some(description) = collection.collection.variable_descriptions.get(name) {
-                    variable["description"] = json!(description);
+    {
+        let mut variables = collection.collection.variables.clone();
+        let mut defaults = collection.collection.defaults.clone();
+        if !options.include_secrets {
+            for (name, value) in &variables {
+                if is_credential_name(name) && is_secret_value(value) {
+                    defaults.secret_variables.entry(name.clone()).or_default();
                 }
-                variable
-            })
-            .collect();
-        root["request"] = json!({ "variables": variables });
+            }
+            variables.retain(|name, _| !defaults.secret_variables.contains_key(name));
+        }
+        bruno::defaults_into(&mut root, &defaults, &variables, &collection.collection.variable_descriptions);
     }
     insert_file(
         &mut files,
@@ -197,6 +187,7 @@ pub fn export_project(
         "description": collection.collection.description,
         "docs": collection.collection.docs,
         "tags": collection.collection.tags,
+        "defaults": serde_json::to_value(&collection.collection.defaults).unwrap_or(Value::Null),
         "folders": folder_meta,
     });
     insert_file(&mut files, NATIVE_MANIFEST.to_owned(), yaml_text(&manifest));
@@ -228,6 +219,7 @@ pub fn export_project(
     if let Some(docs) = bruno::docs_object(&collection.collection.docs) {
         root["docs"] = docs;
     }
+    bruno::defaults_into(&mut root, &collection.collection.defaults, &collection.collection.variables, &collection.collection.variable_descriptions);
     insert_file(
         &mut files,
         "opencollection.yml".to_owned(),
@@ -362,6 +354,7 @@ fn insert_into(
                 docs: String::new(),
                 description: String::new(),
                 tags: Vec::new(),
+                defaults: Default::default(),
                 requests: Vec::new(),
                 groups: Vec::new(),
             });
@@ -405,6 +398,7 @@ fn ensure_groups(groups: &mut Vec<ImportedGroup>, collection_id: &str, segments:
                     docs: String::new(),
                     description: String::new(),
                     tags: Vec::new(),
+                    defaults: Default::default(),
                     requests: Vec::new(),
                     groups: Vec::new(),
                 });
@@ -424,12 +418,17 @@ fn collect_folder_meta(groups: &[ImportedGroup], prefix: &[String], out: &mut Ve
     for group in groups {
         let mut segments = prefix.to_vec();
         segments.push(group.name.clone());
-        if !group.docs.is_empty() || !group.description.is_empty() || !group.tags.is_empty() {
+        if !group.docs.is_empty()
+            || !group.description.is_empty()
+            || !group.tags.is_empty()
+            || !group.defaults.is_empty()
+        {
             out.push(json!({
                 "path": segments.join("/"),
                 "docs": group.docs,
                 "description": group.description,
                 "tags": group.tags,
+                "defaults": serde_json::to_value(&group.defaults).unwrap_or(Value::Null),
             }));
         }
         collect_folder_meta(&group.groups, &segments, out);
@@ -445,6 +444,7 @@ fn set_group_meta(
     docs: String,
     description: String,
     tags: Vec<String>,
+    defaults: nyawit_core::domain::collection::CollectionDefaults,
 ) {
     fn find<'a>(
         groups: &'a mut [ImportedGroup],
@@ -465,7 +465,27 @@ fn set_group_meta(
         group.docs = docs;
         group.description = description;
         group.tags = tags;
+        group.defaults = defaults;
     }
+}
+
+
+/// A `.bru` defaults block as collection/folder Settings defaults.
+fn bru_defaults_to_collection(defaults: &bru::Defaults) -> nyawit_core::domain::collection::CollectionDefaults {
+    let mut out = nyawit_core::domain::collection::CollectionDefaults {
+        headers: defaults.headers.clone(),
+        variables: defaults.variables.iter().cloned().collect(),
+        pre_request_script: defaults.pre_scripts.join("\n"),
+        test_script: defaults.post_scripts.join("\n"),
+        ..Default::default()
+    };
+    if let Some(bru::AuthSetting::Set(auth)) = &defaults.auth {
+        let mut probe = SavedRequest::new_in(String::new(), String::new());
+        auth.clone().apply_to(&mut probe);
+        out.auth = nyawit_core::domain::collection::AuthDefaults::from_request(&probe);
+    }
+    out.normalize();
+    out
 }
 
 fn count_requests(requests: &[SavedRequest], groups: &[ImportedGroup]) -> usize {
@@ -564,6 +584,9 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
     collection.description = bruno::docs_text(manifest.get("description"));
     collection.docs = bruno::docs_text(manifest.get("docs"));
     collection.tags = bruno::info_tags(&manifest);
+    if let Some(defaults) = manifest.get("defaults") {
+        collection.defaults = serde_json::from_value(defaults.clone()).unwrap_or_default();
+    }
 
     let mut root_requests: Vec<SavedRequest> = Vec::new();
     let mut root_groups: Vec<ImportedGroup> = Vec::new();
@@ -611,6 +634,9 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
                 bruno::docs_text(folder.get("docs")),
                 bruno::docs_text(folder.get("description")),
                 bruno::info_tags(folder),
+                folder.get("defaults")
+                    .and_then(|d| serde_json::from_value(d.clone()).ok())
+                    .unwrap_or_default(),
             );
         }
     }
@@ -1058,6 +1084,10 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
         && let Ok(root) = yaml::to_json(text)
     {
         collection.docs = bruno::docs_text(root.get("docs"));
+        let mut root_defaults = bruno::defaults_of(&root, &mut Vec::new());
+        root_defaults.variables.clear();
+        root_defaults.variable_descriptions.clear();
+        collection.defaults = root_defaults;
         if let Some(info) = root.get("info") {
             collection.tags = bruno::info_tags(info);
             collection.description = bruno::info_description(info);
@@ -1074,6 +1104,9 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
         for variable in variables {
             let name = field_text(variable, "name");
             if name.is_empty() {
+                continue;
+            }
+            if variable.get("secret").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
             collection
@@ -1104,6 +1137,7 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
                     bruno::docs_text(doc.get("docs")),
                     bruno::info_description(&info),
                     bruno::info_tags(&info),
+                    bruno::defaults_of(&doc, &mut Vec::new()),
                 );
             }
         }
@@ -1229,6 +1263,7 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
     for (key, value) in &collection_defaults.variables {
         collection.variables.insert(key.clone(), value.clone());
     }
+    collection.defaults = bru_defaults_to_collection(&collection_defaults);
 
     // Folder defaults by directory, inherited root-first.
     let mut folder_defaults: HashMap<String, bru::Defaults> = HashMap::new();
@@ -1274,6 +1309,7 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
                 defaults.docs.clone(),
                 defaults.description.clone(),
                 defaults.tags.clone(),
+                bru_defaults_to_collection(defaults),
             );
         }
     }
@@ -1798,6 +1834,10 @@ fn opencollection_files(
             });
             if let Some(docs) = bruno::docs_object(&group.docs) {
                 folder["docs"] = docs;
+            }
+            bruno::defaults_into(&mut folder, &group.defaults, &group.defaults.variables, &group.defaults.variable_descriptions);
+            if group.defaults.auth.is_empty() && folder.get("request").is_none() {
+                folder["request"] = json!({ "auth": "inherit" });
             }
             insert_file(
                 files,

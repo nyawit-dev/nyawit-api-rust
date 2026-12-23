@@ -1,14 +1,12 @@
 //! The first-run Start card, shown in place of the URL row and panes while
 //! the workspace is empty.
 
-use std::sync::LazyLock;
-
 use iced::widget::{Space, column, container, image, row, text};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::message::{AppMsg, ImportMsg, Message, RequestMsg};
 use crate::ui::components::kbd::{KeyCap, kbd};
-use crate::ui::components::{Surface, card, tooltip::shortcut};
+use crate::ui::components::{Surface, card};
 use crate::ui::icons;
 use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, ICON_MD, LINE_LG, LINE_MD, MONO, RADIUS_SM, SPACE_2XL, SPACE_LG,
@@ -21,9 +19,6 @@ const ROW: f32 = 52.0;
 /// The card sits a little above the middle of the pane area.
 const LIFT: f32 = 64.0;
 
-/// Shortcut labels on the card: focus the URL, import cURL, the palette.
-static KEYS: LazyLock<[String; 3]> =
-    LazyLock::new(|| [shortcut("L"), shortcut("I"), shortcut("K")]);
 
 pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
@@ -31,12 +26,12 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             .width(CONTROL_LG)
             .height(CONTROL_LG),
         column![
-            text("Get started")
+            text(crate::i18n::tr("Get started"))
                 .size(TEXT_XL)
                 .line_height(line(LINE_LG))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
-            text("Everything stays on this machine. No account, no telemetry.")
+            text(crate::i18n::tr("Everything stays on this machine. No account, no telemetry."))
                 .size(TEXT_MD)
                 .line_height(line(LINE_MD))
                 .color(t.text_muted),
@@ -49,23 +44,23 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             t,
             icons::file_plus(),
             "New request",
-            detail(t, "Type a URL in the bar above"),
-            Some(&KEYS[0]),
+            detail(t, crate::i18n::tr("Type a URL in the bar above")),
+            crate::ui::settings::shortcuts::active_display("focus_url"),
             Message::App(AppMsg::FocusUrlBar),
         ),
         action(
             t,
             icons::curl(),
             "Import cURL",
-            detail(t, "Paste a cURL or HTTPie command"),
-            Some(&KEYS[1]),
+            detail(t, crate::i18n::tr("Paste a cURL or HTTPie command")),
+            crate::ui::settings::shortcuts::active_display("import_curl"),
             Message::Request(RequestMsg::ImportFromClipboard),
         ),
         action(
             t,
             icons::file_input(),
             "Import collection",
-            detail(t, "Postman, OpenAPI or a Nyawit API export"),
+            detail(t, crate::i18n::tr("Postman, OpenAPI or a Nyawit API export")),
             None,
             Message::Import(ImportMsg::ImportCollectionFile),
         ),
@@ -90,8 +85,8 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             }
         }),
         row![
-            kbd(t, KeyCap::Text(&KEYS[2]), Surface::Canvas),
-            text("searches requests and runs any command")
+            kbd(t, KeyCap::Text(crate::ui::settings::shortcuts::active_display_static("command_palette")), Surface::Canvas),
+            text(crate::i18n::tr("searches requests and runs any command"))
                 .size(TEXT_SM)
                 .color(t.text_muted),
         ]
@@ -138,7 +133,7 @@ fn action<'a>(
     icon: iced::widget::Text<'a>,
     title: &'static str,
     detail: Element<'a, Message>,
-    keys: Option<&'static str>,
+    keys: Option<String>,
     on_press: Message,
 ) -> Element<'a, Message> {
     let tile = container(icon.size(ICON_MD).color(t.accent_text))
@@ -156,7 +151,7 @@ fn action<'a>(
     let mut content = row![
         tile,
         column![
-            text(title)
+            text(crate::i18n::tr(title))
                 .size(TEXT_MD)
                 .line_height(line(LINE_MD))
                 .font(UI_FONT_MEDIUM)
@@ -168,7 +163,7 @@ fn action<'a>(
     .spacing(SPACE_LG)
     .align_y(Alignment::Center);
     if let Some(keys) = keys {
-        content = content.push(kbd(t, KeyCap::Text(keys), Surface::Canvas));
+        content = content.push(kbd(t, KeyCap::Text(&keys), Surface::Canvas));
     }
     iced::widget::button(container(content).center_y(Length::Fill))
         .on_press(on_press)

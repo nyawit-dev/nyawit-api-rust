@@ -30,9 +30,11 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
     let item = |label: &str, msg: Message| -> Entry<'static, Message> {
         Item::new(label.to_owned(), msg).into()
     };
-    let shortcut_item = |label: &str, keys: &str, msg: Message| -> Entry<'static, Message> {
+    let shortcut_item = |label: &str, action: &str, msg: Message| -> Entry<'static, Message> {
         Item::new(label.to_owned(), msg)
-            .shortcut(keys.to_owned())
+            .shortcut(
+                crate::ui::settings::shortcuts::active_display(action).unwrap_or_default(),
+            )
             .into()
     };
     let delete = |label: &str, msg: SidebarMsg| -> Entry<'static, Message> {
@@ -44,7 +46,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::Collection { refreshable, .. } => {
             entries.push(shortcut_item(
                 "New Request",
-                "Ctrl+N",
+                "tree_new_request",
                 new_request_msg(id.clone(), true),
             ));
             entries.push(item("New Folder", new_folder_msg(id.clone(), true)));
@@ -59,13 +61,13 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             entries.push(item("Run", Message::Runner(RunnerMsg::Opened(id.clone()))));
             entries.push(shortcut_item(
                 "Clone",
-                "Ctrl+D",
+                "tree_clone",
                 side(SidebarMsg::CloneCollectionOpened(id.clone())),
             ));
             entries.push(item("OpenAPI", side(SidebarMsg::OpenApiOpened(id.clone()))));
             entries.push(shortcut_item(
                 "Rename",
-                "Ctrl+R",
+                "tree_rename",
                 side(SidebarMsg::RenameStarted(RenameTarget::Collection {
                     id: id.clone(),
                 })),
@@ -90,7 +92,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             ));
             entries.push(shortcut_item(
                 "Open in Terminal",
-                "Ctrl+T",
+                "tree_open_terminal",
                 side(SidebarMsg::OpenTerminal(id.clone())),
             ));
             entries.push(item(
@@ -108,7 +110,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::Folder { collection_id, .. } => {
             entries.push(shortcut_item(
                 "New Request",
-                "Ctrl+N",
+                "tree_new_request",
                 new_request_msg(id.clone(), false),
             ));
             entries.push(item("New Folder", new_folder_msg(id.clone(), false)));
@@ -129,17 +131,17 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             ));
             entries.push(shortcut_item(
                 "Clone",
-                "Ctrl+D",
+                "tree_clone",
                 side(SidebarMsg::CloneItem(id.clone())),
             ));
             entries.push(shortcut_item(
                 "Copy",
-                "Ctrl+C",
+                "tree_copy",
                 side(SidebarMsg::CopyItem(id.clone())),
             ));
             entries.push(shortcut_item(
                 "Rename",
-                "Ctrl+R",
+                "tree_rename",
                 side(SidebarMsg::RenameStarted(RenameTarget::Group {
                     id: id.clone(),
                 })),
@@ -157,7 +159,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             ));
             entries.push(shortcut_item(
                 "Open in Terminal",
-                "Ctrl+T",
+                "tree_open_terminal",
                 side(SidebarMsg::OpenTerminal(id.clone())),
             ));
             entries.push(delete(
@@ -168,17 +170,17 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::Request { collection_id, .. } => {
             entries.push(shortcut_item(
                 "Clone",
-                "Ctrl+D",
+                "tree_clone",
                 side(SidebarMsg::CloneItem(id.clone())),
             ));
             entries.push(shortcut_item(
                 "Copy",
-                "Ctrl+C",
+                "tree_copy",
                 side(SidebarMsg::CopyItem(id.clone())),
             ));
             entries.push(shortcut_item(
                 "Rename",
-                "Ctrl+R",
+                "tree_rename",
                 side(SidebarMsg::RenameStarted(RenameTarget::Request {
                     id: id.clone(),
                     collection_id: collection_id.clone(),
@@ -219,17 +221,17 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         RowKind::File { .. } => {
             entries.push(shortcut_item(
                 "Clone",
-                "Ctrl+D",
+                "tree_clone",
                 side(SidebarMsg::CloneItem(id.clone())),
             ));
             entries.push(shortcut_item(
                 "Copy",
-                "Ctrl+C",
+                "tree_copy",
                 side(SidebarMsg::CopyItem(id.clone())),
             ));
             entries.push(shortcut_item(
                 "Rename",
-                "Ctrl+R",
+                "tree_rename",
                 side(SidebarMsg::RenameStarted(RenameTarget::File {
                     id: id.clone(),
                 })),
@@ -343,7 +345,7 @@ pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Messag
             Message::Request(RequestMsg::OpenImportDialog),
         )
         .icon(icons::import())
-        .shortcut(shortcut("I"))
+        .shortcut(crate::ui::settings::shortcuts::active_display("import_curl").unwrap_or_default())
         .into(),
         Entry::Separator,
         Item::new(
@@ -351,7 +353,7 @@ pub fn new_menu(state: &AppState, t: &'static Tokens) -> Element<'static, Messag
             Message::Request(RequestMsg::NewTab),
         )
         .icon(icons::file_plus())
-        .shortcut(shortcut("T"))
+        .shortcut(crate::ui::settings::shortcuts::active_display("new_tab").unwrap_or_default())
         .into(),
         Item::new(
             "New WebSocket Request",

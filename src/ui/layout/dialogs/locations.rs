@@ -210,7 +210,7 @@ pub(super) fn name_field<'a>(
     placeholder: impl Into<String>,
     value: &'a str,
 ) -> text_input::TextInput<'a, Message> {
-    let placeholder: String = placeholder.into();
+    let placeholder: String = crate::i18n::tr_owned(&placeholder.into());
     text_input(&placeholder, value)
         .size(TEXT_MD)
         .line_height(line(LINE_MD))
@@ -223,7 +223,7 @@ pub(super) fn name_field<'a>(
 /// Keep in sync with `label` in `mod.rs`.
 pub(super) fn translated_label<'a>(t: &'a Tokens, s: String) -> Element<'a, Message> {
     container(
-        text(s)
+        text(crate::i18n::tr_owned(&s))
             .size(TEXT_SM)
             .font(UI_FONT_MEDIUM)
             .color(t.on_raised.text_muted),

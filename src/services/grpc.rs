@@ -49,6 +49,15 @@ pub async fn discover(endpoint: String, tls: bool) -> Result<Vec<GrpcService>, S
     nyawit_http::grpc::discover_services(endpoint, tls).await
 }
 
+/// Services from collection `.proto` files (no server contact).
+pub fn discover_proto(
+    files: &[String],
+    import_dirs: &[String],
+    base_dir: Option<&std::path::Path>,
+) -> Result<Vec<GrpcService>, String> {
+    nyawit_http::grpc::services_from_proto(files, import_dirs, base_dir)
+}
+
 /// Calls the unary `service`/`method` with `request_json`, returning the
 /// response as JSON. `metadata` becomes gRPC call metadata.
 pub async fn call(
@@ -60,6 +69,26 @@ pub async fn call(
     metadata: Vec<(String, String)>,
 ) -> Result<String, String> {
     nyawit_http::grpc::call_unary(endpoint, tls, service, method, request_json, metadata).await
+}
+
+/// [`call`] with the schema from collection `.proto` files.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_proto(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    request_json: &str,
+    metadata: Vec<(String, String)>,
+    files: Vec<String>,
+    import_dirs: Vec<String>,
+    base_dir: Option<std::path::PathBuf>,
+) -> Result<String, String> {
+    nyawit_http::grpc::call_unary_with_proto(
+        endpoint, tls, service, method, request_json, metadata,
+        &files, &import_dirs, base_dir,
+    )
+    .await
 }
 
 #[cfg(test)]

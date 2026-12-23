@@ -71,7 +71,7 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     let deletable = state.workspaces.workspaces().len() > 1;
     let mut rows = column![
         container(
-            text("WORKSPACES")
+            text(crate::i18n::tr("WORKSPACES"))
                 .size(TEXT_CAPTION)
                 .font(UI_FONT_MEDIUM)
                 .color(t.on_raised.text_muted),
@@ -181,7 +181,7 @@ fn workspace_row(
     let rename = menu::row_action(
         t,
         icons::edit(),
-        format!("Rename '{}'", workspace.name),
+        crate::i18n::tr_format("Rename '{name}'", &[("name", workspace.name.clone())]),
         Message::Workspace(WorkspaceMsg::RenameOpened(workspace.id.clone())),
         false,
     );
@@ -191,7 +191,7 @@ fn workspace_row(
         menu::row_action(
             t,
             icons::close(),
-            format!("Close '{}' (files stay)", workspace.name),
+            crate::i18n::tr_format("Close '{name}' (files stay)", &[("name", workspace.name.clone())]),
             Message::Workspace(WorkspaceMsg::CloseWorkspace(workspace.id.clone())),
             false,
         )
@@ -199,7 +199,7 @@ fn workspace_row(
         menu::row_action(
             t,
             icons::trash(),
-            format!("Delete '{}'", workspace.name),
+            crate::i18n::tr_format("Delete '{name}'", &[("name", workspace.name.clone())]),
             Message::Workspace(WorkspaceMsg::DeleteAsked(workspace.id.clone())),
             true,
         )
@@ -233,7 +233,7 @@ fn workspace_row(
 fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
     let content = row![
         icons::plus().size(ICON_MD).color(t.on_raised.text_muted),
-        text("New workspace…").size(TEXT_SM + 1.0).color(t.text),
+        text(crate::i18n::tr("New workspace…")).size(TEXT_SM + 1.0).color(t.text),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);

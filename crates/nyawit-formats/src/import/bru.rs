@@ -286,7 +286,7 @@ pub enum Auth {
 
 impl Auth {
     #[allow(clippy::too_many_lines)]
-    fn apply_to(self, req: &mut SavedRequest) {
+    pub fn apply_to(self, req: &mut SavedRequest) {
         match self {
             Self::None => req.auth_type = AuthType::None,
             Self::Bearer(token) => {

@@ -9,6 +9,21 @@ use crate::state::tabs::RequestTabState;
 /// standing connection: Discover and Call are one-shot `Task::perform`s
 /// against `nyawit_http::grpc`, whose results come back tagged with the
 /// tab and generation they started under (see [`GrpcMsg`]).
+
+/// Collection Protobuf settings for the active tab, if any proto files
+/// are configured: (files, import dirs, collection folder).
+fn proto_settings(state: &AppState) -> Option<(Vec<String>, Vec<String>, Option<std::path::PathBuf>)> {
+    let tab = state.tabs.active_tab();
+    let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone())?;
+    let group_id = state.tab_group_id(tab);
+    let defaults = state.defaults_for(Some(&collection_id), group_id.as_deref());
+    if defaults.proto_files.is_empty() {
+        return None;
+    }
+    let base = state.folder_collections.get(&collection_id).cloned();
+    Some((defaults.proto_files, defaults.proto_import_dirs, base))
+}
+
 pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     match msg {
         GrpcMsg::Discover => {
@@ -32,13 +47,24 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             tab.grpc.discovering = true;
             tab.grpc.error = None;
             let tab_id = tab.id.clone();
-            Task::perform(grpc_service::discover(endpoint, tls), move |result| {
-                Message::Grpc(GrpcMsg::Discovered {
-                    tab_id,
-                    generation,
-                    result,
-                })
-            })
+            let proto = proto_settings(state);
+            Task::perform(
+                async move {
+                    match proto {
+                        Some((files, dirs, base)) => {
+                            grpc_service::discover_proto(&files, &dirs, base.as_deref())
+                        }
+                        None => grpc_service::discover(endpoint, tls).await,
+                    }
+                },
+                move |result| {
+                    Message::Grpc(GrpcMsg::Discovered {
+                        tab_id,
+                        generation,
+                        result,
+                    })
+                },
+            )
         }
         GrpcMsg::Call => call(state),
         GrpcMsg::Cancel => {
@@ -180,9 +206,22 @@ fn call(state: &mut AppState) -> Task<Message> {
     tab.grpc.error = None;
     tab.grpc.response_json.clear();
     let tab_id = tab.id.clone();
+    let proto = proto_settings(state);
     Task::perform(
         async move {
-            grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata).await
+            match proto {
+                Some((files, dirs, base)) => {
+                    grpc_service::call_proto(
+                        endpoint, tls, &service, &method, &request_json, metadata,
+                        files, dirs, base,
+                    )
+                    .await
+                }
+                None => {
+                    grpc_service::call(endpoint, tls, &service, &method, &request_json, metadata)
+                        .await
+                }
+            }
         },
         move |result| {
             Message::Grpc(GrpcMsg::CallFinished {

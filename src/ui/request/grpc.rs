@@ -40,7 +40,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         grpc.selected_service.clone(),
         |name: String| Message::Grpc(GrpcMsg::ServiceSelected(name)),
     )
-    .placeholder("Pick a service")
+    .placeholder(crate::i18n::tr("Pick a service"))
     .text_size(TEXT_SM)
     .padding([7, 10])
     .style(styles::pick_list)
@@ -53,7 +53,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let method_picker = pick_list(method_labels, selected_label, |label: String| {
         Message::Grpc(GrpcMsg::MethodSelected(label))
     })
-    .placeholder("Pick a method")
+    .placeholder(crate::i18n::tr("Pick a method"))
     .text_size(TEXT_SM)
     .padding([7, 10])
     .style(styles::pick_list)

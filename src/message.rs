@@ -185,6 +185,15 @@ pub enum SidebarMsg {
     SettingsTagRemoved(usize),
     SettingsSaved,
     SettingsClosed,
+    /// A scalar collection Settings field by id (preset/proxy/certs/auth…).
+    SettingsFieldChanged(String, String),
+    SettingsAuthTypeChanged(String),
+    SettingsRowChanged(crate::state::sidebar::SettingsRowKind, usize, usize, String),
+    SettingsRowAdded(crate::state::sidebar::SettingsRowKind),
+    SettingsRowRemoved(crate::state::sidebar::SettingsRowKind, usize),
+    SettingsRowToggled(crate::state::sidebar::SettingsRowKind, usize),
+    /// Script editor action; `true` = test script, `false` = pre-request.
+    SettingsScriptChanged(bool, iced::widget::text_editor::Action),
     ShareOpened(String),
     ShareTabChanged(crate::state::sidebar::ShareTab),
     ShareFormatChanged(crate::state::sidebar::ShareFormat),
@@ -267,6 +276,8 @@ pub enum SidebarMsg {
     /// Toggle the action menu of the tree row with this id.
     ContextMenuOpened(String),
     ContextMenuClosed,
+    /// A rebindable tree action chord while a row menu is open.
+    ContextShortcut(String),
     /// A collection row's "Move into Workspace" (Bruno): move an external
     /// collection folder into the active Bruno workspace's `collections/`.
     MoveToWorkspace(String),
@@ -1592,6 +1603,13 @@ pub enum SettingsMsg {
     /// disable it). The half-typed text is kept as a draft; the binding in
     /// force only changes once the text parses.
     KeybindingEdited(String, String),
+    /// Start (or, for the same action, cancel) capturing the next key
+    /// press as this action's chord.
+    KeybindingCaptureStarted(String),
+    /// A chord captured from a real key press for the capturing action.
+    KeybindingCaptured(String),
+    /// Disable one action's shortcut.
+    KeybindingDisabled(String),
     /// One action back to its stock chord.
     KeybindingReset(String),
     /// Every editable action back to its stock chord.

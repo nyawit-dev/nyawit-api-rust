@@ -382,9 +382,8 @@ pub struct OpenApiDialog {
     pub error: Option<String>,
 }
 
-/// The collection Settings view's tabs, Bruno's order. Overview and
-/// Vars are fully editable here; the rest name what Bruno holds there
-/// and what this build does with it today (see the view).
+/// The collection Settings view's tabs, Bruno's order. Every tab is
+/// editable and persisted (see the view and `settings_saved`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     Overview,
@@ -447,6 +446,27 @@ pub struct CollectionSettings {
     pub description: String,
     pub tags: Vec<String>,
     pub tag_input: String,
+    /// Draft Settings defaults (Headers/Auth/Script/Tests/Presets/
+    /// Proxy/Certificates/Protobuf; Vars/Secrets rows below).
+    pub defaults: nyawit_core::domain::collection::CollectionDefaults,
+    /// Variable rows being edited: (name, value, description).
+    pub var_rows: Vec<(String, String, String)>,
+    /// Secret variable rows: (name, value). Values persist only in
+    /// local app data, never in the collection folder.
+    pub secret_rows: Vec<(String, String)>,
+    pub pre_editor: iced::widget::text_editor::Content,
+    pub test_editor: iced::widget::text_editor::Content,
+}
+
+/// Which row list a collection Settings edit touches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsRowKind {
+    Headers,
+    Vars,
+    Secrets,
+    Assertions,
+    ProtoFiles,
+    ProtoDirs,
 }
 
 /// Where a collection lives on disk, for the Collection Location dialog.

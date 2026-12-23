@@ -436,7 +436,7 @@ fn oauth_get_token(state: &mut AppState) -> Task<Message> {
         }
     };
     state.tabs.active_tab_mut().oauth_in_flight = true;
-    state.status_message = Some("Opening the browser for OAuth2 sign-in…".to_owned());
+    state.status_message = Some(crate::i18n::tr("Opening the browser for OAuth2 sign-in…").to_owned());
     Task::perform(
         async move {
             nyawit_http::oauth::run_browser_flow(
@@ -1058,7 +1058,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return Task::perform(
                 async move {
                     let file = rfd::AsyncFileDialog::new()
-                        .set_title("Select file")
+                        .set_title(crate::i18n::tr("Select file"))
                         .pick_file()
                         .await?;
                     Some(read_upload(file.path()).await)
@@ -1150,7 +1150,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let tab_id = tab.id.clone();
             state.import_dialog_open = false;
             state.importing = true;
-            state.status_message = Some("Reading clipboard…".to_owned());
+            state.status_message = Some(crate::i18n::tr("Reading clipboard…").to_owned());
             return iced::clipboard::read().map(move |text| {
                 Message::Request(RequestMsg::ImportClipboardText {
                     tab_id: tab_id.clone(),
@@ -1161,7 +1161,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::ImportClipboardText { tab_id, text } => {
             let Some(text) = text else {
                 state.importing = false;
-                state.status_message = Some("Clipboard is empty.".to_owned());
+                state.status_message = Some(crate::i18n::tr("Clipboard is empty.").to_owned());
                 return Task::none();
             };
             return import_pasted_text(state, tab_id, text);
@@ -1170,7 +1170,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let tab_id = tab.id.clone();
             state.import_dialog_open = false;
             state.importing = true;
-            state.status_message = Some("Choose a file holding the command…".to_owned());
+            state.status_message = Some(crate::i18n::tr("Choose a file holding the command…").to_owned());
             return Task::perform(
                 async move {
                     let file = rfd::AsyncFileDialog::new()
@@ -1267,7 +1267,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 .codegen_dialog
                 .as_ref()
                 .map_or_else(String::new, |dialog| dialog.command.clone());
-            state.status_message = Some("Code copied!".to_owned());
+            state.status_message = Some(crate::i18n::tr("Code copied!").to_owned());
             return iced::clipboard::write::<Message>(cmd);
         }
         RequestMsg::BodyTypeChanged(b) => {
@@ -1333,7 +1333,7 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 .iter()
                 .find(|f| f.id == id)
                 .map_or_else(Default::default, |f| f.value.clone());
-            state.status_message = Some("Copied!".to_owned());
+            state.status_message = Some(crate::i18n::tr("Copied!").to_owned());
             return iced::clipboard::write::<Message>(body);
         }
         RequestMsg::ApiKeyLocationChanged(v) => {

@@ -121,7 +121,7 @@ fn confirm(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     if !state.tabs.tabs.iter().any(|t| t.id == dialog.tab_id) {
-        state.status_message = Some("Nothing saved: the tab was closed".into());
+        state.status_message = Some(crate::i18n::tr("Nothing saved: the tab was closed").to_owned());
         return Task::none();
     }
     let Some((collection_id, group_id)) = destination(state, &dialog) else {

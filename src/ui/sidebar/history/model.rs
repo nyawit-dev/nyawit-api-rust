@@ -101,7 +101,7 @@ fn lines(history: &[HistorySummary], today: NaiveDate, width: f32) -> Vec<Line> 
 fn entry_line(entry: &HistorySummary, width: f32) -> EntryLine {
     let code = u16::try_from(entry.status).unwrap_or(0);
     let status = if code == 0 {
-        "Error".to_owned()
+        crate::i18n::tr("Error").to_owned()
     } else {
         code.to_string()
     };
@@ -162,8 +162,8 @@ pub fn split_url(url: &str) -> (&str, &str) {
 /// "Today", "Yesterday", a weekday within the last week, else the date.
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     match (today - day).num_days() {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
+        0 => crate::i18n::tr("Today").to_owned(),
+        1 => crate::i18n::tr("Yesterday").to_owned(),
         2..=6 => day.format("%A").to_string(),
         _ if day.year() == today.year() => day.format("%b %-d").to_string(),
         _ => day.format("%b %-d, %Y").to_string(),

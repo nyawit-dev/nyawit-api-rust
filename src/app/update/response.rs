@@ -33,7 +33,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                     }
                 }
             };
-            state.status_message = Some("Copied!".to_owned());
+            state.status_message = Some(crate::i18n::tr("Copied!").to_owned());
             return clipboard::write::<Message>(body);
         }
         ResponseMsg::SaveBody => {
@@ -65,7 +65,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
                 async move {
                     let file = rfd::AsyncFileDialog::new()
                         .set_file_name(&file_name)
-                        .set_title("Save response body")
+                        .set_title(crate::i18n::tr("Save response body"))
                         .save_file()
                         .await?;
                     match tokio::fs::write(file.path(), &bytes).await {
@@ -120,7 +120,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             );
         }
         ResponseMsg::BodyOpened(Ok(())) => {
-            state.status_message = Some("HTML opened in your browser".to_owned());
+            state.status_message = Some(crate::i18n::tr("HTML opened in your browser").to_owned());
         }
         ResponseMsg::BodyOpened(Err(e)) => {
             state.status_message = Some(format!("Could not open browser: {e}"));
@@ -413,7 +413,7 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             }
         }
         ResponseMsg::CopyConsole => {
-            state.status_message = Some("Copied!".to_owned());
+            state.status_message = Some(crate::i18n::tr("Copied!").to_owned());
             return clipboard::write::<Message>(crate::state::console::full_text(
                 &state.tabs.active_tab().script_logs,
             ));
@@ -1024,7 +1024,7 @@ fn save_example_edit(state: &mut AppState) {
     };
     if edit.name.trim().is_empty() {
         open.edit = Some(edit);
-        state.status_message = Some("Example name is required".to_owned());
+        state.status_message = Some(crate::i18n::tr("Example name is required").to_owned());
         return;
     }
     // A table left in Bulk Edit saves its text, not its stale rows.
@@ -1052,7 +1052,7 @@ fn save_example_edit(state: &mut AppState) {
     };
     sync_tab_examples(state, &dialog);
     crate::app::boot::persist_workspace_folders(state);
-    state.status_message = Some("Example saved".to_owned());
+    state.status_message = Some(crate::i18n::tr("Example saved").to_owned());
 }
 
 /// The example row menu's Rename and Delete: Bruno's dialogs for one
@@ -1114,7 +1114,7 @@ fn clone_example(state: &mut AppState, collection_id: &str, request_id: &str, in
         .insert(request_id.to_owned());
     crate::app::boot::persist_workspace_folders(state);
     state.tabs.open_example(&request, index + 1);
-    state.status_message = Some("Example cloned".to_owned());
+    state.status_message = Some(crate::i18n::tr("Example cloned").to_owned());
 }
 
 /// The example Try acts on, cloned out of state: the open dialog's
@@ -1170,7 +1170,7 @@ fn confirm_example(state: &mut AppState) {
             }
             sync_tab_examples(state, &dialog);
             crate::app::boot::persist_workspace_folders(state);
-            state.status_message = Some("Example renamed".to_owned());
+            state.status_message = Some(crate::i18n::tr("Example renamed").to_owned());
         }
         None => {
             let Some(mut example) = example_from_tab(state, name) else {
@@ -1191,7 +1191,7 @@ fn confirm_example(state: &mut AppState) {
                 .insert(dialog.request_id.clone());
             sync_tab_examples(state, &dialog);
             crate::app::boot::persist_workspace_folders(state);
-            state.status_message = Some("Example saved".to_owned());
+            state.status_message = Some(crate::i18n::tr("Example saved").to_owned());
         }
     }
 }
@@ -1230,7 +1230,7 @@ fn delete_example(state: &mut AppState) {
     }
     sync_tab_examples(state, &dialog);
     crate::app::boot::persist_workspace_folders(state);
-    state.status_message = Some("Example deleted".to_owned());
+    state.status_message = Some(crate::i18n::tr("Example deleted").to_owned());
 }
 
 /// Bruno's Try: the example's request in a transient tab named after

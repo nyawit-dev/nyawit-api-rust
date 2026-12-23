@@ -29,7 +29,7 @@ pub(crate) use tab_bar::{reveal_active_tab, sync_strip_labels};
 use style::{canvas_style, icon_btn_style};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
-    set_active_keybindings(&state.keybindings);
+    crate::ui::settings::shortcuts::set_active_state(&state.keybindings, state.keybinding_capture.as_deref());
     let t = state.tokens();
     let custom_frame = !state.window_prefs.system_title_bar;
     // A press anywhere also closes an open collection row menu; the nested
@@ -489,6 +489,8 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
         Message::Request(RequestMsg::Send),
     )
     .on_idle_undo(undo_delete)
+    .send_map(send_shortcut)
+    .history_map(history_shortcut)
     .untracked(&UNTRACKED_INPUTS)
     .enabled(!modal_open)
     .shortcuts((!modal_open).then_some(if env_editor {
@@ -562,37 +564,40 @@ static UNTRACKED_INPUTS: [iced::widget::Id; 3] = [
     iced::widget::Id::new(response::console::CONSOLE_ID),
 ];
 
-thread_local! {
-    /// The keybindings `app_shortcuts` sees. `KeyGuard`'s shortcut map is a
-    /// plain `fn` pointer (see `ui::widgets::key_guard::ShortcutMap`), so it
-    /// cannot capture `AppState`; the view refreshes this mirror every
-    /// frame, on the UI thread that also dispatches keys. Empty means the
-    /// stock chords alone — exactly the behaviour before rebinding existed.
-    #[allow(clippy::missing_const_for_thread_local)]
-    static ACTIVE_KEYBINDINGS: std::cell::RefCell<std::collections::BTreeMap<String, String>> =
-        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
-}
-
-fn set_active_keybindings(bindings: &std::collections::BTreeMap<String, String>) {
-    ACTIVE_KEYBINDINGS.with(|active| *active.borrow_mut() = bindings.clone());
-}
-
 fn active_keybindings() -> std::collections::BTreeMap<String, String> {
-    ACTIVE_KEYBINDINGS.with(|active| active.borrow().clone())
+    crate::ui::settings::shortcuts::active_bindings()
 }
 
-/// Shortcuts every API client has that the global key listener lacks:
-/// Ctrl+L focuses the URL (browser muscle memory), Ctrl+K opens the palette
-/// (Postman/Insomnia/Bruno all use it), Ctrl+Tab / Ctrl+PageDown cycle tabs.
-///
-/// The four actions Settings → Shortcuts can rebind are matched against the
-/// chord in force for their id; with no saved override that is the stock
-/// chord, checked as an exact canonical chord — the former
-/// `command && !alt && !shift` guards spell out the same thing. Ctrl+Tab's
-/// PageDown/PageUp aliases and Ctrl+/ (comment toggle, not in the list)
-/// stay hard-coded; a rebound or disabled "next tab" replaces its aliases
-/// along with its chord. Handling in `app::subscription` and in the key
-/// guard itself (Ctrl+Enter) is untouched.
+fn send_shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> bool {
+    crate::ui::settings::shortcuts::active_matches("send_request", key, modifiers)
+}
+
+/// Undo/redo under the bindings in force. Stock chords keep the
+/// physical-key spelling (the Z key undoes on non-Latin layouts); a
+/// rebound chord matches by its canonical spelling.
+fn history_shortcut(
+    key: &iced::keyboard::Key,
+    physical: iced::keyboard::key::Physical,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<bool> {
+    use crate::ui::settings::shortcuts;
+    let bindings = shortcuts::active_bindings();
+    if !bindings.contains_key("undo") && !bindings.contains_key("redo") {
+        return crate::ui::widgets::key_guard::history_key(key, physical, modifiers);
+    }
+    if shortcuts::active_matches("redo", key, modifiers) {
+        Some(true)
+    } else if shortcuts::active_matches("undo", key, modifiers) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// App-level shortcuts matched against the chords in force, ahead of the
+/// fields: focus URL, palette (aliases included while stock), save
+/// request/session, comment toggle and tab cycling. The remaining
+/// actions live in `app::subscription`, which reads the same bindings.
 fn app_shortcuts(
     key: &iced::keyboard::Key,
     modifiers: iced::keyboard::Modifiers,
@@ -606,45 +611,26 @@ fn app_shortcuts_with(
     modifiers: iced::keyboard::Modifiers,
 ) -> Option<Message> {
     use crate::message::{AppMsg, PaletteMsg};
-    use crate::ui::settings::shortcuts::{chord_from_key, chord_with_shift, effective_chord};
-    use iced::keyboard::{Key, key::Named};
-    if let Some(pressed) = chord_from_key(key, modifiers) {
-        let bound = |id: &str| effective_chord(bindings, id).is_some_and(|chord| chord == pressed);
-        // Taken here, ahead of the fields, so a text input never types the
-        // rebound letter and a code editor's own binding never also runs.
-        if bound("focus_url") {
-            return Some(Message::App(AppMsg::FocusUrlBar));
-        }
-        if bound("command_palette") {
-            return Some(Message::Palette(PaletteMsg::Open));
-        }
-        if bound("save_request") {
-            return Some(Message::Request(RequestMsg::SaveRequest));
-        }
-        if let Some(chord) = effective_chord(bindings, "next_tab") {
-            if chord == pressed {
-                return Some(Message::App(AppMsg::CycleTab(1)));
-            }
-            if chord_with_shift(&chord).is_some_and(|shifted| shifted == pressed) {
-                return Some(Message::App(AppMsg::CycleTab(-1)));
-            }
-        }
+    use crate::ui::settings::shortcuts::{chord_from_key, chords_for_action};
+    let pressed = chord_from_key(key, modifiers)?;
+    let bound = |id: &str| chords_for_action(bindings, id).contains(&pressed);
+    if bound("focus_url") {
+        Some(Message::App(AppMsg::FocusUrlBar))
+    } else if bound("command_palette") {
+        Some(Message::Palette(PaletteMsg::Open))
+    } else if bound("save_request") {
+        Some(Message::Request(RequestMsg::SaveRequest))
+    } else if bound("save_session") {
+        Some(Message::App(AppMsg::SaveSession))
+    } else if bound("comment_toggle") {
+        Some(Message::Request(RequestMsg::CommentToggle))
+    } else if bound("next_tab") {
+        Some(Message::App(AppMsg::CycleTab(1)))
+    } else if bound("previous_tab") {
+        Some(Message::App(AppMsg::CycleTab(-1)))
+    } else {
+        None
     }
-    if modifiers.command() && !modifiers.alt() {
-        match key.as_ref() {
-            Key::Character("/") => return Some(Message::Request(RequestMsg::CommentToggle)),
-            // The PageDown/PageUp aliases only stand while "next tab" keeps
-            // its stock chord; a rebound or disabled chord replaces them.
-            Key::Named(Named::PageDown) if !bindings.contains_key("next_tab") => {
-                return Some(Message::App(AppMsg::CycleTab(1)));
-            }
-            Key::Named(Named::PageUp) if !bindings.contains_key("next_tab") => {
-                return Some(Message::App(AppMsg::CycleTab(-1)));
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn custom_frame(state: &AppState) -> bool {
@@ -757,7 +743,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         .into()
 }
 
-/// While a request runs, a bare Escape cancels it.
+/// While a request runs, the close-dialog chord cancels it.
 fn loading_shortcuts(
     key: &iced::keyboard::Key,
     modifiers: iced::keyboard::Modifiers,
@@ -770,12 +756,13 @@ fn loading_shortcuts_with(
     key: &iced::keyboard::Key,
     modifiers: iced::keyboard::Modifiers,
 ) -> Option<Message> {
-    use iced::keyboard::{Key, key::Named};
-    match key.as_ref() {
-        Key::Named(Named::Escape) if modifiers.is_empty() => {
-            Some(Message::Request(RequestMsg::Abort))
-        }
-        _ => app_shortcuts_with(bindings, key, modifiers),
+    use crate::ui::settings::shortcuts::{chord_from_key, chords_for_action};
+    let pressed = chord_from_key(key, modifiers);
+    if pressed.is_some_and(|pressed| chords_for_action(bindings, "close_dialog").contains(&pressed))
+    {
+        Some(Message::Request(RequestMsg::Abort))
+    } else {
+        app_shortcuts_with(bindings, key, modifiers)
     }
 }
 

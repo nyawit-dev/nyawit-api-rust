@@ -1,10 +1,10 @@
 //! Nyawit API binary crate.
 //!
 //! Translations (`locales/en.yml`, `locales/id.yml`) are compiled in by
-//! rust-i18n. Coverage is deliberately partial: only the surfaces that
-//! call `rust_i18n::t!` are localized (Settings navigation + General page,
-//! the main sidebar panel titles, and the Send button). Everything else
-//! still shows the hardcoded English strings in `src/ui/**`.
+//! rust-i18n. Semantic keys cover the main surfaces; literal English
+//! messages (see `i18n::tr`) cover menu/tab/field labels whose helpers
+//! take plain `&str`s. Protocol names, file formats, header names and
+//! other technical identifiers stay untranslated by design.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 // The binary's modules are private by construction, so `pub` items are
@@ -27,6 +27,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod app;
 mod consts;
 mod domain;
+mod i18n;
 mod jobs;
 mod logger;
 mod message;
