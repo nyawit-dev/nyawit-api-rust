@@ -252,13 +252,13 @@ fn replace_all(
 
 /// The line holding the first match, cut around it when long.
 fn snippet(text: &str, query: &str, options: SearchOptions) -> String {
+    const MAX: usize = 120;
     let Some((start, _)) = match_ranges(text, query, options).first().copied() else {
         return String::new();
     };
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[start..].find('\n').map_or(text.len(), |i| start + i);
     let line = &text[line_start..line_end];
-    const MAX: usize = 120;
     if line.chars().count() <= MAX {
         return line.trim().to_owned();
     }

@@ -120,7 +120,7 @@ impl CookieJar {
                     cookie.domain = domain;
                     cookie.host_only = false;
                 }
-                "path" if value.starts_with('/') => cookie.path = value.to_owned(),
+                "path" if value.starts_with('/') => value.clone_into(&mut cookie.path),
                 "secure" => cookie.secure = true,
                 "httponly" => cookie.http_only = true,
                 "max-age" => max_age = value.parse().ok(),

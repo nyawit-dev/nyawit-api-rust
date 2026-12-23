@@ -330,7 +330,7 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
         // pre-request scripts': they ran later, against the response.
         let mut flow = pre_request.flow.clone();
         if tests.flow.next.is_some() {
-            flow.next = tests.flow.next.clone();
+            flow.next.clone_from(&tests.flow.next);
         }
         Run {
             request,

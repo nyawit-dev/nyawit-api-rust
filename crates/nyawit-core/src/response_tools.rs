@@ -120,8 +120,11 @@ pub fn diff_lines(old: &str, new: &str) -> (Vec<DiffLine>, DiffStats) {
 /// Myers' greedy algorithm with the full trace kept, so the edit script can
 /// be walked back. Inputs are bounded by [`DIFF_LINE_LIMIT`].
 fn myers(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
-    let n = old.len() as isize;
-    let m = new.len() as isize;
+    // The caller bounds both sides by `DIFF_LINE_LIMIT`, and every index
+    // below stays inside them, so these conversions cannot fail.
+    let index = |value: isize| usize::try_from(value).expect("myers index in range");
+    let n = isize::try_from(old.len()).expect("diff input bounded by DIFF_LINE_LIMIT");
+    let m = isize::try_from(new.len()).expect("diff input bounded by DIFF_LINE_LIMIT");
     if n == 0 {
         return new
             .iter()
@@ -136,7 +139,7 @@ fn myers(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
     }
     let max = n + m;
     let offset = max;
-    let width = (2 * max + 1) as usize;
+    let width = index(2 * max + 1);
     let mut trace: Vec<Vec<isize>> = Vec::new();
     let mut v = vec![0isize; width];
     let mut found = None;
@@ -144,14 +147,14 @@ fn myers(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
         trace.push(v.clone());
         let mut k = -d;
         while k <= d {
-            let idx = (k + offset) as usize;
+            let idx = index(k + offset);
             let mut x = if k == -d || (k != d && v[idx - 1] < v[idx + 1]) {
                 v[idx + 1]
             } else {
                 v[idx - 1] + 1
             };
             let mut y = x - k;
-            while x < n && y < m && old[x as usize] == new[y as usize] {
+            while x < n && y < m && old[index(x)] == new[index(y)] {
                 x += 1;
                 y += 1;
             }
@@ -168,18 +171,18 @@ fn myers(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
     let mut reversed: Vec<DiffLine> = Vec::new();
     let (mut x, mut y) = (n, m);
     for d in (0..=total).rev() {
-        let v = &trace[d as usize];
+        let v = &trace[index(d)];
         let k = x - y;
-        let idx = (k + offset) as usize;
+        let idx = index(k + offset);
         let prev_k = if k == -d || (k != d && v[idx - 1] < v[idx + 1]) {
             k + 1
         } else {
             k - 1
         };
-        let prev_x = v[(prev_k + offset) as usize];
+        let prev_x = v[index(prev_k + offset)];
         let prev_y = prev_x - prev_k;
         while x > prev_x && y > prev_y {
-            reversed.push(DiffLine::Same(old[(x - 1) as usize].to_owned()));
+            reversed.push(DiffLine::Same(old[index(x - 1)].to_owned()));
             x -= 1;
             y -= 1;
         }
@@ -187,10 +190,10 @@ fn myers(old: &[&str], new: &[&str]) -> Vec<DiffLine> {
             break;
         }
         if x == prev_x {
-            reversed.push(DiffLine::Added(new[(y - 1) as usize].to_owned()));
+            reversed.push(DiffLine::Added(new[index(y - 1)].to_owned()));
             y -= 1;
         } else {
-            reversed.push(DiffLine::Removed(old[(x - 1) as usize].to_owned()));
+            reversed.push(DiffLine::Removed(old[index(x - 1)].to_owned()));
             x -= 1;
         }
     }

@@ -180,7 +180,7 @@ pub fn parse_retry_after(value: &str, now_epoch_seconds: u64) -> Option<Duration
 fn parse_imf_fixdate(value: &str) -> Option<u64> {
     let mut parts = value.split_whitespace();
     let _weekday = parts.next()?;
-    let day: u64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
     let month = match parts.next()? {
         "Jan" => 1,
         "Feb" => 2,
@@ -198,13 +198,17 @@ fn parse_imf_fixdate(value: &str) -> Option<u64> {
     };
     let year: i64 = parts.next()?.parse().ok()?;
     let mut clock = parts.next()?.split(':');
-    let hour: u64 = clock.next()?.parse().ok()?;
-    let minute: u64 = clock.next()?.parse().ok()?;
-    let second: u64 = clock.next()?.parse().ok()?;
+    let hour: i64 = clock.next()?.parse().ok()?;
+    let minute: i64 = clock.next()?.parse().ok()?;
+    let second: i64 = clock.next()?.parse().ok()?;
     if parts.next()? != "GMT" || parts.next().is_some() {
         return None;
     }
-    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    if !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
         return None;
     }
     // Days since the epoch by Howard Hinnant's civil-from-days inverse.
@@ -212,12 +216,12 @@ fn parse_imf_fixdate(value: &str) -> Option<u64> {
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
     let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     let seconds = days
         .checked_mul(86_400)?
-        .checked_add((hour * 3600 + minute * 60 + second) as i64)?;
+        .checked_add(hour * 3600 + minute * 60 + second)?;
     u64::try_from(seconds).ok()
 }
 

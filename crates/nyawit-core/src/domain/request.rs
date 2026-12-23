@@ -43,7 +43,8 @@ impl HttpMethod {
     }
 
     /// Whether `name` is a valid HTTP method token (RFC 9110 `token`):
-    /// ASCII letters, digits and `!#$%&'*+-.^_`|~`, at most 32 characters.
+    /// ASCII letters, digits, the punctuation `!#$%&'*+-.^_|~` and the
+    /// backtick, at most 32 characters.
     pub fn is_valid_token(name: &str) -> bool {
         !name.is_empty()
             && name.len() <= 32

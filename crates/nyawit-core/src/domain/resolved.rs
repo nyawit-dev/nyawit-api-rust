@@ -180,7 +180,7 @@ impl<'a> Sendable<'a> {
             auth,
             body: resolve_body(self.body, env),
             network: NetworkSettings {
-                proxy: self.network.proxy.as_deref().map(|proxy| sub(proxy)),
+                proxy: self.network.proxy.as_deref().map(sub),
                 ..self.network.clone()
             },
         }

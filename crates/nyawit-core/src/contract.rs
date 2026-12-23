@@ -639,14 +639,13 @@ fn validate_object(
     let patterns: Vec<(regex::Regex, &Value)> = schema
         .get("patternProperties")
         .and_then(Value::as_object)
-        .map(|map| {
+        .map_or_default(|map| {
             map.iter()
                 .filter_map(|(pattern, branch)| {
                     regex::Regex::new(pattern).ok().map(|re| (re, branch))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     if let Some(names) = schema.get("propertyNames") {
         for key in fields.keys() {
             let mut scratch = Vec::new();
@@ -1057,7 +1056,8 @@ fn percent_decode(segment: &str) -> String {
                 bytes.get(i + 2).and_then(|b| (*b as char).to_digit(16)),
             )
         {
-            out.push((hi * 16 + lo) as u8);
+            // `hi` and `lo` are hex digits, so the byte is at most 255.
+            out.push(u8::try_from(hi * 16 + lo).unwrap_or(u8::MAX));
             i += 3;
         } else {
             out.push(bytes[i]);
@@ -1071,7 +1071,7 @@ fn percent_decode(segment: &str) -> String {
 /// many segments matched literally so the most specific template wins.
 /// A trailing slash is forgiven on either side.
 fn template_matches(template: &str, path: &str) -> Option<usize> {
-    fn segments<'a>(text: &'a str) -> Vec<&'a str> {
+    fn segments(text: &str) -> Vec<&str> {
         text.trim_end_matches('/')
             .split('/')
             .filter(|part| !part.is_empty())
@@ -1103,8 +1103,8 @@ mod tests {
 
     use super::*;
 
-    fn violations(schema: Value, instance: Value) -> Vec<String> {
-        validate_json_schema(&schema, &instance)
+    fn violations(schema: &Value, instance: &Value) -> Vec<String> {
+        validate_json_schema(schema, instance)
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -1122,10 +1122,10 @@ mod tests {
                 "tags": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
             }
         });
-        assert!(violations(schema.clone(), json!({"id": 1, "name": "ab"})).is_empty());
+        assert!(violations(&schema, &json!({"id": 1, "name": "ab"})).is_empty());
         let bad = violations(
-            schema,
-            json!({"id": 0, "tags": ["x", "x", 3], "extra": true}),
+            &schema,
+            &json!({"id": 0, "tags": ["x", "x", 3], "extra": true}),
         );
         assert!(
             bad.iter()
@@ -1163,14 +1163,14 @@ mod tests {
         });
         assert!(
             violations(
-                schema.clone(),
-                json!({"price": 1.5, "note": null, "kind": "b", "any": 3, "never": 1})
+                &schema,
+                &json!({"price": 1.5, "note": null, "kind": "b", "any": 3, "never": 1})
             )
             .is_empty()
         );
         let bad = violations(
-            schema,
-            json!({"price": 0, "kind": "c", "any": true, "never": "x"}),
+            &schema,
+            &json!({"price": 0, "kind": "c", "any": true, "never": "x"}),
         );
         assert_eq!(bad.len(), 4, "{bad:?}");
     }
@@ -1188,8 +1188,8 @@ mod tests {
         });
         assert!(
             violations(
-                schema.clone(),
-                json!({
+                &schema,
+                &json!({
                     "email": "a@b.co",
                     "id": "123e4567-e89b-12d3-a456-426614174000",
                     "code": "ABC-12",
@@ -1199,8 +1199,8 @@ mod tests {
             .is_empty()
         );
         let bad = violations(
-            schema,
-            json!({
+            &schema,
+            &json!({
                 "email": "nope", "id": "x", "code": "abc", "ratio": 0.3
             }),
         );
@@ -1209,9 +1209,9 @@ mod tests {
 
     #[test]
     fn a_ref_cycle_is_a_violation_not_a_hang() {
-        let bad = violations(json!({"$ref": "#"}), json!(1));
+        let bad = violations(&json!({"$ref": "#"}), &json!(1));
         assert!(bad.iter().any(|v| v.contains("too deeply")), "{bad:?}");
-        let bad = violations(json!({"$ref": "https://example.com/x.json"}), json!(1));
+        let bad = violations(&json!({"$ref": "https://example.com/x.json"}), &json!(1));
         assert!(bad.iter().any(|v| v.contains("unresolvable")), "{bad:?}");
     }
 

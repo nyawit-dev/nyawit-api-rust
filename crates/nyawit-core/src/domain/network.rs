@@ -94,8 +94,10 @@ mod tests {
 
     #[test]
     fn proxy_spellings_mean_inherit_direct_or_that_proxy() {
-        let mut settings = NetworkSettings::default();
-        settings.proxy = Some(String::new());
+        let mut settings = NetworkSettings {
+            proxy: Some(String::new()),
+            ..Default::default()
+        };
         assert_eq!(settings.proxy_choice(), Some(None));
         settings.proxy = Some("direct".into());
         assert_eq!(settings.proxy_choice(), Some(None));

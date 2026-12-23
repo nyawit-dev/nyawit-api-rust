@@ -121,21 +121,24 @@ pub enum Body<'a> {
 impl BodySettings {
     /// The body of the active kind.
     pub fn effective(&self) -> Body<'_> {
-        select_body(
-            self.kind,
-            &self.text,
-            &self.graphql_variables,
-            &self.form,
-            &self.file_path,
-            &self.file_name,
-            &self.file_mime,
-            self.file_tus,
-            &self.binary,
-        )
+        select_body(BodyParts {
+            kind: self.kind,
+            text: &self.text,
+            variables: &self.graphql_variables,
+            form: &self.form,
+            file_path: &self.file_path,
+            file_name: &self.file_name,
+            file_mime: &self.file_mime,
+            file_tus: self.file_tus,
+            binary: &self.binary,
+        })
     }
 }
 
-fn select_body<'a>(
+/// The borrowed pieces [`select_body`] picks the active body from; the
+/// two owners ([`BodySettings`] and `SavedRequest`) name them differently.
+#[derive(Clone, Copy)]
+struct BodyParts<'a> {
     kind: BodyKind,
     text: &'a str,
     variables: &'a str,
@@ -145,7 +148,20 @@ fn select_body<'a>(
     file_mime: &'a str,
     file_tus: bool,
     binary: &'a BinaryBody,
-) -> Body<'a> {
+}
+
+fn select_body(parts: BodyParts<'_>) -> Body<'_> {
+    let BodyParts {
+        kind,
+        text,
+        variables,
+        form,
+        file_path,
+        file_name,
+        file_mime,
+        file_tus,
+        binary,
+    } = parts;
     match kind {
         BodyKind::None => Body::None,
         BodyKind::Json => Body::Json(text),
@@ -683,17 +699,17 @@ impl SavedRequest {
 
     /// The body of the active kind; see [`BodySettings::effective`].
     pub fn effective_body(&self) -> Body<'_> {
-        select_body(
-            BodyKind::from(self.body_type.clone()),
-            &self.body,
-            &self.graphql_variables,
-            &self.form_data_fields,
-            &self.body_file_path,
-            &self.body_file_name,
-            &self.body_file_mime,
-            self.body_file_tus,
-            &self.binary_body,
-        )
+        select_body(BodyParts {
+            kind: BodyKind::from(self.body_type.clone()),
+            text: &self.body,
+            variables: &self.graphql_variables,
+            form: &self.form_data_fields,
+            file_path: &self.body_file_path,
+            file_name: &self.body_file_name,
+            file_mime: &self.body_file_mime,
+            file_tus: self.body_file_tus,
+            binary: &self.binary_body,
+        })
     }
 }
 
@@ -784,6 +800,9 @@ impl From<AuthKind> for AuthType {
 }
 
 impl From<SavedRequest> for Request {
+    // A flat field-by-field conversion: keeping the whole mapping in one
+    // place is what makes a dropped or crossed field visible in review.
+    #[allow(clippy::too_many_lines)]
     fn from(r: SavedRequest) -> Self {
         Self {
             id: r.id.into(),

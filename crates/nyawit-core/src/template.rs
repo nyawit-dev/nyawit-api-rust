@@ -202,7 +202,10 @@ const WORDS: &[&str] = &[
 ];
 
 fn pick<'a>(items: &[&'a str]) -> &'a str {
-    items[(random_u64() % items.len() as u64) as usize]
+    let len = u64::try_from(items.len()).unwrap_or(u64::MAX);
+    // The remainder is below `len`, so it fits back into a `usize`.
+    let index = usize::try_from(random_u64() % len).unwrap_or_default();
+    items[index]
 }
 
 fn digits(count: usize) -> String {
@@ -241,8 +244,8 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).expect("day of month in range");
+    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).expect("month in range");
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
@@ -267,7 +270,7 @@ fn dynamic_value(name: &str) -> Option<String> {
         "$isoTimestamp" => iso_timestamp(),
         "$randomInt" => (random_u64() % 1_000_001).to_string(),
         "$randomString" => random_string(),
-        "$randomBoolean" => (random_u64() % 2 == 0).to_string(),
+        "$randomBoolean" => random_u64().is_multiple_of(2).to_string(),
         "$randomFirstName" => pick(FIRST_NAMES).to_owned(),
         "$randomLastName" => pick(LAST_NAMES).to_owned(),
         "$randomFullName" | "$faker.name" => {
@@ -301,8 +304,8 @@ fn dynamic_value(name: &str) -> Option<String> {
         "$randomColor" => format!("#{:06x}", random_u64() % 0x1_000_000),
         "$randomPrice" => format!("{}.{:02}", 1 + random_u64() % 100_000, random_u64() % 100),
         "$randomDate" => {
-            let days =
-                crate::time::now_millis().div_euclid(86_400_000) - (random_u64() % 365) as i64;
+            let days = crate::time::now_millis().div_euclid(86_400_000)
+                - i64::try_from(random_u64() % 365).unwrap_or_default();
             let (y, m, d) = civil_from_days(days);
             format!("{y:04}-{m:02}-{d:02}")
         }

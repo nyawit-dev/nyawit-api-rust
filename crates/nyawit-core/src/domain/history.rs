@@ -75,7 +75,7 @@ impl HistoryEntry {
     /// against it. The body is truncated to [`HISTORY_RESPONSE_LIMIT`]
     /// bytes on a char boundary.
     pub fn with_response(mut self, status_text: &str, body: &str) -> Self {
-        self.response_status_text = status_text.to_owned();
+        status_text.clone_into(&mut self.response_status_text);
         self.response_body = if body.len() > HISTORY_RESPONSE_LIMIT {
             let mut end = HISTORY_RESPONSE_LIMIT;
             while !body.is_char_boundary(end) {
