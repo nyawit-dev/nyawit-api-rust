@@ -389,7 +389,10 @@ fn name_button<'a>(
         &state.collections,
         &state.sidebar.git_removed_names,
     );
-    let budget = state.sidebar_width - SPACE_LG - SPACE_XS - reserved;
+    let budget = crate::state::session::clamp_sidebar_width(state.sidebar_width)
+        - SPACE_LG
+        - SPACE_XS
+        - reserved;
     let measured = Measured::new(label, TEXT_MD, Face::Regular);
     let fitted = measured.fitted(budget);
     let name = iced::widget::button(

@@ -1,8 +1,8 @@
 use iced::widget::Text;
 
 use crate::message::{
-    AppMsg, ImportMsg, LayoutMsg, Message, RequestMsg, SettingsMsg, SidebarMsg, SidebarPanel,
-    ToolsMsg,
+    AppMsg, ImportMsg, LayoutMsg, Message, ProductivityMsg, RequestMsg, SettingsMsg, SidebarMsg,
+    SidebarPanel, ToolsMsg,
 };
 use crate::state::tools::ToolsTab;
 use crate::ui::icons;
@@ -51,7 +51,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 36] = [
+pub static COMMANDS: [Command; 37] = [
     suggested(command("New Tab", Some("new_tab"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
@@ -108,6 +108,9 @@ pub static COMMANDS: [Command; 36] = [
     }),
     command("New Environment", None, icons::environments, || {
         Message::Sidebar(SidebarMsg::EnvironmentCreated)
+    }),
+    command("Open Request Chain", None, icons::play, || {
+        Message::Productivity(ProductivityMsg::Opened)
     }),
     command("Show Collections", None, icons::collections, || {
         Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Collections))

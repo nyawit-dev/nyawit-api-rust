@@ -203,6 +203,19 @@ fn default_timeout_ms() -> u64 {
     30_000
 }
 
+/// Narrowest sidebar content: the Collections header (title and New)
+/// and a collection name must fit whole at this width.
+pub(crate) const MIN_SIDEBAR_WIDTH: f32 = 224.0;
+pub(crate) const MAX_SIDEBAR_WIDTH: f32 = 600.0;
+
+pub(crate) fn clamp_sidebar_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
+    } else {
+        default_sidebar_width()
+    }
+}
+
 /// Sidebar width on a fresh install.
 pub(crate) fn default_sidebar_width() -> f32 {
     255.0

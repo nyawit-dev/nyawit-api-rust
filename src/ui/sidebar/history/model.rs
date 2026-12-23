@@ -71,7 +71,7 @@ pub struct EntryLine {
 impl HistoryCache {
     pub fn sync(&mut self, state: &AppState) -> &[Line] {
         let today = Local::now().date_naive();
-        let width = state.sidebar_width;
+        let width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
         let query = state.sidebar.history_query.trim();
         if !self
             .key

@@ -479,7 +479,7 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
         LayoutMsg::ZoomOut => state.ui_scale = (state.ui_scale - 0.1).max(0.5),
         LayoutMsg::ZoomReset => state.ui_scale = 1.0,
         LayoutMsg::SidebarWidthChanged(width) => {
-            state.sidebar_width = width.clamp(160.0, 600.0);
+            state.sidebar_width = crate::state::session::clamp_sidebar_width(width);
         }
         LayoutMsg::GitLogResized(px) => {
             state.git.log_height = Some(crate::state::git::clamp_git_log_height(px));

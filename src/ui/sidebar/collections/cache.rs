@@ -77,7 +77,7 @@ impl TreeCache {
             self.key = Some(key);
             self.width_bits = None;
         }
-        let width = state.sidebar_width;
+        let width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
         if self.width_bits != Some(width.to_bits()) {
             for line in &mut self.lines {
                 line.fitted = line.label.fitted(row::label_budget(&line.row, width));

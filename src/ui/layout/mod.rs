@@ -236,7 +236,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         SidebarPanel::Environments => sidebar::environments::view(state),
         SidebarPanel::Git => sidebar::git::view(state),
     };
-    let content_width = state.sidebar_width.clamp(160.0, 600.0);
+    let content_width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
     let panel = column![panel_content].height(Length::Fill);
     row![
         container(

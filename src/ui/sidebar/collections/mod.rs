@@ -18,7 +18,7 @@ use iced::{Alignment, Element, Length, Padding};
 use crate::i18n::t;
 
 use crate::app::AppState;
-use crate::message::{AppMsg, ImportMsg, MenuId, Message, ProductivityMsg, SidebarMsg};
+use crate::message::{AppMsg, ImportMsg, MenuId, Message, SidebarMsg};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
 use crate::ui::components::{
     hairline,
@@ -86,18 +86,12 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
             text(t!("sidebar.collections").to_string())
                 .size(TEXT_LG)
                 .font(UI_FONT_MEDIUM)
-                .color(t.text),
+                .color(t.text)
+                .wrapping(iced_core::text::Wrapping::None),
             Space::new().width(Length::Fill),
-            button_with_icon(
-                t,
-                icons::play(),
-                "Chain".to_owned(),
-                Variant::Ghost,
-                Size::Regular,
-            )
-            .on_press(Message::Productivity(ProductivityMsg::Opened)),
             new,
         ]
+        .spacing(SPACE_XS)
         .align_y(Alignment::Center),
     )
     .height(TAB_STRIP_HEIGHT - HAIRLINE)
@@ -244,6 +238,7 @@ mod tests {
     #[derive(Default)]
     struct Frame {
         texts: Vec<String>,
+        bounds: Vec<(String, Rectangle)>,
         inputs: Vec<Id>,
         extents: Vec<f32>,
     }
@@ -253,8 +248,9 @@ mod tests {
             operate(self);
         }
 
-        fn text(&mut self, _id: Option<&Id>, _bounds: Rectangle, text: &str) {
+        fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
             self.texts.push(text.to_owned());
+            self.bounds.push((text.to_owned(), bounds));
         }
 
         fn text_input(
@@ -374,6 +370,40 @@ mod tests {
             original: format!("Request {}", REQUESTS - 1),
         });
         assert!(frame(&state).inputs.contains(&rename_input_id()));
+    }
+
+    /// At (and below) the minimum width the header fits whole, there is
+    /// no Chain button, and a collection name is not cut.
+    #[test]
+    fn the_header_fits_at_the_minimum_sidebar_width() {
+        let dir = TempDir::new("header-min-width");
+        let mut state = big_tree(&dir);
+        state.collections[0].name = "Demo Plan".into();
+        state.sidebar_width = 160.0;
+        let frame = frame(&state);
+        assert!(
+            !frame.texts.iter().any(|t| t == "Chain"),
+            "{:?}",
+            frame.texts
+        );
+        assert!(
+            frame.texts.iter().any(|t| t == "Demo Plan"),
+            "{:?}",
+            frame.texts
+        );
+        let edge = crate::ui::theme::RAIL_WIDTH + crate::state::session::MIN_SIDEBAR_WIDTH;
+        for name in ["Collections", "New"] {
+            let (_, bounds) = frame
+                .bounds
+                .iter()
+                .find(|(t, _)| t == name)
+                .unwrap_or_else(|| panic!("{name} missing: {:?}", frame.texts));
+            assert!(
+                bounds.x + bounds.width <= edge + 0.5,
+                "{name} ends at {} past sidebar edge {edge}",
+                bounds.x + bounds.width
+            );
+        }
     }
 
     #[test]

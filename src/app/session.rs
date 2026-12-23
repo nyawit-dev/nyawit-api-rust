@@ -127,11 +127,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         // in the main area, as entering the panel does.
         crate::app::update::ensure_editor_open(state);
     }
-    state.sidebar_width = if sess.sidebar_width.is_finite() {
-        sess.sidebar_width.clamp(160.0, 600.0)
-    } else {
-        crate::state::session::default_sidebar_width()
-    };
+    state.sidebar_width = crate::state::session::clamp_sidebar_width(sess.sidebar_width);
     state.horizontal_layout = sess.horizontal_layout;
     state.git.log_height = sess
         .git_log_height
