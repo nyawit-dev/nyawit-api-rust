@@ -41,7 +41,7 @@ pub fn pane<'a>(
     // tabs, status, and actions all stay reachable.
     let bar: Element<'a, Message> = iced::widget::responsive(move |size| {
         let bar = tabs::bar(tab, t);
-        let header = if size.width < 560.0 {
+        let header = if size.width < 420.0 {
             header::trailing_compact(tab, t)
         } else {
             header::trailing(tab, t)
@@ -51,6 +51,7 @@ pub fn pane<'a>(
             None => bar.into(),
         }
     })
+    .height(iced::Length::Fixed(crate::ui::theme::TAB_BAR_HEIGHT))
     .into();
     let content = match tab.active_response_tab {
         ResponseTab::Body => {
