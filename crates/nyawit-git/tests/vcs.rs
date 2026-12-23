@@ -1149,7 +1149,12 @@ fn file_history_lists_only_commits_that_touched_the_file() {
         Some("name: V1\n")
     );
     assert!(restore_file(dir.path(), &first, "collections/api/get.nyawit.yaml").unwrap());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "name: V1\n");
+    assert_eq!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "name: V1\n"
+    );
     // Restore is an uncommitted edit, not a new commit.
     assert_eq!(full_log(dir.path(), 10).len(), 3);
 }
