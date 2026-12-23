@@ -1,4 +1,4 @@
-//! Protocol behaviour against real local servers: HTTP retry, OAuth2
+//! Protocol behaviour against real local servers: HTTP retry, `OAuth2`
 //! refresh/revoke, SSE and WebSocket reconnect, and gRPC streaming /
 //! local schema / reflection fallback / binary metadata / custom CA.
 
@@ -444,6 +444,7 @@ impl tonic::server::UnaryService<Ping> for SaySvc {
     type Future = std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<tonic::Response<Ping>, tonic::Status>> + Send>,
     >;
+    #[allow(clippy::result_large_err)] // tonic::Status is the stream's error type
     fn call(&mut self, request: tonic::Request<Ping>) -> Self::Future {
         self.0.record(request.metadata());
         let text = request.into_inner().text;
@@ -468,6 +469,7 @@ impl tonic::server::ServerStreamingService<Ping> for WatchSvc {
                 > + Send,
         >,
     >;
+    #[allow(clippy::result_large_err)] // tonic::Status is the stream's error type
     fn call(&mut self, request: tonic::Request<Ping>) -> Self::Future {
         let text = request.into_inner().text;
         Box::pin(async move {
@@ -516,6 +518,7 @@ impl tonic::server::StreamingService<Ping> for ChatSvc {
                 > + Send,
         >,
     >;
+    #[allow(clippy::result_large_err)] // tonic::Status is the stream's error type
     fn call(&mut self, request: tonic::Request<tonic::Streaming<Ping>>) -> Self::Future {
         Box::pin(async move {
             let stream = request.into_inner().map(|ping| {
@@ -829,7 +832,9 @@ async fn grpc_stream_cancel_ends_the_call() {
                 got_message = true;
             }
             nyawit_http::grpc::GrpcStreamEvent::Headers(_) => {}
-            other => panic!("unexpected {other:?}"),
+            ended @ nyawit_http::grpc::GrpcStreamEvent::Ended { .. } => {
+                panic!("unexpected {ended:?}")
+            }
         }
     }
     handle.cancel();

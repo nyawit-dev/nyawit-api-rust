@@ -644,17 +644,17 @@ mod tests {
     fn the_locale_switches_live_and_is_what_the_session_saves() {
         let (mut state, _dir) = app();
         let _ = send(&mut state, SettingsMsg::LocaleChanged("id".into()));
-        assert_eq!(&*crate::i18n::locale(), "id");
+        assert_eq!(crate::i18n::locale(), "id");
         assert_eq!(crate::app::session::session_from_state(&state).locale, "id");
 
         // An unknown locale falls back to English rather than stranding
         // the UI in a language it has no strings for.
         let _ = send(&mut state, SettingsMsg::LocaleChanged("fr".into()));
-        assert_eq!(&*crate::i18n::locale(), "en");
+        assert_eq!(crate::i18n::locale(), "en");
         assert_eq!(crate::app::session::session_from_state(&state).locale, "en");
 
         let _ = send(&mut state, SettingsMsg::LocaleChanged("en".into()));
-        assert_eq!(&*crate::i18n::locale(), "en", "left as the tests found it");
+        assert_eq!(crate::i18n::locale(), "en", "left as the tests found it");
     }
 
     #[test]

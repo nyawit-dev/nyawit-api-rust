@@ -67,7 +67,7 @@ fn tab_label(kind: &RequestTab) -> &'static str {
         RequestTab::Settings => return "Settings",
         RequestTab::WebSocket => return "WebSocket",
     };
-    let indonesian = crate::state::session::normalize_locale(&crate::i18n::locale()) == "id";
+    let indonesian = crate::state::session::normalize_locale(crate::i18n::locale()) == "id";
     let cells = if indonesian {
         &TAB_LABELS_ID
     } else {

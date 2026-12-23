@@ -72,13 +72,13 @@ impl ReqwestTransport {
         }
         let proxy = match network.proxy_choice() {
             None => match &self.base_proxy {
-                Some(proxy) => ProxyMode::Proxy(proxy.clone()),
+                Some(proxy) => ProxyMode::Proxy(Box::new(proxy.clone())),
                 None => ProxyMode::Environment,
             },
             Some(None) => ProxyMode::Direct,
-            Some(Some(url)) => ProxyMode::Proxy(
+            Some(Some(url)) => ProxyMode::Proxy(Box::new(
                 Proxy::all(url).map_err(|e| SendError::Proxy(format!("{url}: {e}")))?,
-            ),
+            )),
         };
         try_build_client_for_request(&tls, proxy, self.jar.clone()).map_err(SendError::Proxy)
     }
@@ -180,6 +180,7 @@ async fn exchange(
 /// before the first send; an `OAuth2` client-credentials/password grant
 /// fetches its token first when the saved one is missing or expired;
 /// Digest and NTLM answer their 401 challenge once per hop.
+#[allow(clippy::too_many_lines)] // one exchange: auth, send, challenge, redirect handling in order
 async fn exchange_once(
     client: &Client,
     request: ResolvedRequest<'_>,
@@ -261,7 +262,7 @@ async fn exchange_once(
         large: large_upload,
     } = request::build(client, request, options).await?;
     if let Some((offset, meta)) = &resume {
-        for (name, value) in large::range_headers(*offset, meta.etag.as_deref()).iter() {
+        for (name, value) in &large::range_headers(*offset, meta.etag.as_deref()) {
             next.headers_mut().insert(name.clone(), value.clone());
         }
     }

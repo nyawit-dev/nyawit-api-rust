@@ -53,21 +53,24 @@ impl Encoding {
 /// so memory stays bounded however large the body grows.
 enum Sink {
     Memory(Vec<u8>),
-    File {
-        file: tokio::fs::File,
-        dest: PathBuf,
-        preview: Vec<u8>,
-        hasher: Sha256,
-        done: u64,
-        reporter: Reporter,
-    },
+    // Boxed: the file state dwarfs the in-memory variant.
+    File(Box<FileSink>),
+}
+
+struct FileSink {
+    file: tokio::fs::File,
+    dest: PathBuf,
+    preview: Vec<u8>,
+    hasher: Sha256,
+    done: u64,
+    reporter: Reporter,
 }
 
 impl Sink {
     fn done(&self) -> u64 {
         match self {
             Self::Memory(body) => body.len() as u64,
-            Self::File { done, .. } => *done,
+            Self::File(sink) => sink.done,
         }
     }
 }
@@ -78,6 +81,7 @@ impl Sink {
 /// that file (through `.part`, renamed when complete) and only a
 /// preview prefix stays in memory; `resume_offset` is the `Range`
 /// start the caller asked for, honoured only on a real `206`.
+#[allow(clippy::too_many_lines)] // sequential read/spool/finalise flow
 pub(crate) async fn read(
     response: reqwest::Response,
     options: &SendOptions,
@@ -140,14 +144,14 @@ pub(crate) async fn read(
             reporter.warn(warning);
         }
         reporter.report(already, true);
-        Sink::File {
+        Sink::File(Box::new(FileSink {
             file,
             dest,
             preview,
             hasher,
             done: already,
             reporter,
-        }
+        }))
     } else {
         Sink::Memory(Vec::with_capacity(
             content_length
@@ -160,8 +164,8 @@ pub(crate) async fn read(
     let mut buf = vec![0u8; READ_CHUNK];
     loop {
         if options.cancel.is_cancelled() {
-            if let Sink::File { file, .. } = &mut sink {
-                file.flush().await.ok();
+            if let Sink::File(sink) = &mut sink {
+                sink.file.flush().await.ok();
             }
             return Err(SendError::Transfer(
                 "download cancelled; send again to resume".to_owned(),
@@ -177,7 +181,7 @@ pub(crate) async fn read(
                 &mut sink,
                 slice,
                 limit,
-                &spool_dest,
+                spool_dest.as_ref(),
                 url,
                 total,
                 &headers,
@@ -192,8 +196,8 @@ pub(crate) async fn read(
         if spool_dest.is_none() && sink.done() > limit as u64 {
             break;
         }
-        if let Sink::File { reporter, done, .. } = &mut sink {
-            reporter.report(*done, false);
+        if let Sink::File(sink) = &mut sink {
+            sink.reporter.report(sink.done, false);
         }
     }
 
@@ -205,14 +209,15 @@ pub(crate) async fn read(
             body.shrink_to_fit();
             (body, decoded, None)
         }
-        Sink::File {
-            mut file,
-            dest,
-            preview,
-            hasher,
-            done,
-            mut reporter,
-        } => {
+        Sink::File(sink) => {
+            let FileSink {
+                mut file,
+                dest,
+                preview,
+                hasher,
+                done,
+                mut reporter,
+            } = *sink;
             file.flush()
                 .await
                 .map_err(|e| SendError::Transfer(e.to_string()))?;
@@ -266,7 +271,7 @@ async fn feed(
     sink: &mut Sink,
     slice: &[u8],
     limit: usize,
-    spool_dest: &Option<PathBuf>,
+    spool_dest: Option<&PathBuf>,
     url: &str,
     total: Option<u64>,
     headers: &Headers,
@@ -315,14 +320,14 @@ async fn feed(
         }
         let done = buffered.len() as u64;
         reporter.report(done, true);
-        *sink = Sink::File {
+        *sink = Sink::File(Box::new(FileSink {
             file,
             dest: dest.clone(),
             preview,
             hasher,
             done,
             reporter,
-        };
+        }));
     }
     match sink {
         Sink::Memory(body) => {
@@ -331,22 +336,17 @@ async fn feed(
             let take = (limit + 1).saturating_sub(body.len()).min(slice.len());
             body.extend_from_slice(&slice[..take]);
         }
-        Sink::File {
-            file,
-            preview,
-            hasher,
-            done,
-            ..
-        } => {
-            file.write_all(slice)
+        Sink::File(sink) => {
+            sink.file
+                .write_all(slice)
                 .await
                 .map_err(|e| SendError::Transfer(TransferError::from(e).to_string()))?;
-            hasher.update(slice);
-            if preview.len() < PREVIEW_LIMIT {
-                let take = (PREVIEW_LIMIT - preview.len()).min(slice.len());
-                preview.extend_from_slice(&slice[..take]);
+            sink.hasher.update(slice);
+            if sink.preview.len() < PREVIEW_LIMIT {
+                let take = (PREVIEW_LIMIT - sink.preview.len()).min(slice.len());
+                sink.preview.extend_from_slice(&slice[..take]);
             }
-            *done += slice.len() as u64;
+            sink.done += slice.len() as u64;
         }
     }
     Ok(())

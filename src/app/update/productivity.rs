@@ -440,7 +440,7 @@ fn run_chain(state: &mut AppState) -> Task<Message> {
                 if let Some(error) = &run.pre_request.error {
                     note = format!("Script gagal: {error}");
                 } else if let Some(error) = &response.error {
-                    note = error.clone();
+                    error.clone_into(&mut note);
                 }
                 let var = step.extract_var.trim();
                 if passed && !var.is_empty() {

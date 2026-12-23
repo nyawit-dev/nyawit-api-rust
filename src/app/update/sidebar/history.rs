@@ -43,7 +43,7 @@ pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntr
         }
         Ok(None) => {
             state.status_message =
-                Some(crate::i18n::tr("That history entry no longer exists").to_owned())
+                Some(crate::i18n::tr("That history entry no longer exists").to_owned());
         }
         Err(e) => state.status_message = Some(format!("Couldn't open the history entry: {e}")),
     }

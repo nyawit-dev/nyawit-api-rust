@@ -16,6 +16,9 @@ use nyawit_http::large::{self, TransferError};
 use nyawit_http::{ReqwestTransport, TlsOptions, build_client_with};
 use sha2::{Digest, Sha256};
 
+/// (target, content-type, body digest) per captured upload.
+type Captured = Arc<Mutex<Vec<(String, Option<String>, String)>>>;
+
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nyawit-large-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -27,10 +30,14 @@ fn temp_dir(name: &str) -> PathBuf {
 fn write_pattern(path: &Path, size: u64) -> String {
     let mut file = std::fs::File::create(path).unwrap();
     let mut hasher = Sha256::new();
-    let chunk: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
+    let chunk: Vec<u8> = (0..64 * 1024u32)
+        .map(|i| u8::try_from(i % 251).unwrap())
+        .collect();
     let mut done = 0u64;
     while done < size {
-        let take = ((size - done) as usize).min(chunk.len());
+        let take = usize::try_from(size - done)
+            .unwrap_or(usize::MAX)
+            .min(chunk.len());
         file.write_all(&chunk[..take]).unwrap();
         hasher.update(&chunk[..take]);
         done += take as u64;
@@ -300,7 +307,7 @@ async fn raw_file_and_multipart_stream_from_path_without_base64() {
     let payload = dir.join("movie.bin");
     let size = 6 * 1024 * 1024u64;
     let sha = write_pattern(&payload, size);
-    let captured: Arc<Mutex<Vec<(String, Option<String>, String)>>> = Arc::default();
+    let captured: Captured = Arc::default();
     let seen = captured.clone();
     let url = serve(move |req| {
         let digest = large::hex(&Sha256::digest(&req.body));

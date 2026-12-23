@@ -87,7 +87,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 /// menu would only hide the alternative. The live locale is `crate::i18n`'s
 /// global one (see `AppSession::locale`).
 fn language<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let current = crate::state::session::normalize_locale(&crate::i18n::locale());
+    let current = crate::state::session::normalize_locale(crate::i18n::locale());
     row![
         language_button(
             t,

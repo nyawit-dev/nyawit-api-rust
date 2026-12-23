@@ -80,7 +80,7 @@ fn output(t: &'static Tokens, content: &str, height: f32) -> Element<'static, Me
     .into()
 }
 
-fn error_note(t: &'static Tokens, error: &Option<String>) -> Element<'static, Message> {
+fn error_note(t: &'static Tokens, error: Option<&String>) -> Element<'static, Message> {
     match error {
         Some(error) => note(error.clone(), t.on_raised.status.error),
         None => Space::new().height(0).into(),
@@ -129,7 +129,7 @@ fn jwt_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a, Messa
             &dialog.jwt_input
         )
         .on_input(|s| send(ToolsMsg::JwtInputChanged(s))),
-        error_note(t, &dialog.jwt_error),
+        error_note(t, dialog.jwt_error.as_ref()),
         Space::new().height(SPACE_MD),
         label(t, "Secret (optional, verifies HS256/384/512)"),
         name_field(t, "Shared secret", &dialog.jwt_secret)
@@ -173,7 +173,7 @@ fn base64_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a, Me
         label(t, "Input"),
         name_field(t, "Text or Base64", &dialog.base64_input)
             .on_input(|s| send(ToolsMsg::Base64InputChanged(s))),
-        error_note(t, &dialog.base64_error),
+        error_note(t, dialog.base64_error.as_ref()),
         Space::new().height(SPACE_LG),
         label(t, "Output"),
         output(t, &dialog.base64_output, 200.0),
@@ -199,7 +199,7 @@ fn timestamp_tab<'a>(t: &'static Tokens, dialog: &'a ToolsDialog) -> Element<'a,
             pill(t, "Now", false, send(ToolsMsg::TimestampNow)),
         ]
         .align_y(Alignment::End),
-        error_note(t, &dialog.timestamp_error),
+        error_note(t, dialog.timestamp_error.as_ref()),
         Space::new().height(SPACE_LG),
         output(t, &dialog.timestamp_output, 220.0),
         Space::new().height(SPACE_MD),
@@ -349,7 +349,7 @@ fn graphql_tab<'a>(
     let Some(schema) = schema else {
         return column![
             controls,
-            error_note(t, &dialog.gql_error),
+            error_note(t, dialog.gql_error.as_ref()),
             Space::new().height(SPACE_XL),
             paragraph(
                 t,
@@ -448,11 +448,11 @@ fn graphql_tab<'a>(
             }
             scroll::vertical(t, rows).height(Length::Fill).into()
         }
-        None => paragraph(t, "Pick a type on the left.").into(),
+        None => paragraph(t, "Pick a type on the left."),
     };
     let mut body = column![
         controls,
-        error_note(t, &dialog.gql_error),
+        error_note(t, dialog.gql_error.as_ref()),
         Space::new().height(SPACE_MD),
         row![
             left,

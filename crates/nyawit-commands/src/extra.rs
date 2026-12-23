@@ -54,7 +54,7 @@ fn sanitized(request: &SavedRequest) -> SavedRequest {
             && !header.value.is_empty()
             && !header.value.starts_with("{{")
         {
-            header.value = "••••••".to_owned();
+            "••••••".clone_into(&mut header.value);
         }
     }
     clean
@@ -166,7 +166,7 @@ fn codegen(
         for (name, value) in &mut env.variables {
             if secret_names.contains(name) || (is_credential_name(name) && !value.starts_with("{{"))
             {
-                *value = "••••••".to_owned();
+                "••••••".clone_into(value);
             }
         }
     }
@@ -262,6 +262,7 @@ fn flatten(
 /// command) into this collection, under `folder`. All-or-nothing:
 /// duplicates and oversize are refused before anything is written,
 /// and literal credentials in the content are dropped.
+#[allow(clippy::too_many_lines)] // sequential validate/sanitise/dedupe/write import flow
 fn import(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
     let content = req_s(args, "content")?;
     if content.len() > MAX_IMPORT_BYTES {
@@ -345,14 +346,12 @@ fn import(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
         // Imported names may carry '/' or a leading dot, which item
         // paths cannot; fold those to '-' rather than refuse a whole
         // collection for one name.
-        request.name = request
-            .name
-            .trim()
-            .replace(['/', '\\'], "-")
+        let cleaned = request.name.trim().replace(['/', '\\'], "-");
+        cleaned
             .trim_start_matches('.')
-            .to_owned();
+            .clone_into(&mut request.name);
         if request.name.is_empty() {
-            request.name = "Imported request".to_owned();
+            "Imported request".clone_into(&mut request.name);
         }
         check_name(&request.name)?;
     }
@@ -421,6 +420,36 @@ fn import(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
     }))
 }
 
+fn check_duplicates(
+    groups: &[ImportedGroup],
+    requests: &[SavedRequest],
+    prefix: &str,
+) -> Result<(), String> {
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    for request in requests {
+        if !names.insert(request.name.as_str()) {
+            return Err(format!(
+                "the batch would leave two requests named '{}' in '{}'; nothing was changed",
+                request.name,
+                if prefix.is_empty() {
+                    "the root"
+                } else {
+                    prefix
+                }
+            ));
+        }
+    }
+    for group in groups {
+        let path = if prefix.is_empty() {
+            group.name.clone()
+        } else {
+            format!("{prefix}/{}", group.name)
+        };
+        check_duplicates(&group.groups, &group.requests, &path)?;
+    }
+    Ok(())
+}
+
 /// Many request updates, all-or-nothing: every path is checked and
 /// every patch applied to a copy first; one save writes the batch.
 fn bulk_update(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
@@ -477,35 +506,6 @@ fn bulk_update(allowed: &AllowedCollection, args: &Value) -> Result<Value, Strin
         updated_paths.push(new_path.join("/"));
     }
     // A rename in the batch must not collide inside its folder.
-    fn check_duplicates(
-        groups: &[ImportedGroup],
-        requests: &[SavedRequest],
-        prefix: &str,
-    ) -> Result<(), String> {
-        let mut names: BTreeSet<&str> = BTreeSet::new();
-        for request in requests {
-            if !names.insert(request.name.as_str()) {
-                return Err(format!(
-                    "the batch would leave two requests named '{}' in '{}'; nothing was changed",
-                    request.name,
-                    if prefix.is_empty() {
-                        "the root"
-                    } else {
-                        prefix
-                    }
-                ));
-            }
-        }
-        for group in groups {
-            let path = if prefix.is_empty() {
-                group.name.clone()
-            } else {
-                format!("{prefix}/{}", group.name)
-            };
-            check_duplicates(&group.groups, &group.requests, &path)?;
-        }
-        Ok(())
-    }
     check_duplicates(&working.groups, &working.requests, "")?;
     loaded.imported = working;
     save(&loaded)?;

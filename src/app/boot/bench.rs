@@ -1577,7 +1577,7 @@ fn graphql_subscription_screenshots() {
         "03-graphql-subscription-reconnecting.png",
     );
 }
-/// Screenshot the OAuth2 auth panel (authorization-code and device-code
+/// Screenshot the `OAuth2` auth panel (authorization-code and device-code
 /// grants, the latter with its user-code prompt up) into
 /// `$NYAWIT_OAUTH_SHOT_DIR`, for reviewing the panel without a display:
 ///

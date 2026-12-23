@@ -72,10 +72,10 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
                     t,
                     format!(
                         "{name} — {}",
-                        snapshot
-                            .contract
-                            .as_ref()
-                            .map_or_else(String::new, |contract| contract.title())
+                        snapshot.contract.as_ref().map_or_else(
+                            String::new,
+                            nyawit_core::contract::OpenApiContract::title
+                        )
                     ),
                 ))
                 .push(cancel(

@@ -226,7 +226,7 @@ fn tabs(corpus: &Corpus<'_>, query: &str) -> Vec<Hit> {
     let ranked = corpus
         .tabs
         .iter()
-        .filter_map(|tab| Some((rank(tab.title, &[tab.url, &tab.path], query)?, tab)))
+        .filter_map(|tab| Some((rank(tab.title, &[tab.url, tab.path], query)?, tab)))
         .collect();
     best(ranked, Group::Tabs.cap(query.is_empty()))
         .map(|tab| Hit {
@@ -252,7 +252,7 @@ fn requests(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
         .requests
         .iter()
         .filter(|r| !corpus.open.contains(r.id))
-        .filter_map(|r| Some((rank(r.name, &[r.url, &r.path], query)?, r)))
+        .filter_map(|r| Some((rank(r.name, &[r.url, r.path], query)?, r)))
         .collect();
     best(ranked, Group::Requests.cap(browsing))
         .map(|r| Hit {

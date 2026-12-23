@@ -1191,9 +1191,6 @@ fn folder_seq_key(dir: &Path, legacy_bru: bool) -> i64 {
     i64::MAX
 }
 
-/// A child folder's docs/description/tags from its `folder.yml`
-/// (Bruno's object docs + `info.tags`) or `folder.bru`.
-
 /// A `.bru` defaults block as Settings defaults (store-local copy of the
 /// formats conversion, for shallow/lazy reads).
 fn bru_defaults(defaults: &bru::Defaults) -> nyawit_core::domain::collection::CollectionDefaults {
@@ -1214,6 +1211,8 @@ fn bru_defaults(defaults: &bru::Defaults) -> nyawit_core::domain::collection::Co
     out
 }
 
+/// A child folder's docs/description/tags/defaults from its `folder.yml`
+/// (Bruno's object docs + `info.tags`) or `folder.bru`.
 fn folder_meta(
     dir: &Path,
     legacy_bru: bool,

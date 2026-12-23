@@ -1027,9 +1027,11 @@ pub fn request_of(
                                 .strip_prefix("@file(")
                                 .and_then(|v| v.strip_suffix(')'))
                                 .unwrap_or(&value);
-                            req.body_file_path = path.to_owned();
-                            req.body_file_name =
-                                path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+                            path.clone_into(&mut req.body_file_path);
+                            path.rsplit(['/', '\\'])
+                                .next()
+                                .unwrap_or(path)
+                                .clone_into(&mut req.body_file_name);
                         }
                         "content-type" | "contentType" => req.body_file_mime = value,
                         _ => {}

@@ -40,7 +40,7 @@ static CAPTION_EN: OnceLock<&'static str> = OnceLock::new();
 static CAPTION_ID: OnceLock<&'static str> = OnceLock::new();
 
 fn caption() -> &'static str {
-    let indonesian = crate::state::session::normalize_locale(&crate::i18n::locale()) == "id";
+    let indonesian = crate::state::session::normalize_locale(crate::i18n::locale()) == "id";
     let cell = if indonesian { &CAPTION_ID } else { &CAPTION_EN };
     cell.get_or_init(|| Box::leak(t!("response.states.caption").to_string().into_boxed_str()))
 }

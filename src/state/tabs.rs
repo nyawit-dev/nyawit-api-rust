@@ -846,7 +846,7 @@ pub struct RequestTabState {
     /// this tab is still running. Runtime-only (never persisted):
     /// clicks while it runs are ignored, Cancel sets `oauth_cancel`.
     pub oauth_in_flight: bool,
-    /// Whether the OAuth2 form's Advanced fields are unfolded.
+    /// Whether the `OAuth2` form's Advanced fields are unfolded.
     /// Runtime-only; the main fields show first.
     pub oauth_advanced_open: bool,
     /// Set by Cancel to stop the running flow's wait/poll loop.

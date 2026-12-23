@@ -33,12 +33,13 @@ struct TreeKey {
 }
 
 fn tree_key(state: &AppState) -> TreeKey {
+    use std::hash::{Hash as _, Hasher as _};
+
     // Folder loads in flight, and which of them show the spinner yet:
     // hashed over the (small) loading set only.
     let mut spinner: u64 = 0;
     for id in state.lazy.loading_groups.keys() {
         let mut one = std::collections::hash_map::DefaultHasher::new();
-        use std::hash::{Hash as _, Hasher as _};
         (id, crate::app::lazy::spinner_visible(state, id)).hash(&mut one);
         spinner = spinner.wrapping_add(one.finish());
     }

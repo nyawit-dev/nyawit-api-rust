@@ -268,7 +268,7 @@ fn wget(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
-        BodyShape::File(path) => parts.push(format!("--body-file={}", shell_quote(&path))),
+        BodyShape::File(path) => parts.push(format!("--body-file={}", shell_quote(path))),
         BodyShape::Raw(text) => parts.push(format!("--body-data={}", shell_quote(text))),
         BodyShape::UrlEncoded(fields) => {
             parts.push(format!(
@@ -352,7 +352,7 @@ fn javascript_axios(req: &ResolvedRequest<'_>) -> Result<String, String> {
         BodyShape::None => {}
         BodyShape::File(path) => options.push(format!(
             "data: require('fs').createReadStream({})",
-            lit(&path)
+            lit(path)
         )),
         BodyShape::Raw(text) => options.push(format!("data: {}", lit(text))),
         BodyShape::UrlEncoded(fields) => {
@@ -400,7 +400,7 @@ fn javascript_xhr(req: &ResolvedRequest<'_>) -> Result<String, String> {
     match &shape {
         BodyShape::None => lines.push("xhr.send();".to_owned()),
         BodyShape::File(path) => {
-            lines.push(format!("// Stream the file bytes as the body: {}", path))
+            lines.push(format!("// Stream the file bytes as the body: {path}"));
         }
         BodyShape::Raw(text) => lines.push(format!("xhr.send({});", lit(text))),
         BodyShape::UrlEncoded(fields) => {
@@ -744,7 +744,7 @@ fn ruby(req: &ResolvedRequest<'_>) -> Result<String, String> {
     match &shape {
         BodyShape::None => {}
         BodyShape::File(path) => {
-            lines.push(format!("request.body = File.binread({})", ruby_quote(path)))
+            lines.push(format!("request.body = File.binread({})", ruby_quote(path)));
         }
         BodyShape::Raw(text) => lines.push(format!("request.body = {}", ruby_quote(text))),
         BodyShape::UrlEncoded(fields) => {
@@ -966,7 +966,7 @@ fn javascript(req: &ResolvedRequest<'_>) -> Result<String, String> {
         BodyShape::None => {}
         BodyShape::File(path) => options.push(format!(
             "body: require('fs').createReadStream({}), duplex: 'half'",
-            lit(&path)
+            lit(path)
         )),
         BodyShape::Raw(text) => options.push(format!("body: {}", lit(text))),
         BodyShape::UrlEncoded(fields) => {
@@ -1234,6 +1234,7 @@ fn headers_for(req: &ResolvedRequest<'_>, shape: &BodyShape<'_>) -> Vec<(String,
 /// Rust with `reqwest` (blocking client; the `multipart` feature for
 /// file forms). File fields decode from their inline base64 with a
 /// tiny decoder written into the snippet, so no extra crate is named.
+#[allow(clippy::too_many_lines)] // one snippet emitted top to bottom, in output order
 fn rust(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let shape = body_shape(req)?;
     let headers = headers_for(req, &shape);
@@ -1358,7 +1359,8 @@ fn rust(req: &ResolvedRequest<'_>) -> Result<String, String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// Kotlin with OkHttp, the client Android and JVM projects reach for.
+/// Kotlin with `OkHttp`, the client Android and JVM projects reach for.
+#[allow(clippy::too_many_lines)] // one snippet emitted top to bottom, in output order
 fn kotlin(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let shape = body_shape(req)?;
     let headers = headers_for(req, &shape);
@@ -1472,6 +1474,7 @@ fn kotlin(req: &ResolvedRequest<'_>) -> Result<String, String> {
 }
 
 /// C# with `HttpClient` (top-level statements, .NET 6+).
+#[allow(clippy::too_many_lines)] // one snippet emitted top to bottom, in output order
 fn csharp(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let shape = body_shape(req)?;
     let headers = headers_for(req, &shape);
@@ -1582,7 +1585,7 @@ fn csharp(req: &ResolvedRequest<'_>) -> Result<String, String> {
 }
 
 /// Swift with `URLSession` (async/await). Multipart is assembled by
-/// hand, as URLSession has no form builder.
+/// hand, as `URLSession` has no form builder.
 fn swift(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let shape = body_shape(req)?;
     let mut headers = headers_for(req, &shape);

@@ -162,6 +162,7 @@ fn search_and_codegen_stay_inside_and_mask_secrets() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one end-to-end transfer scenario, asserted step by step
 fn export_import_and_bulk_update_respect_permissions_and_secrets() {
     let f = fixture("transfer");
     let executor = Executor::new(f.state.clone()).unwrap();

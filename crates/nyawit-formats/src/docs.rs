@@ -653,6 +653,7 @@ fn enterprise_auth_rows(request: &SavedRequest) -> Vec<(&'static str, String)> {
     }
 }
 
+#[allow(clippy::too_many_lines)] // exhaustive match over body types, one arm each
 fn body_section(out: &mut String, request: &SavedRequest) {
     match request.body_type {
         BodyType::None => {}

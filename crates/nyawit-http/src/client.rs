@@ -93,7 +93,9 @@ impl SharedCookieJar {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, CookieJar> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn persist(&self) {
@@ -115,7 +117,7 @@ impl SharedCookieJar {
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 impl CookieStore for SharedCookieJar {
@@ -147,7 +149,7 @@ impl CookieStore for SharedCookieJar {
 pub enum ProxyMode {
     Environment,
     Direct,
-    Proxy(Proxy),
+    Proxy(Box<Proxy>),
 }
 
 /// A client with cookie storage and the given TLS behaviour, or why reqwest
@@ -181,7 +183,7 @@ pub fn try_build_client_for_request(
 /// `proxy` instead of the environment proxies. The proxy carries its own
 /// no-proxy list; the caller decides what bypasses it.
 pub fn try_build_client_with_proxy(options: &TlsOptions, proxy: Proxy) -> Result<Client, String> {
-    build_client(options, ProxyMode::Proxy(proxy), None)
+    build_client(options, ProxyMode::Proxy(Box::new(proxy)), None)
 }
 
 /// [`try_build_client_with_proxy`] sharing the persistent cookie jar.
@@ -190,7 +192,7 @@ pub fn try_build_client_with_proxy_and_jar(
     proxy: Proxy,
     jar: SharedCookieJar,
 ) -> Result<Client, String> {
-    build_client(options, ProxyMode::Proxy(proxy), Some(jar))
+    build_client(options, ProxyMode::Proxy(Box::new(proxy)), Some(jar))
 }
 
 /// [`try_build_client_with_proxy`]'s fallback-friendly form, mirroring
@@ -251,7 +253,7 @@ fn build_client(
         // An explicit proxy (PAC, per-request) replaces the
         // environment ones entirely; direct bypasses them all.
         ProxyMode::Proxy(proxy) => {
-            builder = builder.no_proxy().proxy(proxy);
+            builder = builder.no_proxy().proxy(*proxy);
         }
         ProxyMode::Direct => {
             builder = builder.no_proxy();

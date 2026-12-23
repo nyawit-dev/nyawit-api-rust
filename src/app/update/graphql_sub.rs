@@ -71,17 +71,14 @@ fn start(state: &mut AppState) {
     };
 
     let query = nyawit_core::template::substitute(&tab.body_text(), env);
-    let operation_name = match subscription_operation(&query) {
-        Some(name) => name,
-        None => {
-            fail(
-                tab,
-                "This document has no subscription operation. Write one \
-                 (e.g. `subscription { … }`), or use Send for a query/mutation."
-                    .to_owned(),
-            );
-            return;
-        }
+    let Some(operation_name) = subscription_operation(&query) else {
+        fail(
+            tab,
+            "This document has no subscription operation. Write one \
+             (e.g. `subscription { … }`), or use Send for a query/mutation."
+                .to_owned(),
+        );
+        return;
     };
     let variables_text = nyawit_core::template::substitute(&tab.graphql_variables_text(), env);
     let variables = if variables_text.trim().is_empty() {

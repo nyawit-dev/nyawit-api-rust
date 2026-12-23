@@ -296,6 +296,7 @@ fn dropped(reason: String) -> SessionEnd {
 
 /// One connection: handshake, `connection_init`, ack, subscribe, then
 /// payloads until complete/error/drop/cancel.
+#[allow(clippy::too_many_lines)] // one connection's whole life, in wire order
 async fn session(
     spec: &GqlSubscriptionSpec,
     cancel: &CancellationToken,

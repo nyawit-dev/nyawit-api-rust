@@ -784,7 +784,7 @@ fn tab_key(event: Event, _status: event::Status, _window_id: window::Id) -> Opti
     let stock_tab = key == keyboard::Key::Named(keyboard::key::Named::Tab)
         && !modifiers.command()
         && !modifiers.alt();
-    if stock_tab && CODE_EDITOR_FOCUSED.with(|flag| flag.get()) {
+    if stock_tab && CODE_EDITOR_FOCUSED.with(std::cell::Cell::get) {
         return None;
     }
     if shortcuts::active_matches("focus_previous_field", &key, modifiers) {
@@ -832,7 +832,7 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         return None;
     };
     let bound = |id: &str| shortcuts::active_matches(id, &key, modifiers);
-    if CONTEXT_MENU_OPEN.with(|flag| flag.get()) {
+    if CONTEXT_MENU_OPEN.with(std::cell::Cell::get) {
         for action in [
             "tree_new_request",
             "tree_clone",

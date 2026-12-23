@@ -671,10 +671,10 @@ fn file_body_view(tab: &RequestTabState) -> Element<'_, Message> {
         "No file chosen".to_owned()
     };
     let detail = if chosen {
-        let size = tab
-            .body_file_size
-            .map(|size| nyawit_core::text::human_size(usize::try_from(size).unwrap_or(usize::MAX)))
-            .unwrap_or_else(|| "size unknown".to_owned());
+        let size = tab.body_file_size.map_or_else(
+            || "size unknown".to_owned(),
+            |size| nyawit_core::text::human_size(usize::try_from(size).unwrap_or(usize::MAX)),
+        );
         format!(
             "{} · {size} · streamed from disk, never loaded into memory",
             tab.body_file_path

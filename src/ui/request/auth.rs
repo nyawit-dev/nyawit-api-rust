@@ -786,7 +786,7 @@ pub fn view<'a>(
     container(col).padding([12, 14]).width(Length::Fill).into()
 }
 
-/// How the OAuth2 action buttons lay out at `width` (the auth
+/// How the `OAuth2` action buttons lay out at `width` (the auth
 /// column's inner width): `(buttons per row, keep the label-column
 /// indent)`. One row only when all four fit beside the indent; two
 /// per row in a normal pane; the indent drops before the buttons
@@ -803,7 +803,7 @@ fn action_layout(width: f32, count: usize) -> (usize, bool) {
     }
 }
 
-/// The OAuth2 action buttons, wrapped into rows that fit the pane:
+/// The `OAuth2` action buttons, wrapped into rows that fit the pane:
 /// a plain `row!` never wraps, so four buttons beside the label
 /// indent overflowed a normal pane and clipped the last one.
 fn action_rows(actions: Vec<(&'static str, Option<Message>)>) -> Element<'static, Message> {

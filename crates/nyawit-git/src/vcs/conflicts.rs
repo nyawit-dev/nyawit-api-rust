@@ -155,7 +155,8 @@ pub fn has_conflicts(dir: &Path) -> bool {
 fn file_has_markers(path: &Path) -> bool {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static CACHE: Mutex<Option<HashMap<PathBuf, (u64, u64, bool)>>> = Mutex::new(None);
+    type MarkerCache = HashMap<PathBuf, (u64, u64, bool)>;
+    static CACHE: Mutex<Option<MarkerCache>> = Mutex::new(None);
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -163,7 +164,7 @@ fn file_has_markers(path: &Path) -> bool {
         meta.modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos() as u64),
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)),
         meta.len(),
     );
     if let Ok(cache) = CACHE.lock()

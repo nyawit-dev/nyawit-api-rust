@@ -1276,7 +1276,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let bodies = bodies.lock().unwrap();
+        let bodies = bodies.lock().unwrap().clone();
         assert!(bodies[0].contains("client_id=cid"), "{}", bodies[0]);
         assert!(bodies[0].contains("scope=read%20write"), "{}", bodies[0]);
         assert!(bodies[1].contains("token=rtok"), "{}", bodies[1]);

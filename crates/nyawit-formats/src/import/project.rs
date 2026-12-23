@@ -830,6 +830,7 @@ fn apply_native_body(root: &Value, req: &mut SavedRequest, name: &str, warnings:
     }
 }
 
+#[allow(clippy::too_many_lines)] // exhaustive match over auth schemes, one arm each
 fn apply_native_auth(
     auth: Option<&Value>,
     req: &mut SavedRequest,

@@ -1,6 +1,6 @@
 //! Benchmark membuka collection besar: 10.000 dan 50.000 request.
 //!
-//! Menghasilkan collection OpenCollection YAML sintetis (100 request per
+//! Menghasilkan collection `OpenCollection` YAML sintetis (100 request per
 //! folder) di direktori sementara, lalu mengukur tiga jalur baca yang
 //! dipakai aplikasi:
 //!
@@ -16,8 +16,8 @@
 //! membaca angkanya ada di `docs/BENCHMARK.md`.
 //!
 //! Jalankan:
-//!   cargo run --release -p nyawit-store --example bench_collection
-//!   cargo run --release -p nyawit-store --example bench_collection -- 10000 50000
+//!   cargo run --release -p nyawit-store --example `bench_collection`
+//!   cargo run --release -p nyawit-store --example `bench_collection` -- 10000 50000
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

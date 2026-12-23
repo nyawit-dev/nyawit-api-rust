@@ -38,7 +38,7 @@ fn tab_label(kind: &ResponseTab) -> &'static str {
         ResponseTab::Cookies => 2,
         ResponseTab::Tests => 3,
     };
-    let indonesian = crate::state::session::normalize_locale(&crate::i18n::locale()) == "id";
+    let indonesian = crate::state::session::normalize_locale(crate::i18n::locale()) == "id";
     let cells = if indonesian {
         &TAB_LABELS_ID
     } else {

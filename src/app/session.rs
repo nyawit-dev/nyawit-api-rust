@@ -95,7 +95,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         keybindings: crate::ui::settings::shortcuts::normalize_keybindings(&state.keybindings),
         // No `AppState` field: the global `crate::i18n` locale is the live
         // value (see `AppSession::locale`).
-        locale: crate::state::session::normalize_locale(&crate::i18n::locale()),
+        locale: crate::state::session::normalize_locale(crate::i18n::locale()),
         favorite_requests: sorted_keys(&state.productivity.favorites),
         pinned_requests: sorted_keys(&state.productivity.pinned),
         request_chain: state.productivity.chain.clone(),
@@ -403,7 +403,7 @@ mod round_trip_tests {
         assert_eq!(restored.sidebar.panel, SidebarPanel::History);
         assert!(restored.sidebar.collapsed);
         assert_eq!(
-            &*crate::i18n::locale(),
+            crate::i18n::locale(),
             "id",
             "the saved locale is live again after the restart (restore_settings)"
         );

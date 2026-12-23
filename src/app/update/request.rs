@@ -687,7 +687,7 @@ fn oauth_device_code_received(
     )
 }
 
-/// Revokes the active tab's OAuth2 tokens (refresh first, then access)
+/// Revokes the active tab's `OAuth2` tokens (refresh first, then access)
 /// at the revocation endpoint: the field's URL when typed, else the
 /// one derived from the token URL (`/token` → `/revoke`). Success
 /// clears both tokens on the tab; failure keeps them and says why.
@@ -917,23 +917,19 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
     // Interactive OAuth2 actions run before the tab borrow below: they
     // need `state.http()` / the token store (whole-state borrows).
     match msg {
-        RequestMsg::OAuthGetToken => return oauth_get_token(state),
-        RequestMsg::OAuthCancelFlow => return oauth_cancel_flow(state),
-        RequestMsg::OAuthRefreshToken => return oauth_refresh_token(state),
-        RequestMsg::OAuthRevoke => return oauth_revoke(state),
-        RequestMsg::OAuthLoadSavedToken => return oauth_load_saved(state),
+        RequestMsg::OAuthGetToken => oauth_get_token(state),
+        RequestMsg::OAuthCancelFlow => oauth_cancel_flow(state),
+        RequestMsg::OAuthRefreshToken => oauth_refresh_token(state),
+        RequestMsg::OAuthRevoke => oauth_revoke(state),
+        RequestMsg::OAuthLoadSavedToken => oauth_load_saved(state),
         RequestMsg::ForTab(tab_id, inner) => match *inner {
             RequestMsg::OAuthDeviceCodeReceived(result) => {
-                return oauth_device_code_received(state, &tab_id, result);
+                oauth_device_code_received(state, &tab_id, result)
             }
-            RequestMsg::OAuthRevoked(result) => {
-                return oauth_revoked(state, &tab_id, result);
-            }
-            inner => {
-                return apply_tab(state, RequestMsg::ForTab(tab_id, Box::new(inner)));
-            }
+            RequestMsg::OAuthRevoked(result) => oauth_revoked(state, &tab_id, result),
+            inner => apply_tab(state, RequestMsg::ForTab(tab_id, Box::new(inner))),
         },
-        msg => return apply_tab(state, msg),
+        msg => apply_tab(state, msg),
     }
 }
 
@@ -4031,7 +4027,7 @@ fn apply_parsed_command(
         tab.body_type = BodyType::Binary;
         tab.binary_body.file_name = Some(file);
         tab.binary_body.data = None;
-        tab.binary_body.mime_type = content_type.clone();
+        content_type.clone_into(&mut tab.binary_body.mime_type);
     }
 
     let mut uploads = Vec::new();

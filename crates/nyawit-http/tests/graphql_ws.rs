@@ -38,6 +38,7 @@ async fn listener() -> (String, TcpListener) {
 
 /// Accepts one socket, echoing the offered subprotocol back like a real
 /// GraphQL server, and returns it with the subprotocol it saw.
+#[allow(clippy::result_large_err)] // tungstenite's handshake callback error type
 async fn accept(
     listener: &TcpListener,
 ) -> (
@@ -53,7 +54,7 @@ async fn accept(
             .get("sec-websocket-protocol")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        *seen_in_callback.lock().unwrap() = offered.clone();
+        offered.clone_into(&mut *seen_in_callback.lock().unwrap());
         if let Some(protocol) = offered {
             response
                 .headers_mut()

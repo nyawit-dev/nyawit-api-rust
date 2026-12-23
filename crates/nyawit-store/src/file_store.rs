@@ -25,7 +25,7 @@ const HISTORY_FILE: &str = "history.jsonl";
 const STATE_FILE: &str = "state.json";
 const HISTORY_KEEP: usize = 100;
 /// Total byte history tersimpan (JSONL). Batas per-entri saja tidak cukup:
-/// 100 entri berbadan/file mendekati HISTORY_BODY_LIMIT bisa >1 GiB.
+/// 100 entri berbadan/file mendekati `HISTORY_BODY_LIMIT` bisa >1 GiB.
 const HISTORY_TOTAL_LIMIT: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone)]

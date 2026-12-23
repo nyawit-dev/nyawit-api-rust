@@ -2232,7 +2232,7 @@ pub fn export_yaml_with_environments(
                         .collection
                         .variables
                         .get(name)
-                        .is_none_or(|v| v.is_empty())
+                        .is_none_or(std::string::String::is_empty)
             });
         }
         defaults_into(
@@ -2389,11 +2389,13 @@ pub fn defaults_into(
 /// root's caller moves them to `Collection::variables`.
 pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefaults {
     let request = field(owner, "request").cloned().unwrap_or(Value::Null);
-    let mut defaults = CollectionDefaults::default();
-    defaults.headers = rows(field(&request, "headers"))
-        .iter()
-        .map(|(k, v, e)| key_value(k, v, *e))
-        .collect();
+    let mut defaults = CollectionDefaults {
+        headers: rows(field(&request, "headers"))
+            .iter()
+            .map(|(k, v, e)| key_value(k, v, *e))
+            .collect(),
+        ..CollectionDefaults::default()
+    };
     if let Some(auth) = field(&request, "auth") {
         let name = text_of(field(owner, "info").and_then(|i| field(i, "name")));
         if let Some(AuthSetting::Set(auth)) = yaml_auth(auth, &name, warnings) {
@@ -2451,15 +2453,12 @@ pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefau
         defaults.client_key_path = get("clientKeyPath");
         defaults.ca_cert_path = get("caCertPath");
         let list = |k: &str| {
-            field(ext, k)
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .map(|v| text_of(Some(v)))
-                        .filter(|v| !v.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default()
+            field(ext, k).and_then(Value::as_array).map_or_default(|a| {
+                a.iter()
+                    .map(|v| text_of(Some(v)))
+                    .filter(|v| !v.is_empty())
+                    .collect()
+            })
         };
         defaults.proto_files = list("protoFiles");
         defaults.proto_import_dirs = list("protoImportDirs");

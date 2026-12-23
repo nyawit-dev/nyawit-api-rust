@@ -239,6 +239,7 @@ enum ServeOutcome {
 }
 
 /// One dial and the life of that socket.
+#[allow(clippy::too_many_lines)] // one dial and the life of that socket
 async fn serve_once(
     url: &str,
     attempt: u32,

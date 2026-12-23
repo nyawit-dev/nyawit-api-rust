@@ -239,8 +239,8 @@ fn apply_body_auth(request: &mut SavedRequest, options: &AdHocOptions) {
         && let Some((user, pass)) = basic.split_once(':')
     {
         request.auth_type = AuthType::Basic;
-        request.basic_user = user.to_owned();
-        request.basic_pass = pass.to_owned();
+        user.clone_into(&mut request.basic_user);
+        pass.clone_into(&mut request.basic_pass);
     }
 }
 

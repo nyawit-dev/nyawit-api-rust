@@ -404,6 +404,7 @@ const HTML_HEAD: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta ch
 /// and one section per iteration: a table row per request (name, method,
 /// URL, status, duration, result) and its tests and assertions under it.
 /// Every value is escaped before it is written.
+#[allow(clippy::too_many_lines)] // one report page emitted top to bottom
 pub(crate) fn html(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()> {
     let failed = failures(outcomes);
     let iterations = iteration_count(outcomes);

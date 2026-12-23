@@ -507,7 +507,7 @@ fn switch_note(branch: &str, count: usize, names: &[String]) -> String {
         &[
             ("branch", branch.to_owned()),
             ("count", count.to_string()),
-            ("listed", listed.to_owned()),
+            ("listed", listed.clone()),
         ],
     )
 }

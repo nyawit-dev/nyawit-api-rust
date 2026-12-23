@@ -815,7 +815,7 @@ pub enum RequestMsg {
     /// failed. Delivered wrapped in `ForTab` for the tab that asked, so a
     /// tab switch while the browser is open cannot land the token elsewhere.
     OAuthTokenReceived(Result<nyawit_core::oauth::TokenResponse, String>),
-    /// Revoke the tab's OAuth2 tokens at the Revocation URL field's
+    /// Revoke the tab's `OAuth2` tokens at the Revocation URL field's
     /// endpoint (empty = derived from the Access Token URL).
     OAuthRevoke,
     /// Result of `OAuthRevoke`, delivered `ForTab`-wrapped like the
@@ -826,7 +826,7 @@ pub enum RequestMsg {
     OAuthDeviceCodeReceived(Result<nyawit_core::oauth::DeviceAuthorization, String>),
     /// Cancel the interactive `OAuth2` flow running on the active tab.
     OAuthCancelFlow,
-    /// Show or hide the OAuth2 form's Advanced fields.
+    /// Show or hide the `OAuth2` form's Advanced fields.
     OAuthAdvancedToggled,
     /// Trade the active tab's refresh token for a fresh access token now.
     OAuthRefreshToken,

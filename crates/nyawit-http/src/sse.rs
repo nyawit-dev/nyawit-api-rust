@@ -603,7 +603,7 @@ enum SseOutcome {
 }
 
 /// One dial and the life of that stream.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one dial and the life of that stream
 async fn sse_once(
     client: &reqwest::Client,
     url: &str,

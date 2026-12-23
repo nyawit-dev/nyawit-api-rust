@@ -1,8 +1,8 @@
 //! gRPC calls for the app, over the `nyawit_http::grpc` engine.
 //!
 //! Deliberately thin: it re-exports the engine's discovered-schema types,
-//! translates the tab's `grpc://`/`grpcs://` URL scheme to the host[:port]
-//! + TLS pair the engine takes, builds the engine options from the tab's
+//! translates the tab's `grpc://`/`grpcs://` URL scheme to the
+//! host[:port] + TLS pair the engine takes, builds the engine options from the tab's
 //! local-schema path and the app's TLS settings (custom CA and mTLS
 //! identity are shared with HTTP), and forwards discover/call/stream.
 

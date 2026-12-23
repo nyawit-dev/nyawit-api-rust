@@ -182,7 +182,7 @@ pub(super) fn handle(state: &mut AppState, msg: ToolsMsg) -> Task<Message> {
                         nyawit_core::domain::graphql_schema::parse_introspection(&json)
                     }) {
                     Ok(schema) => {
-                        dialog.gql_selected_type = schema.query_type.clone();
+                        schema.query_type.clone_into(&mut dialog.gql_selected_type);
                         dialog.gql_schema = Some(schema);
                         dialog.gql_error = None;
                     }
@@ -209,8 +209,7 @@ pub(super) fn handle(state: &mut AppState, msg: ToolsMsg) -> Task<Message> {
             let snippet = state
                 .tools_dialog
                 .as_ref()
-                .map(|d| d.gql_snippet.clone())
-                .unwrap_or_default();
+                .map_or_default(|d| d.gql_snippet.clone());
             if snippet.is_empty() {
                 return Task::none();
             }
@@ -371,7 +370,7 @@ fn refresh_openapi(state: &mut AppState) {
     let Some(collection_id) = dialog.openapi_collection.clone() else {
         if let Some(dialog) = &mut state.tools_dialog {
             dialog.openapi_preview.clear();
-            dialog.openapi_summary = "No collection to generate from yet".to_owned();
+            "No collection to generate from yet".clone_into(&mut dialog.openapi_summary);
         }
         return;
     };

@@ -445,7 +445,7 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
             request.method = method;
         }
         if !defaults.preset_url.is_empty() {
-            request.url = defaults.preset_url.clone();
+            defaults.preset_url.clone_into(&mut request.url);
         }
         request.body_type = match defaults.preset_body_type.to_ascii_lowercase().as_str() {
             "json" => nyawit_core::domain::request::BodyType::Json,

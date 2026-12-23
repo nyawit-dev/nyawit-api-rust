@@ -46,6 +46,25 @@ pub fn http_url(url: &str) -> String {
     }
 }
 
+/// Opens a reconnecting event stream: drops redial with measured
+/// backoff (honouring the server's `retry:` hint), carry
+/// `Last-Event-ID`, and report each stage as an [`SseStreamEvent`].
+/// Cancelling `cancel` ends it promptly, including mid-backoff.
+pub fn connect_sse_reconnecting(
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    cancel: CancellationToken,
+) -> tokio::sync::mpsc::Receiver<SseStreamEvent> {
+    nyawit_http::sse::connect_reconnecting(
+        client,
+        http_url(&url),
+        headers,
+        SseOptions::default(),
+        cancel,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,23 +100,4 @@ mod tests {
         assert_eq!(events[0].event, "tick");
         assert_eq!(events[1].id.as_deref(), Some("7"));
     }
-}
-
-/// Opens a reconnecting event stream: drops redial with measured
-/// backoff (honouring the server's `retry:` hint), carry
-/// `Last-Event-ID`, and report each stage as an [`SseStreamEvent`].
-/// Cancelling `cancel` ends it promptly, including mid-backoff.
-pub fn connect_sse_reconnecting(
-    client: reqwest::Client,
-    url: String,
-    headers: Vec<(String, String)>,
-    cancel: CancellationToken,
-) -> tokio::sync::mpsc::Receiver<SseStreamEvent> {
-    nyawit_http::sse::connect_reconnecting(
-        client,
-        http_url(&url),
-        headers,
-        SseOptions::default(),
-        cancel,
-    )
 }

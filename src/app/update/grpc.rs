@@ -5,13 +5,6 @@ use crate::message::{GrpcMsg, Message};
 use crate::services::grpc as grpc_service;
 use crate::state::tabs::RequestTabState;
 
-/// Handles a tab's gRPC panel messages. Discover and unary Call are
-/// one-shot `Task::perform`s against `nyawit_http::grpc`; a streaming
-/// Call runs as a `Task::stream` forwarding engine events. Results come
-/// back tagged with the tab and generation they started under (see
-/// [`GrpcMsg`]), and Cancel aborts a live stream through its handle as
-/// well as staling its generation.
-
 /// Collection Protobuf settings for the active tab, if any proto files
 /// are configured: (files, import dirs, collection folder).
 fn proto_settings(
@@ -28,6 +21,12 @@ fn proto_settings(
     Some((defaults.proto_files, defaults.proto_import_dirs, base))
 }
 
+/// Handles a tab's gRPC panel messages. Discover and unary Call are
+/// one-shot `Task::perform`s against `nyawit_http::grpc`; a streaming
+/// Call runs as a `Task::stream` forwarding engine events. Results come
+/// back tagged with the tab and generation they started under (see
+/// [`GrpcMsg`]), and Cancel aborts a live stream through its handle as
+/// well as staling its generation.
 pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     match msg {
         GrpcMsg::Discover => {

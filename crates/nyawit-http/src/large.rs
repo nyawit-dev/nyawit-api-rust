@@ -191,9 +191,10 @@ impl Reporter {
         let Some(callback) = &self.callback else {
             return;
         };
-        let elapsed = self.started.elapsed().as_secs_f64();
-        let rate = if elapsed > 0.05 {
-            ((done.saturating_sub(self.start_done)) as f64 / elapsed) as u64
+        let elapsed_ms = self.started.elapsed().as_millis();
+        let rate = if elapsed_ms > 50 {
+            let bytes = u128::from(done.saturating_sub(self.start_done));
+            u64::try_from(bytes * 1000 / elapsed_ms).unwrap_or(u64::MAX)
         } else {
             0
         };
@@ -277,7 +278,7 @@ fn write_meta(dest: &Path, meta: &PartMeta) {
 /// `already` bytes of a previous attempt may sit in the `.part` file
 /// when the server answered `206`; the caller decides that (see
 /// [`resume_offset`]) and passes the hasher primed with those bytes.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // sequential spool/resume flow
 pub async fn stream_response_to_file(
     mut response: reqwest::Response,
     dest: &Path,
@@ -320,13 +321,7 @@ pub async fn stream_response_to_file(
         },
     );
     let part = part_path(dest);
-    if already > 0
-        && tokio::fs::metadata(&part)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0)
-            != already
-    {
+    if already > 0 && tokio::fs::metadata(&part).await.map_or(0, |m| m.len()) != already {
         return Err(TransferError::Http(
             "partial file changed since the last attempt; send again to restart".to_owned(),
         ));
@@ -472,7 +467,10 @@ struct FileBodyInner {
 
 impl FileBodyState {
     pub fn finish(&self) -> (u64, String) {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         (inner.done, hex(&inner.hasher.clone().finalize()))
     }
 }
@@ -511,7 +509,9 @@ pub async fn file_body(
             ));
         }
         let chunk = chunk?;
-        let mut inner = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.hasher.update(&chunk);
         inner.done += chunk.len() as u64;
         let done = inner.done;
@@ -527,7 +527,7 @@ pub async fn file_body(
 /// upload URL is persisted so an interrupted upload resumes where it
 /// stopped instead of starting over. `TusUnsupported` tells the caller
 /// to fall back to [`upload_file`].
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // sequential tus create/resume/patch flow
 pub async fn tus_upload(
     client: &Client,
     url: &str,
@@ -626,7 +626,9 @@ pub async fn tus_upload(
     let mut buf = vec![0u8; CHUNK];
     let mut hashed = 0u64;
     while hashed < offset {
-        let want = ((offset - hashed) as usize).min(CHUNK);
+        let want = usize::try_from(offset - hashed)
+            .unwrap_or(usize::MAX)
+            .min(CHUNK);
         let n = file.read(&mut buf[..want]).await?;
         if n == 0 {
             break;
@@ -744,7 +746,9 @@ async fn hash_prefix(
         if cancel.is_cancelled() {
             return Err(TransferError::Cancelled);
         }
-        let want = ((upto - done) as usize).min(CHUNK);
+        let want = usize::try_from(upto - done)
+            .unwrap_or(usize::MAX)
+            .min(CHUNK);
         let n = file.read(&mut buf[..want]).await?;
         if n == 0 {
             break;

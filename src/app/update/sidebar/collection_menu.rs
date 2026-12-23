@@ -1523,7 +1523,7 @@ fn settings_row_added(state: &mut AppState, kind: SettingsRowKind) {
                     String::new(),
                     "eq".to_owned(),
                     String::new(),
-                ))
+                ));
         }
         SettingsRowKind::ProtoFiles => settings.defaults.proto_files.push(String::new()),
         SettingsRowKind::ProtoDirs => settings.defaults.proto_import_dirs.push(String::new()),

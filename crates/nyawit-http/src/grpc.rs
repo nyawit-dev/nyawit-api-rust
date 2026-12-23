@@ -558,6 +558,7 @@ async fn prepare(
 }
 
 /// The owning task of a streaming call.
+#[allow(clippy::too_many_lines)] // one streaming call's whole life, in wire order
 async fn run_stream(
     prepared: Prepared,
     mut request_rx: mpsc::Receiver<String>,
@@ -1373,7 +1374,7 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
             other => other,
         })
         .collect();
-    while normalized.len() % 4 != 0 {
+    while !normalized.len().is_multiple_of(4) {
         normalized.push('=');
     }
     general_purpose::STANDARD.decode(normalized).ok()
