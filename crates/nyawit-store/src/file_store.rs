@@ -184,6 +184,34 @@ pub fn history_entry(store: &FileStore, id: &str) -> Result<Option<HistoryEntry>
     Ok(store.read_history().into_iter().find(|e| e.id == id))
 }
 
+/// Deletes the one history entry with `id`; whether it was there.
+pub fn delete_history_entry(store: &FileStore, id: &str) -> Result<bool, String> {
+    let mut entries = store.read_history();
+    let before = entries.len();
+    entries.retain(|e| e.id != id);
+    if entries.len() == before {
+        return Ok(false);
+    }
+    store
+        .write_history(&entries)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Deletes history entries sent before `cutoff_ms`; how many went.
+pub fn prune_history(store: &FileStore, cutoff_ms: i64) -> Result<usize, String> {
+    let mut entries = store.read_history();
+    let before = entries.len();
+    entries.retain(|e| e.timestamp >= cutoff_ms);
+    let removed = before - entries.len();
+    if removed > 0 {
+        store
+            .write_history(&entries)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(removed)
+}
+
 pub fn history_summaries(store: &FileStore, limit: usize) -> Result<Vec<HistorySummary>, String> {
     store
         .recent_history(limit)

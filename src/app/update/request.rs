@@ -176,6 +176,20 @@ fn sync_url_to_params(tab: &mut RequestTabState) {
     tab.modified = true;
 }
 
+/// What Close Others / Close to the Right report: tabs with unsaved
+/// edits stay open and are named, never silently dropped.
+fn kept_message(closed: usize, kept: usize) -> Option<String> {
+    match (closed, kept) {
+        (_, 0) => None,
+        (0, kept) => Some(format!(
+            "Kept {kept} tab(s) with unsaved changes open"
+        )),
+        (closed, kept) => Some(format!(
+            "Closed {closed} tab(s); kept {kept} with unsaved changes open"
+        )),
+    }
+}
+
 /// Closes the tab with `id`, or asks first when it has unsaved edits. While
 /// that question is open, every other close waits for its answer.
 fn request_close(state: &mut AppState, id: String) {
@@ -923,6 +937,39 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::SwitchTab(i) => {
             state.tabs.switch_to(i);
+            return Task::none();
+        }
+        RequestMsg::TogglePinTab(id) => {
+            state.tabs.toggle_pin(&id);
+            return Task::none();
+        }
+        RequestMsg::DuplicateTab(id) => {
+            if !state.tabs.duplicate(&id) {
+                state.status_message =
+                    Some("Example and diff tabs can't be duplicated".to_owned());
+            }
+            return Task::none();
+        }
+        RequestMsg::CloseOtherTabs(id) => {
+            super::app_msg::refresh_modified_flags(state);
+            let (closed, kept) = state.tabs.close_others(&id);
+            state.status_message = kept_message(closed, kept);
+            return Task::none();
+        }
+        RequestMsg::CloseTabsToRight(id) => {
+            super::app_msg::refresh_modified_flags(state);
+            let (closed, kept) = state.tabs.close_to_right(&id);
+            state.status_message = kept_message(closed, kept);
+            return Task::none();
+        }
+        RequestMsg::MoveTab(id, delta) => {
+            state.tabs.move_tab(&id, delta);
+            return Task::none();
+        }
+        RequestMsg::ReopenClosedTab => {
+            if !state.tabs.reopen_closed() {
+                state.status_message = Some("No closed tab to reopen".to_owned());
+            }
             return Task::none();
         }
         RequestMsg::Send => return send(state),

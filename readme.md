@@ -115,8 +115,11 @@ The app makes no network call you didn't ask for. The one you can turn on is the
 ### Collections, history and Git
 
 - **Collections.** Folders, drag and drop, and Duplicate from a request's menu. Ctrl/Cmd+S saves a tab to its collection; a new tab asks where. Deleting a collection or folder asks first; deleting a request or an environment shows an Undo toast for 8 seconds. If a file can't be written, the status bar says so and the tab stays marked unsaved.
-- **History.** Each entry records the request as it was sent, and opens as a new draft.
+- **Tabs.** The open-tabs menu (the chevron on the tab strip) pins a tab (pinned tabs group first and survive bulk closes), duplicates it as an unsaved draft, moves it, closes the others or everything to its right — tabs with unsaved changes are kept and reported, never dropped — and reopens the most recently closed tab.
+- **Environments.** An environment's menu duplicates it as "<name> copy" in the same scope (secret values copy into local app data, never into the file) and compares it against another environment variable by variable: only in one side, different, and matching, with secrets masked.
+- **History.** Each entry records the request as it was sent, and opens as a new draft. Search by method, URL or status, delete single entries, clear everything, or delete entries older than 30 days.
 - **Git for collections.** The Source Control panel commits the workspace and collection YAML files as they are on disk, shows the log and the working diff, restores any commit, makes and switches branches, and handles several repos. Clone, fetch, pull and push go through your system git, so they use the SSH keys and logins you already have.
+  - The Git window's **Manage** tab stashes uncommitted work (optionally with untracked files; apply, pop or drop each entry), creates lightweight or annotated tags on HEAD, and manages every remote — add, rename, repoint, remove, fetch or push to a chosen one.
   - Tokens, passwords, API keys and cookies are stripped from the files Nyawit API commits and kept in the local database. A pull, branch switch or restore keeps your local values.
   - Commits use the name and email `git commit` would use in that repo, unless you set both in Settings → Git. Nyawit API never changes your git config.
   - Switching branches with uncommitted changes asks you to commit or discard them first. After a pull, branch switch or restore, tabs without edits update in place, and edited tabs offer **Reload** or **Keep mine**.

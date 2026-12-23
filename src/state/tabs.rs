@@ -852,6 +852,9 @@ pub struct RequestTabState {
     /// A transient tab Bruno names after its request (an example's Try:
     /// "Untitled 1"): the strip shows that name, not the URL.
     pub named_transient: bool,
+    /// Pinned tabs survive Close Others / Close to the Right and show a
+    /// pin in the strip; persisted with the session.
+    pub pinned: bool,
     pub body_indent_tabs: bool,
     /// Viewer response read-only buatan Nyawit Dev, sama seperti editor
     /// script di atas.
@@ -1552,6 +1555,7 @@ impl RequestTabState {
             is_loading: false,
             modified: false,
             named_transient: false,
+            pinned: false,
             body_indent_tabs: false,
             response_editor: NyawitEditor::new("", "txt", true),
             response_viewer_lines: 0,
@@ -2466,6 +2470,7 @@ impl RequestTabState {
             network,
             example,
             git_diff_path,
+            pinned,
         } = snap;
         let body_syntax = body_syntax_for(&body_type, &body);
         let (url, params) = crate::domain::request::reconcile_url_params(&url, &params);
@@ -2580,6 +2585,7 @@ impl RequestTabState {
             active_response_tab,
             modified,
             git_diff_path,
+            pinned,
             deferred_editors,
             ..Self::from_parts(editor_text)
         };
@@ -2903,13 +2909,20 @@ pub fn make_nyawit_editor(content: &str, syntax: &str) -> NyawitEditor {
 pub struct TabManager {
     pub tabs: Vec<RequestTabState>,
     pub active: usize,
+    /// Snapshots of recently closed tabs, newest last, for Reopen Closed
+    /// Tab. Runtime only: a restart starts with none.
+    pub closed: Vec<TabSnapshot>,
 }
+
+/// How many closed tabs Reopen Closed Tab remembers.
+pub const CLOSED_TABS_KEPT: usize = 20;
 
 impl Default for TabManager {
     fn default() -> Self {
         Self {
             tabs: vec![RequestTabState::new()],
             active: 0,
+            closed: Vec::new(),
         }
     }
 }
@@ -3059,6 +3072,12 @@ impl TabManager {
         if idx >= self.tabs.len() {
             return;
         }
+        if !self.tabs[idx].is_pristine() {
+            self.closed.push(TabSnapshot::from(&self.tabs[idx]));
+            if self.closed.len() > CLOSED_TABS_KEPT {
+                self.closed.remove(0);
+            }
+        }
         if self.tabs.len() == 1 {
             self.tabs[0] = RequestTabState::new();
             return;
@@ -3085,6 +3104,161 @@ impl TabManager {
             // activation.
             self.tabs[idx].materialize_editors();
         }
+    }
+
+    /// Pins or unpins the tab with `id`. Pinning moves it behind the
+    /// tabs already pinned, as browsers keep pinned tabs first;
+    /// unpinning moves it to just after the pinned block. The active
+    /// tab stays active either way.
+    pub fn toggle_pin(&mut self, id: &str) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let active_id = self.tabs[self.active].id.clone();
+        let mut tab = self.tabs.remove(idx);
+        tab.pinned = !tab.pinned;
+        // Either way it lands at the edge of the pinned block: last
+        // pinned when pinning, first unpinned when unpinning.
+        let at = self.tabs.iter().filter(|t| t.pinned).count();
+        self.tabs.insert(at, tab);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .unwrap_or(0);
+    }
+
+    /// Duplicates the tab with `id` right after it and activates the
+    /// copy: same request content, a fresh tab id, unpinned, and no
+    /// saved placement, so saving the copy asks where (it never
+    /// silently overwrites the original's file). Example and Git diff
+    /// tabs are views, not drafts, and are not duplicated.
+    pub fn duplicate(&mut self, id: &str) -> bool {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return false;
+        };
+        if self.tabs[idx].is_example() || self.tabs[idx].is_git_diff() {
+            return false;
+        }
+        let mut snap = TabSnapshot::from(&self.tabs[idx]);
+        snap.id = uuid::Uuid::new_v4().to_string();
+        snap.saved_as = None;
+        snap.pinned = false;
+        snap.modified = true;
+        let mut tab = RequestTabState::from_snapshot(snap);
+        tab.revealed = true;
+        self.tabs.insert(idx + 1, tab);
+        self.active = idx + 1;
+        true
+    }
+
+    /// Closes every tab but `id`, the pinned ones, and any with unsaved
+    /// edits (never dropped silently; the caller reports them).
+    /// Returns (closed, kept for unsaved edits); closed tabs land on
+    /// the reopen stack.
+    pub fn close_others(&mut self, id: &str) -> (usize, usize) {
+        let keep: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| t.id == id || t.pinned)
+            .map(|t| t.id.clone())
+            .collect();
+        if keep.is_empty() {
+            return (0, 0);
+        }
+        let (doomed, kept) = self.doomed(|t| !keep.contains(&t.id));
+        for tab_id in &doomed {
+            self.close(tab_id);
+        }
+        if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
+            self.active = idx;
+        }
+        (doomed.len(), kept)
+    }
+
+    /// The unmodified tabs `pick` selects, and how many picked tabs
+    /// were kept for their unsaved edits.
+    fn doomed(&self, pick: impl Fn(&RequestTabState) -> bool) -> (Vec<String>, usize) {
+        let mut doomed = Vec::new();
+        let mut kept = 0;
+        for tab in self.tabs.iter().filter(|t| pick(t)) {
+            if tab.modified {
+                kept += 1;
+            } else {
+                doomed.push(tab.id.clone());
+            }
+        }
+        (doomed, kept)
+    }
+
+    /// Closes the unpinned, unmodified tabs after `id`; returns
+    /// (closed, kept for unsaved edits).
+    pub fn close_to_right(&mut self, id: &str) -> (usize, usize) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return (0, 0);
+        };
+        let right: Vec<String> = self.tabs[idx + 1..]
+            .iter()
+            .filter(|t| !t.pinned)
+            .map(|t| t.id.clone())
+            .collect();
+        let (doomed, kept) = self.doomed(|t| right.contains(&t.id));
+        for tab_id in &doomed {
+            self.close(tab_id);
+        }
+        (doomed.len(), kept)
+    }
+
+    /// Moves the tab with `id` one place left (`delta` -1) or right
+    /// (+1), staying inside its pinned/unpinned block. Returns whether
+    /// it moved; the active tab stays active.
+    pub fn move_tab(&mut self, id: &str, delta: i8) -> bool {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == id) else {
+            return false;
+        };
+        let target = idx as i32 + i32::from(delta);
+        if target < 0 || target as usize >= self.tabs.len() {
+            return false;
+        }
+        let target = target as usize;
+        if self.tabs[idx].pinned != self.tabs[target].pinned {
+            return false;
+        }
+        let active_id = self.tabs[self.active].id.clone();
+        self.tabs.swap(idx, target);
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.id == active_id)
+            .unwrap_or(0);
+        true
+    }
+
+    /// Reopens the most recently closed tab at the end and activates
+    /// it. A tab whose id is open again (the saved request was
+    /// reopened meanwhile) gets a fresh id, so two tabs never share
+    /// one identity.
+    pub fn reopen_closed(&mut self) -> bool {
+        let Some(mut snap) = self.closed.pop() else {
+            return false;
+        };
+        if self.tabs.iter().any(|t| t.id == snap.id) {
+            snap.id = uuid::Uuid::new_v4().to_string();
+        }
+        let mut tab = RequestTabState::from_snapshot(snap);
+        tab.revealed = true;
+        if self.shows_start() {
+            self.tabs[0] = tab;
+            self.active = 0;
+        } else if tab.pinned {
+            let at = self.tabs.iter().filter(|t| t.pinned).count();
+            self.tabs.insert(at, tab);
+            self.active = at;
+        } else {
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+        }
+        true
     }
 
     pub fn open_request(&mut self, req: &SavedRequest) {
@@ -3324,6 +3498,8 @@ pub struct TabSnapshot {
     /// that file's diff, read again from git.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_diff_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// The persisted half of an [`ExampleTab`]; its editors rebuild on open.
@@ -3455,6 +3631,7 @@ impl From<&RequestTabState> for TabSnapshot {
             is_loading: _,
             modified,
             named_transient: _,
+            pinned,
             body_indent_tabs: _,
             response_editor: _,
             response_viewer_lines: _,
@@ -3587,6 +3764,7 @@ impl From<&RequestTabState> for TabSnapshot {
                 show_headers: e.show_headers,
             }),
             git_diff_path: git_diff_path.clone(),
+            pinned: *pinned,
         }
     }
 }
@@ -4248,6 +4426,110 @@ mod session_round_trip_tests {
         assert_eq!(restored.docs_editor.content(), "# Docs");
     }
 
+    fn tab_with(url: &str) -> RequestTabState {
+        let mut tab = RequestTabState::new();
+        tab.set_url(url.to_owned());
+        tab.revealed = true;
+        tab
+    }
+
+    fn manager(urls: &[&str]) -> TabManager {
+        TabManager {
+            tabs: urls.iter().map(|u| tab_with(u)).collect(),
+            active: 0,
+            closed: Vec::new(),
+        }
+    }
+
+    fn urls(tabs: &TabManager) -> Vec<&str> {
+        tabs.tabs.iter().map(|t| t.url.as_str()).collect()
+    }
+
+    #[test]
+    fn pinning_groups_first_and_survives_close_others() {
+        let mut tabs = manager(&["https://a", "https://b", "https://c"]);
+        let b = tabs.tabs[1].id.clone();
+        tabs.toggle_pin(&b);
+        assert_eq!(urls(&tabs), ["https://b", "https://a", "https://c"]);
+        assert!(tabs.tabs[0].pinned);
+        assert_eq!(tabs.active_tab().url, "https://a", "active stays active");
+
+        let c = tabs.tabs[2].id.clone();
+        let (closed, kept) = tabs.close_others(&c);
+        assert_eq!((closed, kept), (1, 0));
+        assert_eq!(urls(&tabs), ["https://b", "https://c"], "pinned survives");
+
+        tabs.toggle_pin(&b);
+        assert!(!tabs.tabs[0].pinned);
+    }
+
+    #[test]
+    fn close_others_and_right_keep_unsaved_tabs() {
+        let mut tabs = manager(&["https://a", "https://b", "https://c", "https://d"]);
+        tabs.tabs[2].modified = true;
+        let a = tabs.tabs[0].id.clone();
+        let (closed, kept) = tabs.close_to_right(&a);
+        assert_eq!((closed, kept), (2, 1));
+        assert_eq!(urls(&tabs), ["https://a", "https://c"]);
+
+        let (closed, kept) = tabs.close_others(&a);
+        assert_eq!((closed, kept), (0, 1), "the unsaved tab is never dropped");
+        assert_eq!(tabs.tabs.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_is_an_unsaved_copy_after_the_original() {
+        let mut tabs = manager(&["https://a", "https://b"]);
+        tabs.tabs[0].saved_as = Some(("col".into(), "req".into()));
+        let a = tabs.tabs[0].id.clone();
+        assert!(tabs.duplicate(&a));
+        assert_eq!(urls(&tabs), ["https://a", "https://a", "https://b"]);
+        let copy = tabs.active_tab();
+        assert_ne!(copy.id, a);
+        assert!(copy.saved_as.is_none(), "saving the copy asks where");
+        assert!(copy.modified && !copy.pinned);
+    }
+
+    #[test]
+    fn closed_tabs_reopen_newest_first_and_move_stays_in_block() {
+        let mut tabs = manager(&["https://a", "https://b", "https://c"]);
+        let b = tabs.tabs[1].id.clone();
+        tabs.toggle_pin(&b);
+        // The pinned tab cannot move into the unpinned block.
+        assert!(!tabs.move_tab(&b, 1));
+        let a = tabs.tabs[1].id.clone();
+        assert!(tabs.move_tab(&a, 1));
+        assert_eq!(urls(&tabs), ["https://b", "https://c", "https://a"]);
+
+        let c = tabs.tabs[1].id.clone();
+        tabs.close(&c);
+        assert_eq!(urls(&tabs), ["https://b", "https://a"]);
+        assert!(tabs.reopen_closed());
+        assert_eq!(tabs.active_tab().url, "https://c");
+        assert!(!tabs.reopen_closed(), "the stack is drained");
+
+        // A pristine placeholder never lands on the stack.
+        let mut tabs = manager(&["https://a"]);
+        tabs.tabs.push(RequestTabState::new());
+        let pristine = tabs.tabs[1].id.clone();
+        tabs.close(&pristine);
+        assert!(tabs.closed.is_empty());
+    }
+
+    #[test]
+    fn pinned_survives_a_session_snapshot() {
+        let mut tab = tab_with("https://a");
+        tab.pinned = true;
+        let snap: TabSnapshot = (&tab).into();
+        let restored = RequestTabState::from_snapshot(snap);
+        assert!(restored.pinned);
+        // Sessions written before pinning still load, unpinned.
+        let mut value = serde_json::to_value(TabSnapshot::from(&tab_with("https://a"))).unwrap();
+        value.as_object_mut().unwrap().remove("pinned");
+        let snap: TabSnapshot = serde_json::from_value(value).unwrap();
+        assert!(!snap.pinned);
+    }
+
     #[test]
     fn switching_to_a_deferred_tab_builds_its_editors() {
         let mut tab = RequestTabState::new();
@@ -4257,6 +4539,7 @@ mod session_round_trip_tests {
         let mut tabs = TabManager {
             tabs: vec![RequestTabState::new(), deferred],
             active: 0,
+            closed: Vec::new(),
         };
 
         tabs.switch_to(1);

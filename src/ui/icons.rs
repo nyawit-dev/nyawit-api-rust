@@ -49,6 +49,15 @@ pub fn edit<'a>() -> Text<'a> {
 pub fn copy<'a>() -> Text<'a> {
     glyph('\u{e09e}')
 } // copy
+pub fn pin<'a>() -> Text<'a> {
+    glyph('\u{e259}')
+} // pin
+pub fn tag<'a>() -> Text<'a> {
+    glyph('\u{e17f}')
+} // tag
+pub fn archive<'a>() -> Text<'a> {
+    glyph('\u{e041}')
+} // archive
 pub fn import<'a>() -> Text<'a> {
     glyph('\u{e0b2}')
 } // download

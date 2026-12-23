@@ -213,6 +213,14 @@ fn prepare(state: &AppState, job: GitJob) -> Option<Work> {
             let id = repo.clone();
             with_tree(state, &id, move |tree| worker::restore(repo, tree, &commit))
         }
+        GitJob::Manage { repo, action } => {
+            if is_folder_repo(state, &repo) {
+                let path = repo_path(state, &repo)?;
+                return Some(blocking(move || worker::manage_folder(&path, action)));
+            }
+            let id = repo.clone();
+            with_tree(state, &id, move |tree| worker::manage_tree(repo, tree, action))
+        }
         GitJob::AddFolder { path, init } => Some(blocking(move || worker::add_folder(path, init))),
         GitJob::Clone { url } => {
             let parent = state.data_dir.join("repos");

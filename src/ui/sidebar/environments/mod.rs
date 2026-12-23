@@ -275,7 +275,7 @@ fn environment_row<'a>(
     if !menu_open {
         return hover(base, actions);
     }
-    let panel = menu::panel(t, environment_menu(t, env), MENU_WIDTH);
+    let panel = menu::scrollable_panel(t, environment_menu(state, t, env), MENU_WIDTH);
     menu::popover(
         stack![base, actions],
         Some(panel),
@@ -316,7 +316,11 @@ pub(super) fn scope_label(state: &AppState, env: &AppEnvironment) -> Option<Stri
     }
 }
 
-fn environment_menu(t: &'static Tokens, env: &AppEnvironment) -> Vec<Entry<'static, Message>> {
+fn environment_menu(
+    state: &AppState,
+    t: &'static Tokens,
+    env: &AppEnvironment,
+) -> Vec<Entry<'static, Message>> {
     let side = Message::Sidebar;
     let mut entries = Vec::new();
     if !env.is_active {
@@ -339,6 +343,36 @@ fn environment_menu(t: &'static Tokens, env: &AppEnvironment) -> Vec<Entry<'stat
         .icon(icons::edit())
         .into(),
     );
+    entries.push(
+        Item::new(
+            "Duplicate",
+            side(SidebarMsg::EnvironmentDuplicated(env.id.clone())),
+        )
+        .icon(icons::copy())
+        .into(),
+    );
+    let others: Vec<&AppEnvironment> = state
+        .environments
+        .iter()
+        .filter(|other| other.id != env.id)
+        .collect();
+    if !others.is_empty() {
+        entries.push(Entry::Separator);
+        entries.push(Entry::Section("Compare with".to_owned()));
+        for other in others {
+            entries.push(
+                Item::new(
+                    other.name.clone(),
+                    side(SidebarMsg::EnvironmentCompareOpened(
+                        env.id.clone(),
+                        other.id.clone(),
+                    )),
+                )
+                .icon(icons::columns())
+                .into(),
+            );
+        }
+    }
     entries.push(Entry::Separator);
     entries.push(
         Item::new(

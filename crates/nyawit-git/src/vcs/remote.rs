@@ -221,7 +221,7 @@ fn summary(output: &str) -> String {
 }
 
 /// `git <args>` in the existing repository at `repo`, returning its stdout.
-fn run_in(repo: &Path, args: &[&str]) -> Result<String, GitError> {
+pub(super) fn run_in(repo: &Path, args: &[&str]) -> Result<String, GitError> {
     run_in_finished(repo, args).and_then(finished_result)
 }
 

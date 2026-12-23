@@ -150,6 +150,33 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .filter(|(_, meta)| meta.secret)
             .map(|(name, _)| name.as_str())
             .collect();
+        if let Some(other) = state
+            .sidebar
+            .env_compare
+            .as_ref()
+            .and_then(|id| state.environments.iter().find(|e| &e.id == id))
+            .filter(|other| other.id != env.id)
+        {
+            let close = button_with_icon(
+                t,
+                icons::close(),
+                "Close comparison",
+                Variant::Secondary,
+                Size::Regular,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareClosed))
+            .into();
+            return page(
+                t,
+                format!("{} vs {}", env.name, other.name),
+                badges,
+                "Only in one side, different, and matching variables. \
+                 Secret values stay masked."
+                    .to_owned(),
+                Some(close),
+                compare_table(t, env, other),
+            );
+        }
         let use_this = (!env.is_active).then(|| {
             button_with_icon(
                 t,
@@ -179,6 +206,157 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         );
     }
     placeholder(state, t)
+}
+
+/// The comparison grid: Variable | first | second | standing, with a
+/// summary line. Matching rows are muted; differences lead.
+fn compare_table<'a>(
+    t: &'static Tokens,
+    first: &'a crate::domain::environment::AppEnvironment,
+    second: &'a crate::domain::environment::AppEnvironment,
+) -> Element<'a, Message> {
+    use crate::domain::environment::{EnvDiffKind, compare_environments};
+    let diffs = compare_environments(first, second);
+    let count = |kind: EnvDiffKind| diffs.iter().filter(|d| d.kind == kind).count();
+    let summary = format!(
+        "{} different · {} only in {} · {} only in {} · {} matching",
+        count(EnvDiffKind::Different),
+        count(EnvDiffKind::OnlyFirst),
+        first.name,
+        count(EnvDiffKind::OnlySecond),
+        second.name,
+        count(EnvDiffKind::Same),
+    );
+    let head_cell = |label: String, portion: u16| {
+        container(
+            text(label)
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text_muted)
+                .wrapping(iced_core::text::Wrapping::None),
+        )
+        .width(Length::FillPortion(portion))
+        .height(Length::Fill)
+        .align_y(Alignment::Center)
+        .padding(Padding {
+            left: SPACE_MD,
+            ..Padding::ZERO
+        })
+    };
+    let header = container(
+        row![
+            head_cell("Variable".to_owned(), KEY_PORTION),
+            vhairline(t),
+            head_cell(first.name.clone(), VALUE_PORTION),
+            vhairline(t),
+            head_cell(second.name.clone(), VALUE_PORTION),
+            vhairline(t),
+            head_cell("Standing".to_owned(), KEY_PORTION),
+        ]
+        .height(CONTROL_SM),
+    )
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.hover)),
+        ..Default::default()
+    });
+    let mut list = column![header];
+    if diffs.is_empty() {
+        list = list.push(hairline(t)).push(
+            container(
+                text("Neither environment has variables yet")
+                    .size(TEXT_SM)
+                    .color(t.text_muted),
+            )
+            .padding([SPACE_MD, SPACE_MD]),
+        );
+    }
+    for diff in &diffs {
+        let (standing, color) = match diff.kind {
+            EnvDiffKind::Same => ("Matching", t.text_subtle),
+            EnvDiffKind::Different => ("Different", t.accent_text),
+            EnvDiffKind::OnlyFirst => ("Only here", t.status.warning),
+            EnvDiffKind::OnlySecond => ("Only there", t.status.warning),
+        };
+        let value = |value: &Option<String>| -> String {
+            match value {
+                None => "—".to_owned(),
+                Some(_) if diff.secret => "••••••••".to_owned(),
+                Some(value) if value.is_empty() => "(empty)".to_owned(),
+                Some(value) => value.clone(),
+            }
+        };
+        let cell = |text_value: String, portion: u16, color| {
+            container(
+                text(text_value)
+                    .size(TEXT_SM)
+                    .font(MONO)
+                    .color(color)
+                    .wrapping(iced_core::text::Wrapping::None),
+            )
+            .width(Length::FillPortion(portion))
+            .height(TABLE_ROW_HEIGHT)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                left: SPACE_MD,
+                right: SPACE_MD,
+                ..Padding::ZERO
+            })
+            .clip(true)
+        };
+        let muted = diff.kind == EnvDiffKind::Same;
+        let value_color = if muted { t.text_muted } else { t.text };
+        list = list.push(hairline(t)).push(
+            row![
+                cell(diff.key.clone(), KEY_PORTION, value_color),
+                vhairline(t),
+                cell(value(&diff.first), VALUE_PORTION, value_color),
+                vhairline(t),
+                cell(value(&diff.second), VALUE_PORTION, value_color),
+                vhairline(t),
+                container(
+                    text(standing)
+                        .size(TEXT_CAPTION)
+                        .font(UI_FONT_MEDIUM)
+                        .color(color),
+                )
+                .width(Length::FillPortion(KEY_PORTION))
+                .height(TABLE_ROW_HEIGHT)
+                .align_y(Alignment::Center)
+                .padding(Padding {
+                    left: SPACE_MD,
+                    ..Padding::ZERO
+                }),
+            ]
+            .align_y(Alignment::Center),
+        );
+    }
+    let grid = container(list).style(move |_| container::Style {
+        border: Border {
+            color: t.border,
+            width: HAIRLINE,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    });
+    let content = container(
+        column![
+            text(summary).size(TEXT_SM).color(t.text_muted),
+            grid,
+        ]
+        .spacing(SPACE_MD),
+    )
+    .width(Length::Fill)
+    .max_width(MAX_WIDTH)
+    .padding(Padding {
+        top: SPACE_LG,
+        right: SPACE_2XL,
+        bottom: SPACE_2XL,
+        left: SPACE_2XL,
+    });
+    scroll::vertical(t, content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 /// No selection to manage: either there are no environments yet (the

@@ -345,7 +345,12 @@ fn tab_view<'a>(
         }
     };
     let content = |end: Element<'a, Message>| {
-        row![lead(), title(), end]
+        let mut content = row![lead(), title()];
+        if tab.pinned {
+            content = content.push(icons::pin().size(ICON_MD).color(t.text_muted));
+        }
+        content
+            .push(end)
             .spacing(SPACE_MD)
             .align_y(Alignment::Center)
             .padding(Padding {
@@ -479,7 +484,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     let trigger = icon_button_toggled(t, icons::chevron_down(), IconSize::Medium, open)
         .on_press(Message::App(AppMsg::MenuToggled(MenuId::OpenTabs)));
     let panel = open.then(|| {
-        let entries: Vec<Entry<'a, Message>> = state
+        let mut entries: Vec<Entry<'a, Message>> = state
             .tabs
             .tabs
             .iter()
@@ -512,7 +517,58 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
                     .into()
             })
             .collect();
-        menu::panel(t, entries, MENU_WIDTH)
+        // Tab management for the active tab, under the list it acts on.
+        let active = state.tabs.active_tab();
+        let id = active.id.clone();
+        let req = Message::Request;
+        entries.push(Entry::Separator);
+        entries.push(
+            Item::new(
+                if active.pinned { "Unpin tab" } else { "Pin tab" },
+                req(RequestMsg::TogglePinTab(id.clone())),
+            )
+            .icon(icons::pin())
+            .into(),
+        );
+        if !active.is_example() && !active.is_git_diff() {
+            entries.push(
+                Item::new("Duplicate tab", req(RequestMsg::DuplicateTab(id.clone())))
+                    .icon(icons::copy())
+                    .into(),
+            );
+        }
+        entries.push(
+            Item::new("Move tab left", req(RequestMsg::MoveTab(id.clone(), -1)))
+                .icon(icons::arrow_left())
+                .into(),
+        );
+        entries.push(
+            Item::new("Move tab right", req(RequestMsg::MoveTab(id.clone(), 1)))
+                .icon(icons::arrow_right())
+                .into(),
+        );
+        entries.push(Entry::Separator);
+        entries.push(
+            Item::new("Close other tabs", req(RequestMsg::CloseOtherTabs(id.clone())))
+                .icon(icons::close())
+                .into(),
+        );
+        entries.push(
+            Item::new(
+                "Close tabs to the right",
+                req(RequestMsg::CloseTabsToRight(id)),
+            )
+            .icon(icons::close())
+            .into(),
+        );
+        if !state.tabs.closed.is_empty() {
+            entries.push(
+                Item::new("Reopen closed tab", req(RequestMsg::ReopenClosedTab))
+                    .icon(icons::history())
+                    .into(),
+            );
+        }
+        menu::scrollable_panel(t, entries, MENU_WIDTH)
     });
     tooltip(
         t,
