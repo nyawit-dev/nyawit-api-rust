@@ -14,7 +14,13 @@ use crate::domain::request::HttpMethod;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKind {
     /// `refreshable` when it was imported from a URL.
-    Collection { expanded: bool, refreshable: bool },
+    Collection {
+        expanded: bool,
+        refreshable: bool,
+        /// Bruno shows a Git icon beside a collection linked to its
+        /// own repository (Connect to Git / collection-level Git).
+        git_connected: bool,
+    },
     Folder {
         collection_id: String,
         expanded: bool,
@@ -76,6 +82,23 @@ impl Row {
 /// folders and requests in their saved order, folders first.
 pub fn rows(state: &AppState) -> Vec<Row> {
     let index = Index::new(state);
+    // Collections Bruno linked to their own Git remote, by folder.
+    let linked: std::collections::HashSet<std::path::PathBuf> =
+        nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir)
+            .map(|m| {
+                m.collections
+                    .into_iter()
+                    .filter(|c| c.remote.is_some())
+                    .map(|c| {
+                        if c.path.is_absolute() {
+                            c.path
+                        } else {
+                            state.workspace_dir.join(c.path)
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     let mut out = Vec::new();
     for collection in &state.collections {
         let expanded = state.sidebar.expanded.contains(&collection.id);
@@ -86,6 +109,10 @@ pub fn rows(state: &AppState) -> Vec<Row> {
             kind: RowKind::Collection {
                 expanded,
                 refreshable: collection.source.is_some(),
+                git_connected: state
+                    .folder_collections
+                    .get(&collection.id)
+                    .is_some_and(|folder| folder.join(".git").exists() || linked.contains(folder)),
             },
         });
         if expanded {

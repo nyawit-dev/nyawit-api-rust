@@ -131,32 +131,29 @@ fn url_field<'a>(
         right: SPACE_LG,
         ..Padding::ZERO
     };
-    let mut input = text_input(
-        t!("request.url_placeholder").as_ref(),
-        &tab.url,
-    )
-    .id(URL_EDITOR_ID)
-    .on_input(|v: String| Message::Request(RequestMsg::UrlChanged(v)))
-    .on_paste(|v: String| {
-        Message::Request(RequestMsg::UrlEdited(
-            iced::widget::text_editor::Action::Edit(
-                iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(v)),
-            ),
-        ))
-    })
-    .font(MONO)
-    .size(TEXT_MD)
-    .padding(padding)
-    .width(Length::Fill)
-    .style(move |_, status| text_input::Style {
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
-        icon: t.text_muted,
-        placeholder: t.text_subtle,
-        value: t.text,
-        selection: field::selection(t),
-        ..field::cell(t, status)
-    });
+    let mut input = text_input(t!("request.url_placeholder").as_ref(), &tab.url)
+        .id(URL_EDITOR_ID)
+        .on_input(|v: String| Message::Request(RequestMsg::UrlChanged(v)))
+        .on_paste(|v: String| {
+            Message::Request(RequestMsg::UrlEdited(
+                iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Paste(
+                    std::sync::Arc::new(v),
+                )),
+            ))
+        })
+        .font(MONO)
+        .size(TEXT_MD)
+        .padding(padding)
+        .width(Length::Fill)
+        .style(move |_, status| text_input::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            icon: t.text_muted,
+            placeholder: t.text_subtle,
+            value: t.text,
+            selection: field::selection(t),
+            ..field::cell(t, status)
+        });
     if !tab.is_websocket() && !tab.is_sse() && !tab.is_grpc() && !tab.url.trim().is_empty() {
         input = input.on_submit(Message::Request(RequestMsg::Send));
     }

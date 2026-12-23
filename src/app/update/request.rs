@@ -998,9 +998,10 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             // a single-line input and does not read it, so this cannot
             // reset its cursor.
             tab.url_editor = iced::widget::text_editor::Content::with_text(&tab.url);
-            tab.url_editor.perform(iced::widget::text_editor::Action::Move(
-                iced::widget::text_editor::Motion::DocumentEnd,
-            ));
+            tab.url_editor
+                .perform(iced::widget::text_editor::Action::Move(
+                    iced::widget::text_editor::Motion::DocumentEnd,
+                ));
             tab.params = sync_params_from_url(&tab.url, &tab.params);
             tab.modified = true;
             show_rows_in_bulk_editors(tab);

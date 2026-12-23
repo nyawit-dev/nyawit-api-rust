@@ -177,10 +177,11 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             container(status_dot::dot(dot))
                 .width(CONTROL_SM)
                 .center_x(CONTROL_SM),
-            text(collection.name.as_str())
-                .size(TEXT_MD)
-                .color(t.text)
-                .width(Length::Fill),
+            text(collection.name.as_str()).size(TEXT_MD).color(t.text),
+            text(crate::i18n::tr("Collection"))
+                .size(TEXT_CAPTION)
+                .color(t.text_subtle),
+            Space::new().width(Length::Fill),
         ]
         .spacing(0)
         .align_y(Alignment::Center);
@@ -258,10 +259,17 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             container(status_dot::dot(dot))
                 .width(CONTROL_SM)
                 .center_x(CONTROL_SM),
-            text(repo.name.as_str())
-                .size(TEXT_MD)
-                .color(t.text)
-                .width(Length::Fill),
+            text(repo.name.as_str()).size(TEXT_MD).color(t.text),
+            text(crate::i18n::tr(
+                if repo.id == crate::services::repos::WORKSPACE_ID {
+                    "Workspace"
+                } else {
+                    "Repository"
+                }
+            ))
+            .size(TEXT_CAPTION)
+            .color(t.text_subtle),
+            Space::new().width(Length::Fill),
         ]
         .spacing(0)
         .align_y(Alignment::Center);

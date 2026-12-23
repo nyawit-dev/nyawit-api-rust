@@ -5,7 +5,7 @@ use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{
-    FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, ResponseMsg, RunnerMsg,
+    FolderDialogMsg, GitMsg, ImportMsg, Message, RefreshMsg, RequestMsg, ResponseMsg, RunnerMsg,
     SidebarMsg, ToolsMsg, WorkspaceMsg,
 };
 use crate::state::sidebar::{DeleteTarget, NewFileKind, RenameTarget};
@@ -98,6 +98,10 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 "Open in Terminal",
                 "tree_open_terminal",
                 side(SidebarMsg::OpenTerminal(id.clone())),
+            ));
+            entries.push(item(
+                "Connect to Git",
+                Message::Git(GitMsg::ConnectToGitOpened(id.clone())),
             ));
             entries.push(item(
                 "Move into Workspace",

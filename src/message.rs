@@ -1278,6 +1278,10 @@ pub enum GitMsg {
     /// workspace: record its remote in `workspace.yml`, init its own
     /// repository and exclude it from the workspace's Git.
     ConnectCollectionGit(String),
+    /// Bruno: "Connect to Git" from the collection's own menu —
+    /// select that collection's repository and open the Git
+    /// window's Repositories tab on its remote field.
+    ConnectToGitOpened(String),
     OpenFolder,
     FolderPicked(Option<std::path::PathBuf>),
     /// What the picked folder holds, before anything is added or created.

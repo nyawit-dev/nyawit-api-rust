@@ -1587,3 +1587,29 @@ fn a_cloned_bru_workspace_asks_about_migration_instead_of_an_empty_repo() {
     assert!(legacy.join("ping.bru").is_file());
     assert!(!legacy.join("ping.yml").exists());
 }
+
+#[test]
+fn connect_to_git_from_collection_menu_opens_its_repository() {
+    let (mut state, _dir) = app("git-connect-menu");
+    with_collections(&mut state, vec![sample_collection()]);
+    settle(&mut state, GitMsg::ConnectToGitOpened(COLLECTION_ID.into()));
+    assert_eq!(state.git_active_repo, format!("collection:{COLLECTION_ID}"));
+    assert!(state.git.log_open);
+    assert_eq!(
+        state.git.bottom_tab,
+        crate::state::git::GitBottomTab::Repositories
+    );
+    assert_eq!(state.sidebar.panel, crate::message::SidebarPanel::Git);
+    // Bruno's tree icon: the collection folder holding its own .git
+    // marks the row git-connected.
+    let root = state.folder_collections[COLLECTION_ID].clone();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    let rows = crate::ui::sidebar::collections::model::rows(&state);
+    assert!(matches!(
+        rows.iter().find(|r| r.id == COLLECTION_ID).unwrap().kind,
+        crate::ui::sidebar::collections::model::RowKind::Collection {
+            git_connected: true,
+            ..
+        }
+    ));
+}

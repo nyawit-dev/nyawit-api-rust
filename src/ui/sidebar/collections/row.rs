@@ -250,12 +250,20 @@ fn chevron_gutter(row: &Row) -> f32 {
 
 /// Room kept free at the right for the row's buttons.
 fn actions_width(row: &Row) -> f32 {
-    match row.kind {
+    let git = matches!(
+        row.kind,
+        RowKind::Collection {
+            git_connected: true,
+            ..
+        }
+    );
+    let base = match row.kind {
         RowKind::Collection {
             refreshable: true, ..
         } => ACTIONS + CONTROL_SM,
         _ => ACTIONS,
-    }
+    };
+    if git { base + ICON_SM + SPACE_XS } else { base }
 }
 
 fn lead_width(row: &Row) -> f32 {
@@ -344,6 +352,33 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         _ => t.text,
     };
     let label = line.label.view(line.fitted.as_deref(), label_color, t);
+    // Bruno: a Git icon beside a collection linked to its own
+    // repository, so its Git context is visible in the tree.
+    if matches!(
+        line.row.kind,
+        RowKind::Collection {
+            git_connected: true,
+            ..
+        }
+    ) {
+        let label_width = line.fitted.as_deref().map_or_else(
+            || line.label.width(),
+            |f| Measured::new(f, TEXT_MD, Face::Medium).width(),
+        );
+        return row![
+            lead,
+            container(label).width(label_width),
+            Space::new().width(SPACE_XS),
+            tooltip(
+                t,
+                icons::git_branch().size(ICON_SM).color(t.text_muted),
+                "Connected to Git (this collection's own repository)",
+                None,
+            ),
+        ]
+        .align_y(Alignment::Center)
+        .into();
+    }
     row![lead, label].align_y(Alignment::Center).into()
 }
 

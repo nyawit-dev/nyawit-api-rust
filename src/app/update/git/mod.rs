@@ -61,6 +61,13 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             }
             activate_repo(state, id)
         }
+        GitMsg::ConnectToGitOpened(collection_id) => {
+            state.git.log_open = true;
+            state.git.bottom_tab = crate::state::git::GitBottomTab::Repositories;
+            state.sidebar.panel = crate::message::SidebarPanel::Git;
+            state.sidebar.collapsed = false;
+            activate_repo(state, format!("collection:{collection_id}"))
+        }
         GitMsg::CloneRepo => clone(state),
         GitMsg::ConnectCollectionGit(collection_id) => {
             connect_collection_git(state, &collection_id)

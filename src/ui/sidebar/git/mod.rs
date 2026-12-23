@@ -93,6 +93,17 @@ fn repository_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
                 .size(TEXT_SM)
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
+            text(crate::i18n::tr(
+                if state.git_active_repo.starts_with("collection:") {
+                    "Collection"
+                } else if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
+                    "Workspace"
+                } else {
+                    "Repository"
+                },
+            ))
+            .size(crate::ui::theme::TEXT_CAPTION)
+            .color(t.text_subtle),
             Space::new().width(Length::Fill),
             icons::chevron_right()
                 .size(TEXT_CAPTION)
