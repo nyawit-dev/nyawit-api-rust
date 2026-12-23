@@ -61,6 +61,40 @@ fn with_smoke_exit(task: Task<Message>) -> Task<Message> {
     }
 }
 
+/// Which repository the Git panel starts on, Bruno's three shapes: a
+/// collection with its own `.git` (collection-level / Connect to Git)
+/// starts on itself; otherwise a workspace root carrying `.git`
+/// (workspace-level) starts on the workspace, so its collections are
+/// never reported as "not a repository" while the workspace repo sits
+/// unreachable.
+pub(crate) fn default_git_repo(
+    collections: &[crate::domain::collection::Collection],
+    folder_collections: &std::collections::HashMap<String, PathBuf>,
+    workspace_dir: &std::path::Path,
+) -> String {
+    if let Some(first) = collections.first() {
+        let own_git = folder_collections.get(&first.id).is_some_and(|folder| {
+            folder.join(".git").exists()
+                || nyawit_store::bruno_workspace::read_manifest(workspace_dir)
+                    .map(|m| {
+                        m.collections.iter().any(|c| {
+                            c.remote.is_some()
+                                && (if c.path.is_absolute() {
+                                    c.path.clone()
+                                } else {
+                                    workspace_dir.join(&c.path)
+                                }) == *folder
+                        })
+                    })
+                    .unwrap_or(false)
+        });
+        if own_git || !workspace_dir.join(".git").exists() {
+            return format!("collection:{}", first.id);
+        }
+    }
+    crate::services::repos::WORKSPACE_ID.to_owned()
+}
+
 pub(crate) fn init() -> (AppState, Task<Message>) {
     // The window comes up first, with a loading indicator: reading a
     // large collection (thousands of files) used to happen before the
@@ -1551,10 +1585,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
     } else {
         crate::state::git::GitPanel::default()
     };
-    let git_active_repo = collections.first().map_or_else(
-        || crate::services::repos::WORKSPACE_ID.to_owned(),
-        |c| format!("collection:{}", c.id),
-    );
+    let git_active_repo = default_git_repo(&collections, &folder_collections, &workspace_dir);
 
     let cookie_jar = crate::services::http::SharedCookieJar::load(data_dir.join("cookies.json"));
     let mut state = AppState {
@@ -1725,6 +1756,28 @@ fn keep_unreadable_session(conn: &FileStore, error: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn default_git_repo_follows_brunos_three_shapes() {
+        let dir = TempDir::new("default-git-repo");
+        let ws = dir.path().join("api-tim");
+        let coll = ws.join("collections/Batamfast");
+        std::fs::create_dir_all(&coll).unwrap();
+        let collection = crate::domain::collection::Collection::new("Batamfast".to_owned());
+        let folders = std::collections::HashMap::from([(collection.id.clone(), coll.clone())]);
+        let collections = vec![collection];
+        // Collection-level: no workspace .git, collection starts on itself.
+        assert!(default_git_repo(&collections, &folders, &ws).starts_with("collection:"));
+        // Workspace-level: .git only at the root starts on the workspace.
+        std::fs::create_dir_all(ws.join(".git")).unwrap();
+        assert_eq!(
+            default_git_repo(&collections, &folders, &ws),
+            crate::services::repos::WORKSPACE_ID
+        );
+        // Hybrid: the collection's own .git wins for the first collection.
+        std::fs::create_dir_all(coll.join(".git")).unwrap();
+        assert!(default_git_repo(&collections, &folders, &ws).starts_with("collection:"));
+    }
 
     #[test]
     fn data_dir_override_and_smoke_delay_parse() {

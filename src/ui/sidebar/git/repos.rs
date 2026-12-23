@@ -159,10 +159,30 @@ fn branch_row<'a>(
 /// None of this sits in the Commit panel any more.
 pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
+    // Bruno's workspace-level repository: listed whenever the
+    // workspace root carries `.git`, even though it is never written
+    // to the registry file.
+    let workspace_repo: Vec<crate::services::repos::GitRepo> =
+        if state.workspace_dir.join(".git").exists()
+            && !state
+                .git_repos
+                .iter()
+                .any(|r| r.id == crate::services::repos::WORKSPACE_ID)
+        {
+            vec![crate::services::repos::GitRepo {
+                id: crate::services::repos::WORKSPACE_ID.to_owned(),
+                name: state.workspaces.active().name.clone(),
+                path: state.workspace_dir.clone(),
+                remote_url: None,
+                collection_ids: Vec::new(),
+            }]
+        } else {
+            Vec::new()
+        };
     let mut list = column![section(
         t,
         "Repositories",
-        Some(state.collections.len() + state.git_repos.len()),
+        Some(state.collections.len() + state.git_repos.len() + workspace_repo.len()),
         None,
     )];
     // One git repository per collection: each collection's folder under
@@ -251,7 +271,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             list = list.push(row_el);
         }
     }
-    for repo in &state.git_repos {
+    for repo in workspace_repo.iter().chain(state.git_repos.iter()) {
         let active = repo.id == state.git_active_repo;
         let summary = state.git_repo_summaries.iter().find(|s| s.id == repo.id);
         let dot = if active { t.accent } else { t.border_strong };
@@ -259,7 +279,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             container(status_dot::dot(dot))
                 .width(CONTROL_SM)
                 .center_x(CONTROL_SM),
-            text(repo.name.as_str()).size(TEXT_MD).color(t.text),
+            text(repo.name.clone()).size(TEXT_MD).color(t.text),
             text(crate::i18n::tr(
                 if repo.id == crate::services::repos::WORKSPACE_ID {
                     "Workspace"
@@ -317,7 +337,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             content.spacing(SPACE_MD),
             Some(Message::Git(GitMsg::SelectRepo(repo.id.clone()))),
         );
-        if repo.id == LOCAL_ID {
+        if repo.id == LOCAL_ID || repo.id == crate::services::repos::WORKSPACE_ID {
             list = list.push(row_el);
         } else {
             let remove = icon_button(t, icons::close(), IconSize::Small)

@@ -547,9 +547,10 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 state.storage_error = storage_error;
                 state.status_message = status;
                 state.git_repos = crate::services::repos::load(&state.data_dir);
-                state.git_active_repo = state.collections.first().map_or_else(
-                    || crate::services::repos::WORKSPACE_ID.to_owned(),
-                    |c| format!("collection:{}", c.id),
+                state.git_active_repo = crate::app::boot::default_git_repo(
+                    &state.collections,
+                    &state.folder_collections,
+                    &state.workspace_dir,
                 );
                 state.boot_loading = false;
                 // A startup `.bru` migration read secret environment

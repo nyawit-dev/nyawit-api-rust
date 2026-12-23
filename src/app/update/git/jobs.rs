@@ -344,7 +344,9 @@ pub(super) fn repo_path(state: &AppState, repo: &str) -> Option<PathBuf> {
 /// then the legacy registered JSON repositories.
 fn folder_repos(state: &AppState) -> Vec<crate::services::repos::GitRepo> {
     let mut repos = Vec::new();
-    if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
+    if state.git_active_repo == crate::services::repos::WORKSPACE_ID
+        || state.workspace_dir.join(".git").exists()
+    {
         repos.push(crate::services::repos::GitRepo {
             id: crate::services::repos::WORKSPACE_ID.to_owned(),
             name: "Workspace".to_owned(),
@@ -362,7 +364,13 @@ fn folder_repos(state: &AppState) -> Vec<crate::services::repos::GitRepo> {
             collection_ids: Vec::new(),
         });
     }
-    repos.extend(state.git_repos.iter().cloned());
+    repos.extend(
+        state
+            .git_repos
+            .iter()
+            .filter(|r| r.id != crate::services::repos::WORKSPACE_ID)
+            .cloned(),
+    );
     repos
 }
 
