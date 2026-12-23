@@ -139,6 +139,16 @@ pub struct SavedRequest {
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
     pub form_data_fields: Vec<FormField>,
+    /// Raw-file body path (streamed, never inlined); empty unless the
+    /// body type is `File`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_file_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_file_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body_file_mime: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub body_file_tus: bool,
     pub cookie_string: String,
     pub cookies: Vec<KeyValue>,
     #[serde(default)]
@@ -461,6 +471,10 @@ impl SavedRequest {
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
             form_data_fields: Vec::new(),
+            body_file_path: String::new(),
+            body_file_name: String::new(),
+            body_file_mime: String::new(),
+            body_file_tus: false,
             cookie_string: String::new(),
             cookies: Vec::new(),
             jwt_secret: String::new(),

@@ -275,6 +275,8 @@ fn form_field(
         enabled: true,
         file_name,
         file_data: None,
+        file_path: None,
+        file_size: None,
         mime_type,
     }
 }
@@ -415,6 +417,10 @@ fn export_post_data(req: &SavedRequest) -> Option<Value> {
         BodyType::GraphQL if !req.body.is_empty() => {
             Some(json!({ "mimeType": "application/graphql", "text": req.body }))
         }
+        BodyType::File => Some(json!({
+            "mimeType": if req.body_file_mime.is_empty() { "application/octet-stream" } else { &req.body_file_mime },
+            "text": req.body_file_path,
+        })),
         BodyType::FormData => export_form(req),
         BodyType::Json | BodyType::Text | BodyType::GraphQL => None,
     }

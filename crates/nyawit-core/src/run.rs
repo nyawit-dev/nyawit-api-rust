@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::error::Error;
 use std::fmt;
+use std::path::PathBuf;
 use std::string::FromUtf8Error;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::domain::environment::AppEnvironment;
@@ -15,20 +18,102 @@ use crate::domain::response::{HttpResponse, Redirect};
 use crate::retry::RetryPolicy;
 use crate::script::{ScriptHost, ScriptsOutcome, VarScopes, prepare_scoped, run_tests_scoped};
 
-/// How a request is sent.
+/// Which way bytes are moving in a [`TransferProgress`] report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferKind {
+    Download,
+    Upload,
+}
+
+/// One progress report from a large transfer: bytes done so far, the
+/// total when the other side stated one, the recent rate, where the
+/// bytes land (download) or come from (upload), and a warning worth
+/// showing while there is still time to act (disk nearly full, a resume
+/// the server refused). Reported at most a few times a second.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferProgress {
+    pub kind: TransferKind,
+    pub done: u64,
+    pub total: Option<u64>,
+    pub bytes_per_sec: u64,
+    pub path: Option<PathBuf>,
+    pub warning: Option<String>,
+}
+
+impl TransferProgress {
+    /// Percent done, when a total is known.
+    pub fn percent(&self) -> Option<u32> {
+        self.total.filter(|total| *total > 0).map(|total| {
+            u32::try_from(self.done.saturating_mul(100) / total)
+                .unwrap_or(100)
+                .min(100)
+        })
+    }
+}
+
+/// Where progress reports go. Called from the transfer task, never with
+/// the whole file: only the counters above.
+pub type ProgressCallback = Arc<dyn Fn(TransferProgress) + Send + Sync>;
+
+/// Cooperative cancel for a large transfer. Cancelling a download keeps
+/// its `.part` file so the next send can resume with `Range`; cancelling
+/// a tus upload keeps the upload URL so it can resume too.
+#[derive(Debug, Clone, Default)]
+pub struct TransferCancel(Arc<AtomicBool>);
+
+impl TransferCancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// A large response streamed to disk instead of held in memory: only a
+/// preview prefix stays in [`Response::body`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResponseFile {
+    pub path: PathBuf,
+    pub size: u64,
+    /// SHA-256 of the whole file, hashed chunk by chunk as it arrived.
+    pub sha256: String,
+}
+
+/// How a request is sent.
+#[derive(Clone)]
 pub struct SendOptions {
     /// For the whole exchange, from connecting to the body's last byte.
+    /// Large file transfers (a streamed upload, a spooled download) are
+    /// exempt: a 100 GB body cannot fit a 30 s budget, and the user's
+    /// cancel is the bound there.
     pub timeout: Duration,
     /// Bodies are read up to this many decoded bytes. Reading stops there
     /// rather than buffering a body of any size: a small gzip bomb
-    /// decompresses to gigabytes.
+    /// decompresses to gigabytes. With `spool_dir` set, a body past the
+    /// limit is streamed to a file there instead and only a preview
+    /// prefix is kept in memory.
     pub body_limit: usize,
     /// Retries for transient failures, inside the same `timeout`:
     /// attempts, backoff and any honoured `Retry-After` all count
     /// against it, and only idempotent methods are resent unless the
     /// policy explicitly allows more. See [`RetryPolicy`].
     pub retry: RetryPolicy,
+    /// Directory large responses stream into. `None` keeps the old
+    /// behaviour: reading stops at `body_limit`.
+    pub spool_dir: Option<PathBuf>,
+    pub on_progress: Option<ProgressCallback>,
+    pub cancel: TransferCancel,
+}
+
+impl std::fmt::Debug for SendOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SendOptions")
+            .field("timeout", &self.timeout)
+            .field("body_limit", &self.body_limit)
+            .field("spool_dir", &self.spool_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for SendOptions {
@@ -37,6 +122,9 @@ impl Default for SendOptions {
             timeout: Duration::from_secs(30),
             body_limit: 10_000_000,
             retry: RetryPolicy::default(),
+            spool_dir: None,
+            on_progress: None,
+            cancel: TransferCancel::default(),
         }
     }
 }
@@ -55,6 +143,10 @@ pub struct Response {
     /// The body went past the limit, so `body` holds only its start.
     pub truncated: bool,
     pub size: BodySize,
+    /// Set when the whole body was streamed to this file (then `body`
+    /// is only its preview prefix and `truncated` is false: nothing
+    /// was lost, it is on disk).
+    pub file: Option<ResponseFile>,
     /// The redirects followed to get here, in order.
     pub redirects: Vec<Redirect>,
     /// Attempts the transport made, counting retries: `1` when the first
@@ -270,13 +362,15 @@ impl From<Execution> for HttpResponse {
             duration_ms: u64::try_from(execution.duration.as_millis()).unwrap_or(u64::MAX),
             redirects: response.redirects,
             attempts: response.attempts,
+            file_path: response.file.as_ref().map(|f| f.path.display().to_string()),
+            file_sha256: response.file.as_ref().map(|f| f.sha256.clone()),
             ..Self::default()
         };
         match decode_text(response.body, response.truncated) {
             Ok(text) => out.body = text,
             Err(bytes) => {
                 out.is_binary = true;
-                out.binary_data = (!response.truncated).then_some(bytes);
+                out.binary_data = (!response.truncated || response.file.is_some()).then_some(bytes);
             }
         }
         out
@@ -390,6 +484,7 @@ mod tests {
             },
             redirects: Vec::new(),
             attempts: 1,
+            file: None,
         }
     }
 

@@ -356,6 +356,7 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
         // …}` in a login body); mask by shape like the audit log.
         "body": mask_secret_text(&clean.body),
         "graphql_variables": mask_secret_text(&clean.graphql_variables),
+        "body_file_name": clean.body_file_name,
         "form_fields": clean.form_data_fields.iter().map(|f| json!({
             "key": f.key,
             "value": if is_credential_name(&f.key) && !f.value.starts_with("{{") {
@@ -391,6 +392,7 @@ fn body_type_name(body_type: &BodyType) -> &'static str {
         BodyType::Text => "text",
         BodyType::FormData => "form",
         BodyType::GraphQL => "graphql",
+        BodyType::File => "file",
     }
 }
 
@@ -488,6 +490,7 @@ pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> 
             "text" => BodyType::Text,
             "form" => BodyType::FormData,
             "graphql" => BodyType::GraphQL,
+            "file" => BodyType::File,
             other => return Err(format!("unknown body_type '{other}'")),
         };
     }
@@ -516,6 +519,8 @@ pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> 
                     enabled: item.get("enabled").and_then(Value::as_bool).unwrap_or(true),
                     file_name: None,
                     file_data: None,
+                    file_path: None,
+                    file_size: None,
                     mime_type: None,
                 })
             })

@@ -149,6 +149,8 @@ mod tests {
                 enabled: true,
                 file_name: Some("f.bin".into()),
                 file_data: Some((*data).to_owned()),
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             })
             .collect();

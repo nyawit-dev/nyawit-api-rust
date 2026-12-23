@@ -61,18 +61,17 @@ pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
         || t!("response.states.waiting_fallback").to_string(),
         |s| s.waiting.clone(),
     );
-    column![
-        bar,
-        centered(prompt(
+    let center: Element<Message> = match &tab.transfer {
+        Some(progress) => centered(transfer_card(t, progress)),
+        None => centered(prompt(
             t,
             waiting,
             t!("response.states.press").to_string(),
             "Esc",
-            t!("response.states.to_cancel").to_string()
-        ))
-    ]
-    .height(Length::Fill)
-    .into()
+            t!("response.states.to_cancel").to_string(),
+        )),
+    };
+    column![bar, center].height(Length::Fill).into()
 }
 
 pub fn empty(t: &Tokens) -> Element<'_, Message> {
@@ -278,4 +277,77 @@ fn failure_details<'a>(failure: &'a Failure, t: &'a Tokens) -> Element<'a, Messa
         failure.elapsed.as_str(),
     ));
     column![hairline(t), rows].spacing(SPACE_LG).into()
+}
+
+/// Large-transfer progress: percent bar, bytes, rate, destination and
+/// any disk warning, with a cancel that keeps the partial file for a
+/// later resume.
+fn transfer_card<'a>(
+    t: &'a Tokens,
+    progress: &'a nyawit_core::run::TransferProgress,
+) -> Element<'a, Message> {
+    use nyawit_core::run::TransferKind;
+    let human =
+        |bytes: u64| nyawit_core::text::human_size(usize::try_from(bytes).unwrap_or(usize::MAX));
+    let title = match progress.kind {
+        TransferKind::Download => "Downloading to disk…",
+        TransferKind::Upload => "Uploading from disk…",
+    };
+    let percent = progress.percent();
+    let fraction = percent.map_or(0.0, |p| p as f32 / 100.0);
+    let amounts = match progress.total {
+        Some(total) => format!(
+            "{} of {} · {}%",
+            human(progress.done),
+            human(total),
+            percent.unwrap_or(0)
+        ),
+        None => format!("{} received", human(progress.done)),
+    };
+    let rate = if progress.bytes_per_sec > 0 {
+        format!("{}/s", human(progress.bytes_per_sec))
+    } else {
+        String::new()
+    };
+    let mut content = column![
+        text(title).size(TEXT_LG).font(UI_FONT_MEDIUM).color(t.text),
+        Space::new().height(SPACE_MD),
+        iced::widget::progress_bar(0.0..=1.0, fraction).height(Length::Fixed(8.0)),
+        Space::new().height(SPACE_XS),
+        row![
+            text(amounts).size(TEXT_SM).color(t.text_muted),
+            Space::new().width(Length::Fill),
+            text(rate).size(TEXT_SM).color(t.text_muted),
+        ]
+        .align_y(Alignment::Center),
+    ]
+    .spacing(0)
+    .width(Length::Fixed(CARD_WIDTH));
+    if let Some(path) = &progress.path {
+        content = content.push(
+            text(path.display().to_string())
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        );
+    }
+    if let Some(warning) = &progress.warning {
+        content = content.push(text(warning.clone()).size(TEXT_SM).color(t.status.error));
+    }
+    content = content.push(Space::new().height(SPACE_MD));
+    content = content.push(
+        button_with_icon(
+            t,
+            icons::close(),
+            "Cancel transfer".to_owned(),
+            crate::ui::components::button::Variant::Secondary,
+            crate::ui::components::button::Size::Compact,
+        )
+        .on_press(Message::Request(RequestMsg::Abort)),
+    );
+    content = content.push(
+        text("Cancelling keeps the partial file; sending again resumes where it stopped when the server supports it.")
+            .size(TEXT_SM)
+            .color(t.text_muted),
+    );
+    card(t, content).into()
 }

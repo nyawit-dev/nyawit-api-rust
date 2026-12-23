@@ -1227,6 +1227,50 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         } => {
             attach_upload(state, &tab_id, &field_id, pasted_path, file);
         }
+        RequestMsg::BodyFilePick => {
+            let tab_id = tab.id.clone();
+            return Task::perform(
+                async move {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title("Select file to stream as body")
+                        .pick_file()
+                        .await?;
+                    Some(read_upload(file.path()).await)
+                },
+                move |picked| match picked {
+                    Some(file) => Message::Request(RequestMsg::BodyFilePicked { tab_id, file }),
+                    None => Message::App(AppMsg::Noop),
+                },
+            );
+        }
+        RequestMsg::BodyFilePicked { tab_id, file } => {
+            let Some(tab) = state.tabs.get_mut(&tab_id) else {
+                return Task::none();
+            };
+            match file {
+                Ok(file) => {
+                    tab.checkpoint(Keeps::Fields);
+                    tab.last_edit = None;
+                    if tab.body_file_mime.is_empty() {
+                        tab.body_file_mime = guess_mime(&file.name)
+                            .unwrap_or_else(|| "application/octet-stream".to_owned());
+                    }
+                    tab.body_file_name = file.name;
+                    tab.body_file_path = file.path;
+                    tab.body_file_size = Some(file.size);
+                    tab.modified = true;
+                }
+                Err(reason) => state.status_message = Some(reason),
+            }
+        }
+        RequestMsg::BodyFileTusToggled => {
+            tab.body_file_tus = !tab.body_file_tus;
+            tab.modified = true;
+        }
+        RequestMsg::BodyFileMimeChanged(mime) => {
+            tab.body_file_mime = mime;
+            tab.modified = true;
+        }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
         RequestMsg::WsConnect => {
             let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
@@ -1436,6 +1480,8 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 enabled: true,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             });
             tab.modified = true;
@@ -1492,8 +1538,12 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::Abort => {
+            if let Some(cancel) = &tab.transfer_cancel {
+                cancel.cancel();
+            }
             tab.jobs.cancel(JobKind::Request);
             tab.is_loading = false;
+            tab.transfer = None;
         }
         RequestMsg::CommentToggle => return toggle_comments(tab),
         RequestMsg::ToggleBasicPassVisibility => {
@@ -2463,7 +2513,8 @@ mod command_import_tests {
 
         let file = Ok(PickedFile {
             name: "notes.txt".into(),
-            base64: STANDARD.encode(b"hi"),
+            path: "/tmp/notes.txt".into(),
+            size: 2,
         });
         let _ = handle(
             &mut state,
@@ -2479,18 +2530,18 @@ mod command_import_tests {
         assert_eq!(field.id, second);
         assert_eq!(field.file_name.as_deref(), Some("notes.txt"));
         assert_eq!(field.mime_type.as_deref(), Some("text/plain"));
-        assert_eq!(field.file_data.as_deref(), Some("aGk="));
+        assert_eq!(field.file_path.as_deref(), Some("/tmp/notes.txt"));
+        assert_eq!(field.file_data, None, "bytes are not inlined");
     }
 
     #[test]
-    fn picked_file_sizes_count_bytes_not_base64() {
-        for len in 0..5 {
-            let file = PickedFile {
-                name: String::new(),
-                base64: STANDARD.encode(vec![0u8; len]),
-            };
-            assert_eq!(file.size(), len);
-        }
+    fn picked_file_sizes_come_from_metadata() {
+        let file = PickedFile {
+            name: String::new(),
+            path: "/tmp/huge.bin".into(),
+            size: 100_000_000_000,
+        };
+        assert_eq!(file.size(), 100_000_000_000);
     }
 
     #[test]
@@ -2865,7 +2916,8 @@ mod undo_tests {
         send(&mut state, RequestMsg::FormFieldTypeToggled(id.clone()));
         let file = Ok(PickedFile {
             name: "a.txt".into(),
-            base64: "aGk=".into(),
+            path: "/tmp/a.txt".into(),
+            size: 2,
         });
         send(
             &mut state,
@@ -3227,19 +3279,24 @@ fn import_pasted_text(state: &mut AppState, tab_id: String, text: String) -> Tas
     parse_command_off_thread(tab_id, text, parse)
 }
 
-/// Read a file for upload. Uploads live in the request itself (and so in
-/// autosave and history), so oversized files are refused before being read.
+/// Stat a file for upload. Only its path and size are kept; the bytes
+/// stream from disk at send time, so a 100 GB file attaches as cheaply
+/// as a small one and never enters autosave or history.
 async fn read_upload(path: &Path) -> Result<PickedFile, String> {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let bytes = crate::services::files::read_capped(path, IMPORT_FILE_LIMIT)
+    let meta = tokio::fs::metadata(path)
         .await
-        .map_err(|e| e.describe(&name, IMPORT_FILE_LIMIT))?;
+        .map_err(|e| format!("{name}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{name}: not a file"));
+    }
     Ok(PickedFile {
         name,
-        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        path: path.display().to_string(),
+        size: meta.len(),
     })
 }
 
@@ -3289,7 +3346,9 @@ fn attach_upload(
         (Ok(file), None) => {
             field.mime_type = guess_mime(&file.name);
             field.file_name = Some(file.name);
-            field.file_data = Some(file.base64);
+            field.file_data = None;
+            field.file_path = Some(file.path);
+            field.file_size = Some(file.size);
             tab.modified = true;
             return;
         }
@@ -3299,7 +3358,9 @@ fn attach_upload(
         }
         (Ok(file), Some(path)) => {
             let note = format!("Attached {path} ({}).", human_size(file.size()));
-            field.file_data = Some(file.base64);
+            field.file_data = None;
+            field.file_path = Some(file.path);
+            field.file_size = Some(file.size);
             tab.modified = true;
             note
         }
@@ -3591,6 +3652,8 @@ fn form_field_from_command(
         enabled: true,
         file_name: None,
         file_data: None,
+        file_path: None,
+        file_size: None,
         mime_type: f.content_type,
     };
     if !f.is_file {

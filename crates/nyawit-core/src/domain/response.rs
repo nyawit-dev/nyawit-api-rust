@@ -30,6 +30,13 @@ pub struct HttpResponse {
     /// Attempts made, counting retries (`1` = no retry happened).
     #[serde(default = "one_attempt", skip_serializing_if = "is_one_attempt")]
     pub attempts: u32,
+    /// Where a large response was streamed to disk, with its size and
+    /// SHA-256. Runtime only: the path is this machine's, so it is not
+    /// persisted into history or collections.
+    #[serde(skip)]
+    pub file_path: Option<String>,
+    #[serde(skip)]
+    pub file_sha256: Option<String>,
 }
 
 fn one_attempt() -> u32 {

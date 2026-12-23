@@ -72,6 +72,9 @@ pub enum BodyType {
     Text,
     FormData,
     GraphQL,
+    /// Raw file streamed from disk (`application/octet-stream` unless a
+    /// content type is set); only its path is stored, never its bytes.
+    File,
 }
 
 /// How a request authenticates.
@@ -286,7 +289,15 @@ pub struct FormField {
     pub field_type: FormFieldType,
     pub enabled: bool,
     pub file_name: Option<String>,
+    /// Legacy inline content (base64), kept so old requests still send.
+    /// New picks store `file_path` instead and stream from disk.
     pub file_data: Option<String>,
+    /// Path streamed at send time; the bytes never enter memory whole
+    /// or the saved request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
     pub mime_type: Option<String>,
 }
 

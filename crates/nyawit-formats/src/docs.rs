@@ -691,6 +691,18 @@ fn body_section(out: &mut String, request: &SavedRequest) {
                 );
             }
         }
+        BodyType::File => {
+            let _ = write!(
+                out,
+                "<h4>Body (file)</h4>\n<p>{} ({}) — streamed from disk</p>\n",
+                escape(&request.body_file_name),
+                escape(if request.body_file_mime.is_empty() {
+                    "application/octet-stream"
+                } else {
+                    &request.body_file_mime
+                })
+            );
+        }
         BodyType::FormData => {
             let fields: Vec<_> = request
                 .form_data_fields
@@ -1075,6 +1087,8 @@ mod tests {
                 enabled: true,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             },
             FormField {
@@ -1085,6 +1099,8 @@ mod tests {
                 enabled: true,
                 file_name: Some("ani.png".into()),
                 file_data: Some("bGl0ZXJhbC1maWxlLWJ5dGVz".into()),
+                file_path: None,
+                file_size: None,
                 mime_type: Some("image/png".into()),
             },
         ];

@@ -141,6 +141,8 @@ fn field(key: &str, value: &str) -> FormField {
         enabled: true,
         file_name: None,
         file_data: None,
+        file_path: None,
+        file_size: None,
         mime_type: None,
     }
 }
@@ -150,6 +152,8 @@ fn file(key: &str, name: &str, bytes: &[u8], mime: &str) -> FormField {
         field_type: FormFieldType::File,
         file_name: Some(name.to_owned()),
         file_data: Some(general_purpose::STANDARD.encode(bytes)),
+        file_path: None,
+        file_size: None,
         mime_type: Some(mime.to_owned()),
         ..field(key, "")
     }

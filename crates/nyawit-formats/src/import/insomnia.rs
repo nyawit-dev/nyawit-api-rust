@@ -445,6 +445,8 @@ fn form_field_from_kv(p: &KeyValue) -> FormField {
         enabled: p.enabled,
         file_name: None,
         file_data: None,
+        file_path: None,
+        file_size: None,
         mime_type: None,
     }
 }

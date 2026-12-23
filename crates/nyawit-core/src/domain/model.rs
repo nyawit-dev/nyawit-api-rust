@@ -72,6 +72,7 @@ pub enum BodyKind {
     Text,
     Form,
     GraphQl,
+    File,
 }
 
 /// The body as edited: the active kind plus what every kind holds.
@@ -83,6 +84,13 @@ pub struct BodySettings {
     /// GraphQL variables as typed (JSON text).
     pub graphql_variables: String,
     pub form: Vec<FormField>,
+    /// Raw-file body: path streamed from disk, its display name, content
+    /// type (`application/octet-stream` when empty) and whether a tus
+    /// resumable upload is tried first.
+    pub file_path: String,
+    pub file_name: String,
+    pub file_mime: String,
+    pub file_tus: bool,
 }
 
 /// The body that is sent.
@@ -92,13 +100,31 @@ pub enum Body<'a> {
     Json(&'a str),
     Text(&'a str),
     Form(&'a [FormField]),
-    GraphQl { query: &'a str, variables: &'a str },
+    GraphQl {
+        query: &'a str,
+        variables: &'a str,
+    },
+    File {
+        path: &'a str,
+        name: &'a str,
+        mime: &'a str,
+        tus: bool,
+    },
 }
 
 impl BodySettings {
     /// The body of the active kind.
     pub fn effective(&self) -> Body<'_> {
-        select_body(self.kind, &self.text, &self.graphql_variables, &self.form)
+        select_body(
+            self.kind,
+            &self.text,
+            &self.graphql_variables,
+            &self.form,
+            &self.file_path,
+            &self.file_name,
+            &self.file_mime,
+            self.file_tus,
+        )
     }
 }
 
@@ -107,6 +133,10 @@ fn select_body<'a>(
     text: &'a str,
     variables: &'a str,
     form: &'a [FormField],
+    file_path: &'a str,
+    file_name: &'a str,
+    file_mime: &'a str,
+    file_tus: bool,
 ) -> Body<'a> {
     match kind {
         BodyKind::None => Body::None,
@@ -116,6 +146,12 @@ fn select_body<'a>(
         BodyKind::GraphQl => Body::GraphQl {
             query: text,
             variables,
+        },
+        BodyKind::File => Body::File {
+            path: file_path,
+            name: file_name,
+            mime: file_mime,
+            tus: file_tus,
         },
     }
 }
@@ -637,6 +673,10 @@ impl SavedRequest {
             &self.body,
             &self.graphql_variables,
             &self.form_data_fields,
+            &self.body_file_path,
+            &self.body_file_name,
+            &self.body_file_mime,
+            self.body_file_tus,
         )
     }
 }
@@ -671,6 +711,7 @@ impl From<BodyType> for BodyKind {
             BodyType::Text => Self::Text,
             BodyType::FormData => Self::Form,
             BodyType::GraphQL => Self::GraphQl,
+            BodyType::File => Self::File,
         }
     }
 }
@@ -683,6 +724,7 @@ impl From<BodyKind> for BodyType {
             BodyKind::Text => Self::Text,
             BodyKind::Form => Self::FormData,
             BodyKind::GraphQl => Self::GraphQL,
+            BodyKind::File => Self::File,
         }
     }
 }
@@ -740,6 +782,10 @@ impl From<SavedRequest> for Request {
                 text: r.body,
                 graphql_variables: r.graphql_variables,
                 form: r.form_data_fields,
+                file_path: r.body_file_path,
+                file_name: r.body_file_name,
+                file_mime: r.body_file_mime,
+                file_tus: r.body_file_tus,
             },
             auth: AuthSettings {
                 active: r.auth_type.into(),
@@ -863,6 +909,10 @@ impl From<Request> for SavedRequest {
             api_key_value: api_key.value,
             api_key_location: api_key.location,
             form_data_fields: r.body.form,
+            body_file_path: r.body.file_path,
+            body_file_name: r.body.file_name,
+            body_file_mime: r.body.file_mime,
+            body_file_tus: r.body.file_tus,
             cookie_string: cookie.cookies,
             cookies: r.script_cookies,
             jwt_secret: jwt.secret,
@@ -944,6 +994,14 @@ struct SavedRequestRef<'a> {
     api_key_value: &'a str,
     api_key_location: &'a ApiKeyLocation,
     form_data_fields: &'a [FormField],
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    body_file_path: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    body_file_name: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    body_file_mime: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    body_file_tus: bool,
     cookie_string: &'a str,
     cookies: &'a [KeyValue],
     jwt_secret: &'a str,
@@ -1072,6 +1130,10 @@ impl Serialize for Request {
             api_key_value: &auth.api_key.value,
             api_key_location: &auth.api_key.location,
             form_data_fields: &body.form,
+            body_file_path: &body.file_path,
+            body_file_name: &body.file_name,
+            body_file_mime: &body.file_mime,
+            body_file_tus: body.file_tus,
             cookie_string: &auth.cookie.cookies,
             cookies: &self.script_cookies,
             jwt_secret: &auth.jwt.secret,
@@ -1329,6 +1391,10 @@ mod tests {
             text: "{\"a\":1}".into(),
             graphql_variables: "{}".into(),
             form: Vec::new(),
+            file_path: "/tmp/big.bin".into(),
+            file_name: "big.bin".into(),
+            file_mime: String::new(),
+            file_tus: false,
         };
         assert_eq!(body.effective(), Body::None, "text is present but not sent");
         body.kind = BodyKind::Json;
@@ -1343,6 +1409,16 @@ mod tests {
         );
         body.kind = BodyKind::Form;
         assert_eq!(body.effective(), Body::Form(&[]));
+        body.kind = BodyKind::File;
+        assert_eq!(
+            body.effective(),
+            Body::File {
+                path: "/tmp/big.bin",
+                name: "big.bin",
+                mime: "",
+                tus: false
+            }
+        );
     }
 
     #[test]

@@ -216,6 +216,7 @@ fn httpie(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     let prefix = match body_shape(req)? {
         BodyShape::None => String::new(),
+        BodyShape::File(path) => format!("< {} ", shell_quote(&path)),
         BodyShape::Raw(text) => format!("printf %s {} | ", shell_quote(&text)),
         BodyShape::UrlEncoded(fields) => {
             parts.insert(1, "--form".to_owned());
@@ -267,6 +268,7 @@ fn wget(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => parts.push(format!("--body-file={}", shell_quote(&path))),
         BodyShape::Raw(text) => parts.push(format!("--body-data={}", shell_quote(text))),
         BodyShape::UrlEncoded(fields) => {
             parts.push(format!(
@@ -348,6 +350,10 @@ fn javascript_axios(req: &ResolvedRequest<'_>) -> Result<String, String> {
     let mut lines = Vec::new();
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => options.push(format!(
+            "data: require('fs').createReadStream({})",
+            lit(&path)
+        )),
         BodyShape::Raw(text) => options.push(format!("data: {}", lit(text))),
         BodyShape::UrlEncoded(fields) => {
             options.push(format!(
@@ -393,6 +399,9 @@ fn javascript_xhr(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => lines.push("xhr.send();".to_owned()),
+        BodyShape::File(path) => {
+            lines.push(format!("// Stream the file bytes as the body: {}", path))
+        }
         BodyShape::Raw(text) => lines.push(format!("xhr.send({});", lit(text))),
         BodyShape::UrlEncoded(fields) => {
             lines.push(format!(
@@ -423,8 +432,18 @@ fn form_data_lines(fields: &[ResolvedField<'_>]) -> Vec<String> {
             FieldValue::File {
                 file_name,
                 data,
+                path,
                 mime_type,
             } => {
+                if data.is_none() {
+                    lines.push(format!(
+                        "// form.append({}, <stream {} from disk>, {});",
+                        lit(&field.name),
+                        path.as_deref().unwrap_or_default(),
+                        lit(file_name.as_deref().unwrap_or_default())
+                    ));
+                    continue;
+                }
                 lines.push(format!(
                     "form.append({}, new Blob([Uint8Array.from(atob({}), (c) => c.charCodeAt(0))], {{ type: {} }}), {});",
                     lit(&field.name),
@@ -447,6 +466,7 @@ fn python_http_client(req: &ResolvedRequest<'_>) -> Result<String, String> {
     ];
     let body = match &shape {
         BodyShape::None => "None".to_owned(),
+        BodyShape::File(path) => format!("open({}, 'rb').read()", lit(path)),
         BodyShape::Raw(text) => lit(text),
         BodyShape::UrlEncoded(fields) => {
             lines.push("from urllib.parse import urlencode".to_owned());
@@ -536,6 +556,10 @@ fn java(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     let publisher = match &shape {
         BodyShape::None => "HttpRequest.BodyPublishers.noBody()".to_owned(),
+        BodyShape::File(path) => format!(
+            "HttpRequest.BodyPublishers.ofFile(java.nio.file.Path.of({}))",
+            lit(path)
+        ),
         BodyShape::Raw(text) => {
             format!("HttpRequest.BodyPublishers.ofString({})", lit(text))
         }
@@ -620,6 +644,10 @@ fn php(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => lines.push(format!(
+            "curl_setopt($ch, CURLOPT_POSTFIELDS, file_get_contents({}));",
+            php_quote(path)
+        )),
         BodyShape::Raw(text) => {
             lines.push(format!(
                 "curl_setopt($ch, CURLOPT_POSTFIELDS, {});",
@@ -715,6 +743,9 @@ fn ruby(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => {
+            lines.push(format!("request.body = File.binread({})", ruby_quote(path)))
+        }
         BodyShape::Raw(text) => lines.push(format!("request.body = {}", ruby_quote(text))),
         BodyShape::UrlEncoded(fields) => {
             let list = fields
@@ -799,6 +830,7 @@ enum BodyShape<'a> {
     None,
     Raw(String),
     UrlEncoded(Vec<(String, String)>),
+    File(String),
     Multipart(Vec<ResolvedField<'a>>),
 }
 
@@ -819,6 +851,7 @@ fn body_shape<'a>(req: &ResolvedRequest<'a>) -> Result<BodyShape<'a>, String> {
                 BodyShape::Raw(graphql_body(query, variables)?)
             }
         }
+        ResolvedBody::File { path, .. } => BodyShape::File(path.clone()),
         ResolvedBody::Form(fields) => {
             if is_multipart_form(fields) {
                 BodyShape::Multipart(fields.clone())
@@ -850,6 +883,7 @@ fn python(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match body_shape(req)? {
         BodyShape::None => {}
+        BodyShape::File(path) => args.push(format!("data=open({}, 'rb')", lit(&path))),
         BodyShape::Raw(text) => args.push(format!("data={}", lit(&text))),
         BodyShape::UrlEncoded(fields) => args.push(format!("data={}", dict_literal(&fields))),
         BodyShape::Multipart(fields) => {
@@ -879,8 +913,21 @@ fn multipart_parts(fields: &[ResolvedField<'_>]) -> (Vec<(String, String)>, Stri
             FieldValue::File {
                 file_name,
                 data: content,
+                path,
                 mime_type,
             } => {
+                if content.is_none()
+                    && let Some(path) = path
+                {
+                    files.push(format!(
+                        "{}: ({}, open({}, 'rb'), {})",
+                        lit(&field.name),
+                        lit(file_name.unwrap_or_default()),
+                        lit(path),
+                        lit(mime_type.unwrap_or("application/octet-stream")),
+                    ));
+                    continue;
+                }
                 files.push(format!(
                     "{}: ({}, base64.b64decode({}), {})",
                     lit(&field.name),
@@ -911,6 +958,10 @@ fn javascript(req: &ResolvedRequest<'_>) -> Result<String, String> {
     }
     match &shape {
         BodyShape::None => {}
+        BodyShape::File(path) => options.push(format!(
+            "body: require('fs').createReadStream({}), duplex: 'half'",
+            lit(&path)
+        )),
         BodyShape::Raw(text) => options.push(format!("body: {}", lit(text))),
         BodyShape::UrlEncoded(fields) => {
             options.push(format!(
@@ -932,8 +983,18 @@ fn javascript(req: &ResolvedRequest<'_>) -> Result<String, String> {
                     FieldValue::File {
                         file_name,
                         data,
+                        path,
                         mime_type,
                     } => {
+                        if data.is_none() {
+                            lines.push(format!(
+                                "// form.append({}, <stream {} from disk>, {});",
+                                lit(&field.name),
+                                path.unwrap_or_default(),
+                                lit(file_name.unwrap_or_default())
+                            ));
+                            continue;
+                        }
                         lines.push(format!(
                             "form.append({}, new Blob([Uint8Array.from(atob({}), (c) => c.charCodeAt(0))], {{ type: {} }}), {});",
                             lit(&field.name),
@@ -994,12 +1055,19 @@ fn go_multipart_lines(fields: &[ResolvedField<'_>]) -> Vec<String> {
             FieldValue::File {
                 file_name,
                 data,
+                path,
                 mime_type: _,
             } => {
-                lines.push(format!(
-                    "content, _ := base64.StdEncoding.DecodeString({})",
-                    go_quote(data.unwrap_or_default())
-                ));
+                if data.is_none()
+                    && let Some(path) = path
+                {
+                    lines.push(format!("content, _ := os.ReadFile({})", go_quote(path)));
+                } else {
+                    lines.push(format!(
+                        "content, _ := base64.StdEncoding.DecodeString({})",
+                        go_quote(data.unwrap_or_default())
+                    ));
+                }
                 lines.push(format!(
                     "part, _ := writer.CreateFormFile({}, {})",
                     go_quote(&field.name),
@@ -1020,6 +1088,13 @@ fn go(req: &ResolvedRequest<'_>) -> Result<String, String> {
         BodyShape::None => {
             imports.push("strings");
             "strings.NewReader(\"\")".to_owned()
+        }
+        BodyShape::File(path) => {
+            imports.push("os");
+            format!(
+                "func() *os.File {{ f, _ := os.Open({}); return f }}()",
+                go_quote(path)
+            )
         }
         BodyShape::Raw(text) => {
             imports.push("strings");
@@ -1713,6 +1788,8 @@ mod tests {
                 enabled: true,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             },
             FormField {
@@ -1723,6 +1800,8 @@ mod tests {
                 enabled: true,
                 file_name: Some("a.txt".to_owned()),
                 file_data: Some("aGVsbG8=".to_owned()),
+                file_path: None,
+                file_size: None,
                 mime_type: Some("text/plain".to_owned()),
             },
         ];

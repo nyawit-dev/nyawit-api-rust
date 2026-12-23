@@ -161,6 +161,21 @@ pub(super) fn watcher_decision(
 
 pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
     match msg {
+        AppMsg::TransferProgress {
+            generation,
+            tab_id,
+            progress,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id)
+                && tab.jobs.is_current(JobKind::Request, generation)
+            {
+                if let Some(warning) = &progress.warning {
+                    state.status_message = Some(warning.clone());
+                }
+                tab.transfer = Some(progress);
+            }
+            Task::none()
+        }
         AppMsg::HttpResponse { generation, result } => {
             let HttpResult {
                 tab_id,
@@ -176,6 +191,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 return Task::none();
             }
             tab.is_loading = false;
+            tab.transfer = None;
             tab.viewer_processing = true;
             let (status, duration_ms) = (response.status, response.duration_ms);
             let preview = Preview::of(&response);

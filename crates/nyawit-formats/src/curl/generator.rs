@@ -161,6 +161,9 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
             }
         }
         ResolvedBody::Form(fields) => form_args(fields),
+        ResolvedBody::File { path, .. } => {
+            vec![format!("--data-binary @{}", shell_escape(path))]
+        }
     })
 }
 
@@ -186,9 +189,14 @@ fn form_args(fields: &[ResolvedField<'_>]) -> Vec<String> {
                 // File data lives in the model as base64, with no path on
                 // disk, so the command names the file for the user to fill
                 // in, as Postman and Insomnia do.
-                (FieldValue::File { file_name, .. }, _) => (
+                (
+                    FieldValue::File {
+                        file_name, path, ..
+                    },
+                    _,
+                ) => (
                     "--form",
-                    format!("{}=@{}", field.name, file_name.unwrap_or("file")),
+                    format!("{}=@{}", field.name, path.or(*file_name).unwrap_or("file")),
                 ),
             };
             format!("{option} {}", shell_escape(&spec))

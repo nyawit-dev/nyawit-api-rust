@@ -1093,6 +1093,8 @@ fn form_field(key: &str, value: Option<&str>, disabled: bool) -> FormField {
         enabled: !disabled,
         file_name: None,
         file_data: None,
+        file_path: None,
+        file_size: None,
         mime_type: None,
     }
 }
@@ -1703,6 +1705,10 @@ fn export_body(req: &SavedRequest) -> Value {
                 "query": req.body,
                 "variables": req.graphql_variables,
             },
+        }),
+        BodyType::File => json!({
+            "mode": "file",
+            "file": { "src": req.body_file_path },
         }),
         BodyType::None => json!({ "mode": "none" }),
     }

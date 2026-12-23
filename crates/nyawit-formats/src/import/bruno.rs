@@ -330,8 +330,12 @@ fn form_field(
             FormFieldType::Text
         },
         enabled,
-        file_name,
+        file_name: file_name
+            .as_ref()
+            .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()),
         file_data: None,
+        file_path: file_name,
+        file_size: None,
         mime_type,
     }
 }
@@ -682,6 +686,9 @@ struct Body {
     text: String,
     graphql_variables: String,
     form_fields: Vec<FormField>,
+    file_path: String,
+    file_name: String,
+    file_mime: String,
     /// The `Content-Type` Bruno implies for a body kind Nyawit API folds
     /// into text (XML, SPARQL), kept as a header so the wire type survives.
     content_type: Option<&'static str>,
@@ -694,6 +701,9 @@ impl Default for Body {
             text: String::new(),
             graphql_variables: String::new(),
             form_fields: Vec::new(),
+            file_path: String::new(),
+            file_name: String::new(),
+            file_mime: String::new(),
             content_type: None,
         }
     }
@@ -713,6 +723,9 @@ impl Body {
         req.body = self.text;
         req.graphql_variables = self.graphql_variables;
         req.form_data_fields = self.form_fields;
+        req.body_file_path = self.file_path;
+        req.body_file_name = self.file_name;
+        req.body_file_mime = self.file_mime;
         if let Some(content_type) = self.content_type
             && !req
                 .headers
@@ -1855,6 +1868,35 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
         "form-urlencoded" | "multipart-form" => {
             form_body(&kind, yaml_form_fields(&data), name, warnings)
         }
+        "file" => {
+            // OpenCollection: data is a list of {filePath, contentType,
+            // selected} (or a plain path string in older files).
+            let entry = match &data {
+                Value::Array(entries) => entries
+                    .iter()
+                    .find(|e| e.get("selected").and_then(Value::as_bool) == Some(true))
+                    .or_else(|| entries.first())
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                other => other.clone(),
+            };
+            let path = match &entry {
+                Value::String(path) => path.clone(),
+                _ => text_of(
+                    field(&entry, "filePath")
+                        .or_else(|| field(&entry, "path"))
+                        .or_else(|| field(&entry, "value")),
+                ),
+            };
+            Body {
+                file_name: path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned(),
+                file_path: path,
+                file_mime: text_of(
+                    field(&entry, "contentType").or_else(|| field(&entry, "content-type")),
+                ),
+                ..Body::new(BodyType::File, String::new())
+            }
+        }
         other => {
             warnings.push(format!(
                 "\"{name}\" has a {other} body, which Nyawit API can't send, so it was imported without a body"
@@ -2040,6 +2082,7 @@ fn yaml_body_mode(req: &SavedRequest) -> &'static str {
             }
         }
         BodyType::GraphQL => "graphql",
+        BodyType::File => "file",
         BodyType::FormData => {
             if req
                 .form_data_fields
@@ -2406,7 +2449,11 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
                 let mut row = if field.field_type == FormFieldType::File {
                     json!({
                         "name": field.key,
-                        "value": field.file_name.clone().unwrap_or_default(),
+                        "value": field
+                            .file_path
+                            .clone()
+                            .or_else(|| field.file_name.clone())
+                            .unwrap_or_default(),
                         "type": "file",
                     })
                 } else {
@@ -2420,6 +2467,18 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
                 }
                 row
             }).collect::<Vec<_>>(),
+        }),
+        BodyType::File => json!({
+            "type": "file",
+            "data": [{
+                "filePath": req.body_file_path,
+                "contentType": if req.body_file_mime.is_empty() {
+                    "application/octet-stream".to_owned()
+                } else {
+                    req.body_file_mime.clone()
+                },
+                "selected": true,
+            }],
         }),
     }
 }
@@ -2485,6 +2544,7 @@ fn body_type_of(name: &str) -> BodyType {
         "json" => BodyType::Json,
         "graphql" => BodyType::GraphQL,
         "multipart-form" | "form-urlencoded" | "formdata" | "form" => BodyType::FormData,
+        "file" => BodyType::File,
         "none" | "" => BodyType::None,
         _ => BodyType::Text,
     }
@@ -2497,6 +2557,7 @@ fn body_type_name(body_type: &BodyType) -> &'static str {
         BodyType::Text => "text",
         BodyType::GraphQL => "graphql",
         BodyType::FormData => "multipart-form",
+        BodyType::File => "file",
     }
 }
 

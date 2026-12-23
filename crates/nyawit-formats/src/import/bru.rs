@@ -990,14 +990,17 @@ pub fn request_of(
                 req.form_data_fields = dictionary(&block.text)
                     .iter()
                     .map(|(key, value, enabled)| {
-                        let (field_type, value, file_name) = match value
+                        let (field_type, value, file_name, file_path) = match value
                             .strip_prefix("@file(")
                             .and_then(|v| v.strip_suffix(')'))
                         {
-                            Some(path) => {
-                                (FormFieldType::File, path.to_owned(), Some(path.to_owned()))
-                            }
-                            None => (FormFieldType::Text, value.clone(), None),
+                            Some(path) => (
+                                FormFieldType::File,
+                                String::new(),
+                                Some(path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()),
+                                Some(path.to_owned()),
+                            ),
+                            None => (FormFieldType::Text, value.clone(), None, None),
                         };
                         FormField {
                             id: uuid::Uuid::new_v4().to_string(),
@@ -1007,6 +1010,8 @@ pub fn request_of(
                             enabled: *enabled,
                             file_name,
                             file_data: None,
+                            file_path,
+                            file_size: None,
                             mime_type: None,
                         }
                     })
@@ -1014,9 +1019,25 @@ pub fn request_of(
             }
         }
         "file" => {
-            warnings.push(format!(
-                "\"{name}\" has a file body, which Nyawit API can't import, so it was imported without a body"
-            ));
+            // Bruno: body:file { file: @file(path)  content-type: … }
+            req.body_type = BodyType::File;
+            if let Some(block) = body_block("file") {
+                for (key, value, _) in dictionary(&block.text) {
+                    match key.as_str() {
+                        "file" => {
+                            let path = value
+                                .strip_prefix("@file(")
+                                .and_then(|v| v.strip_suffix(')'))
+                                .unwrap_or(&value);
+                            req.body_file_path = path.to_owned();
+                            req.body_file_name =
+                                path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+                        }
+                        "content-type" | "contentType" => req.body_file_mime = value,
+                        _ => {}
+                    }
+                }
+            }
         }
         _ => {}
     }
