@@ -56,6 +56,19 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             }]);
         }
         SidebarMsg::EnvironmentOpened(id) => open_environment(state, id),
+        SidebarMsg::EnvironmentDuplicated(id) => duplicate_environment(state, &id),
+        SidebarMsg::EnvironmentCompareOpened(id, other) => {
+            if id != other
+                && state.environments.iter().any(|e| e.id == id)
+                && state.environments.iter().any(|e| e.id == other)
+            {
+                open_environment(state, id);
+                state.sidebar.env_compare = Some(other);
+                state.sidebar.panel = SidebarPanel::Environments;
+                state.sidebar.collapsed = false;
+            }
+        }
+        SidebarMsg::EnvironmentCompareClosed => state.sidebar.env_compare = None,
         SidebarMsg::EnvironmentVarAdded(env_id)
             if state.sidebar.env_editing.as_deref() == Some(&env_id) =>
         {
@@ -93,6 +106,37 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     }
 }
 
+/// Duplicates an environment as "<name> copy" in the same scope (the
+/// same folder owner), variables, metadata and `extends` included,
+/// never active. Secret values copy too: `save` writes them to local
+/// app data under the copy's own id, never into its file. The copy
+/// opens in the editor so it can be renamed or trimmed at once.
+fn duplicate_environment(state: &mut AppState, id: &str) {
+    let Some(source) = state.environments.iter().find(|e| e.id == id).cloned() else {
+        return;
+    };
+    let name = crate::domain::environment::duplicate_environment_name(
+        &source.name,
+        state.environments.iter().map(|e| e.name.as_str()),
+    );
+    let root = state
+        .folder_environments
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| state.workspace_dir.clone());
+    let mut copy = source;
+    copy.id = nyawit_store::collection_folder::environment_id(&root, &name);
+    copy.name = name;
+    copy.is_active = false;
+    let copy_id = copy.id.clone();
+    state.folder_environments.insert(copy_id.clone(), root);
+    state.environments.push(copy.clone());
+    save(state, &copy);
+    state.sidebar.panel = SidebarPanel::Environments;
+    state.sidebar.collapsed = false;
+    open_environment(state, copy_id);
+}
+
 /// Opens `id` in the main-area editor, closing the collection editor
 /// there. Selecting the already-open environment keeps it open (the
 /// sidebar is a list now, not an accordion) and only resyncs its rows
@@ -113,6 +157,7 @@ pub(super) fn open_environment(state: &mut AppState, id: String) {
     });
     state.sidebar.coll_editing = None;
     state.sidebar.coll_edit_rows.clear();
+    state.sidebar.env_compare = None;
     state.sidebar.env_editing = Some(id);
     state.sidebar.env_edit_rows = rows;
 }
@@ -1041,5 +1086,97 @@ mod tests {
             !env.var_meta.contains_key("api_url"),
             "clearing the description drops the empty metadata"
         );
+    }
+
+    #[test]
+    fn duplicating_copies_variables_in_the_same_scope_and_opens_the_copy() {
+        let dir = crate::test_support::TempDir::new("env-duplicate");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let id = created_id(&state);
+        let name = state
+            .environments
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .name
+            .clone();
+        send(&mut state, SidebarMsg::EnvironmentVarAdded(id.clone()));
+        let first = row(&state, 0);
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarKeyChanged(id.clone(), first.clone(), "base_url".into()),
+        );
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentVarValueChanged(
+                id.clone(),
+                first,
+                "https://staging.example".into(),
+            ),
+        );
+
+        send(&mut state, SidebarMsg::EnvironmentDuplicated(id.clone()));
+        let copy = state.environments.last().unwrap();
+        assert_eq!(copy.name, format!("{name} copy"));
+        assert_ne!(copy.id, id);
+        assert!(!copy.is_active, "the copy never steals activation");
+        assert_eq!(
+            copy.variables.get("base_url").map(String::as_str),
+            Some("https://staging.example")
+        );
+        assert_eq!(
+            state.folder_environments.get(&copy.id),
+            state.folder_environments.get(&id),
+            "same folder scope as the source"
+        );
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(copy.id.as_str()));
+
+        // Duplicating again steps the name instead of colliding.
+        send(&mut state, SidebarMsg::EnvironmentDuplicated(id));
+        assert_eq!(
+            state.environments.last().unwrap().name,
+            format!("{name} copy 2")
+        );
+    }
+
+    #[test]
+    fn comparing_opens_one_against_the_other_and_closes_cleanly() {
+        let dir = crate::test_support::TempDir::new("env-compare");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let first = created_id(&state);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let second = created_id(&state);
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentCompareOpened(first.clone(), second.clone()),
+        );
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(first.as_str()));
+        assert_eq!(state.sidebar.env_compare.as_deref(), Some(second.as_str()));
+
+        // Comparing an environment with itself, or a stale id, is a no-op.
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentCompareOpened(first.clone(), first.clone()),
+        );
+        assert_eq!(state.sidebar.env_compare.as_deref(), Some(second.as_str()));
+
+        send(&mut state, SidebarMsg::EnvironmentCompareClosed);
+        assert_eq!(state.sidebar.env_compare, None);
+        assert_eq!(
+            state.sidebar.env_editing.as_deref(),
+            Some(first.as_str()),
+            "closing the comparison keeps editing"
+        );
+
+        // Opening another environment leaves the comparison behind.
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentCompareOpened(first, second.clone()),
+        );
+        send(&mut state, SidebarMsg::EnvironmentOpened(second));
+        assert_eq!(state.sidebar.env_compare, None);
     }
 }

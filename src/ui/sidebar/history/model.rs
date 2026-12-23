@@ -29,15 +29,17 @@ struct Key {
     oldest: String,
     today: NaiveDate,
     width_bits: u32,
+    query: String,
 }
 
 impl Key {
-    fn matches(&self, history: &[HistorySummary], today: NaiveDate, width: f32) -> bool {
+    fn matches(&self, history: &[HistorySummary], today: NaiveDate, width: f32, query: &str) -> bool {
         self.len == history.len()
             && history.first().is_some_and(|e| e.id == self.newest)
             && history.last().is_some_and(|e| e.id == self.oldest)
             && self.today == today
             && self.width_bits == width.to_bits()
+            && self.query == query
     }
 }
 
@@ -64,12 +66,13 @@ impl HistoryCache {
     pub fn sync(&mut self, state: &AppState) -> &[Line] {
         let today = Local::now().date_naive();
         let width = state.sidebar_width;
+        let query = state.sidebar.history_query.trim();
         if !self
             .key
             .as_ref()
-            .is_some_and(|k| k.matches(&state.history, today, width))
+            .is_some_and(|k| k.matches(&state.history, today, width, query))
         {
-            self.lines = lines(&state.history, today, width);
+            self.lines = lines(&state.history, today, width, query);
             self.key = Some(Key {
                 len: state.history.len(),
                 newest: state
@@ -82,18 +85,33 @@ impl HistoryCache {
                     .map_or_else(Default::default, |e| e.id.clone()),
                 today,
                 width_bits: width.to_bits(),
+                query: query.to_owned(),
             });
         }
         &self.lines
     }
 }
 
-fn lines(history: &[HistorySummary], today: NaiveDate, width: f32) -> Vec<Line> {
-    sections(history, today)
+/// Whether an entry matches the History search: every word of the
+/// query appears in its method, URL or status, case-insensitively.
+pub fn matches_query(entry: &HistorySummary, query: &str) -> bool {
+    let haystack = format!("{} {} {}", entry.method, entry.url, entry.status).to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| haystack.contains(&word.to_lowercase()))
+}
+
+fn lines(history: &[HistorySummary], today: NaiveDate, width: f32, query: &str) -> Vec<Line> {
+    let shown: Vec<HistorySummary> = history
+        .iter()
+        .filter(|entry| matches_query(entry, query))
+        .cloned()
+        .collect();
+    sections(&shown, today)
         .into_iter()
         .map(|item| match item {
             Item::Day(label) => Line::Day(label),
-            Item::Entry(i) => Line::Entry(entry_line(&history[i], width)),
+            Item::Entry(i) => Line::Entry(entry_line(&shown[i], width)),
         })
         .collect()
 }

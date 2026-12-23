@@ -292,6 +292,26 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         GitMsg::HistorySearchChanged(value) => edit(&mut state.git_history_search, value),
         GitMsg::RemoteUrlChanged(value) => edit(&mut state.git_remote_input, value),
         GitMsg::NewBranchNameChanged(value) => edit(&mut state.git_new_branch, value),
+        GitMsg::ManageStashMessageChanged(value) => {
+            edit(&mut state.git.manage_stash_message, value)
+        }
+        GitMsg::ManageStashUntrackedToggled => {
+            state.git.manage_stash_untracked = !state.git.manage_stash_untracked;
+            Task::none()
+        }
+        GitMsg::ManageTagNameChanged(value) => edit(&mut state.git.manage_tag_name, value),
+        GitMsg::ManageTagMessageChanged(value) => {
+            edit(&mut state.git.manage_tag_message, value)
+        }
+        GitMsg::ManageRemoteNameChanged(value) => {
+            edit(&mut state.git.manage_remote_name, value)
+        }
+        GitMsg::ManageRemoteUrlChanged(value) => edit(&mut state.git.manage_remote_url, value),
+        GitMsg::ManageRenameRemoteStarted(name) => {
+            state.git.manage_remote_name.clone_from(&name);
+            state.git.manage_rename_from = Some(name);
+            Task::none()
+        }
         action => act(state, action),
     }
 }
@@ -476,9 +496,139 @@ fn act(state: &mut AppState, action: GitMsg) -> Task<Message> {
             });
             GitJob::CommitFiles { repo, commit }
         }
+        GitMsg::ManageStashPush => {
+            let Some(identity) = manage_identity(state) else {
+                return Task::none();
+            };
+            let message = std::mem::take(&mut state.git.manage_stash_message)
+                .trim()
+                .to_owned();
+            GitJob::Manage {
+                repo,
+                action: crate::state::git::ManageAction::StashPush {
+                    message,
+                    include_untracked: state.git.manage_stash_untracked,
+                    identity,
+                },
+            }
+        }
+        GitMsg::ManageStashApply(index) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::StashApply(index),
+        },
+        GitMsg::ManageStashPop(index) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::StashPop(index),
+        },
+        GitMsg::ManageStashDrop(index) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::StashDrop(index),
+        },
+        GitMsg::ManageCreateTag => {
+            let name = std::mem::take(&mut state.git.manage_tag_name)
+                .trim()
+                .to_owned();
+            if name.is_empty() {
+                state.status_message = Some("Enter a tag name first".to_owned());
+                return Task::none();
+            }
+            let Some(identity) = manage_identity(state) else {
+                return Task::none();
+            };
+            let message = std::mem::take(&mut state.git.manage_tag_message)
+                .trim()
+                .to_owned();
+            GitJob::Manage {
+                repo,
+                action: crate::state::git::ManageAction::CreateTag {
+                    name,
+                    message: (!message.is_empty()).then_some(message),
+                    identity,
+                },
+            }
+        }
+        GitMsg::ManageDeleteTag(name) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::DeleteTag(name),
+        },
+        GitMsg::ManageAddRemote => {
+            let (name, url) = manage_remote_fields(state);
+            if name.is_empty() || url.is_empty() {
+                state.status_message = Some("Enter the remote's name and URL first".to_owned());
+                return Task::none();
+            }
+            state.git.manage_remote_name.clear();
+            state.git.manage_remote_url.clear();
+            GitJob::Manage {
+                repo,
+                action: crate::state::git::ManageAction::AddRemote { name, url },
+            }
+        }
+        GitMsg::ManageSaveRemoteUrl => {
+            let (name, url) = manage_remote_fields(state);
+            if name.is_empty() || url.is_empty() {
+                state.status_message = Some("Enter the remote's name and URL first".to_owned());
+                return Task::none();
+            }
+            GitJob::Manage {
+                repo,
+                action: crate::state::git::ManageAction::SetRemoteUrl { name, url },
+            }
+        }
+        GitMsg::ManageRenameRemoteConfirmed => {
+            let Some(old) = state.git.manage_rename_from.take() else {
+                return Task::none();
+            };
+            let new = state.git.manage_remote_name.trim().to_owned();
+            if new.is_empty() || new == old {
+                state.status_message =
+                    Some("Enter the remote's new name in the name field".to_owned());
+                state.git.manage_rename_from = Some(old);
+                return Task::none();
+            }
+            state.git.manage_remote_name.clear();
+            GitJob::Manage {
+                repo,
+                action: crate::state::git::ManageAction::RenameRemote { old, new },
+            }
+        }
+        GitMsg::ManageRemoveRemote(name) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::RemoveRemote(name),
+        },
+        GitMsg::ManageFetchRemote(name) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::FetchRemote(name),
+        },
+        GitMsg::ManagePushRemote(name) => GitJob::Manage {
+            repo,
+            action: crate::state::git::ManageAction::PushRemote(name),
+        },
         _ => return Task::none(),
     };
     jobs::enqueue(state, job)
+}
+
+/// Who a stash or annotated tag is made as: the commit identity, or a
+/// status line saying where to set it.
+fn manage_identity(state: &mut AppState) -> Option<vcs::GitIdentity> {
+    let identity = commit_identity(
+        &state.git_user_name,
+        &state.git_user_email,
+        state.git.repo_identity.as_ref(),
+    );
+    if identity.is_none() {
+        state.status_message =
+            Some("Set your name and email in Settings → Git, or in your git config".to_owned());
+    }
+    identity
+}
+
+fn manage_remote_fields(state: &AppState) -> (String, String) {
+    (
+        state.git.manage_remote_name.trim().to_owned(),
+        state.git.manage_remote_url.trim().to_owned(),
+    )
 }
 
 /// The changed paths the panel last read that `keep` accepts.
@@ -622,6 +772,9 @@ fn loaded(state: &mut AppState, view: GitView) -> Task<Message> {
     state.git.warnings = view.warnings;
     state.git.repo_identity = view.identity;
     state.git.conflicts = view.conflicts;
+    state.git.stashes = view.stashes;
+    state.git.tags = view.tags;
+    state.git.remotes = view.remotes;
     if state
         .git
         .conflict_dialog

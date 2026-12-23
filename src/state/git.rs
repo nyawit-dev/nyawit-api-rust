@@ -5,7 +5,9 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::services::repos;
-use crate::services::vcs::{ConflictedFile, FileChange, GitIdentity, Resolution};
+use crate::services::vcs::{
+    ConflictedFile, FileChange, GitIdentity, RemoteInfo, Resolution, StashInfo, TagInfo,
+};
 
 #[derive(Debug, Default)]
 pub struct GitPanel {
@@ -46,6 +48,20 @@ pub struct GitPanel {
     /// Files both sides changed, as the last refresh read them: each
     /// waits for the user to pick a side.
     pub conflicts: Vec<ConflictedFile>,
+    /// The active repository's stashes, tags and remotes, as the last
+    /// refresh read them, for the Manage tab.
+    pub stashes: Vec<StashInfo>,
+    pub tags: Vec<TagInfo>,
+    pub remotes: Vec<RemoteInfo>,
+    /// Manage tab form fields.
+    pub manage_stash_message: String,
+    pub manage_stash_untracked: bool,
+    pub manage_tag_name: String,
+    pub manage_tag_message: String,
+    pub manage_remote_name: String,
+    pub manage_remote_url: String,
+    /// The remote being renamed: the name field holds its new name.
+    pub manage_rename_from: Option<String>,
     pub jobs: JobQueue,
     /// The window asked to close while jobs ran; it closes once they are
     /// done and their results are applied.
@@ -77,6 +93,8 @@ pub enum GitBottomTab {
     Log,
     /// Every repository, clone/open-folder, and the remote setup.
     Repositories,
+    /// Stashes, tags and every remote of the active repository.
+    Manage,
 }
 
 impl GitPanel {
@@ -403,6 +421,11 @@ pub enum GitJob {
         repo: String,
         commit: String,
     },
+    /// One Manage-tab action (stash, tag or remote) on `repo`.
+    Manage {
+        repo: String,
+        action: ManageAction,
+    },
     /// Add the folder at `path`, making it a repository first if `init`.
     AddFolder {
         path: PathBuf,
@@ -411,6 +434,40 @@ pub enum GitJob {
     Clone {
         url: String,
     },
+}
+
+/// One stash, tag or remote operation from the Manage tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManageAction {
+    StashPush {
+        message: String,
+        include_untracked: bool,
+        identity: GitIdentity,
+    },
+    StashApply(usize),
+    StashPop(usize),
+    StashDrop(usize),
+    CreateTag {
+        name: String,
+        message: Option<String>,
+        identity: GitIdentity,
+    },
+    DeleteTag(String),
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    SetRemoteUrl {
+        name: String,
+        url: String,
+    },
+    RenameRemote {
+        old: String,
+        new: String,
+    },
+    RemoveRemote(String),
+    FetchRemote(String),
+    PushRemote(String),
 }
 
 #[cfg(test)]

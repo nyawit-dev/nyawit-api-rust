@@ -14,6 +14,7 @@ mod error;
 mod files;
 mod history;
 mod identity;
+mod manage;
 mod remote;
 mod secrets;
 mod staging;
@@ -39,6 +40,11 @@ pub use history::{
     working_diff,
 };
 pub use identity::{default_identity, resolve_identity};
+pub use manage::{
+    RemoteInfo, StashInfo, TagInfo, add_remote, create_tag, delete_tag, fetch_remote, list_remotes,
+    list_stashes, list_tags, push_remote, remove_remote, rename_remote, set_remote_url,
+    stash_apply, stash_drop, stash_pop, stash_push,
+};
 pub use remote::{clone_repo, fetch, pull, push, remote_url, set_remote};
 pub use secrets::keep_local_secrets;
 pub use staging::{commit_staged, discard_paths, stage_paths, unstage_paths};

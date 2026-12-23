@@ -33,6 +33,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
                 });
             }
         }
+        SidebarMsg::HistoryQueryChanged(query) => state.sidebar.history_query = query,
+        SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
+        SidebarMsg::HistoryPruned(days) => history::prune(state, days),
         SidebarMsg::DeleteAsked(_)
         | SidebarMsg::DeleteConfirmed
         | SidebarMsg::DeleteCancelled
@@ -42,6 +45,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::UndoExpired(_) => return delete::handle(state, msg),
         SidebarMsg::EnvironmentSelected(_)
         | SidebarMsg::EnvironmentCreated
+        | SidebarMsg::EnvironmentDuplicated(_)
+        | SidebarMsg::EnvironmentCompareOpened(..)
+        | SidebarMsg::EnvironmentCompareClosed
         | SidebarMsg::EnvironmentOpened(_)
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)

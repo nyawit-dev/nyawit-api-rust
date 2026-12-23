@@ -553,6 +553,12 @@ pub struct SidebarState {
     /// `coll_editing` is set: the main area holds one editor at a time.
     pub env_editing: Option<String>,
     pub env_edit_rows: Vec<VarRow>,
+    /// The environment the open one is compared against in the main
+    /// area, if any. Cleared when the editor closes or the compared
+    /// environment goes away.
+    pub env_compare: Option<String>,
+    /// The History panel's search text (method, URL or status).
+    pub history_query: String,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
@@ -609,6 +615,7 @@ impl SidebarState {
     pub fn close_environment_editor(&mut self) {
         self.env_editing = None;
         self.env_edit_rows.clear();
+        self.env_compare = None;
         self.coll_editing = None;
         self.coll_edit_rows.clear();
     }
@@ -743,6 +750,8 @@ impl Default for SidebarState {
             last_press: None,
             env_editing: None,
             env_edit_rows: Vec::new(),
+            env_compare: None,
+            history_query: String::new(),
             coll_editing: None,
             coll_edit_rows: Vec::new(),
             collapsed: false,

@@ -54,6 +54,88 @@ impl AppEnvironment {
     pub fn var_enabled(&self, name: &str) -> bool {
         self.var_meta.get(name).is_none_or(|meta| meta.enabled)
     }
+
+    /// Whether the named variable is marked secret here.
+    pub fn var_secret(&self, name: &str) -> bool {
+        self.var_meta.get(name).is_some_and(|meta| meta.secret)
+    }
+}
+
+/// How one variable stands between two environments being compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvDiffKind {
+    /// Same value (and enabled state) on both sides.
+    Same,
+    /// Present on both sides, value or enabled state differs.
+    Different,
+    /// Only in the first environment.
+    OnlyFirst,
+    /// Only in the second environment.
+    OnlySecond,
+}
+
+/// One row of [`compare_environments`]. Values are the stored ones;
+/// `secret` says the UI must mask them rather than show them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvDiff {
+    pub key: String,
+    pub kind: EnvDiffKind,
+    pub first: Option<String>,
+    pub second: Option<String>,
+    pub secret: bool,
+}
+
+/// Compares two environments variable by variable, sorted by key:
+/// what only one side has, what differs, and what already matches.
+/// Disabled variables still compare (a disabled variable is a choice
+/// worth seeing), and a difference in enabled state counts as
+/// different even when the values match.
+pub fn compare_environments(first: &AppEnvironment, second: &AppEnvironment) -> Vec<EnvDiff> {
+    let keys: std::collections::BTreeSet<&String> = first
+        .variables
+        .keys()
+        .chain(second.variables.keys())
+        .collect();
+    keys.into_iter()
+        .map(|key| {
+            let a = first.variables.get(key);
+            let b = second.variables.get(key);
+            let kind = match (a, b) {
+                (Some(_), None) => EnvDiffKind::OnlyFirst,
+                (None, Some(_)) => EnvDiffKind::OnlySecond,
+                (Some(x), Some(y))
+                    if x == y && first.var_enabled(key) == second.var_enabled(key) =>
+                {
+                    EnvDiffKind::Same
+                }
+                _ => EnvDiffKind::Different,
+            };
+            EnvDiff {
+                key: key.clone(),
+                kind,
+                first: a.cloned(),
+                second: b.cloned(),
+                secret: first.var_secret(key) || second.var_secret(key),
+            }
+        })
+        .collect()
+}
+
+/// The name a duplicate of `base` gets among `existing`: `base copy`,
+/// then `base copy 2`, `base copy 3`, … — the first that is free
+/// (compared case-insensitively, as environment files share a folder).
+pub fn duplicate_environment_name<'a>(
+    base: &str,
+    existing: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let taken: Vec<String> = existing.into_iter().map(str::to_lowercase).collect();
+    let mut candidate = format!("{base} copy");
+    let mut n = 2;
+    while taken.contains(&candidate.to_lowercase()) {
+        candidate = format!("{base} copy {n}");
+        n += 1;
+    }
+    candidate
 }
 
 /// The id of the global-scope environment: an ordinary
@@ -284,6 +366,68 @@ mod tests {
             var_meta: BTreeMap::new(),
             extends: None,
         }
+    }
+
+    #[test]
+    fn comparing_names_every_kind_of_difference() {
+        let mut a = env(
+            "a",
+            "Staging",
+            &[("same", "1"), ("diff", "x"), ("only_a", "y"), ("tok", "s1")],
+            false,
+        );
+        let mut b = env(
+            "b",
+            "Production",
+            &[("same", "1"), ("diff", "z"), ("only_b", "w"), ("tok", "s2")],
+            false,
+        );
+        a.var_meta.insert(
+            "tok".into(),
+            EnvVarMeta {
+                secret: true,
+                ..Default::default()
+            },
+        );
+        b.var_meta.insert(
+            "same".into(),
+            EnvVarMeta {
+                enabled: false,
+                ..Default::default()
+            },
+        );
+        let diffs = compare_environments(&a, &b);
+        let kinds: Vec<(&str, EnvDiffKind)> =
+            diffs.iter().map(|d| (d.key.as_str(), d.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("diff", EnvDiffKind::Different),
+                ("only_a", EnvDiffKind::OnlyFirst),
+                ("only_b", EnvDiffKind::OnlySecond),
+                // Same value, but disabled on one side: still a difference.
+                ("same", EnvDiffKind::Different),
+                ("tok", EnvDiffKind::Different),
+            ]
+        );
+        assert!(diffs.last().unwrap().secret, "secret is flagged for masking");
+        assert_eq!(diffs[1].second, None);
+    }
+
+    #[test]
+    fn duplicate_names_step_until_free() {
+        assert_eq!(
+            duplicate_environment_name("Staging", ["Staging"]),
+            "Staging copy"
+        );
+        assert_eq!(
+            duplicate_environment_name("Staging", ["Staging", "staging COPY"]),
+            "Staging copy 2"
+        );
+        assert_eq!(
+            duplicate_environment_name("Staging", ["Staging copy", "Staging copy 2"]),
+            "Staging copy 3"
+        );
     }
 
     fn collection_vars(vars: &[(&str, &str)]) -> BTreeMap<String, String> {

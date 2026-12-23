@@ -286,6 +286,10 @@ fn navigates_to_request(message: &Message) -> bool {
                 | RequestMsg::NewTabOf(_)
                 | RequestMsg::CloseTab(_)
                 | RequestMsg::CloseCurrentTab
+                | RequestMsg::DuplicateTab(_)
+                | RequestMsg::CloseOtherTabs(_)
+                | RequestMsg::CloseTabsToRight(_)
+                | RequestMsg::ReopenClosedTab
         ) | Message::Sidebar(SidebarMsg::RequestOpened(_) | SidebarMsg::HistoryEntryOpened(_))
             | Message::App(AppMsg::FocusUrlBar)
     )

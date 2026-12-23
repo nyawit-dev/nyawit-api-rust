@@ -690,6 +690,7 @@ fn bench_shutdown() {
             TabManager {
                 tabs: Vec::new(),
                 active: 0,
+                closed: Vec::new(),
             },
         );
         timed(s, "teardown: drop tabs", || drop(tabs));

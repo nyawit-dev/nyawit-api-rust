@@ -295,11 +295,23 @@ pub enum SidebarMsg {
     /// The entry `HistoryEntryOpened` asked for; `None` when it was deleted meanwhile.
     HistoryRequestLoaded(Result<Option<Box<crate::domain::history::HistoryEntry>>, String>),
     ClearHistory,
+    /// The History panel's search text.
+    HistoryQueryChanged(String),
+    /// Delete the one history entry with this id.
+    HistoryEntryDeleted(String),
+    /// Delete history entries older than this many days.
+    HistoryPruned(u32),
     FolderDialog(FolderDialogMsg),
     /// Make the environment with this id the active one (resolution).
     EnvironmentSelected(String),
     EnvironmentCreated,
     EnvironmentDeleted(String),
+    /// Duplicate the environment with this id as "<name> copy".
+    EnvironmentDuplicated(String),
+    /// Compare the first environment against the second in the main area.
+    EnvironmentCompareOpened(String, String),
+    /// Leave the comparison, back to editing.
+    EnvironmentCompareClosed,
     /// Open the environment with this id in the main-area variables
     /// editor (the sidebar list only selects; it never expands inline).
     EnvironmentOpened(String),
@@ -675,6 +687,19 @@ pub enum RequestMsg {
     /// closes once that confirms.
     SaveAndCloseTab,
     SwitchTab(usize),
+    /// Pin or unpin the tab with this id (pinned tabs group first and
+    /// survive Close Others / Close to the Right).
+    TogglePinTab(String),
+    /// Duplicate the tab with this id as a new unsaved draft after it.
+    DuplicateTab(String),
+    /// Close every tab but this one and the pinned ones.
+    CloseOtherTabs(String),
+    /// Close the unpinned tabs after this one.
+    CloseTabsToRight(String),
+    /// Move the tab with this id one place left (-1) or right (+1).
+    MoveTab(String, i8),
+    /// Reopen the most recently closed tab.
+    ReopenClosedTab,
     // Actions
     Send,
     Abort,
@@ -1226,6 +1251,27 @@ pub enum GitMsg {
     /// The workspace folder was pulled from git; reload it from its files.
     WorkspacePulled(String),
     HistorySearchChanged(String),
+    // Manage tab: stashes, tags, remotes.
+    ManageStashMessageChanged(String),
+    ManageStashUntrackedToggled,
+    ManageStashPush,
+    ManageStashApply(usize),
+    ManageStashPop(usize),
+    ManageStashDrop(usize),
+    ManageTagNameChanged(String),
+    ManageTagMessageChanged(String),
+    ManageCreateTag,
+    ManageDeleteTag(String),
+    ManageRemoteNameChanged(String),
+    ManageRemoteUrlChanged(String),
+    ManageAddRemote,
+    ManageSaveRemoteUrl,
+    /// Start renaming this remote: the name field takes the new name.
+    ManageRenameRemoteStarted(String),
+    ManageRenameRemoteConfirmed,
+    ManageRemoveRemote(String),
+    ManageFetchRemote(String),
+    ManagePushRemote(String),
     Done(String),
     Error(String),
 }
@@ -1266,6 +1312,10 @@ pub struct GitView {
     pub identity: Option<crate::services::vcs::GitIdentity>,
     /// Files both sides changed in the active repository.
     pub conflicts: Vec<crate::services::vcs::ConflictedFile>,
+    /// The Manage tab's lists for the active repository.
+    pub stashes: Vec<crate::services::vcs::StashInfo>,
+    pub tags: Vec<crate::services::vcs::TagInfo>,
+    pub remotes: Vec<crate::services::vcs::RemoteInfo>,
 }
 
 #[derive(Debug, Clone)]

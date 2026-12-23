@@ -16,6 +16,7 @@
 
 pub(crate) mod bottom;
 pub(crate) mod changes;
+mod manage;
 mod prompts;
 mod repos;
 

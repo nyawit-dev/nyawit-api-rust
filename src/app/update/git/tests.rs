@@ -485,6 +485,9 @@ fn results_for_another_repository_or_an_earlier_switch_are_dropped() {
             warnings: vec![format!("from {repo}")],
             identity: None,
             conflicts: Vec::new(),
+            stashes: Vec::new(),
+            tags: Vec::new(),
+            remotes: Vec::new(),
         }))
     };
     let before = state.git.generation;
@@ -754,6 +757,9 @@ fn a_loaded_view_brings_the_repositorys_identity_without_touching_settings() {
         warnings: Vec::new(),
         identity: Some(identity("Work Ada", "ada@work.invalid")),
         conflicts: Vec::new(),
+            stashes: Vec::new(),
+            tags: Vec::new(),
+            remotes: Vec::new(),
     };
     settle(&mut state, GitMsg::Loaded(Box::new(view)));
     assert_eq!(
@@ -1429,6 +1435,9 @@ fn a_refresh_never_rebuilds_a_diff_with_unsaved_edits() {
             warnings: Vec::new(),
             identity: None,
             conflicts: Vec::new(),
+            stashes: Vec::new(),
+            tags: Vec::new(),
+            remotes: Vec::new(),
         })),
     );
     settle(

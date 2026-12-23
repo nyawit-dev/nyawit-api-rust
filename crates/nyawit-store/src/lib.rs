@@ -34,7 +34,10 @@ pub use data_dir::{
     open_app_data_with_state,
 };
 pub use file_store::FileStore;
-pub use file_store::{back_up_session, history_entry, history_summaries, session_array_len};
+pub use file_store::{
+    back_up_session, delete_history_entry, history_entry, history_summaries, prune_history,
+    session_array_len,
+};
 pub use thread::StoreThread;
 pub use workspaces::{
     DEFAULT_WORKSPACE_NAME, REGISTRY_FILE, WorkspaceError, WorkspaceInfo, WorkspaceRegistry,

@@ -3,7 +3,7 @@
 mod model;
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use rust_i18n::t;
@@ -11,7 +11,8 @@ use rust_i18n::t;
 use crate::app::AppState;
 use crate::message::{Message, RequestMsg, SidebarMsg};
 use crate::ui::components::button::{Size, Variant, button, button_with_icon};
-use crate::ui::components::{hairline, scroll, tooltip};
+use crate::ui::components::icon_button::{IconSize, icon_button};
+use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::sidebar::collections::METHOD_COLUMN;
 use crate::ui::theme::{
@@ -20,18 +21,61 @@ use crate::ui::theme::{
     line,
 };
 
-pub use model::{HistoryCache, split_url};
+pub use model::{HistoryCache, matches_query, split_url};
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
-    let body = if state.history.is_empty() {
-        empty_state(t)
-    } else {
+    if state.history.is_empty() && state.sidebar.history_query.is_empty() {
+        return column![header(state, t), hairline(t), empty_state(t)]
+            .height(Length::Fill)
+            .into();
+    }
+    column![
+        header(state, t),
+        hairline(t),
+        search_row(state, t),
+        hairline(t),
         list(state, t)
+    ]
+    .height(Length::Fill)
+    .into()
+}
+
+/// Search (method, URL or status) plus the retention action: delete
+/// everything older than 30 days, beside the count it acts on.
+fn search_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let query = &state.sidebar.history_query;
+    let shown = state
+        .history
+        .iter()
+        .filter(|entry| model::matches_query(entry, query.trim()))
+        .count();
+    let count = if query.trim().is_empty() {
+        format!("{} entries", state.history.len())
+    } else {
+        format!("{shown} of {}", state.history.len())
     };
-    column![header(state, t), hairline(t), body]
-        .height(Length::Fill)
-        .into()
+    let search = text_input("Search method, URL or status", query)
+        .on_input(|value| Message::Sidebar(SidebarMsg::HistoryQueryChanged(value)))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 2.0, SPACE_MD])
+        .style(move |_, status| field::field(t, status));
+    let prune = button(t, "Older than 30 days", Variant::Ghost, Size::Compact)
+        .on_press(Message::Sidebar(SidebarMsg::HistoryPruned(30)));
+    container(
+        column![
+            search,
+            row![
+                text(count).size(TEXT_CAPTION).color(t.text_muted),
+                Space::new().width(Length::Fill),
+                tooltip::tooltip(t, prune, "Delete history older than 30 days", None),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(SPACE_XS),
+    )
+    .padding([SPACE_MD, SPACE_LG])
+    .into()
 }
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
@@ -73,6 +117,15 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
 fn list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let mut cache = state.sidebar.history_cache.borrow_mut();
     let lines = cache.sync(state);
+    if lines.is_empty() {
+        return container(
+            text("No history matches the search")
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        )
+        .padding([SPACE_XL, SPACE_LG])
+        .into();
+    }
     let rows = lines.iter().map(|line| match line {
         model::Line::Day(label) => day_header(t, label),
         model::Line::Entry(entry) => entry_row(t, entry),
@@ -148,7 +201,24 @@ fn entry_row(t: &'static Tokens, entry: &model::EntryLine) -> Element<'static, M
                 ..Default::default()
             }
         });
-    tooltip::tooltip(t, open, entry.summary.clone(), None)
+    let delete = tooltip::tooltip(
+        t,
+        icon_button(t, icons::trash(), IconSize::Small).on_press(Message::Sidebar(
+            SidebarMsg::HistoryEntryDeleted(entry.id.clone()),
+        )),
+        "Delete this entry",
+        None,
+    );
+    row![
+        tooltip::tooltip(t, open, entry.summary.clone(), None),
+        delete,
+    ]
+    .align_y(Alignment::Center)
+    .padding(Padding {
+        right: SPACE_XS,
+        ..Padding::ZERO
+    })
+    .into()
 }
 
 fn empty_state(t: &'static Tokens) -> Element<'static, Message> {

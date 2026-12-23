@@ -703,6 +703,7 @@ pub(crate) fn tabs_from_session(
     let mut tabs = TabManager {
         tabs: restored,
         active,
+        closed: Vec::new(),
     };
     for tab in &mut tabs.tabs {
         crate::app::tree::relink_tab(requests, tab);

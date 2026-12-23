@@ -16,7 +16,7 @@ use crate::ui::theme::{
     RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_CAPTION, TEXT_SM, Tokens, UI_FONT_MEDIUM,
 };
 
-use super::{changes, repos};
+use super::{changes, manage, repos};
 
 const HEADER_HEIGHT: f32 = 34.0;
 
@@ -31,6 +31,7 @@ pub fn view(state: &AppState) -> Option<Element<'_, Message>> {
             iced::widget::responsive(move |size| changes::history(state, t, size.width)).into()
         }
         GitBottomTab::Repositories => repos::repositories(state, t),
+        GitBottomTab::Manage => manage::view(state, t),
     };
     let height = clamp_git_log_height(state.git.log_height.unwrap_or(GIT_LOG_DEFAULT_HEIGHT));
     // The top edge is the drag handle (it draws the hairline itself),
@@ -64,6 +65,7 @@ fn header<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
             GitBottomTab::Repositories,
             state.git.bottom_tab
         ),
+        tab(t, "Manage", GitBottomTab::Manage, state.git.bottom_tab),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);

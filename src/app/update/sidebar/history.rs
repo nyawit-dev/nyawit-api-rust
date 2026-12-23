@@ -54,6 +54,44 @@ fn open_as_draft(state: &mut AppState, entry: &HistoryEntry) {
     state.tabs.reveal_active();
 }
 
+/// Deletes one entry from the list and the store.
+pub(super) fn delete(state: &mut AppState, id: &str) {
+    state.history.retain(|entry| entry.id != id);
+    if let Some(store) = &state.store {
+        let id = id.to_owned();
+        store.write_with(
+            move |store| {
+                storage::delete_history_entry(store, &id).map_err(StoreError::new)?;
+                Ok(())
+            },
+            |e| Message::App(crate::message::AppMsg::StoreFailed(e)),
+        );
+    }
+}
+
+/// Deletes entries older than `days` days from the list and the store,
+/// reporting how many went.
+pub(super) fn prune(state: &mut AppState, days: u32) {
+    let cutoff = nyawit_core::time::now_millis() - i64::from(days) * 24 * 60 * 60 * 1000;
+    let before = state.history.len();
+    state.history.retain(|entry| entry.timestamp >= cutoff);
+    let removed = before - state.history.len();
+    if let Some(store) = &state.store {
+        store.write_with(
+            move |store| {
+                storage::prune_history(store, cutoff).map_err(StoreError::new)?;
+                Ok(())
+            },
+            |e| Message::App(crate::message::AppMsg::StoreFailed(e)),
+        );
+    }
+    state.status_message = Some(match removed {
+        0 => format!("No history older than {days} days"),
+        1 => "Deleted 1 history entry".to_owned(),
+        n => format!("Deleted {n} history entries"),
+    });
+}
+
 fn omitted_note(part: &OmittedPart) -> String {
     let size = human_size(usize::try_from(part.bytes).unwrap_or(usize::MAX));
     match &part.what {
@@ -222,5 +260,83 @@ mod tests {
                 size(2048)
             ))
         );
+    }
+
+    #[test]
+    fn deleting_one_entry_leaves_the_rest_in_list_and_store() {
+        let (mut state, _dir) = app();
+        let mut first = nyawit_testkit::history_entry();
+        first.id = "hist-a".into();
+        let mut second = nyawit_testkit::history_entry();
+        second.id = "hist-b".into();
+        recorded(&mut state, &first);
+        recorded(&mut state, &second);
+
+        let _ = send(
+            &mut state,
+            SidebarMsg::HistoryEntryDeleted("hist-a".into()),
+        );
+        assert_eq!(
+            state
+                .history
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["hist-b"]
+        );
+        let stored = crate::services::storage::history_summaries(&state.db(), 10).unwrap();
+        assert_eq!(
+            stored.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["hist-b"],
+            "the store write landed too"
+        );
+    }
+
+    #[test]
+    fn pruning_removes_only_entries_older_than_the_cutoff() {
+        let (mut state, _dir) = app();
+        let now = nyawit_core::time::now_millis();
+        let mut old = nyawit_testkit::history_entry();
+        old.id = "hist-old".into();
+        old.timestamp = now - 40 * 24 * 60 * 60 * 1000;
+        let mut fresh = nyawit_testkit::history_entry();
+        fresh.id = "hist-fresh".into();
+        fresh.timestamp = now;
+        recorded(&mut state, &old);
+        recorded(&mut state, &fresh);
+
+        let _ = send(&mut state, SidebarMsg::HistoryPruned(30));
+        assert_eq!(
+            state
+                .history
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["hist-fresh"]
+        );
+        assert_eq!(
+            state.status_message.as_deref(),
+            Some("Deleted 1 history entry")
+        );
+        let stored = crate::services::storage::history_summaries(&state.db(), 10).unwrap();
+        assert_eq!(stored.len(), 1);
+    }
+
+    #[test]
+    fn search_matches_method_url_and_status_word_by_word() {
+        let (mut state, _dir) = app();
+        let entry = nyawit_testkit::history_entry();
+        recorded(&mut state, &entry);
+        let summary = &state.history[0];
+        assert!(crate::ui::sidebar::history::matches_query(summary, "post products"));
+        assert!(crate::ui::sidebar::history::matches_query(summary, "201"));
+        assert!(!crate::ui::sidebar::history::matches_query(summary, "get"));
+        assert!(crate::ui::sidebar::history::matches_query(summary, ""));
+
+        let _ = send(
+            &mut state,
+            SidebarMsg::HistoryQueryChanged("products".into()),
+        );
+        assert_eq!(state.sidebar.history_query, "products");
     }
 }

@@ -110,6 +110,9 @@ fn refresh_inner(
         warnings: Vec::new(),
         identity: None,
         conflicts: Vec::new(),
+        stashes: Vec::new(),
+        tags: Vec::new(),
+        remotes: Vec::new(),
     };
     for repo in repos {
         if repo.id == repos::LOCAL_ID
@@ -146,6 +149,9 @@ fn refresh_inner(
                     };
                     view.identity = vcs::resolve_identity(&repo.path);
                     view.conflicts = vcs::conflicts(&repo.path).unwrap_or_default();
+                    view.stashes = vcs::list_stashes(&repo.path).unwrap_or_default();
+                    view.tags = vcs::list_tags(&repo.path).unwrap_or_default();
+                    view.remotes = vcs::list_remotes(&repo.path).unwrap_or_default();
                     view.status = Some(status);
                 }
                 health
@@ -435,6 +441,93 @@ pub(super) fn resolve_conflict(
 pub(super) fn pull_workspace(path: &Path) -> GitMsg {
     match vcs::pull(path) {
         Ok(summary) => GitMsg::WorkspacePulled(summary),
+        Err(e) => error(&e),
+    }
+}
+
+/// One Manage-tab action against the repository at `path`, returning
+/// the status line for it. Stash push/apply/pop change the working
+/// tree; the callers below reload the app from it afterwards.
+fn manage_dispatch(
+    path: &Path,
+    action: &crate::state::git::ManageAction,
+) -> Result<String, GitError> {
+    use crate::state::git::ManageAction as A;
+    match action {
+        A::StashPush {
+            message,
+            include_untracked,
+            identity,
+        } => vcs::stash_push(path, identity, message, *include_untracked)
+            .map(|_| "Stashed the working tree".to_owned()),
+        A::StashApply(index) => {
+            vcs::stash_apply(path, *index).map(|()| format!("Applied stash@{{{index}}}"))
+        }
+        A::StashPop(index) => {
+            vcs::stash_pop(path, *index).map(|()| format!("Popped stash@{{{index}}}"))
+        }
+        A::StashDrop(index) => {
+            vcs::stash_drop(path, *index).map(|()| format!("Dropped stash@{{{index}}}"))
+        }
+        A::CreateTag {
+            name,
+            message,
+            identity,
+        } => vcs::create_tag(path, name, message.as_deref(), identity)
+            .map(|()| format!("Created tag {name}")),
+        A::DeleteTag(name) => vcs::delete_tag(path, name).map(|()| format!("Deleted tag {name}")),
+        A::AddRemote { name, url } => {
+            vcs::add_remote(path, name, url).map(|()| format!("Added remote {name}"))
+        }
+        A::SetRemoteUrl { name, url } => {
+            vcs::set_remote_url(path, name, url).map(|()| format!("Saved {name}'s URL"))
+        }
+        A::RenameRemote { old, new } => {
+            vcs::rename_remote(path, old, new).map(|()| format!("Renamed {old} to {new}"))
+        }
+        A::RemoveRemote(name) => {
+            vcs::remove_remote(path, name).map(|()| format!("Removed remote {name}"))
+        }
+        A::FetchRemote(name) => vcs::fetch_remote(path, name).map(|_| format!("Fetched {name}")),
+        A::PushRemote(name) => vcs::push_remote(path, name).map(|_| format!("Pushed to {name}")),
+    }
+}
+
+/// Whether the action rewrites working-tree files the app must reload.
+fn manage_changes_tree(action: &crate::state::git::ManageAction) -> bool {
+    use crate::state::git::ManageAction as A;
+    matches!(action, A::StashPush { .. } | A::StashApply(_) | A::StashPop(_))
+}
+
+/// Manage action on a folder repository: its files are the saved form,
+/// so a stash that rewrites them reloads the workspace from disk.
+pub(super) fn manage_folder(path: &Path, action: crate::state::git::ManageAction) -> GitMsg {
+    match manage_dispatch(path, &action) {
+        Ok(label) if manage_changes_tree(&action) => GitMsg::WorkspacePulled(label),
+        Ok(label) => GitMsg::Done(label),
+        Err(e) => error(&e),
+    }
+}
+
+/// Manage action on a JSON-tree repository. A stash push writes the
+/// saved tree first (so what is stashed is what the panel showed),
+/// and any stash that rewrites the tree syncs the app back from it —
+/// otherwise the next refresh would write the old collections over
+/// the stash's result and silently undo it.
+pub(super) fn manage_tree(
+    repo: String,
+    tree: Tree,
+    action: crate::state::git::ManageAction,
+) -> GitMsg {
+    use crate::state::git::ManageAction as A;
+    if matches!(action, A::StashPush { .. })
+        && let Err(e) = tree.write()
+    {
+        return error(&e);
+    }
+    match manage_dispatch(&tree.path, &action) {
+        Ok(label) if manage_changes_tree(&action) => synced(repo, tree, label),
+        Ok(label) => GitMsg::Done(label),
         Err(e) => error(&e),
     }
 }
