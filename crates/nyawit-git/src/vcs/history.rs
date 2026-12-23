@@ -631,9 +631,9 @@ pub fn restore_file(data_dir: &Path, commit_id: &str, path: &str) -> Result<bool
         let inside = canonical_parent
             .strip_prefix(&canonical_root)
             .is_ok_and(|inside| {
-                !inside.components().any(|c| {
-                    matches!(c, std::path::Component::Normal(part) if part == ".git")
-                })
+                !inside
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::Normal(part) if part == ".git"))
             });
         if inside {
             Ok(())

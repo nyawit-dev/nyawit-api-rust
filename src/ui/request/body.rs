@@ -333,8 +333,8 @@ fn graphql_view<'a>(
         // Always a stack: swapping editor ↔ stack when the
         // completion menu opens would rebuild the editor's widget
         // state and drop its focus mid-typing.
-        let popup: Element<Message> = completion_popup(tab, t)
-            .unwrap_or_else(|| Space::new().width(0).height(0).into());
+        let popup: Element<Message> =
+            completion_popup(tab, t).unwrap_or_else(|| Space::new().width(0).height(0).into());
         let query: Element<Message> = stack![query_editor, popup].into();
         let variables_editor: Element<Message> = variables::nyawit_editor(
             tab.graphql_variables_editor
@@ -346,7 +346,11 @@ fn graphql_view<'a>(
         );
         let narrow = size.width < 560.0;
         let fetch_label = if tab.gql_fetching {
-            if narrow { "Fetching…" } else { "Fetching schema…" }
+            if narrow {
+                "Fetching…"
+            } else {
+                "Fetching schema…"
+            }
         } else if tab.gql_schema.is_some() {
             if narrow { "Refetch" } else { "Refetch schema" }
         } else if narrow {

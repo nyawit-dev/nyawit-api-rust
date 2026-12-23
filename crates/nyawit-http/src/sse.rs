@@ -569,8 +569,7 @@ async fn sse_run(
         }
         failures += 1;
         total_reconnects += 1;
-        let delay = (total_reconnects
-            <= nyawit_core::retry::RetryPolicy::MAX_TOTAL_RECONNECTS)
+        let delay = (total_reconnects <= nyawit_core::retry::RetryPolicy::MAX_TOTAL_RECONNECTS)
             .then(|| policy.delay_after(failures, retry_hint, seed))
             .flatten();
         let Some(delay) = delay else {

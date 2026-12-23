@@ -297,13 +297,11 @@ pub async fn run_collection(
     // collection, across requests and iterations: the next
     // request's scope and `{{variable}}` layers read these, and
     // the caller persists them at the end.
-    let mut collection_variables: Vec<(
-        String,
-        std::collections::BTreeMap<String, String>,
-    )> = collections
-        .iter()
-        .map(|c| (c.collection.id.clone(), c.collection.variables.clone()))
-        .collect();
+    let mut collection_variables: Vec<(String, std::collections::BTreeMap<String, String>)> =
+        collections
+            .iter()
+            .map(|c| (c.collection.id.clone(), c.collection.variables.clone()))
+            .collect();
     // Runtime variables (`bru.setVar`) as the scripts leave them.
     // They overlay each request's resolution view, but they are
     // never written back into the active environment: that leak
@@ -1390,7 +1388,10 @@ mod tests {
         // persist; the deleted env var stays deleted; the runtime
         // variable never enters the environment to be saved.
         assert_eq!(
-            run.collection_variables[0].1.get("coll").map(String::as_str),
+            run.collection_variables[0]
+                .1
+                .get("coll")
+                .map(String::as_str),
             Some("from-first")
         );
         let env = run.env.expect("the env comes back");

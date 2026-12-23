@@ -305,10 +305,7 @@ fn variable_names(text: &str) -> Vec<String> {
 }
 
 /// The hover message every field publishes: a hit, or leaving.
-pub fn hover_message(
-    hit: Option<VariableHoverHit>,
-    left: Option<VariableHoverHit>,
-) -> Message {
+pub fn hover_message(hit: Option<VariableHoverHit>, left: Option<VariableHoverHit>) -> Message {
     Message::Variable(VariableMsg::Hovered { hit, left })
 }
 
@@ -816,8 +813,7 @@ fn measure(text: &str, font: Font, size: f32) -> f32 {
 
 type DrawFn<'a> = Box<dyn Fn(&mut iced::Renderer, Rectangle) + 'a>;
 type SpansFn<'a> = Box<dyn Fn(Rectangle) -> Vec<HoverSpan> + 'a>;
-type HoverFn<'a, M> =
-    Box<dyn Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a>;
+type HoverFn<'a, M> = Box<dyn Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a>;
 
 struct Hover<'a, M> {
     spans: SpansFn<'a>,

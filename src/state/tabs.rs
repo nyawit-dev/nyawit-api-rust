@@ -3395,7 +3395,9 @@ impl TabManager {
         let mut snap = self.closed.remove(index);
         if let Some((collection_id, request_id)) = &snap.saved_as
             && let Some(idx) = self.tabs.iter().position(|t| {
-                t.saved_as.as_ref().is_some_and(|(c, r)| c == collection_id && r == request_id)
+                t.saved_as
+                    .as_ref()
+                    .is_some_and(|(c, r)| c == collection_id && r == request_id)
             })
         {
             self.switch_to(idx);
@@ -4752,15 +4754,27 @@ mod session_round_trip_tests {
         tabs.tabs[2].modified = true;
         let d = tabs.tabs[3].id.clone();
         let (closed, dirty) = tabs.close_to_left(&d);
-        assert_eq!((closed, dirty.len()), (1, 1), "pinned a stays, dirty c prompts");
+        assert_eq!(
+            (closed, dirty.len()),
+            (1, 1),
+            "pinned a stays, dirty c prompts"
+        );
         assert_eq!(urls(&tabs), ["https://a", "https://c", "https://d"]);
 
         let (closed, dirty) = tabs.close_saved();
-        assert_eq!((closed, dirty.len()), (2, 0), "saved tabs close, dirty stays");
+        assert_eq!(
+            (closed, dirty.len()),
+            (2, 0),
+            "saved tabs close, dirty stays"
+        );
         assert_eq!(urls(&tabs), ["https://c"]);
 
         let (closed, dirty) = tabs.close_all();
-        assert_eq!((closed, dirty.len()), (0, 1), "even Close All prompts for dirty");
+        assert_eq!(
+            (closed, dirty.len()),
+            (0, 1),
+            "even Close All prompts for dirty"
+        );
         tabs.tabs[0].modified = false;
         let (closed, _) = tabs.close_all();
         assert_eq!(closed, 1);

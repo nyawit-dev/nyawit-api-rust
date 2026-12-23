@@ -557,13 +557,11 @@ pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut probe = joined.as_path();
     loop {
         if let Ok(canonical) = fs::canonicalize(probe) {
-            let inside = canonical
-                .strip_prefix(&canonical_root)
-                .is_ok_and(|inside| {
-                    !inside
-                        .components()
-                        .any(|c| matches!(c, Component::Normal(part) if is_git_component(part)))
-                });
+            let inside = canonical.strip_prefix(&canonical_root).is_ok_and(|inside| {
+                !inside
+                    .components()
+                    .any(|c| matches!(c, Component::Normal(part) if is_git_component(part)))
+            });
             if !inside {
                 return Err(format!(
                     "path '{relative}' leaves the collection and is refused"
@@ -593,7 +591,10 @@ fn is_managed_output(relative: &Path) -> bool {
     {
         return true;
     }
-    let Some(name) = relative.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()) else {
+    let Some(name) = relative
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+    else {
         return true;
     };
     if matches!(

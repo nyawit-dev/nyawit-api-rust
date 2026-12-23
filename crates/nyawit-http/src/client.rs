@@ -355,9 +355,8 @@ fn env_proxies_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<Proxy
         ),
     ] {
         if let Some((name, url)) = first_env(&lookup, names) {
-            let proxy = make(url).map_err(|_| {
-                format!("invalid proxy in the {name} environment variable")
-            })?;
+            let proxy = make(url)
+                .map_err(|_| format!("invalid proxy in the {name} environment variable"))?;
             proxies.push(proxy.no_proxy(NoProxy::from_string(&bypass)));
         }
     }
@@ -425,12 +424,15 @@ mod tests {
         assert!(!err.contains("s3cret"), "password leaked: {err}");
         // Unset and empty variables are simply no proxy.
         assert!(env_proxies_from(|_| None).unwrap().is_empty());
-        assert!(env_proxies_from(|_| Some(String::new()))
-            .unwrap()
-            .is_empty());
+        assert!(
+            env_proxies_from(|_| Some(String::new()))
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
-            env_proxies_from(|name| (name == "ALL_PROXY")
-                .then(|| "http://127.0.0.1:8080".to_owned()))
+            env_proxies_from(
+                |name| (name == "ALL_PROXY").then(|| "http://127.0.0.1:8080".to_owned())
+            )
             .unwrap()
             .len(),
             1

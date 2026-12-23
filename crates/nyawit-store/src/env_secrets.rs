@@ -155,9 +155,7 @@ pub fn load(state_root: &Path) -> Result<Vec<EnvSecret>, String> {
                     Some(other) => Version::Other(other),
                     None => Version::NonInteger,
                 },
-                None if !envelope_shaped && object.contains_key("secrets") => {
-                    Version::LegacyPlain
-                }
+                None if !envelope_shaped && object.contains_key("secrets") => Version::LegacyPlain,
                 None => Version::Missing,
             }
         }

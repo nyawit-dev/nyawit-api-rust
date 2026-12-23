@@ -234,7 +234,9 @@ pub fn insert_collection(state: &mut AppState, imported: ImportedCollection) {
             // and variable descriptions included — leaving the old
             // ones behind made the replaced collection keep
             // settings the import had changed or removed.
-            existing.variable_descriptions.clone_from(&col.variable_descriptions);
+            existing
+                .variable_descriptions
+                .clone_from(&col.variable_descriptions);
             existing.defaults.clone_from(&col.defaults);
         }
     } else {
@@ -836,10 +838,11 @@ mod tests {
         let dir = crate::test_support::TempDir::new("insert-replace");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let mut first = crate::test_support::sample_collection();
-        first.collection.defaults.variables.insert(
-            "host".into(),
-            "https://old.example".into(),
-        );
+        first
+            .collection
+            .defaults
+            .variables
+            .insert("host".into(), "https://old.example".into());
         first
             .collection
             .variable_descriptions
@@ -849,10 +852,11 @@ mod tests {
 
         let mut second = crate::test_support::sample_collection();
         second.collection.id.clone_from(&id);
-        second.collection.defaults.variables.insert(
-            "host".into(),
-            "https://new.example".into(),
-        );
+        second
+            .collection
+            .defaults
+            .variables
+            .insert("host".into(), "https://new.example".into());
         second
             .collection
             .variable_descriptions

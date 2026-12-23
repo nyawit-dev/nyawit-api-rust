@@ -306,10 +306,10 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
                 let along = self.along(area, *position);
-                let (request_collapsed, response_collapsed) = self
-                    .collapse
-                    .as_ref()
-                    .map_or((false, false), |c| (c.request_collapsed, c.response_collapsed));
+                let (request_collapsed, response_collapsed) =
+                    self.collapse.as_ref().map_or((false, false), |c| {
+                        (c.request_collapsed, c.response_collapsed)
+                    });
                 let outcome = if self.collapse.is_some() {
                     drag_outcome(
                         along,

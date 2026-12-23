@@ -189,8 +189,7 @@ fn strip_tabs<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         let mut tabs = row![].height(TAB_STRIP_HEIGHT).align_y(Alignment::Center);
         if !state.tabs.shows_start() {
             for (i, tab) in state.tabs.tabs.iter().enumerate() {
-                let menu_open = state.chrome.open_menu
-                    == Some(MenuId::TabContext(tab.id.clone()));
+                let menu_open = state.chrome.open_menu == Some(MenuId::TabContext(tab.id.clone()));
                 tabs = tabs.push(tab_view(
                     tab,
                     i,
@@ -450,9 +449,12 @@ fn tab_actions<'a>(tab: &RequestTabState, has_closed: bool) -> Vec<Entry<'a, Mes
             .into(),
     );
     entries.push(
-        Item::new("Close other tabs", req(RequestMsg::CloseOtherTabs(id.clone())))
-            .icon(icons::close())
-            .into(),
+        Item::new(
+            "Close other tabs",
+            req(RequestMsg::CloseOtherTabs(id.clone())),
+        )
+        .icon(icons::close())
+        .into(),
     );
     entries.push(
         Item::new(

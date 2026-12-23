@@ -1328,25 +1328,22 @@ mod tests {
         let collection = crate::test_support::sample_collection();
         crate::app::tree::insert_collection(&mut state, collection);
         let id = state.collections[0].id.clone();
-        let env = |id: &str, name: &str, value: &str| {
-            crate::domain::environment::AppEnvironment {
-                id: id.into(),
-                name: name.into(),
-                variables: [("apiKey".to_owned(), value.to_owned())].into(),
-                is_active: false,
-                var_meta: Default::default(),
-                extends: None,
-            }
+        let env = |id: &str, name: &str, value: &str| crate::domain::environment::AppEnvironment {
+            id: id.into(),
+            name: name.into(),
+            variables: [("apiKey".to_owned(), value.to_owned())].into(),
+            is_active: false,
+            var_meta: Default::default(),
+            extends: None,
         };
         // Another collection's folder environment, secrets and all,
         // plus a workspace-global one that may ride along.
         state
             .environments
             .push(env("other-env", "Other", "other-secret-value"));
-        state.folder_environments.insert(
-            "other-env".into(),
-            dir.path().join("other-collection"),
-        );
+        state
+            .folder_environments
+            .insert("other-env".into(), dir.path().join("other-collection"));
         state
             .environments
             .push(env("global-env", "Globalish", "global-value"));

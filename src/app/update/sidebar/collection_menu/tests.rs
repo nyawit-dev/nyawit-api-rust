@@ -204,14 +204,16 @@ fn remove_closes_its_environments_and_refuses_dirty_tabs() {
     let collection_id = state.collections[0].id.clone();
     let root = state.folder_collections[&collection_id].clone();
     // A folder environment of this collection, and a dirty tab of it.
-    state.environments.push(crate::domain::environment::AppEnvironment {
-        id: "col-env".into(),
-        name: "ColEnv".into(),
-        variables: [("apiKey".to_owned(), "col-secret".to_owned())].into(),
-        is_active: false,
-        var_meta: Default::default(),
-        extends: None,
-    });
+    state
+        .environments
+        .push(crate::domain::environment::AppEnvironment {
+            id: "col-env".into(),
+            name: "ColEnv".into(),
+            variables: [("apiKey".to_owned(), "col-secret".to_owned())].into(),
+            is_active: false,
+            var_meta: Default::default(),
+            extends: None,
+        });
     state
         .folder_environments
         .insert("col-env".into(), root.clone());
@@ -223,7 +225,10 @@ fn remove_closes_its_environments_and_refuses_dirty_tabs() {
         .requests
         .insert(collection_id.clone(), vec![request.clone()]);
     state.tabs.open_request(&request);
-    state.tabs.active_tab_mut().set_url("https://x.io/changed".into());
+    state
+        .tabs
+        .active_tab_mut()
+        .set_url("https://x.io/changed".into());
     state.tabs.active_tab_mut().modified = true;
 
     send(
@@ -238,7 +243,10 @@ fn remove_closes_its_environments_and_refuses_dirty_tabs() {
 
     // Discard the edit; now the removal goes through and takes the
     // collection's environment with it (not left as a global).
-    state.tabs.active_tab_mut().set_url("https://x.io/health".into());
+    state
+        .tabs
+        .active_tab_mut()
+        .set_url("https://x.io/health".into());
     state.tabs.active_tab_mut().modified = false;
     send(
         &mut state,

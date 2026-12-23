@@ -307,16 +307,20 @@ pub fn rename_no_overwrite(part: &Path, dest: &Path) -> std::io::Result<PathBuf>
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("every numbered variant of {} already exists", dest.display()),
+        format!(
+            "every numbered variant of {} already exists",
+            dest.display()
+        ),
     ))
 }
 
 /// `report.pdf` at index 2 is `report-2.pdf`; a name with no
 /// extension just gains the suffix.
 fn numbered_sibling(dest: &Path, index: u32) -> PathBuf {
-    let stem = dest
-        .file_stem()
-        .map_or_else(|| "response".to_owned(), |s| s.to_string_lossy().into_owned());
+    let stem = dest.file_stem().map_or_else(
+        || "response".to_owned(),
+        |s| s.to_string_lossy().into_owned(),
+    );
     let name = match dest.extension() {
         Some(ext) => format!("{stem}-{index}.{}", ext.to_string_lossy()),
         None => format!("{stem}-{index}"),
@@ -1068,10 +1072,7 @@ mod tests {
 
     #[test]
     fn rename_no_overwrite_lands_beside_an_existing_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "nyawit-rename-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("nyawit-rename-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("report.pdf");

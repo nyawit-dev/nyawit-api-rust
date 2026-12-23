@@ -483,7 +483,7 @@ impl std::fmt::Debug for BruMigrationSummary {
 }
 
 /// Which side of a merge conflict wins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictChoice {
     Ours,
     Theirs,
@@ -568,7 +568,7 @@ pub enum AuthField {
 /// A click in the GraphQL completion menu. The keyboard side (arrows
 /// and Enter while the menu is up) is intercepted in the body handler
 /// and never travels as a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphQlOverlayMsg {
     /// Candidate `index` was clicked; it becomes active and is applied.
     Selected(usize),
@@ -1557,7 +1557,7 @@ pub enum PaletteMsg {
 
 // ── Import / Export ───────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClashChoice {
     Replace,
     Copy,
@@ -1824,7 +1824,7 @@ pub enum AppMsg {
 }
 
 /// Which buffer a background [`AppMsg::Formatted`] result should be written to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatTarget {
     RequestBody,
 }
@@ -1928,7 +1928,7 @@ pub enum McpPermission {
 }
 
 /// The individual TLS/connection settings, for `SettingsMsg::TlsOptionToggled`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TlsOption {
     AcceptInvalidCerts,
     Http1Only,

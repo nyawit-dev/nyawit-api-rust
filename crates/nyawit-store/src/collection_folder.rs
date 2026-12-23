@@ -449,12 +449,7 @@ pub enum CollectionFileKind {
 /// order. Hidden/VCS directories and `environments/` are skipped, as
 /// they are for requests.
 pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
-    fn collect(
-        dir: &Path,
-        root: &Path,
-        ignore: &[String],
-        out: &mut Vec<CollectionFileEntry>,
-    ) {
+    fn collect(dir: &Path, root: &Path, ignore: &[String], out: &mut Vec<CollectionFileEntry>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -554,8 +549,7 @@ pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
             if !doc["extensions"]["bruno"].is_object() {
                 doc["extensions"]["bruno"] = serde_json::json!({});
             }
-            doc["extensions"]["bruno"]["ignore"] =
-                serde_json::json!(["node_modules", ".git"]);
+            doc["extensions"]["bruno"]["ignore"] = serde_json::json!(["node_modules", ".git"]);
         }
         let Some(list) = doc
             .pointer_mut("/extensions/bruno/ignore")

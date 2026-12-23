@@ -318,17 +318,15 @@ fn runner_carries_collection_vars_and_keeps_runtime_vars_unpersisted() {
     assert_eq!(summary["passed"], json!(2), "{summary}");
     let seen: Vec<String> = paths.try_iter().collect();
     assert!(
-        seen.iter().any(|line| line.starts_with("GET /second/from-first ")),
+        seen.iter()
+            .any(|line| line.starts_with("GET /second/from-first ")),
         "{seen:?}"
     );
     // The collection variable persisted (write permission held);
     // the runtime variable and the env deletion did not touch
     // the environment file.
     let variables = call(&executor, "collection.variables", json!({"collection": c})).unwrap();
-    assert!(
-        variables.to_string().contains("from-first"),
-        "{variables}"
-    );
+    assert!(variables.to_string().contains("from-first"), "{variables}");
     let env_file = fs::read_to_string(f.root.join("environments/local.yml")).unwrap();
     assert!(
         !env_file.contains("runtime-value") && env_file.contains("apiKey"),

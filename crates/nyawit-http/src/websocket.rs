@@ -197,8 +197,7 @@ async fn run(
                 reason,
                 made_progress,
             } => {
-                if RetryPolicy::progress_resets_budget(made_progress, session_started.elapsed())
-                {
+                if RetryPolicy::progress_resets_budget(made_progress, session_started.elapsed()) {
                     // A socket that carried frames for a good while
                     // earned a fresh budget; one that sends a frame
                     // and dies at once does not.

@@ -109,9 +109,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                     t,
                     checked,
                     root.map(|_| {
-                        Message::Settings(SettingsMsg::McpCollectionToggled(
-                            collection.id.clone(),
-                        ))
+                        Message::Settings(SettingsMsg::McpCollectionToggled(collection.id.clone()))
                     }),
                 ),
             ]

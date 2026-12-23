@@ -185,7 +185,7 @@ fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
 pub fn view<'a>(
     tab: &'a RequestTabState,
     settings: &VariableSettings,
-    t: &Tokens,
+    t: &'a Tokens,
 ) -> Element<'a, Message> {
     let type_picker = row![
         field_label("Type"),
@@ -786,12 +786,9 @@ pub fn view<'a>(
     // OAuth1/OAuth2/AWS field lists are taller than the pane: the
     // whole auth form scrolls, as in Bruno/Postman, instead of
     // clipping the fields below the fold.
-    crate::ui::components::scroll::visible(
-        t,
-        container(col).padding([12, 14]).width(Length::Fill),
-    )
-    .height(Length::Fill)
-    .into()
+    crate::ui::components::scroll::visible(t, container(col).padding([12, 14]).width(Length::Fill))
+        .height(Length::Fill)
+        .into()
 }
 
 /// How the `OAuth2` action buttons lay out at `width` (the auth

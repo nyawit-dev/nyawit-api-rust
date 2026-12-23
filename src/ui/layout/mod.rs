@@ -770,7 +770,9 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     let settings = state.variable_settings(saved_in);
     let content: Element<Message> = match tab.active_request_tab {
         RequestTab::Params => request::params::view(tab, &settings, t),
-        RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu.clone(), t),
+        RequestTab::Headers => {
+            request::headers::view(tab, &settings, state.chrome.open_menu.clone(), t)
+        }
         RequestTab::Body => {
             request::body::view(tab, &settings, t, state.window_prefs.graphql_query_height)
         }

@@ -138,9 +138,7 @@ pub(crate) async fn read(
         content_length.and_then(|n| already.checked_add(n))
     };
 
-    if encoding.is_none()
-        && content_length.is_some_and(|n| already.checked_add(n).is_none())
-    {
+    if encoding.is_none() && content_length.is_some_and(|n| already.checked_add(n).is_none()) {
         return Err(SendError::Transfer(
             "response declares an impossible Content-Length".to_owned(),
         ));
@@ -464,7 +462,9 @@ impl Source {
                 let mut reader: std::pin::Pin<Box<dyn AsyncRead + Send>> = Box::pin(input);
                 for encoding in stack {
                     reader = match encoding {
-                        Encoding::Gzip => Box::pin(GzipDecoder::new(tokio::io::BufReader::new(reader))),
+                        Encoding::Gzip => {
+                            Box::pin(GzipDecoder::new(tokio::io::BufReader::new(reader)))
+                        }
                         Encoding::Deflate => {
                             Box::pin(ZlibDecoder::new(tokio::io::BufReader::new(reader)))
                         }
@@ -472,8 +472,7 @@ impl Source {
                             Box::pin(BrotliDecoder::new(tokio::io::BufReader::new(reader)))
                         }
                         Encoding::Zstd => {
-                            let mut decoder =
-                                ZstdDecoder::new(tokio::io::BufReader::new(reader));
+                            let mut decoder = ZstdDecoder::new(tokio::io::BufReader::new(reader));
                             decoder.multiple_members(true);
                             Box::pin(decoder)
                         }

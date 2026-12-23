@@ -1004,7 +1004,10 @@ curl 'https://x.io/a?access_token=tok-live&page=1' \\
             "https://***@github.com/nyawit/api.git"
         );
         // A short plain user name and a reference stay.
-        assert_eq!(redact_url("https://git@github.com/x"), "https://git@github.com/x");
+        assert_eq!(
+            redact_url("https://git@github.com/x"),
+            "https://git@github.com/x"
+        );
         assert_eq!(
             redact_url("https://{{token}}@github.com/x"),
             "https://{{token}}@github.com/x"

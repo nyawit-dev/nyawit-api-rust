@@ -38,26 +38,22 @@ impl Cookie {
     }
 
     fn matches(&self, scheme: &str, host: &str, path: &str, now: i64) -> bool {
-        if self.expired(now)
-            || (self.secure && scheme != "https" && !is_loopback_host(host))
-        {
+        if self.expired(now) || (self.secure && scheme != "https" && !is_loopback_host(host)) {
             return false;
         }
         // An IP domain or a public suffix only ever matches itself,
         // however the cookie got into the jar (a hand-edited file, an
         // older build): `Domain=0.1` must not ride to every `*.0.1`,
         // and `Domain=com` must not ride to every `.com`.
-        let domain_ok = if self.host_only
-            || is_ip_host(&self.domain)
-            || is_public_suffix(&self.domain)
-        {
-            host == self.domain
-        } else {
-            host == self.domain
-                || host
-                    .strip_suffix(&self.domain)
-                    .is_some_and(|head| head.ends_with('.'))
-        };
+        let domain_ok =
+            if self.host_only || is_ip_host(&self.domain) || is_public_suffix(&self.domain) {
+                host == self.domain
+            } else {
+                host == self.domain
+                    || host
+                        .strip_suffix(&self.domain)
+                        .is_some_and(|head| head.ends_with('.'))
+            };
         domain_ok && path_matches(path, &self.path)
     }
 }
@@ -184,9 +180,7 @@ impl CookieJar {
         });
         // A plain-HTTP response cannot overwrite or delete a Secure
         // cookie (cookie tossing): the secure cookie stays.
-        if !secure_origin
-            && existing.is_some_and(|index| self.cookies[index].secure)
-        {
+        if !secure_origin && existing.is_some_and(|index| self.cookies[index].secure) {
             return false;
         }
         if cookie.expired(now) {
@@ -270,26 +264,95 @@ impl CookieJar {
 /// tossing attempt would realistically use; it is not a substitute
 /// for the full list.
 const PUBLIC_SUFFIXES: &[&str] = &[
-    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "nhs.uk", "police.uk",
-    "com.au", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au",
-    "co.nz", "org.nz", "net.nz", "ac.nz", "govt.nz",
-    "com.br", "com.cn", "com.tw", "com.hk", "com.sg", "com.mx", "com.ar",
-    "com.co", "com.pl", "com.tr", "com.vn", "com.my", "com.ph", "com.pk",
-    "com.bd", "com.ng", "com.eg", "com.ua", "com.pe", "com.ve", "com.ec",
-    "co.jp", "co.kr", "co.in", "co.za", "co.id", "co.th", "co.il", "co.ke",
-    "or.id", "ac.id", "go.id", "sch.id", "web.id", "my.id", "biz.id",
-    "desa.id", "mil.id", "net.id", "ponpes.id",
-    "com.ru", "net.ru", "org.ru", "com.es", "com.pt", "com.gr", "com.ro",
-    "com.hu", "com.cz", "com.sk", "com.hr", "com.rs", "com.bg", "com.lt",
-    "github.io", "gitlab.io", "herokuapp.com", "appspot.com", "s3.amazonaws.com",
-    "azurewebsites.net", "cloudfront.net", "firebaseapp.com", "web.app",
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "gov.uk",
+    "me.uk",
+    "net.uk",
+    "nhs.uk",
+    "police.uk",
+    "com.au",
+    "net.au",
+    "org.au",
+    "edu.au",
+    "gov.au",
+    "asn.au",
+    "id.au",
+    "co.nz",
+    "org.nz",
+    "net.nz",
+    "ac.nz",
+    "govt.nz",
+    "com.br",
+    "com.cn",
+    "com.tw",
+    "com.hk",
+    "com.sg",
+    "com.mx",
+    "com.ar",
+    "com.co",
+    "com.pl",
+    "com.tr",
+    "com.vn",
+    "com.my",
+    "com.ph",
+    "com.pk",
+    "com.bd",
+    "com.ng",
+    "com.eg",
+    "com.ua",
+    "com.pe",
+    "com.ve",
+    "com.ec",
+    "co.jp",
+    "co.kr",
+    "co.in",
+    "co.za",
+    "co.id",
+    "co.th",
+    "co.il",
+    "co.ke",
+    "or.id",
+    "ac.id",
+    "go.id",
+    "sch.id",
+    "web.id",
+    "my.id",
+    "biz.id",
+    "desa.id",
+    "mil.id",
+    "net.id",
+    "ponpes.id",
+    "com.ru",
+    "net.ru",
+    "org.ru",
+    "com.es",
+    "com.pt",
+    "com.gr",
+    "com.ro",
+    "com.hu",
+    "com.cz",
+    "com.sk",
+    "com.hr",
+    "com.rs",
+    "com.bg",
+    "com.lt",
+    "github.io",
+    "gitlab.io",
+    "herokuapp.com",
+    "appspot.com",
+    "s3.amazonaws.com",
+    "azurewebsites.net",
+    "cloudfront.net",
+    "firebaseapp.com",
+    "web.app",
 ];
 
 fn is_public_suffix(domain: &str) -> bool {
     // `localhost` is a host, not a suffix, whatever the default rule
     // would say about single labels.
-    domain != "localhost"
-        && (!domain.contains('.') || PUBLIC_SUFFIXES.contains(&domain))
+    domain != "localhost" && (!domain.contains('.') || PUBLIC_SUFFIXES.contains(&domain))
 }
 
 /// A syntactically plausible cookie domain: dot-separated labels of
@@ -302,9 +365,7 @@ fn valid_domain(domain: &str) -> bool {
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         })
 }
 
@@ -533,19 +594,11 @@ mod tests {
                 "{header}"
             );
         }
-        assert!(!jar.set_from_header(
-            "https://user.github.io/",
-            "a=1; Domain=github.io",
-            NOW
-        ));
+        assert!(!jar.set_from_header("https://user.github.io/", "a=1; Domain=github.io", NOW));
         // An IP host may only set a cookie for itself exactly.
         assert!(!jar.set_from_header("http://127.0.0.1/", "a=1; Domain=0.1", NOW));
         assert!(!jar.set_from_header("http://127.0.0.1/", "a=1; Domain=1", NOW));
-        assert!(jar.set_from_header(
-            "http://127.0.0.1/",
-            "a=1; Domain=127.0.0.1",
-            NOW
-        ));
+        assert!(jar.set_from_header("http://127.0.0.1/", "a=1; Domain=127.0.0.1", NOW));
         assert_eq!(jar.cookies.len(), 1);
         assert_eq!(
             jar.header_for("http://127.0.0.1/", NOW).as_deref(),
@@ -567,16 +620,8 @@ mod tests {
         );
         // __Secure- needs the attribute and a secure origin.
         assert!(!jar.set_from_header("https://api.example.com/", "__Secure-a=1", NOW));
-        assert!(!jar.set_from_header(
-            "http://api.example.com/",
-            "__Secure-a=1; Secure",
-            NOW
-        ));
-        assert!(jar.set_from_header(
-            "https://api.example.com/",
-            "__Secure-a=1; Secure",
-            NOW
-        ));
+        assert!(!jar.set_from_header("http://api.example.com/", "__Secure-a=1; Secure", NOW));
+        assert!(jar.set_from_header("https://api.example.com/", "__Secure-a=1; Secure", NOW));
         // __Host- additionally needs Path=/ and no Domain.
         assert!(!jar.set_from_header(
             "https://api.example.com/",
@@ -600,11 +645,7 @@ mod tests {
         let mut jar = CookieJar::default();
         assert!(jar.set_from_header("https://api.example.com/", "a=secret; Secure", NOW));
         assert!(!jar.set_from_header("http://api.example.com/", "a=planted", NOW));
-        assert!(!jar.set_from_header(
-            "http://api.example.com/",
-            "a=; Max-Age=0",
-            NOW
-        ));
+        assert!(!jar.set_from_header("http://api.example.com/", "a=; Max-Age=0", NOW));
         assert_eq!(
             jar.header_for("https://api.example.com/", NOW).as_deref(),
             Some("a=secret")
@@ -614,34 +655,19 @@ mod tests {
     #[test]
     fn an_at_sign_in_the_path_or_query_is_not_userinfo() {
         let mut jar = CookieJar::default();
-        assert!(jar.set_from_header(
-            "https://api.example.com/x@evil.test",
-            "a=1",
-            NOW
-        ));
-        assert!(jar.set_from_header(
-            "https://api.example.com/?next=@evil.test",
-            "b=2",
-            NOW
-        ));
+        assert!(jar.set_from_header("https://api.example.com/x@evil.test", "a=1", NOW));
+        assert!(jar.set_from_header("https://api.example.com/?next=@evil.test", "b=2", NOW));
         assert_eq!(jar.cookies[0].domain, "api.example.com");
         assert_eq!(jar.cookies[1].domain, "api.example.com");
         assert_eq!(jar.header_for("https://evil.test/", NOW), None);
         // Real userinfo still resolves to the host after the last @.
-        assert!(jar.set_from_header(
-            "https://user:pass@api.example.com/",
-            "c=3",
-            NOW
-        ));
+        assert!(jar.set_from_header("https://user:pass@api.example.com/", "c=3", NOW));
         assert_eq!(jar.cookies[2].domain, "api.example.com");
     }
 
     #[test]
     fn absurd_expires_dates_are_ignored_not_overflowed() {
-        assert_eq!(
-            parse_http_date("Wed, 21 Oct 999999999 07:28:00 GMT"),
-            None
-        );
+        assert_eq!(parse_http_date("Wed, 21 Oct 999999999 07:28:00 GMT"), None);
         assert_eq!(parse_http_date("Wed, 32 Oct 2015 07:28:00 GMT"), None);
         assert_eq!(parse_http_date("Wed, 21 Oct 2015 25:28:00 GMT"), None);
         assert_eq!(parse_http_date("Wed, 30 Feb 2015 07:28:00 GMT"), None);

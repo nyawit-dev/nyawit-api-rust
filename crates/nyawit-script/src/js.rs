@@ -329,7 +329,8 @@ impl ScriptHost for Engine {
             self.input_json(&input),
             Value::Array(list),
         );
-        let results = self.eval(&setup, None)
+        let results = self
+            .eval(&setup, None)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
             .unwrap_or_default();
@@ -452,10 +453,7 @@ fn validate_schema(schema_json: &str, value_json: &str) -> String {
 /// `bru.sendRequest`: one blocking HTTP request. Answers JSON —
 /// `{status, statusText, headers, body}` or `{error}` — which the prelude
 /// turns into the promise Bruno's API promises.
-fn send_request(
-    options_json: &str,
-    guard: Option<&nyawit_core::run::HostGuard>,
-) -> String {
+fn send_request(options_json: &str, guard: Option<&nyawit_core::run::HostGuard>) -> String {
     match send_request_inner(options_json, guard) {
         Ok(value) => value.to_string(),
         Err(error) => json!({ "error": error }).to_string(),

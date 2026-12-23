@@ -777,10 +777,7 @@ fn a_rename_the_folder_cannot_hold_is_refused_and_reverted() {
             state.requests["a"][0].name, "r1",
             "rename to {bad:?} is refused"
         );
-        assert!(
-            state.status_message.is_some(),
-            "and says why for {bad:?}"
-        );
+        assert!(state.status_message.is_some(), "and says why for {bad:?}");
     }
     // A root folder may not take the reserved environments name.
     let group = crate::domain::group::Group::new("a".into(), true, "users".into(), 0);
@@ -801,6 +798,8 @@ fn a_rename_the_folder_cannot_hold_is_refused_and_reverted() {
         state.groups.iter().find(|g| g.id == group_id).unwrap().name,
         "users"
     );
+}
+
 /// The reported bug, at message level: open a request from the
 /// sidebar, close its tab, click the same request again — it must
 /// reopen, every time (Bruno's addTab/focusTab rule).

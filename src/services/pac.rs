@@ -274,14 +274,11 @@ pub(crate) fn build_direct_client(
     options: &TlsOptions,
     jar: crate::services::http::SharedCookieJar,
 ) -> Result<(reqwest::Client, reqwest::Proxy), String> {
-    let client = nyawit_http::try_build_direct_client_with_jar(options, jar.clone()).or_else(
-        |err| {
-            log::warn!(
-                "TLS options rejected ({err}); falling back to the default TLS settings"
-            );
+    let client =
+        nyawit_http::try_build_direct_client_with_jar(options, jar.clone()).or_else(|err| {
+            log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
             nyawit_http::try_build_direct_client_with_jar(&TlsOptions::default(), jar)
-        },
-    )?;
+        })?;
     let never = reqwest::Proxy::custom(|_| None::<reqwest::Url>);
     Ok((client, never))
 }

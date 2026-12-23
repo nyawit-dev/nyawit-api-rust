@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use nyawit_core::store::Change;
 
 use crate::app::AppState;
-use crate::domain::environment::EnvVarMeta;
 use crate::domain::environment::AppEnvironment;
+use crate::domain::environment::EnvVarMeta;
 use crate::message::{SidebarMsg, SidebarPanel};
 use crate::state::sidebar::{VarRow, variable_rows};
 
@@ -1200,11 +1200,7 @@ mod tests {
         state.environments.retain(|e| e.id != first);
         state.folder_environments.remove(&first);
         send(&mut state, SidebarMsg::EnvironmentCreated);
-        let names: Vec<&str> = state
-            .environments
-            .iter()
-            .map(|e| e.name.as_str())
-            .collect();
+        let names: Vec<&str> = state.environments.iter().map(|e| e.name.as_str()).collect();
         let mut unique = names.clone();
         unique.sort_unstable();
         unique.dedup();
@@ -1216,5 +1212,4 @@ mod tests {
         assert_eq!(ids.len(), unique_ids.len(), "ids stay unique: {ids:?}");
         assert!(state.environments.iter().any(|e| e.id == second));
     }
-
 }

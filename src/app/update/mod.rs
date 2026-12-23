@@ -387,8 +387,7 @@ fn navigates_to_request(message: &Message) -> bool {
             SidebarMsg::RequestOpened(_)
                 | SidebarMsg::RequestOpenedInNewTab(_)
                 | SidebarMsg::HistoryEntryOpened(_),
-        )
-            | Message::App(AppMsg::FocusUrlBar)
+        ) | Message::App(AppMsg::FocusUrlBar)
     )
 }
 
@@ -701,7 +700,10 @@ mod dirty_tests {
     fn variable_hover_never_dirties_the_session_but_save_does() {
         use crate::message::VariableMsg;
         assert!(!marks_session_dirty(&Message::Variable(
-            VariableMsg::Hovered { hit: None, left: None }
+            VariableMsg::Hovered {
+                hit: None,
+                left: None
+            }
         )));
         assert!(!marks_session_dirty(&Message::Variable(
             VariableMsg::DraftChanged("x".to_owned())

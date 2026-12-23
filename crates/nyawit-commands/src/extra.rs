@@ -91,9 +91,7 @@ pub(crate) fn sanitized(request: &SavedRequest) -> SavedRequest {
             .chain(example.request.params.iter_mut())
             .chain(example.response.headers.iter_mut())
         {
-            if is_credential_name(&row.key)
-                && !row.value.is_empty()
-                && !row.value.starts_with("{{")
+            if is_credential_name(&row.key) && !row.value.is_empty() && !row.value.starts_with("{{")
             {
                 "••••••".clone_into(&mut row.value);
             }

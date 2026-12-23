@@ -655,10 +655,7 @@ fn parent_dir(state: &AppState, parent_id: &str, parent_is_collection: bool) -> 
         // one in) must not point New File outside the collection.
         let chain = crate::app::boot::group_chain(state, Some(parent_id));
         if chain.iter().any(|segment| {
-            segment.is_empty()
-                || segment == "."
-                || segment == ".."
-                || segment.contains(['/', '\\'])
+            segment.is_empty() || segment == "." || segment == ".." || segment.contains(['/', '\\'])
         }) {
             return None;
         }
@@ -697,10 +694,12 @@ fn confirm_new_file(state: &mut AppState) -> Task<Message> {
     }
     if dialog.parent_is_collection
         && matches!(dialog.kind, NewFileKind::Folder)
-        && (name.eq_ignore_ascii_case("environments")
-            || name.eq_ignore_ascii_case("node_modules"))
+        && (name.eq_ignore_ascii_case("environments") || name.eq_ignore_ascii_case("node_modules"))
     {
-        return refuse(state, format!("'{name}' is reserved at the collection root"));
+        return refuse(
+            state,
+            format!("'{name}' is reserved at the collection root"),
+        );
     }
     let parent_collection = if dialog.parent_is_collection {
         dialog.parent_id.clone()
@@ -710,8 +709,7 @@ fn confirm_new_file(state: &mut AppState) -> Task<Message> {
     if crate::app::boot::bru_file_op_blocked(state, &parent_collection) {
         return refuse(
             state,
-            "This collection is still .bru; file changes wait for the migration choice"
-                .to_owned(),
+            "This collection is still .bru; file changes wait for the migration choice".to_owned(),
         );
     }
     match dialog.kind {
@@ -797,22 +795,20 @@ fn open_file(state: &mut AppState, id: &str) -> Task<Message> {
     };
     let content = match file.kind {
         CollectionFileKind::Js => text,
-        CollectionFileKind::App => {
-            match serde_yaml_bw::from_str::<serde_json::Value>(&text) {
-                Ok(doc) => doc
-                    .get("code")
-                    .and_then(|code| code.as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                Err(e) => {
-                    state.status_message = Some(format!(
-                        "Couldn't open {}: it doesn't parse as YAML ({e})",
-                        path.display()
-                    ));
-                    return Task::none();
-                }
+        CollectionFileKind::App => match serde_yaml_bw::from_str::<serde_json::Value>(&text) {
+            Ok(doc) => doc
+                .get("code")
+                .and_then(|code| code.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            Err(e) => {
+                state.status_message = Some(format!(
+                    "Couldn't open {}: it doesn't parse as YAML ({e})",
+                    path.display()
+                ));
+                return Task::none();
             }
-        }
+        },
     };
     state.sidebar.file_editor = Some(FileEditor {
         file_id: file.id.clone(),
@@ -1945,10 +1941,7 @@ fn remove_confirmed(state: &mut AppState) -> Task<Message> {
         // collection; anything else is a real failure.
         Ok(()) | Err(nyawit_store::CollectionRegistryError::NotFound) => {}
         Err(e) => {
-            state.status_message = Some(format!(
-                "Couldn't unregister '{}': {e}",
-                pending.name
-            ));
+            state.status_message = Some(format!("Couldn't unregister '{}': {e}", pending.name));
             return Task::none();
         }
     }
@@ -1994,9 +1987,7 @@ fn remove_confirmed(state: &mut AppState) -> Task<Message> {
             .filter(|(_, owner)| *owner == &pending.path)
             .map(|(env_id, _)| env_id.clone())
             .collect();
-        state
-            .environments
-            .retain(|env| !orphaned.contains(&env.id));
+        state.environments.retain(|env| !orphaned.contains(&env.id));
         if state
             .sidebar
             .env_editing

@@ -1230,8 +1230,7 @@ pub(crate) fn bru_file_op_blocked(state: &mut AppState, collection_id: &str) -> 
     };
     if bru_write_blocked(state, collection_id, &root) {
         state.status_message = Some(
-            "This collection is still .bru; file changes wait for the migration choice"
-                .to_owned(),
+            "This collection is still .bru; file changes wait for the migration choice".to_owned(),
         );
         return true;
     }

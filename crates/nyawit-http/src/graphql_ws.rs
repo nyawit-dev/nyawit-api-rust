@@ -246,8 +246,7 @@ pub async fn run(
                 attempt += 1;
                 total_reconnects += 1;
                 if attempt > MAX_RECONNECTS
-                    || total_reconnects
-                        > nyawit_core::retry::RetryPolicy::MAX_TOTAL_RECONNECTS
+                    || total_reconnects > nyawit_core::retry::RetryPolicy::MAX_TOTAL_RECONNECTS
                 {
                     let _ = events
                         .send(GqlEvent::Closed {

@@ -80,8 +80,7 @@ impl ReqwestTransport {
             // Never echo the proxy URL or reqwest's error: both can
             // carry the proxy password.
             Some(Some(url)) => ProxyMode::Proxy(Box::new(
-                Proxy::all(url)
-                    .map_err(|_| SendError::Proxy("invalid proxy URL".to_owned()))?,
+                Proxy::all(url).map_err(|_| SendError::Proxy("invalid proxy URL".to_owned()))?,
             )),
         };
         try_build_client_for_request(&tls, proxy, self.jar.clone()).map_err(SendError::Proxy)
@@ -288,8 +287,12 @@ async fn exchange_once(
         request: mut next,
         mut auth,
         has_payload,
-    } = race_deadline_cancel(deadline, &options.cancel, request::build(client, request, options))
-        .await??;
+    } = race_deadline_cancel(
+        deadline,
+        &options.cancel,
+        request::build(client, request, options),
+    )
+    .await??;
     if let Some((offset, meta)) = &resume {
         for (name, value) in &large::range_headers(*offset, meta.etag.as_deref()) {
             next.headers_mut().insert(name.clone(), value.clone());
@@ -616,19 +619,17 @@ fn claim_spool_dest(dest: PathBuf) -> (PathBuf, Option<SpoolClaim>) {
         let candidate = if index == 0 {
             dest.clone()
         } else {
-            let stem = dest
-                .file_stem()
-                .map_or_else(|| "response".to_owned(), |s| s.to_string_lossy().into_owned());
+            let stem = dest.file_stem().map_or_else(
+                || "response".to_owned(),
+                |s| s.to_string_lossy().into_owned(),
+            );
             let name = match dest.extension() {
                 Some(ext) => format!("{stem}-{index}.{}", ext.to_string_lossy()),
                 None => format!("{stem}-{index}"),
             };
             dest.with_file_name(name)
         };
-        let mut lock_name = candidate
-            .file_name()
-            .unwrap_or_default()
-            .to_os_string();
+        let mut lock_name = candidate.file_name().unwrap_or_default().to_os_string();
         lock_name.push(".spool.lock");
         let lock = candidate.with_file_name(lock_name);
         match std::fs::OpenOptions::new()
@@ -708,9 +709,7 @@ mod tests {
         assert_ne!(a, c);
         assert_eq!(a, again, "the same request finds its resume file");
         assert!(a.starts_with("report-") && a.ends_with(".pdf"), "{a}");
-        assert!(
-            spool_file_name("https://x.test/", &HttpMethod::Get).starts_with("response-")
-        );
+        assert!(spool_file_name("https://x.test/", &HttpMethod::Get).starts_with("response-"));
     }
 
     #[test]
@@ -727,10 +726,8 @@ mod tests {
 
     #[test]
     fn a_second_claim_on_one_spool_dest_gets_its_own_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "nyawit-spool-claim-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nyawit-spool-claim-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let dest = dir.join("report-abc.pdf");
         let (first, claim_one) = claim_spool_dest(dest.clone());

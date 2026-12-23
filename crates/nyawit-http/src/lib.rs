@@ -20,8 +20,8 @@ pub mod websocket;
 pub use client::{
     ProxyMode, SharedCookieJar, TlsOptions, TlsPin, build_client_with, build_client_with_jar,
     build_client_with_proxy, try_build_client, try_build_client_for_request,
-    try_build_direct_client_with_jar,
     try_build_client_with_jar, try_build_client_with_proxy, try_build_client_with_proxy_and_jar,
+    try_build_direct_client_with_jar,
 };
 pub use nyawit_core::jwt::{make_jwt, make_jwt_at};
 pub use oauth::{

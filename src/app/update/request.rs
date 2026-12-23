@@ -2043,8 +2043,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 // left to wonder where the upload went.
                 let file_fields_dropped = b == BodyType::UrlEncoded
                     && tab.form_fields.iter().any(|f| {
-                        f.enabled
-                            && f.field_type == crate::domain::request::FormFieldType::File
+                        f.enabled && f.field_type == crate::domain::request::FormFieldType::File
                     });
                 tab.body_type = b;
                 // The editor's syntax is fixed at construction; re-language it
@@ -4414,7 +4413,10 @@ mod close_tab_tests {
         let _ = handle(&mut state, RequestMsg::BinaryClear);
         let tab = state.tabs.active_tab();
         assert!(tab.body_file_path.is_empty());
-        assert!(tab.body_file_mime.is_empty(), "mime describes the removed file");
+        assert!(
+            tab.body_file_mime.is_empty(),
+            "mime describes the removed file"
+        );
         assert!(!tab.body_file_tus, "tus describes the removed file");
     }
 

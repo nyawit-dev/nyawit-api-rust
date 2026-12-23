@@ -40,9 +40,7 @@ pub(crate) enum SendError {
     InsecureRedirect,
     /// A 307/308 to another origin would resend the body (often a
     /// secret payload) to a host the user never named.
-    #[error(
-        "Refused a redirect that would resend the request body to a different origin"
-    )]
+    #[error("Refused a redirect that would resend the request body to a different origin")]
     CrossOriginRedirectBody,
     #[error("Request timed out")]
     Timeout,

@@ -93,9 +93,7 @@ pub(crate) fn mask_secret_env_values(env: &mut AppEnvironment) {
         .map(|(name, _)| name.clone())
         .collect();
     for (name, value) in &mut env.variables {
-        if secret_names.contains(name)
-            || (is_credential_name(name) && !value.starts_with("{{"))
-        {
+        if secret_names.contains(name) || (is_credential_name(name) && !value.starts_with("{{")) {
             SECRET_MASK.clone_into(value);
         }
     }
@@ -114,8 +112,8 @@ fn secret_values(
     let mut values = Vec::new();
     if let Some(env) = env {
         for (name, value) in &env.variables {
-            let secret = env.var_meta.get(name).is_some_and(|meta| meta.secret)
-                || is_credential_name(name);
+            let secret =
+                env.var_meta.get(name).is_some_and(|meta| meta.secret) || is_credential_name(name);
             if secret && !value.is_empty() && !value.starts_with("{{") {
                 values.push(value.clone());
             }
@@ -224,12 +222,7 @@ fn host_guard(allowed: &AllowedCollection) -> nyawit_core::run::HostGuard {
     std::sync::Arc::new(move |url: &str| check_url(&allowed, url))
 }
 
-fn outcome_json(
-    path: &str,
-    name: &str,
-    run: &nyawit_core::run::Run,
-    secrets: &[String],
-) -> Value {
+fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run, secrets: &[String]) -> Value {
     // Everything textual that returns to the agent is masked for
     // the secret values this send knew, then by shape: a script
     // error quoting the environment, a test named after a token,
@@ -610,10 +603,7 @@ pub(crate) fn run(
     // — but only with the write permission: a send-only agent's
     // changes live for the run and no longer. Environment and
     // runtime (`bru.setVar`) changes never persist from here.
-    if collection_vars_changed
-        && allowed.permissions.write
-        && !allowed.permissions.read_only
-    {
+    if collection_vars_changed && allowed.permissions.write && !allowed.permissions.read_only {
         loaded.imported.collection.variables = collection_vars.iter().cloned().collect();
         crate::ops::save(&loaded)?;
     }
@@ -765,7 +755,10 @@ mod audit_tests {
         let outcome = outcome_json("r", "r", &run, &[secret.to_owned()]);
         let text = outcome.to_string();
         assert!(!text.contains(secret), "{text}");
-        assert!(text.contains("\"page\": 2") || text.contains("page"), "{text}");
+        assert!(
+            text.contains("\"page\": 2") || text.contains("page"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -786,7 +779,10 @@ mod audit_tests {
         );
         assert_eq!(xml.matches("<failure").count(), 1, "{xml}");
         let html = html_report(&summary);
-        assert!(html.contains("1 passed, 1 failed, 1 skipped of 3"), "{html}");
+        assert!(
+            html.contains("1 passed, 1 failed, 1 skipped of 3"),
+            "{html}"
+        );
         assert!(html.contains("<td>skipped</td>"), "{html}");
     }
 

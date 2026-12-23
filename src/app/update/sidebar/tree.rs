@@ -679,11 +679,7 @@ fn invalid_rename_reason(state: &AppState, target: &RenameTarget, name: &str) ->
         return Some(why);
     }
     let trimmed = name.trim();
-    let duplicate = |what: &str| {
-        Some(format!(
-            "A {what} named '{trimmed}' already exists here"
-        ))
-    };
+    let duplicate = |what: &str| Some(format!("A {what} named '{trimmed}' already exists here"));
     match target {
         RenameTarget::Collection { id } => state
             .collections
@@ -697,9 +693,7 @@ fn invalid_rename_reason(state: &AppState, target: &RenameTarget, name: &str) ->
                 && (trimmed.eq_ignore_ascii_case("environments")
                     || trimmed.eq_ignore_ascii_case("node_modules"))
             {
-                return Some(format!(
-                    "'{trimmed}' is reserved at the collection root"
-                ));
+                return Some(format!("'{trimmed}' is reserved at the collection root"));
             }
             state
                 .groups
@@ -738,7 +732,11 @@ fn invalid_rename_reason(state: &AppState, target: &RenameTarget, name: &str) ->
             .then(|| duplicate("environment"))
             .flatten(),
         RenameTarget::File { id } => {
-            let file = state.sidebar.collection_files.iter().find(|f| &f.id == id)?;
+            let file = state
+                .sidebar
+                .collection_files
+                .iter()
+                .find(|f| &f.id == id)?;
             state
                 .sidebar
                 .collection_files
@@ -1042,8 +1040,9 @@ fn rename_collection_file(state: &mut AppState, id: &str, _original: &str) {
                 if let Ok(text) = serde_yaml_bw::to_string(&doc)
                     && let Err(e) = std::fs::write(&target, text)
                 {
-                    state.status_message =
-                        Some(format!("Renamed the file, but couldn't update its name: {e}"));
+                    state.status_message = Some(format!(
+                        "Renamed the file, but couldn't update its name: {e}"
+                    ));
                 }
             }
             Ok(_) => {

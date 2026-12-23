@@ -1720,5 +1720,4 @@ mod tests {
             "the tab keeps its link"
         );
     }
-
 }

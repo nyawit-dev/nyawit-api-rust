@@ -620,7 +620,8 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             }
         }
         AppMsg::MenuToggled(menu) => {
-            state.chrome.open_menu = (state.chrome.open_menu != Some(menu)).then_some(menu);
+            state.chrome.open_menu =
+                (state.chrome.open_menu.as_ref() != Some(&menu)).then_some(menu);
         }
         AppMsg::MenuDismissed => state.chrome.open_menu = None,
         AppMsg::TabStripScrolled {
@@ -1507,5 +1508,4 @@ mod exit_tests {
         );
         assert!(state.tabs.active_tab().modified);
     }
-
 }

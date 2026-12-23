@@ -198,7 +198,10 @@ mod tests {
 
     #[test]
     fn a_body_is_never_resent_to_another_origin() {
-        for status in [StatusCode::TEMPORARY_REDIRECT, StatusCode::PERMANENT_REDIRECT] {
+        for status in [
+            StatusCode::TEMPORARY_REDIRECT,
+            StatusCode::PERMANENT_REDIRECT,
+        ] {
             let refused = follow(
                 request(Method::POST, "https://api.test/a"),
                 status,
@@ -227,18 +230,22 @@ mod tests {
     #[test]
     fn range_never_follows_a_redirect() {
         let mut ranged = request(Method::GET, "https://api.test/a");
-        ranged.headers_mut().insert(
-            RANGE,
-            HeaderValue::from_static("bytes=100-"),
-        );
+        ranged
+            .headers_mut()
+            .insert(RANGE, HeaderValue::from_static("bytes=100-"));
         ranged.headers_mut().insert(
             HeaderName::from_static("if-range"),
             HeaderValue::from_static("\"etag\""),
         );
         *ranged.body_mut() = None;
         for to in ["https://api.test/b", "https://other.test/b"] {
-            let next = follow(ranged.try_clone().unwrap(), StatusCode::FOUND, url(to), true)
-                .unwrap();
+            let next = follow(
+                ranged.try_clone().unwrap(),
+                StatusCode::FOUND,
+                url(to),
+                true,
+            )
+            .unwrap();
             assert!(next.headers().get(RANGE).is_none(), "{to}");
             assert!(
                 next.headers()

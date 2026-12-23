@@ -342,7 +342,11 @@ async fn download_resumes_with_range_from_part_file() {
     assert_eq!(file.size, size);
     assert_eq!(file.sha256, sha);
     let ranges = ranges.lock().unwrap();
-    assert_eq!(ranges.len(), 2, "one cancelled send, one resume: {ranges:?}");
+    assert_eq!(
+        ranges.len(),
+        2,
+        "one cancelled send, one resume: {ranges:?}"
+    );
     assert_eq!(ranges[0], None);
     let resumed_from: u64 = ranges[1]
         .as_deref()
