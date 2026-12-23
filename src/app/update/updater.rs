@@ -14,7 +14,10 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
         UpdateMsg::Check => {
             if matches!(
                 state.update,
-                UpdateState::Checking | UpdateState::Installing | UpdateState::Ready(_)
+                UpdateState::Checking
+                    | UpdateState::Installing
+                    | UpdateState::Ready(_)
+                    | UpdateState::RolledBack
             ) {
                 return Task::none();
             }
@@ -46,6 +49,20 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
         }
         UpdateMsg::Installed(Ok(version)) => state.update = UpdateState::Ready(version),
         UpdateMsg::Installed(Err(e)) => state.update = UpdateState::Failed(e),
+        UpdateMsg::Rollback => {
+            if matches!(
+                state.update,
+                UpdateState::Checking | UpdateState::Installing
+            ) {
+                return Task::none();
+            }
+            // Renames only, but keep file I/O off the UI thread anyway.
+            return Task::perform(async { update::rollback() }, |res| {
+                Message::Update(UpdateMsg::RolledBack(res))
+            });
+        }
+        UpdateMsg::RolledBack(Ok(_)) => state.update = UpdateState::RolledBack,
+        UpdateMsg::RolledBack(Err(e)) => state.update = UpdateState::Failed(e),
         UpdateMsg::Restart => restart(state, update::restart),
     }
     Task::none()

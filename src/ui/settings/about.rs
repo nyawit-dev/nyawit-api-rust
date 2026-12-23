@@ -68,7 +68,20 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     #[cfg(not(feature = "self-update"))]
     let page = {
         let _ = state;
-        page
+        // Package-manager builds compile the updater out; say so plainly
+        // instead of silently dropping the card, so the user knows where
+        // updates (and rollback) come from.
+        page.push(super::rows(
+            t,
+            vec![super::setting_row(
+                t,
+                t!("settings.about.updates").to_string(),
+                t!("settings.about.updates_package_manager_desc").to_string(),
+                text(t!("settings.about.updates_package_manager").to_string())
+                    .size(TEXT_SM)
+                    .color(t.text_subtle),
+            )],
+        ))
     };
     page.into()
 }
@@ -87,6 +100,7 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
         UpdateState::Available(_) => t!("settings.about.update_available").to_string(),
         UpdateState::Installing => t!("settings.about.update_downloading").to_string(),
         UpdateState::Ready(_) => t!("settings.about.update_installed").to_string(),
+        UpdateState::RolledBack => t!("settings.about.rolled_back").to_string(),
         UpdateState::UpToDate => t!("settings.about.update_up_to_date").to_string(),
         UpdateState::Failed(_) => t!("settings.about.update_failed").to_string(),
     };
@@ -98,10 +112,33 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
         Size::Regular,
     )
     .on_press_maybe((!busy).then_some(Message::Update(UpdateMsg::Check)));
+    // The rollback button only works when the last update actually kept
+    // a previous binary; without one the row explains why instead of
+    // offering a button that can only fail.
+    let has_previous = crate::services::update::previous_binary().is_some();
+    let rollback_hint = if has_previous {
+        t!("settings.about.rollback_hint").to_string()
+    } else {
+        t!("settings.about.rollback_unavailable").to_string()
+    };
+    let rollback = button_on(
+        t,
+        Surface::Raised,
+        t!("settings.about.rollback_button").to_string(),
+        Variant::Secondary,
+        Size::Regular,
+    )
+    .on_press_maybe((has_previous && !busy).then_some(Message::Update(UpdateMsg::Rollback)));
     super::rows(
         t,
         vec![
             super::setting_row(t, t!("settings.about.updates").to_string(), status, check),
+            super::setting_row(
+                t,
+                t!("settings.about.rollback").to_string(),
+                rollback_hint,
+                rollback,
+            ),
             super::setting_row(
                 t,
                 t!("settings.about.check_on_launch").to_string(),

@@ -479,6 +479,10 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
                 format!("Nyawit API {version} is installed."),
                 Some(("Restart to update", UpdateMsg::Restart)),
             ),
+            UpdateState::RolledBack => (
+                "Rolled back to the previous version.".to_owned(),
+                Some(("Restart to roll back", UpdateMsg::Restart)),
+            ),
             UpdateState::UpToDate => (
                 "You are on the latest version.".to_owned(),
                 Some(("Check again", UpdateMsg::Check)),
