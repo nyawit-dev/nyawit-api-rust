@@ -16,7 +16,10 @@ use crate::domain::model::{Request, Scripts};
 use crate::domain::resolved::ResolvedRequest;
 use crate::domain::response::{HttpResponse, Redirect};
 use crate::retry::RetryPolicy;
-use crate::script::{ScriptHost, ScriptsOutcome, VarScopes, prepare_scoped, run_tests_scoped};
+use crate::script::{
+    FlowDirective, NextRequest, ScriptHost, ScriptsOutcome, VarScopes, prepare_scoped,
+    run_tests_scoped,
+};
 
 /// Which way bytes are moving in a [`TransferProgress`] report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,10 +305,20 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
         );
         let sent = request.resolve(env.as_deref());
         let url = sent.full_url();
-        if pre_request.error.is_some() {
+        let sent_body = sent.body.sent_text();
+        let sent_content_type = sent.headers.get("content-type").map(str::to_owned);
+        if pre_request.error.is_some() || pre_request.flow.skip {
+            // A failed pre-request script sends nothing; a skipped
+            // request (`skipRequest`) sends nothing either, and its test
+            // scripts do not run — there is no response to test.
+            let flow = pre_request.flow.clone();
             return Run {
                 request,
                 url,
+                sent_body,
+                sent_content_type,
+                skipped: pre_request.error.is_none(),
+                flow,
                 pre_request,
                 response: None,
                 tests: ScriptsOutcome::default(),
@@ -313,9 +326,19 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
         }
         let response = HttpResponse::from(self.execute(sent).await);
         let tests = run_tests_scoped(host, &global.test, &request, &response, env, scopes);
+        // The test scripts' word on what runs next overrides the
+        // pre-request scripts': they ran later, against the response.
+        let mut flow = pre_request.flow.clone();
+        if tests.flow.next.is_some() {
+            flow.next = tests.flow.next.clone();
+        }
         Run {
             request,
             url,
+            sent_body,
+            sent_content_type,
+            skipped: false,
+            flow,
             pre_request,
             response: Some(response),
             tests,
@@ -331,10 +354,75 @@ pub struct Run {
     /// Where it went, query included, with the environment as the
     /// pre-request scripts left it, before the test scripts change it.
     pub url: String,
+    /// The request body as sent, variables filled in (empty for a form
+    /// or no body): what contract validation checks.
+    pub sent_body: String,
+    /// The `Content-Type` the request went out with, when it had one.
+    pub sent_content_type: Option<String>,
     pub pre_request: ScriptsOutcome,
-    /// `None` when a pre-request script failed, so nothing was sent.
+    /// `None` when a pre-request script failed or skipped the request,
+    /// so nothing was sent.
     pub response: Option<HttpResponse>,
     pub tests: ScriptsOutcome,
+    /// A pre-request script called `skipRequest`: not sent, not failed.
+    pub skipped: bool,
+    /// What the scripts directed the runner to do next. Only a runner
+    /// (a collection run) can honour it; a single send ignores `next`.
+    pub flow: FlowDirective,
+}
+
+/// Walks a runner's request list under script direction
+/// (`setNextRequest` / `setNextRequest(null)`), one iteration at a
+/// time. Jumping backwards is allowed — polling and retry loops are
+/// what the feature is for — but the walk is capped, so a loop whose
+/// exit condition never comes true ends as an error instead of
+/// running forever.
+#[derive(Debug, Clone)]
+pub struct FlowCursor {
+    names: Vec<String>,
+    steps: usize,
+    max_steps: usize,
+}
+
+impl FlowCursor {
+    /// A cursor over one iteration's requests, in run order. The cap
+    /// allows each request a hundred visits, and never fewer than a
+    /// thousand steps.
+    pub fn new(names: Vec<String>) -> Self {
+        let max_steps = (names.len() * 100).max(1000);
+        Self {
+            names,
+            steps: 0,
+            max_steps,
+        }
+    }
+
+    /// Where to go after the request at `current` ran with `flow`:
+    /// the named request, the next in line, or `None` when the
+    /// iteration is over. `Err` words a jump that cannot be taken
+    /// (an unknown name, or the step cap) for the run's report; the
+    /// iteration ends either way.
+    pub fn advance(&mut self, current: usize, flow: &FlowDirective) -> Result<Option<usize>, String> {
+        self.steps += 1;
+        if self.steps > self.max_steps {
+            return Err(format!(
+                "runner stopped after {} requests: setNextRequest looped without ending",
+                self.max_steps
+            ));
+        }
+        match &flow.next {
+            Some(NextRequest::End) => Ok(None),
+            Some(NextRequest::Named(name)) => self
+                .names
+                .iter()
+                .position(|candidate| candidate == name)
+                .map(Some)
+                .ok_or_else(|| {
+                    format!("setNextRequest: no request is called '{name}' in this run")
+                }),
+            None => Ok((current + 1 < self.names.len()).then_some(current + 1)),
+        }
+    }
 }
 
 impl From<Execution> for HttpResponse {
@@ -652,5 +740,88 @@ mod tests {
             Some("Pre-request script error: line 1: boom")
         );
         assert_eq!(run.tests, ScriptsOutcome::default());
+    }
+
+    #[test]
+    fn a_skipped_request_is_not_sent_and_its_tests_do_not_run() {
+        let runner = scripted_runner();
+        let host = FakeHost {
+            effects: vec![(
+                "own",
+                vec![
+                    Effect::SkipRequest,
+                    Effect::SetNextRequest(Some("Later".into())),
+                ],
+            )],
+            ..FakeHost::default()
+        };
+        let mut request: Request = SavedRequest::new_in("c".into(), "r".into()).into();
+        request.scripts.pre_request = "own".into();
+        request.scripts.test = "never".into();
+
+        let run = block_on(runner.run(&host, &Scripts::default(), request, None));
+
+        assert!(runner.transport.sent.borrow().is_empty());
+        assert!(run.skipped && run.response.is_none());
+        assert_eq!(run.tests, ScriptsOutcome::default());
+        assert_eq!(run.flow.next, Some(NextRequest::Named("Later".into())));
+    }
+
+    #[test]
+    fn the_test_scripts_word_on_what_runs_next_wins() {
+        let runner = scripted_runner();
+        let host = FakeHost {
+            effects: vec![
+                ("pre", vec![Effect::SetNextRequest(Some("A".into()))]),
+                ("own test", vec![Effect::SetNextRequest(None)]),
+            ],
+            ..FakeHost::default()
+        };
+        let mut request: Request = SavedRequest::new_in("c".into(), "r".into()).into();
+        request.scripts.pre_request = "pre".into();
+        request.scripts.test = "own test".into();
+
+        let run = block_on(runner.run(&host, &Scripts::default(), request, None));
+
+        assert_eq!(run.flow.next, Some(NextRequest::End));
+    }
+
+    #[test]
+    fn a_flow_cursor_jumps_ends_and_refuses_loops_and_unknown_names() {
+        let names = vec!["A".to_owned(), "B".to_owned(), "C".to_owned()];
+        let mut cursor = FlowCursor::new(names.clone());
+        let plain = FlowDirective::default();
+        assert_eq!(cursor.advance(0, &plain), Ok(Some(1)));
+        assert_eq!(cursor.advance(2, &plain), Ok(None));
+        let jump = FlowDirective {
+            skip: false,
+            next: Some(NextRequest::Named("A".into())),
+        };
+        assert_eq!(cursor.advance(2, &jump), Ok(Some(0)), "backwards is a loop");
+        let end = FlowDirective {
+            skip: false,
+            next: Some(NextRequest::End),
+        };
+        assert_eq!(cursor.advance(0, &end), Ok(None));
+        let unknown = FlowDirective {
+            skip: false,
+            next: Some(NextRequest::Named("Nope".into())),
+        };
+        assert!(cursor.advance(0, &unknown).unwrap_err().contains("Nope"));
+
+        let mut looping = FlowCursor::new(names);
+        let mut at = 0;
+        let mut error = String::new();
+        for _ in 0..2000 {
+            match looping.advance(at, &jump) {
+                Ok(Some(next)) => at = next,
+                Ok(None) => panic!("the loop ended on its own"),
+                Err(why) => {
+                    error = why;
+                    break;
+                }
+            }
+        }
+        assert!(error.contains("looped"), "{error}");
     }
 }

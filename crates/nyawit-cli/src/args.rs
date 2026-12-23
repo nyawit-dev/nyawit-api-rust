@@ -36,6 +36,8 @@ Options:
                      variables do not carry between parallel requests,
                      and --delay does not combine with it
   --delay <MS>       Wait this long between requests
+  --contract <PATH>  Check every exchange against this OpenAPI/Swagger
+                     document (JSON or YAML); a violation fails the request
   --csv-file-path <PATH>   Run once per CSV row (header names the variables)
   --json-file-path <PATH>  Run once per object of a JSON array
   --iteration-count <N>    Run the collection N times [default: 1; a data
@@ -181,6 +183,7 @@ pub(crate) struct RunOptions {
     pub(crate) bail: bool,
     pub(crate) parallel: usize,
     pub(crate) delay: Duration,
+    pub(crate) contract_file: Option<PathBuf>,
     pub(crate) csv_file: Option<PathBuf>,
     pub(crate) json_file: Option<PathBuf>,
     pub(crate) iteration_count: usize,
@@ -422,6 +425,7 @@ impl Default for RunOptions {
             bail: false,
             parallel: 1,
             delay: Duration::ZERO,
+            contract_file: None,
             csv_file: None,
             json_file: None,
             iteration_count: 1,
@@ -689,6 +693,7 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
                         })?;
                 options.iteration_count = count;
             }
+            "--contract" => options.contract_file = Some(PathBuf::from(value()?)),
             "--csv-file-path" => options.csv_file = Some(PathBuf::from(value()?)),
             "--json-file-path" => options.json_file = Some(PathBuf::from(value()?)),
             "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),

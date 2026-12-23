@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use nyawit_core::domain::collection::Assertion;
 use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::model::Request;
-use nyawit_core::run::{Runner, SendOptions};
+use nyawit_core::run::{FlowCursor, Runner, SendOptions};
 use nyawit_core::script::{
     AssertionResult, Effect, ScriptError, ScriptHost, ScriptInput, VarScopes,
 };
@@ -265,6 +265,17 @@ fn select_requests<'a>(
 /// requests and iterations, as Bruno's runtime variables do.
 #[allow(clippy::too_many_lines)]
 fn run(options: &RunOptions) -> Result<usize, String> {
+    let contract = match &options.contract_file {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read the contract {}: {e}", path.display()))?;
+            Some(
+                nyawit_formats::import::load_openapi_contract(&text)
+                    .map_err(|e| format!("{}: {e}", path.display()))?,
+            )
+        }
+        None => None,
+    };
     let rows = iteration_rows(options)?;
     let loaded = source::load(options)?;
     let source::Loaded {
@@ -336,7 +347,14 @@ fn run(options: &RunOptions) -> Result<usize, String> {
             }
             continue 'iterations;
         }
-        for (saved, initial_vars) in &requests {
+        // Scripts steer the walk: setNextRequest jumps (backwards too),
+        // setNextRequest(null) ends the iteration, skipRequest leaves a
+        // request unsent. The cursor caps a loop that never ends.
+        let mut cursor =
+            FlowCursor::new(requests.iter().map(|(saved, _)| saved.name.clone()).collect());
+        let mut at = (!requests.is_empty()).then_some(0usize);
+        while let Some(index) = at {
+            let (saved, initial_vars) = &requests[index];
             if sent_any && !options.delay.is_zero() {
                 std::thread::sleep(options.delay);
             }
@@ -370,11 +388,23 @@ fn run(options: &RunOptions) -> Result<usize, String> {
                 }
             }
             collection_vars_by_id.insert(saved.collection_id.clone(), collection_vars);
-            let outcome = Outcome::new(iteration, &saved.name, run);
+            let flow = run.flow.clone();
+            let mut outcome = Outcome::new(iteration, &saved.name, run, contract.as_ref());
+            match cursor.advance(index, &flow) {
+                Ok(next) => at = next,
+                Err(why) => {
+                    outcome.passed = false;
+                    outcome.error = Some(match outcome.error.take() {
+                        Some(error) => format!("{error}; {why}"),
+                        None => why,
+                    });
+                    at = None;
+                }
+            }
             if !options.json {
                 report::line(&mut out, &outcome).map_err(output_error)?;
             }
-            let failed = !outcome.passed;
+            let failed = !outcome.passed && !outcome.skipped;
             outcomes.push(outcome);
             if options.bail && failed {
                 if !options.json {

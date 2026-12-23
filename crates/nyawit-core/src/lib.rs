@@ -5,6 +5,7 @@
 
 pub mod auth_sign;
 pub mod cookies;
+pub mod contract;
 pub mod data_file;
 pub mod domain;
 pub mod jwt;

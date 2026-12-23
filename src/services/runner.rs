@@ -20,7 +20,8 @@ use nyawit_core::data_file::{DataRow, value_text};
 use nyawit_core::domain::environment::{AppEnvironment, merged_variables};
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::{Request, Scripts};
-use nyawit_core::run::{Run, Runner, SendOptions};
+use nyawit_core::contract::OpenApiContract;
+use nyawit_core::run::{FlowCursor, Run, Runner, SendOptions};
 use nyawit_core::secrets::redact_url;
 use nyawit_script::Engine;
 use tokio_util::sync::CancellationToken;
@@ -50,6 +51,12 @@ pub struct RunOutcome {
     pub error: Option<String>,
     pub tests: Vec<TestOutcome>,
     pub assertions: Vec<AssertionOutcome>,
+    /// A pre-request script skipped this request (`skipRequest`): not
+    /// sent, and neither passed nor failed.
+    pub skipped: bool,
+    /// How the exchange broke the chosen OpenAPI contract, when one
+    /// was chosen; each is a failed check of its own.
+    pub contract_violations: Vec<String>,
     /// No error, a status under 400, and every test and assertion passed.
     pub passed: bool,
 }
@@ -85,8 +92,44 @@ impl AssertionOutcome {
 
 impl RunOutcome {
     /// A request fails when nothing came back, a script failed, its status
-    /// is 400 or more, or one of its tests failed (the CLI's rule).
-    fn from_run(iteration: usize, name: &str, run: Run) -> Self {
+    /// is 400 or more, one of its tests failed, or the exchange broke
+    /// the chosen contract (the CLI's rule). A skipped request is
+    /// neither passed nor failed.
+    fn from_run(
+        iteration: usize,
+        name: &str,
+        run: Run,
+        contract: Option<&OpenApiContract>,
+    ) -> Self {
+        let skipped = run.skipped;
+        let contract_violations: Vec<String> = match (contract, skipped) {
+            (Some(contract), false) => {
+                let response = run.response.clone().unwrap_or_default();
+                let headers: Vec<(String, String)> = response
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                contract
+                    .validate_request(
+                        run.request.method.as_str(),
+                        &run.url,
+                        run.sent_content_type.as_deref(),
+                        &run.sent_body,
+                    )
+                    .into_iter()
+                    .chain(contract.validate_response(
+                        run.request.method.as_str(),
+                        &run.url,
+                        response.status,
+                        &headers,
+                        &response.body,
+                    ))
+                    .map(|violation| violation.to_string())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let response = run.response.unwrap_or_default();
         let error = response.error.or(run.pre_request.error).or(run.tests.error);
         let tests: Vec<TestOutcome> = run
@@ -119,14 +162,18 @@ impl RunOutcome {
             status: response.status,
             duration_ms: response.duration_ms,
             attempts: response.attempts.max(1),
-            passed: error.is_none()
+            passed: !skipped
+                && error.is_none()
                 && response.status > 0
                 && response.status < 400
                 && tests.iter().all(|t| t.passed)
-                && assertions.iter().all(|a| a.passed),
+                && assertions.iter().all(|a| a.passed)
+                && contract_violations.is_empty(),
             error,
             tests,
             assertions,
+            skipped,
+            contract_violations,
         }
     }
 }
@@ -148,7 +195,15 @@ impl RunOutcome {
                     .iter()
                     .map(|t| (t.name.clone(), t.passed, t.error.clone())),
             )
+            .chain(
+                self.contract_violations
+                    .iter()
+                    .map(|v| (format!("contract: {v}"), false, Some(v.clone()))),
+            )
             .collect();
+        if self.skipped {
+            return checks;
+        }
         if checks.is_empty() || (!self.passed && checks.iter().all(|(_, passed, _)| *passed)) {
             checks.push((self.name.clone(), self.passed, self.failure_reason()));
         }
@@ -157,7 +212,7 @@ impl RunOutcome {
 
     /// Why the request itself failed, when it did.
     fn failure_reason(&self) -> Option<String> {
-        if self.passed {
+        if self.passed || self.skipped {
             None
         } else if let Some(error) = &self.error {
             Some(error.clone())
@@ -197,6 +252,12 @@ pub struct CollectionRun {
 /// and after the run the row names leave the shared engine again so they
 /// don't leak into later single sends.
 ///
+/// Scripts steer the walk within each collection: `setNextRequest`
+/// jumps (backwards too, for polling loops), `setNextRequest(null)`
+/// ends the collection's part of the iteration, and `skipRequest`
+/// leaves a request unsent. An unknown jump target or a loop that
+/// never ends fails that request and stops the collection's walk.
+///
 /// Each collection resolves with its own merged scope — `global_env` (the
 /// global-scope environment, if stored), then the collection's variables,
 /// then `env`, the active environment — rebuilt per collection and
@@ -216,6 +277,7 @@ pub async fn run_collection(
     timeout: Duration,
     cancel: CancellationToken,
     data_rows: Vec<DataRow>,
+    contract: Option<OpenApiContract>,
 ) -> CollectionRun {
     let mut env = env;
     let mut outcomes = Vec::new();
@@ -255,7 +317,13 @@ pub async fn run_collection(
                     scoped.variables.insert(name.clone(), value_text(value));
                 }
             }
-            for saved in collection.all_requests() {
+            let requests = collection.all_requests();
+            let mut cursor = FlowCursor::new(
+                requests.iter().map(|saved| saved.name.clone()).collect(),
+            );
+            let mut at = (!requests.is_empty()).then_some(0usize);
+            while let Some(index) = at {
+                let saved = requests[index];
                 if cancel.is_cancelled() {
                     cancelled = true;
                     break 'outer;
@@ -312,7 +380,23 @@ pub async fn run_collection(
                         }
                     }
                 }
-                outcomes.push(RunOutcome::from_run(iteration, &saved.name, run));
+                let flow = run.flow.clone();
+                let mut outcome =
+                    RunOutcome::from_run(iteration, &saved.name, run, contract.as_ref());
+                match cursor.advance(index, &flow) {
+                    Ok(next) => at = next,
+                    Err(why) => {
+                        // The jump cannot be taken: this request fails
+                        // with the reason, and the walk ends here.
+                        outcome.passed = false;
+                        outcome.error = Some(match outcome.error.take() {
+                            Some(error) => format!("{error}; {why}"),
+                            None => why,
+                        });
+                        at = None;
+                    }
+                }
+                outcomes.push(outcome);
             }
         }
     }
@@ -344,9 +428,9 @@ impl ReportKind {
     }
 }
 
-/// How many outcomes failed.
+/// How many outcomes failed. A skipped request did not fail.
 pub fn failure_count(outcomes: &[RunOutcome]) -> usize {
-    outcomes.iter().filter(|o| !o.passed).count()
+    outcomes.iter().filter(|o| !o.passed && !o.skipped).count()
 }
 
 /// How many iterations the outcomes span (0 for an empty run).
@@ -390,7 +474,8 @@ fn result_json(outcome: &RunOutcome) -> serde_json::Value {
             "attempts": outcome.attempts,
         },
         "error": outcome.error,
-        "status": if outcome.passed { "pass" } else { "fail" },
+        "status": if outcome.skipped { "skipped" } else if outcome.passed { "pass" } else { "fail" },
+        "contractViolations": outcome.contract_violations,
         "assertionResults": outcome.assertions.iter().map(|a| serde_json::json!({
             "lhsExpr": a.expression,
             "rhsExpr": format!("{} {}", a.operator, a.value).trim(),
@@ -423,12 +508,13 @@ fn summary_json(results: &[&RunOutcome]) -> serde_json::Value {
         )
     });
     let passed_requests = results.iter().filter(|o| o.passed).count();
+    let skipped_requests = results.iter().filter(|o| o.skipped).count();
     serde_json::json!({
         "totalRequests": results.len(),
         "passedRequests": passed_requests,
-        "failedRequests": results.len() - passed_requests,
+        "failedRequests": results.len() - passed_requests - skipped_requests,
         "errorRequests": results.iter().filter(|o| o.error.is_some()).count(),
-        "skippedRequests": 0,
+        "skippedRequests": skipped_requests,
         "totalAssertions": total_assertions,
         "passedAssertions": passed_assertions,
         "failedAssertions": total_assertions - passed_assertions,
@@ -465,7 +551,7 @@ fn seconds(ms: u64) -> String {
 }
 
 /// The HTML report's fixed head: doctype, title and styles.
-const HTML_HEAD: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Nyawit API report</title>\n  <style>\n    body { font-family: sans-serif; margin: 2rem; }\n    table { border-collapse: collapse; }\n    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }\n    .pass { color: #080; } .fail { color: #c00; }\n    .checks { margin: .2rem 0; padding-left: 1.2rem; }\n  </style>\n</head>\n<body>\n";
+const HTML_HEAD: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Nyawit API report</title>\n  <style>\n    body { font-family: sans-serif; margin: 2rem; }\n    table { border-collapse: collapse; }\n    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }\n    .pass { color: #080; } .fail { color: #c00; } .skip { color: #888; }\n    .checks { margin: .2rem 0; padding-left: 1.2rem; }\n  </style>\n</head>\n<body>\n";
 
 /// A standalone HTML page — no scripts, nothing fetched — with a summary
 /// and one section per iteration: a table row per request (name, method,
@@ -525,7 +611,9 @@ fn html_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::R
                     format!("{} ms", outcome.duration_ms)
                 }
             };
-            let (class, result) = if outcome.passed {
+            let (class, result) = if outcome.skipped {
+                ("skip", "SKIP")
+            } else if outcome.passed {
                 ("pass", "PASS")
             } else {
                 ("fail", "FAIL")
@@ -540,6 +628,7 @@ fn html_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::R
             writeln!(out, "      </tr>")?;
             if !outcome.tests.is_empty()
                 || !outcome.assertions.is_empty()
+                || !outcome.contract_violations.is_empty()
                 || outcome.error.is_some()
             {
                 writeln!(out, "      <tr><td colspan=\"6\">")?;
@@ -557,6 +646,14 @@ fn html_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::R
                 }
                 for test in &outcome.tests {
                     check_item(out, &test.name, test.passed, test.error.as_deref())?;
+                }
+                for violation in &outcome.contract_violations {
+                    check_item(
+                        out,
+                        &format!("contract: {violation}"),
+                        false,
+                        Some(violation),
+                    )?;
                 }
                 writeln!(out, "        </ul>")?;
                 writeln!(out, "      </td></tr>")?;
@@ -605,7 +702,10 @@ fn check_item(
 fn junit_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::Result<()> {
     let iterations = iteration_count(outcomes);
     let suites: Vec<(&RunOutcome, Vec<Check>)> = outcomes.iter().map(|o| (o, o.checks())).collect();
-    let total_tests: usize = suites.iter().map(|(_, checks)| checks.len()).sum();
+    let total_tests: usize = suites
+        .iter()
+        .map(|(outcome, checks)| checks.len() + usize::from(outcome.skipped))
+        .sum();
     let total_failures: usize = suites
         .iter()
         .flat_map(|(_, checks)| checks.iter())
@@ -627,9 +727,10 @@ fn junit_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::
         };
         writeln!(
             out,
-            "  <testsuite name=\"{}\" errors=\"0\" failures=\"{failures}\" skipped=\"0\" tests=\"{}\" time=\"{}\">",
+            "  <testsuite name=\"{}\" errors=\"0\" failures=\"{failures}\" skipped=\"{}\" tests=\"{}\" time=\"{}\">",
             escape(&name),
-            checks.len(),
+            usize::from(outcome.skipped),
+            checks.len() + usize::from(outcome.skipped),
             seconds(outcome.duration_ms)
         )?;
         writeln!(out, "    <properties>")?;
@@ -654,6 +755,14 @@ fn junit_to(out: &mut impl std::io::Write, outcomes: &[RunOutcome]) -> std::io::
             outcome.status
         )?;
         writeln!(out, "    </properties>")?;
+        if outcome.skipped {
+            writeln!(
+                out,
+                "    <testcase name=\"{}\" classname=\"{}\" time=\"0.000\"><skipped/></testcase>",
+                escape(&outcome.name),
+                escape(&outcome.name)
+            )?;
+        }
         // Bruno divides the request's time among its cases.
         #[allow(clippy::cast_possible_truncation)]
         let case_ms = outcome.duration_ms / checks.len().max(1) as u64;
@@ -745,6 +854,10 @@ pub struct RunnerDialogState {
     /// The chosen data file's rows: one iteration each, empty for a plain
     /// single run.
     pub data_rows: Vec<DataRow>,
+    /// The chosen OpenAPI contract's file name, when one checks the run.
+    pub contract_name: Option<String>,
+    /// The chosen contract itself, handed to the run.
+    pub contract: Option<OpenApiContract>,
     /// Why the last run could not finish (or was stopped), if it could not.
     pub note: Option<String>,
     /// Bruno's runner Filters: include/exclude tags (effective tags,
@@ -770,6 +883,8 @@ impl RunnerDialogState {
             outcomes: Vec::new(),
             data_file_name: None,
             data_rows: Vec::new(),
+            contract_name: None,
+            contract: None,
             note: None,
             include_tags: Vec::new(),
             exclude_tags: Vec::new(),
@@ -785,6 +900,19 @@ impl RunnerDialogState {
         self.data_file_name = Some(name);
         self.data_rows = rows;
         self.note = None;
+    }
+
+    /// Chooses the OpenAPI contract that checks the next run.
+    pub fn set_contract(&mut self, name: String, contract: OpenApiContract) {
+        self.contract_name = Some(name);
+        self.contract = Some(contract);
+        self.note = None;
+    }
+
+    /// Drops the chosen contract: the next run is unchecked.
+    pub fn clear_contract(&mut self) {
+        self.contract_name = None;
+        self.contract = None;
     }
 
     /// Drops the chosen data file: the next run is a single iteration.
@@ -1023,6 +1151,7 @@ mod tests {
             Duration::from_secs(5),
             CancellationToken::new(),
             rows,
+            None,
         )
         .await;
 
@@ -1072,5 +1201,112 @@ mod tests {
         assert!(!reopened.running);
         // Not running any more: a second landing is dropped too.
         assert!(!reopened.finish_run(generation2, vec![], None));
+    }
+
+    #[tokio::test]
+    async fn scripts_steer_the_walk_and_a_contract_checks_each_exchange() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        use nyawit_core::domain::collection::{Collection, SavedRequest};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, paths) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 4096];
+                let read = stream.read(&mut buf).unwrap();
+                let head = String::from_utf8_lossy(&buf[..read]).into_owned();
+                sent.send(head.lines().next().unwrap_or_default().to_owned())
+                    .unwrap();
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"id\": 1}",
+                    )
+                    .unwrap();
+            }
+        });
+
+        let collection = Collection::new("Flow".into());
+        let make = |name: &str, path: &str, pre: &str, test: &str| {
+            let mut request = SavedRequest::new_in(collection.id.clone(), name.into());
+            request.url = format!("{{{{base}}}}{path}");
+            request.pre_request_script = pre.into();
+            request.test_script = test.into();
+            request
+        };
+        // First jumps over Second to Third; Third skips itself and ends
+        // the iteration, so Fourth never runs.
+        let imported = ImportedCollection {
+            collection: collection.clone(),
+            requests: vec![
+                make("First", "/first", "", "pm.execution.setNextRequest('Third');"),
+                make("Second", "/second", "", ""),
+                make(
+                    "Third",
+                    "/third",
+                    "pm.execution.skipRequest(); pm.execution.setNextRequest(null);",
+                    "",
+                ),
+                make("Fourth", "/fourth", "", ""),
+            ],
+            groups: Vec::new(),
+        };
+        let env = AppEnvironment {
+            id: "env".into(),
+            name: "Local".into(),
+            variables: [("base".to_owned(), base)].into(),
+            is_active: true,
+            var_meta: Default::default(),
+            extends: None,
+        };
+        let contract = OpenApiContract::new(serde_json::json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Flow", "version": "1"},
+            "paths": {"/first": {"get": {"responses": {"200": {
+                "description": "ok",
+                "content": {"application/json": {"schema": {
+                    "type": "object", "required": ["id"],
+                    "properties": {"id": {"type": "string"}}
+                }}}
+            }}}}}
+        }))
+        .unwrap();
+        let run = run_collection(
+            reqwest::Client::new(),
+            vec![imported],
+            &Scripts::default(),
+            Some(env),
+            None,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+            Vec::new(),
+            Some(contract),
+        )
+        .await;
+
+        let names: Vec<&str> = run.outcomes.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["First", "Third"], "{:?}", run.outcomes);
+        assert!(run.outcomes[1].skipped && !run.outcomes[1].passed);
+        assert_eq!(failure_count(&run.outcomes), 1, "only the contract failure");
+        assert!(
+            run.outcomes[0]
+                .contract_violations
+                .iter()
+                .any(|v| v.starts_with("$.id:")),
+            "{:?}",
+            run.outcomes[0].contract_violations
+        );
+        let paths: Vec<String> = paths.try_iter().collect();
+        assert_eq!(paths.len(), 1, "{paths:?}");
+        assert!(paths[0].starts_with("GET /first "), "{paths:?}");
+        let report: serde_json::Value =
+            serde_json::from_str(&write_json_report(&run.outcomes)).unwrap();
+        assert_eq!(report[0]["summary"]["skippedRequests"], 1);
+        assert_eq!(report[0]["results"][1]["status"], "skipped");
+        assert!(write_junit_report(&run.outcomes).contains("<skipped/>"));
+        assert!(write_html_report(&run.outcomes).contains("SKIP"));
     }
 }

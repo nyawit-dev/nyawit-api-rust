@@ -22,6 +22,17 @@ pub use openapi_export::{export as openapi_export, export_yaml as openapi_export
 pub use project::{export_opencollection_tree, export_project, import_project};
 pub use registry::{Confidence, FormatRegistry, Importer};
 
+/// An OpenAPI/Swagger contract document (JSON or YAML) ready to check
+/// exchanges against: the parse the CLI's `--contract` and the runner
+/// dialog's contract picker share.
+pub fn load_openapi_contract(
+    text: &str,
+) -> Result<nyawit_core::contract::OpenApiContract, String> {
+    let value = yaml::to_json(text)
+        .map_err(|e| format!("the contract is not readable JSON or YAML: {e}"))?;
+    nyawit_core::contract::OpenApiContract::new(value)
+}
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 

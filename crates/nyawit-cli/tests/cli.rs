@@ -1131,3 +1131,70 @@ fn parallel_runner_reports_in_collection_order() {
     let broken = printed.find("Broken").expect("Broken reported");
     assert!(healthy < broken, "report order changed: {printed}");
 }
+
+#[test]
+fn postman_scripts_steer_the_run_and_a_contract_checks_it() {
+    let dir = TempDir::new("cli-flow-contract");
+    let (base, server) = serve();
+    let item = |name: &str, path: &str, event: serde_json::Value| {
+        serde_json::json!({
+            "name": name,
+            "request": { "method": "GET", "url": format!("{{{{base}}}}{path}") },
+            "event": event
+        })
+    };
+    let collection = serde_json::json!({
+        "info": {
+            "name": "PM flow",
+            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+        },
+        "item": [
+            item("First", "/first", serde_json::json!([{
+                "listen": "test",
+                "script": { "exec": [
+                    "pm.test('ok', function () { pm.response.to.have.status(200); });",
+                    "pm.execution.setNextRequest('Third');"
+                ] }
+            }])),
+            item("Second", "/second", serde_json::json!([])),
+            item("Third", "/third", serde_json::json!([{
+                "listen": "prerequest",
+                "script": { "exec": [
+                    "pm.execution.skipRequest();",
+                    "pm.execution.setNextRequest(null);"
+                ] }
+            }])),
+            item("Fourth", "/fourth", serde_json::json!([]))
+        ],
+        "variable": [{ "key": "base", "value": base }]
+    });
+    let file = dir.path().join("postman.json");
+    std::fs::write(&file, collection.to_string()).unwrap();
+    // The server answers "ok" as plain text; the contract demands a
+    // JSON object, so First breaks it and the run fails on that alone.
+    let contract = dir.path().join("openapi.yaml");
+    std::fs::write(
+        &contract,
+        "openapi: 3.0.0\ninfo: {title: Flow, version: '1'}\npaths:\n  /first:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              schema: {type: object, required: [id]}\n",
+    )
+    .unwrap();
+
+    let output = cli(&[
+        "run",
+        &file.to_string_lossy(),
+        "--contract",
+        &contract.to_string_lossy(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let printed = stdout(&output);
+    assert!(printed.contains("GET First"), "{printed}");
+    assert!(printed.contains("contract:"), "{printed}");
+    assert!(printed.contains("SKIP"), "{printed}");
+    assert!(printed.contains("GET Third"), "{printed}");
+    assert!(!printed.contains("Second"), "{printed}");
+    assert!(!printed.contains("Fourth"), "{printed}");
+    let heads = heads(&server);
+    assert_eq!(heads.len(), 1, "{heads:?}");
+    assert!(heads[0].starts_with("GET /first "), "{heads:?}");
+}

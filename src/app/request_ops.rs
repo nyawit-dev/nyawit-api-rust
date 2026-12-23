@@ -479,6 +479,15 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         fail_before_sending(state, error);
         return Task::none();
     }
+    if scripts.flow.skip {
+        // `skipRequest` outside a runner: nothing is sent, and the tab
+        // says why instead of showing a response that never happened.
+        fail_before_sending(
+            state,
+            "Skipped by the pre-request script (skipRequest) — nothing was sent.".to_owned(),
+        );
+        return Task::none();
+    }
     // Resolution layers, lowest first: this workspace's global scope,
     // this request's collection variables, its collection folder
     // environments, then the active environment as the pre-request

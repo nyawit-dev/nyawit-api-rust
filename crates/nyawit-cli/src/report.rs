@@ -26,6 +26,11 @@ pub(crate) struct Outcome {
     pub(crate) error: Option<String>,
     pub(crate) tests: Vec<TestOutcome>,
     pub(crate) assertions: Vec<AssertionOutcome>,
+    /// A pre-request script skipped this request: not sent, not failed.
+    pub(crate) skipped: bool,
+    /// How the exchange broke the `--contract` document, when given.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) contract_violations: Vec<String>,
     pub(crate) passed: bool,
 }
 
@@ -60,7 +65,41 @@ impl Outcome {
     /// A request fails when nothing came back, a script failed, its status
     /// is 400 or more, or one of its tests or assertions failed. The URL's
     /// credentials are masked.
-    pub(crate) fn new(iteration: usize, name: &str, run: Run) -> Self {
+    pub(crate) fn new(
+        iteration: usize,
+        name: &str,
+        run: Run,
+        contract: Option<&nyawit_core::contract::OpenApiContract>,
+    ) -> Self {
+        let skipped = run.skipped;
+        let contract_violations: Vec<String> = match (contract, skipped) {
+            (Some(contract), false) => {
+                let response = run.response.clone().unwrap_or_default();
+                let headers: Vec<(String, String)> = response
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                contract
+                    .validate_request(
+                        run.request.method.as_str(),
+                        &run.url,
+                        run.sent_content_type.as_deref(),
+                        &run.sent_body,
+                    )
+                    .into_iter()
+                    .chain(contract.validate_response(
+                        run.request.method.as_str(),
+                        &run.url,
+                        response.status,
+                        &headers,
+                        &response.body,
+                    ))
+                    .map(|violation| violation.to_string())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let response = run.response.unwrap_or_default();
         let error = response.error.or(run.pre_request.error).or(run.tests.error);
         let tests: Vec<TestOutcome> = run
@@ -94,14 +133,18 @@ impl Outcome {
             duration_ms: response.duration_ms,
             attempts: response.attempts.max(1),
             size: response.body_size,
-            passed: error.is_none()
+            passed: !skipped
+                && error.is_none()
                 && response.status > 0
                 && response.status < 400
                 && tests.iter().all(|t| t.passed)
-                && assertions.iter().all(|a| a.passed),
+                && assertions.iter().all(|a| a.passed)
+                && contract_violations.is_empty(),
             error,
             tests,
             assertions,
+            skipped,
+            contract_violations,
         }
     }
 
@@ -120,7 +163,15 @@ impl Outcome {
                     .iter()
                     .map(|t| (t.name.clone(), t.passed, t.error.clone())),
             )
+            .chain(
+                self.contract_violations
+                    .iter()
+                    .map(|v| (format!("contract: {v}"), false, Some(v.clone()))),
+            )
             .collect();
+        if self.skipped {
+            return checks;
+        }
         if checks.is_empty() || (!self.passed && checks.iter().all(|(_, passed, _)| *passed)) {
             checks.push((self.name.clone(), self.passed, self.failure_reason()));
         }
@@ -130,7 +181,7 @@ impl Outcome {
     /// Why the request itself failed, when it did: the error, the status,
     /// or the checks.
     fn failure_reason(&self) -> Option<String> {
-        if self.passed {
+        if self.passed || self.skipped {
             None
         } else if let Some(error) = &self.error {
             Some(error.clone())
@@ -152,7 +203,9 @@ fn iteration_count(outcomes: &[Outcome]) -> usize {
 /// `STATUS  TIME  SIZE  METHOD NAME`, the error after it if any, then a line
 /// per failed test and assertion.
 pub(crate) fn line(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
-    let (status, time, size) = if outcome.status == 0 {
+    let (status, time, size) = if outcome.skipped {
+        ("SKIP".to_owned(), "-".to_owned(), "-".to_owned())
+    } else if outcome.status == 0 {
         ("ERR".to_owned(), "-".to_owned(), "-".to_owned())
     } else {
         (
@@ -175,6 +228,9 @@ pub(crate) fn line(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             Some(error) => writeln!(out, "{:>29}failed: {} ({error})", "", test.name)?,
             None => writeln!(out, "{:>29}failed: {}", "", test.name)?,
         }
+    }
+    for violation in &outcome.contract_violations {
+        writeln!(out, "{:>29}contract: {violation}", "")?;
     }
     for assertion in outcome.assertions.iter().filter(|a| !a.passed) {
         match &assertion.error {
@@ -265,7 +321,8 @@ fn result_json(outcome: &Outcome) -> serde_json::Value {
             "size": outcome.size,
         },
         "error": outcome.error,
-        "status": if outcome.passed { "pass" } else { "fail" },
+        "status": if outcome.skipped { "skipped" } else if outcome.passed { "pass" } else { "fail" },
+        "contractViolations": outcome.contract_violations,
         "assertionResults": outcome.assertions.iter().map(|a| serde_json::json!({
             "lhsExpr": a.expression,
             "rhsExpr": format!("{} {}", a.operator, a.value).trim(),
@@ -298,12 +355,13 @@ fn summary_json(results: &[&Outcome]) -> serde_json::Value {
         )
     });
     let passed_requests = results.iter().filter(|o| o.passed).count();
+    let skipped_requests = results.iter().filter(|o| o.skipped).count();
     serde_json::json!({
         "totalRequests": results.len(),
         "passedRequests": passed_requests,
-        "failedRequests": results.len() - passed_requests,
+        "failedRequests": results.len() - passed_requests - skipped_requests,
         "errorRequests": results.iter().filter(|o| o.error.is_some()).count(),
-        "skippedRequests": 0,
+        "skippedRequests": skipped_requests,
         "totalAssertions": total_assertions,
         "passedAssertions": passed_assertions,
         "failedAssertions": total_assertions - passed_assertions,
@@ -340,7 +398,7 @@ fn seconds(ms: u64) -> String {
 }
 
 /// The HTML report's fixed head: doctype, title and styles.
-const HTML_HEAD: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Nyawit API report</title>\n  <style>\n    body { font-family: sans-serif; margin: 2rem; }\n    table { border-collapse: collapse; }\n    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }\n    .pass { color: #080; } .fail { color: #c00; }\n    .checks { margin: .2rem 0; padding-left: 1.2rem; }\n  </style>\n</head>\n<body>\n";
+const HTML_HEAD: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Nyawit API report</title>\n  <style>\n    body { font-family: sans-serif; margin: 2rem; }\n    table { border-collapse: collapse; }\n    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }\n    .pass { color: #080; } .fail { color: #c00; } .skip { color: #888; }\n    .checks { margin: .2rem 0; padding-left: 1.2rem; }\n  </style>\n</head>\n<body>\n";
 
 /// A standalone HTML page — no scripts, nothing fetched — with a summary
 /// and one section per iteration: a table row per request (name, method,
@@ -396,7 +454,9 @@ pub(crate) fn html(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()>
             } else {
                 format!("{} ms", outcome.duration_ms)
             };
-            let (class, result) = if outcome.passed {
+            let (class, result) = if outcome.skipped {
+                ("skip", "SKIP")
+            } else if outcome.passed {
                 ("pass", "PASS")
             } else {
                 ("fail", "FAIL")
@@ -411,6 +471,7 @@ pub(crate) fn html(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()>
             writeln!(out, "      </tr>")?;
             if !outcome.tests.is_empty()
                 || !outcome.assertions.is_empty()
+                || !outcome.contract_violations.is_empty()
                 || outcome.error.is_some()
             {
                 writeln!(out, "      <tr><td colspan=\"6\">")?;
@@ -428,6 +489,14 @@ pub(crate) fn html(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()>
                 }
                 for test in &outcome.tests {
                     check_item(out, &test.name, test.passed, test.error.as_deref())?;
+                }
+                for violation in &outcome.contract_violations {
+                    check_item(
+                        out,
+                        &format!("contract: {violation}"),
+                        false,
+                        Some(violation),
+                    )?;
                 }
                 writeln!(out, "        </ul>")?;
                 writeln!(out, "      </td></tr>")?;
@@ -476,7 +545,10 @@ fn check_item(
 pub(crate) fn junit(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()> {
     let iterations = iteration_count(outcomes);
     let suites: Vec<(&Outcome, Vec<Check>)> = outcomes.iter().map(|o| (o, o.checks())).collect();
-    let total_tests: usize = suites.iter().map(|(_, checks)| checks.len()).sum();
+    let total_tests: usize = suites
+        .iter()
+        .map(|(outcome, checks)| checks.len() + usize::from(outcome.skipped))
+        .sum();
     let total_failures: usize = suites
         .iter()
         .flat_map(|(_, checks)| checks.iter())
@@ -498,9 +570,10 @@ pub(crate) fn junit(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()
         };
         writeln!(
             out,
-            "  <testsuite name=\"{}\" errors=\"0\" failures=\"{failures}\" skipped=\"0\" tests=\"{}\" time=\"{}\">",
+            "  <testsuite name=\"{}\" errors=\"0\" failures=\"{failures}\" skipped=\"{}\" tests=\"{}\" time=\"{}\">",
             escape(&name),
-            checks.len(),
+            usize::from(outcome.skipped),
+            checks.len() + usize::from(outcome.skipped),
             seconds(outcome.duration_ms)
         )?;
         writeln!(out, "    <properties>")?;
@@ -525,6 +598,14 @@ pub(crate) fn junit(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()
             outcome.status
         )?;
         writeln!(out, "    </properties>")?;
+        if outcome.skipped {
+            writeln!(
+                out,
+                "    <testcase name=\"{}\" classname=\"{}\" time=\"0.000\"><skipped/></testcase>",
+                escape(&outcome.name),
+                escape(&outcome.name)
+            )?;
+        }
         // Bruno divides the request's time among its cases.
         #[allow(clippy::cast_possible_truncation)]
         let case_ms = outcome.duration_ms / checks.len().max(1) as u64;
@@ -565,7 +646,7 @@ pub(crate) fn junit(out: &mut impl Write, outcomes: &[Outcome]) -> io::Result<()
 }
 
 pub(crate) fn failures(outcomes: &[Outcome]) -> usize {
-    outcomes.iter().filter(|o| !o.passed).count()
+    outcomes.iter().filter(|o| !o.passed && !o.skipped).count()
 }
 
 #[cfg(test)]
@@ -591,6 +672,10 @@ mod tests {
         let run = Run {
             request,
             url: "https://x.io/items".into(),
+            sent_body: String::new(),
+            sent_content_type: None,
+            skipped: false,
+            flow: Default::default(),
             pre_request: ScriptsOutcome::default(),
             response: Some(HttpResponse {
                 status,
@@ -622,7 +707,7 @@ mod tests {
                 ..ScriptsOutcome::default()
             },
         };
-        Outcome::new(iteration, "List items", run)
+        Outcome::new(iteration, "List items", run, None)
     }
 
     fn printed(write: impl Fn(&mut Vec<u8>) -> io::Result<()>) -> String {

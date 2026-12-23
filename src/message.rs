@@ -1980,6 +1980,15 @@ pub enum RunnerMsg {
     DataFilePicked(Result<(String, Vec<nyawit_core::data_file::DataRow>), String>),
     /// Drop the chosen data file.
     ClearDataFile,
+    /// Ask for an OpenAPI contract file to check the run against.
+    PickContractFile,
+    /// The picked contract, read and parsed: its name and the contract,
+    /// or why it couldn't be used.
+    ContractFilePicked(
+        Result<(String, nyawit_core::contract::OpenApiContract), String>,
+    ),
+    /// Drop the chosen contract.
+    ClearContractFile,
     /// Bruno's runner Filters (Include/Exclude Tags).
     IncludeTagInputChanged(String),
     IncludeTagAdded,
