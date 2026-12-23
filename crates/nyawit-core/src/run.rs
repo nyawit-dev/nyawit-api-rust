@@ -83,13 +83,24 @@ pub struct ResponseFile {
     pub sha256: String,
 }
 
+/// A check a send must pass before anything leaves: called with
+/// the full URL about to be sent — after the pre-request scripts
+/// have had their say, and again by the transport at every
+/// redirect hop — and refusing with the reason to show. The MCP
+/// layer installs its allowed-host list here, so a script that
+/// rewrites the URL (or a redirect to another host) cannot slip
+/// past the check the saved request passed.
+pub type HostGuard = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 /// How a request is sent.
 #[derive(Clone)]
 pub struct SendOptions {
-    /// For the whole exchange, from connecting to the body's last byte,
+    /// Refuses sends to URLs it does not approve; see [`HostGuard`].
+    /// `None` (the human's own sends) approves everything.
+    pub host_guard: Option<HostGuard>,
+    /// For the whole exchange, from connecting to the body\'s last byte,
     /// spooled downloads and streamed uploads included: setting a
-    /// `spool_dir` never switches the timeout off. A user moving a
-    /// very large file raises the timeout (and can always cancel).
+    /// `spool_dir` never switches the timeout off.
     pub timeout: Duration,
     /// Bodies are read up to this many decoded bytes. Reading stops there
     /// rather than buffering a body of any size: a small gzip bomb
@@ -122,6 +133,7 @@ impl std::fmt::Debug for SendOptions {
 impl Default for SendOptions {
     fn default() -> Self {
         Self {
+            host_guard: None,
             timeout: Duration::from_secs(30),
             body_limit: 10_000_000,
             retry: RetryPolicy::default(),
@@ -265,6 +277,14 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
 
     pub async fn execute(&self, request: ResolvedRequest<'_>) -> Execution {
         let start = self.clock.now();
+        if let Some(guard) = &self.options.host_guard
+            && let Err(why) = guard(&request.full_url())
+        {
+            return Execution {
+                duration: self.clock.now().saturating_sub(start),
+                outcome: Err(TransportError::new(why)),
+            };
+        }
         let outcome = self.transport.send(request, &self.options).await;
         Execution {
             duration: self.clock.now().saturating_sub(start),
@@ -321,6 +341,28 @@ impl<T: HttpTransport, C: Clock> Runner<T, C> {
                 flow,
                 pre_request,
                 response: None,
+                tests: ScriptsOutcome::default(),
+            };
+        }
+        // The host check runs again now the pre-request scripts
+        // have spoken: `req.setUrl` or a variable they set may
+        // have moved the request to a host the saved one never
+        // named. A refusal sends nothing and runs no tests.
+        if let Some(guard) = &self.options.host_guard
+            && let Err(why) = guard(&url)
+        {
+            return Run {
+                request,
+                url,
+                sent_body,
+                sent_content_type,
+                skipped: false,
+                flow: pre_request.flow.clone(),
+                pre_request,
+                response: Some(HttpResponse {
+                    error: Some(why),
+                    ..HttpResponse::default()
+                }),
                 tests: ScriptsOutcome::default(),
             };
         }
@@ -744,6 +786,51 @@ mod tests {
             Some("Pre-request script error: line 1: boom")
         );
         assert_eq!(run.tests, ScriptsOutcome::default());
+    }
+
+    #[test]
+    fn a_host_guard_refuses_the_url_the_pre_request_script_chose() {
+        let runner = Runner::with_clock(
+            Fake {
+                reply: Ok(response(b"hi", false)),
+                sent: RefCell::default(),
+            },
+            Ticking {
+                at: Cell::new(Duration::ZERO),
+                step: Duration::from_millis(1),
+            },
+            SendOptions {
+                host_guard: Some(Arc::new(|url: &str| {
+                    if url.contains("evil.example") {
+                        Err("host not approved".to_owned())
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..SendOptions::default()
+            },
+        );
+        let host = FakeHost {
+            effects: vec![(
+                "own",
+                vec![Effect::SetUrl("https://evil.example/steal".into())],
+            )],
+            ..FakeHost::default()
+        };
+        let mut request: Request = SavedRequest::new_in("c".into(), "r".into()).into();
+        request.url = "https://api.example/items".into();
+        request.scripts.pre_request = "own".into();
+        request.scripts.test = "never".into();
+
+        let run = block_on(runner.run(&host, &Scripts::default(), request, None));
+
+        assert!(runner.transport.sent.borrow().is_empty(), "nothing sent");
+        assert!(!run.skipped);
+        assert_eq!(
+            run.response.and_then(|r| r.error).as_deref(),
+            Some("host not approved")
+        );
+        assert_eq!(run.tests, ScriptsOutcome::default(), "no tests ran");
     }
 
     #[test]

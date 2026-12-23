@@ -1155,6 +1155,30 @@ fn file_history_lists_only_commits_that_touched_the_file() {
 }
 
 #[test]
+fn restore_file_refuses_git_internals_and_traversal() {
+    let dir = repo("vcs-restore-git");
+    std::fs::write(dir.path().join("req.yml"), "name: V1\n").unwrap();
+    let first = commit(dir.path(), &me(), "add request").unwrap();
+    for evil in [
+        ".git/hooks/pre-commit",
+        ".git/config",
+        "sub/.git/hooks/pre-commit",
+        "../outside.txt",
+        "/tmp/outside.txt",
+    ] {
+        assert!(
+            restore_file(dir.path(), &first, evil).is_err(),
+            "restore_file allowed {evil}"
+        );
+        assert!(
+            file_at_commit(dir.path(), &first, evil).is_err(),
+            "file_at_commit allowed {evil}"
+        );
+    }
+    assert!(!dir.path().join(".git/hooks/pre-commit").exists());
+}
+
+#[test]
 fn blame_attributes_each_line_to_the_commit_that_last_changed_it() {
     let dir = repo("vcs-blame");
     let file = dir.path().join("req.nyawit.yaml");

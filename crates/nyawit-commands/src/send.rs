@@ -13,7 +13,9 @@ use nyawit_core::run::{FlowCursor, Runner, SendOptions};
 use nyawit_core::script::{
     AssertionResult, Effect, ScriptError, ScriptHost, ScriptInput, VarScopes,
 };
-use nyawit_core::secrets::redact_url;
+use nyawit_core::secrets::{
+    SECRET_MASK, is_credential_name, mask_secret_text, mask_secret_values, redact_url,
+};
 use nyawit_http::{ReqwestTransport, TlsOptions, try_build_client};
 use nyawit_script::Engine;
 use serde_json::{Value, json};
@@ -75,6 +77,56 @@ pub(crate) fn resolve_env(
         }
     }
     Ok(merged)
+}
+
+/// Masks secret-marked and credential-named values in a resolved
+/// environment, for surfaces that resolve a request only to show
+/// it (`request.to_curl`, `request.codegen`): masking before
+/// resolving means generated text can never carry a real secret
+/// out under an innocuous field that referenced it.
+/// `{{variable}}` references stay.
+pub(crate) fn mask_secret_env_values(env: &mut AppEnvironment) {
+    let secret_names: std::collections::BTreeSet<String> = env
+        .var_meta
+        .iter()
+        .filter(|(_, meta)| meta.secret)
+        .map(|(name, _)| name.clone())
+        .collect();
+    for (name, value) in &mut env.variables {
+        if secret_names.contains(name)
+            || (is_credential_name(name) && !value.starts_with("{{"))
+        {
+            SECRET_MASK.clone_into(value);
+        }
+    }
+}
+
+/// The secret values a send knows, for masking them out of
+/// anything returned to the agent: secret-marked and
+/// credential-named environment values (restored ones included)
+/// and credential-named collection variables. A script error, a
+/// test name or a response body echoing one of these must not
+/// hand it to the agent.
+fn secret_values(
+    env: Option<&AppEnvironment>,
+    collection_vars: &[(String, String)],
+) -> Vec<String> {
+    let mut values = Vec::new();
+    if let Some(env) = env {
+        for (name, value) in &env.variables {
+            let secret = env.var_meta.get(name).is_some_and(|meta| meta.secret)
+                || is_credential_name(name);
+            if secret && !value.is_empty() && !value.starts_with("{{") {
+                values.push(value.clone());
+            }
+        }
+    }
+    for (name, value) in collection_vars {
+        if is_credential_name(name) && !value.is_empty() && !value.starts_with("{{") {
+            values.push(value.clone());
+        }
+    }
+    values
 }
 
 /// Fills secret slots from the local secret store. The store lives
@@ -139,11 +191,20 @@ fn check_host(
     env: Option<&AppEnvironment>,
 ) -> Result<(), String> {
     let resolved = request.resolve(env);
-    let host = url_host(&resolved.url).unwrap_or_default();
+    check_url(allowed, &resolved.url)
+}
+
+/// Whether sending to `url`'s host is approved. This is the check
+/// installed as the send's host guard, so it runs again after the
+/// pre-request scripts (which may rewrite the URL or the variables
+/// in it), at every redirect hop, and inside `bru.sendRequest` —
+/// not only on the saved request before anything runs.
+fn check_url(allowed: &AllowedCollection, url: &str) -> Result<(), String> {
+    let host = url_host(url).unwrap_or_default();
     if host.is_empty() {
         return Err(format!(
             "the request URL '{}' has no host; set baseUrl in a collection environment",
-            redact_url(&resolved.url)
+            redact_url(url)
         ));
     }
     if host_allowed(&allowed.permissions, &host) {
@@ -155,18 +216,53 @@ fn check_host(
     }
 }
 
-fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
+/// The allowed-host guard for one send/run, shared by the runner
+/// (post-script URL, redirect hops) and the script engine
+/// (`bru.sendRequest`).
+fn host_guard(allowed: &AllowedCollection) -> nyawit_core::run::HostGuard {
+    let allowed = allowed.clone();
+    std::sync::Arc::new(move |url: &str| check_url(&allowed, url))
+}
+
+fn outcome_json(
+    path: &str,
+    name: &str,
+    run: &nyawit_core::run::Run,
+    secrets: &[String],
+) -> Value {
+    // Everything textual that returns to the agent is masked for
+    // the secret values this send knew, then by shape: a script
+    // error quoting the environment, a test named after a token,
+    // or a response body echoing the credential it was sent must
+    // not hand the secret to the agent.
+    let mask = |text: &str| {
+        mask_secret_text(&mask_secret_values(
+            text,
+            secrets.iter().map(String::as_str),
+        ))
+    };
+    // The body is the data the agent asked the approved host
+    // for: only the known secret values come out of it, the rest
+    // stays byte-for-byte.
+    let mask_body = |text: &str| mask_secret_values(text, secrets.iter().map(String::as_str));
     let response = run.response.clone().unwrap_or_default();
     let error = response
         .error
         .clone()
         .or_else(|| run.pre_request.error.clone())
-        .or_else(|| run.tests.error.clone());
+        .or_else(|| run.tests.error.clone())
+        .map(|error| mask(&error));
     let tests: Vec<Value> = run
         .tests
         .tests
         .iter()
-        .map(|t| json!({"name": t.name, "passed": t.passed, "error": t.error}))
+        .map(|t| {
+            json!({
+                "name": mask(&t.name),
+                "passed": t.passed,
+                "error": t.error.as_deref().map(&mask),
+            })
+        })
         .collect();
     let assertions: Vec<Value> = run
         .tests
@@ -174,8 +270,9 @@ fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
         .iter()
         .map(|a| {
             json!({
-                "expression": a.expression, "operator": a.operator,
-                "value": a.value, "passed": a.passed, "error": a.error,
+                "expression": mask(&a.expression), "operator": a.operator,
+                "value": mask(&a.value), "passed": a.passed,
+                "error": a.error.as_deref().map(&mask),
             })
         })
         .collect();
@@ -191,10 +288,10 @@ fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
         .map(|(key, value)| {
             json!({
                 "key": key,
-                "value": if nyawit_core::secrets::is_credential_name(key) {
-                    "••••••".to_owned()
+                "value": if is_credential_name(key) {
+                    SECRET_MASK.to_owned()
                 } else {
-                    value.clone()
+                    mask_body(value)
                 },
             })
         })
@@ -204,11 +301,11 @@ fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
         "path": path,
         "name": name,
         "method": run.request.method.as_str(),
-        "url": redact_url(&run.url),
+        "url": mask_body(&redact_url(&run.url)),
         "status": response.status,
-        "status_text": response.status_text,
+        "status_text": mask(&response.status_text),
         "headers": headers,
-        "body": response.body,
+        "body": mask_body(&response.body),
         "duration_ms": response.duration_ms,
         "size": response.body_size,
         "error": error,
@@ -313,7 +410,7 @@ pub(crate) fn run(
     tool: &str,
     args: &Value,
 ) -> Result<Value, String> {
-    let loaded = load(allowed)?;
+    let mut loaded = load(allowed)?;
     let mut env = resolve_env(&loaded, args, executor.state_dir())?;
 
     // Select (path, saved) pairs.
@@ -373,22 +470,54 @@ pub(crate) fn run(
     }
 
     let client = try_build_client(&TlsOptions::default())?;
-    let runner = Runner::new(ReqwestTransport::new(client), SendOptions::default());
+    // The allowed-host list guards the send itself, not just the
+    // saved request: the runner re-checks after the pre-request
+    // scripts and at redirect hops, and the script engine checks
+    // `bru.sendRequest`, so neither a script rewriting the URL
+    // nor one sending on its own can reach an unapproved host
+    // with the environment's secrets.
+    let guard = host_guard(allowed);
+    let runner = Runner::new(
+        ReqwestTransport::new(client),
+        SendOptions {
+            host_guard: Some(guard.clone()),
+            ..SendOptions::default()
+        },
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
     let host = Scripting {
-        engine: Engine::new(),
+        engine: Engine::with_send_guard(guard),
     };
     let global = Scripts::default();
-    let collection_vars: Vec<(String, String)> = loaded
+    // Collection variables as the scripts leave them: a
+    // `bru.setCollectionVar` carries to the next request of the
+    // run (scope reads and `{{variable}}` alike), as in the GUI
+    // and CLI runners, instead of vanishing after one request.
+    let mut collection_vars: Vec<(String, String)> = loaded
         .imported
         .collection
         .variables
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    // Names the environment layer owns: a collection variable of
+    // the same name sits under it for `{{variable}}`, so setting
+    // the collection one must not override the environment's.
+    let env_owned: std::collections::BTreeSet<String> = env.as_ref().map_or_default(|env| {
+        env.variables
+            .iter()
+            .filter(|(name, value)| {
+                !collection_vars
+                    .iter()
+                    .any(|(key, collection_value)| key == *name && collection_value == *value)
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    });
+    let mut collection_vars_changed = false;
     let bail = args.get("bail").and_then(Value::as_bool).unwrap_or(false);
     let mut outcomes = Vec::new();
     // Scripts steer a runner walk (setNextRequest / skipRequest); a
@@ -407,6 +536,7 @@ pub(crate) fn run(
             collection: collection_vars.clone(),
             ..VarScopes::default()
         };
+        let mut secrets = secret_values(env.as_ref(), &collection_vars);
         let run = runtime.block_on(runner.run_scoped(
             &host,
             &global,
@@ -414,8 +544,40 @@ pub(crate) fn run(
             env.as_mut(),
             &scopes,
         ));
+        // A script may have set a new secret-named value and then
+        // echoed it in an error or test: mask what the send knows
+        // afterwards too, not only what it started with.
+        secrets.extend(secret_values(env.as_ref(), &collection_vars));
+        // `bru.setCollectionVar` / `deleteCollectionVar` carry to
+        // the next request: the scope the next script reads, and
+        // `{{variable}}` resolution where the environment does not
+        // own the name.
+        for (name, value) in run
+            .pre_request
+            .collection_var_changes
+            .iter()
+            .chain(run.tests.collection_var_changes.iter())
+        {
+            collection_vars_changed = true;
+            collection_vars.retain(|(key, _)| key != name);
+            if let Some(value) = value {
+                collection_vars.push((name.clone(), value.clone()));
+            }
+            if !env_owned.contains(name)
+                && let Some(env) = env.as_mut()
+            {
+                match value {
+                    Some(value) => {
+                        env.variables.insert(name.clone(), value.clone());
+                    }
+                    None => {
+                        env.variables.remove(name);
+                    }
+                }
+            }
+        }
         let flow = run.flow.clone();
-        let mut outcome = outcome_json(path, &saved.name, &run);
+        let mut outcome = outcome_json(path, &saved.name, &run, &secrets);
         if tool == "request.send" {
             at = None;
         } else {
@@ -443,6 +605,17 @@ pub(crate) fn run(
         if bail && failed {
             break;
         }
+    }
+    // Collection variables a script set persist like a GUI run's
+    // — but only with the write permission: a send-only agent's
+    // changes live for the run and no longer. Environment and
+    // runtime (`bru.setVar`) changes never persist from here.
+    if collection_vars_changed
+        && allowed.permissions.write
+        && !allowed.permissions.read_only
+    {
+        loaded.imported.collection.variables = collection_vars.iter().cloned().collect();
+        crate::ops::save(&loaded)?;
     }
     let passed = outcomes
         .iter()
@@ -500,14 +673,21 @@ fn escape(text: &str) -> String {
 fn junit(summary: &Value) -> String {
     let results = summary["results"].as_array().cloned().unwrap_or_default();
     let failures = summary["failed"].as_u64().unwrap_or(0);
+    let skipped = summary["skipped"].as_u64().unwrap_or(0);
     let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites tests=\"{}\" failures=\"{failures}\">\n<testsuite name=\"nyawit-mcp\" tests=\"{}\" failures=\"{failures}\">\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites tests=\"{}\" failures=\"{failures}\" skipped=\"{skipped}\">\n<testsuite name=\"nyawit-mcp\" tests=\"{}\" failures=\"{failures}\" skipped=\"{skipped}\">\n",
         results.len(),
         results.len()
     );
     for result in &results {
         let name = escape(result["path"].as_str().unwrap_or_default());
-        if result["passed"] == json!(true) {
+        if result["skipped"] == json!(true) {
+            // Skipped is neither passed nor failed: a `<skipped/>`
+            // case, never a `<failure>`.
+            out.push_str(&format!(
+                "  <testcase name=\"{name}\"><skipped/></testcase>\n"
+            ));
+        } else if result["passed"] == json!(true) {
             out.push_str(&format!("  <testcase name=\"{name}\"/>\n"));
         } else {
             let message = escape(
@@ -533,7 +713,9 @@ fn html_report(summary: &Value) -> String {
             escape(result["path"].as_str().unwrap_or_default()),
             escape(result["method"].as_str().unwrap_or_default()),
             result["status"],
-            if result["passed"] == json!(true) {
+            if result["skipped"] == json!(true) {
+                "skipped"
+            } else if result["passed"] == json!(true) {
                 "passed"
             } else {
                 "failed"
@@ -541,9 +723,89 @@ fn html_report(summary: &Value) -> String {
         ));
     }
     format!(
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Nyawit API run report</title></head><body><h1>Run report</h1><p>{} passed, {} failed of {}.</p><table><tr><th>Request</th><th>Method</th><th>Status</th><th>Result</th></tr>{rows}</table></body></html>",
-        summary["passed"], summary["failed"], summary["total"]
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Nyawit API run report</title></head><body><h1>Run report</h1><p>{} passed, {} failed, {} skipped of {}.</p><table><tr><th>Request</th><th>Method</th><th>Status</th><th>Result</th></tr>{rows}</table></body></html>",
+        summary["passed"], summary["failed"], summary["skipped"], summary["total"]
     )
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use nyawit_core::domain::collection::SavedRequest;
+    use nyawit_core::domain::response::HttpResponse;
+    use nyawit_core::run::Run;
+    use nyawit_core::script::{FlowDirective, ScriptsOutcome, TestResult};
+
+    #[test]
+    fn outcome_masks_secret_values_in_body_error_and_tests() {
+        let secret = "s3cr3t-token-value";
+        let run = Run {
+            request: Request::from(SavedRequest::new_in("c".into(), "r".into())),
+            url: format!("https://api.example/x?note={secret}"),
+            sent_body: String::new(),
+            sent_content_type: None,
+            pre_request: ScriptsOutcome::default(),
+            response: Some(HttpResponse {
+                status: 200,
+                body: format!("{{\"echo\": \"{secret}\", \"page\": 2}}"),
+                ..HttpResponse::default()
+            }),
+            tests: ScriptsOutcome {
+                tests: vec![TestResult {
+                    name: format!("token is {secret}"),
+                    passed: false,
+                    error: Some(format!("expected {secret} to equal other")),
+                }],
+                error: Some(format!("script saw {secret}")),
+                ..ScriptsOutcome::default()
+            },
+            skipped: false,
+            flow: FlowDirective::default(),
+        };
+        let outcome = outcome_json("r", "r", &run, &[secret.to_owned()]);
+        let text = outcome.to_string();
+        assert!(!text.contains(secret), "{text}");
+        assert!(text.contains("\"page\": 2") || text.contains("page"), "{text}");
+    }
+
+    #[test]
+    fn reports_count_skipped_as_skipped_not_failed() {
+        let summary = json!({
+            "total": 3, "passed": 1, "failed": 1, "skipped": 1,
+            "results": [
+                {"path": "a", "method": "GET", "status": 200, "passed": true, "skipped": false},
+                {"path": "b", "method": "GET", "status": 500, "passed": false, "skipped": false, "error": "boom"},
+                {"path": "c", "method": "GET", "status": 0, "passed": false, "skipped": true},
+            ],
+        });
+        let xml = junit(&summary);
+        assert!(xml.contains("failures=\"1\" skipped=\"1\""), "{xml}");
+        assert!(
+            xml.contains("<testcase name=\"c\"><skipped/></testcase>"),
+            "{xml}"
+        );
+        assert_eq!(xml.matches("<failure").count(), 1, "{xml}");
+        let html = html_report(&summary);
+        assert!(html.contains("1 passed, 1 failed, 1 skipped of 3"), "{html}");
+        assert!(html.contains("<td>skipped</td>"), "{html}");
+    }
+
+    #[test]
+    fn check_url_judges_the_host_a_script_chose() {
+        let allowed = AllowedCollection {
+            handle: "h".into(),
+            name: "c".into(),
+            path: PathBuf::from("/tmp"),
+            permissions: crate::Permissions {
+                allowed_hosts: vec!["api.example".into()],
+                ..crate::Permissions::default()
+            },
+        };
+        assert!(check_url(&allowed, "https://api.example/x").is_ok());
+        assert!(check_url(&allowed, "http://localhost:3000/x").is_ok());
+        assert!(check_url(&allowed, "https://evil.example/x").is_err());
+        assert!(check_url(&allowed, "https://api.example@evil.example/x").is_err());
+    }
 }
 
 #[cfg(test)]

@@ -516,10 +516,24 @@ fn audit_tail_file(path: &Path, limit: usize) -> Vec<Value> {
     }
 }
 
+/// Whether one path component names a `.git` directory, in any
+/// spelling a filesystem might fold onto it: case-insensitively
+/// (macOS/Windows), with the trailing dots/spaces Windows strips,
+/// or with an NTFS stream suffix (`.git:…`).
+fn is_git_component(component: &std::ffi::OsStr) -> bool {
+    let name = component.to_string_lossy().to_ascii_lowercase();
+    let name = name.trim_end_matches(['.', ' ']);
+    name == ".git" || name.starts_with(".git:")
+}
+
 /// Validates an agent-supplied relative path stays inside `root`:
-/// no absolute paths, no `..`, and an existing target (or its nearest
-/// existing ancestor) must canonicalize inside the canonical root, so
-/// a symlink cannot smuggle the agent out of the collection.
+/// no absolute paths, no `..`, no `.git` component (a write there
+/// is a Git hook the human's next commit would run; a read there
+/// is the remote URL and its token), and an existing target (or
+/// its nearest existing ancestor) must canonicalize inside the
+/// canonical root and outside any `.git` under it, so a symlink
+/// cannot smuggle the agent out of the collection or into its
+/// repository internals.
 pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let rel = Path::new(relative);
     if relative.trim().is_empty() || rel.is_absolute() {
@@ -529,7 +543,7 @@ pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
     }
     for component in rel.components() {
         match component {
-            Component::Normal(_) => {}
+            Component::Normal(part) if !is_git_component(part) => {}
             _ => {
                 return Err(format!(
                     "path '{relative}' leaves the collection and is refused"
@@ -543,7 +557,14 @@ pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut probe = joined.as_path();
     loop {
         if let Ok(canonical) = fs::canonicalize(probe) {
-            if !canonical.starts_with(&canonical_root) {
+            let inside = canonical
+                .strip_prefix(&canonical_root)
+                .is_ok_and(|inside| {
+                    !inside
+                        .components()
+                        .any(|c| matches!(c, Component::Normal(part) if is_git_component(part)))
+                });
+            if !inside {
                 return Err(format!(
                     "path '{relative}' leaves the collection and is refused"
                 ));
@@ -557,19 +578,79 @@ pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(joined)
 }
 
-/// Writes `text` to `relative` inside `root` (docs and runner
-/// report output), refusing any path that leaves the collection.
-/// The confinement is checked again after the parent folders are
-/// created, so a symlink swapped in between cannot redirect the
-/// write outside. (A swap between that last check and the write
-/// itself would need another local actor racing the agent; the
-/// agent has no tool that creates symlinks.)
+/// Whether `relative` (already confined) names a file the
+/// collection itself is made of: the manifest, an environment, a
+/// folder/collection marker, or any YAML/BRU request file. Free
+/// output (docs, a runner report, an export) must never overwrite
+/// or mint one of those — that is the structured tools' job, with
+/// their credential checks.
+fn is_managed_output(relative: &Path) -> bool {
+    let mut components = relative.components();
+    let first = components.next();
+    if matches!(first, Some(Component::Normal(part))
+        if part.to_string_lossy().eq_ignore_ascii_case("environments"))
+        && components.next().is_some()
+    {
+        return true;
+    }
+    let Some(name) = relative.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()) else {
+        return true;
+    };
+    if matches!(
+        name.as_str(),
+        "opencollection.yml"
+            | "opencollection.yaml"
+            | "bruno.json"
+            | "folder.yml"
+            | "folder.yaml"
+            | "folder.bru"
+            | "collection.bru"
+    ) {
+        return true;
+    }
+    relative.extension().is_some_and(|ext| {
+        ["yml", "yaml", "bru"]
+            .iter()
+            .any(|managed| ext.to_string_lossy().eq_ignore_ascii_case(managed))
+    })
+}
+
+/// Writes `text` to `relative` inside `root` (docs, runner report
+/// and export output), refusing any path that leaves the
+/// collection, enters `.git`, or names a managed collection file
+/// (manifest, environment, YAML/BRU request). The confinement is
+/// checked again after the parent folders are created, and the
+/// managed check runs on the path as it resolves through any
+/// symlink parent too, so a link named innocently cannot redirect
+/// the write onto `environments/…` or a request file. (A swap
+/// between that last check and the write itself would need
+/// another local actor racing the agent; the agent has no tool
+/// that creates symlinks.)
 pub(crate) fn write_confined(root: &Path, relative: &str, text: &str) -> Result<(), String> {
+    let refuse_managed = |path: &Path| -> Result<(), String> {
+        if is_managed_output(path) {
+            Err(format!(
+                "'{relative}' is part of the collection itself; write output to a new file instead"
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    refuse_managed(Path::new(relative))?;
     let target = confined(root, relative)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("cannot create output folder: {e}"))?;
     }
     let target = confined(root, relative)?;
+    // The path as it truly lands, symlink parents resolved.
+    if let (Ok(canonical_root), Some(parent), Some(name)) = (
+        fs::canonicalize(root),
+        target.parent().and_then(|p| fs::canonicalize(p).ok()),
+        target.file_name(),
+    ) && let Ok(inside) = parent.strip_prefix(&canonical_root)
+    {
+        refuse_managed(&inside.join(name))?;
+    }
     fs::write(&target, text).map_err(|e| format!("cannot write output: {e}"))
 }
 
@@ -889,6 +970,66 @@ mod tests {
         assert!(text.contains("{{token}}"), "reference kept: {text}");
         assert!(text.contains("application/json"), "{text}");
         assert!(text.contains("page=2"), "{text}");
+    }
+
+    #[test]
+    fn confined_and_write_confined_refuse_git_and_managed_files() {
+        let dir = temp_dir("confined");
+        fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        fs::create_dir_all(dir.join("environments")).unwrap();
+        for evil in [
+            ".git/hooks/pre-commit",
+            ".GIT/config",
+            "sub/.git/hooks/pre-commit",
+            ".git",
+        ] {
+            assert!(confined(&dir, evil).is_err(), "confined allowed {evil}");
+            assert!(
+                write_confined(&dir, evil, "x").is_err(),
+                "write_confined allowed {evil}"
+            );
+        }
+        assert!(
+            !dir.join(".git/hooks/pre-commit").exists(),
+            "no hook was written"
+        );
+        for managed in [
+            "opencollection.yml",
+            "bruno.json",
+            "environments/local.yml",
+            "environments/local.json",
+            "login.yml",
+            "folder/login.yaml",
+            "folder/folder.yml",
+            "legacy.bru",
+        ] {
+            assert!(
+                write_confined(&dir, managed, "x").is_err(),
+                "write_confined allowed managed {managed}"
+            );
+        }
+        // Ordinary output still lands.
+        write_confined(&dir, "docs/index.html", "<p>hi</p>").unwrap();
+        write_confined(&dir, "report.json", "{}").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("docs/index.html")).unwrap(),
+            "<p>hi</p>"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_parent_cannot_redirect_output_into_git_or_environments() {
+        let dir = temp_dir("confined-link");
+        fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        fs::create_dir_all(dir.join("environments")).unwrap();
+        std::os::unix::fs::symlink(dir.join(".git"), dir.join("innocent")).unwrap();
+        std::os::unix::fs::symlink(dir.join("environments"), dir.join("also-innocent")).unwrap();
+        assert!(write_confined(&dir, "innocent/hooks/pre-commit", "x").is_err());
+        assert!(write_confined(&dir, "also-innocent/local.json", "x").is_err());
+        assert!(!dir.join(".git/hooks/pre-commit").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

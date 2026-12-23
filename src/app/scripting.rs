@@ -67,7 +67,14 @@ pub(crate) fn save_env_changes(state: &AppState, env_id: Option<&str>, outcome: 
         // A secret a script set (bru.setEnvVar) persists like a manual
         // edit: value in local app data, name only in the file.
         super::boot::sync_env_secrets(state);
-        state.write(vec![Change::PutEnvironment(env.clone())]);
+        // Runtime variables (`bru.setVar`) ride the live
+        // environment for resolution, but the saved copy puts
+        // those names back as they were: runtime state must not
+        // leak into the environment file just because another
+        // script change triggered the save.
+        let mut saved = env.clone();
+        outcome.restore_runtime_vars(&mut saved);
+        state.write(vec![Change::PutEnvironment(saved)]);
     }
 }
 

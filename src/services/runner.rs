@@ -233,6 +233,11 @@ impl RunOutcome {
 pub struct CollectionRun {
     pub outcomes: Vec<RunOutcome>,
     pub env: Option<AppEnvironment>,
+    /// Collection variables as the scripts left them, by
+    /// collection id, for the caller to persist like a single
+    /// send's `bru.setCollectionVar` — a run's changes used to
+    /// vanish when the dialog closed.
+    pub collection_variables: Vec<(String, std::collections::BTreeMap<String, String>)>,
     pub cancelled: bool,
 }
 
@@ -288,7 +293,29 @@ pub async fn run_collection(
         data_rows
     };
     let mut previous_row_names: Vec<String> = Vec::new();
+    // Collection variables as the scripts leave them, per
+    // collection, across requests and iterations: the next
+    // request's scope and `{{variable}}` layers read these, and
+    // the caller persists them at the end.
+    let mut collection_variables: Vec<(
+        String,
+        std::collections::BTreeMap<String, String>,
+    )> = collections
+        .iter()
+        .map(|c| (c.collection.id.clone(), c.collection.variables.clone()))
+        .collect();
+    // Runtime variables (`bru.setVar`) as the scripts leave them.
+    // They overlay each request's resolution view, but they are
+    // never written back into the active environment: that leak
+    // persisted runtime state into the saved environment file.
+    let mut runtime_vars: std::collections::BTreeMap<String, Option<String>> =
+        std::collections::BTreeMap::new();
     'outer: for (iteration, row) in rows.iter().enumerate() {
+        // A data row re-seeds its names each iteration; a stale
+        // runtime value from the last row must not shadow it.
+        for (name, _) in &row.vars {
+            runtime_vars.remove(name);
+        }
         for name in &previous_row_names {
             if !row.vars.iter().any(|(key, _)| key == name) {
                 Engine::shared().remove_runtime_var(name);
@@ -299,24 +326,6 @@ pub async fn run_collection(
         }
         previous_row_names = row.vars.iter().map(|(name, _)| name.clone()).collect();
         for collection in &collections {
-            let mut scoped = merged_variables(
-                &collection.collection.variables,
-                global_env.as_ref(),
-                env.as_ref(),
-            );
-            if !row.vars.is_empty() {
-                let scoped = scoped.get_or_insert_with(|| AppEnvironment {
-                    id: "runner-data".to_owned(),
-                    name: "runner-data".to_owned(),
-                    variables: Default::default(),
-                    is_active: true,
-                    var_meta: Default::default(),
-                    extends: None,
-                });
-                for (name, value) in &row.vars {
-                    scoped.variables.insert(name.clone(), value_text(value));
-                }
-            }
             let requests = collection.requests_with_defaults();
             let mut cursor = FlowCursor::new(
                 requests
@@ -333,9 +342,18 @@ pub async fn run_collection(
                 }
                 let mut request = Request::from((*saved).clone());
                 defaults.apply_to_model(&mut request);
-                // Folder/secret variable layers for this request.
+                // Folder/secret variable layers for this request,
+                // over the collection variables as the scripts
+                // have left them so far.
+                let current_collection_vars = collection_variables
+                    .iter()
+                    .find(|(id, _)| id == &collection.collection.id)
+                    .map_or_else(
+                        || collection.collection.variables.clone(),
+                        |(_, vars)| vars.clone(),
+                    );
                 let mut scoped = {
-                    let mut variables = collection.collection.variables.clone();
+                    let mut variables = current_collection_vars.clone();
                     variables.extend(
                         defaults
                             .variables
@@ -364,6 +382,31 @@ pub async fn run_collection(
                             target.variables.insert(name.clone(), value_text(value));
                         }
                     }
+                    // Runtime variables from earlier requests
+                    // overlay the resolution view (a token a test
+                    // script captured resolves in the next
+                    // request) without ever entering the saved
+                    // environment.
+                    if !runtime_vars.is_empty() {
+                        let target = merged.get_or_insert_with(|| AppEnvironment {
+                            id: "runner-runtime".to_owned(),
+                            name: "runner-runtime".to_owned(),
+                            variables: Default::default(),
+                            is_active: true,
+                            var_meta: Default::default(),
+                            extends: None,
+                        });
+                        for (name, value) in &runtime_vars {
+                            match value {
+                                Some(value) => {
+                                    target.variables.insert(name.clone(), value.clone());
+                                }
+                                None => {
+                                    target.variables.remove(name);
+                                }
+                            }
+                        }
+                    }
                     merged
                 };
                 let per_request = request
@@ -379,9 +422,7 @@ pub async fn run_collection(
                 );
                 let before = scoped.as_ref().map(|e| e.variables.clone());
                 let scopes = nyawit_core::script::VarScopes {
-                    collection: collection
-                        .collection
-                        .variables
+                    collection: current_collection_vars
                         .iter()
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),
@@ -402,18 +443,66 @@ pub async fn run_collection(
                     cancelled = true;
                     break 'outer;
                 };
+                // Collection and runtime changes carry to the next
+                // request (and, for collection variables, back to
+                // the caller to persist).
+                for (name, value) in run
+                    .pre_request
+                    .collection_var_changes
+                    .iter()
+                    .chain(run.tests.collection_var_changes.iter())
+                {
+                    if let Some((_, vars)) = collection_variables
+                        .iter_mut()
+                        .find(|(id, _)| id == &collection.collection.id)
+                    {
+                        match value {
+                            Some(value) => {
+                                vars.insert(name.clone(), value.clone());
+                            }
+                            None => {
+                                vars.remove(name);
+                            }
+                        }
+                    }
+                }
+                for (name, value) in run
+                    .pre_request
+                    .runtime_var_changes
+                    .iter()
+                    .chain(run.tests.runtime_var_changes.iter())
+                {
+                    runtime_vars.insert(name.clone(), value.clone());
+                }
                 // Write back only what the scripts changed in the merged
-                // view; the lower layers' variables stay theirs, and a
-                // data row's variables are the row's, never the
-                // environment's.
+                // view; the lower layers' variables stay theirs, a
+                // data row's variables are the row's, runtime
+                // (`bru.setVar`) and collection variables belong to
+                // their own layers — never the environment's.
+                // Deletions write back too: `bru.deleteEnvVar`
+                // used to vanish here, so the variable came back
+                // on the next request and in the saved file.
                 if let (Some(scoped_now), Some(before), Some(active)) =
                     (&scoped, &before, env.as_mut())
                 {
+                    let excluded = |name: &String| {
+                        row.vars.iter().any(|(key, _)| key == name)
+                            || runtime_vars.contains_key(name)
+                            || run
+                                .pre_request
+                                .collection_var_changes
+                                .iter()
+                                .chain(run.tests.collection_var_changes.iter())
+                                .any(|(key, _)| key == name)
+                    };
                     for (name, value) in &scoped_now.variables {
-                        if before.get(name) != Some(value)
-                            && !row.vars.iter().any(|(key, _)| key == name)
-                        {
+                        if before.get(name) != Some(value) && !excluded(name) {
                             active.variables.insert(name.clone(), value.clone());
+                        }
+                    }
+                    for name in before.keys() {
+                        if !scoped_now.variables.contains_key(name) && !excluded(name) {
+                            active.variables.remove(name);
                         }
                     }
                 }
@@ -443,6 +532,7 @@ pub async fn run_collection(
     CollectionRun {
         outcomes,
         env,
+        collection_variables,
         cancelled,
     }
 }
@@ -1218,6 +1308,98 @@ mod tests {
             effects.as_slice(),
             [Effect::Test { passed: true, .. }]
         ));
+    }
+
+    #[tokio::test]
+    async fn collection_runtime_and_deleted_env_vars_land_in_their_own_layers() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        use nyawit_core::domain::collection::{Collection, SavedRequest};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, paths) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buf = [0; 4096];
+                let read = stream.read(&mut buf).unwrap();
+                let head = String::from_utf8_lossy(&buf[..read]).into_owned();
+                sent.send(head.lines().next().unwrap_or_default().to_owned())
+                    .unwrap();
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+            }
+        });
+
+        let collection = Collection::new("Vars".into());
+        let mut first = SavedRequest::new_in(collection.id.clone(), "First".into());
+        first.url = "{{base}}/first".into();
+        first.test_script = "bru.setCollectionVar('coll', 'from-first'); \
+                             bru.setVar('runtime', 'runtime-value'); \
+                             bru.deleteEnvVar('gone');"
+            .into();
+        let mut second = SavedRequest::new_in(collection.id.clone(), "Second".into());
+        second.url = "{{base}}/second/{{coll}}/{{runtime}}".into();
+        second.test_script =
+            "test('coll', () => expect(bru.getCollectionVar('coll')).to.equal('from-first'));"
+                .into();
+        let imported = ImportedCollection {
+            collection,
+            requests: vec![first, second],
+            groups: Vec::new(),
+        };
+        let env = AppEnvironment {
+            id: "env".into(),
+            name: "Local".into(),
+            variables: [
+                ("base".to_owned(), base),
+                ("gone".to_owned(), "delete-me".to_owned()),
+            ]
+            .into(),
+            is_active: true,
+            var_meta: Default::default(),
+            extends: None,
+        };
+        let run = run_collection(
+            ReqwestTransport::new(reqwest::Client::new()),
+            vec![imported],
+            &Scripts::default(),
+            Some(env),
+            None,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+            Vec::new(),
+            None,
+        )
+        .await;
+
+        assert!(run.outcomes.iter().all(|o| o.passed), "{:?}", run.outcomes);
+        let paths: Vec<String> = paths.try_iter().collect();
+        assert!(
+            paths
+                .iter()
+                .any(|line| line.starts_with("GET /second/from-first/runtime-value ")),
+            "{paths:?}"
+        );
+        // The collection variable comes back for the caller to
+        // persist; the deleted env var stays deleted; the runtime
+        // variable never enters the environment to be saved.
+        assert_eq!(
+            run.collection_variables[0].1.get("coll").map(String::as_str),
+            Some("from-first")
+        );
+        let env = run.env.expect("the env comes back");
+        assert!(!env.variables.contains_key("gone"), "{:?}", env.variables);
+        assert!(
+            !env.variables.contains_key("runtime"),
+            "{:?}",
+            env.variables
+        );
     }
 
     #[test]

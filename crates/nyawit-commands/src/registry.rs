@@ -622,7 +622,7 @@ pub fn tools() -> Vec<ToolDef> {
             input_schema: schema(
                 with_collection(json!({
                     "format": {"type": "string", "enum": ["native", "postman", "openapi", "openapi-yaml", "bruno", "har"]},
-                    "output": {"type": "string", "description": "Relative path inside the collection, e.g. 'exports/api.postman.json'"},
+                    "output": {"type": "string", "description": "Relative path inside the collection, e.g. 'exports/api.postman.json'. Managed collection files (manifest, environments/, .yml/.yaml/.bru) and .git are refused; use e.g. .json/.txt for YAML content"},
                 })),
                 &["collection", "format", "output"],
             ),

@@ -48,6 +48,11 @@ pub(crate) enum SendError {
     Timeout,
     #[error("Request cancelled")]
     Cancelled,
+    /// The send's host guard refused this URL (the MCP allowed-host
+    /// list): the initial URL, a redirect hop, or an OAuth token
+    /// endpoint. Holds the guard's own wording.
+    #[error("{0}")]
+    Refused(String),
 }
 
 impl SendError {

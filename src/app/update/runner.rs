@@ -127,6 +127,7 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             match result {
                 Ok(mut run) => {
                     persist_env(state, run.env.take());
+                    persist_collection_variables(state, &run.collection_variables);
                     let note = run
                         .cancelled
                         .then(|| "Run cancelled — showing the requests that finished.".to_owned());
@@ -346,6 +347,26 @@ fn persist_env(
         active.variables.clone_from(&env.variables);
     }
     crate::app::boot::sync_env_secrets(state);
+}
+
+/// Writes collection variables a run's scripts set
+/// (`bru.setCollectionVar`) back to their collections, when they
+/// actually changed, as a single send's would.
+fn persist_collection_variables(
+    state: &mut AppState,
+    variables: &[(String, std::collections::BTreeMap<String, String>)],
+) {
+    for (id, vars) in variables {
+        let Some(collection) = state.collections.iter_mut().find(|c| &c.id == id) else {
+            continue;
+        };
+        if collection.variables == *vars {
+            continue;
+        }
+        collection.variables.clone_from(vars);
+        let collection = collection.clone();
+        state.write(vec![Change::PutCollection(collection)]);
+    }
 }
 
 /// Asks for a CSV/JSON data file and parses it into iteration rows, off
