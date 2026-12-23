@@ -1,6 +1,7 @@
 // Nyawit API's JavaScript scripting surface: Bruno's `bru` / `req` / `res`
-// / `test` / `expect` API, implemented here over the host bridge
-// (`__nyawitSend`, `__nyawitSleep`). `__input` and `__effects` are set up
+// / `test` / `expect` API and Postman's `pm` API (for imported Postman
+// scripts), implemented here over the host bridge (`__nyawitSend`,
+// `__nyawitSleep`, `__nyawitValidateSchema`). `__input` and `__effects` are set up
 // by the host before this runs; effects are what the host applies when the
 // script ends.
 (function () {
@@ -519,6 +520,318 @@
   globalThis.bru = bru;
   globalThis.req = req;
   globalThis.res = res;
+
+  // ── runner flow + schema validation (bru spellings) ────────────────────
+  const setNextRequest = (name) =>
+    push({ kind: 'setNextRequest', value: name == null ? null : String(name) });
+  const skipRequest = () => push({ kind: 'skipRequest' });
+  bru.setNextRequest = setNextRequest;
+  bru.skipRequest = skipRequest;
+  // Violations of `value` (the response body by default) against a JSON
+  // Schema, as strings; empty means it honours the schema.
+  const validateSchema = (schema, value) =>
+    JSON.parse(
+      globalThis.__nyawitValidateSchema(
+        JSON.stringify(schema === undefined ? null : schema),
+        JSON.stringify(value === undefined ? resBody : value)
+      )
+    );
+  bru.validateSchema = validateSchema;
+  Assertion.prototype.jsonSchema = function (schema) {
+    const violations = validateSchema(schema, this.actual);
+    return this.check(
+      violations.length === 0,
+      `value to match the JSON schema (${violations.join('; ')})`
+    );
+  };
+
+  // ── pm: Postman's API, for imported Postman scripts ────────────────────
+  // The same state bru/req/res read and write, under Postman's names:
+  // pm.environment is the environment, pm.collectionVariables the
+  // collection scope, pm.variables/pm.globals/pm.iterationData the
+  // runtime variables (a data row seeds those), pm.response/pm.request
+  // the exchange, pm.test/pm.expect the test surface, and
+  // pm.execution the runner's flow control.
+  const headerList = (read) => ({
+    get: (name) => read()[String(name).toLowerCase()],
+    has: (name) => read()[String(name).toLowerCase()] !== undefined,
+    all: () =>
+      Object.entries(read()).map(([key, value]) => ({ key, value })),
+    toObject: () => Object.assign({}, read()),
+  });
+  const variableScope = (get, set, unset, all) => ({
+    get,
+    set,
+    unset,
+    has: (name) => get(name) !== undefined,
+    toObject: all,
+    clear: () => {
+      for (const name of Object.keys(all())) unset(name);
+    },
+  });
+  const pmResponseBodyText = () =>
+    response ? String(response.body == null ? '' : response.body) : '';
+  const pm = {
+    test: globalThis.test,
+    expect: globalThis.expect,
+    environment: variableScope(
+      (name) => bru.getEnvVar(name),
+      (name, value) => bru.setEnvVar(name, value),
+      (name) => bru.deleteEnvVar(name),
+      () => bru.getAllEnvVars()
+    ),
+    collectionVariables: variableScope(
+      (name) => bru.getCollectionVar(name),
+      (name, value) => bru.setCollectionVar(name, value),
+      (name) => bru.deleteCollectionVar(name),
+      () => bru.getAllCollectionVars()
+    ),
+    globals: variableScope(
+      (name) => bru.getVar(name),
+      (name, value) => bru.setVar(name, value),
+      (name) => bru.deleteVar(name),
+      () => bru.getAllVars()
+    ),
+    iterationData: variableScope(
+      (name) => bru.getVar(name),
+      (name, value) => bru.setVar(name, value),
+      (name) => bru.deleteVar(name),
+      () => bru.getAllVars()
+    ),
+    variables: Object.assign(
+      variableScope(
+        (name) => {
+          for (const table of [runtimeVars, envVars, collectionVars]) {
+            const value = lookup(table, name);
+            if (value !== undefined) return value;
+          }
+          return undefined;
+        },
+        (name, value) => bru.setVar(name, value),
+        (name) => bru.deleteVar(name),
+        () => Object.assign({}, collectionVars, envVars, runtimeVars)
+      ),
+      { replaceIn: (text) => interpolate(text) }
+    ),
+    info: {
+      requestName: input.name || '',
+      eventName: response ? 'test' : 'prerequest',
+      iteration: 0,
+    },
+    execution: {
+      setNextRequest,
+      skipRequest,
+      location: { current: input.name || '', path: [input.name || ''] },
+    },
+    cookies: {
+      get: (name) => lookup(pairsToObject(input.cookies), name),
+      has: (name) => lookup(pairsToObject(input.cookies), name) !== undefined,
+      toObject: () => pairsToObject(input.cookies),
+    },
+    request: {
+      url: {
+        toString: () => reqUrl,
+        getHost: () => req.getHost(),
+        getPath: () => req.getPath(),
+      },
+      method: reqMethod,
+      headers: Object.assign(
+        headerList(() => {
+          const out = {};
+          for (const [k, v] of Object.entries(reqHeaders)) out[k.toLowerCase()] = v;
+          return out;
+        }),
+        {
+          add: (header) => req.setHeader(header.key, header.value),
+          upsert: (header) => req.setHeader(header.key, header.value),
+          remove: (name) => req.deleteHeader(name),
+        }
+      ),
+      body: {
+        get raw() {
+          return typeof reqBody === 'string' ? reqBody : JSON.stringify(reqBody);
+        },
+        update: (body) =>
+          req.setBody(body && body.mode === 'raw' ? body.raw : body),
+      },
+    },
+    response: {
+      code: response ? response.status : null,
+      status: response ? response.statusText : null,
+      responseTime: response ? response.responseTimeMs : null,
+      headers: headerList(() => resHeaders),
+      json: () => {
+        if (typeof resBody === 'string') return JSON.parse(resBody);
+        return resBody;
+      },
+      text: pmResponseBodyText,
+      to: {
+        have: {
+          status: (code) => {
+            const wanted = typeof code === 'number' ? code : null;
+            if (wanted !== null && res.status !== wanted) {
+              throw new Error(`expected response to have status ${wanted} but got ${res.status}`);
+            }
+            if (wanted === null && String(res.statusText).toLowerCase() !== String(code).toLowerCase()) {
+              throw new Error(`expected response to have status "${code}" but got "${res.statusText}"`);
+            }
+          },
+          header: (name, value) => {
+            const found = res.getHeader(name);
+            if (found === undefined) throw new Error(`expected response to have header "${name}"`);
+            if (value !== undefined && found !== String(value)) {
+              throw new Error(`expected header "${name}" to be "${value}" but got "${found}"`);
+            }
+          },
+          jsonBody: (...args) => new Assertion(resBody).jsonBody(...args),
+          jsonSchema: (schema) => new Assertion(resBody).jsonSchema(schema),
+          body: (text) => {
+            if (text !== undefined && pmResponseBodyText() !== String(text)) {
+              throw new Error('expected response body to equal the given text');
+            }
+          },
+        },
+        be: {
+          get ok() {
+            if (res.status !== 200) throw new Error(`expected response to be ok (200) but got ${res.status}`);
+          },
+          get success() {
+            if (!(res.status >= 200 && res.status < 300)) throw new Error(`expected response to be successful (2xx) but got ${res.status}`);
+          },
+          get clientError() {
+            if (!(res.status >= 400 && res.status < 500)) throw new Error(`expected response to be a client error (4xx) but got ${res.status}`);
+          },
+          get serverError() {
+            if (!(res.status >= 500 && res.status < 600)) throw new Error(`expected response to be a server error (5xx) but got ${res.status}`);
+          },
+          get error() {
+            if (!(res.status >= 400)) throw new Error(`expected response to be an error but got ${res.status}`);
+          },
+          get json() {
+            if (typeof resBody !== 'object' || resBody === null) throw new Error('expected response body to be JSON');
+          },
+        },
+      },
+    },
+    sendRequest: (options, callback) => {
+      const opts = typeof options === 'string' ? { url: options } : Object.assign({}, options);
+      // Postman's header list and raw body, as bru.sendRequest reads them.
+      if (Array.isArray(opts.header)) {
+        opts.headers = {};
+        for (const header of opts.header) {
+          if (header && header.key) opts.headers[header.key] = header.value;
+        }
+        delete opts.header;
+      }
+      if (opts.body && typeof opts.body === 'object') {
+        opts.data = opts.body.mode === 'raw' ? opts.body.raw : opts.body;
+        delete opts.body;
+      }
+      const done = (error, out) => {
+        if (typeof callback !== 'function') return;
+        if (error) {
+          callback(error, null);
+          return;
+        }
+        callback(null, {
+          code: out.status,
+          status: out.statusText,
+          responseTime: null,
+          headers: headerList(() => out.headers || {}),
+          json: () => out.data,
+          text: () => (typeof out.data === 'string' ? out.data : JSON.stringify(out.data)),
+        });
+      };
+      return bru.sendRequest(opts).then(
+        (out) => done(null, out),
+        (error) => done(error, null)
+      );
+    },
+  };
+  pm.test.skip = () => {};
+  globalThis.pm = pm;
+
+  // The pre-pm Postman globals older exports still carry.
+  globalThis.postman = {
+    setNextRequest,
+    getEnvironmentVariable: (name) => bru.getEnvVar(name),
+    setEnvironmentVariable: (name, value) => bru.setEnvVar(name, value),
+    clearEnvironmentVariable: (name) => bru.deleteEnvVar(name),
+    getGlobalVariable: (name) => bru.getVar(name),
+    setGlobalVariable: (name, value) => bru.setVar(name, value),
+    clearGlobalVariable: (name) => bru.deleteVar(name),
+    getResponseHeader: (name) => res.getHeader(name),
+  };
+  globalThis.responseBody = pmResponseBodyText();
+  globalThis.responseCode = {
+    code: response ? response.status : null,
+    name: response ? response.statusText : null,
+  };
+  globalThis.responseHeaders = Object.assign({}, resHeaders);
+  globalThis.responseTime = response ? response.responseTimeMs : null;
+  globalThis.request = { url: reqUrl, method: reqMethod, headers: Object.assign({}, reqHeaders) };
+  globalThis.environment = Object.assign({}, envVars);
+  globalThis.globals = Object.assign({}, runtimeVars);
+  // `tests["name"] = condition`, the oldest Postman test spelling.
+  globalThis.tests = new Proxy(
+    {},
+    {
+      set: (target, name, value) => {
+        target[name] = value;
+        push({
+          kind: 'test',
+          name: String(name),
+          passed: Boolean(value),
+          error: value ? null : 'expected the condition to be true',
+        });
+        return true;
+      },
+    }
+  );
+  // tv4, the JSON Schema validator old Postman scripts validate with.
+  globalThis.tv4 = {
+    validate: (data, schema) => validateSchema(schema, data).length === 0,
+    validateResult: (data, schema) => {
+      const violations = validateSchema(schema, data);
+      return {
+        valid: violations.length === 0,
+        error: violations.length ? { message: violations[0] } : null,
+        errors: violations.map((message) => ({ message })),
+      };
+    },
+  };
+  // The lodash helpers Postman scripts reach for most.
+  globalThis._ = {
+    get: (obj, path, fallback) => {
+      const value = getPath(obj, path);
+      return value === undefined ? fallback : value;
+    },
+    has: (obj, path) => getPath(obj, path) !== undefined,
+    isEmpty: (value) =>
+      value == null ||
+      value === '' ||
+      (Array.isArray(value) && value.length === 0) ||
+      (typeof value === 'object' && Object.keys(value).length === 0),
+    isEqual: deepEqual,
+    map: (list, fn) => (list || []).map(fn),
+    filter: (list, fn) => (list || []).filter(fn),
+    find: (list, fn) => (list || []).find(fn),
+    each: (list, fn) => (list || []).forEach(fn),
+    includes: (list, value) => (list || []).includes(value),
+    keys: (obj) => Object.keys(obj || {}),
+    values: (obj) => Object.values(obj || {}),
+    omit: (obj, names) => {
+      const out = Object.assign({}, obj);
+      for (const name of names || []) delete out[name];
+      return out;
+    },
+    pick: (obj, names) => {
+      const out = {};
+      for (const name of names || []) if (obj && name in obj) out[name] = obj[name];
+      return out;
+    },
+    cloneDeep: (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value))),
+  };
 
   // ── declarative assertions ─────────────────────────────────────────────
   // The context an assertion expression reads: every variable in scope as

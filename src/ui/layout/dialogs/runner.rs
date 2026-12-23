@@ -59,6 +59,32 @@ pub(super) fn runner_dialog(state: &AppState) -> Element<'_, Message> {
                 ));
         }
         body = body.push(data_row);
+        let mut contract_row = row![cancel(
+            t,
+            "OpenAPI contract…".to_owned(),
+            send(RunnerMsg::PickContractFile),
+        )]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center);
+        if let Some(name) = &snapshot.contract_name {
+            contract_row = contract_row
+                .push(paragraph(
+                    t,
+                    format!(
+                        "{name} — {}",
+                        snapshot
+                            .contract
+                            .as_ref()
+                            .map_or_else(String::new, |contract| contract.title())
+                    ),
+                ))
+                .push(cancel(
+                    t,
+                    "Clear contract".to_owned(),
+                    send(RunnerMsg::ClearContractFile),
+                ));
+        }
+        body = body.push(contract_row);
         // Bruno's Filters: Include Tags / Exclude Tags, matching
         // effective tags (folder tags inherited).
         body = body
@@ -255,16 +281,24 @@ fn outcome_row<'a>(t: &'a Tokens, outcome: &RunOutcome) -> Element<'a, Message> 
         outcome.status.to_string()
     };
     let duration = format!("{} ms", outcome.duration_ms);
-    let (result, result_color) = if outcome.passed {
+    let (result, result_color) = if outcome.skipped {
+        ("SKIP", t.on_raised.text_muted)
+    } else if outcome.passed {
         ("PASS", t.status.success)
     } else {
         ("FAIL", t.on_raised.status.error)
     };
     let failed_tests: Vec<String> = outcome
-        .tests
+        .contract_violations
         .iter()
-        .filter(|test| !test.passed)
-        .map(|test| test.name.clone())
+        .map(|violation| format!("contract: {violation}"))
+        .chain(
+            outcome
+                .tests
+                .iter()
+                .filter(|test| !test.passed)
+                .map(|test| test.name.clone()),
+        )
         .chain(
             outcome
                 .assertions
@@ -363,6 +397,8 @@ mod tests {
                 error: None,
             }],
             assertions: Vec::new(),
+            skipped: false,
+            contract_violations: Vec::new(),
             passed,
         }
     }

@@ -102,6 +102,32 @@ pub enum Effect {
         error: Option<String>,
     },
     Log(String),
+    /// `pm.execution.setNextRequest(name)`: after this request, the
+    /// runner jumps to the named one instead of the next in line.
+    /// `None` is `setNextRequest(null)`: the iteration ends here.
+    SetNextRequest(Option<String>),
+    /// `pm.execution.skipRequest()`: in a pre-request script, this
+    /// request is not sent at all.
+    SkipRequest,
+}
+
+/// Where a runner goes after a request, as its scripts directed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FlowDirective {
+    /// The pre-request scripts skipped this request: nothing was sent.
+    pub skip: bool,
+    /// The next request to run, when a script named one (or ended the
+    /// iteration); `None` is the ordinary next in line.
+    pub next: Option<NextRequest>,
+}
+
+/// A script's choice for what runs next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NextRequest {
+    /// Jump to the request with this name (the first of that name).
+    Named(String),
+    /// End the iteration after this request.
+    End,
 }
 
 /// Why a script didn't run to the end, worded for the user.
@@ -203,6 +229,9 @@ pub struct ScriptsOutcome {
     pub logs: Vec<ScriptLog>,
     /// Whether a script changed the environment, which then needs saving.
     pub env_changed: bool,
+    /// What the scripts directed the runner to do next
+    /// (`setNextRequest` / `skipRequest`); the last word wins.
+    pub flow: FlowDirective,
     /// `"<script> error: <why>"` for the script that failed. The scripts
     /// after it didn't run, and its own effects were dropped.
     pub error: Option<String>,
@@ -536,6 +565,13 @@ fn run_scripts(
                     source: script,
                     text,
                 }),
+                Effect::SetNextRequest(name) => {
+                    outcome.flow.next = Some(match name {
+                        Some(name) => NextRequest::Named(name),
+                        None => NextRequest::End,
+                    });
+                }
+                Effect::SkipRequest => outcome.flow.skip = true,
             }
         }
     }

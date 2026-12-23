@@ -101,6 +101,22 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             }
             Task::none()
         }
+        RunnerMsg::PickContractFile => pick_contract_file(),
+        RunnerMsg::ContractFilePicked(result) => {
+            if let Some(dialog) = &mut state.runner_dialog {
+                match result {
+                    Ok((name, contract)) => dialog.set_contract(name, contract),
+                    Err(error) => dialog.note = Some(error),
+                }
+            }
+            Task::none()
+        }
+        RunnerMsg::ClearContractFile => {
+            if let Some(dialog) = &mut state.runner_dialog {
+                dialog.clear_contract();
+            }
+            Task::none()
+        }
         RunnerMsg::CancelRequested => {
             if let Some(dialog) = &state.runner_dialog {
                 dialog.request_cancel();
@@ -242,6 +258,7 @@ fn run(state: &mut AppState) -> Task<Message> {
     let collection_id = dialog.collection_id.clone();
     let group_id = dialog.group_id.clone();
     let data_rows = dialog.data_rows.clone();
+    let contract = dialog.contract.clone();
     let include_tags = dialog.include_tags.clone();
     let exclude_tags = dialog.exclude_tags.clone();
     // The runner sends every request: the whole collection loads first.
@@ -297,6 +314,7 @@ fn run(state: &mut AppState) -> Task<Message> {
                 timeout,
                 cancel,
                 data_rows,
+                contract,
             )
             .await
         },
@@ -360,6 +378,39 @@ fn pick_data_file() -> Task<Message> {
         },
         |outcome| match outcome {
             Some(result) => Message::Runner(RunnerMsg::DataFilePicked(result)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+/// Asks for an OpenAPI contract (JSON or YAML) and parses it off the
+/// UI thread. Cancelling is silent; a file that isn't a contract lands
+/// as the dialog's note.
+fn pick_contract_file() -> Task<Message> {
+    Task::perform(
+        async {
+            let file = rfd::AsyncFileDialog::new()
+                .add_filter("OpenAPI | Swagger", &["json", "yaml", "yml"])
+                .set_title("Choose an OpenAPI contract to check the run against")
+                .pick_file()
+                .await?;
+            let path = file.path().to_path_buf();
+            let name = file.file_name();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    let text = std::fs::read_to_string(&path)
+                        .map_err(|e| format!("Couldn't read {name}: {e}"))?;
+                    let contract = nyawit_formats::import::load_openapi_contract(&text)
+                        .map_err(|e| format!("{name}: {e}"))?;
+                    Ok((name, contract))
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|outcome| outcome),
+            )
+        },
+        |outcome| match outcome {
+            Some(result) => Message::Runner(RunnerMsg::ContractFilePicked(result)),
             None => Message::App(AppMsg::Noop),
         },
     )

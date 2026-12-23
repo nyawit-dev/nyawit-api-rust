@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use nyawit_core::domain::collection::Assertion;
 use nyawit_core::domain::environment::{AppEnvironment, flattened, merged_variables};
 use nyawit_core::domain::model::{Request, Scripts};
-use nyawit_core::run::{Runner, SendOptions};
+use nyawit_core::run::{FlowCursor, Runner, SendOptions};
 use nyawit_core::script::{
     AssertionResult, Effect, ScriptError, ScriptHost, ScriptInput, VarScopes,
 };
@@ -179,7 +179,8 @@ fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
             })
         })
         .collect();
-    let passed = error.is_none()
+    let passed = !run.skipped
+        && error.is_none()
         && response.status > 0
         && response.status < 400
         && run.tests.tests.iter().all(|t| t.passed)
@@ -213,6 +214,7 @@ fn outcome_json(path: &str, name: &str, run: &nyawit_core::run::Run) -> Value {
         "error": error,
         "tests": tests,
         "assertions": assertions,
+        "skipped": run.skipped,
         "passed": passed,
     })
 }
@@ -389,7 +391,15 @@ pub(crate) fn run(
         .collect();
     let bail = args.get("bail").and_then(Value::as_bool).unwrap_or(false);
     let mut outcomes = Vec::new();
-    for (path, saved) in &selected {
+    // Scripts steer a runner walk (setNextRequest / skipRequest); a
+    // single request.send has nowhere to jump to, so only its skip
+    // shows. The cursor caps a loop that never ends.
+    let mut cursor = FlowCursor::new(
+        selected.iter().map(|(_, saved)| saved.name.clone()).collect(),
+    );
+    let mut at = (!selected.is_empty()).then_some(0usize);
+    while let Some(index) = at {
+        let (path, saved) = &selected[index];
         let scopes = VarScopes {
             collection: collection_vars.clone(),
             ..VarScopes::default()
@@ -401,7 +411,23 @@ pub(crate) fn run(
             env.as_mut(),
             &scopes,
         ));
+        let flow = run.flow.clone();
         let mut outcome = outcome_json(path, &saved.name, &run);
+        if tool == "request.send" {
+            at = None;
+        } else {
+            match cursor.advance(index, &flow) {
+                Ok(next) => at = next,
+                Err(why) => {
+                    outcome["passed"] = json!(false);
+                    outcome["error"] = json!(match outcome["error"].as_str() {
+                        Some(error) => format!("{error}; {why}"),
+                        None => why,
+                    });
+                    at = None;
+                }
+            }
+        }
         if let Err(error) =
             record_last_response(executor.state_dir(), &allowed.handle, path, &outcome)
         {
@@ -409,7 +435,7 @@ pub(crate) fn run(
             // must know example.from_last_response will not find it.
             outcome["last_response_record_error"] = json!(error);
         }
-        let failed = outcome["passed"] == json!(false);
+        let failed = outcome["passed"] == json!(false) && outcome["skipped"] != json!(true);
         outcomes.push(outcome);
         if bail && failed {
             break;
@@ -419,10 +445,15 @@ pub(crate) fn run(
         .iter()
         .filter(|o| o["passed"] == json!(true))
         .count();
+    let skipped = outcomes
+        .iter()
+        .filter(|o| o["skipped"] == json!(true))
+        .count();
     let summary = json!({
         "total": outcomes.len(),
         "passed": passed,
-        "failed": outcomes.len() - passed,
+        "failed": outcomes.len() - passed - skipped,
+        "skipped": skipped,
         "results": outcomes,
     });
     if tool == "request.send" {
@@ -454,6 +485,7 @@ pub(crate) fn run(
             "total": summary["total"],
             "passed": summary["passed"],
             "failed": summary["failed"],
+            "skipped": summary["skipped"],
         }));
     }
     Ok(summary)

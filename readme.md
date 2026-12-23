@@ -152,7 +152,18 @@ the response's **Tests** tab and a **Console** for `console.log(...)`. A
 declarative **Assert** tab covers checks that need no code. **Global
 scripts** (Settings → General) run before every request's own scripts, so
 common setup isn't copied into each request. Scripts from the older
-built-in language still run.
+built-in language still run. Imported Postman scripts run as written:
+Postman's `pm.*` surface (`pm.test`, `pm.environment`,
+`pm.response.to.have.status/jsonBody/jsonSchema`, `pm.variables`,
+`pm.sendRequest`, the legacy `postman`/`tests[…]` spellings) sits on
+the same state. In a collection run — the app's runner dialog, the
+CLI, or MCP's `runner.run` — `pm.execution.setNextRequest(name)`
+jumps to another request (backwards too, for polling loops; a loop
+that never ends is stopped and reported), `setNextRequest(null)`
+ends the iteration, and `pm.execution.skipRequest()` in a
+pre-request script leaves the request unsent, reported as skipped
+rather than failed. `bru.setNextRequest`/`bru.skipRequest` and
+`bru.validateSchema(schema, value)` spell the same things Bruno-side.
 
 ## Command line
 
@@ -179,7 +190,8 @@ target/release/nyawit-cli run api.postman_collection.json --var base_url=https:/
 - `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `nyawit-cli --help` lists everything.
 - Reports, with Bruno's option names: `--reporter-json <PATH>`, `--reporter-html <PATH>` and `--reporter-junit <PATH>` write each format (the JSON is Bruno's per-iteration shape, the JUnit one suite per request per iteration, the HTML a standalone page with a section per iteration), and `-o <PATH> -f json|junit|html` writes one of them. `--html`/`--junit` still work as aliases.
 - Data-driven runs, as in Bruno: `--csv-file-path <PATH>` runs the collection once per CSV row (the header names the variables) and `--json-file-path <PATH>` once per object of a JSON array; `--iteration-count <N>` repeats it N times instead. A row's variables are available as `{{variables}}` and through `bru.getVar` for that iteration. `--bail` stops at the first failure, `--tests-only` skips requests without tests or assertions, and `--delay <MS>` waits between requests. The app's collection runner dialog takes the same CSV/JSON data file and exports the same three reports.
-- A request fails when no response came back, its status is 400 or more, or a test or assertion failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
+- `--contract <PATH>` checks every exchange against an OpenAPI/Swagger document (JSON or YAML): the operation must exist, the status must be declared, required response headers must be present and fit their schemas, and the request and response JSON bodies must fit theirs (JSON Schema, `$ref`s included). A violation fails the request and is listed under it. The app's runner dialog takes the same contract file beside its data file.
+- A request fails when no response came back, its status is 400 or more, a test or assertion failed, or it broke the contract. A request its script skipped is reported as skipped, not failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
 Each release ships `nyawit-cli` next to the app downloads as `nyawit-cli-<arch>-<os>` archives.
 

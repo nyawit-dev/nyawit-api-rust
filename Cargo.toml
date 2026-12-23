@@ -61,6 +61,7 @@ prost = "0.13"
 prost-reflect = { version = "0.15", features = ["serde"] }
 prost-types = "0.13"
 rust-i18n = "3"
+regex = "1"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "query",
