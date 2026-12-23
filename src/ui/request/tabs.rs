@@ -110,16 +110,22 @@ pub fn view<'a>(
     t: &'a Tokens,
     open_menu: Option<MenuId>,
 ) -> Element<'a, Message> {
-    let bar = TABS.iter().fold(TabBar::new(t), |bar, kind| {
-        bar.tab(
-            Tab::new(
-                tab_label(kind),
-                Message::Request(RequestMsg::TabSelected(kind.clone())),
+    let bar = TABS.iter().fold(
+        TabBar::new(t).scrollable(
+            "request-pane-tabs",
+            Message::App(AppMsg::PaneTabsScrollMore("request-pane-tabs")),
+        ),
+        |bar, kind| {
+            bar.tab(
+                Tab::new(
+                    tab_label(kind),
+                    Message::Request(RequestMsg::TabSelected(kind.clone())),
+                )
+                .active(&tab.active_request_tab == kind)
+                .count(count(tab, kind)),
             )
-            .active(&tab.active_request_tab == kind)
-            .count(count(tab, kind)),
-        )
-    });
+        },
+    );
     match tab.active_request_tab {
         RequestTab::Body => {
             bar.trailing(body_controls(tab, t, open_menu == Some(MenuId::BodyType)))

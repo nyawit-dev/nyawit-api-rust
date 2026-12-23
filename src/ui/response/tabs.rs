@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use crate::i18n::t;
 
-use crate::message::{Message, ResponseMsg, ResponseTab};
+use crate::message::{AppMsg, Message, ResponseMsg, ResponseTab};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::theme::Tokens;
@@ -59,17 +59,23 @@ fn tab_label(kind: &ResponseTab) -> &'static str {
 
 /// The bar with the pane's tabs; `trailing` goes at its end.
 pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
-    TABS.iter().fold(TabBar::new(t), |bar, kind| {
-        bar.tab(
-            Tab::new(
-                tab_label(kind),
-                Message::Response(ResponseMsg::TabSelected(kind.clone())),
+    TABS.iter().fold(
+        TabBar::new(t).scrollable(
+            "response-pane-tabs",
+            Message::App(AppMsg::PaneTabsScrollMore("response-pane-tabs")),
+        ),
+        |bar, kind| {
+            bar.tab(
+                Tab::new(
+                    tab_label(kind),
+                    Message::Response(ResponseMsg::TabSelected(kind.clone())),
+                )
+                .active(&tab.active_response_tab == kind)
+                .count(count(tab, kind))
+                .dot(tests_dot(tab, kind, t)),
             )
-            .active(&tab.active_response_tab == kind)
-            .count(count(tab, kind))
-            .dot(tests_dot(tab, kind, t)),
-        )
-    })
+        },
+    )
 }
 
 fn count(tab: &RequestTabState, kind: &ResponseTab) -> usize {

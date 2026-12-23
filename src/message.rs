@@ -826,6 +826,8 @@ pub enum RequestMsg {
     OAuthDeviceCodeReceived(Result<nyawit_core::oauth::DeviceAuthorization, String>),
     /// Cancel the interactive `OAuth2` flow running on the active tab.
     OAuthCancelFlow,
+    /// Show or hide the OAuth2 form's Advanced fields.
+    OAuthAdvancedToggled,
     /// Trade the active tab's refresh token for a fresh access token now.
     OAuthRefreshToken,
     /// Load the locally stored token set for the active tab's token
@@ -1693,6 +1695,9 @@ pub enum AppMsg {
         viewport: f32,
         content: f32,
     },
+    /// The overflow chevron on a pane tab bar was clicked: scroll that
+    /// bar sideways so the hidden tabs come into view.
+    PaneTabsScrollMore(&'static str),
     /// Window is closing. Unsaved tab edits ask first (the close prompt,
     /// or the quit prompt when several tabs are dirty); nothing is
     /// written on the way out.

@@ -1244,6 +1244,9 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.docs = tab.docs_editor.content();
             return for_tab(&tab.id, task, RequestMsg::DocsEdited);
         }
+        RequestMsg::OAuthAdvancedToggled => {
+            tab.oauth_advanced_open = !tab.oauth_advanced_open;
+        }
         RequestMsg::DocsEditToggled => {
             tab.docs_editing = !tab.docs_editing;
             if tab.docs_editing && tab.docs_editor.content() != tab.docs {

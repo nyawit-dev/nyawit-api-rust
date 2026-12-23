@@ -846,6 +846,9 @@ pub struct RequestTabState {
     /// this tab is still running. Runtime-only (never persisted):
     /// clicks while it runs are ignored, Cancel sets `oauth_cancel`.
     pub oauth_in_flight: bool,
+    /// Whether the OAuth2 form's Advanced fields are unfolded.
+    /// Runtime-only; the main fields show first.
+    pub oauth_advanced_open: bool,
     /// Set by Cancel to stop the running flow's wait/poll loop.
     /// Runtime-only; reset when a flow starts.
     pub oauth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1591,6 +1594,7 @@ impl RequestTabState {
             example: None,
             git_diff_path: None,
             oauth_in_flight: false,
+            oauth_advanced_open: false,
             oauth_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             oauth_device_prompt: None,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
@@ -3724,6 +3728,7 @@ impl From<&RequestTabState> for TabSnapshot {
             example,
             git_diff_path,
             oauth_in_flight: _,
+            oauth_advanced_open: _,
             oauth_cancel: _,
             oauth_device_prompt: _,
             pre_request_editor,

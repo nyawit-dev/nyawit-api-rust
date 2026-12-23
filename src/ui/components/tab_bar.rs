@@ -12,6 +12,7 @@ use crate::ui::theme::{
     SPACE_LG, SPACE_MD, SPACE_XL, TAB_BAR_HEIGHT, TAB_INDICATOR, TEXT_CAPTION, TEXT_SM, Tokens,
 };
 
+#[derive(Clone)]
 pub struct Tab<'a, M> {
     label: &'a str,
     count: Option<usize>,
@@ -66,6 +67,8 @@ pub struct TabBar<'a, M> {
     trailing: Option<Element<'a, M>>,
     progress: Option<Instant>,
     indicator: Option<Color>,
+    scroll_id: Option<&'static str>,
+    on_scroll_more: Option<M>,
 }
 
 impl<'a, M: Clone + 'a> TabBar<'a, M> {
@@ -76,6 +79,8 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
             trailing: None,
             progress: None,
             indicator: None,
+            scroll_id: None,
+            on_scroll_more: None,
         }
     }
 
@@ -97,6 +102,15 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         self
     }
 
+    /// Make the tab strip scrollable under `id`, with a visible
+    /// overflow chevron at its right edge whenever the tabs are wider
+    /// than the pane; clicking it sends `on_scroll_more`.
+    pub fn scrollable(mut self, id: &'static str, on_scroll_more: M) -> Self {
+        self.scroll_id = Some(id);
+        self.on_scroll_more = Some(on_scroll_more);
+        self
+    }
+
     pub fn progress(mut self, started: Option<Instant>) -> Self {
         self.progress = started;
         self
@@ -104,34 +118,78 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
 
     fn view(self) -> Element<'a, M> {
         let t = self.tokens;
+        let indicator = self.indicator;
+        let tabs = self.tabs;
+        let scroll_id = self.scroll_id;
+        let on_scroll_more = self.on_scroll_more;
         // The tabs scroll sideways inside the space left of the trailing
         // area, so on a narrow pane no tab is cut off and unreachable and
         // the trailing status/actions keep their natural width instead of
         // being squeezed over the tabs. Same hidden-bar strip as the main
-        // tab strip; the wheel turns sideways over it.
-        let mut tabs = row![]
-            .spacing(SPACE_XL)
-            .align_y(Alignment::Center)
+        // tab strip; the wheel turns sideways over it. When the tabs are
+        // wider than the strip, a chevron at the right edge says so and
+        // scrolls them on click, so hidden tabs never look lost.
+        let content_width = tabs_content_width(&tabs);
+        let strip: Element<'a, M> = iced::widget::responsive(move |size| {
+            let mut row = row![]
+                .spacing(SPACE_XL)
+                .align_y(Alignment::Center)
+                .height(TAB_BAR_HEIGHT)
+                .padding(Padding {
+                    left: SPACE_LG,
+                    right: SPACE_MD,
+                    ..Padding::ZERO
+                });
+            for tab in tabs.iter().cloned() {
+                row = row.push(tab_view(t, tab, indicator));
+            }
+            let mut scroller = scrollable(row)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(0).scroller_width(0),
+                ))
+                .width(Length::Fill)
+                .height(TAB_BAR_HEIGHT);
+            if let Some(id) = scroll_id {
+                scroller = scroller.id(id);
+            }
+            let scroller = crate::ui::widgets::wheel_horizontal::wheel_horizontal(scroller);
+            if content_width <= size.width + 0.5 {
+                return scroller;
+            }
+            let chevron = button(
+                crate::ui::icons::chevron_right()
+                    .size(13)
+                    .color(t.text_muted),
+            )
+            .width(22)
             .height(TAB_BAR_HEIGHT)
-            .padding(Padding {
-                left: SPACE_LG,
-                right: SPACE_MD,
-                ..Padding::ZERO
+            .padding(0)
+            .on_press_maybe(on_scroll_more.clone())
+            .style(move |_, status| button::Style {
+                background: Some(Background::Color(match status {
+                    button::Status::Hovered | button::Status::Pressed => t.hover,
+                    _ => t.canvas,
+                })),
+                text_color: t.text_muted,
+                ..Default::default()
             });
-        for tab in self.tabs {
-            tabs = tabs.push(tab_view(t, tab, self.indicator));
-        }
-        let scroller = scrollable(tabs)
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new().width(0).scroller_width(0),
-            ))
+            stack![
+                scroller,
+                container(chevron)
+                    .width(Length::Fill)
+                    .height(TAB_BAR_HEIGHT)
+                    .align_x(Alignment::End),
+            ]
             .width(Length::Fill)
+            .height(TAB_BAR_HEIGHT)
+            .into()
+        })
+        .width(Length::Fill)
+        .height(Length::Fixed(TAB_BAR_HEIGHT))
+        .into();
+        let mut items = row![strip]
+            .align_y(Alignment::Center)
             .height(TAB_BAR_HEIGHT);
-        let mut items = row![crate::ui::widgets::wheel_horizontal::wheel_horizontal(
-            scroller
-        )]
-        .align_y(Alignment::Center)
-        .height(TAB_BAR_HEIGHT);
         if let Some(trailing) = self.trailing {
             items = items.push(container(trailing).padding(Padding {
                 right: SPACE_MD,
@@ -148,7 +206,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         if let Some(started) = self.progress {
             layers = layers.push(bottom(progress::indeterminate(t, started).into()));
         }
-        layers.width(Length::Fill).into()
+        layers.width(Length::Fill).height(TAB_BAR_HEIGHT).into()
     }
 }
 
@@ -156,6 +214,25 @@ impl<'a, M: Clone + 'a> From<TabBar<'a, M>> for Element<'a, M> {
     fn from(bar: TabBar<'a, M>) -> Self {
         bar.view()
     }
+}
+
+/// Estimated laid-out width of the tab row, for deciding whether the
+/// overflow chevron shows. Deliberately a touch generous: a chevron
+/// that shows a few pixels early is clearer than tabs silently cut.
+fn tabs_content_width<M>(tabs: &[Tab<'_, M>]) -> f32 {
+    let labels: f32 = tabs
+        .iter()
+        .map(|tab| {
+            let label = tab.label.chars().count() as f32 * 6.9;
+            let count = tab.count.map_or(0.0, |n| {
+                6.0 + crate::ui::format::count(n).len() as f32 * 6.0
+            });
+            let dot = if tab.dot.is_some() { 14.0 } else { 0.0 };
+            label + count + dot
+        })
+        .sum();
+    let spacing = SPACE_XL * tabs.len().saturating_sub(1) as f32;
+    SPACE_LG + labels + spacing + SPACE_MD
 }
 
 fn tab_view<'a, M: Clone + 'a>(
@@ -231,6 +308,23 @@ mod tests {
             t.text_muted,
             "captions stay muted"
         );
+    }
+
+    #[test]
+    fn content_width_grows_with_tabs_and_counts() {
+        let narrow: Vec<Tab<()>> = vec![Tab::new("Body", ()), Tab::new("Tests", ())];
+        let wide: Vec<Tab<()>> = vec![
+            Tab::new("Params", ()),
+            Tab::new("Headers", ()).count(10),
+            Tab::new("Body", ()),
+            Tab::new("Auth", ()),
+            Tab::new("Assert", ()),
+            Tab::new("Scripts", ()),
+            Tab::new("Docs", ()),
+            Tab::new("Settings", ()),
+        ];
+        assert!(tabs_content_width(&narrow) < 200.0);
+        assert!(tabs_content_width(&wide) > 420.0);
     }
 
     #[test]

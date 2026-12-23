@@ -257,13 +257,17 @@ impl Frames {
     /// regression harness: the same draw + `renderer.screenshot` path as
     /// `frame`, minus the timing and the `RM_BENCH_RENDER` gate.
     fn screenshot_frame(&mut self, state: &AppState) -> Vec<u8> {
+        self.screenshot_frame_size(state, VIS_W, VIS_H)
+    }
+
+    fn screenshot_frame_size(&mut self, state: &AppState, w: u32, h: u32) -> Vec<u8> {
         let theme = crate::ui::theme::Palette::iced_theme();
         let style = Style {
             text_color: state.tokens().text,
         };
         let mut ui = UserInterface::build(
             crate::ui::layout::view(state),
-            VIEWPORT,
+            Size::new(w as f32, h as f32),
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
@@ -274,8 +278,7 @@ impl Frames {
             mouse::Cursor::Unavailable,
         );
         self.cache = Some(ui.into_cache());
-        self.renderer
-            .screenshot(Size::new(VIS_W, VIS_H), 1.0, Color::BLACK)
+        self.renderer.screenshot(Size::new(w, h), 1.0, Color::BLACK)
     }
 }
 
@@ -1800,4 +1803,76 @@ fn response_tools_shots() {
         tab.response_tools.refresh(current);
     }
     shoot(&state, "04-response-diff-example.png");
+}
+
+/// Narrow-window response pane shot (930x800, side-by-side split): the
+/// response tabs, status and body toolbar must sit at the top of the
+/// pane with no empty band above the body.
+#[test]
+#[ignore = "screenshot capture: writes PNGs for review"]
+fn response_pane_narrow_shot() {
+    load_fonts();
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        UI_FONT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    )) else {
+        eprintln!("SHOTS SKIP no software renderer");
+        return;
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    let scratch = Scratch::fresh("response-pane-narrow");
+    let mut state = super::load(scratch.path());
+    state.horizontal_layout = true;
+    let body = "{\n  \"id\": 1,\n  \"name\": \"Nyawit Demo\",\n  \"items\": [\n    {\"id\": 1, \"title\": \"Item 1\", \"price\": 1000},\n    {\"id\": 2, \"title\": \"Item 2\", \"price\": 2000}\n  ]\n}";
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.title = "Get Items".into();
+        tab.set_url("{{base}}/items".into());
+        tab.set_response(
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body: body.into(),
+                body_size: body.len(),
+                duration_ms: 10,
+                headers: [("content-type".into(), "application/json".into())]
+                    .into_iter()
+                    .collect(),
+                ..HttpResponse::default()
+            },
+            30_000,
+        );
+        tab.set_viewer_content(body.into(), true);
+        tab.viewer_processing = false;
+        if std::env::var_os("NYAWIT_SHOT_OAUTH").is_some() {
+            tab.auth_type = crate::domain::request::AuthType::OAuth2;
+            tab.active_request_tab = crate::message::RequestTab::Auth;
+            tab.oauth_auth_url = "https://provider.example/authorize".into();
+            tab.oauth_token_url = "https://provider.example/token".into();
+            tab.oauth_client_id = "nyawit-client".into();
+            tab.oauth_scopes = "read write".into();
+            tab.oauth_advanced_open = std::env::var_os("NYAWIT_SHOT_OAUTH_ADVANCED").is_some();
+        }
+    }
+    let dir = std::env::var_os("NYAWIT_SHOTS_DIR").map_or_else(
+        || {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("workspace/proactivity/nyawit-response-pane/shots")
+        },
+        PathBuf::from,
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let name =
+        std::env::var("NYAWIT_SHOT_NAME").unwrap_or_else(|_| "response-pane-narrow.png".into());
+    let _ = frames.screenshot_frame_size(&state, 930, 800);
+    let pixels = frames.screenshot_frame_size(&state, 930, 800);
+    assert_eq!(pixels.len(), (930 * 800 * 4) as usize);
+    let path = dir.join(&name);
+    image::save_buffer(&path, &pixels, 930, 800, image::ColorType::Rgba8).unwrap();
+    eprintln!("SHOT {name} -> {}", path.display());
 }

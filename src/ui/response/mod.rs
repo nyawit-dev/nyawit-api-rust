@@ -1,7 +1,7 @@
 //! The response pane.
 
 use iced::Element;
-use iced::widget::column;
+use iced::widget::{column, container};
 
 use nyawit_core::domain::history::HistorySummary;
 
@@ -77,5 +77,18 @@ pub fn pane<'a>(
         ResponseTab::Cookies => cookies::view(tab),
         ResponseTab::Tests => tests::view(tab, t),
     };
-    column![bar, content].into()
+    // The bar is pinned to one tab-bar height and the content takes
+    // every remaining pixel, so the body toolbar always sits directly
+    // under the tabs with no empty band in between.
+    column![
+        container(bar)
+            .height(iced::Length::Fixed(crate::ui::theme::TAB_BAR_HEIGHT))
+            .width(iced::Length::Fill),
+        container(content)
+            .height(iced::Length::Fill)
+            .width(iced::Length::Fill),
+    ]
+    .height(iced::Length::Fill)
+    .width(iced::Length::Fill)
+    .into()
 }

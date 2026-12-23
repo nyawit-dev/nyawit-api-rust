@@ -398,33 +398,13 @@ pub fn view<'a>(
                 &tab.oauth_token_url,
                 |s| Message::Request(RequestMsg::OAuthTokenUrlChanged(s)),
             ));
-            // The one Revocation URL field, for every grant: bound to
-            // the persisted `oauth_revoke_url` the revoke handler reads
-            // (empty derives `/token` -> `/revoke` from the token URL).
-            fields = fields.push(auth_field_input(
+            fields = fields.push(labeled_input(
                 settings,
-                "Revocation URL",
-                "https://provider.example/revoke (optional)",
-                tab,
-                F::OauthRevokeUrl,
-                false,
+                "Client ID",
+                "Client ID",
+                &tab.oauth_client_id,
+                |s| Message::Request(RequestMsg::OAuthClientIdChanged(s)),
             ));
-            fields = fields
-                .push(labeled_input(
-                    settings,
-                    "Client ID",
-                    "Client ID",
-                    &tab.oauth_client_id,
-                    |s| Message::Request(RequestMsg::OAuthClientIdChanged(s)),
-                ))
-                .push(labeled_input_secure(
-                    settings,
-                    "Client Secret",
-                    "Client secret (empty for a public PKCE/device client)",
-                    &tab.oauth_client_secret,
-                    true,
-                    |s| Message::Request(RequestMsg::OAuthClientSecretChanged(s)),
-                ));
             if grant == "password" {
                 fields = fields
                     .push(auth_field_input(
@@ -451,36 +431,17 @@ pub fn view<'a>(
                 &tab.oauth_scopes,
                 |s| Message::Request(RequestMsg::OAuthScopesChanged(s)),
             ));
-            if !is_interactive {
-                fields = fields.push(picker_row(
-                    "Credentials Placement",
-                    CREDENTIALS_PLACEMENTS,
-                    if tab.oauth_credentials_placement.is_empty() {
-                        "basic_auth_header"
-                    } else {
-                        &tab.oauth_credentials_placement
-                    },
-                    F::OauthCredentialsPlacement,
-                ));
-            }
-            fields = fields.push(labeled_input_secure(
-                settings,
-                "Access Token",
-                "Paste the access token",
-                &tab.oauth_access_token,
-                true,
-                |s| Message::Request(RequestMsg::OAuthAccessTokenChanged(s)),
-            ));
             fields = fields.push(token_status(tab));
             if let Some(prompt) = &tab.oauth_device_prompt {
                 fields = fields.push(device_prompt(prompt));
             }
-            // One revoke action for every grant, in the same
-            // responsive button rows as the interactive actions.
+            // Main actions stay visible; refresh/load/revoke and the
+            // long explanations live under Advanced below.
             let revoke_action = (
                 "Revoke tokens",
                 can_revoke.then_some(Message::Request(RequestMsg::OAuthRevoke)),
             );
+            let mut advanced_actions = Vec::new();
             if is_interactive {
                 let mut actions = vec![(
                     if is_device {
@@ -496,35 +457,94 @@ pub fn view<'a>(
                         Some(Message::Request(RequestMsg::OAuthCancelFlow)),
                     ));
                 }
-                actions.push((
+                fields = fields.push(action_rows(actions));
+                advanced_actions.push((
                     "Refresh token",
                     can_refresh.then_some(Message::Request(RequestMsg::OAuthRefreshToken)),
                 ));
-                actions.push((
+                advanced_actions.push((
                     "Load saved token",
                     can_load_saved.then_some(Message::Request(RequestMsg::OAuthLoadSavedToken)),
                 ));
-                actions.push(revoke_action);
-                fields = fields.push(action_rows(actions));
-                fields = fields.push(hint(if is_device {
-                    "Approve the code on another device; the token is saved to this request and the local token store"
-                } else {
-                    "Authorization code + PKCE (S256) in your browser; the token is saved to this request and the local token store"
-                }));
-            } else {
-                fields = fields.push(action_rows(vec![revoke_action]));
-                fields = fields.push(hint(
-                    "A token is fetched from the Access Token URL when sent, unless a saved Access Token is still valid",
-                ));
             }
-            fields
-                .push(hint(
-                    "Revocation URL may stay empty: it is derived from the Access Token URL (/token → /revoke). \
-                     Sent as  Authorization: Bearer <access token> when one is set. \
-                     A refresh token is traded automatically when the access token expires; \
-                     if the provider rejects it, it is cleared and you sign in again.",
-                ))
-                .into()
+            advanced_actions.push(revoke_action);
+
+            let advanced_open = tab.oauth_advanced_open;
+            fields = fields.push(
+                button(
+                    row![
+                        if advanced_open {
+                            icons::chevron_down().size(12)
+                        } else {
+                            icons::chevron_right().size(12)
+                        },
+                        text("Advanced").size(TEXT_SM),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::Request(RequestMsg::OAuthAdvancedToggled))
+                .padding([4, 2])
+                .style(styles::ghost_button),
+            );
+            if advanced_open {
+                // The one Revocation URL field, for every grant: bound
+                // to the persisted `oauth_revoke_url` the revoke handler
+                // reads (empty derives `/token` -> `/revoke`).
+                fields = fields
+                    .push(auth_field_input(
+                        settings,
+                        "Revocation URL",
+                        "https://provider.example/revoke (optional)",
+                        tab,
+                        F::OauthRevokeUrl,
+                        false,
+                    ))
+                    .push(labeled_input_secure(
+                        settings,
+                        "Client Secret",
+                        "Client secret (empty for a public PKCE/device client)",
+                        &tab.oauth_client_secret,
+                        true,
+                        |s| Message::Request(RequestMsg::OAuthClientSecretChanged(s)),
+                    ));
+                if !is_interactive {
+                    fields = fields.push(picker_row(
+                        "Credentials Placement",
+                        CREDENTIALS_PLACEMENTS,
+                        if tab.oauth_credentials_placement.is_empty() {
+                            "basic_auth_header"
+                        } else {
+                            &tab.oauth_credentials_placement
+                        },
+                        F::OauthCredentialsPlacement,
+                    ));
+                }
+                fields = fields
+                    .push(labeled_input_secure(
+                        settings,
+                        "Access Token",
+                        "Paste the access token",
+                        &tab.oauth_access_token,
+                        true,
+                        |s| Message::Request(RequestMsg::OAuthAccessTokenChanged(s)),
+                    ))
+                    .push(action_rows(advanced_actions))
+                    .push(hint(if is_device {
+                        "Approve the code on another device; the token is saved to this request and the local token store"
+                    } else if is_interactive {
+                        "Authorization code + PKCE (S256) in your browser; the token is saved to this request and the local token store"
+                    } else {
+                        "A token is fetched from the Access Token URL when sent, unless a saved Access Token is still valid"
+                    }))
+                    .push(hint(
+                        "Revocation URL may stay empty: it is derived from the Access Token URL (/token \u{2192} /revoke). \
+                         Sent as  Authorization: Bearer <access token> when one is set. \
+                         A refresh token is traded automatically when the access token expires; \
+                         if the provider rejects it, it is cleared and you sign in again.",
+                    ));
+            }
+            fields.into()
         }
 
         AuthType::Digest => {
