@@ -148,6 +148,111 @@ pub enum ExtensionError {
     /// JSON crossing the host/guest boundary did not match the contract.
     #[error("invalid extension JSON: {0}")]
     Json(String),
+
+    /// A marketplace store definition is malformed (bad id, name, or
+    /// URL; a non-HTTPS URL outside localhost; embedded credentials).
+    #[error("invalid extension store: {0}")]
+    InvalidStore(String),
+
+    /// A store with this id (or the same URL) is already registered.
+    #[error("extension store {0:?} is already registered")]
+    DuplicateStore(String),
+
+    /// No store with this id is registered.
+    #[error("extension store {0:?} is not registered")]
+    StoreNotFound(String),
+
+    /// The official store cannot be removed, renamed, or repointed;
+    /// it can only be disabled.
+    #[error("the official extension store cannot be removed or modified")]
+    OfficialStoreProtected,
+
+    /// A marketplace catalog failed validation (duplicate ids or
+    /// versions, empty version list, bad fields).
+    #[error("invalid extension catalog: {0}")]
+    InvalidCatalog(String),
+
+    /// The catalog has no extension with this id.
+    #[error("extension {0:?} is not in the catalog")]
+    CatalogExtensionNotFound(String),
+
+    /// The catalog entry has no release with this version.
+    #[error("extension {id:?} has no version {version} in the catalog")]
+    VersionNotFound {
+        /// The extension that was looked up.
+        id: String,
+        /// The version that was asked for, in display form.
+        version: String,
+    },
+
+    /// The requested release was yanked by the store and must not be
+    /// installed (a yanked release already installed keeps running).
+    #[error("extension {id:?} version {version} was yanked and cannot be installed")]
+    VersionYanked {
+        /// The extension that was looked up.
+        id: String,
+        /// The yanked version, in display form.
+        version: String,
+    },
+
+    /// A checksum field is not a SHA-256 hex digest, or a downloaded
+    /// archive's digest does not match the catalog.
+    #[error("invalid or mismatched checksum for extension {id:?}: {reason}")]
+    ChecksumInvalid {
+        /// The extension whose checksum failed.
+        id: String,
+        /// Why it failed, without echoing the digest itself.
+        reason: String,
+    },
+
+    /// A signature field is malformed, or a release that requires a
+    /// signature (official store, verified publisher, automatic
+    /// update) does not carry one.
+    #[error("invalid or missing signature for extension {id:?}: {reason}")]
+    SignatureInvalid {
+        /// The extension whose signature failed.
+        id: String,
+        /// Why it failed, without echoing the signature itself.
+        reason: String,
+    },
+
+    /// Installing (or updating) needs the user to approve permissions
+    /// first; these were not approved. Declaring is not granting.
+    #[error("installing extension {id:?} needs approval for: {permissions}")]
+    PermissionNotApproved {
+        /// The extension awaiting approval.
+        id: String,
+        /// The unapproved permissions, comma-separated.
+        permissions: String,
+    },
+
+    /// An extension with this id is already installed.
+    #[error("extension {0:?} is already installed")]
+    AlreadyInstalled(String),
+
+    /// No installed extension with this id.
+    #[error("extension {0:?} is not installed")]
+    NotInstalled(String),
+
+    /// Built-in extensions ship with the application: they can be
+    /// disabled, never uninstalled.
+    #[error("built-in extension {0:?} cannot be uninstalled")]
+    BuiltinCannotUninstall(String),
+
+    /// Rollback was asked for but no previous version is recorded
+    /// (or it is no longer offered by the store).
+    #[error("extension {0:?} has no previous version to roll back to")]
+    NoRollbackVersion(String),
+
+    /// An automatic update was refused because the user pinned the
+    /// extension to a version.
+    #[error("extension {id:?} is pinned to version {version}")]
+    PinnedVersion {
+        /// The pinned extension.
+        id: String,
+        /// The pinned version, in display form.
+        version: String,
+    },
 }
 
 /// Convenience alias for results from this crate.

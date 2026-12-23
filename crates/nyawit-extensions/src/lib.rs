@@ -14,13 +14,23 @@
 //! The guest contract is documented in [`host`] and in WIT form at
 //! `wit/since_v0.1.0/nyawit.wit`. A complete guest lives in
 //! `examples/extensions/example-auth`.
+//!
+//! The marketplace core lives in [`store`] (official/custom stores,
+//! catalogs with every offered version, checksum/signature fields,
+//! the offline catalog cache) and [`installed`] (installed records,
+//! permission consent before install, pin/update/rollback, safe
+//! mode). Both are pure models — no network, no filesystem — so the
+//! application owns fetching, downloading, and persistence.
 
 pub mod builtin;
 pub mod error;
 pub mod host;
+pub mod installed;
 pub mod manifest;
 pub mod permission;
 pub mod scan;
+pub mod store;
+pub mod version;
 
 pub use builtin::{
     BuiltinExtension, EXAMPLE_AUTH_ID, builtin_extension, builtin_extensions,
@@ -36,5 +46,15 @@ pub use manifest::{
     ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
     valid_extension_id, valid_license,
 };
+pub use installed::{
+    ApprovedInstall, InstallAction, InstallPlan, InstallSource, InstalledExtension,
+    InstalledRegistry,
+};
 pub use permission::{Permission, UnknownPermission};
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
+pub use store::{
+    Catalog, CatalogCache, CatalogExtension, CatalogVersion, OFFICIAL_STORE_ID, OFFICIAL_STORE_URL,
+    Signature, SignatureAlgorithm, Store, StoreKind, StoreRegistry, normalise_url,
+    valid_checksum_sha256, valid_store_id, verify_checksum,
+};
+pub use version::Version;
