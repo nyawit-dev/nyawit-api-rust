@@ -8,7 +8,7 @@ use iced::{Alignment, Element};
 
 use crate::i18n::t;
 
-use crate::domain::request::BodyType;
+use crate::domain::request::{BodyType, RawBodyType};
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
@@ -92,18 +92,11 @@ fn tab_label(kind: &RequestTab) -> &'static str {
     })
 }
 
-const BODY_TYPES: [(BodyType, &str); 7] = [
-    (BodyType::None, "None"),
-    (BodyType::Json, "JSON"),
-    (BodyType::Text, "Text"),
-    (BodyType::FormData, "Form"),
-    (BodyType::GraphQL, "GraphQL"),
-    (BodyType::File, "File"),
-    (BodyType::Binary, "Binary / File"),
-];
+/// Postman's body types, in Postman's order.
+const BODY_TYPES: [BodyType; 6] = BodyType::ALL;
 
-/// Width of the body-type menu panel.
-const BODY_MENU_WIDTH: f32 = 200.0;
+/// Width of the body-type menu panel (x-www-form-urlencoded fits whole).
+const BODY_MENU_WIDTH: f32 = 240.0;
 
 pub fn view<'a>(
     tab: &'a RequestTabState,
@@ -185,7 +178,7 @@ fn body_controls<'a>(
     menu_open: bool,
 ) -> Element<'a, Message> {
     let mut controls = row![].spacing(SPACE_XS).align_y(Alignment::Center);
-    if tab.body_type == BodyType::Json {
+    if tab.body_type == BodyType::Raw(RawBodyType::Json) {
         controls = controls.push(tooltip(
             t,
             icon_button(t, icons::braces(), IconSize::Small)
@@ -198,7 +191,7 @@ fn body_controls<'a>(
 }
 
 fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> Element<'a, Message> {
-    let trigger = menu::trigger(t, text(body_type_label(&tab.body_type)).size(TEXT_SM), open)
+    let trigger = menu::trigger(t, text(body_type_label(tab.body_type)).size(TEXT_SM), open)
         .on_press(Message::App(AppMsg::MenuToggled(MenuId::BodyType)));
     let panel = open.then(|| menu::panel(t, body_type_entries(tab), BODY_MENU_WIDTH));
     tooltip(
@@ -217,16 +210,21 @@ fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> El
 fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     let mut entries: Vec<Entry<'a, Message>> = BODY_TYPES
         .iter()
-        .map(|(kind, _label)| {
+        .map(|kind| {
+            // Picking raw again keeps the raw content type already chosen.
+            let picked = match (kind, tab.body_type) {
+                (BodyType::Raw(_), BodyType::Raw(current)) => BodyType::Raw(current),
+                _ => *kind,
+            };
             Item::new(
-                body_type_label(kind),
-                Message::Request(RequestMsg::BodyTypeChanged(kind.clone())),
+                body_type_label(*kind),
+                Message::Request(RequestMsg::BodyTypeChanged(picked)),
             )
-            .checked(&tab.body_type == kind)
+            .checked(tab.body_type == *kind || (kind.is_raw() && tab.body_type.is_raw()))
             .into()
         })
         .collect();
-    if matches!(tab.body_type, BodyType::Json | BodyType::Text) {
+    if tab.body_type.is_raw() {
         entries.push(Entry::Separator);
         entries.push(
             Item::new(
@@ -240,15 +238,12 @@ fn body_type_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
     entries
 }
 
-pub fn body_type_label(kind: &BodyType) -> String {
+/// The Postman name; a raw body also names its content type, so the
+/// trigger never just says "raw" about a JSON body.
+pub fn body_type_label(kind: BodyType) -> String {
     match kind {
-        BodyType::None => t!("request.body_type.none").to_string(),
-        BodyType::Json => "JSON".to_owned(),
-        BodyType::Text => t!("request.body_type.text").to_string(),
-        BodyType::FormData => t!("request.body_type.form").to_string(),
-        BodyType::GraphQL => "GraphQL".to_owned(),
-        BodyType::File => "File".to_owned(),
-        BodyType::Binary => t!("request.body_type.binary").to_string(),
+        BodyType::Raw(raw) => format!("raw · {}", raw.content_type()),
+        other => other.label().to_owned(),
     }
 }
 
@@ -271,14 +266,27 @@ mod tests {
     }
 
     #[test]
-    fn every_body_type_has_a_label_and_the_indent_toggle_only_for_text_bodies() {
+    fn body_types_are_postmans_and_the_indent_toggle_only_for_raw() {
+        let labels: Vec<&str> = BODY_TYPES.iter().map(|kind| kind.label()).collect();
+        assert_eq!(
+            labels,
+            [
+                "none",
+                "form-data",
+                "x-www-form-urlencoded",
+                "raw",
+                "binary",
+                "GraphQL"
+            ]
+        );
+        assert_eq!(
+            body_type_label(BodyType::Raw(RawBodyType::Xml)),
+            "raw · application/xml"
+        );
         let mut tab = RequestTabState::new();
-        for (kind, label) in BODY_TYPES {
-            assert_eq!(body_type_label(&kind), label);
-        }
         tab.body_type = BodyType::FormData;
         assert_eq!(body_type_entries(&tab).len(), BODY_TYPES.len());
-        tab.body_type = BodyType::Json;
+        tab.body_type = BodyType::Raw(RawBodyType::Json);
         assert_eq!(body_type_entries(&tab).len(), BODY_TYPES.len() + 2);
     }
 }

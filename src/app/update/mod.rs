@@ -681,7 +681,7 @@ mod open_cost {
     use crate::app::AppState;
     use crate::domain::collection::SavedRequest;
     use crate::domain::history::HistoryEntry;
-    use crate::domain::request::{BodyType, KeyValue};
+    use crate::domain::request::{BodyType, KeyValue, RawBodyType};
     use crate::message::{Message, RequestMsg, SidebarMsg};
     use crate::state::tabs::TabManager;
 
@@ -715,7 +715,7 @@ mod open_cost {
         req.body_type = if body.is_empty() {
             BodyType::None
         } else {
-            BodyType::Json
+            BodyType::Raw(RawBodyType::Json)
         };
         req.body = body;
         req

@@ -24,7 +24,9 @@ use nyawit_core::domain::collection::{
 };
 use nyawit_core::domain::environment::{AppEnvironment, EnvVarMeta};
 use nyawit_core::domain::group::ImportedCollection;
-use nyawit_core::domain::request::{BodyType, FormField, FormFieldType, HttpMethod, KeyValue};
+use nyawit_core::domain::request::{
+    BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
+};
 use nyawit_formats::import::ExportOptions;
 use serde_json::{Value, json};
 
@@ -88,7 +90,7 @@ fn secret_request(collection_id: &str) -> SavedRequest {
     request.oauth_client_secret = "oauth-client-secret".to_owned();
     request.oauth_access_token = "oauth-access-secret".to_owned();
     request.oauth_refresh_token = "oauth-refresh-secret".to_owned();
-    request.body_type = BodyType::Json;
+    request.body_type = BodyType::Raw(RawBodyType::Json);
     request.body = "{\"email\": \"a@b.c\", \"password\": \"body-password-secret\"}".to_owned();
     request.form_data_fields = vec![FormField {
         id: "password".to_owned(),
@@ -110,7 +112,7 @@ fn secret_request(collection_id: &str) -> SavedRequest {
             url: "https://api.example.com/login?api_key=url-query-secret".to_owned(),
             headers: vec![row("Authorization", "Bearer header-token-secret")],
             params: Vec::new(),
-            body_type: BodyType::Json,
+            body_type: BodyType::Raw(RawBodyType::Json),
             body: "{\"password\": \"body-password-secret\"}".to_owned(),
         },
         response: ExampleResponse {

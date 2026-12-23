@@ -13,7 +13,7 @@ use base64::Engine as _;
 use fuzz_support::{Rng, assert_linear, cases, fuzz, size};
 use nyawit_core::domain::headers::Headers;
 use nyawit_core::domain::model::Auth;
-use nyawit_core::domain::request::{ApiKeyLocation, BodyType, HttpMethod};
+use nyawit_core::domain::request::{ApiKeyLocation, BodyType, HttpMethod, RawBodyType};
 use nyawit_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 use nyawit_core::text::is_json_document;
 use nyawit_core::url::percent_encode;
@@ -652,11 +652,17 @@ fn round_trip_request(rng: &mut Rng) -> ResolvedRequest<'static> {
     };
     let body = match rng.below(3) {
         0 => ResolvedBody::None,
-        1 => ResolvedBody::Text(field_text(rng, true)),
-        _ => ResolvedBody::Json(format!(
-            "{{\"k\": {}}}",
-            serde_json::to_string(&field_text(rng, true)).expect("a string serializes")
-        )),
+        1 => ResolvedBody::Raw {
+            kind: RawBodyType::Text,
+            text: field_text(rng, true),
+        },
+        _ => ResolvedBody::Raw {
+            kind: RawBodyType::Json,
+            text: format!(
+                "{{\"k\": {}}}",
+                serde_json::to_string(&field_text(rng, true)).expect("a string serializes")
+            ),
+        },
     };
     ResolvedRequest {
         method: method(rng),
@@ -671,9 +677,7 @@ fn round_trip_request(rng: &mut Rng) -> ResolvedRequest<'static> {
 
 fn body_text<'a>(body: &'a ResolvedBody<'_>) -> Option<&'a str> {
     match body {
-        ResolvedBody::Json(text) | ResolvedBody::Text(text) if !text.trim().is_empty() => {
-            Some(text)
-        }
+        ResolvedBody::Raw { text, .. } if !text.trim().is_empty() => Some(text),
         _ => None,
     }
 }
@@ -798,7 +802,7 @@ fn exported_text_forms_import_back_as_their_urlencoded_body() {
             query: Vec::new(),
             headers: Headers::default(),
             auth: Auth::None,
-            body: ResolvedBody::Form(fields),
+            body: ResolvedBody::UrlEncoded(fields),
             network: Default::default(),
         };
         let command = curl::export(&req).expect("no GraphQL here");
@@ -839,7 +843,7 @@ fn export_never_panics_and_its_output_parses() {
                 query: field_text(&mut rng, true),
                 variables: (*rng.pick(&["", "{\"a\": 1}", "[1]", "{oops", "null", " "])).to_owned(),
             },
-            1 => ResolvedBody::Form(
+            1 => ResolvedBody::FormData(
                 (0..rng.below(4))
                     .map(|_| ResolvedField {
                         name: field_text(&mut rng, true),
@@ -872,7 +876,10 @@ fn an_exported_get_with_a_body_stays_a_get() {
         query: Vec::new(),
         headers: [("Content-Type", "application/json")].into_iter().collect(),
         auth: Auth::None,
-        body: ResolvedBody::Json("{\"q\":1}".into()),
+        body: ResolvedBody::Raw {
+            kind: RawBodyType::Json,
+            text: "{\"q\":1}".into(),
+        },
         network: Default::default(),
     };
     assert_round_trips(&req);
@@ -906,7 +913,7 @@ fn an_exported_text_body_keeps_the_plain_text_type_it_is_sent_with() {
     let mut saved = nyawit_testkit::blank_request("r", "r");
     saved.method = HttpMethod::Put;
     saved.url = "https://x.io/notes".into();
-    saved.body_type = BodyType::Text;
+    saved.body_type = BodyType::Raw(RawBodyType::Text);
     saved.body = "a=1 & b".into();
     let req = saved.resolve(None);
     let parsed = curl::parse(&curl::export(&req).expect("no GraphQL here"));

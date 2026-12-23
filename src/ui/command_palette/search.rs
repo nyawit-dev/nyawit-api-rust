@@ -437,7 +437,7 @@ mod tests {
             history,
             vec![&Target::History("h1".into()), &Target::History("h3".into())]
         );
-        assert_eq!(hits[0].end, End::Shortcut("Alt 2".into()));
+        assert_eq!(hits[0].end, End::Shortcut("Alt+2".into()));
     }
 
     #[test]

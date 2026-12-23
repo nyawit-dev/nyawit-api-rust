@@ -11,8 +11,8 @@ use std::fmt;
 use crate::domain::collection::Assertion;
 use crate::domain::environment::AppEnvironment;
 use crate::domain::model::{BodyKind, Request};
-use crate::domain::request::HttpMethod;
 use crate::domain::request::KeyValue;
+use crate::domain::request::{HttpMethod, RawBodyType};
 use crate::domain::response::HttpResponse;
 
 /// The variable scopes beside the environment that a script reads, as
@@ -262,12 +262,13 @@ impl ScriptsOutcome {
             // The text is the whole body now: a GraphQL request's whole
             // document, and a body at all for one that had none or a form.
             request.body.kind = match request.body.kind {
-                BodyKind::Json | BodyKind::GraphQl => BodyKind::Json,
-                BodyKind::None
-                | BodyKind::Text
-                | BodyKind::Form
-                | BodyKind::File
-                | BodyKind::Binary => BodyKind::Text,
+                BodyKind::Raw(RawBodyType::Json) | BodyKind::GraphQl => {
+                    BodyKind::Raw(RawBodyType::Json)
+                }
+                BodyKind::Raw(kind) => BodyKind::Raw(kind),
+                BodyKind::None | BodyKind::FormData | BodyKind::UrlEncoded | BodyKind::Binary => {
+                    BodyKind::Raw(RawBodyType::Text)
+                }
             };
         }
     }
@@ -685,7 +686,7 @@ pub(crate) mod tests {
         let mut request: Request = SavedRequest::new_in("c".into(), "r".into()).into();
         request.scripts.pre_request = pre_request.to_owned();
         request.scripts.test = test.to_owned();
-        request.body.kind = BodyKind::Text;
+        request.body.kind = BodyKind::Raw(RawBodyType::Text);
         request.body.text = "typed".to_owned();
         request
     }
@@ -758,11 +759,22 @@ pub(crate) mod tests {
             effects: vec![("global", vec![Effect::SetBody("{\"a\": 1}".into())])],
             ..FakeHost::default()
         };
-        for kind in [BodyKind::None, BodyKind::Form, BodyKind::Text] {
+        for kind in [
+            BodyKind::None,
+            BodyKind::FormData,
+            BodyKind::Raw(RawBodyType::Text),
+        ] {
             let mut sent = request("own", "");
             sent.body.kind = kind;
             prepare(&host, "global", &mut sent, None);
-            assert_eq!(sent.body.effective(), Body::Text("{\"a\": 1}"), "{kind:?}");
+            assert_eq!(
+                sent.body.effective(),
+                Body::Raw {
+                    kind: RawBodyType::Text,
+                    text: "{\"a\": 1}"
+                },
+                "{kind:?}"
+            );
         }
         let mut graphql = request("own", "");
         graphql.body.kind = BodyKind::GraphQl;
@@ -774,7 +786,10 @@ pub(crate) mod tests {
         prepare(&host, "global", &mut graphql, None);
         assert_eq!(
             graphql.body.effective(),
-            Body::Json("{\"a\": 1}"),
+            Body::Raw {
+                kind: RawBodyType::Json,
+                text: "{\"a\": 1}"
+            },
             "the whole document"
         );
 
@@ -798,7 +813,7 @@ pub(crate) mod tests {
         let mut sent = request("", "own");
         sent.url = "{{host}}/items?t={{token}}".into();
         sent.params = vec![row("t", "{{token}}", true)];
-        sent.body.kind = BodyKind::Json;
+        sent.body.kind = BodyKind::Raw(RawBodyType::Json);
         sent.body.text = "{\"token\": \"{{token}}\"}".into();
         let mut env = env();
         env.variables

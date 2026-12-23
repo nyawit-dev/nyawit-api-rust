@@ -320,7 +320,9 @@ fn import(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
                     )
                     .collect();
                 if let Some(body) = parsed.body {
-                    request.body_type = nyawit_core::domain::request::BodyType::Json;
+                    request.body_type = nyawit_core::domain::request::BodyType::Raw(
+                        nyawit_core::domain::request::RawBodyType::Json,
+                    );
                     request.body = body;
                 }
                 (vec![(Vec::new(), request)], Vec::new(), parsed.notes)

@@ -111,7 +111,11 @@
                     "type": "text/javascript"
                   }
                 }
-              ]
+              ],
+              "protocolProfileBehavior": {
+                "followRedirects": false,
+                "maxRedirects": 3
+              }
             },
             {
               "name": "Upload image",

@@ -37,7 +37,7 @@ use nyawit_core::domain::{
     network::NetworkSettings,
     request::{
         ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, FormFieldType, HttpMethod,
-        KeyValue, reconcile_url_params,
+        KeyValue, RawBodyType, reconcile_url_params,
     },
 };
 use nyawit_core::secrets::{is_credential_name, is_secret_value};
@@ -758,10 +758,9 @@ fn api_key_location(placement: &str) -> ApiKeyLocation {
     }
 }
 
-/// A form body. Nyawit API sends a form as multipart only when it has a
-/// file field and urlencoded otherwise, so a multipart form of text fields
-/// alone (or a urlencoded form carrying a file) changes encoding on the
-/// wire; say so rather than let it pass silently.
+/// A form body, in the encoding Bruno named: multipart is form-data,
+/// urlencoded is x-www-form-urlencoded. A urlencoded form carrying a
+/// file field can't send that field; say so rather than drop it silently.
 fn form_body(
     mode: &str,
     form_fields: Vec<FormField>,
@@ -771,19 +770,21 @@ fn form_body(
     let has_file = form_fields
         .iter()
         .any(|f| f.enabled && f.field_type == FormFieldType::File);
-    if mode == "multipart-form" && !has_file && !form_fields.is_empty() {
-        warnings.push(format!(
-            "\"{name}\" has a multipart form with no file field; Nyawit API sends such a form urlencoded, so its encoding will differ"
-        ));
-    }
     if mode == "form-urlencoded" && has_file {
         warnings.push(format!(
-            "\"{name}\" has a urlencoded form with a file field; Nyawit API sends such a form as multipart, so its encoding will differ"
+            "\"{name}\" has a urlencoded form with a file field; x-www-form-urlencoded sends text only, so the file field will not be sent"
         ));
     }
     Body {
         form_fields,
-        ..Body::new(BodyType::FormData, String::new())
+        ..Body::new(
+            if mode == "form-urlencoded" {
+                BodyType::UrlEncoded
+            } else {
+                BodyType::FormData
+            },
+            String::new(),
+        )
     }
 }
 
@@ -1853,15 +1854,12 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
     let data = field(&body, "data").cloned().unwrap_or(Value::Null);
     match kind.as_str() {
         "none" | "" => Body::default(),
-        "json" => Body::new(BodyType::Json, body_text(&data)),
-        "text" => Body::new(BodyType::Text, body_text(&data)),
-        "xml" | "sparql" => Body {
-            content_type: Some(if kind == "xml" {
-                "application/xml"
-            } else {
-                "application/sparql-query"
-            }),
-            ..Body::new(BodyType::Text, body_text(&data))
+        "json" => Body::new(BodyType::Raw(RawBodyType::Json), body_text(&data)),
+        "text" => Body::new(BodyType::Raw(RawBodyType::Text), body_text(&data)),
+        "xml" => Body::new(BodyType::Raw(RawBodyType::Xml), body_text(&data)),
+        "sparql" => Body {
+            content_type: Some("application/sparql-query"),
+            ..Body::new(BodyType::Raw(RawBodyType::Text), body_text(&data))
         },
         "graphql" => {
             let (query, variables) = match &data {
@@ -1911,7 +1909,7 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
                 file_mime: text_of(
                     field(&entry, "contentType").or_else(|| field(&entry, "content-type")),
                 ),
-                ..Body::new(BodyType::File, String::new())
+                ..Body::new(BodyType::Binary, String::new())
             }
         }
         "binary" => Body {
@@ -2113,35 +2111,27 @@ fn exported_variables(
 fn yaml_body_mode(req: &SavedRequest) -> &'static str {
     match req.body_type {
         BodyType::None => "none",
-        BodyType::Json => "json",
-        // A text body whose Content-Type says XML or SPARQL exports as that
+        BodyType::Raw(RawBodyType::Json) => "json",
+        BodyType::Raw(RawBodyType::Xml) => "xml",
+        // Bruno has no HTML/JavaScript body kind; they export as text
+        // (their Content-Type header row, when set, keeps the wire type).
+        // A text body whose Content-Type says SPARQL exports as that
         // Bruno body kind, which is how it most likely arrived.
-        BodyType::Text => {
+        BodyType::Raw(_) => {
             let content_type = req
                 .headers
                 .iter()
                 .find(|h| h.enabled && h.key.eq_ignore_ascii_case("content-type"))
                 .map(|h| h.value.trim().to_ascii_lowercase());
             match content_type.as_deref() {
-                Some("application/xml" | "text/xml") => "xml",
                 Some("application/sparql-query") => "sparql",
                 _ => "text",
             }
         }
         BodyType::GraphQL => "graphql",
-        BodyType::File => "file",
         BodyType::Binary => "file",
-        BodyType::FormData => {
-            if req
-                .form_data_fields
-                .iter()
-                .any(|f| f.field_type == FormFieldType::File)
-            {
-                "multipart-form"
-            } else {
-                "form-urlencoded"
-            }
-        }
+        BodyType::FormData => "multipart-form",
+        BodyType::UrlEncoded => "form-urlencoded",
     }
 }
 
@@ -2699,14 +2689,13 @@ fn yaml_auth_value(req: &SavedRequest) -> Value {
 fn yaml_body_value(req: &SavedRequest) -> Value {
     match req.body_type {
         BodyType::None => json!({ "type": "none" }),
-        BodyType::Json => json!({ "type": "json", "data": req.body }),
-        BodyType::Text => json!({ "type": yaml_body_mode(req), "data": req.body }),
+        BodyType::Raw(_) => json!({ "type": yaml_body_mode(req), "data": req.body }),
         BodyType::GraphQL => {
             let variables: Value = serde_json::from_str(&req.graphql_variables)
                 .unwrap_or_else(|_| json!(req.graphql_variables));
             json!({ "type": "graphql", "data": req.body, "variables": variables })
         }
-        BodyType::FormData => json!({
+        BodyType::FormData | BodyType::UrlEncoded => json!({
             "type": yaml_body_mode(req),
             "data": req.form_data_fields.iter().map(|field| {
                 let mut row = if field.field_type == FormFieldType::File {
@@ -2731,24 +2720,21 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
                 row
             }).collect::<Vec<_>>(),
         }),
-        BodyType::File => json!({
-            "type": "file",
-            "data": [{
-                "filePath": req.body_file_path,
-                "contentType": if req.body_file_mime.is_empty() {
-                    "application/octet-stream".to_owned()
-                } else {
-                    req.body_file_mime.clone()
-                },
-                "selected": true,
-            }],
-        }),
         BodyType::Binary => {
-            let mut item = json!({
-                "filePath": req.binary_body.file_name.clone().unwrap_or_default(),
-                "selected": true,
-            });
-            if let Some(mime) = &req.binary_body.mime_type {
+            // One file body: the streamed path when set, else the inline
+            // file's name for the user to pick again.
+            let path = if req.body_file_path.is_empty() {
+                req.binary_body.file_name.clone().unwrap_or_default()
+            } else {
+                req.body_file_path.clone()
+            };
+            let mime = if req.body_file_mime.is_empty() {
+                req.binary_body.mime_type.clone()
+            } else {
+                Some(req.body_file_mime.clone())
+            };
+            let mut item = json!({ "filePath": path, "selected": true });
+            if let Some(mime) = mime {
                 item["contentType"] = json!(mime);
             }
             json!({ "type": "file", "data": [item] })
@@ -2814,24 +2800,26 @@ fn yaml_examples(value: Option<&Value>) -> Vec<RequestExample> {
 
 fn body_type_of(name: &str) -> BodyType {
     match name.to_ascii_lowercase().as_str() {
-        "json" => BodyType::Json,
+        "json" => BodyType::Raw(RawBodyType::Json),
+        "xml" => BodyType::Raw(RawBodyType::Xml),
         "graphql" => BodyType::GraphQL,
-        "multipart-form" | "form-urlencoded" | "formdata" | "form" => BodyType::FormData,
-        "file" => BodyType::File,
-        "binary" => BodyType::Binary,
+        "multipart-form" | "formdata" | "form" => BodyType::FormData,
+        "form-urlencoded" => BodyType::UrlEncoded,
+        "file" | "binary" => BodyType::Binary,
         "none" | "" => BodyType::None,
-        _ => BodyType::Text,
+        _ => BodyType::Raw(RawBodyType::Text),
     }
 }
 
-fn body_type_name(body_type: &BodyType) -> &'static str {
+fn body_type_name(body_type: BodyType) -> &'static str {
     match body_type {
         BodyType::None => "none",
-        BodyType::Json => "json",
-        BodyType::Text => "text",
+        BodyType::Raw(RawBodyType::Json) => "json",
+        BodyType::Raw(RawBodyType::Xml) => "xml",
+        BodyType::Raw(_) => "text",
         BodyType::GraphQL => "graphql",
         BodyType::FormData => "multipart-form",
-        BodyType::File => "file",
+        BodyType::UrlEncoded => "form-urlencoded",
         BodyType::Binary => "file",
     }
 }
@@ -2875,7 +2863,7 @@ fn yaml_examples_value(examples: &[RequestExample]) -> Value {
                 }
                 if example.request.body_type != BodyType::None || !example.request.body.is_empty() {
                     request["body"] = json!({
-                        "type": body_type_name(&example.request.body_type),
+                        "type": body_type_name(example.request.body_type),
                         "data": example.request.body,
                     });
                 }
@@ -3044,7 +3032,7 @@ http:
         let req = request(&outcome.collections[0], "Upload");
         assert_eq!(req.method.as_str(), "PROPFIND");
         assert!(req.method.is_custom());
-        assert_eq!(req.body_type, BodyType::File);
+        assert_eq!(req.body_type, BodyType::Binary);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
         assert_eq!(
             req.binary_body.mime_type.as_deref(),
@@ -3060,7 +3048,7 @@ http:
         let again = import_yaml(&yaml).expect("re-imports");
         let req = request(&again.collections[0], "Upload");
         assert_eq!(req.method.as_str(), "PROPFIND");
-        assert_eq!(req.body_type, BodyType::File);
+        assert_eq!(req.body_type, BodyType::Binary);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
     }
 
@@ -3411,7 +3399,7 @@ http:
         let nested = request(ic, "Nested Basic");
         assert_eq!(nested.auth_type, AuthType::Basic);
         assert_eq!(nested.basic_user, "admin2");
-        assert_eq!(nested.body_type, BodyType::Text);
+        assert_eq!(nested.body_type, BodyType::Raw(RawBodyType::Text));
         assert_eq!(nested.body, "<note>hi</note>");
         assert!(
             rows(&nested.headers).contains(&("Content-Type", "application/xml", true)),
@@ -3450,7 +3438,7 @@ http:
         assert_eq!(digest.auth_type, AuthType::Digest);
         assert_eq!(digest.digest_user, "digest-user");
         assert_eq!(digest.digest_pass, "{{digestPass}}");
-        assert_eq!(digest.body_type, BodyType::File);
+        assert_eq!(digest.body_type, BodyType::Binary);
 
         let oauth = request(ic, "OAuth Query");
         assert_eq!(oauth.auth_type, AuthType::ApiKey);

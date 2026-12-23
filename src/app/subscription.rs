@@ -531,7 +531,7 @@ struct FolderWatch {
     root: std::path::PathBuf,
     /// Collection file -> `(mtime-nanos, size)`.
     files: std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
-    /// Directory -> mtime-nanos when last listed.
+    /// Directories seen at the last poll.
     dirs: std::collections::HashMap<std::path::PathBuf, u64>,
     /// The first poll only baselines; it reports nothing.
     baselined: bool,
@@ -599,40 +599,18 @@ impl FolderWatch {
             }
         }
 
-        // Directories: list only the ones whose mtime moved (or that
-        // are new), discovering created/deleted entries there. A
-        // directory that vanished takes its known files with it, which
-        // the stat pass above already reported.
-        // Known subdirectories by parent, built once per poll.
-        let mut children: std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>> =
-            std::collections::HashMap::new();
-        for dir in self.dirs.keys() {
-            if let Some(parent) = dir.parent() {
-                children
-                    .entry(parent.to_path_buf())
-                    .or_default()
-                    .push(dir.clone());
-            }
-        }
+        // Directories: list every one, every poll. Gating the listing on
+        // the directory's mtime missed new folders where that timestamp
+        // is coarse or delayed (Windows), so a created folder could stay
+        // invisible forever; listing is cheap at this poll rate and the
+        // skipped trees (.git, node_modules) stay out.
         let mut stack = vec![self.root.clone()];
         while let Some(dir) = stack.pop() {
-            let Ok(meta) = std::fs::metadata(&dir) else {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 self.dirs.remove(&dir);
                 continue;
             };
-            let mtime = stamp(&meta).0;
-            if self.dirs.get(&dir) == Some(&mtime) {
-                // Unchanged listing; still descend into known subdirs,
-                // whose own mtimes decide whether they need listing.
-                if let Some(subs) = children.get(&dir) {
-                    stack.extend(subs.iter().cloned());
-                }
-                continue;
-            }
-            self.dirs.insert(dir.clone(), mtime);
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
+            self.dirs.insert(dir.clone(), 0);
             for entry in entries.flatten() {
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().into_owned();
@@ -649,8 +627,7 @@ impl FolderWatch {
                 }
             }
         }
-        // Forget directories that no longer exist so a recreated folder
-        // is listed afresh instead of matching a stale mtime.
+        // Forget directories that no longer exist.
         self.dirs.retain(|dir, _| dir.exists());
 
         if !self.baselined {

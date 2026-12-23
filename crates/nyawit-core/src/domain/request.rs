@@ -110,19 +110,233 @@ impl FromStr for HttpMethod {
     }
 }
 
-/// How a request body is encoded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What a raw body holds, which is also the `Content-Type` it implies:
+/// Postman's raw choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RawBodyType {
+    Json,
+    Xml,
+    Text,
+    Html,
+    JavaScript,
+}
+
+impl RawBodyType {
+    /// Every raw choice, in menu order.
+    pub const ALL: [Self; 5] = [
+        Self::Json,
+        Self::Xml,
+        Self::Text,
+        Self::Html,
+        Self::JavaScript,
+    ];
+
+    /// The `Content-Type` this raw body sends.
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Self::Json => "application/json",
+            Self::Xml => "application/xml",
+            Self::Text => "text/plain",
+            Self::Html => "text/html",
+            Self::JavaScript => "application/javascript",
+        }
+    }
+
+    /// The menu label: the content type, as Postman names it.
+    pub fn label(self) -> &'static str {
+        self.content_type()
+    }
+
+    /// The editor syntax for this raw body.
+    pub fn syntax(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Xml | Self::Html => "xml",
+            Self::Text => "txt",
+            Self::JavaScript => "javascript",
+        }
+    }
+
+    /// The Postman raw language name.
+    pub fn language(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Xml => "xml",
+            Self::Text => "text",
+            Self::Html => "html",
+            Self::JavaScript => "javascript",
+        }
+    }
+
+    /// Parse a Postman raw language (`json`, `xml`, `text`, `html`,
+    /// `javascript`) or a content type.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "json" | "application/json" => Some(Self::Json),
+            "xml" | "application/xml" | "text/xml" => Some(Self::Xml),
+            "text" | "text/plain" => Some(Self::Text),
+            "html" | "text/html" => Some(Self::Html),
+            "javascript" | "application/javascript" | "text/javascript" => Some(Self::JavaScript),
+            _ => None,
+        }
+    }
+}
+
+/// How a request body is encoded: Postman's body types. `Binary` is the
+/// one file-as-whole-body type; the old separate streamed-`File` and
+/// inline-`Binary` types both read back as it (see the `Deserialize`
+/// impl), and which storage a request holds decides how it sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BodyType {
     None,
-    Json,
-    Text,
+    /// `multipart/form-data`: text and file fields mixed in one request.
     FormData,
-    GraphQL,
-    /// Raw file streamed from disk (`application/octet-stream` unless a
-    /// content type is set); only its path is stored, never its bytes.
-    File,
-    /// A file sent as the whole body, byte for byte (see [`BinaryBody`]).
+    /// `application/x-www-form-urlencoded`: text key-values only.
+    UrlEncoded,
+    /// Raw text in one of the [`RawBodyType`] content types.
+    Raw(RawBodyType),
+    /// One file as the whole body (`application/octet-stream` or the
+    /// file's MIME type), streamed from its path or carried inline.
     Binary,
+    /// `application/json` with a query and variables.
+    GraphQL,
+}
+
+impl BodyType {
+    /// Every body type, in menu order (raw shown as JSON until picked).
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::FormData,
+        Self::UrlEncoded,
+        Self::Raw(RawBodyType::Json),
+        Self::Binary,
+        Self::GraphQL,
+    ];
+
+    /// The Postman menu label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::FormData => "form-data",
+            Self::UrlEncoded => "x-www-form-urlencoded",
+            Self::Raw(_) => "raw",
+            Self::Binary => "binary",
+            Self::GraphQL => "GraphQL",
+        }
+    }
+
+    /// Whether this is the raw type, whatever its content type.
+    pub fn is_raw(self) -> bool {
+        matches!(self, Self::Raw(_))
+    }
+
+    /// The stored name. The old `Json`/`Text` names stay for raw bodies so
+    /// existing files round-trip byte for byte; `File` is written as
+    /// `Binary` now that the two are one type.
+    fn stored_name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::FormData => "FormData",
+            Self::UrlEncoded => "UrlEncoded",
+            Self::Raw(RawBodyType::Json) => "Json",
+            Self::Raw(RawBodyType::Xml) => "Xml",
+            Self::Raw(RawBodyType::Text) => "Text",
+            Self::Raw(RawBodyType::Html) => "Html",
+            Self::Raw(RawBodyType::JavaScript) => "JavaScript",
+            Self::Binary => "Binary",
+            Self::GraphQL => "GraphQL",
+        }
+    }
+
+    /// Read a stored name, old or new: `Json`/`Text` are raw bodies, the
+    /// old streamed `File` is `Binary`.
+    pub fn from_stored_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "None" => Self::None,
+            "FormData" | "Form" => Self::FormData,
+            "UrlEncoded" => Self::UrlEncoded,
+            "Json" => Self::Raw(RawBodyType::Json),
+            "Xml" => Self::Raw(RawBodyType::Xml),
+            "Text" => Self::Raw(RawBodyType::Text),
+            "Html" => Self::Raw(RawBodyType::Html),
+            "JavaScript" => Self::Raw(RawBodyType::JavaScript),
+            "File" | "Binary" => Self::Binary,
+            "GraphQL" => Self::GraphQL,
+            _ => return None,
+        })
+    }
+}
+
+impl Serialize for BodyType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.stored_name())
+    }
+}
+
+impl<'de> Deserialize<'de> for BodyType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Self::from_stored_name(&name)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&name, &["None", "FormData"]))
+    }
+}
+
+/// A raw JSON body with its `//` and `/* */` comments removed, as Postman
+/// sends it. Comment markers inside strings are data, not comments, and
+/// survive; the whitespace a comment occupied stays, so line and column
+/// positions in a server's error still point at the typed text.
+pub fn strip_json_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            out.push(b);
+            if b == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                in_string = true;
+                out.push(b);
+                i += 1;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    out.push(b' ');
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                out.extend_from_slice(b"  ");
+                i += 2;
+                while i < bytes.len() && !(bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/')) {
+                    out.push(if bytes[i] == b'\n' { b'\n' } else { b' ' });
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                }
+            }
+            _ => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    // Only ASCII bytes were replaced, so the text stays valid UTF-8.
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
 /// A binary/file body: one file's bytes carried inline as base64, like a
@@ -630,5 +844,41 @@ mod method_tests {
         assert_eq!(body.byte_len(), Some(3));
         assert!(body.is_picked());
         assert!(BinaryBody::default().is_empty());
+    }
+    #[test]
+    fn old_body_type_names_migrate_to_the_postman_set() {
+        let read = |name: &str| serde_json::from_str::<BodyType>(&format!("\"{name}\"")).unwrap();
+        assert_eq!(read("File"), BodyType::Binary);
+        assert_eq!(read("Binary"), BodyType::Binary);
+        assert_eq!(read("Json"), BodyType::Raw(RawBodyType::Json));
+        assert_eq!(read("Text"), BodyType::Raw(RawBodyType::Text));
+        assert_eq!(read("Form"), BodyType::FormData);
+        assert_eq!(read("GraphQL"), BodyType::GraphQL);
+        assert_eq!(read("None"), BodyType::None);
+        assert_eq!(read("FormData"), BodyType::FormData);
+        assert_eq!(read("UrlEncoded"), BodyType::UrlEncoded);
+        assert_eq!(read("Xml"), BodyType::Raw(RawBodyType::Xml));
+        // Writing keeps the old spellings where one exists, so an older
+        // build still reads a raw-JSON or binary request.
+        let write = |kind: BodyType| serde_json::to_string(&kind).unwrap();
+        assert_eq!(write(BodyType::Raw(RawBodyType::Json)), "\"Json\"");
+        assert_eq!(write(BodyType::Raw(RawBodyType::Text)), "\"Text\"");
+        assert_eq!(write(BodyType::Binary), "\"Binary\"");
+        assert_eq!(write(BodyType::FormData), "\"FormData\"");
+        assert_eq!(write(BodyType::UrlEncoded), "\"UrlEncoded\"");
+    }
+
+    #[test]
+    fn json_comments_strip_without_touching_strings() {
+        let source = "{ // lead\n  \"a\": \"https://x//y\", /* mid\nline */ \"b\": \"/*not*/\", \"c\": \"q\\\"//z\" } // tail";
+        let stripped = strip_json_comments(source);
+        assert_eq!(stripped.len(), source.len(), "positions are kept");
+        let value: serde_json::Value = serde_json::from_str(&stripped).unwrap();
+        assert_eq!(value["a"], "https://x//y");
+        assert_eq!(value["b"], "/*not*/");
+        assert_eq!(value["c"], "q\"//z");
+        assert_eq!(strip_json_comments("{\"a\":1}"), "{\"a\":1}");
+        // An unterminated block comment blanks to the end, no panic.
+        assert_eq!(strip_json_comments("1 /* open"), "1        ");
     }
 }

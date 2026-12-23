@@ -198,6 +198,10 @@
                   "mime_type": "image/png"
                 }
               ],
+              "body_file_path": "/tmp/product.bin",
+              "body_file_name": "product.bin",
+              "body_file_mime": "application/octet-stream",
+              "body_file_tus": true,
               "cookie_string": "session=abc; theme=dark",
               "cookies": [
                 {
@@ -247,7 +251,14 @@
               "oauth_credentials_placement": "body",
               "oauth_username": "owner",
               "oauth_password": "ownerpass",
-              "oauth1_include_body_hash": true
+              "oauth1_include_body_hash": true,
+              "network": {
+                "follow_redirects": false,
+                "max_redirects": 3,
+                "encode_url": false,
+                "verify_tls": false,
+                "proxy": "http://proxy.corp:8080"
+              }
             },
             {
               "id": "req-patch",

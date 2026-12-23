@@ -13,7 +13,7 @@ use super::collection::SavedRequest;
 use super::ids::{CollectionId, GroupId, RequestId};
 use super::network::NetworkSettings;
 use super::request::{
-    ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue,
+    ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue, RawBodyType,
 };
 use crate::jwt::make_jwt;
 
@@ -65,17 +65,19 @@ pub struct Scripts {
     pub test: String,
 }
 
-/// Which body kind is sent.
+/// Which body kind is sent: Postman's body types.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BodyKind {
     #[default]
     None,
-    Json,
-    Text,
-    Form,
-    GraphQl,
-    File,
+    /// `multipart/form-data`, text and file fields mixed.
+    FormData,
+    /// `application/x-www-form-urlencoded`, text fields only.
+    UrlEncoded,
+    Raw(RawBodyType),
+    /// One file as the whole body.
     Binary,
+    GraphQl,
 }
 
 /// The body as edited: the active kind plus what every kind holds.
@@ -102,20 +104,27 @@ pub struct BodySettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Body<'a> {
     None,
-    Json(&'a str),
-    Text(&'a str),
-    Form(&'a [FormField]),
+    /// `multipart/form-data` fields (text and file mixed).
+    FormData(&'a [FormField]),
+    /// `application/x-www-form-urlencoded` fields (text only).
+    UrlEncoded(&'a [FormField]),
+    Raw {
+        kind: RawBodyType,
+        text: &'a str,
+    },
     GraphQl {
         query: &'a str,
         variables: &'a str,
     },
-    File {
+    /// One file as the whole body: streamed from `path` when one is set,
+    /// else the inline bytes `binary` carries.
+    Binary {
         path: &'a str,
         name: &'a str,
         mime: &'a str,
         tus: bool,
+        binary: &'a BinaryBody,
     },
-    Binary(&'a BinaryBody),
 }
 
 impl BodySettings {
@@ -164,20 +173,20 @@ fn select_body(parts: BodyParts<'_>) -> Body<'_> {
     } = parts;
     match kind {
         BodyKind::None => Body::None,
-        BodyKind::Json => Body::Json(text),
-        BodyKind::Text => Body::Text(text),
-        BodyKind::Form => Body::Form(form),
+        BodyKind::FormData => Body::FormData(form),
+        BodyKind::UrlEncoded => Body::UrlEncoded(form),
+        BodyKind::Raw(kind) => Body::Raw { kind, text },
         BodyKind::GraphQl => Body::GraphQl {
             query: text,
             variables,
         },
-        BodyKind::File => Body::File {
+        BodyKind::Binary => Body::Binary {
             path: file_path,
             name: file_name,
             mime: file_mime,
             tus: file_tus,
+            binary,
         },
-        BodyKind::Binary => Body::Binary(binary),
     }
 }
 
@@ -700,7 +709,7 @@ impl SavedRequest {
     /// The body of the active kind; see [`BodySettings::effective`].
     pub fn effective_body(&self) -> Body<'_> {
         select_body(BodyParts {
-            kind: BodyKind::from(self.body_type.clone()),
+            kind: BodyKind::from(self.body_type),
             text: &self.body,
             variables: &self.graphql_variables,
             form: &self.form_data_fields,
@@ -739,12 +748,11 @@ impl From<BodyType> for BodyKind {
     fn from(kind: BodyType) -> Self {
         match kind {
             BodyType::None => Self::None,
-            BodyType::Json => Self::Json,
-            BodyType::Text => Self::Text,
-            BodyType::FormData => Self::Form,
-            BodyType::GraphQL => Self::GraphQl,
-            BodyType::File => Self::File,
+            BodyType::FormData => Self::FormData,
+            BodyType::UrlEncoded => Self::UrlEncoded,
+            BodyType::Raw(kind) => Self::Raw(kind),
             BodyType::Binary => Self::Binary,
+            BodyType::GraphQL => Self::GraphQl,
         }
     }
 }
@@ -753,12 +761,11 @@ impl From<BodyKind> for BodyType {
     fn from(kind: BodyKind) -> Self {
         match kind {
             BodyKind::None => Self::None,
-            BodyKind::Json => Self::Json,
-            BodyKind::Text => Self::Text,
-            BodyKind::Form => Self::FormData,
-            BodyKind::GraphQl => Self::GraphQL,
-            BodyKind::File => Self::File,
+            BodyKind::FormData => Self::FormData,
+            BodyKind::UrlEncoded => Self::UrlEncoded,
+            BodyKind::Raw(kind) => Self::Raw(kind),
             BodyKind::Binary => Self::Binary,
+            BodyKind::GraphQl => Self::GraphQL,
         }
     }
 }
@@ -1449,8 +1456,14 @@ mod tests {
             binary: BinaryBody::default(),
         };
         assert_eq!(body.effective(), Body::None, "text is present but not sent");
-        body.kind = BodyKind::Json;
-        assert_eq!(body.effective(), Body::Json("{\"a\":1}"));
+        body.kind = BodyKind::Raw(RawBodyType::Json);
+        assert_eq!(
+            body.effective(),
+            Body::Raw {
+                kind: RawBodyType::Json,
+                text: "{\"a\":1}"
+            }
+        );
         body.kind = BodyKind::GraphQl;
         assert_eq!(
             body.effective(),
@@ -1459,16 +1472,17 @@ mod tests {
                 variables: "{}"
             }
         );
-        body.kind = BodyKind::Form;
-        assert_eq!(body.effective(), Body::Form(&[]));
-        body.kind = BodyKind::File;
+        body.kind = BodyKind::FormData;
+        assert_eq!(body.effective(), Body::FormData(&[]));
+        body.kind = BodyKind::Binary;
         assert_eq!(
             body.effective(),
-            Body::File {
+            Body::Binary {
                 path: "/tmp/big.bin",
                 name: "big.bin",
                 mime: "",
-                tus: false
+                tus: false,
+                binary: &BinaryBody::default()
             }
         );
     }
@@ -1492,9 +1506,11 @@ mod tests {
         }
         for kind in [
             BodyKind::None,
-            BodyKind::Json,
-            BodyKind::Text,
-            BodyKind::Form,
+            BodyKind::Raw(RawBodyType::Json),
+            BodyKind::Raw(RawBodyType::Text),
+            BodyKind::FormData,
+            BodyKind::UrlEncoded,
+            BodyKind::Binary,
             BodyKind::GraphQl,
         ] {
             assert_eq!(BodyKind::from(BodyType::from(kind)), kind);

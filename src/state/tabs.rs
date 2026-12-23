@@ -7,6 +7,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::consts::{BODY_PASTE_LIMIT, VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
+#[cfg(test)]
+use crate::domain::request::RawBodyType;
 use crate::domain::{
     collection::SavedRequest,
     request::{ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue},
@@ -570,7 +572,7 @@ pub struct ExampleEdit {
 
 impl ExampleEdit {
     fn new(example: &crate::domain::collection::RequestExample) -> Self {
-        let request_syntax = body_syntax_for(&example.request.body_type, &example.request.body);
+        let request_syntax = body_syntax_for(example.request.body_type, &example.request.body);
         let response_syntax = if example.response.body_type == "json" {
             "json"
         } else {
@@ -583,7 +585,7 @@ impl ExampleEdit {
             url: example.request.url.clone(),
             params: example.request.params.clone(),
             headers: example.request.headers.clone(),
-            body_type: example.request.body_type.clone(),
+            body_type: example.request.body_type,
             request_body_editor: NyawitEditor::new(&example.request.body, request_syntax, false),
             status: example.response.status,
             status_text: example.response.status_text.clone(),
@@ -646,7 +648,7 @@ impl ExampleTab {
         index: usize,
         example: crate::domain::collection::RequestExample,
     ) -> Self {
-        let syntax = body_syntax_for(&example.request.body_type, &example.request.body);
+        let syntax = body_syntax_for(example.request.body_type, &example.request.body);
         let request_body_editor = NyawitEditor::new(&example.request.body, syntax, true);
         Self {
             collection_id,
@@ -674,7 +676,7 @@ impl ExampleTab {
         if self.example.request.body != example.request.body
             || self.example.request.body_type != example.request.body_type
         {
-            let syntax = body_syntax_for(&example.request.body_type, &example.request.body);
+            let syntax = body_syntax_for(example.request.body_type, &example.request.body);
             self.request_body_editor = NyawitEditor::new(&example.request.body, syntax, true);
         }
         self.example = example;
@@ -1288,7 +1290,7 @@ impl RequestTabState {
             params: self.params.clone(),
             headers: self.headers.clone(),
             body: BodySettings {
-                kind: self.body_type.clone().into(),
+                kind: self.body_type.into(),
                 text: self.body_text(),
                 graphql_variables: self.graphql_variables_text(),
                 form: self.form_fields.clone(),
@@ -1771,7 +1773,7 @@ impl RequestTabState {
             oauth_password: self.oauth_password.clone(),
             oauth1_include_body_hash: self.oauth1_include_body_hash,
             timeout_ms: self.timeout_ms,
-            body_type: self.body_type.clone(),
+            body_type: self.body_type,
             body_file_path: self.body_file_path.clone(),
             body_file_name: self.body_file_name.clone(),
             body_file_mime: self.body_file_mime.clone(),
@@ -1812,7 +1814,7 @@ impl RequestTabState {
         }
         let body = s.body.map(|body| Box::new(self.swap_body(*body)));
         if body.is_none() && body_type != self.body_type {
-            self.body_editor.set_syntax(body_syntax(&self.body_type));
+            self.body_editor.set_syntax(body_syntax(self.body_type));
         }
         let replaced = EditSnapshot {
             url: replace(&mut self.url, s.url),
@@ -2133,7 +2135,7 @@ impl RequestTabState {
     }
 
     pub fn reset_body_editor(&mut self, text: &str) {
-        let syntax = body_syntax_for(&self.body_type, text);
+        let syntax = body_syntax_for(self.body_type, text);
         let mut ed = make_nyawit_editor(text, syntax);
         ed.set_indent_tabs(self.body_indent_tabs);
         self.body_editor = ed;
@@ -2163,7 +2165,7 @@ impl RequestTabState {
         // body with JSON (Format, curl import, a script setting the body) would
         // leave it tokenized as plain text.
         self.body_editor
-            .set_syntax(body_syntax_for(&self.body_type, &text));
+            .set_syntax(body_syntax_for(self.body_type, &text));
         let _ = self
             .body_editor
             .update(&crate::ui::widgets::nyawit_editor::Msg::Action(
@@ -2286,7 +2288,7 @@ impl RequestTabState {
             method: req.method.clone(),
             headers: req.headers.clone(),
             params,
-            body_type: req.body_type.clone(),
+            body_type: req.body_type,
             form_fields: req.form_data_fields.clone(),
             body_file_path: req.body_file_path.clone(),
             body_file_name: req.body_file_name.clone(),
@@ -2365,7 +2367,7 @@ impl RequestTabState {
             ..Self::from_parts(EditorText {
                 url,
                 body: &req.body,
-                body_syntax: body_syntax_for(&req.body_type, &req.body),
+                body_syntax: body_syntax_for(req.body_type, &req.body),
                 graphql_variables: &req.graphql_variables,
                 pre_request_script: &req.pre_request_script,
                 test_script: &req.test_script,
@@ -2388,7 +2390,7 @@ impl RequestTabState {
             method: example.request.method.clone(),
             headers: example.request.headers.clone(),
             params: example.request.params.clone(),
-            body_type: example.request.body_type.clone(),
+            body_type: example.request.body_type,
             revealed: true,
             example: Some(ExampleTab::new(
                 req.collection_id.clone(),
@@ -2400,7 +2402,7 @@ impl RequestTabState {
             ..Self::from_parts(EditorText {
                 url: example.request.url.clone(),
                 body: &example.request.body,
-                body_syntax: body_syntax_for(&example.request.body_type, &example.request.body),
+                body_syntax: body_syntax_for(example.request.body_type, &example.request.body),
                 graphql_variables: "",
                 pre_request_script: "",
                 test_script: "",
@@ -2561,7 +2563,7 @@ impl RequestTabState {
             git_diff_path,
             pinned,
         } = snap;
-        let body_syntax = body_syntax_for(&body_type, &body);
+        let body_syntax = body_syntax_for(body_type, &body);
         let (url, params) = crate::domain::request::reconcile_url_params(&url, &params);
         let deferred_editors = (!eager).then(|| DeferredEditors {
             body: body.clone(),
@@ -2954,9 +2956,9 @@ fn floor_char_boundary(text: &str, byte: usize) -> usize {
 }
 
 /// Syntax token for a given body type.
-pub fn body_syntax(body_type: &BodyType) -> &'static str {
+pub fn body_syntax(body_type: BodyType) -> &'static str {
     match body_type {
-        BodyType::Json => "json",
+        BodyType::Raw(kind) => kind.syntax(),
         // GraphQL has no syntax in the editor's default set, and its queries
         // are brace-delimited — plain text is the honest answer here.
         _ => "txt",
@@ -2971,7 +2973,7 @@ pub fn body_syntax(body_type: &BodyType) -> &'static str {
 /// showing up with no highlighting at all. Sniffing the content means
 /// highlighting follows what is really there, while the declared type still
 /// decides how the request is *sent*.
-pub fn body_syntax_for(body_type: &BodyType, content: &str) -> &'static str {
+pub fn body_syntax_for(body_type: BodyType, content: &str) -> &'static str {
     if body_syntax(body_type) == "json" || looks_like_json_body(body_type, content) {
         "json"
     } else {
@@ -2982,7 +2984,7 @@ pub fn body_syntax_for(body_type: &BodyType, content: &str) -> &'static str {
 /// Whether content-based JSON detection applies. A GraphQL query is itself
 /// brace-delimited (`{ me { id } }`), so sniffing there would tokenize every
 /// query as JSON.
-pub fn looks_like_json_body(body_type: &BodyType, content: &str) -> bool {
+pub fn looks_like_json_body(body_type: BodyType, content: &str) -> bool {
     !matches!(body_type, BodyType::GraphQL) && has_json_shape(content)
 }
 
@@ -3787,7 +3789,7 @@ impl From<&RequestTabState> for TabSnapshot {
             url: url.clone(),
             headers: headers.clone(),
             params: params.clone(),
-            body_type: body_type.clone(),
+            body_type: *body_type,
             body: deferred_editors
                 .as_ref()
                 .map_or_else(|| body_editor.content(), |deferred| deferred.body.clone()),
@@ -3893,27 +3895,33 @@ mod body_syntax_tests {
 
     #[test]
     fn declared_json_always_wins() {
-        assert_eq!(body_syntax_for(&BodyType::Json, ""), "json");
-        assert_eq!(body_syntax_for(&BodyType::Json, "not json at all"), "json");
+        assert_eq!(
+            body_syntax_for(BodyType::Raw(RawBodyType::Json), ""),
+            "json"
+        );
+        assert_eq!(
+            body_syntax_for(BodyType::Raw(RawBodyType::Json), "not json at all"),
+            "json"
+        );
     }
 
     /// The reported bug: JSON pasted into a body whose declared type is not JSON
     /// must still be highlighted as JSON.
     #[test]
     fn json_content_is_detected_regardless_of_declared_type() {
-        for body_type in [BodyType::None, BodyType::Text] {
+        for body_type in [BodyType::None, BodyType::Raw(RawBodyType::Text)] {
             assert_eq!(
-                body_syntax_for(&body_type, r#"{"name": "value"}"#),
+                body_syntax_for(body_type, r#"{"name": "value"}"#),
                 "json",
                 "object body should highlight as json"
             );
             assert_eq!(
-                body_syntax_for(&body_type, "[1, 2, 3]"),
+                body_syntax_for(body_type, "[1, 2, 3]"),
                 "json",
                 "array body should highlight as json"
             );
             assert_eq!(
-                body_syntax_for(&body_type, "  \n {\"a\": 1} \n "),
+                body_syntax_for(body_type, "  \n {\"a\": 1} \n "),
                 "json",
                 "surrounding whitespace must not defeat detection"
             );
@@ -3922,19 +3930,25 @@ mod body_syntax_tests {
 
     #[test]
     fn plain_text_stays_plain() {
-        assert_eq!(body_syntax_for(&BodyType::Text, "hello world"), "txt");
-        assert_eq!(body_syntax_for(&BodyType::None, ""), "txt");
-        assert_eq!(body_syntax_for(&BodyType::Text, "key=value&x=1"), "txt");
+        assert_eq!(
+            body_syntax_for(BodyType::Raw(RawBodyType::Text), "hello world"),
+            "txt"
+        );
+        assert_eq!(body_syntax_for(BodyType::None, ""), "txt");
+        assert_eq!(
+            body_syntax_for(BodyType::Raw(RawBodyType::Text), "key=value&x=1"),
+            "txt"
+        );
     }
 
     /// A GraphQL query is brace-delimited exactly like JSON, so the structural
     /// sniff must not claim it — the whole query would render as broken JSON.
     #[test]
     fn graphql_queries_are_not_sniffed_as_json() {
-        assert_eq!(body_syntax(&BodyType::GraphQL), "txt");
-        assert_eq!(body_syntax_for(&BodyType::GraphQL, "{ me { id } }"), "txt");
+        assert_eq!(body_syntax(BodyType::GraphQL), "txt");
+        assert_eq!(body_syntax_for(BodyType::GraphQL, "{ me { id } }"), "txt");
         assert_eq!(
-            body_syntax_for(&BodyType::GraphQL, r#"{"query":"{ me }"}"#),
+            body_syntax_for(BodyType::GraphQL, r#"{"query":"{ me }"}"#),
             "txt"
         );
     }
@@ -3954,7 +3968,7 @@ mod body_syntax_tests {
     #[test]
     fn replacing_body_text_updates_the_editor_syntax() {
         let mut tab = RequestTabState::new();
-        tab.body_type = BodyType::Text;
+        tab.body_type = BodyType::Raw(RawBodyType::Text);
         tab.reset_body_editor("plain text here");
         assert_eq!(tab.body_editor.syntax(), "txt");
 

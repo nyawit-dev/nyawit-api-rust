@@ -2024,7 +2024,7 @@ fn create_example(state: &mut AppState, collection_id: &str, request_id: &str) -
                 url: request.url.clone(),
                 headers: request.headers.clone(),
                 params: request.params.clone(),
-                body_type: request.body_type.clone(),
+                body_type: request.body_type,
                 body: request.body.clone(),
             },
             response: Default::default(),

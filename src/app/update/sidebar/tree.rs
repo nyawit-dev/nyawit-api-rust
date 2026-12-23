@@ -448,9 +448,27 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
             defaults.preset_url.clone_into(&mut request.url);
         }
         request.body_type = match defaults.preset_body_type.to_ascii_lowercase().as_str() {
-            "json" => nyawit_core::domain::request::BodyType::Json,
-            "text" | "xml" => nyawit_core::domain::request::BodyType::Text,
-            "form" | "form-data" | "formdata" => nyawit_core::domain::request::BodyType::FormData,
+            "none" => nyawit_core::domain::request::BodyType::None,
+            "form-data" | "form" | "formdata" => nyawit_core::domain::request::BodyType::FormData,
+            "x-www-form-urlencoded" | "urlencoded" | "form-urlencoded" => {
+                nyawit_core::domain::request::BodyType::UrlEncoded
+            }
+            "raw" | "json" => nyawit_core::domain::request::BodyType::Raw(
+                nyawit_core::domain::request::RawBodyType::Json,
+            ),
+            "xml" => nyawit_core::domain::request::BodyType::Raw(
+                nyawit_core::domain::request::RawBodyType::Xml,
+            ),
+            "text" => nyawit_core::domain::request::BodyType::Raw(
+                nyawit_core::domain::request::RawBodyType::Text,
+            ),
+            "html" => nyawit_core::domain::request::BodyType::Raw(
+                nyawit_core::domain::request::RawBodyType::Html,
+            ),
+            "javascript" => nyawit_core::domain::request::BodyType::Raw(
+                nyawit_core::domain::request::RawBodyType::JavaScript,
+            ),
+            "binary" | "file" => nyawit_core::domain::request::BodyType::Binary,
             "graphql" => nyawit_core::domain::request::BodyType::GraphQL,
             _ => request.body_type,
         };

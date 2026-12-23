@@ -14,7 +14,7 @@ use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
 use nyawit_core::domain::history::HistoryEntry;
 use nyawit_core::domain::request::{
-    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
 };
 use serde_json::Value;
 
@@ -192,22 +192,24 @@ pub fn every_auth_type() -> Vec<AuthType> {
 pub fn every_body_type() -> Vec<BodyType> {
     let all = [
         BodyType::None,
-        BodyType::Json,
-        BodyType::Text,
         BodyType::FormData,
-        BodyType::GraphQL,
-        BodyType::File,
+        BodyType::UrlEncoded,
+        BodyType::Raw(RawBodyType::Json),
+        BodyType::Raw(RawBodyType::Xml),
+        BodyType::Raw(RawBodyType::Text),
+        BodyType::Raw(RawBodyType::Html),
+        BodyType::Raw(RawBodyType::JavaScript),
         BodyType::Binary,
+        BodyType::GraphQL,
     ];
     for b in &all {
         match b {
             BodyType::None
-            | BodyType::Json
-            | BodyType::Text
             | BodyType::FormData
-            | BodyType::GraphQL
-            | BodyType::File
-            | BodyType::Binary => {}
+            | BodyType::UrlEncoded
+            | BodyType::Raw(_)
+            | BodyType::Binary
+            | BodyType::GraphQL => {}
         }
     }
     all.to_vec()
@@ -443,7 +445,7 @@ pub fn full_saved_request() -> SavedRequest {
     }
 }
 
-/// Twelve requests: one per HTTP method (GET repeats), covering
+/// Seventeen requests: one per HTTP method (GET repeats), covering
 /// every auth type, every body type and both API-key locations, each with
 /// the fields its kind uses.
 #[allow(clippy::too_many_lines)]
@@ -458,7 +460,7 @@ pub fn request_variants() -> Vec<SavedRequest> {
     basic.auth_type = AuthType::Basic;
     basic.basic_user = "admin".into();
     basic.basic_pass = "hunter2".into();
-    basic.body_type = BodyType::Json;
+    basic.body_type = BodyType::Raw(RawBodyType::Json);
     basic.body = "{\n  \"name\": \"Lamp\",\n  \"price\": 12.5\n}".into();
     basic.headers = vec![kv("h-ct", "Content-Type", "application/json", true)];
 
@@ -467,7 +469,7 @@ pub fn request_variants() -> Vec<SavedRequest> {
     bearer.url = "{{base_url}}/products/1/description".into();
     bearer.auth_type = AuthType::Bearer;
     bearer.bearer_token = "{{token}}".into();
-    bearer.body_type = BodyType::Text;
+    bearer.body_type = BodyType::Raw(RawBodyType::Text);
     bearer.body = "Plain text, with \"quotes\" and a\nnewline.".into();
 
     let mut api_key_header = blank_request("req-patch", "Upload image");
@@ -504,7 +506,7 @@ pub fn request_variants() -> Vec<SavedRequest> {
     api_key_query.api_key_name = "api_key".into();
     api_key_query.api_key_value = "q-789".into();
     api_key_query.api_key_location = ApiKeyLocation::Query;
-    api_key_query.body_type = BodyType::Json;
+    api_key_query.body_type = BodyType::Raw(RawBodyType::Json);
     api_key_query.body = "{}".into();
 
     let mut oauth2 = blank_request("req-oauth2", "OAuth2 check");
@@ -552,6 +554,49 @@ pub fn request_variants() -> Vec<SavedRequest> {
     oauth1.oauth1_access_token_secret = "o1secret".into();
     oauth1.oauth1_signature_method = "HMAC-SHA1".into();
 
+    let mut urlencoded = blank_request("req-urlencoded", "Login form");
+    urlencoded.method = HttpMethod::Post;
+    urlencoded.url = "{{base_url}}/login".into();
+    urlencoded.body_type = BodyType::UrlEncoded;
+    urlencoded.form_data_fields = vec![FormField {
+        id: "ff-user".into(),
+        key: "username".into(),
+        value: "ringga".into(),
+        field_type: FormFieldType::Text,
+        enabled: true,
+        file_name: None,
+        file_data: None,
+        file_path: None,
+        file_size: None,
+        mime_type: None,
+    }];
+
+    let mut xml = blank_request("req-xml", "XML product");
+    xml.method = HttpMethod::Post;
+    xml.url = "{{base_url}}/products".into();
+    xml.body_type = BodyType::Raw(RawBodyType::Xml);
+    xml.body = "<product><name>Lamp</name></product>".into();
+
+    let mut html = blank_request("req-html", "HTML note");
+    html.method = HttpMethod::Post;
+    html.url = "{{base_url}}/notes".into();
+    html.body_type = BodyType::Raw(RawBodyType::Html);
+    html.body = "<p>Lamp</p>".into();
+
+    let mut javascript = blank_request("req-javascript", "Script body");
+    javascript.method = HttpMethod::Post;
+    javascript.url = "{{base_url}}/scripts".into();
+    javascript.body_type = BodyType::Raw(RawBodyType::JavaScript);
+    javascript.body = "console.log(\"lamp\")".into();
+
+    let mut binary = blank_request("req-binary", "Upload binary");
+    binary.method = HttpMethod::Post;
+    binary.url = "{{base_url}}/products/1/image".into();
+    binary.body_type = BodyType::Binary;
+    binary.body_file_path = "/tmp/product.bin".into();
+    binary.body_file_name = "product.bin".into();
+    binary.body_file_mime = "application/octet-stream".into();
+
     let mut out = vec![
         none,
         basic,
@@ -565,6 +610,11 @@ pub fn request_variants() -> Vec<SavedRequest> {
         ntlm,
         awsv4,
         oauth1,
+        urlencoded,
+        xml,
+        html,
+        javascript,
+        binary,
     ];
     for (i, r) in out.iter_mut().enumerate() {
         r.sort_order = i64::try_from(i).expect("a handful of variants");

@@ -441,46 +441,16 @@ fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
     })
 }
 
-fn new_tab_button<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
-    let open = state.chrome.open_menu == Some(MenuId::NewTabKind);
-    let kinds = icon_button_toggled(t, icons::chevron_down(), IconSize::Medium, open)
-        .on_press(Message::App(AppMsg::MenuToggled(MenuId::NewTabKind)));
-    let panel = open.then(|| {
-        let entries: Vec<Entry<'a, Message>> = crate::message::RequestKind::ALL
-            .iter()
-            .map(|kind| {
-                Item::new(
-                    kind.tab_title(),
-                    Message::Request(RequestMsg::NewTabOf(*kind)),
-                )
-                .into()
-            })
-            .collect();
-        menu::panel(t, entries, 240.0)
-    });
-    row![
-        tooltip(
-            t,
-            icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium)
-                .on_press(Message::Request(RequestMsg::NewTab)),
-            t!("layout.new_request").to_string(),
-            crate::ui::settings::shortcuts::active_display("new_tab"),
-        ),
-        tooltip(
-            t,
-            menu::popover(
-                kinds,
-                panel,
-                Align::Start,
-                Message::App(AppMsg::MenuDismissed)
-            ),
-            "New request of another kind".to_owned(),
-            None,
-        ),
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center)
-    .into()
+/// The "+" beside the tabs: a new request. Other request kinds live in
+/// the strip's one chevron menu at the right end, with the open tabs.
+fn new_tab_button<'a>(_state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+    tooltip(
+        t,
+        icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium)
+            .on_press(Message::Request(RequestMsg::NewTab)),
+        t!("layout.new_request").to_string(),
+        crate::ui::settings::shortcuts::active_display("new_tab"),
+    )
 }
 
 fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
@@ -488,39 +458,53 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
     let trigger = icon_button_toggled(t, icons::chevron_down(), IconSize::Medium, open)
         .on_press(Message::App(AppMsg::MenuToggled(MenuId::OpenTabs)));
     let panel = open.then(|| {
-        let mut entries: Vec<Entry<'a, Message>> = state
-            .tabs
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, tab)| {
-                let method: Element<'a, Message> = if tab.is_git_diff() {
-                    container(
-                        icons::git_branch()
-                            .size(ICON_MD)
-                            .color(t.on_raised.text_muted),
-                    )
-                    .width(*METHOD_COLUMN)
-                    .into()
-                } else if tab.is_example() {
-                    container(icons::example().size(ICON_MD).color(t.on_raised.text_muted))
+        // One chevron for the whole strip: new-request kinds first, then
+        // every open tab and the actions on the active one.
+        let mut entries: Vec<Entry<'a, Message>> =
+            vec![Entry::Section(t!("layout.new_request").to_string())];
+        entries.extend(crate::message::RequestKind::ALL.iter().map(|kind| {
+            Entry::from(Item::new(
+                kind.tab_title(),
+                Message::Request(RequestMsg::NewTabOf(*kind)),
+            ))
+        }));
+        entries.push(Entry::Separator);
+        entries.push(Entry::Section(t!("layout.all_open_tabs").to_string()));
+        entries.extend(
+            state
+                .tabs
+                .tabs
+                .iter()
+                .enumerate()
+                .map(|(i, tab)| {
+                    let method: Element<'a, Message> = if tab.is_git_diff() {
+                        container(
+                            icons::git_branch()
+                                .size(ICON_MD)
+                                .color(t.on_raised.text_muted),
+                        )
                         .width(*METHOD_COLUMN)
                         .into()
-                } else {
-                    text(method_text(tab))
-                        .font(MONO)
-                        .size(TEXT_CAPTION)
-                        .color(t.on_raised.methods.for_method(method_text(tab)))
-                        .width(*METHOD_COLUMN)
+                    } else if tab.is_example() {
+                        container(icons::example().size(ICON_MD).color(t.on_raised.text_muted))
+                            .width(*METHOD_COLUMN)
+                            .into()
+                    } else {
+                        text(method_text(tab))
+                            .font(MONO)
+                            .size(TEXT_CAPTION)
+                            .color(t.on_raised.methods.for_method(method_text(tab)))
+                            .width(*METHOD_COLUMN)
+                            .into()
+                    };
+                    Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
+                        .lead(method)
+                        .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
+                        .checked(i == state.tabs.active)
                         .into()
-                };
-                Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
-                    .lead(method)
-                    .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
-                    .checked(i == state.tabs.active)
-                    .into()
-            })
-            .collect();
+                })
+                .collect::<Vec<_>>(),
+        );
         // Tab management for the active tab, under the list it acts on.
         let active = state.tabs.active_tab();
         let id = active.id.clone();
@@ -589,7 +573,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             Align::End,
             Message::App(AppMsg::MenuDismissed),
         ),
-        t!("layout.all_open_tabs").to_string(),
+        t!("layout.tabs_menu").to_string(),
         None,
     )
 }

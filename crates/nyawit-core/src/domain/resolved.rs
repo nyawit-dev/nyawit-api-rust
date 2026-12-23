@@ -7,7 +7,8 @@ use super::headers::Headers;
 use super::model::{Auth, Body, Request};
 use super::network::NetworkSettings;
 use super::request::{
-    ApiKeyLocation, FormField, FormFieldType, HttpMethod, KeyValue, graphql_body,
+    ApiKeyLocation, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType, graphql_body,
+    strip_json_comments,
 };
 use crate::template::{resolve_url, substitute};
 use crate::url::{encode_query_component, split_fragment};
@@ -35,24 +36,26 @@ pub struct ResolvedRequest<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedBody<'a> {
     None,
-    Json(String),
-    Text(String),
-    /// The enabled fields.
-    Form(Vec<ResolvedField<'a>>),
+    /// `multipart/form-data`: the enabled fields, text and file mixed.
+    FormData(Vec<ResolvedField<'a>>),
+    /// `application/x-www-form-urlencoded`: the enabled text fields.
+    UrlEncoded(Vec<ResolvedField<'a>>),
+    Raw {
+        kind: RawBodyType,
+        text: String,
+    },
     GraphQl {
         query: String,
         variables: String,
     },
-    /// Raw file streamed from `path` at send time.
-    File {
+    /// One file as the whole body: streamed from `path` when one is set,
+    /// else its inline bytes as base64 (`data`, `None` until a file is
+    /// picked), with the `Content-Type` it carries.
+    Binary {
         path: String,
         name: String,
         mime: String,
         tus: bool,
-    },
-    /// A file sent as the whole body: its bytes as base64 (`None` until a
-    /// file is picked) and the `Content-Type` it carries.
-    Binary {
         file_name: Option<&'a str>,
         data: Option<&'a str>,
         mime_type: Option<&'a str>,
@@ -151,19 +154,18 @@ impl<'a> Sendable<'a> {
             .map(|h| (sub(&h.key), sub(&h.value)))
             .collect();
         let implied_type = match self.body {
-            Body::Json(_) | Body::GraphQl { .. } => Some("application/json"),
-            Body::Text(_) => Some("text/plain"),
-            Body::Binary(binary) => Some(
+            Body::Raw { kind, .. } => Some(kind.content_type()),
+            Body::GraphQl { .. } => Some("application/json"),
+            Body::UrlEncoded(_) => Some("application/x-www-form-urlencoded"),
+            // Multipart's boundary is the transport's to set.
+            Body::None | Body::FormData(_) => None,
+            Body::Binary { mime, binary, .. } => Some(if !mime.is_empty() {
+                mime
+            } else {
                 binary
                     .mime_type
                     .as_deref()
-                    .unwrap_or("application/octet-stream"),
-            ),
-            Body::None | Body::Form(_) => None,
-            Body::File { mime, .. } => Some(if mime.is_empty() {
-                "application/octet-stream"
-            } else {
-                mime
+                    .unwrap_or("application/octet-stream")
             }),
         };
         if let Some(content_type) = implied_type
@@ -191,32 +193,46 @@ fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBod
     let sub = |text: &str| substitute(text, env);
     match body {
         Body::None => ResolvedBody::None,
-        Body::Json(text) => ResolvedBody::Json(sub(text)),
-        Body::Text(text) => ResolvedBody::Text(sub(text)),
+        Body::Raw { kind, text } => ResolvedBody::Raw {
+            kind,
+            // Postman drops // and /* */ comments from a raw JSON body
+            // before sending; strings holding them are untouched.
+            text: if kind == RawBodyType::Json {
+                strip_json_comments(&sub(text))
+            } else {
+                sub(text)
+            },
+        },
         Body::GraphQl { query, variables } => ResolvedBody::GraphQl {
             query: sub(query),
             variables: sub(variables),
         },
-        Body::File {
+        Body::Binary {
             path,
             name,
             mime,
             tus,
-        } => ResolvedBody::File {
+            binary,
+        } => ResolvedBody::Binary {
             path: sub(path),
             name: sub(name),
             mime: sub(mime),
             tus,
-        },
-        Body::Binary(binary) => ResolvedBody::Binary {
             file_name: binary.file_name.as_deref(),
             data: binary.data.as_deref(),
             mime_type: binary.mime_type.as_deref(),
         },
-        Body::Form(fields) => ResolvedBody::Form(
+        Body::FormData(fields) => ResolvedBody::FormData(
             fields
                 .iter()
                 .filter(|f| f.enabled)
+                .map(|f| resolve_field(f, env))
+                .collect(),
+        ),
+        Body::UrlEncoded(fields) => ResolvedBody::UrlEncoded(
+            fields
+                .iter()
+                .filter(|f| f.enabled && f.field_type == FormFieldType::Text)
                 .map(|f| resolve_field(f, env))
                 .collect(),
         ),
@@ -238,10 +254,9 @@ fn resolve_field<'a>(field: &'a FormField, env: Option<&AppEnvironment>) -> Reso
     }
 }
 
-/// Whether a form goes as `multipart/form-data`: it has a file field. A
-/// form of text alone goes urlencoded, which is what login-style form
-/// endpoints accept.
-pub fn is_multipart_form(fields: &[ResolvedField<'_>]) -> bool {
+/// Whether these fields carry a file (a multipart body then streams it
+/// from disk instead of holding it in memory).
+pub fn form_has_file(fields: &[ResolvedField<'_>]) -> bool {
     fields
         .iter()
         .any(|f| matches!(f.value, FieldValue::File { .. }))
@@ -254,10 +269,10 @@ impl ResolvedBody<'_> {
     pub fn sent_text(&self) -> String {
         match self {
             ResolvedBody::None
-            | ResolvedBody::Form(_)
-            | ResolvedBody::File { .. }
+            | ResolvedBody::FormData(_)
+            | ResolvedBody::UrlEncoded(_)
             | ResolvedBody::Binary { .. } => String::new(),
-            ResolvedBody::Json(text) | ResolvedBody::Text(text) => text.clone(),
+            ResolvedBody::Raw { text, .. } => text.clone(),
             ResolvedBody::GraphQl { query, variables } => {
                 graphql_body(query, variables).unwrap_or_else(|_| query.clone())
             }
@@ -350,7 +365,7 @@ mod tests {
         req.headers = vec![row("X-Tenant", "{{tenant}}", true), row("", "x", true)];
         req.auth.active = AuthKind::Bearer;
         req.auth.bearer.token = "{{token}}".into();
-        req.body.kind = BodyKind::Json;
+        req.body.kind = BodyKind::Raw(RawBodyType::Json);
         req.body.text = "{\"id\": \"{{id}}\"}".into();
         let vars = env(&[
             ("host", "api.example.com"),
@@ -374,7 +389,13 @@ mod tests {
                 token: "t0k".into()
             }
         );
-        assert_eq!(resolved.body, ResolvedBody::Json("{\"id\": \"7\"}".into()));
+        assert_eq!(
+            resolved.body,
+            ResolvedBody::Raw {
+                kind: RawBodyType::Json,
+                text: "{\"id\": \"7\"}".into()
+            }
+        );
         assert_eq!(resolved.full_url(), "https://api.example.com/items?page=2");
     }
 
@@ -394,11 +415,17 @@ mod tests {
     #[test]
     fn a_text_body_is_sent_as_plain_text_unless_a_type_is_set() {
         let mut req = request();
-        req.body.kind = BodyKind::Text;
+        req.body.kind = BodyKind::Raw(RawBodyType::Text);
         req.body.text = "hello".into();
         let resolved = req.resolve(None);
         assert_eq!(resolved.headers.get("Content-Type"), Some("text/plain"));
-        assert_eq!(resolved.body, ResolvedBody::Text("hello".into()));
+        assert_eq!(
+            resolved.body,
+            ResolvedBody::Raw {
+                kind: RawBodyType::Text,
+                text: "hello".into()
+            }
+        );
 
         req.headers = vec![row("content-type", "text/csv", true)];
         let resolved = req.resolve(None);
@@ -443,9 +470,13 @@ mod tests {
         saved.body = "{\"a\": \"{{q}}\"}".into();
         let vars = env(&[("host", "x.io"), ("q", "v")]);
         for auth_type in [AuthType::None, AuthType::ApiKey, AuthType::Bearer] {
-            for body_type in [BodyType::None, BodyType::Json, BodyType::GraphQL] {
+            for body_type in [
+                BodyType::None,
+                BodyType::Raw(RawBodyType::Json),
+                BodyType::GraphQL,
+            ] {
                 saved.auth_type = auth_type.clone();
-                saved.body_type = body_type.clone();
+                saved.body_type = body_type;
                 let model = Request::from(saved.clone());
                 assert_eq!(
                     saved.resolve(Some(&vars)),
@@ -459,7 +490,7 @@ mod tests {
     #[test]
     fn only_enabled_form_fields_are_sent() {
         let mut req = request();
-        req.body.kind = BodyKind::Form;
+        req.body.kind = BodyKind::FormData;
         req.body.form = vec![
             FormField {
                 id: "1".into(),
@@ -489,7 +520,7 @@ mod tests {
         let resolved = req.resolve(Some(&env(&[("k", "name"), ("v", "nyawit")])));
         assert_eq!(
             resolved.body,
-            ResolvedBody::Form(vec![ResolvedField {
+            ResolvedBody::FormData(vec![ResolvedField {
                 name: "name".into(),
                 value: FieldValue::Text("nyawit".into()),
             }])

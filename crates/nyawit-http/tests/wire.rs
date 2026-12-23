@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::{Engine as _, engine::general_purpose};
 use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::request::{
-    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
 };
 use nyawit_core::domain::response::{HttpResponse, Redirect};
 use nyawit_core::run::{Runner, SendOptions};
@@ -296,10 +296,60 @@ async fn file_parts_keep_their_mime_type() {
 }
 
 #[tokio::test]
-async fn text_only_forms_are_urlencoded() {
+async fn text_only_form_data_is_still_multipart() {
+    // Postman's form-data is multipart even with no file rows; the
+    // urlencoded encoding is its own body type.
     let (url, server) = serve_once(ok());
     let mut req = post(format!("{url}/login"), BodyType::FormData);
     req.form_data_fields = vec![field("conta", "sync_dep_1"), field("modulo", "SYNC")];
+
+    send_to_test_server(&req).await;
+    let wire = server.join().unwrap();
+    assert!(wire.header("content-type")[0].starts_with("multipart/form-data; boundary="));
+    let body = wire.body_text();
+    assert!(
+        body.contains("name=\"conta\"\r\n\r\nsync_dep_1\r\n"),
+        "{body}"
+    );
+    assert!(body.contains("name=\"modulo\"\r\n\r\nSYNC\r\n"), "{body}");
+}
+
+#[tokio::test]
+async fn multipart_mixes_text_and_several_files_and_skips_unchecked() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/booking"), BodyType::FormData);
+    let mut off = field("promo", "SAWIT10");
+    off.enabled = false;
+    req.form_data_fields = vec![
+        field("name", "Ringga"),
+        off,
+        file("photo", "sawit.jpg", b"jpeg-bytes", "image/jpeg"),
+        file("receipt", "receipt.pdf", b"pdf-bytes", "application/pdf"),
+    ];
+
+    send_to_test_server(&req).await;
+    let wire = server.join().unwrap();
+    assert!(wire.header("content-type")[0].starts_with("multipart/form-data; boundary="));
+    let body = wire.body_text();
+    assert!(body.contains("name=\"name\"\r\n\r\nRingga\r\n"), "{body}");
+    assert!(
+        body.contains("filename=\"sawit.jpg\"") && body.contains("jpeg-bytes"),
+        "{body}"
+    );
+    assert!(
+        body.contains("filename=\"receipt.pdf\"") && body.contains("pdf-bytes"),
+        "{body}"
+    );
+    assert!(!body.contains("SAWIT10"), "unchecked row not sent: {body}");
+}
+
+#[tokio::test]
+async fn urlencoded_bodies_are_urlencoded_and_skip_unchecked() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/login"), BodyType::UrlEncoded);
+    let mut off = field("promo", "SAWIT10");
+    off.enabled = false;
+    req.form_data_fields = vec![field("conta", "sync_dep_1"), off, field("modulo", "SYNC")];
 
     send_to_test_server(&req).await;
     let wire = server.join().unwrap();
@@ -311,9 +361,53 @@ async fn text_only_forms_are_urlencoded() {
 }
 
 #[tokio::test]
+async fn raw_json_comments_are_stripped_before_sending() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(url, BodyType::Raw(RawBodyType::Json));
+    req.body =
+        "{\n  // the promo\n  \"code\": \"SAWIT//10\", /* note */ \"url\": \"https://x/y\"\n}"
+            .to_owned();
+
+    send_to_test_server(&req).await;
+    let wire = server.join().unwrap();
+    assert_eq!(wire.header("content-type"), ["application/json"]);
+    let body = wire.body_text();
+    assert!(!body.contains("the promo"), "{body}");
+    assert!(!body.contains("note"), "{body}");
+    assert!(body.contains("\"SAWIT//10\""), "string kept whole: {body}");
+    assert!(
+        body.contains("\"https://x/y\""),
+        "string kept whole: {body}"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&body).expect("valid JSON on the wire");
+    assert_eq!(parsed["code"], "SAWIT//10");
+}
+
+#[tokio::test]
+async fn raw_kinds_carry_their_content_type() {
+    for (kind, content_type, body) in [
+        (RawBodyType::Xml, "application/xml", "<booking/>"),
+        (RawBodyType::Html, "text/html", "<p>hi</p>"),
+        (
+            RawBodyType::JavaScript,
+            "application/javascript",
+            "console.log(1)",
+        ),
+    ] {
+        let (url, server) = serve_once(ok());
+        let mut req = post(url, BodyType::Raw(kind));
+        req.body = body.to_owned();
+        send_to_test_server(&req).await;
+        let wire = server.join().unwrap();
+        assert_eq!(wire.header("content-type"), [content_type]);
+        assert_eq!(wire.body_text(), body);
+    }
+}
+
+#[tokio::test]
 async fn text_bodies_are_sent_as_plain_text() {
     let (url, server) = serve_once(ok());
-    let mut req = post(url, BodyType::Text);
+    let mut req = post(url, BodyType::Raw(RawBodyType::Text));
     req.body = "hello".to_owned();
 
     send_to_test_server(&req).await;

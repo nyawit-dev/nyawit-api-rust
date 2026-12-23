@@ -27,8 +27,8 @@ use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
     request::{
-        BinaryBody, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, reconcile_url_params,
-        sync_params_from_url,
+        BinaryBody, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
+        reconcile_url_params, sync_params_from_url,
     },
 };
 use nyawit_core::text::is_json_document;
@@ -266,9 +266,19 @@ fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>, Bina
             BinaryBody::default(),
         )
     } else if mime.contains("json") || (mime.is_empty() && is_json_document(&text)) {
-        (BodyType::Json, text, Vec::new(), BinaryBody::default())
+        (
+            BodyType::Raw(RawBodyType::Json),
+            text,
+            Vec::new(),
+            BinaryBody::default(),
+        )
     } else {
-        (BodyType::Text, text, Vec::new(), BinaryBody::default())
+        (
+            BodyType::Raw(RawBodyType::Text),
+            text,
+            Vec::new(),
+            BinaryBody::default(),
+        )
     }
 }
 
@@ -430,20 +440,16 @@ fn export_cookies(req: &SavedRequest) -> Vec<KeyValue> {
 fn export_post_data(req: &SavedRequest) -> Option<Value> {
     match req.body_type {
         BodyType::None => None,
-        BodyType::Json if !req.body.is_empty() => {
-            Some(json!({ "mimeType": "application/json", "text": req.body }))
-        }
-        BodyType::Text if !req.body.is_empty() => {
-            Some(json!({ "mimeType": "text/plain", "text": req.body }))
+        BodyType::Raw(kind) if !req.body.is_empty() => {
+            Some(json!({ "mimeType": kind.content_type(), "text": req.body }))
         }
         BodyType::GraphQL if !req.body.is_empty() => {
             Some(json!({ "mimeType": "application/graphql", "text": req.body }))
         }
-        BodyType::File => Some(json!({
+        BodyType::Binary if !req.body_file_path.is_empty() => Some(json!({
             "mimeType": if req.body_file_mime.is_empty() { "application/octet-stream" } else { &req.body_file_mime },
             "text": req.body_file_path,
         })),
-        BodyType::FormData => export_form(req),
         BodyType::Binary => req.binary_body.data.as_ref().map(|data| {
             json!({
                 "mimeType": req.binary_body.mime_type.as_deref().unwrap_or("application/octet-stream"),
@@ -451,11 +457,13 @@ fn export_post_data(req: &SavedRequest) -> Option<Value> {
                 "encoding": "base64",
             })
         }),
-        BodyType::Json | BodyType::Text | BodyType::GraphQL => None,
+        BodyType::FormData => export_form(req, true),
+        BodyType::UrlEncoded => export_form(req, false),
+        BodyType::Raw(_) | BodyType::GraphQL => None,
     }
 }
 
-fn export_form(req: &SavedRequest) -> Option<Value> {
+fn export_form(req: &SavedRequest, multipart: bool) -> Option<Value> {
     let fields: Vec<&FormField> = req
         .form_data_fields
         .iter()
@@ -464,7 +472,7 @@ fn export_form(req: &SavedRequest) -> Option<Value> {
     if fields.is_empty() {
         return None;
     }
-    if fields.iter().any(|f| f.field_type == FormFieldType::File) {
+    if multipart {
         let params: Vec<Value> = fields
             .iter()
             .map(|f| {
@@ -581,7 +589,7 @@ mod tests {
         let outcome = import(text).expect("a minimal HAR imports");
         let req = &outcome.collections[0].requests[0];
         assert_eq!(req.method, HttpMethod::Custom("PROPFIND".into()));
-        assert_eq!(req.body_type, BodyType::Json);
+        assert_eq!(req.body_type, BodyType::Raw(RawBodyType::Json));
         assert_eq!(req.body, "{\"a\": 1}");
         assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
     }
@@ -647,7 +655,7 @@ mod tests {
             value: "xyz".into(),
             enabled: true,
         }];
-        req.body_type = BodyType::Json;
+        req.body_type = BodyType::Raw(RawBodyType::Json);
         req.body = "{\"name\": \"Ada\"}".to_owned();
         req
     }
@@ -705,7 +713,7 @@ mod tests {
             ]
         );
         assert_eq!(pairs(&back.cookies), [kv("session", "xyz")]);
-        assert_eq!(back.body_type, BodyType::Json);
+        assert_eq!(back.body_type, BodyType::Raw(RawBodyType::Json));
         assert_eq!(back.body, "{\"name\": \"Ada\"}");
     }
 

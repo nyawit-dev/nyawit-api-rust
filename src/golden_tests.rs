@@ -22,7 +22,9 @@ use serde_json::Value;
 use crate::domain::collection::SavedRequest;
 use crate::domain::group::ImportedCollection;
 use crate::domain::model::Request;
-use crate::domain::request::{ApiKeyLocation, AuthType, BodyType, FormFieldType, HttpMethod};
+use crate::domain::request::{
+    ApiKeyLocation, AuthType, BodyType, FormFieldType, HttpMethod, RawBodyType,
+};
 use crate::message::{RequestTab, ResponseTab};
 use crate::services::{import, repos, storage, vcs};
 use crate::state::session::AppSession;
@@ -186,7 +188,7 @@ fn saved_request_variants_golden_reads_back() {
         .find(|r| r.auth_type == AuthType::Bearer)
         .unwrap();
     assert_eq!(bearer.bearer_token, "{{token}}");
-    assert_eq!(bearer.body_type, BodyType::Text);
+    assert_eq!(bearer.body_type, BodyType::Raw(RawBodyType::Text));
     let cookie = reqs
         .iter()
         .find(|r| r.auth_type == AuthType::Cookie)
@@ -216,7 +218,7 @@ fn legacy_saved_request_reads_with_defaults() {
     assert_eq!(r.id, "5b1f3c2e-0d4a-4f7e-9a51-2c8e7d6b9a10");
     assert_eq!(r.collection_id, "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b");
     assert_eq!(r.method, HttpMethod::Get);
-    assert_eq!(r.body_type, BodyType::Json);
+    assert_eq!(r.body_type, BodyType::Raw(RawBodyType::Json));
     assert_eq!(r.auth_type, AuthType::None);
     assert_eq!(r.form_data_fields[0].field_type, FormFieldType::File);
     assert_eq!(r.form_data_fields[0].file_name, None);
@@ -584,8 +586,9 @@ fn legacy_git_collection_with_secrets_keeps_them() {
     let mut loaded = vcs::load_collections_from(repo.path()).unwrap().collections;
     assert_eq!(loaded.len(), 1);
     vcs::keep_local_secrets(&mut loaded[0], &[]);
-    // The legacy file predates the enterprise-auth fields, so they
-    // load empty; everything else, secrets included, is the sample.
+    // The legacy file predates the enterprise-auth fields (and the
+    // binary-body path / network settings), so they load empty;
+    // everything else, secrets included, is the sample.
     let mut expected = sample_collection();
     for req in expected.all_requests_mut() {
         req.digest_user.clear();
@@ -618,6 +621,13 @@ fn legacy_git_collection_with_secrets_keeps_them() {
         req.oauth_username.clear();
         req.oauth_password.clear();
         req.oauth1_include_body_hash = false;
+        // The binary-body path and per-request network settings are
+        // newer than the legacy file too.
+        req.body_file_path.clear();
+        req.body_file_name.clear();
+        req.body_file_mime.clear();
+        req.body_file_tus = false;
+        req.network = Default::default();
     }
     assert_matches_sample(&loaded[0], &expected);
 }

@@ -191,7 +191,7 @@ async fn exchange_once(
     // A raw-file body marked tus tries the resumable protocol first;
     // an endpoint that does not speak it falls back to the plain
     // streamed upload below.
-    if let ResolvedBody::File {
+    if let ResolvedBody::Binary {
         path,
         mime,
         tus: true,

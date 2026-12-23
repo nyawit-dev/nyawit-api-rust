@@ -86,6 +86,11 @@ impl FormatRegistry {
     /// [`Self::import`], and the name of the format that read `text`.
     pub fn import_with_format(&self, text: &str) -> Result<(&'static str, ImportOutcome), String> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        // Flow-style nesting past any real collection: the YAML scanner
+        // is quadratic in it, so refuse before any importer sees it.
+        if flow_nesting_too_deep(text) {
+            return Err("Not a collection: the document is nested too deeply.".to_owned());
+        }
         let ranked = self.ranked(text);
         let certain = ranked
             .first()
@@ -115,6 +120,40 @@ impl FormatRegistry {
             None => "known format".to_owned(),
         }
     }
+}
+
+/// Whether `{`/`[` nesting outside strings passes 256 levels — far past
+/// any real collection (JSON itself stops at 128), and the point where
+/// the YAML scanner's per-level cost turns quadratic.
+fn flow_nesting_too_deep(text: &str) -> bool {
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for &b in text.as_bytes() {
+        match quote {
+            Some(q) => {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' && q == b'"' {
+                    escaped = true;
+                } else if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'{' | b'[' => {
+                    depth += 1;
+                    if depth > 256 {
+                        return true;
+                    }
+                }
+                b'}' | b']' => depth = depth.saturating_sub(1),
+                _ => {}
+            },
+        }
+    }
+    false
 }
 
 impl Default for FormatRegistry {

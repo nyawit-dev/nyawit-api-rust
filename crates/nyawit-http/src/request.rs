@@ -2,9 +2,7 @@ use base64::{Engine as _, engine::general_purpose};
 use nyawit_core::domain::headers::Headers;
 use nyawit_core::domain::model::Auth;
 use nyawit_core::domain::request::{HttpMethod, graphql_body};
-use nyawit_core::domain::resolved::{
-    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
-};
+use nyawit_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 use nyawit_core::run::SendOptions;
 use reqwest::header::CONTENT_LENGTH;
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -46,11 +44,11 @@ pub(crate) async fn build(
     } = request;
     let has_payload =
         !headers.is_empty() || !matches!(auth, Auth::None) || !matches!(body, ResolvedBody::None);
-    if matches!(&body, ResolvedBody::Form(fields) if is_multipart_form(fields)) {
+    if matches!(&body, ResolvedBody::FormData(_)) {
         headers.retain(|name, value| !is_multipart_type(name, value));
     }
-    let large = matches!(body, ResolvedBody::File { .. })
-        || matches!(&body, ResolvedBody::Form(fields) if fields.iter().any(|f| matches!(&f.value, FieldValue::File { path: Some(_), .. })));
+    let large = matches!(&body, ResolvedBody::Binary { path, .. } if !path.trim().is_empty())
+        || matches!(&body, ResolvedBody::FormData(fields) if fields.iter().any(|f| matches!(&f.value, FieldValue::File { path: Some(_), .. })));
     let builder = client.request(reqwest_method(&method), url);
     let request = with_body(builder.headers(header_map(headers, &auth)?), body, options)
         .await?
@@ -120,8 +118,8 @@ async fn with_body(
 ) -> Result<RequestBuilder, SendError> {
     Ok(match body {
         ResolvedBody::None => builder,
-        ResolvedBody::Json(text) | ResolvedBody::Text(text) if text.is_empty() => builder,
-        ResolvedBody::Json(text) | ResolvedBody::Text(text) => builder.body(text),
+        ResolvedBody::Raw { text, .. } if text.is_empty() => builder,
+        ResolvedBody::Raw { text, .. } => builder.body(text),
         ResolvedBody::GraphQl { query, variables }
             if query.trim().is_empty() && variables.trim().is_empty() =>
         {
@@ -130,11 +128,20 @@ async fn with_body(
         ResolvedBody::GraphQl { query, variables } => {
             builder.body(graphql_body(&query, &variables).map_err(SendError::GraphQl)?)
         }
-        ResolvedBody::Form(fields) => with_form(builder, fields, options).await?,
-        ResolvedBody::File { path, mime, .. } => {
-            if path.trim().is_empty() {
-                return Err(SendError::MissingFile("body".to_owned()));
-            }
+        ResolvedBody::FormData(fields) => with_form(builder, fields, options).await?,
+        ResolvedBody::UrlEncoded(fields) => {
+            let pairs: Vec<(&str, &str)> = fields
+                .iter()
+                .filter_map(|f| match &f.value {
+                    FieldValue::Text(text) => Some((f.name.as_str(), text.as_str())),
+                    FieldValue::File { .. } => None,
+                })
+                .collect();
+            builder.form(&pairs)
+        }
+        // The one binary body: streamed from its path when one is set,
+        // else the inline bytes it carries.
+        ResolvedBody::Binary { path, .. } if !path.trim().is_empty() => {
             let (body, size, _state) = large::file_body(
                 std::path::Path::new(&path),
                 options.on_progress.clone(),
@@ -142,7 +149,6 @@ async fn with_body(
             )
             .await
             .map_err(|e| SendError::Transfer(e.to_string()))?;
-            let _ = mime; // Content-Type was implied at resolve time.
             builder.header(CONTENT_LENGTH, size).body(body)
         }
         ResolvedBody::Binary {
@@ -156,22 +162,13 @@ async fn with_body(
     })
 }
 
-/// Urlencoded unless [`is_multipart_form`].
+/// A form-data body: always `multipart/form-data`, text and file fields
+/// mixed, even when every field is text (Postman's form-data).
 async fn with_form(
     builder: RequestBuilder,
     fields: Vec<ResolvedField<'_>>,
     options: &SendOptions,
 ) -> Result<RequestBuilder, SendError> {
-    if !is_multipart_form(&fields) {
-        let pairs: Vec<(&str, &str)> = fields
-            .iter()
-            .filter_map(|f| match &f.value {
-                FieldValue::Text(text) => Some((f.name.as_str(), text.as_str())),
-                FieldValue::File { .. } => None,
-            })
-            .collect();
-        return Ok(builder.form(&pairs));
-    }
     let mut form = Form::new();
     for ResolvedField { name, value } in fields {
         form = match value {

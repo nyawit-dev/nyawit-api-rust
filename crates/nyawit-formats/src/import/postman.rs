@@ -20,7 +20,7 @@ use nyawit_core::domain::{
     group::{ImportedCollection, ImportedGroup},
     request::{
         ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, FormFieldType, HttpMethod,
-        KeyValue, reconcile_url_params,
+        KeyValue, RawBodyType, reconcile_url_params,
     },
 };
 use nyawit_core::secrets::{is_credential_name, is_secret_value};
@@ -636,7 +636,7 @@ fn saved_examples(item: &PostmanRequestItem, req: &SavedRequest) -> Vec<RequestE
                             .and_then(Value::as_str)
                             .is_some_and(|raw| !raw.is_empty())
                         {
-                            BodyType::Json
+                            BodyType::Raw(RawBodyType::Json)
                         } else {
                             BodyType::None
                         },
@@ -653,7 +653,7 @@ fn saved_examples(item: &PostmanRequestItem, req: &SavedRequest) -> Vec<RequestE
                     url: req.url.clone(),
                     headers: req.headers.clone(),
                     params: req.params.clone(),
-                    body_type: req.body_type.clone(),
+                    body_type: req.body_type,
                     body: req.body.clone(),
                 },
             };
@@ -1167,10 +1167,10 @@ impl ImportedBody {
         }
     }
 
-    fn form(form_fields: Vec<FormField>) -> Self {
+    fn form(body_type: BodyType, form_fields: Vec<FormField>) -> Self {
         Self {
             form_fields,
-            ..Self::new(BodyType::FormData, String::new())
+            ..Self::new(body_type, String::new())
         }
     }
 
@@ -1193,12 +1193,12 @@ impl ImportedBody {
                 Self::new(raw_body_type(language, &text), text)
             }
             Some("graphql") => Self::graphql(body.graphql.as_ref()),
-            Some("formdata") => {
-                Self::form(body.formdata.iter().flatten().map(formdata_field).collect())
-            }
-            // Nyawit API sends a form without file fields as
-            // application/x-www-form-urlencoded, so this keeps the request as is.
+            Some("formdata") => Self::form(
+                BodyType::FormData,
+                body.formdata.iter().flatten().map(formdata_field).collect(),
+            ),
             Some("urlencoded") => Self::form(
+                BodyType::UrlEncoded,
                 body.urlencoded
                     .iter()
                     .flatten()
@@ -1256,19 +1256,16 @@ impl ImportedBody {
     }
 }
 
-/// A raw body's type from Postman's `language`. Every language but `json`
-/// (text, xml, html, javascript) is text Nyawit API sends as is. Older exports
-/// have no language, so then the text itself decides.
+/// A raw body's type from Postman's `language` (json, xml, text, html,
+/// javascript), each kept as its own raw content type. Older exports have
+/// no language, so then the text itself decides.
 fn raw_body_type(language: Option<&str>, text: &str) -> BodyType {
-    let is_json = match language {
-        Some(language) => language == "json",
-        None => is_json_document(text),
+    let kind = match language {
+        Some(language) => RawBodyType::parse(language).unwrap_or(RawBodyType::Text),
+        None if is_json_document(text) => RawBodyType::Json,
+        None => RawBodyType::Text,
     };
-    if is_json {
-        BodyType::Json
-    } else {
-        BodyType::Text
-    }
+    BodyType::Raw(kind)
 }
 
 /// A request's auth once Postman's inheritance is resolved, limited to the
@@ -1739,9 +1736,9 @@ fn export_url(req: &SavedRequest) -> Value {
 
 fn export_body(req: &SavedRequest) -> Value {
     match req.body_type {
-        BodyType::Json => raw_body(&req.body, "json"),
-        BodyType::Text => raw_body(&req.body, "text"),
-        BodyType::FormData => export_form(&req.form_data_fields),
+        BodyType::Raw(kind) => raw_body(&req.body, kind.language()),
+        BodyType::FormData => export_form(&req.form_data_fields, true),
+        BodyType::UrlEncoded => export_form(&req.form_data_fields, false),
         BodyType::GraphQL => json!({
             "mode": "graphql",
             "graphql": {
@@ -1749,13 +1746,13 @@ fn export_body(req: &SavedRequest) -> Value {
                 "variables": req.graphql_variables,
             },
         }),
-        BodyType::File => json!({
-            "mode": "file",
-            "file": { "src": req.body_file_path },
-        }),
         BodyType::Binary => json!({
             "mode": "file",
-            "file": { "src": req.binary_body.file_name.clone().unwrap_or_default() },
+            "file": { "src": if req.body_file_path.is_empty() {
+                req.binary_body.file_name.clone().unwrap_or_default()
+            } else {
+                req.body_file_path.clone()
+            } },
         }),
         BodyType::None => json!({ "mode": "none" }),
     }
@@ -1769,11 +1766,10 @@ fn raw_body(text: &str, language: &str) -> Value {
     })
 }
 
-/// A form with no file field goes out as `urlencoded`, which is how Nyawit API
-/// sends it. Any file field, even a disabled one, makes it `formdata`, since
-/// `urlencoded` has no way to keep that field.
-fn export_form(fields: &[FormField]) -> Value {
-    if !fields.iter().any(|f| f.field_type == FormFieldType::File) {
+/// form-data goes out as `formdata` (text and file fields mixed),
+/// x-www-form-urlencoded as `urlencoded` (text only).
+fn export_form(fields: &[FormField], multipart: bool) -> Value {
+    if !multipart {
         let rows: Vec<Value> = fields
             .iter()
             .map(|f| json!({ "key": f.key, "value": f.value, "disabled": !f.enabled }))
@@ -2223,7 +2219,7 @@ mod import_export_tests {
         let ic = storefront();
 
         let login = request(&ic, "Login");
-        assert_eq!(login.body_type, BodyType::Json);
+        assert_eq!(login.body_type, BodyType::Raw(RawBodyType::Json));
         assert_eq!(
             login.body,
             "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
@@ -2261,7 +2257,7 @@ mod import_export_tests {
 
         let delete = request(&ic, "Delete cart");
         assert_eq!(
-            (delete.body_type.clone(), delete.body.as_str()),
+            (delete.body_type, delete.body.as_str()),
             (BodyType::None, "")
         );
     }
@@ -2323,8 +2319,8 @@ mod import_export_tests {
         let create = request(&ic, "Create user");
         assert_eq!(create.method, HttpMethod::Post);
         assert_eq!(
-            (create.body_type.clone(), create.body.as_str()),
-            (BodyType::Json, "{\"name\": \"Ada\"}")
+            (create.body_type, create.body.as_str()),
+            (BodyType::Raw(RawBodyType::Json), "{\"name\": \"Ada\"}")
         );
 
         let search = request(&ic, "Search users");
@@ -2559,17 +2555,20 @@ mod import_export_tests {
     fn raw_text_body_keeps_its_type() {
         assert_eq!(
             request(&storefront(), "Update cart note").body_type,
-            BodyType::Text
+            BodyType::Raw(RawBodyType::Text)
         );
 
         let original = sample_collection();
         let text = original
             .requests
             .iter()
-            .find(|r| r.body_type == BodyType::Text)
+            .find(|r| r.body_type == BodyType::Raw(RawBodyType::Text))
             .unwrap();
         let back = import_one(&export(&original, WITH_SECRETS));
-        assert_eq!(request(&back, &text.name).body_type, BodyType::Text);
+        assert_eq!(
+            request(&back, &text.name).body_type,
+            BodyType::Raw(RawBodyType::Text)
+        );
     }
 
     #[test]
@@ -2854,18 +2853,35 @@ mod import_export_tests {
 
     #[test]
     fn raw_body_type_follows_the_language_then_the_text() {
-        assert_eq!(raw_body_type(Some("json"), "{{payload}}"), BodyType::Json);
-        for language in ["text", "xml", "html", "javascript"] {
+        assert_eq!(
+            raw_body_type(Some("json"), "{{payload}}"),
+            BodyType::Raw(RawBodyType::Json)
+        );
+        for (language, kind) in [
+            ("text", RawBodyType::Text),
+            ("xml", RawBodyType::Xml),
+            ("html", RawBodyType::Html),
+            ("javascript", RawBodyType::JavaScript),
+        ] {
             assert_eq!(
                 raw_body_type(Some(language), "{\"a\": 1}"),
-                BodyType::Text,
+                BodyType::Raw(kind),
                 "{language}"
             );
         }
-        assert_eq!(raw_body_type(None, "{\"a\": 1}"), BodyType::Json);
-        assert_eq!(raw_body_type(None, "[1, 2]"), BodyType::Json);
-        assert_eq!(raw_body_type(None, "<note>hi</note>"), BodyType::Text);
-        assert_eq!(raw_body_type(None, ""), BodyType::Text);
+        assert_eq!(
+            raw_body_type(None, "{\"a\": 1}"),
+            BodyType::Raw(RawBodyType::Json)
+        );
+        assert_eq!(
+            raw_body_type(None, "[1, 2]"),
+            BodyType::Raw(RawBodyType::Json)
+        );
+        assert_eq!(
+            raw_body_type(None, "<note>hi</note>"),
+            BodyType::Raw(RawBodyType::Text)
+        );
+        assert_eq!(raw_body_type(None, ""), BodyType::Raw(RawBodyType::Text));
     }
 
     #[test]

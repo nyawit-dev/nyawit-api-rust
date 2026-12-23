@@ -1513,7 +1513,7 @@ fn try_example(state: &mut AppState) -> Task<Message> {
     request.url.clone_from(&example.request.url);
     request.headers.clone_from(&example.request.headers);
     request.params.clone_from(&example.request.params);
-    request.body_type = example.request.body_type.clone();
+    request.body_type = example.request.body_type;
     request.body.clone_from(&example.request.body);
     let mut tab = RequestTabState::from_saved(&request);
     tab.saved_as = None;
@@ -1615,7 +1615,7 @@ fn example_from_tab(
             url: tab.url.clone(),
             headers: tab.headers.clone(),
             params: tab.params.clone(),
-            body_type: tab.body_type.clone(),
+            body_type: tab.body_type,
             body: if tab.body_type == BodyType::None {
                 String::new()
             } else {

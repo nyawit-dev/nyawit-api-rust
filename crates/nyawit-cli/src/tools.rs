@@ -11,7 +11,7 @@ use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
 use nyawit_core::domain::request::{
-    AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+    AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
 };
 use nyawit_core::run::{Runner, SendOptions};
 use nyawit_formats::codegen::CodeLang;
@@ -116,9 +116,9 @@ pub(crate) fn request_from_curl(command: &str) -> Result<SavedRequest, String> {
             .collect();
     } else if let Some(body) = parsed.body {
         request.body_type = if serde_json::from_str::<serde_json::Value>(&body).is_ok() {
-            BodyType::Json
+            BodyType::Raw(RawBodyType::Json)
         } else {
-            BodyType::Text
+            BodyType::Raw(RawBodyType::Text)
         };
         request.body = body;
     }
@@ -217,15 +217,15 @@ fn apply_body_auth(request: &mut SavedRequest, options: &AdHocOptions) {
     } else if let Some(body) = &options.body {
         request.body_type = match options.body_type.as_deref() {
             Some("none") => BodyType::None,
-            Some("json") => BodyType::Json,
+            Some("json") => BodyType::Raw(RawBodyType::Json),
             Some("graphql") => BodyType::GraphQL,
             Some("form") => BodyType::FormData,
-            Some(_) => BodyType::Text,
+            Some(_) => BodyType::Raw(RawBodyType::Text),
             None => {
                 if serde_json::from_str::<serde_json::Value>(body).is_ok() {
-                    BodyType::Json
+                    BodyType::Raw(RawBodyType::Json)
                 } else {
-                    BodyType::Text
+                    BodyType::Raw(RawBodyType::Text)
                 }
             }
         };
@@ -573,7 +573,7 @@ fn check_group(
         if request.url.trim().is_empty() {
             push("error", "URL is empty".to_owned());
         }
-        if request.body_type == BodyType::Json
+        if request.body_type == BodyType::Raw(RawBodyType::Json)
             && !request.body.trim().is_empty()
             && !request.body.contains("{{")
             && serde_json::from_str::<serde_json::Value>(&request.body).is_err()

@@ -11,7 +11,7 @@ use std::path::Path;
 use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::Group;
-use nyawit_core::domain::request::{AuthType, BodyType, HttpMethod, KeyValue};
+use nyawit_core::domain::request::{AuthType, BodyType, HttpMethod, KeyValue, RawBodyType};
 
 /// One built-in template, as listed in the create-workspace dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,7 +196,7 @@ fn request(
 }
 
 fn json_body(req: &mut SavedRequest, body: &str) {
-    req.body_type = BodyType::Json;
+    req.body_type = BodyType::Raw(RawBodyType::Json);
     body.clone_into(&mut req.body);
     req.headers.push(kv("Content-Type", "application/json"));
 }

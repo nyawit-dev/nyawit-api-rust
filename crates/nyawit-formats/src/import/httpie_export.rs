@@ -5,7 +5,7 @@ use serde::Deserialize;
 use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
-    request::{BodyType, HttpMethod, KeyValue},
+    request::{BodyType, HttpMethod, KeyValue, RawBodyType},
 };
 
 #[derive(Deserialize)]
@@ -60,16 +60,16 @@ pub fn import(json: &str) -> Result<Vec<ImportedCollection>, String> {
         let body = req.body.unwrap_or_default();
 
         let body_type = match req.body_type.as_deref() {
-            Some("json") => BodyType::Json,
+            Some("json") => BodyType::Raw(RawBodyType::Json),
             Some("graphql") => BodyType::GraphQL,
-            Some("text" | "plain") => BodyType::Text,
+            Some("text" | "plain") => BodyType::Raw(RawBodyType::Text),
             Some("form" | "form-data") => BodyType::FormData,
             _ => {
                 let trimmed = body.trim();
                 if trimmed.starts_with('{') || trimmed.starts_with('[') {
-                    BodyType::Json
+                    BodyType::Raw(RawBodyType::Json)
                 } else if !body.is_empty() {
-                    BodyType::Text
+                    BodyType::Raw(RawBodyType::Text)
                 } else {
                     BodyType::None
                 }

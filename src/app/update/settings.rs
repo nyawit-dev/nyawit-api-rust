@@ -604,17 +604,24 @@ mod tests {
     }
 
     #[test]
-    fn fixed_actions_cannot_be_rebound_from_a_stray_message() {
+    fn unknown_actions_cannot_be_rebound_from_a_stray_message() {
         let (mut state, _dir) = app();
+        // Every action Settings shows is editable, send_request included.
         let _ = send(
             &mut state,
             SettingsMsg::KeybindingEdited("send_request".into(), "alt+enter".into()),
         );
+        assert_eq!(
+            state.keybindings.get("send_request").map(String::as_str),
+            Some("alt+enter")
+        );
+        // An id no action has is ignored entirely: no binding, no draft.
         let _ = send(
             &mut state,
             SettingsMsg::KeybindingEdited("nope".into(), "alt+n".into()),
         );
-        assert!(state.keybindings.is_empty() && state.keybinding_drafts.is_empty());
+        assert!(!state.keybindings.contains_key("nope"));
+        assert!(!state.keybinding_drafts.contains_key("nope"));
     }
 
     #[test]

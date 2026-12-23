@@ -121,7 +121,8 @@ mod tests {
     fn url_and_body_are_carried_in_both_pre_request_and_test_host_input() {
         let mut tab = RequestTabState::new();
         tab.url = "https://api.test/orders".to_owned();
-        tab.body_type = crate::domain::request::BodyType::Json;
+        tab.body_type =
+            crate::domain::request::BodyType::Raw(crate::domain::request::RawBodyType::Json);
         tab.reset_body_editor(r#"{"qty": 1}"#);
         let resp = HttpResponse {
             status: 201,
@@ -225,7 +226,8 @@ mod tests {
         // which is different from response.text()/response.json() ("what
         // came back") — the two must not be conflated.
         let mut tab = RequestTabState::new();
-        tab.body_type = crate::domain::request::BodyType::Json;
+        tab.body_type =
+            crate::domain::request::BodyType::Raw(crate::domain::request::RawBodyType::Json);
         tab.reset_body_editor(r#"{"amount": 42}"#);
         let resp = HttpResponse {
             status: 200,

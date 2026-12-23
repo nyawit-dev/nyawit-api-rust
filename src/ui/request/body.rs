@@ -1,10 +1,10 @@
 use iced::{
-    Background, Border, Color, Element, Length,
-    widget::{Space, button, column, container, row, stack, text, text_input},
+    Background, Border, Element, Length,
+    widget::{Space, button, checkbox, column, container, row, stack, text, text_input},
 };
 
 use crate::{
-    domain::request::{BodyType, FormField, FormFieldType},
+    domain::request::{BodyType, FormField, FormFieldType, RawBodyType},
     message::{GqlSubMsg, Message, RequestMsg, ToolsMsg},
     state::tabs::{GqlFeedKind, GqlSubStatus, RequestTabState},
     ui::{
@@ -23,41 +23,21 @@ pub fn view<'a>(
     match tab.body_type {
         BodyType::None => container(
             column![
-                text(crate::i18n::tr("No body"))
-                    .size(13)
+                text("none").size(13).color(Palette::text()),
+                text("This request sends no body. Pick a body type — form-data, x-www-form-urlencoded, raw, binary or GraphQL — from the menu at the end of the tab bar.")
+                    .size(11)
                     .color(Palette::text_muted()),
-                text(crate::i18n::tr(
-                    "Pick a body type at the end of the tab bar"
-                ))
-                .size(11)
-                .color(Palette::text_subtle()),
             ]
-            .spacing(4)
+            .spacing(6)
             .align_x(iced::Alignment::Center),
         )
         .center_x(Length::Fill)
-        .padding([24, 8])
+        .padding([28, 24])
+        .width(Length::Fill)
         .into(),
 
-        BodyType::Json | BodyType::Text => variables::nyawit_editor(
-            tab.body_editor
-                .view_with_variables(settings)
-                .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
-            &tab.body_editor,
-            settings,
-            variables::hover_message,
-        ),
-
-        BodyType::FormData => form_data_view(tab, settings),
-
-        BodyType::File => file_body_view(tab),
-        BodyType::Binary => binary_view(tab),
-
-        BodyType::GraphQL => {
-            // Postman's layout: query on top, variables underneath. Both panes
-            // are code editors, so both keep their own undo history and the
-            // shared gutter/theme look.
-            let query_editor: Element<Message> = variables::nyawit_editor(
+        BodyType::Raw(kind) => {
+            let editor = variables::nyawit_editor(
                 tab.body_editor
                     .view_with_variables(settings)
                     .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
@@ -65,71 +45,208 @@ pub fn view<'a>(
                 settings,
                 variables::hover_message,
             );
-            // The completion menu floats over the query editor,
-            // driven by the fetched schema.
-            let query: Element<Message> = match completion_popup(tab, t) {
-                Some(popup) => stack![query_editor, popup].into(),
-                None => query_editor,
-            };
-            let variables: Element<Message> = variables::nyawit_editor(
-                tab.graphql_variables_editor
-                    .view_with_variables(settings)
-                    .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
-                &tab.graphql_variables_editor,
-                settings,
-                variables::hover_message,
-            );
-            let fetch_label = if tab.gql_fetching {
-                "Fetching schema…"
-            } else if tab.gql_schema.is_some() {
-                "Refetch schema"
-            } else {
-                "Fetch schema"
-            };
-            let fetch = button(text(fetch_label).size(11).color(Palette::text_muted()))
-                .on_press_maybe(
-                    (!tab.gql_fetching).then_some(Message::Request(RequestMsg::GraphQLFetchSchema)),
-                )
-                .padding([2, 8]);
-
-            let explorer = button(
-                text("Schema explorer")
-                    .size(11)
-                    .color(Palette::text_muted()),
-            )
-            .on_press(Message::Tools(ToolsMsg::Opened {
-                tab: crate::state::tools::ToolsTab::GraphQl,
-                collection_id: None,
-            }))
-            .padding([2, 8]);
-
+            let mut chips = row![text("raw").size(11).color(Palette::text_muted())]
+                .spacing(4)
+                .align_y(iced::Alignment::Center);
+            for raw in RawBodyType::ALL {
+                chips = chips.push(chip(
+                    raw.content_type(),
+                    raw == kind,
+                    Message::Request(RequestMsg::BodyTypeChanged(BodyType::Raw(raw))),
+                ));
+            }
             let mut pane = column![
-                row![
-                    pane_label("Query"),
-                    Space::new().width(Length::Fill),
-                    protocol_toggle(tab),
-                    subscribe_button(tab),
-                    explorer,
-                    fetch,
-                ]
-                .align_y(iced::Alignment::Center),
-                container(query)
-                    .height(Length::FillPortion(3))
-                    .width(Length::Fill),
-                pane_label("Variables"),
-                container(variables)
-                    .height(Length::FillPortion(2))
-                    .width(Length::Fill),
+                container(chips)
+                    .padding([6, 8])
+                    .width(Length::Fill)
+                    .style(|_| iced::widget::container::Style {
+                        background: Some(Background::Color(Palette::surface_high())),
+                        ..Default::default()
+                    }),
+                container(editor).height(Length::Fill).width(Length::Fill),
             ]
             .spacing(0);
-            // The subscription feed takes its share only once a run exists,
-            // so a plain query tab keeps the two-editor layout.
-            if tab.gql_sub.feed_visible() {
-                pane = pane.push(subscription_feed(tab));
+            if kind == RawBodyType::Json {
+                pane = pane.push(
+                    container(
+                        text("// and /* */ comments are removed before sending")
+                            .size(10)
+                            .color(Palette::text_subtle()),
+                    )
+                    .padding([4, 8])
+                    .width(Length::Fill),
+                );
             }
             pane.height(Length::Fill).into()
         }
+
+        BodyType::FormData => form_view(tab, settings, true),
+        BodyType::UrlEncoded => form_view(tab, settings, false),
+
+        BodyType::Binary => binary_view(tab),
+
+        BodyType::GraphQL => graphql_view(tab, settings, t),
     }
+}
+
+/// A small selectable pill: the raw content types, the GraphQL protocol
+/// and its actions all read as one family, never the default button bar.
+fn chip(label: &'static str, selected: bool, msg: Message) -> Element<'static, Message> {
+    button(text(label).size(11).color(if selected {
+        Palette::accent()
+    } else {
+        Palette::text_muted()
+    }))
+    .on_press(msg)
+    .style(move |_, status| iced::widget::button::Style {
+        background: Some(Background::Color(if selected {
+            Palette::accent_soft()
+        } else if matches!(status, iced::widget::button::Status::Hovered) {
+            Palette::hover()
+        } else {
+            Palette::surface_raised()
+        })),
+        text_color: if selected {
+            Palette::accent()
+        } else {
+            Palette::text_muted()
+        },
+        border: Border {
+            color: if selected {
+                Palette::accent()
+            } else {
+                Palette::border_subtle()
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    })
+    .padding([3, 8])
+    .into()
+}
+
+/// GraphQL: Query over Variables, each clearly labelled, with the schema
+/// actions on their own row so nothing squeezes or stacks.
+fn graphql_view<'a>(
+    tab: &'a RequestTabState,
+    settings: &VariableSettings,
+    t: &'static Tokens,
+) -> Element<'a, Message> {
+    let query_editor: Element<Message> = variables::nyawit_editor(
+        tab.body_editor
+            .view_with_variables(settings)
+            .map(|m| Message::Request(RequestMsg::BodyEdited(m))),
+        &tab.body_editor,
+        settings,
+        variables::hover_message,
+    );
+    // The completion menu floats over the query editor, driven by the
+    // fetched schema.
+    let query: Element<Message> = match completion_popup(tab, t) {
+        Some(popup) => stack![query_editor, popup].into(),
+        None => query_editor,
+    };
+    let variables: Element<Message> = variables::nyawit_editor(
+        tab.graphql_variables_editor
+            .view_with_variables(settings)
+            .map(|m| Message::Request(RequestMsg::GraphQLVariablesEdited(m))),
+        &tab.graphql_variables_editor,
+        settings,
+        variables::hover_message,
+    );
+    let fetch_label = if tab.gql_fetching {
+        "Fetching schema…"
+    } else if tab.gql_schema.is_some() {
+        "Refetch schema"
+    } else {
+        "Fetch schema"
+    };
+    let fetch = button(text(fetch_label).size(11).color(Palette::text_muted()))
+        .on_press_maybe(
+            (!tab.gql_fetching).then_some(Message::Request(RequestMsg::GraphQLFetchSchema)),
+        )
+        .style(|_, status| iced::widget::button::Style {
+            background: Some(Background::Color(
+                if matches!(status, iced::widget::button::Status::Hovered) {
+                    Palette::hover()
+                } else {
+                    Palette::surface_raised()
+                },
+            )),
+            text_color: Palette::text_muted(),
+            border: Border {
+                color: Palette::border_subtle(),
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
+        })
+        .padding([3, 8]);
+
+    let mut pane = column![
+        container(
+            row![
+                text("GraphQL").size(11).color(Palette::text()),
+                text("application/json")
+                    .size(10)
+                    .color(Palette::text_subtle()),
+                Space::new().width(Length::Fill),
+                chip(
+                    "Schema explorer",
+                    false,
+                    Message::Tools(ToolsMsg::Opened {
+                        tab: crate::state::tools::ToolsTab::GraphQl,
+                        collection_id: None,
+                    }),
+                ),
+                fetch,
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([6, 8])
+        .width(Length::Fill)
+        .style(|_| iced::widget::container::Style {
+            background: Some(Background::Color(Palette::surface_high())),
+            ..Default::default()
+        }),
+        container(
+            row![
+                text("Query").size(11).color(Palette::text()),
+                Space::new().width(Length::Fill),
+                protocol_toggle(tab),
+                subscribe_button(tab),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([5, 8])
+        .width(Length::Fill),
+        container(query)
+            .height(Length::FillPortion(3))
+            .width(Length::Fill),
+        container(
+            row![
+                text("Variables").size(11).color(Palette::text()),
+                text("JSON object").size(10).color(Palette::text_subtle()),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([5, 8])
+        .width(Length::Fill),
+        container(variables)
+            .height(Length::FillPortion(2))
+            .width(Length::Fill),
+    ]
+    .spacing(0);
+    // The subscription feed takes its share only once a run exists, so a
+    // plain query tab keeps the two-editor layout.
+    if tab.gql_sub.feed_visible() {
+        pane = pane.push(subscription_feed(tab));
+    }
+    pane.height(Length::Fill).into()
 }
 
 /// Expand + copy buttons for a form row, shown only when the value is in
@@ -261,19 +378,10 @@ fn form_value_viewer<'a>(
     )
 }
 
-/// Section header above a split pane (GraphQL's Query / Variables).
+/// Section header above a split pane (the subscription feed).
 fn pane_label(label: &'static str) -> Element<'static, Message> {
-    container(text(label).size(10).color(Palette::text_muted()))
-        .style(|_| iced::widget::container::Style {
-            background: Some(Background::Color(Palette::background())),
-            ..Default::default()
-        })
-        .padding(iced::Padding {
-            top: 3.0,
-            right: 8.0,
-            bottom: 3.0,
-            left: 8.0,
-        })
+    container(text(label).size(11).color(Palette::text()))
+        .padding([5, 8])
         .width(Length::Fill)
         .into()
 }
@@ -283,33 +391,43 @@ fn pane_label(label: &'static str) -> Element<'static, Message> {
 /// started with).
 fn protocol_toggle(tab: &RequestTabState) -> Element<'_, Message> {
     use nyawit_http::graphql_ws::GqlProtocol;
-    let mut toggle = row![].spacing(2).align_y(iced::Alignment::Center);
+    let mut toggle = row![].spacing(4).align_y(iced::Alignment::Center);
     for protocol in [GqlProtocol::GraphqlWs, GqlProtocol::Legacy] {
         let selected = tab.gql_sub.protocol == protocol;
+        let msg = (!tab.gql_sub.active && !selected)
+            .then_some(Message::GraphQLSub(GqlSubMsg::ProtocolChanged(protocol)));
         toggle = toggle.push(
-            button(text(protocol.label()).size(10).color(if selected {
+            button(text(protocol.label()).size(11).color(if selected {
                 Palette::accent()
             } else {
-                Palette::text_subtle()
+                Palette::text_muted()
             }))
-            .on_press_maybe(
-                (!tab.gql_sub.active && !selected)
-                    .then_some(Message::GraphQLSub(GqlSubMsg::ProtocolChanged(protocol))),
-            )
-            .style(move |_, _| iced::widget::button::Style {
-                background: selected.then_some(Background::Color(Palette::accent_soft())),
+            .on_press_maybe(msg)
+            .style(move |_, status| iced::widget::button::Style {
+                background: Some(Background::Color(if selected {
+                    Palette::accent_soft()
+                } else if matches!(status, iced::widget::button::Status::Hovered) {
+                    Palette::hover()
+                } else {
+                    Palette::surface_raised()
+                })),
+                text_color: if selected {
+                    Palette::accent()
+                } else {
+                    Palette::text_muted()
+                },
                 border: Border {
                     color: if selected {
                         Palette::accent()
                     } else {
-                        Color::TRANSPARENT
+                        Palette::border_subtle()
                     },
                     width: 1.0,
                     radius: 6.0.into(),
                 },
                 ..Default::default()
             })
-            .padding([2, 6]),
+            .padding([3, 8]),
         );
     }
     toggle.into()
@@ -324,13 +442,38 @@ fn subscribe_button(tab: &RequestTabState) -> Element<'_, Message> {
     } else {
         ("Subscribe", GqlSubMsg::Start)
     };
-    button(text(label).size(11).color(if tab.gql_sub.active {
+    let active = tab.gql_sub.active;
+    button(text(label).size(11).color(if active {
         Palette::error()
     } else {
         Palette::accent()
     }))
     .on_press(Message::GraphQLSub(msg))
-    .padding([2, 8])
+    .style(move |_, status| iced::widget::button::Style {
+        background: Some(Background::Color(
+            if matches!(status, iced::widget::button::Status::Hovered) {
+                Palette::hover()
+            } else {
+                Palette::surface_raised()
+            },
+        )),
+        text_color: if active {
+            Palette::error()
+        } else {
+            Palette::accent()
+        },
+        border: Border {
+            color: if active {
+                Palette::error()
+            } else {
+                Palette::accent()
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    })
+    .padding([3, 8])
     .into()
 }
 
@@ -440,41 +583,135 @@ fn subscription_feed(tab: &RequestTabState) -> Element<'_, Message> {
     .into()
 }
 
-fn form_data_view<'a>(
+/// form-data (`multipart`: text and file fields mixed) and
+/// x-www-form-urlencoded (text only): one table, a checkbox per row for
+/// whether it is sent, the field type, key, value and delete.
+fn form_view<'a>(
     tab: &'a RequestTabState,
     settings: &VariableSettings,
+    multipart: bool,
 ) -> Element<'a, Message> {
     let fields = &tab.form_fields;
-    let mut col = column![].spacing(0);
+    let mut col = column![
+        container(
+            row![
+                text(if multipart {
+                    "form-data"
+                } else {
+                    "x-www-form-urlencoded"
+                })
+                .size(11)
+                .color(Palette::text()),
+                text(if multipart {
+                    "multipart/form-data"
+                } else {
+                    "application/x-www-form-urlencoded"
+                })
+                .size(10)
+                .color(Palette::text_subtle()),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([6, 8])
+        .width(Length::Fill)
+        .style(|_| iced::widget::container::Style {
+            background: Some(Background::Color(Palette::surface_high())),
+            ..Default::default()
+        }),
+        container(
+            row![
+                Space::new().width(28),
+                text("Type")
+                    .size(10)
+                    .color(Palette::text_subtle())
+                    .width(52),
+                text("Key")
+                    .size(10)
+                    .color(Palette::text_subtle())
+                    .width(Length::FillPortion(2)),
+                text("Value").size(10).color(Palette::text_subtle()),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        )
+        .padding([5, 8])
+        .width(Length::Fill),
+    ]
+    .spacing(0);
+    if fields.is_empty() {
+        col = col.push(
+            container(
+                column![
+                    text("No fields yet").size(12).color(Palette::text_muted()),
+                    text(if multipart {
+                        "Add a text field, or switch a row to File to upload files with it."
+                    } else {
+                        "Add key-value fields; they are sent URL-encoded."
+                    })
+                    .size(11)
+                    .color(Palette::text_subtle()),
+                ]
+                .spacing(4)
+                .align_x(iced::Alignment::Center),
+            )
+            .center_x(Length::Fill)
+            .padding([20, 16])
+            .width(Length::Fill),
+        );
+    }
     for (i, field) in fields.iter().enumerate() {
         let id = field.id.as_str();
-        let is_file = field.field_type == FormFieldType::File;
+        let is_file = multipart && field.field_type == FormFieldType::File;
         let accent = Palette::accent();
         let muted = Palette::text_muted();
 
-        let type_btn = button(
-            text(if is_file { "File" } else { "Text" })
-                .size(10)
-                .color(if is_file { accent } else { muted }),
-        )
-        .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(
-            id.to_owned(),
-        )))
-        .style(move |_, _| iced::widget::button::Style {
-            background: if is_file {
-                Some(Background::Color(Palette::accent_soft()))
-            } else {
-                None
-            },
-            text_color: if is_file { accent } else { muted },
-            border: iced::Border {
-                color: if is_file { accent } else { Color::TRANSPARENT },
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        })
-        .padding([2, 6]);
+        let check = checkbox(field.enabled)
+            .on_toggle(move |_| {
+                Message::Request(RequestMsg::FormFieldEnabledToggled(id.to_owned()))
+            })
+            .size(14)
+            .spacing(0);
+        let check = container(check).width(28).center_x(28);
+
+        let type_btn: Element<Message> = if multipart {
+            button(
+                text(if is_file { "File" } else { "Text" })
+                    .size(10)
+                    .color(if is_file { accent } else { muted }),
+            )
+            .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(
+                id.to_owned(),
+            )))
+            .style(move |_, status| iced::widget::button::Style {
+                background: Some(Background::Color(if is_file {
+                    Palette::accent_soft()
+                } else if matches!(status, iced::widget::button::Status::Hovered) {
+                    Palette::hover()
+                } else {
+                    Palette::surface_raised()
+                })),
+                text_color: if is_file { accent } else { muted },
+                border: Border {
+                    color: if is_file {
+                        accent
+                    } else {
+                        Palette::border_subtle()
+                    },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            })
+            .padding([2, 6])
+            .width(52)
+            .into()
+        } else {
+            container(text("Text").size(10).color(muted))
+                .width(52)
+                .padding([2, 6])
+                .into()
+        };
 
         let value_widget: Element<Message> = if is_file {
             let label = match (&field.file_name, field.file_size) {
@@ -487,53 +724,52 @@ fn form_data_view<'a>(
                 (Some(name), None) => name.clone(),
                 _ => "Choose file…".to_owned(),
             };
-            row![
-                button(text(label).size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::FormFieldPickFile(
-                        id.to_owned()
-                    )))
-                    .style(|_, s| iced::widget::button::Style {
-                        background: Some(Background::Color(
-                            if matches!(s, iced::widget::button::Status::Hovered) {
-                                Palette::surface_raised()
-                            } else {
-                                Palette::surface_high()
-                            }
-                        )),
-                        text_color: Palette::text(),
-                        border: iced::Border {
-                            color: Palette::border_subtle(),
-                            width: 1.0,
-                            radius: 6.0.into()
+            button(text(label).size(11).color(Palette::text()))
+                .on_press(Message::Request(RequestMsg::FormFieldPickFile(
+                    id.to_owned(),
+                )))
+                .style(|_, s| iced::widget::button::Style {
+                    background: Some(Background::Color(
+                        if matches!(s, iced::widget::button::Status::Hovered) {
+                            Palette::surface_raised()
+                        } else {
+                            Palette::surface_high()
                         },
-                        ..Default::default()
-                    })
-                    .padding([4, 10])
-                    .width(Length::Fill),
-            ]
-            .width(Length::Fill)
-            .into()
+                    )),
+                    text_color: Palette::text(),
+                    border: Border {
+                        color: Palette::border_subtle(),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .padding([4, 10])
+                .width(Length::FillPortion(3))
+                .into()
         } else {
             crate::ui::request::cell::text_cell(
                 "Value",
                 &field.value,
                 12.0,
                 [4, 6],
-                Length::Fill,
+                Length::FillPortion(3),
                 move |s| Message::Request(RequestMsg::FormFieldValueChanged(id.to_owned(), s)),
                 settings,
             )
         };
 
+        let enabled = field.enabled;
         let row_el = container(
             row![
+                check,
                 type_btn,
                 crate::ui::request::cell::text_cell(
                     "Key",
                     &field.key,
                     12.0,
                     [4, 6],
-                    120,
+                    Length::FillPortion(2),
                     move |s| Message::Request(RequestMsg::FormFieldKeyChanged(id.to_owned(), s)),
                     settings,
                 ),
@@ -541,7 +777,7 @@ fn form_data_view<'a>(
                 preview_actions(tab, field),
                 button(icons::close().size(10).color(Palette::text_muted()))
                     .on_press(Message::Request(RequestMsg::FormFieldRemoved(
-                        id.to_owned()
+                        id.to_owned(),
                     )))
                     .style(iced::widget::button::text)
                     .padding([3, 6]),
@@ -555,6 +791,7 @@ fn form_data_view<'a>(
             } else {
                 None
             },
+            text_color: (!enabled).then_some(Palette::text_subtle()),
             ..Default::default()
         })
         .padding(iced::Padding {
@@ -571,18 +808,41 @@ fn form_data_view<'a>(
     }
     col = col.push(
         container(
-            button(
-                row![
-                    text("+").size(13).color(Palette::accent()),
-                    text(" Add field").size(11).color(Palette::text_muted()),
-                ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center),
-            )
-            .on_press(Message::Request(RequestMsg::FormFieldAdded))
-            .style(iced::widget::button::text)
-            .padding([6, 14]),
+            row![
+                button(
+                    row![
+                        text("+").size(13).color(Palette::accent()),
+                        text(" Add field").size(11).color(Palette::text()),
+                    ]
+                    .spacing(4)
+                    .align_y(iced::Alignment::Center),
+                )
+                .on_press(Message::Request(RequestMsg::FormFieldAdded))
+                .style(|_, status| iced::widget::button::Style {
+                    background: Some(Background::Color(
+                        if matches!(status, iced::widget::button::Status::Hovered) {
+                            Palette::hover()
+                        } else {
+                            Palette::surface_raised()
+                        },
+                    )),
+                    text_color: Palette::text(),
+                    border: Border {
+                        color: Palette::border_subtle(),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .padding([4, 10]),
+                text("Unchecked rows are not sent.")
+                    .size(10)
+                    .color(Palette::text_subtle()),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
         )
+        .padding([8, 8])
         .width(Length::Fill),
     );
     crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
@@ -660,76 +920,25 @@ fn completion_popup<'a>(
     )
 }
 
-/// Raw-file body: streamed from disk as `application/octet-stream`
-/// (or the content type typed here), with optional tus resumable
-/// upload when the endpoint supports it. Only the path is stored.
-fn file_body_view(tab: &RequestTabState) -> Element<'_, Message> {
-    let chosen = !tab.body_file_path.is_empty();
-    let title = if chosen {
-        tab.body_file_name.clone()
-    } else {
-        "No file chosen".to_owned()
-    };
-    let detail = if chosen {
-        let size = tab.body_file_size.map_or_else(
-            || "size unknown".to_owned(),
-            |size| nyawit_core::text::human_size(usize::try_from(size).unwrap_or(usize::MAX)),
-        );
-        format!(
-            "{} · {size} · streamed from disk, never loaded into memory",
-            tab.body_file_path
-        )
-    } else {
-        "The file is streamed chunk by chunk at send time — a 100 GB file costs the same memory as a small one.".to_owned()
-    };
-    let tus_label = if tab.body_file_tus {
-        "✓ Resumable upload (tus) when the endpoint supports it"
-    } else {
-        "Resumable upload (tus) when the endpoint supports it"
-    };
-    container(
-        column![
-            text("Raw file body").size(13).color(Palette::text()),
-            text(title).size(12).color(Palette::accent()),
-            text(detail).size(11).color(Palette::text_muted()),
-            row![
-                button(text("Choose file…").size(11).color(Palette::text()))
-                    .on_press(Message::Request(RequestMsg::BodyFilePick))
-                    .padding([5, 12]),
-                iced::widget::text_input("application/octet-stream", &tab.body_file_mime)
-                    .on_input(|mime| Message::Request(RequestMsg::BodyFileMimeChanged(mime)))
-                    .size(11)
-                    .width(Length::Fixed(240.0))
-                    .padding([5, 8]),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-            button(text(tus_label).size(11).color(if tab.body_file_tus {
-                Palette::accent()
-            } else {
-                Palette::text_muted()
-            }))
-            .on_press(Message::Request(RequestMsg::BodyFileTusToggled))
-            .style(iced::widget::button::text)
-            .padding([3, 0]),
-            text("Progress, cancel and SHA-256 are shown while sending. If tus is not supported, the upload falls back to a plain streamed request.")
-                .size(11)
-                .color(Palette::text_subtle()),
-        ]
-        .spacing(8),
-    )
-    .padding([16, 16])
-    .width(Length::Fill)
-    .into()
-}
-
-/// The binary/file body: pick a file to send as the whole body, byte for
-/// byte, with its Content-Type. The bytes live in the request (base64),
-/// so the file travels with the collection.
+/// binary: one file as the whole body, byte for byte. A picked file is
+/// streamed from its path (never loaded whole); a request imported with
+/// inline bytes sends those. Content-Type is the file's MIME type or
+/// `application/octet-stream`.
 fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
     let binary = &tab.binary_body;
+    let path = tab.body_file_path.as_str();
+    let name = if !tab.body_file_name.is_empty() {
+        Some(tab.body_file_name.as_str())
+    } else {
+        binary.file_name.as_deref()
+    };
+    let mime = if !tab.body_file_mime.is_empty() {
+        tab.body_file_mime.as_str()
+    } else {
+        binary.mime_type.as_deref().unwrap_or("")
+    };
     let pick = button(
-        text(if binary.is_picked() {
+        text(if name.is_some() {
             "Choose another file…"
         } else {
             "Choose file…"
@@ -757,20 +966,26 @@ fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
         }
     });
     let mut content = column![
-        text("Binary / file body").size(13).color(Palette::text()),
-        text("The file is sent as the whole request body, byte for byte.")
+        text("binary").size(13).color(Palette::text()),
+        text("One file sent as the whole request body, byte for byte — streamed from disk, never loaded into memory.")
             .size(11)
             .color(Palette::text_subtle()),
         Space::new().height(10),
     ]
     .spacing(4);
-    if let (Some(name), Some(bytes)) = (&binary.file_name, binary.byte_len()) {
+    if let Some(name) = name {
+        let size = tab
+            .body_file_size
+            .map(|size| usize::try_from(size).unwrap_or(usize::MAX))
+            .or_else(|| binary.byte_len());
+        let label = match size {
+            Some(bytes) => format!("{name} · {}", nyawit_core::text::human_size(bytes)),
+            None => name.to_owned(),
+        };
         content = content.push(
             row![
                 icons::import().size(13).color(Palette::text_muted()),
-                text(format!("{name} · {}", nyawit_core::text::human_size(bytes)))
-                    .size(12)
-                    .color(Palette::text()),
+                text(label).size(12).color(Palette::text()),
                 button(text("Remove").size(11).color(Palette::text_muted()))
                     .on_press(Message::Request(RequestMsg::BinaryClear))
                     .padding([3, 8])
@@ -779,14 +994,15 @@ fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
             .spacing(8)
             .align_y(iced::Alignment::Center),
         );
-    } else if let Some(name) = &binary.file_name {
-        content = content.push(
-            text(format!(
-                "{name} — pick the file again to send it (its bytes aren't stored in the collection file)."
-            ))
-            .size(11)
-            .color(Palette::warning()),
-        );
+        if !path.is_empty() {
+            content = content.push(text(path.to_owned()).size(11).color(Palette::text_subtle()));
+        } else if binary.data.is_none() {
+            content = content.push(
+                text("Pick the file again to send it (its bytes aren't stored in the collection file).")
+                    .size(11)
+                    .color(Palette::warning()),
+            );
+        }
     } else {
         content = content.push(
             text("No file picked yet — sending now would fail with “no file”.")
@@ -794,6 +1010,11 @@ fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
                 .color(Palette::warning()),
         );
     }
+    let tus_label = if tab.body_file_tus {
+        "✓ Resumable upload (tus) when the endpoint supports it"
+    } else {
+        "Resumable upload (tus) when the endpoint supports it"
+    };
     content = content
         .push(Space::new().height(8))
         .push(pick)
@@ -801,21 +1022,34 @@ fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
         .push(
             row![
                 text("Content-Type").size(11).color(Palette::text_muted()),
-                text_input(
-                    "application/octet-stream",
-                    binary.mime_type.as_deref().unwrap_or(""),
-                )
-                .on_input(|v| Message::Request(RequestMsg::BinaryMimeChanged(v)))
-                .size(12)
-                .padding([4, 8])
-                .width(Length::Fixed(280.0))
-                .style(crate::ui::styles::field_input),
+                text_input("application/octet-stream", mime)
+                    .on_input(|v| Message::Request(RequestMsg::BinaryMimeChanged(v)))
+                    .size(12)
+                    .padding([4, 8])
+                    .width(Length::Fixed(280.0))
+                    .style(crate::ui::styles::field_input),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
         )
         .push(
             text("Guessed from the file extension when picked; a Content-Type header row wins over this.")
+                .size(11)
+                .color(Palette::text_subtle()),
+        )
+        .push(Space::new().height(6))
+        .push(
+            button(text(tus_label).size(11).color(if tab.body_file_tus {
+                Palette::accent()
+            } else {
+                Palette::text_muted()
+            }))
+            .on_press(Message::Request(RequestMsg::BodyFileTusToggled))
+            .style(iced::widget::button::text)
+            .padding([3, 0]),
+        )
+        .push(
+            text("Progress, cancel and SHA-256 are shown while sending. If tus is not supported, the upload falls back to a plain streamed request.")
                 .size(11)
                 .color(Palette::text_subtle()),
         );

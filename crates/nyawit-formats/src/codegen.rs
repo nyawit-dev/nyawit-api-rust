@@ -5,9 +5,7 @@
 //! inline, so the generated snippet decodes them in place.
 
 use nyawit_core::domain::request::graphql_body;
-use nyawit_core::domain::resolved::{
-    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
-};
+use nyawit_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 
 /// A code-generation target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -837,7 +835,7 @@ enum BodyShape<'a> {
 fn body_shape<'a>(req: &ResolvedRequest<'a>) -> Result<BodyShape<'a>, String> {
     Ok(match &req.body {
         ResolvedBody::None => BodyShape::None,
-        ResolvedBody::Json(text) | ResolvedBody::Text(text) => {
+        ResolvedBody::Raw { text, .. } => {
             if text.trim().is_empty() {
                 BodyShape::None
             } else {
@@ -851,28 +849,23 @@ fn body_shape<'a>(req: &ResolvedRequest<'a>) -> Result<BodyShape<'a>, String> {
                 BodyShape::Raw(graphql_body(query, variables)?)
             }
         }
-        ResolvedBody::File { path, .. } => BodyShape::File(path.clone()),
+        ResolvedBody::Binary { path, .. } if !path.is_empty() => BodyShape::File(path.clone()),
         ResolvedBody::Binary { .. } => {
             return Err(
-                "Generate Code doesn't support binary/file bodies yet; the cURL export does (--data-binary @file)."
+                "Generate Code doesn't support binary bodies without a file path yet; the cURL export does (--data-binary @file)."
                     .to_owned(),
             );
         }
-        ResolvedBody::Form(fields) => {
-            if is_multipart_form(fields) {
-                BodyShape::Multipart(fields.clone())
-            } else {
-                BodyShape::UrlEncoded(
-                    fields
-                        .iter()
-                        .map(|field| match &field.value {
-                            FieldValue::Text(value) => (field.name.clone(), value.clone()),
-                            FieldValue::File { .. } => (field.name.clone(), String::new()),
-                        })
-                        .collect(),
-                )
-            }
-        }
+        ResolvedBody::FormData(fields) => BodyShape::Multipart(fields.clone()),
+        ResolvedBody::UrlEncoded(fields) => BodyShape::UrlEncoded(
+            fields
+                .iter()
+                .map(|field| match &field.value {
+                    FieldValue::Text(value) => (field.name.clone(), value.clone()),
+                    FieldValue::File { .. } => (field.name.clone(), String::new()),
+                })
+                .collect(),
+        ),
     })
 }
 
@@ -1755,7 +1748,7 @@ mod tests {
     use super::*;
     use nyawit_core::domain::collection::SavedRequest;
     use nyawit_core::domain::request::{
-        AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+        AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
     };
 
     fn key_value(key: &str, value: &str) -> KeyValue {
@@ -1775,7 +1768,7 @@ mod tests {
         req.headers = vec![key_value("Accept", "application/json")];
         req.auth_type = AuthType::Bearer;
         req.bearer_token = "tok123".to_owned();
-        req.body_type = BodyType::Json;
+        req.body_type = BodyType::Raw(RawBodyType::Json);
         req.body = "{\"name\": \"ada\"}".to_owned();
         req
     }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod};
+use crate::domain::request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, RawBodyType};
 use crate::message::{RequestTab, ResponseTab};
 use crate::services::repos::GitRepo;
 use crate::state::session::AppSession;
@@ -219,7 +219,7 @@ pub fn scratch_tab() -> TabSnapshot {
         url: "https://httpbin.org/anything".into(),
         headers: Vec::new(),
         params: Vec::new(),
-        body_type: BodyType::Text,
+        body_type: BodyType::Raw(RawBodyType::Text),
         body: "draft".into(),
         graphql_variables: String::new(),
         form_fields: Vec::new(),

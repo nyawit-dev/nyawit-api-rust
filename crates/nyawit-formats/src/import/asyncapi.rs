@@ -13,7 +13,7 @@ use serde_json::Value;
 use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
-    request::{BodyType, HttpMethod},
+    request::{BodyType, HttpMethod, RawBodyType},
 };
 
 use super::{Confidence, ImportOutcome, yaml};
@@ -70,7 +70,7 @@ pub fn import(input: &str) -> Result<ImportOutcome, String> {
                 let example = example_of(&doc, payload);
                 if !example.is_null() {
                     req.body = serde_json::to_string(&example).unwrap_or_default();
-                    req.body_type = BodyType::Json;
+                    req.body_type = BodyType::Raw(RawBodyType::Json);
                 }
             }
             if let Some(binding) = operation.get("bindings") {
@@ -236,7 +236,7 @@ mod tests {
             req.url
         );
         assert!(req.url.contains("streetlights"), "{}", req.url);
-        assert_eq!(req.body_type, BodyType::Json);
+        assert_eq!(req.body_type, BodyType::Raw(RawBodyType::Json));
         let body: Value = serde_json::from_str(&req.body).unwrap();
         assert_eq!(body["lumens"], 42);
         assert_eq!(body["sentAt"], "");

@@ -12,7 +12,7 @@ use nyawit_core::domain::collection::{
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::{Group, ImportedCollection, ImportedGroup};
 use nyawit_core::domain::request::{
-    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
 };
 use nyawit_core::secrets::{is_credential_name, mask_secret_text, redact_url, strip_secrets};
 use serde_json::{Value, json};
@@ -352,7 +352,7 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
         "url": clean.url,
         "params": kv(&clean.params),
         "headers": kv(&clean.headers),
-        "body_type": body_type_name(&clean.body_type),
+        "body_type": body_type_name(clean.body_type),
         // Free text can carry a literal credential (`{"password":
         // …}` in a login body); mask by shape like the audit log.
         "body": mask_secret_text(&clean.body),
@@ -393,15 +393,14 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
     })
 }
 
-fn body_type_name(body_type: &BodyType) -> &'static str {
+fn body_type_name(body_type: BodyType) -> &'static str {
     match body_type {
         BodyType::None => "none",
-        BodyType::Json => "json",
-        BodyType::Text => "text",
-        BodyType::FormData => "form",
-        BodyType::GraphQL => "graphql",
-        BodyType::File => "file",
+        BodyType::FormData => "form-data",
+        BodyType::UrlEncoded => "x-www-form-urlencoded",
+        BodyType::Raw(kind) => kind.language(),
         BodyType::Binary => "binary",
+        BodyType::GraphQL => "graphql",
     }
 }
 
@@ -416,7 +415,7 @@ fn example_json(example: &RequestExample) -> Value {
                 "key": h.key, "value": if is_credential_name(&h.key) && !h.value.starts_with("{{") { "••••••".to_owned() } else { h.value.clone() },
                 "enabled": h.enabled,
             })).collect::<Vec<_>>(),
-            "body_type": body_type_name(&example.request.body_type),
+            "body_type": body_type_name(example.request.body_type),
             "body": mask_secret_text(&example.request.body),
         },
         "response": {
@@ -495,19 +494,22 @@ pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> 
     if let Some(body_type) = s(args, "body_type") {
         request.body_type = match body_type {
             "none" => BodyType::None,
-            "json" => BodyType::Json,
-            "text" => BodyType::Text,
-            "form" => BodyType::FormData,
+            "form-data" | "form" => BodyType::FormData,
+            "x-www-form-urlencoded" | "urlencoded" => BodyType::UrlEncoded,
+            "raw" | "json" => BodyType::Raw(RawBodyType::Json),
+            "xml" => BodyType::Raw(RawBodyType::Xml),
+            "text" => BodyType::Raw(RawBodyType::Text),
+            "html" => BodyType::Raw(RawBodyType::Html),
+            "javascript" => BodyType::Raw(RawBodyType::JavaScript),
             "graphql" => BodyType::GraphQL,
-            "file" => BodyType::File,
-            "binary" => BodyType::Binary,
+            "binary" | "file" => BodyType::Binary,
             other => return Err(format!("unknown body_type '{other}'")),
         };
     }
     if let Some(body) = s(args, "body") {
         request.body.clone_from(&body.to_owned());
         if request.body_type == BodyType::None && !body.is_empty() {
-            request.body_type = BodyType::Json;
+            request.body_type = BodyType::Raw(RawBodyType::Json);
         }
     }
     if let Some(name) = s(args, "binary_file_name") {
@@ -1132,7 +1134,7 @@ pub(crate) fn run(
                             url: request.url.clone(),
                             headers: Vec::new(),
                             params: Vec::new(),
-                            body_type: request.body_type.clone(),
+                            body_type: request.body_type,
                             body: request.body.clone(),
                         },
                         response: ExampleResponse {
@@ -1200,7 +1202,7 @@ pub(crate) fn run(
                     url: request.url.clone(),
                     headers: Vec::new(),
                     params: Vec::new(),
-                    body_type: request.body_type.clone(),
+                    body_type: request.body_type,
                     body: request.body.clone(),
                 },
                 response: ExampleResponse {

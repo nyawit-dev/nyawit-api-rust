@@ -884,7 +884,7 @@ fn reveal(state: &mut AppState, placement: &Placement) {
 mod tests {
     use super::*;
     use crate::domain::environment::AppEnvironment;
-    use crate::domain::request::{BodyType, HttpMethod, KeyValue};
+    use crate::domain::request::{BodyType, HttpMethod, KeyValue, RawBodyType};
     use crate::test_support::{TempDir, serve_once};
     use crate::ui::widgets::nyawit_editor::NyawitEditor;
 
@@ -905,7 +905,7 @@ mod tests {
         let tab = state.tabs.active_tab_mut();
         tab.url = url;
         tab.method = HttpMethod::Post;
-        tab.body_type = BodyType::Text;
+        tab.body_type = BodyType::Raw(RawBodyType::Text);
         tab.reset_body_editor("typed");
         tab.headers = vec![KeyValue {
             id: "h".into(),

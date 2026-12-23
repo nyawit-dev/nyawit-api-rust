@@ -13,7 +13,7 @@ use fuzz_support::{Rng, assert_linear, cases, fuzz, long_run, size};
 use nyawit_core::domain::collection::{Collection, SavedRequest};
 use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
 use nyawit_core::domain::request::{
-    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
+    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, RawBodyType,
 };
 use nyawit_core::secrets::strip_collection_secrets;
 use nyawit_formats::import::{
@@ -906,15 +906,13 @@ fn random_request(rng: &mut Rng, i: usize) -> SavedRequest {
     );
     req.params = (0..rng.below(4)).map(|j| row(rng, j)).collect();
     req.headers = (0..rng.below(4)).map(|j| row(rng, j)).collect();
-    req.body_type = rng
-        .pick(&[
-            BodyType::None,
-            BodyType::Json,
-            BodyType::Text,
-            BodyType::FormData,
-            BodyType::GraphQL,
-        ])
-        .clone();
+    req.body_type = *rng.pick(&[
+        BodyType::None,
+        BodyType::Raw(RawBodyType::Json),
+        BodyType::Raw(RawBodyType::Text),
+        BodyType::FormData,
+        BodyType::GraphQL,
+    ]);
     req.body = plain(rng);
     (*rng.pick(&["", "{\"a\": 1}", "{oops"])).clone_into(&mut req.graphql_variables);
     req.form_data_fields = (0..rng.below(4))

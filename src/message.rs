@@ -626,6 +626,8 @@ pub enum RequestMsg {
     GraphQlOverlay(GraphQlOverlayMsg),
     FormFieldAdded,
     FormFieldRemoved(String),
+    /// Toggle whether a form field is sent.
+    FormFieldEnabledToggled(String),
     FormFieldKeyChanged(String, String),
     FormFieldValueChanged(String, String),
     /// Toggle the expanded (paged) editor for a big form value.
@@ -670,14 +672,7 @@ pub enum RequestMsg {
     FormFieldPickFile(String),
     /// A file read for form field `field_id` of tab `tab_id`, or why it
     /// couldn't be.
-    /// Pick the raw-file body's file.
-    BodyFilePick,
-    BodyFilePicked {
-        tab_id: String,
-        file: Result<PickedFile, String>,
-    },
     BodyFileTusToggled,
-    BodyFileMimeChanged(String),
     FormFieldFilePicked {
         tab_id: String,
         field_id: String,
@@ -1052,10 +1047,9 @@ pub enum KvField {
 pub enum MenuId {
     BodyType,
     Method,
-    /// The tab strip's "+" split button: pick a protocol for the new tab.
-    NewTabKind,
     UrlActions,
     Environment,
+    /// The tab strip's one chevron: new-request kinds and all open tabs.
     OpenTabs,
     /// The collections sidebar's "New" menu.
     SidebarNew,

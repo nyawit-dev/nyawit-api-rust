@@ -10,7 +10,7 @@ use iced::widget::{Space, column, container, pick_list, row, text, text_editor, 
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::app::AppState;
-use crate::domain::request::{BodyType, HttpMethod, KeyValue};
+use crate::domain::request::{BodyType, HttpMethod, KeyValue, RawBodyType};
 use crate::message::{ExampleKvSection, KvField, LayoutMsg, Message, RequestMsg, ResponseMsg};
 use crate::state::tabs::{ExampleEdit, RequestTabState};
 use crate::ui::components::button::{BRUNO_ORANGE, Size, Variant, button, button_with_icon};
@@ -258,7 +258,7 @@ fn request_pane<'a>(
             .size(TEXT_MD)
             .font(UI_FONT_MEDIUM),
         Space::new().width(Length::Fill),
-        text(body_type_label(&request.body_type))
+        text(body_type_label(request.body_type))
             .size(TEXT_SM)
             .color(t.text_muted),
         icons::chevron_down().size(ICON_SM).color(t.text_muted),
@@ -299,26 +299,19 @@ fn request_pane<'a>(
     .into()
 }
 
-/// Bruno's body-type names on the example surfaces.
-fn body_type_label(kind: &BodyType) -> &'static str {
-    match kind {
-        BodyType::None => crate::i18n::tr("No Body"),
-        BodyType::Json => "JSON",
-        BodyType::Text => crate::i18n::tr("TEXT"),
-        BodyType::FormData => crate::i18n::tr("Multipart Form"),
-        BodyType::GraphQL => "GraphQL",
-        BodyType::File => "File",
-        BodyType::Binary => "Binary / File",
-    }
+/// Postman's body-type names on the example surfaces.
+fn body_type_label(kind: BodyType) -> &'static str {
+    kind.label()
 }
 
 fn body_type_of(label: &str) -> BodyType {
     match label {
-        "JSON" => BodyType::Json,
-        "TEXT" => BodyType::Text,
-        "Multipart Form" => BodyType::FormData,
+        "form-data" | "Multipart Form" => BodyType::FormData,
+        "x-www-form-urlencoded" => BodyType::UrlEncoded,
+        "raw" | "JSON" => BodyType::Raw(RawBodyType::Json),
+        "TEXT" => BodyType::Raw(RawBodyType::Text),
         "GraphQL" => BodyType::GraphQL,
-        "Binary / File" => BodyType::Binary,
+        "binary" | "Binary / File" | "File" => BodyType::Binary,
         _ => BodyType::None,
     }
 }
@@ -580,8 +573,15 @@ fn edit_request_pane<'a>(
             .into(),
     );
     let body_type = pick_list(
-        vec!["No Body", "JSON", "TEXT", "Multipart Form", "GraphQL"],
-        Some(body_type_label(&edit.body_type)),
+        vec![
+            "none",
+            "form-data",
+            "x-www-form-urlencoded",
+            "raw",
+            "binary",
+            "GraphQL",
+        ],
+        Some(body_type_label(edit.body_type)),
         |label: &str| {
             Message::Response(ResponseMsg::ExampleEditBodyTypeChanged(body_type_of(label)))
         },

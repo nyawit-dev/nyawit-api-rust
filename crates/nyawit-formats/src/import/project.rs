@@ -21,7 +21,7 @@ use nyawit_core::domain::{
     group::{ImportedCollection, ImportedGroup},
     request::{
         ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
-        reconcile_url_params,
+        RawBodyType, reconcile_url_params,
     },
 };
 use nyawit_core::secrets::{is_credential_name, is_secret_value};
@@ -786,11 +786,23 @@ fn apply_native_body(root: &Value, req: &mut SavedRequest, name: &str, warnings:
     match kind.as_str() {
         "" | "none" => {}
         "json" => {
-            req.body_type = BodyType::Json;
+            req.body_type = BodyType::Raw(RawBodyType::Json);
             req.body = content;
         }
         "text" => {
-            req.body_type = BodyType::Text;
+            req.body_type = BodyType::Raw(RawBodyType::Text);
+            req.body = content;
+        }
+        "xml" => {
+            req.body_type = BodyType::Raw(RawBodyType::Xml);
+            req.body = content;
+        }
+        "html" => {
+            req.body_type = BodyType::Raw(RawBodyType::Html);
+            req.body = content;
+        }
+        "javascript" => {
+            req.body_type = BodyType::Raw(RawBodyType::JavaScript);
             req.body = content;
         }
         "graphql" => {
@@ -800,20 +812,31 @@ fn apply_native_body(root: &Value, req: &mut SavedRequest, name: &str, warnings:
             req.graphql_variables = variables.map_or_else(String::new, text_of);
         }
         "file" => {
-            req.body_type = BodyType::File;
+            req.body_type = BodyType::Binary;
             req.body_file_path = first_text(body, &["path", "file_path", "filePath"]);
             req.body_file_name = first_text(body, &["file_name", "fileName", "name"]);
             req.body_file_mime = first_text(body, &["mime_type", "mimeType", "contentType"]);
             req.body_file_tus = body.get("tus").and_then(Value::as_bool).unwrap_or(false);
         }
-        "form" => {
+        "form" | "form-data" | "formdata" => {
             req.body_type = BodyType::FormData;
             req.body = String::new();
             req.form_data_fields = parse_form_fields(body.get("fields"));
         }
+        "urlencoded" | "x-www-form-urlencoded" => {
+            req.body_type = BodyType::UrlEncoded;
+            req.body = String::new();
+            req.form_data_fields = parse_form_fields(body.get("fields"));
+        }
         "binary" => {
+            // The one file body: a streamed path and/or inline bytes,
+            // whichever the file holds (old "file" bodies read above).
             req.body_type = BodyType::Binary;
             req.body = String::new();
+            req.body_file_path = first_text(body, &["path", "file_path", "filePath"]);
+            req.body_file_name = first_text(body, &["file_name", "fileName", "name"]);
+            req.body_file_mime = first_text(body, &["mime_type", "mimeType", "contentType"]);
+            req.body_file_tus = body.get("tus").and_then(Value::as_bool).unwrap_or(false);
             let text = |key: &str| {
                 let value = field_text(body, key);
                 (!value.is_empty()).then_some(value)
@@ -1720,8 +1743,7 @@ fn native_request_yaml(request: &SavedRequest, folder: &str) -> String {
 fn native_body_value(request: &SavedRequest) -> Value {
     match request.body_type {
         BodyType::None => json!({ "kind": "none" }),
-        BodyType::Json => json!({ "kind": "json", "content": request.body }),
-        BodyType::Text => json!({ "kind": "text", "content": request.body }),
+        BodyType::Raw(kind) => json!({ "kind": kind.language(), "content": request.body }),
         BodyType::GraphQL => {
             if request.graphql_variables.is_empty() {
                 json!({ "kind": "graphql", "content": request.body })
@@ -1733,14 +1755,7 @@ fn native_body_value(request: &SavedRequest) -> Value {
                 })
             }
         }
-        BodyType::File => json!({
-            "kind": "file",
-            "path": request.body_file_path,
-            "file_name": request.body_file_name,
-            "mime_type": request.body_file_mime,
-            "tus": request.body_file_tus,
-        }),
-        BodyType::FormData => {
+        BodyType::FormData | BodyType::UrlEncoded => {
             let fields: Vec<Value> = request
                 .form_data_fields
                 .iter()
@@ -1766,15 +1781,38 @@ fn native_body_value(request: &SavedRequest) -> Value {
                     row
                 })
                 .collect();
-            json!({ "kind": "form", "content": "", "fields": fields })
+            let kind = if request.body_type == BodyType::FormData {
+                "form"
+            } else {
+                "urlencoded"
+            };
+            json!({ "kind": kind, "content": "", "fields": fields })
         }
         BodyType::Binary => {
+            // The one file body, both storages: streamed path and inline
+            // bytes, whichever are set.
             let mut value = json!({ "kind": "binary", "content": "" });
-            if let Some(file_name) = &request.binary_body.file_name {
+            if !request.body_file_path.is_empty() {
+                value["path"] = json!(request.body_file_path);
+            }
+            let file_name = if request.body_file_name.is_empty() {
+                request.binary_body.file_name.as_deref()
+            } else {
+                Some(request.body_file_name.as_str())
+            };
+            if let Some(file_name) = file_name {
                 value["file_name"] = json!(file_name);
             }
-            if let Some(mime_type) = &request.binary_body.mime_type {
+            let mime_type = if request.body_file_mime.is_empty() {
+                request.binary_body.mime_type.as_deref()
+            } else {
+                Some(request.body_file_mime.as_str())
+            };
+            if let Some(mime_type) = mime_type {
                 value["mime_type"] = json!(mime_type);
+            }
+            if request.body_file_tus {
+                value["tus"] = json!(true);
             }
             if let Some(data) = &request.binary_body.data {
                 value["file_data"] = json!(data);
@@ -2240,7 +2278,7 @@ mod tests {
         assert_eq!(login.method, HttpMethod::Post);
         assert_eq!(login.auth_type, AuthType::Bearer);
         assert_eq!(login.bearer_token, "{{token}}");
-        assert_eq!(login.body_type, BodyType::Json);
+        assert_eq!(login.body_type, BodyType::Raw(RawBodyType::Json));
         assert_eq!(login.body, "{\"u\": \"ada\"}");
         assert_eq!(login.url, "https://x.io/login?a=1");
         assert_eq!(rows(&login.params), [("a", "1", true), ("off", "2", false)]);
@@ -2453,7 +2491,7 @@ mod tests {
         login.method = HttpMethod::Post;
         login.url = "https://example.com/login".to_owned();
         login.headers = vec![kv("Content-Type", "application/json", true)];
-        login.body_type = BodyType::Json;
+        login.body_type = BodyType::Raw(RawBodyType::Json);
         login.body = "{\"u\": \"ada\"}".to_owned();
         login.auth_type = AuthType::Basic;
         login.basic_user = "ada".to_owned();

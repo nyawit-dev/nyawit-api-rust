@@ -24,7 +24,7 @@ use nyawit_core::domain::{
     group::ImportedCollection,
     request::{
         ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, FormFieldType, HttpMethod,
-        KeyValue, reconcile_url_params,
+        KeyValue, RawBodyType, reconcile_url_params,
     },
 };
 
@@ -967,11 +967,11 @@ pub fn request_of(
     };
     match body_kind.as_str() {
         "json" => {
-            req.body_type = BodyType::Json;
+            req.body_type = BodyType::Raw(RawBodyType::Json);
             req.body = body_block("json").map_or_else(String::new, |b| dedent(&b.text));
         }
         "text" | "xml" | "sparql" => {
-            req.body_type = BodyType::Text;
+            req.body_type = BodyType::Raw(RawBodyType::Text);
             req.body = body_block(&body_kind).map_or_else(String::new, |b| dedent(&b.text));
         }
         "graphql" => {
@@ -1018,7 +1018,7 @@ pub fn request_of(
         }
         "file" => {
             // Bruno: body:file { file: @file(path)  content-type: … }
-            req.body_type = BodyType::File;
+            req.body_type = BodyType::Binary;
             if let Some(block) = body_block("file") {
                 for (key, value, _) in dictionary(&block.text) {
                     match key.as_str() {
@@ -1182,11 +1182,11 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     },
                     params: Vec::new(),
                     body_type: match mode {
-                        "json" => BodyType::Json,
+                        "json" => BodyType::Raw(RawBodyType::Json),
                         "graphql" => BodyType::GraphQL,
                         "file" => BodyType::Binary,
                         "none" | "" => BodyType::None,
-                        _ => BodyType::Text,
+                        _ => BodyType::Raw(RawBodyType::Text),
                     },
                     body: if request_body.is_empty() {
                         String::new()
@@ -1290,7 +1290,7 @@ body:file {
         let outcome = import(text).expect("imports");
         let req = &outcome.collections[0].requests[0];
         assert_eq!(req.method.as_str(), "PROPFIND");
-        assert_eq!(req.body_type, BodyType::File);
+        assert_eq!(req.body_type, BodyType::Binary);
         assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
         assert_eq!(
             req.binary_body.mime_type.as_deref(),
@@ -1308,7 +1308,7 @@ body:file {
         assert_eq!(req.url, "{{baseUrl}}/login?debug=1");
         assert_eq!(req.params.len(), 2);
         assert!(!req.params[1].enabled);
-        assert_eq!(req.body_type, BodyType::Json);
+        assert_eq!(req.body_type, BodyType::Raw(RawBodyType::Json));
         assert!(req.body.contains("\"user\": \"ada\""), "{}", req.body);
         assert!(req.body.contains("braces } inside { strings"));
         assert_eq!(req.auth_type, AuthType::Bearer);

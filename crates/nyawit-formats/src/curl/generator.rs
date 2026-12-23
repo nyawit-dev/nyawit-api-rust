@@ -1,8 +1,8 @@
 use nyawit_core::domain::model::Auth;
+#[cfg(test)]
+use nyawit_core::domain::request::RawBodyType;
 use nyawit_core::domain::request::{HttpMethod, graphql_body};
-use nyawit_core::domain::resolved::{
-    FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
-};
+use nyawit_core::domain::resolved::{FieldValue, ResolvedBody, ResolvedField, ResolvedRequest};
 use nyawit_core::url::percent_encode;
 
 /// The request as a multi-line `curl` command, one option per line. Fails
@@ -152,7 +152,7 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
     };
     Ok(match body {
         ResolvedBody::None => Vec::new(),
-        ResolvedBody::Json(text) | ResolvedBody::Text(text) => raw(text),
+        ResolvedBody::Raw { text, .. } => raw(text),
         ResolvedBody::GraphQl { query, variables } => {
             if query.trim().is_empty() && variables.trim().is_empty() {
                 Vec::new()
@@ -160,8 +160,9 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
                 raw(&graphql_body(query, variables)?)
             }
         }
-        ResolvedBody::Form(fields) => form_args(fields),
-        ResolvedBody::File { path, .. } => {
+        ResolvedBody::FormData(fields) => form_args(fields, true),
+        ResolvedBody::UrlEncoded(fields) => form_args(fields, false),
+        ResolvedBody::Binary { path, .. } if !path.is_empty() => {
             vec![format!("--data-binary @{}", shell_escape(path))]
         }
         // Like a form file: the bytes live in the model, so the command
@@ -173,10 +174,9 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
     })
 }
 
-/// Without any file the form goes as `--data-urlencode`, matching how
-/// Nyawit API sends it.
-fn form_args(fields: &[ResolvedField<'_>]) -> Vec<String> {
-    let multipart = is_multipart_form(fields);
+/// A form-data body goes as `--form`, an x-www-form-urlencoded one as
+/// `--data-urlencode`, matching how Nyawit API sends each.
+fn form_args(fields: &[ResolvedField<'_>], multipart: bool) -> Vec<String> {
     fields
         .iter()
         .filter(|f| !f.name.is_empty())
@@ -256,7 +256,7 @@ mod tests {
     }
 
     fn form(fields: Vec<ResolvedField<'static>>) -> String {
-        export(&resolved(Auth::None, ResolvedBody::Form(fields))).unwrap()
+        export(&resolved(Auth::None, ResolvedBody::FormData(fields))).unwrap()
     }
 
     #[test]
@@ -305,7 +305,13 @@ mod tests {
 
     #[test]
     fn a_resolved_request_exports_with_its_query_and_headers() {
-        let req = resolved(Auth::None, ResolvedBody::Json("{\"a\":1}".into()));
+        let req = resolved(
+            Auth::None,
+            ResolvedBody::Raw {
+                kind: RawBodyType::Json,
+                text: "{\"a\":1}".into(),
+            },
+        );
         assert_eq!(
             export(&req).unwrap(),
             "curl --request POST \\\n  --url 'https://x.io/a?q=a%20b' \\\n  \
@@ -446,7 +452,7 @@ mod tests {
 
     #[test]
     fn an_empty_form_exports_no_body() {
-        let cmd = export(&resolved(Auth::None, ResolvedBody::Form(Vec::new()))).unwrap();
+        let cmd = export(&resolved(Auth::None, ResolvedBody::FormData(Vec::new()))).unwrap();
         assert!(!cmd.contains("--data") && !cmd.contains("--form"), "{cmd}");
     }
 }

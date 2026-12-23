@@ -20,6 +20,8 @@ use std::fmt::Write as _;
 use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
+#[cfg(test)]
+use nyawit_core::domain::request::RawBodyType;
 use nyawit_core::domain::request::{ApiKeyLocation, AuthType, BodyType, FormFieldType, KeyValue};
 use nyawit_core::secrets::{is_credential_name, is_secret_value, redact_url};
 use nyawit_core::template::is_only_placeholders;
@@ -657,15 +659,11 @@ fn enterprise_auth_rows(request: &SavedRequest) -> Vec<(&'static str, String)> {
 fn body_section(out: &mut String, request: &SavedRequest) {
     match request.body_type {
         BodyType::None => {}
-        BodyType::Json | BodyType::Text => {
+        BodyType::Raw(kind) => {
             if request.body.trim().is_empty() {
                 return;
             }
-            let kind = if request.body_type == BodyType::Json {
-                "JSON"
-            } else {
-                "Text"
-            };
+            let kind = kind.content_type();
             let _ = write!(
                 out,
                 "<h4>Body ({kind})</h4>\n<pre><code>{}</code></pre>\n",
@@ -692,19 +690,7 @@ fn body_section(out: &mut String, request: &SavedRequest) {
                 );
             }
         }
-        BodyType::File => {
-            let _ = write!(
-                out,
-                "<h4>Body (file)</h4>\n<p>{} ({}) — streamed from disk</p>\n",
-                escape(&request.body_file_name),
-                escape(if request.body_file_mime.is_empty() {
-                    "application/octet-stream"
-                } else {
-                    &request.body_file_mime
-                })
-            );
-        }
-        BodyType::FormData => {
+        BodyType::FormData | BodyType::UrlEncoded => {
             let fields: Vec<_> = request
                 .form_data_fields
                 .iter()
@@ -713,8 +699,14 @@ fn body_section(out: &mut String, request: &SavedRequest) {
             if fields.is_empty() {
                 return;
             }
-            out.push_str(
-                "<h4>Body (form data)</h4>\n<table>\n<tr><th>Name</th><th>Value</th></tr>\n",
+            let heading = if request.body_type == BodyType::FormData {
+                "form-data"
+            } else {
+                "x-www-form-urlencoded"
+            };
+            let _ = write!(
+                out,
+                "<h4>Body ({heading})</h4>\n<table>\n<tr><th>Name</th><th>Value</th></tr>\n"
             );
             for field in fields {
                 // A file field documents the file it sends, never the
@@ -750,19 +742,27 @@ fn body_section(out: &mut String, request: &SavedRequest) {
         }
         BodyType::Binary => {
             // Documents the file it sends, never the bytes inline.
-            let name = request
-                .binary_body
-                .file_name
-                .as_deref()
-                .unwrap_or("(no file picked)");
-            let mime = request
-                .binary_body
-                .mime_type
-                .as_deref()
-                .unwrap_or("application/octet-stream");
+            let name = if request.body_file_name.is_empty() {
+                request
+                    .binary_body
+                    .file_name
+                    .as_deref()
+                    .unwrap_or("(no file picked)")
+            } else {
+                &request.body_file_name
+            };
+            let mime = if request.body_file_mime.is_empty() {
+                request
+                    .binary_body
+                    .mime_type
+                    .as_deref()
+                    .unwrap_or("application/octet-stream")
+            } else {
+                &request.body_file_mime
+            };
             let _ = writeln!(
                 out,
-                "<h4>Body (binary file)</h4>\n<p><code>{}</code> ({})</p>",
+                "<h4>Body (binary)</h4>\n<p><code>{}</code> ({})</p>",
                 escape(name),
                 escape(mime)
             );
@@ -1088,7 +1088,7 @@ mod tests {
         let mut create = SavedRequest::new_in("c1".into(), "Create User".into());
         create.method = HttpMethod::Post;
         create.url = "{{baseUrl}}/users".into();
-        create.body_type = BodyType::Json;
+        create.body_type = BodyType::Raw(RawBodyType::Json);
         create.body = r#"{"name":"Ani","password":"literal-password"}"#.into();
         create.auth_type = AuthType::Basic;
         create.basic_user = "admin".into();

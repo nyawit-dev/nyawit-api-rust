@@ -317,7 +317,12 @@ mod tests {
                     for (index, _) in text.match_indices("t!(\"") {
                         // `format!("...")` and friends also contain `t!("`;
                         // only a bare `t!` (not preceded by an identifier
-                        // character) is a translation lookup.
+                        // character) is a translation lookup, and a match
+                        // on a comment line is a doc example, not a call.
+                        let line_start = text[..index].rfind('\n').map_or(0, |at| at + 1);
+                        if text[line_start..index].trim_start().starts_with("//") {
+                            continue;
+                        }
                         let before = text[..index].chars().next_back();
                         if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
                             continue;

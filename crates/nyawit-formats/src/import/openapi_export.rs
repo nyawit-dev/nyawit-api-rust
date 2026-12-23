@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use nyawit_core::domain::{
     collection::SavedRequest,
     group::ImportedGroup,
-    request::{ApiKeyLocation, AuthType, BodyType, sync_params_from_url},
+    request::{ApiKeyLocation, AuthType, BodyType, RawBodyType, sync_params_from_url},
 };
 
 use super::ExportOptions;
@@ -256,31 +256,31 @@ fn operation_of(
 fn request_body(req: &SavedRequest) -> Option<Value> {
     let (mime, schema) = match req.body_type {
         BodyType::None => return None,
-        BodyType::Json => {
+        BodyType::Raw(RawBodyType::Json) => {
             let value: Value =
                 serde_json::from_str(&req.body).unwrap_or_else(|_| Value::String(req.body.clone()));
             ("application/json", value_to_schema(&value))
         }
-        BodyType::Text => (
-            "text/plain",
+        BodyType::Raw(kind) => (
+            kind.content_type(),
             json!({ "type": "string", "example": req.body }),
-        ),
-        BodyType::File => (
-            "application/octet-stream",
-            json!({ "type": "string", "format": "binary" }),
         ),
         BodyType::GraphQL => (
             "application/graphql",
             json!({ "type": "string", "example": req.body }),
         ),
         BodyType::Binary => (
-            req.binary_body
-                .mime_type
-                .as_deref()
-                .unwrap_or("application/octet-stream"),
+            if req.body_file_mime.is_empty() {
+                req.binary_body
+                    .mime_type
+                    .as_deref()
+                    .unwrap_or("application/octet-stream")
+            } else {
+                &req.body_file_mime
+            },
             json!({ "type": "string", "format": "binary" }),
         ),
-        BodyType::FormData => {
+        BodyType::FormData | BodyType::UrlEncoded => {
             let mut properties = Map::new();
             for field in &req.form_data_fields {
                 if field.key.trim().is_empty() {
@@ -292,7 +292,7 @@ fn request_body(req: &SavedRequest) -> Option<Value> {
                 }
                 properties.insert(field.key.clone(), schema);
             }
-            let mime = if req.form_data_fields.iter().any(|f| f.file_name.is_some()) {
+            let mime = if req.body_type == BodyType::FormData {
                 "multipart/form-data"
             } else {
                 "application/x-www-form-urlencoded"

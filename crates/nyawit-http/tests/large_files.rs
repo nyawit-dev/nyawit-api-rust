@@ -321,7 +321,7 @@ async fn raw_file_and_multipart_stream_from_path_without_base64() {
     let mut req = SavedRequest::new_in(String::new(), "raw".to_owned());
     req.method = HttpMethod::Post;
     req.url = format!("{url}/raw");
-    req.body_type = BodyType::File;
+    req.body_type = BodyType::Binary;
     req.body_file_path = payload.display().to_string();
     req.body_file_name = "movie.bin".to_owned();
     let response = Runner::new(ReqwestTransport::new(client()), SendOptions::default())

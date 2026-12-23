@@ -10,7 +10,7 @@ use std::thread;
 use nyawit_core::domain::collection::{Assertion, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::model::{Request, Scripts};
-use nyawit_core::domain::request::{BodyType, HttpMethod};
+use nyawit_core::domain::request::{BodyType, HttpMethod, RawBodyType};
 use nyawit_core::run::{Runner, SendOptions};
 use nyawit_core::script::VarScopes;
 use nyawit_http::{ReqwestTransport, TlsOptions, try_build_client};
@@ -81,7 +81,7 @@ async fn scripts_change_the_request_and_assertions_judge_the_response() {
     let mut saved = SavedRequest::new_in("c".into(), "Echo".into());
     saved.method = HttpMethod::Post;
     saved.url = format!("{base}/echo");
-    saved.body_type = BodyType::Json;
+    saved.body_type = BodyType::Raw(RawBodyType::Json);
     saved.body = "{\"a\": 1}".into();
     saved.pre_request_script = format!(
         "const ping = await bru.sendRequest({{ url: '{base}/ping', method: 'POST', data: {{ via: 'sendRequest' }} }});\n\

@@ -22,7 +22,7 @@ use nyawit_core::domain::{
     group::{ImportedCollection, ImportedGroup},
     request::{
         ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
-        sync_params_from_url,
+        RawBodyType, sync_params_from_url,
     },
 };
 
@@ -406,7 +406,12 @@ fn body_of(resource: &Value) -> (String, BodyType, Vec<FormField>, String) {
     if mime.contains("graphql") {
         (text, BodyType::GraphQL, Vec::new(), String::new())
     } else if mime.contains("json") {
-        (text, BodyType::Json, Vec::new(), String::new())
+        (
+            text,
+            BodyType::Raw(RawBodyType::Json),
+            Vec::new(),
+            String::new(),
+        )
     } else if mime.contains("x-www-form-urlencoded") {
         let rows = match fields {
             Some(list) => list.iter().map(form_field).collect(),
@@ -433,7 +438,12 @@ fn body_of(resource: &Value) -> (String, BodyType, Vec<FormField>, String) {
             .collect();
         (String::new(), BodyType::FormData, rows, String::new())
     } else {
-        (text, BodyType::Text, Vec::new(), String::new())
+        (
+            text,
+            BodyType::Raw(RawBodyType::Text),
+            Vec::new(),
+            String::new(),
+        )
     }
 }
 
@@ -658,7 +668,7 @@ mod tests {
         assert!(list.params[0].enabled);
         let create = &collection.groups[0].requests[1];
         assert_eq!(create.method, HttpMethod::Post);
-        assert_eq!(create.body_type, BodyType::Json);
+        assert_eq!(create.body_type, BodyType::Raw(RawBodyType::Json));
         assert!(create.body.contains("Ada"));
         assert_eq!(create.auth_type, AuthType::ApiKey);
         assert_eq!(create.api_key_name, "X-Api-Key");

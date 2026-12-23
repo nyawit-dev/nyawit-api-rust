@@ -5,7 +5,7 @@ use serde_json::Value;
 use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
-    request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue},
+    request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue, RawBodyType},
 };
 use nyawit_core::url::percent_encode;
 
@@ -95,9 +95,9 @@ fn extract_request_body_oas3(op: &Value) -> (String, BodyType) {
             let example = build_example_from_schema(media.get("schema"));
             if !example.is_empty() {
                 let bt = if *mt == "application/json" || mt.ends_with("+json") {
-                    BodyType::Json
+                    BodyType::Raw(RawBodyType::Json)
                 } else {
-                    BodyType::Text
+                    BodyType::Raw(RawBodyType::Text)
                 };
                 return (example, bt);
             }
@@ -106,7 +106,7 @@ fn extract_request_body_oas3(op: &Value) -> (String, BodyType) {
     if let Some((_, media)) = content.iter().next() {
         let example = build_example_from_schema(media.get("schema"));
         if !example.is_empty() {
-            return (example, BodyType::Json);
+            return (example, BodyType::Raw(RawBodyType::Json));
         }
     }
     (String::new(), BodyType::None)
@@ -141,7 +141,7 @@ fn extract_request_body_swagger(op: &Value) -> (String, BodyType) {
             let schema = p.get("schema");
             let example = build_example_from_schema(schema);
             if !example.is_empty() {
-                return (example, BodyType::Json);
+                return (example, BodyType::Raw(RawBodyType::Json));
             }
         }
     }
@@ -798,7 +798,7 @@ paths:
         assert!(reqs[0].url.contains("/pets"));
         // POST /pets has JSON body
         assert_eq!(reqs[1].method.as_str(), "POST");
-        assert_eq!(reqs[1].body_type, BodyType::Json);
+        assert_eq!(reqs[1].body_type, BodyType::Raw(RawBodyType::Json));
         assert!(reqs[1].body.contains("name"));
         // GET /pets/{id}
         assert_eq!(reqs[2].method.as_str(), "GET");

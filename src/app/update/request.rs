@@ -6,7 +6,9 @@ use std::sync::Arc;
 use crate::app::AppState;
 use crate::app::request_ops::{format_body, send_request};
 use crate::consts::{IMPORT_FILE_LIMIT, PASTE_GUARD_LEN, URL_GUARD_LEN};
-use crate::domain::request::{BodyType, HttpMethod, sync_params_from_url, sync_url_from_params};
+use crate::domain::request::{
+    BodyType, HttpMethod, RawBodyType, sync_params_from_url, sync_url_from_params,
+};
 use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message, PickedFile, RequestMsg};
 use crate::services::curl;
@@ -57,7 +59,7 @@ fn generate_code(
             saved.url.clone_from(&example.request.url);
             saved.headers.clone_from(&example.request.headers);
             saved.params.clone_from(&example.request.params);
-            saved.body_type = example.request.body_type.clone();
+            saved.body_type = example.request.body_type;
             saved.body.clone_from(&example.request.body);
             (saved.into(), Some(collection_id.clone()))
         }
@@ -287,7 +289,7 @@ fn graphql_fetch_schema(state: &mut AppState) -> Task<Message> {
         tab.gql_fetching = true;
         let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
         let mut model = tab.to_request();
-        model.body.kind = crate::domain::model::BodyKind::Json;
+        model.body.kind = crate::domain::model::BodyKind::Raw(RawBodyType::Json);
         crate::domain::graphql_schema::INTROSPECTION_QUERY.clone_into(&mut model.body.text);
         model.body.graphql_variables.clear();
         (
@@ -1059,6 +1061,8 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 Ok(picked) => {
                     target.checkpoint(crate::state::tabs::Keeps::Form);
                     target.binary_body.mime_type = guess_mime(&picked.name);
+                    target.body_file_mime =
+                        target.binary_body.mime_type.clone().unwrap_or_default();
                     target.binary_body.file_name = Some(picked.name.clone());
                     target.binary_body.data = None;
                     target.body_file_name = picked.name;
@@ -1071,14 +1075,18 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::BinaryClear => {
-            if !tab.binary_body.is_empty() {
+            if !tab.binary_body.is_empty() || !tab.body_file_path.is_empty() {
                 tab.binary_body = Default::default();
+                tab.body_file_path.clear();
+                tab.body_file_name.clear();
+                tab.body_file_size = None;
                 tab.modified = true;
             }
         }
         RequestMsg::BinaryMimeChanged(text) => {
             let mime = text.trim();
             tab.binary_body.mime_type = (!mime.is_empty()).then(|| mime.to_owned());
+            mime.clone_into(&mut tab.body_file_mime);
             tab.modified = true;
         }
         RequestMsg::TimeoutEdited(text) => {
@@ -1146,7 +1154,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 // JSON paints the whole buffer as malformed.
                 let looks_json = tab.body_editor.looks_structural()
                     && !matches!(tab.body_type, BodyType::GraphQL);
-                let syntax = if body_syntax(&tab.body_type) == "json" || looks_json {
+                let syntax = if body_syntax(tab.body_type) == "json" || looks_json {
                     "json"
                 } else {
                     "txt"
@@ -1749,48 +1757,8 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         } => {
             attach_upload(state, &tab_id, &field_id, pasted_path, file);
         }
-        RequestMsg::BodyFilePick => {
-            let tab_id = tab.id.clone();
-            return Task::perform(
-                async move {
-                    let file = rfd::AsyncFileDialog::new()
-                        .set_title("Select file to stream as body")
-                        .pick_file()
-                        .await?;
-                    Some(read_upload(file.path()).await)
-                },
-                move |picked| match picked {
-                    Some(file) => Message::Request(RequestMsg::BodyFilePicked { tab_id, file }),
-                    None => Message::App(AppMsg::Noop),
-                },
-            );
-        }
-        RequestMsg::BodyFilePicked { tab_id, file } => {
-            let Some(tab) = state.tabs.get_mut(&tab_id) else {
-                return Task::none();
-            };
-            match file {
-                Ok(file) => {
-                    tab.checkpoint(Keeps::Fields);
-                    tab.last_edit = None;
-                    if tab.body_file_mime.is_empty() {
-                        tab.body_file_mime = guess_mime(&file.name)
-                            .unwrap_or_else(|| "application/octet-stream".to_owned());
-                    }
-                    tab.body_file_name = file.name;
-                    tab.body_file_path = file.path;
-                    tab.body_file_size = Some(file.size);
-                    tab.modified = true;
-                }
-                Err(reason) => state.status_message = Some(reason),
-            }
-        }
         RequestMsg::BodyFileTusToggled => {
             tab.body_file_tus = !tab.body_file_tus;
-            tab.modified = true;
-        }
-        RequestMsg::BodyFileMimeChanged(mime) => {
-            tab.body_file_mime = mime;
             tab.modified = true;
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
@@ -1989,7 +1957,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.body_type = b;
                 // The editor's syntax is fixed at construction; re-language it
                 // so switching to JSON highlights an existing buffer.
-                tab.body_editor.set_syntax(body_syntax(&tab.body_type));
+                tab.body_editor.set_syntax(body_syntax(tab.body_type));
                 tab.modified = true;
             }
         }
@@ -2008,6 +1976,12 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 mime_type: None,
             });
             tab.modified = true;
+        }
+        RequestMsg::FormFieldEnabledToggled(id) => {
+            if let Some(f) = tab.form_fields.iter_mut().find(|f| f.id == id) {
+                f.enabled = !f.enabled;
+                tab.modified = true;
+            }
         }
         RequestMsg::FormFieldRemoved(id) => {
             if let Some(i) = tab.form_fields.iter().position(|f| f.id == id) {
@@ -2314,7 +2288,7 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
             EditClass::BodyText
         }
         M::FormFieldAdded => Discrete(Keeps::Form),
-        M::FormFieldRemoved(id) | M::FormFieldTypeToggled(id) => {
+        M::FormFieldRemoved(id) | M::FormFieldTypeToggled(id) | M::FormFieldEnabledToggled(id) => {
             picked(form(id).is_some(), Keeps::Form)
         }
         M::FormFieldKeyChanged(id, v) => form(id).map_or(Skip, |f| {
@@ -2674,7 +2648,7 @@ mod curl_export_tests {
         let mut tab = RequestTabState::new();
         tab.method = HttpMethod::Post;
         tab.set_url("https://x.io".into());
-        tab.body_type = BodyType::Json;
+        tab.body_type = BodyType::Raw(RawBodyType::Json);
         tab.reset_body_editor("{\"a\":1}");
         let cmd = export(&tab);
         assert!(
@@ -2704,7 +2678,7 @@ mod curl_export_tests {
         tab.set_url("https://x.io/a".into());
         tab.auth_type = AuthType::Bearer;
         tab.bearer_token = "tok".into();
-        tab.body_type = BodyType::Json;
+        tab.body_type = BodyType::Raw(RawBodyType::Json);
         tab.body_editor = crate::state::tabs::make_nyawit_editor("{\"a\":1}", "json");
 
         let mut back = RequestTabState::new();
@@ -2763,7 +2737,7 @@ mod command_import_tests {
             &mut tab,
             "curl -X POST https://a.io -H 'X-Old: 1' -H 'Authorization: Bearer old' -d '{\"a\":1}'",
         );
-        assert_eq!(tab.body_type, BodyType::Json);
+        assert_eq!(tab.body_type, BodyType::Raw(RawBodyType::Json));
 
         import(&mut tab, "curl https://b.io/list");
         assert_eq!(tab.url, "https://b.io/list");
@@ -4015,9 +3989,9 @@ fn apply_parsed_command(
             .is_some_and(|ct| ct.contains("json"))
             || nyawit_core::text::is_json_document(&body);
         let (body_type, syntax) = if is_json {
-            (BodyType::Json, "json")
+            (BodyType::Raw(RawBodyType::Json), "json")
         } else {
-            (BodyType::Text, "txt")
+            (BodyType::Raw(RawBodyType::Text), "txt")
         };
         tab.body_type = body_type;
         tab.body_editor = make_nyawit_editor(&body, syntax);

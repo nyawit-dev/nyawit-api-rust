@@ -866,7 +866,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
 mod format_tests {
     use crate::app::AppState;
     use crate::consts::BODY_PASTE_LIMIT;
-    use crate::domain::request::BodyType;
+    use crate::domain::request::{BodyType, RawBodyType};
     use crate::message::{Message, RequestMsg};
     use crate::test_support::TempDir;
 
@@ -878,7 +878,7 @@ mod format_tests {
     fn with_body(dir: &TempDir, body: &str) -> AppState {
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let tab = state.tabs.active_tab_mut();
-        tab.body_type = BodyType::Json;
+        tab.body_type = BodyType::Raw(RawBodyType::Json);
         tab.reset_body_editor(body);
         tab.modified = false;
         state

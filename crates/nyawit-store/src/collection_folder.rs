@@ -2670,7 +2670,7 @@ fn atomic_write(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nyawit_core::domain::request::{BodyType, HttpMethod};
+    use nyawit_core::domain::request::{BodyType, HttpMethod, RawBodyType};
     use nyawit_testkit::TempDir;
 
     fn sample_env() -> AppEnvironment {
@@ -2691,7 +2691,7 @@ mod tests {
         request.name = "Login".to_owned();
         request.method = HttpMethod::Post;
         request.url = "https://x.io/login".to_owned();
-        request.body_type = BodyType::Json;
+        request.body_type = BodyType::Raw(RawBodyType::Json);
         request.body = "{\"u\": \"ada\"}".to_owned();
         request
     }

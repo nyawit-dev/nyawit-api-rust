@@ -20,7 +20,7 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 use crate::app::AppState;
 use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::group::{Group, ImportedGroup};
-use crate::domain::request::{BodyType, KeyValue};
+use crate::domain::request::{BodyType, KeyValue, RawBodyType};
 use crate::domain::response::HttpResponse;
 use crate::jobs::JobKind;
 use crate::message::{
@@ -356,7 +356,7 @@ fn small_request(collection: &str, group: Option<String>, i: usize) -> SavedRequ
         value: "application/json".to_owned(),
         ..KeyValue::new_empty()
     }];
-    req.body_type = BodyType::Json;
+    req.body_type = BodyType::Raw(RawBodyType::Json);
     req.body = format!("{{\"id\": {i}, \"name\": \"item-{i}\", \"tags\": [\"a\", \"b\"]}}");
     req
 }
@@ -1875,4 +1875,147 @@ fn response_pane_narrow_shot() {
     let path = dir.join(&name);
     image::save_buffer(&path, &pixels, 930, 800, image::ColorType::Rgba8).unwrap();
     eprintln!("SHOT {name} -> {}", path.display());
+}
+
+/// Screenshot every body type pane (and the tab bar above it) into
+/// `NYAWIT_BODY_SHOT_DIR`, for reviewing the body UI without a window:
+/// `NYAWIT_BODY_SHOT_DIR=<dir> cargo test --bin nyawit body_screenshots -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "screenshot: writes body-type PNGs to NYAWIT_BODY_SHOT_DIR"]
+#[allow(clippy::too_many_lines)] // one shot per body type, set up in order
+fn body_screenshots() {
+    use crate::domain::request::{BinaryBody, FormField, FormFieldType};
+    use crate::state::tabs::make_nyawit_editor;
+    let Some(dir) = std::env::var_os("NYAWIT_BODY_SHOT_DIR").map(PathBuf::from) else {
+        eprintln!("BODY SHOT SKIP NYAWIT_BODY_SHOT_DIR not set");
+        return;
+    };
+    load_fonts();
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        UI_FONT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    )) else {
+        eprintln!("BODY SHOT SKIP no software renderer");
+        return;
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    let scratch = Scratch::fresh("body-shot");
+    let mut state = super::load(scratch.path());
+    state.boot_loading = false;
+    // A second tab so the strip shows both chevrons in context.
+    let mut second = RequestTabState::new();
+    second.title = "List users".to_owned();
+    second.set_url("https://api.example.com/users".to_owned());
+    state.tabs.tabs.push(second);
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.title = "Create booking".to_owned();
+        tab.set_url("https://api.example.com/bookings".to_owned());
+        tab.active_request_tab = RequestTab::Body;
+        let field =
+            |id: &str, key: &str, value: &str, kind: FormFieldType, enabled: bool| FormField {
+                id: id.to_owned(),
+                key: key.to_owned(),
+                value: value.to_owned(),
+                field_type: kind,
+                enabled,
+                file_name: None,
+                file_data: None,
+                file_path: None,
+                file_size: None,
+                mime_type: None,
+            };
+        let mut photo = field("f3", "photo", "", FormFieldType::File, true);
+        photo.file_name = Some("sawit.jpg".to_owned());
+        photo.file_path = Some("/home/tuan/Pictures/sawit.jpg".to_owned());
+        photo.file_size = Some(248_120);
+        photo.mime_type = Some("image/jpeg".to_owned());
+        let mut receipt = field("f4", "receipt", "", FormFieldType::File, true);
+        receipt.file_name = Some("receipt.pdf".to_owned());
+        receipt.file_path = Some("/home/tuan/Documents/receipt.pdf".to_owned());
+        receipt.file_size = Some(91_004);
+        receipt.mime_type = Some("application/pdf".to_owned());
+        tab.form_fields = vec![
+            field("f1", "name", "Ringga", FormFieldType::Text, true),
+            field("f2", "promo", "SAWIT10", FormFieldType::Text, false),
+            photo,
+            receipt,
+        ];
+        tab.body_file_path = "/home/tuan/Downloads/movie.bin".to_owned();
+        tab.body_file_name = "movie.bin".to_owned();
+        tab.body_file_size = Some(6 * 1024 * 1024);
+        tab.body_file_mime = "application/octet-stream".to_owned();
+        tab.binary_body = BinaryBody {
+            file_name: Some("movie.bin".to_owned()),
+            data: Some("AAEC".to_owned()),
+            mime_type: Some("application/octet-stream".to_owned()),
+        };
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "empty frame");
+        let path = dir.join(name);
+        image::save_buffer(&path, &pixels, VIS_W, VIS_H, image::ColorType::Rgba8).unwrap();
+        eprintln!("BODY SHOT {}", path.display());
+    };
+    let shoot_narrow = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame_size(state, 930, 800);
+        let pixels = frames.screenshot_frame_size(state, 930, 800);
+        assert_eq!(pixels.len(), (930 * 800 * 4) as usize, "empty frame");
+        let path = dir.join(name);
+        image::save_buffer(&path, &pixels, 930, 800, image::ColorType::Rgba8).unwrap();
+        eprintln!("BODY SHOT {}", path.display());
+    };
+    crate::ui::layout::sync_strip_labels(&mut state.tabs);
+    for (kind, name, text) in [
+        (BodyType::None, "01-none.png", ""),
+        (BodyType::FormData, "02-form-data.png", ""),
+        (BodyType::UrlEncoded, "03-urlencoded.png", ""),
+        (
+            BodyType::Raw(RawBodyType::Json),
+            "04-raw-json.png",
+            "{\n  // promo from the campaign\n  \"promoCode\": \"SAWIT10\",\n  \"note\": \"see https://example.com/a//b\"\n}",
+        ),
+        (
+            BodyType::Raw(RawBodyType::Xml),
+            "05-raw-xml.png",
+            "<booking><promoCode>SAWIT10</promoCode></booking>",
+        ),
+        (BodyType::Binary, "06-binary.png", ""),
+        (
+            BodyType::GraphQL,
+            "07-graphql.png",
+            "query Booking($promoCode: String, $bookingId: ID!) {\n  booking(id: $bookingId) {\n    id\n    total(promoCode: $promoCode)\n  }\n}",
+        ),
+    ] {
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.body_type = kind;
+            if !text.is_empty() {
+                let _ = tab.replace_body_text(text.to_owned());
+            }
+            tab.graphql_variables_editor = make_nyawit_editor(
+                "{\n  \"promoCode\": \"SAWIT10\",\n  \"bookingId\": \"bk_123\"\n}",
+                "json",
+            );
+        }
+        shoot(&mut frames, &state, name);
+        if name.starts_with("02") || name.starts_with("07") {
+            shoot_narrow(&mut frames, &state, &name.replace(".png", "-narrow.png"));
+        }
+    }
+    // The body-type menu open, over the tab bar.
+    state.chrome.open_menu = Some(crate::message::MenuId::BodyType);
+    shoot(&mut frames, &state, "08-body-type-menu.png");
+    state.chrome.open_menu = Some(crate::message::MenuId::OpenTabs);
+    shoot(&mut frames, &state, "09-tab-bar-menu.png");
+    state.chrome.open_menu = None;
+    shoot(&mut frames, &state, "10-tab-bar.png");
 }
