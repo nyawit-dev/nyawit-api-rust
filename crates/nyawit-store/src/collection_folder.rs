@@ -386,8 +386,10 @@ fn is_managed_file(path: &Path, relative: &str) -> bool {
                 .any(|block| block.name == "vars" || block.name.starts_with("vars:"));
         }
         return crate::yaml_from_str::<serde_json::Value>(&text).is_ok_and(|doc| {
-            doc.get("name").is_some_and(|n| n.is_string())
-                || doc.get("variables").is_some_and(|v| v.is_array())
+            doc.get("name").is_some_and(serde_json::Value::is_string)
+                || doc
+                    .get("variables")
+                    .is_some_and(serde_json::Value::is_array)
                 || doc
                     .get("info")
                     .and_then(|info| info.get("type"))
@@ -400,7 +402,7 @@ fn is_managed_file(path: &Path, relative: &str) -> bool {
             crate::yaml_from_str::<serde_json::Value>(&text).is_ok_and(|doc| {
                 doc.get("info").is_some_and(|info| {
                     info.get("type").and_then(|t| t.as_str()) == Some("folder")
-                        || info.get("name").is_some_and(|n| n.is_string())
+                        || info.get("name").is_some_and(serde_json::Value::is_string)
                 })
             })
         }

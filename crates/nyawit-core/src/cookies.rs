@@ -77,6 +77,19 @@ pub struct CookieJar {
     pub cookies: Vec<Cookie>,
 }
 
+fn domain_allowed(host: &str, domain: &str) -> bool {
+    valid_domain(domain)
+        && !is_public_suffix(domain)
+        && if is_ip_host(host) {
+            host == domain
+        } else {
+            host == domain
+                || host
+                    .strip_suffix(domain)
+                    .is_some_and(|head| head.ends_with('.'))
+        }
+}
+
 impl CookieJar {
     /// Stores (or, when already expired, deletes) the cookie a
     /// `Set-Cookie` header from `url` carries. Returns whether the jar
@@ -125,16 +138,7 @@ impl CookieJar {
                     // parent — never a public suffix (`com`, `co.uk`,
                     // any single label), and an IP host only for
                     // itself exactly, never an IP suffix (`0.1`).
-                    let allowed = valid_domain(&domain)
-                        && !is_public_suffix(&domain)
-                        && if is_ip_host(&host) {
-                            host == domain
-                        } else {
-                            host == domain
-                                || host
-                                    .strip_suffix(&domain)
-                                    .is_some_and(|head| head.ends_with('.'))
-                        };
+                    let allowed = domain_allowed(&host, &domain);
                     if !allowed {
                         return false;
                     }

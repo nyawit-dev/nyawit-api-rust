@@ -115,6 +115,19 @@ fn key_path(state_root: &Path) -> PathBuf {
 /// is an error, so a sync never silently overwrites values it
 /// could not read. Version-1 plain files still load; the next
 /// save rewrites them encrypted.
+enum Version {
+    Two,
+    One,
+    Other(u64),
+    NonInteger,
+    /// Files from before the version field existed are plain
+    /// version-1 payloads. An envelope without a version is not
+    /// one of those, however empty it looks.
+    LegacyPlain,
+    Missing,
+    NotAnObject,
+}
+
 pub fn load(state_root: &Path) -> Result<Vec<EnvSecret>, String> {
     let path = secrets_path(state_root);
     let text = match std::fs::read_to_string(&path) {
@@ -130,18 +143,6 @@ pub fn load(state_root: &Path) -> Result<Vec<EnvSecret>, String> {
     // reader, which saw no `secrets` in an envelope-shaped file and
     // reported an empty store — and the next sync then overwrote
     // the real secrets with that emptiness.
-    enum Version {
-        Two,
-        One,
-        Other(u64),
-        NonInteger,
-        /// Files from before the version field existed are plain
-        /// version-1 payloads. An envelope without a version is not
-        /// one of those, however empty it looks.
-        LegacyPlain,
-        Missing,
-        NotAnObject,
-    }
     let version = match probe.as_object() {
         None => Version::NotAnObject,
         Some(object) => {

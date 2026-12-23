@@ -258,6 +258,31 @@ pub fn mask_secret_text(text: &str) -> String {
     out
 }
 
+fn mask_url_userinfo(rest: &str) -> Option<(String, usize)> {
+    if !rest.starts_with("://") {
+        return None;
+    }
+    let authority = &rest[3..];
+    let authority_len = authority
+        .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
+        .unwrap_or(authority.len());
+    let at = authority[..authority_len].rfind('@')?;
+    let userinfo = &authority[..at];
+    match userinfo.find(':') {
+        Some(colon) => {
+            let pass = &userinfo[colon + 1..];
+            if pass.is_empty() || pass.starts_with("{{") {
+                return None;
+            }
+            Some((format!("{}{SECRET_MASK}", &rest[..3 + colon + 1]), 3 + at))
+        }
+        None if userinfo.len() >= 8 && !userinfo.starts_with("{{") => {
+            Some((format!("://{SECRET_MASK}"), 3 + at))
+        }
+        None => None,
+    }
+}
+
 fn mask_secret_line(line: &str, pending_row: &mut bool) -> String {
     let mut out = String::with_capacity(line.len());
     let bytes = line.as_bytes();
@@ -311,35 +336,10 @@ fn mask_secret_line(line: &str, pending_row: &mut bool) -> String {
         // `://token@` a Git remote URL carries
         // (`https://ghp_…@github.com/…` — the whole userinfo is
         // the credential, no colon to split on).
-        if line[i..].starts_with("://") {
-            let authority = &line[i + 3..];
-            let authority_len = authority
-                .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
-                .unwrap_or(authority.len());
-            if let Some(at) = authority[..authority_len].rfind('@') {
-                let userinfo = &authority[..at];
-                match userinfo.find(':') {
-                    Some(colon) => {
-                        let pass = &userinfo[colon + 1..];
-                        if !pass.is_empty() && !pass.starts_with("{{") {
-                            out.push_str(&line[i..i + 3 + colon + 1]);
-                            out.push_str(SECRET_MASK);
-                            i += 3 + at;
-                            continue;
-                        }
-                    }
-                    // A lone userinfo of any length a token would
-                    // have is masked whole; a short one is a plain
-                    // user name (`https://git@…`) and stays.
-                    None if userinfo.len() >= 8 && !userinfo.starts_with("{{") => {
-                        out.push_str(&line[i..i + 3]);
-                        out.push_str(SECRET_MASK);
-                        i += 3 + at;
-                        continue;
-                    }
-                    None => {}
-                }
-            }
+        if let Some((masked, consumed)) = mask_url_userinfo(&line[i..]) {
+            out.push_str(&masked);
+            i += consumed;
+            continue;
         }
         // `name: value` / `name=value`, the name possibly quoted.
         if (bytes[i] == b':' || bytes[i] == b'=')

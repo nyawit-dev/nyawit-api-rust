@@ -525,8 +525,10 @@ fn is_environment_file(path: &Path) -> bool {
             .any(|block| block.name == "vars" || block.name.starts_with("vars:"));
     }
     crate::yaml_from_str::<Value>(&text).is_ok_and(|doc| {
-        doc.get("name").is_some_and(|n| n.is_string())
-            || doc.get("variables").is_some_and(|v| v.is_array())
+        doc.get("name").is_some_and(serde_json::Value::is_string)
+            || doc
+                .get("variables")
+                .is_some_and(serde_json::Value::is_array)
             || doc
                 .get("info")
                 .and_then(|info| info.get("type"))

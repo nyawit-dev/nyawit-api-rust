@@ -322,7 +322,7 @@ async fn download_resumes_with_range_from_part_file() {
     assert!(first.outcome.is_err(), "cancelled send must not succeed");
     let part_left = std::fs::read_dir(&downloads)
         .unwrap()
-        .filter_map(|entry| entry.ok())
+        .filter_map(std::result::Result::ok)
         .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
     assert!(part_left, "cancelled download keeps its .part for resume");
 
@@ -361,7 +361,7 @@ async fn download_resumes_with_range_from_part_file() {
     drop(ranges);
     let part_left = std::fs::read_dir(&downloads)
         .unwrap()
-        .filter_map(|entry| entry.ok())
+        .filter_map(std::result::Result::ok)
         .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
     assert!(!part_left, "part renamed away after resume");
 }

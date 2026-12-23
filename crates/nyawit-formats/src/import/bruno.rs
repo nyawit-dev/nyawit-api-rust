@@ -3420,7 +3420,8 @@ http:
         let outcome = import_yaml(&fixture("bruno-fidelity.yml")).expect("imports");
         let ic = &outcome.collections[0];
         let warnings = outcome.warnings.join("\n");
-        for expected in ["OAuth 2.0"] {
+        {
+            let expected = "OAuth 2.0";
             assert!(warnings.contains(expected), "{expected}:\n{warnings}");
         }
         // Default settings on First pass silently.

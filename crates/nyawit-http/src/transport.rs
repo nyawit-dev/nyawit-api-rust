@@ -526,7 +526,7 @@ async fn send_with_challenge(
     // multi-gigabyte body must not be buffered (or read forever)
     // just to answer it. Past the cap the response is dropped and
     // the answer goes on a fresh connection.
-    const CHALLENGE_DRAIN_LIMIT: u64 = 64 * 1024;
+    let challenge_drain_limit: u64 = 64 * 1024;
     let mut drained = 0u64;
     loop {
         if cancel.is_cancelled() {
@@ -538,7 +538,7 @@ async fn send_with_challenge(
         match response.chunk().await {
             Ok(Some(chunk)) => {
                 drained = drained.saturating_add(chunk.len() as u64);
-                if drained > CHALLENGE_DRAIN_LIMIT {
+                if drained > challenge_drain_limit {
                     break;
                 }
             }

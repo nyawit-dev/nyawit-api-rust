@@ -75,18 +75,16 @@ pub(crate) fn default_git_repo(
     if let Some(first) = collections.first() {
         let own_git = folder_collections.get(&first.id).is_some_and(|folder| {
             folder.join(".git").exists()
-                || nyawit_store::bruno_workspace::read_manifest(workspace_dir)
-                    .map(|m| {
-                        m.collections.iter().any(|c| {
-                            c.remote.is_some()
-                                && (if c.path.is_absolute() {
-                                    c.path.clone()
-                                } else {
-                                    workspace_dir.join(&c.path)
-                                }) == *folder
-                        })
+                || nyawit_store::bruno_workspace::read_manifest(workspace_dir).is_ok_and(|m| {
+                    m.collections.iter().any(|c| {
+                        c.remote.is_some()
+                            && (if c.path.is_absolute() {
+                                c.path.clone()
+                            } else {
+                                workspace_dir.join(&c.path)
+                            }) == *folder
                     })
-                    .unwrap_or(false)
+                })
         });
         if own_git || !workspace_dir.join(".git").exists() {
             return format!("collection:{}", first.id);
