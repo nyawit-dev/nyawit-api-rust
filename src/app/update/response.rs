@@ -435,8 +435,158 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             ));
         }
         ResponseMsg::ClearConsole => state.tabs.active_tab_mut().set_script_logs(Vec::new()),
+        ResponseMsg::BodyViewModeChanged(mode) => {
+            let tab = state.tabs.active_tab_mut();
+            tab.response_tools.mode = mode;
+            let body = tab
+                .response
+                .as_ref()
+                .map_or_else(String::new, |resp| resp.body.clone());
+            tab.response_tools.refresh(&body);
+        }
+        ResponseMsg::QueryChanged(query) => {
+            let tab = state.tabs.active_tab_mut();
+            tab.response_tools.query = query;
+            let body = tab
+                .response
+                .as_ref()
+                .map_or_else(String::new, |resp| resp.body.clone());
+            tab.response_tools.refresh(&body);
+        }
+        ResponseMsg::CopyQueryResult => {
+            if let Some(text) = state.tabs.active_tab().response_tools.query_copy_text() {
+                state.status_message = Some("Query result copied".to_owned());
+                return clipboard::write::<Message>(text);
+            }
+        }
+        ResponseMsg::TableColumnClicked(column) => {
+            let tab = state.tabs.active_tab_mut();
+            tab.response_tools.table_sort = Some(match tab.response_tools.table_sort {
+                Some((sorted, ascending)) if sorted == column => (column, !ascending),
+                _ => (column, true),
+            });
+            let body = tab
+                .response
+                .as_ref()
+                .map_or_else(String::new, |resp| resp.body.clone());
+            tab.response_tools.refresh(&body);
+        }
+        ResponseMsg::DiffSourceSelected(source) => {
+            return select_diff_source(state, source);
+        }
+        ResponseMsg::DiffBaseLoaded {
+            tab_id,
+            label,
+            body,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id) {
+                match body {
+                    Ok(body) => {
+                        tab.response_tools.diff_base = Some((label, body));
+                        tab.response_tools.diff_error = None;
+                    }
+                    Err(error) => {
+                        tab.response_tools.diff_base = None;
+                        tab.response_tools.diff_error = Some(error);
+                    }
+                }
+                let current = tab
+                    .response
+                    .as_ref()
+                    .map_or_else(String::new, |resp| resp.body.clone());
+                tab.response_tools.refresh(&current);
+            }
+        }
     }
     Task::none()
+}
+
+/// Points the Diff view at `source`: the previous run and examples are
+/// already in the tab; a history entry's response body is read from the
+/// store off the UI thread, like opening the entry itself.
+fn select_diff_source(
+    state: &mut AppState,
+    source: crate::state::response_tools::DiffSource,
+) -> Task<Message> {
+    use crate::state::response_tools::DiffSource;
+    state.chrome.open_menu = None;
+    let tab = state.tabs.active_tab_mut();
+    tab.response_tools.mode = crate::state::response_tools::BodyViewMode::Diff;
+    tab.response_tools.diff_source = Some(source.clone());
+    tab.response_tools.diff_error = None;
+    let base = match &source {
+        DiffSource::Previous => tab.previous_response.as_ref().map(|previous| {
+            (
+                format!(
+                    "Previous run · {} {}",
+                    previous.status, previous.status_text
+                ),
+                previous.body.clone(),
+            )
+        }),
+        DiffSource::Example(index) => tab.examples.get(*index).map(|example| {
+            (
+                format!(
+                    "Example · {} · {} {}",
+                    example.name, example.response.status, example.response.status_text
+                ),
+                example.response.body.clone(),
+            )
+        }),
+        DiffSource::History(_) => None,
+    };
+    if let Some(base) = base {
+        tab.response_tools.diff_base = Some(base);
+        let current = tab
+            .response
+            .as_ref()
+            .map_or_else(String::new, |resp| resp.body.clone());
+        tab.response_tools.refresh(&current);
+        return Task::none();
+    }
+    let DiffSource::History(id) = source else {
+        tab.response_tools.diff_error =
+            Some("That comparison source is no longer available.".into());
+        return Task::none();
+    };
+    let label = state
+        .history
+        .iter()
+        .find(|entry| entry.id == id)
+        .map_or_else(
+            || "History".to_owned(),
+            |entry| {
+                format!(
+                    "History · {}",
+                    crate::ui::response::tools::history_label(entry)
+                )
+            },
+        );
+    let tab_id = tab.id.clone();
+    let Some(store) = &state.store else {
+        tab.response_tools.diff_error =
+            Some("History is unavailable: the store couldn't be opened".into());
+        return Task::none();
+    };
+    let read = store.read(move |store| {
+        crate::services::storage::history_entry(store, &id)
+            .map_err(nyawit_core::store::StoreError::new)
+    });
+    Task::perform(read, move |result| {
+        let body = match result {
+            Ok(Some(entry)) if !entry.response_body.is_empty() => Ok(entry.response_body),
+            Ok(Some(_)) => Err(
+                "That history entry has no stored response body (it was recorded before responses were kept, or the body was binary).".to_owned(),
+            ),
+            Ok(None) => Err("That history entry no longer exists.".to_owned()),
+            Err(error) => Err(format!("Couldn't read the history entry: {error}")),
+        };
+        Message::Response(ResponseMsg::DiffBaseLoaded {
+            tab_id,
+            label,
+            body,
+        })
+    })
 }
 
 /// How long after a page-switching reveal the first `Scrolled` of the new

@@ -254,6 +254,13 @@ fn request_body(req: &SavedRequest) -> Option<Value> {
             "application/graphql",
             json!({ "type": "string", "example": req.body }),
         ),
+        BodyType::Binary => (
+            req.binary_body
+                .mime_type
+                .as_deref()
+                .unwrap_or("application/octet-stream"),
+            json!({ "type": "string", "format": "binary" }),
+        ),
         BodyType::FormData => {
             let mut properties = Map::new();
             for field in &req.form_data_fields {

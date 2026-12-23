@@ -97,6 +97,7 @@ fn omitted_note(part: &OmittedPart) -> String {
     match &part.what {
         OmittedContent::Body => format!("Body omitted from history ({size})"),
         OmittedContent::FormFile(key) => format!("File '{key}' omitted from history ({size})"),
+        OmittedContent::BinaryBody => format!("Binary body omitted from history ({size})"),
     }
 }
 

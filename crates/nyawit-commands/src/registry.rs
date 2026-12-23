@@ -57,11 +57,13 @@ fn kv_array(description: &str) -> Value {
 fn request_fields() -> Value {
     json!({
         "name": {"type": "string"},
-        "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]},
+        "method": {"type": "string", "description": "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, or a custom method token such as PROPFIND or PURGE"},
         "url": {"type": "string", "description": "May use {{variables}}, e.g. {{baseUrl}}/users"},
         "params": kv_array("Query parameters"),
         "headers": kv_array("Headers. Credential headers only as {{variable}} references."),
-        "body_type": {"type": "string", "enum": ["none", "json", "text", "form", "graphql"]},
+        "body_type": {"type": "string", "enum": ["none", "json", "text", "form", "graphql", "binary"]},
+        "binary_file_name": {"type": "string", "description": "For body_type binary: the file name; the file itself is picked by the user in the app"},
+        "binary_mime_type": {"type": "string", "description": "For body_type binary: the Content-Type to send"},
         "body": {"type": "string", "description": "Body text; for graphql this is the query"},
         "graphql_variables": {"type": "string"},
         "form_fields": {

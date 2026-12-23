@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Element, Length,
-    widget::{Space, button, column, container, row, stack, text},
+    widget::{Space, button, column, container, row, stack, text, text_input},
 };
 
 use crate::{
@@ -47,6 +47,7 @@ pub fn view<'a>(
         BodyType::FormData => form_data_view(tab, settings),
 
         BodyType::File => file_body_view(tab),
+        BodyType::Binary => binary_view(tab),
 
         BodyType::GraphQL => {
             // Postman's layout: query on top, variables underneath. Both panes
@@ -704,4 +705,106 @@ fn file_body_view(tab: &RequestTabState) -> Element<'_, Message> {
     .padding([16, 16])
     .width(Length::Fill)
     .into()
+}
+
+/// The binary/file body: pick a file to send as the whole body, byte for
+/// byte, with its Content-Type. The bytes live in the request (base64),
+/// so the file travels with the collection.
+fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
+    let binary = &tab.binary_body;
+    let pick = button(
+        text(if binary.is_picked() {
+            "Choose another file…"
+        } else {
+            "Choose file…"
+        })
+        .size(12)
+        .color(Palette::text()),
+    )
+    .on_press(Message::Request(RequestMsg::BinaryPickFile))
+    .padding([6, 14])
+    .style(|_t, status| {
+        let hovered = matches!(status, iced::widget::button::Status::Hovered);
+        iced::widget::button::Style {
+            background: Some(Background::Color(if hovered {
+                Palette::hover()
+            } else {
+                Palette::surface_high()
+            })),
+            text_color: Palette::text(),
+            border: Border {
+                color: Palette::border(),
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
+        }
+    });
+    let mut content = column![
+        text("Binary / file body").size(13).color(Palette::text()),
+        text("The file is sent as the whole request body, byte for byte.")
+            .size(11)
+            .color(Palette::text_subtle()),
+        Space::new().height(10),
+    ]
+    .spacing(4);
+    if let (Some(name), Some(bytes)) = (&binary.file_name, binary.byte_len()) {
+        content = content.push(
+            row![
+                icons::import().size(13).color(Palette::text_muted()),
+                text(format!("{name} · {}", nyawit_core::text::human_size(bytes)))
+                    .size(12)
+                    .color(Palette::text()),
+                button(text("Remove").size(11).color(Palette::text_muted()))
+                    .on_press(Message::Request(RequestMsg::BinaryClear))
+                    .padding([3, 8])
+                    .style(iced::widget::button::text),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        );
+    } else if let Some(name) = &binary.file_name {
+        content = content.push(
+            text(format!(
+                "{name} — pick the file again to send it (its bytes aren't stored in the collection file)."
+            ))
+            .size(11)
+            .color(Palette::warning()),
+        );
+    } else {
+        content = content.push(
+            text("No file picked yet — sending now would fail with “no file”.")
+                .size(11)
+                .color(Palette::warning()),
+        );
+    }
+    content = content
+        .push(Space::new().height(8))
+        .push(pick)
+        .push(Space::new().height(14))
+        .push(
+            row![
+                text("Content-Type").size(11).color(Palette::text_muted()),
+                text_input(
+                    "application/octet-stream",
+                    binary.mime_type.as_deref().unwrap_or(""),
+                )
+                .on_input(|v| Message::Request(RequestMsg::BinaryMimeChanged(v)))
+                .size(12)
+                .padding([4, 8])
+                .width(Length::Fixed(280.0))
+                .style(crate::ui::styles::field_input),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        )
+        .push(
+            text("Guessed from the file extension when picked; a Content-Type header row wins over this.")
+                .size(11)
+                .color(Palette::text_subtle()),
+        );
+    container(content)
+        .padding([16, 16])
+        .width(Length::Fill)
+        .into()
 }

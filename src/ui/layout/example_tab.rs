@@ -300,6 +300,8 @@ fn body_type_label(kind: &BodyType) -> &'static str {
         BodyType::Text => "TEXT",
         BodyType::FormData => "Multipart Form",
         BodyType::GraphQL => "GraphQL",
+        BodyType::File => "File",
+        BodyType::Binary => "Binary / File",
     }
 }
 
@@ -309,6 +311,7 @@ fn body_type_of(label: &str) -> BodyType {
         "TEXT" => BodyType::Text,
         "Multipart Form" => BodyType::FormData,
         "GraphQL" => BodyType::GraphQL,
+        "Binary / File" => BodyType::Binary,
         _ => BodyType::None,
     }
 }

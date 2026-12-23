@@ -83,6 +83,9 @@ fn reqwest_method(method: &HttpMethod) -> Method {
         HttpMethod::Delete => Method::DELETE,
         HttpMethod::Head => Method::HEAD,
         HttpMethod::Options => Method::OPTIONS,
+        // Validated as a token when parsed/typed, so this cannot fail;
+        // GET is the unreachable fallback rather than a panic.
+        HttpMethod::Custom(name) => Method::from_bytes(name.as_bytes()).unwrap_or(Method::GET),
     }
 }
 
@@ -141,6 +144,14 @@ async fn with_body(
             .map_err(|e| SendError::Transfer(e.to_string()))?;
             let _ = mime; // Content-Type was implied at resolve time.
             builder.header(CONTENT_LENGTH, size).body(body)
+        }
+        ResolvedBody::Binary {
+            file_name, data, ..
+        } => {
+            let data = data.ok_or_else(|| {
+                SendError::MissingFile(file_name.unwrap_or("binary body").to_owned())
+            })?;
+            builder.body(general_purpose::STANDARD.decode(data)?)
         }
     })
 }

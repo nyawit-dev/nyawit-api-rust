@@ -35,8 +35,8 @@ use nyawit_core::domain::{
     group::{ImportedCollection, ImportedGroup},
     network::NetworkSettings,
     request::{
-        ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
-        reconcile_url_params,
+        ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, FormFieldType, HttpMethod,
+        KeyValue, reconcile_url_params,
     },
 };
 use nyawit_core::secrets::{is_credential_name, is_secret_value};
@@ -689,6 +689,9 @@ struct Body {
     file_path: String,
     file_name: String,
     file_mime: String,
+    /// The binary/file body (name and type; bytes are not in the file,
+    /// as with a form file field, so the file is picked again on open).
+    binary: BinaryBody,
     /// The `Content-Type` Bruno implies for a body kind Nyawit API folds
     /// into text (XML, SPARQL), kept as a header so the wire type survives.
     content_type: Option<&'static str>,
@@ -704,6 +707,7 @@ impl Default for Body {
             file_path: String::new(),
             file_name: String::new(),
             file_mime: String::new(),
+            binary: BinaryBody::default(),
             content_type: None,
         }
     }
@@ -726,6 +730,7 @@ impl Body {
         req.body_file_path = self.file_path;
         req.body_file_name = self.file_name;
         req.body_file_mime = self.file_mime;
+        req.binary_body = self.binary;
         if let Some(content_type) = self.content_type
             && !req
                 .headers
@@ -1889,6 +1894,7 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
                 ),
             };
             Body {
+                binary: yaml_binary_body(&data),
                 file_name: path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned(),
                 file_path: path,
                 file_mime: text_of(
@@ -1897,12 +1903,42 @@ fn yaml_body(http: &Value, name: &str, warnings: &mut Vec<String>) -> Body {
                 ..Body::new(BodyType::File, String::new())
             }
         }
+        "binary" => Body {
+            binary: yaml_binary_body(&data),
+            ..Body::new(BodyType::Binary, String::new())
+        },
         other => {
             warnings.push(format!(
                 "\"{name}\" has a {other} body, which Nyawit API can't send, so it was imported without a body"
             ));
             Body::default()
         }
+    }
+}
+
+/// A `file` body: Bruno writes a list of `{filePath, contentType,
+/// selected}`; a single object of that shape reads the same.
+fn yaml_binary_body(data: &Value) -> BinaryBody {
+    let item = match data {
+        Value::Array(items) => items
+            .iter()
+            .find(|item| item.get("selected").and_then(Value::as_bool) == Some(true))
+            .or_else(|| items.first()),
+        other => Some(other),
+    };
+    let Some(item) = item else {
+        return BinaryBody::default();
+    };
+    let name = text_of(
+        field(item, "filePath")
+            .or_else(|| field(item, "fileName"))
+            .or_else(|| field(item, "name")),
+    );
+    let mime = text_of(field(item, "contentType").or_else(|| field(item, "mimeType")));
+    BinaryBody {
+        file_name: (!name.is_empty()).then_some(name),
+        data: None,
+        mime_type: (!mime.is_empty()).then_some(mime),
     }
 }
 
@@ -2083,6 +2119,7 @@ fn yaml_body_mode(req: &SavedRequest) -> &'static str {
         }
         BodyType::GraphQL => "graphql",
         BodyType::File => "file",
+        BodyType::Binary => "file",
         BodyType::FormData => {
             if req
                 .form_data_fields
@@ -2480,6 +2517,16 @@ fn yaml_body_value(req: &SavedRequest) -> Value {
                 "selected": true,
             }],
         }),
+        BodyType::Binary => {
+            let mut item = json!({
+                "filePath": req.binary_body.file_name.clone().unwrap_or_default(),
+                "selected": true,
+            });
+            if let Some(mime) = &req.binary_body.mime_type {
+                item["contentType"] = json!(mime);
+            }
+            json!({ "type": "file", "data": [item] })
+        }
     }
 }
 
@@ -2545,6 +2592,7 @@ fn body_type_of(name: &str) -> BodyType {
         "graphql" => BodyType::GraphQL,
         "multipart-form" | "form-urlencoded" | "formdata" | "form" => BodyType::FormData,
         "file" => BodyType::File,
+        "binary" => BodyType::Binary,
         "none" | "" => BodyType::None,
         _ => BodyType::Text,
     }
@@ -2558,6 +2606,7 @@ fn body_type_name(body_type: &BodyType) -> &'static str {
         BodyType::GraphQL => "graphql",
         BodyType::FormData => "multipart-form",
         BodyType::File => "file",
+        BodyType::Binary => "file",
     }
 }
 
@@ -2746,6 +2795,47 @@ mod tests {
         rows.iter()
             .map(|r| (r.key.as_str(), r.value.as_str(), r.enabled))
             .collect()
+    }
+
+    #[test]
+    fn a_custom_method_and_file_body_round_trip_through_yaml() {
+        let text = "\
+info:
+  name: Upload
+  type: http
+  seq: 1
+http:
+  method: PROPFIND
+  url: https://x.io/files
+  body:
+    type: file
+    data:
+      - filePath: catalog.pdf
+        contentType: application/pdf
+        selected: true
+";
+        let outcome = import_yaml(text).expect("imports");
+        let req = request(&outcome.collections[0], "Upload");
+        assert_eq!(req.method.as_str(), "PROPFIND");
+        assert!(req.method.is_custom());
+        assert_eq!(req.body_type, BodyType::Binary);
+        assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
+        assert_eq!(
+            req.binary_body.mime_type.as_deref(),
+            Some("application/pdf")
+        );
+        // The bytes never enter the collection file.
+        assert!(req.binary_body.data.is_none());
+
+        let yaml = export_yaml(&outcome.collections[0], WITH_SECRETS);
+        assert!(yaml.contains("method: PROPFIND"), "{yaml}");
+        assert!(yaml.contains("type: file"), "{yaml}");
+        assert!(yaml.contains("catalog.pdf"), "{yaml}");
+        let again = import_yaml(&yaml).expect("re-imports");
+        let req = request(&again.collections[0], "Upload");
+        assert_eq!(req.method.as_str(), "PROPFIND");
+        assert_eq!(req.body_type, BodyType::Binary);
+        assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
     }
 
     #[test]

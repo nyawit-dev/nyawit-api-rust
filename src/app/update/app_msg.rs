@@ -194,6 +194,13 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             tab.transfer = None;
             tab.viewer_processing = true;
             let (status, duration_ms) = (response.status, response.duration_ms);
+            // Kept for history, so a later response can be diffed
+            // against this run; binary and failed bodies store nothing.
+            let history_response = if response.is_binary || response.error.is_some() {
+                (String::new(), String::new())
+            } else {
+                (response.status_text.clone(), response.body.clone())
+            };
             let preview = Preview::of(&response);
             tab.set_response(response, timeout_ms);
 
@@ -237,7 +244,8 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 sent,
                 i32::from(status),
                 i64::try_from(duration_ms).unwrap_or(i64::MAX),
-            );
+            )
+            .with_response(&history_response.0, &history_response.1);
             state.history.insert(0, entry.summary());
             if let Some(store) = &state.store {
                 store.write_with(

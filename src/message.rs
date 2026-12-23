@@ -557,6 +557,22 @@ pub enum RequestMsg {
     /// huge pastes route to import without ever entering the widget.
     UrlEdited(iced::widget::text_editor::Action),
     MethodChanged(crate::domain::request::HttpMethod),
+    /// The custom-method field's text (shown when the method is custom or
+    /// "Custom…" was picked); a valid token becomes the method at once.
+    CustomMethodChanged(String),
+    /// Open the custom-method field ("Custom…" in the method menu).
+    CustomMethodOpened,
+    /// Pick the file sent as the binary/file body.
+    BinaryPickFile,
+    /// The picked binary-body file for tab `tab_id`, or why it couldn't be read.
+    BinaryFilePicked {
+        tab_id: String,
+        file: Result<PickedFile, String>,
+    },
+    /// Remove the picked binary-body file.
+    BinaryClear,
+    /// The binary body's Content-Type field (empty = octet-stream).
+    BinaryMimeChanged(String),
     /// The per-request timeout field's text (empty = app-wide default).
     TimeoutEdited(String),
     TabSelected(RequestTab),
@@ -986,6 +1002,23 @@ pub enum ResponseMsg {
     /// Pointer/selection traffic in the example tab's read-only
     /// request-body editor.
     ExampleRequestBodyEdited(crate::ui::widgets::nyawit_editor::Msg),
+    /// Switch the body pane between Body / Table / JSONPath / Diff.
+    BodyViewModeChanged(crate::state::response_tools::BodyViewMode),
+    /// The JSONPath query field's text.
+    QueryChanged(String),
+    /// Copy the JSONPath hits as JSON.
+    CopyQueryResult,
+    /// Sort the table by this column (toggles direction).
+    TableColumnClicked(usize),
+    /// Diff the current response against this source.
+    DiffSourceSelected(crate::state::response_tools::DiffSource),
+    /// A history entry's response body, read for the diff base of tab
+    /// `tab_id`; `Err` says why it can't be diffed against.
+    DiffBaseLoaded {
+        tab_id: String,
+        label: String,
+        body: Result<String, String>,
+    },
 }
 
 /// One key-value table of the example edit mode.
@@ -1021,6 +1054,8 @@ pub enum MenuId {
     HeaderSuggestions(usize),
     /// Settings → Appearance → Interface zoom.
     SettingsZoom,
+    /// The response Diff view's source picker.
+    DiffSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]

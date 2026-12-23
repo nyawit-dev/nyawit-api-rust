@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use super::collection::SavedRequest;
 use super::ids::{CollectionId, GroupId, RequestId};
 use super::network::NetworkSettings;
-use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
+use super::request::{
+    ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue,
+};
 use crate::jwt::make_jwt;
 
 /// The only JWT algorithm Nyawit API signs with.
@@ -73,6 +75,7 @@ pub enum BodyKind {
     Form,
     GraphQl,
     File,
+    Binary,
 }
 
 /// The body as edited: the active kind plus what every kind holds.
@@ -91,6 +94,8 @@ pub struct BodySettings {
     pub file_name: String,
     pub file_mime: String,
     pub file_tus: bool,
+    /// The binary/file body, kept while other kinds are active too.
+    pub binary: BinaryBody,
 }
 
 /// The body that is sent.
@@ -110,6 +115,7 @@ pub enum Body<'a> {
         mime: &'a str,
         tus: bool,
     },
+    Binary(&'a BinaryBody),
 }
 
 impl BodySettings {
@@ -124,6 +130,7 @@ impl BodySettings {
             &self.file_name,
             &self.file_mime,
             self.file_tus,
+            &self.binary,
         )
     }
 }
@@ -137,6 +144,7 @@ fn select_body<'a>(
     file_name: &'a str,
     file_mime: &'a str,
     file_tus: bool,
+    binary: &'a BinaryBody,
 ) -> Body<'a> {
     match kind {
         BodyKind::None => Body::None,
@@ -153,6 +161,7 @@ fn select_body<'a>(
             mime: file_mime,
             tus: file_tus,
         },
+        BodyKind::Binary => Body::Binary(binary),
     }
 }
 
@@ -683,6 +692,7 @@ impl SavedRequest {
             &self.body_file_name,
             &self.body_file_mime,
             self.body_file_tus,
+            &self.binary_body,
         )
     }
 }
@@ -718,6 +728,7 @@ impl From<BodyType> for BodyKind {
             BodyType::FormData => Self::Form,
             BodyType::GraphQL => Self::GraphQl,
             BodyType::File => Self::File,
+            BodyType::Binary => Self::Binary,
         }
     }
 }
@@ -731,6 +742,7 @@ impl From<BodyKind> for BodyType {
             BodyKind::Form => Self::FormData,
             BodyKind::GraphQl => Self::GraphQL,
             BodyKind::File => Self::File,
+            BodyKind::Binary => Self::Binary,
         }
     }
 }
@@ -792,6 +804,7 @@ impl From<SavedRequest> for Request {
                 file_name: r.body_file_name,
                 file_mime: r.body_file_mime,
                 file_tus: r.body_file_tus,
+                binary: r.binary_body,
             },
             auth: AuthSettings {
                 active: r.auth_type.into(),
@@ -921,6 +934,7 @@ impl From<Request> for SavedRequest {
             body_file_name: r.body.file_name,
             body_file_mime: r.body.file_mime,
             body_file_tus: r.body.file_tus,
+            binary_body: r.body.binary,
             cookie_string: cookie.cookies,
             cookies: r.script_cookies,
             jwt_secret: jwt.secret,
@@ -1413,6 +1427,7 @@ mod tests {
             file_name: "big.bin".into(),
             file_mime: String::new(),
             file_tus: false,
+            binary: BinaryBody::default(),
         };
         assert_eq!(body.effective(), Body::None, "text is present but not sent");
         body.kind = BodyKind::Json;

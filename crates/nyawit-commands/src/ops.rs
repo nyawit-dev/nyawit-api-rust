@@ -357,6 +357,13 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
         "body": mask_secret_text(&clean.body),
         "graphql_variables": mask_secret_text(&clean.graphql_variables),
         "body_file_name": clean.body_file_name,
+        // The binary/file body by name and type only: its bytes never
+        // leave through this surface.
+        "binary_file": {
+            "file_name": clean.binary_body.file_name,
+            "mime_type": clean.binary_body.mime_type,
+            "has_data": clean.binary_body.data.is_some(),
+        },
         "form_fields": clean.form_data_fields.iter().map(|f| json!({
             "key": f.key,
             "value": if is_credential_name(&f.key) && !f.value.starts_with("{{") {
@@ -393,6 +400,7 @@ fn body_type_name(body_type: &BodyType) -> &'static str {
         BodyType::FormData => "form",
         BodyType::GraphQL => "graphql",
         BodyType::File => "file",
+        BodyType::Binary => "binary",
     }
 }
 
@@ -491,6 +499,7 @@ pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> 
             "form" => BodyType::FormData,
             "graphql" => BodyType::GraphQL,
             "file" => BodyType::File,
+            "binary" => BodyType::Binary,
             other => return Err(format!("unknown body_type '{other}'")),
         };
     }
@@ -499,6 +508,12 @@ pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> 
         if request.body_type == BodyType::None && !body.is_empty() {
             request.body_type = BodyType::Json;
         }
+    }
+    if let Some(name) = s(args, "binary_file_name") {
+        request.binary_body.file_name = (!name.trim().is_empty()).then(|| name.trim().to_owned());
+    }
+    if let Some(mime) = s(args, "binary_mime_type") {
+        request.binary_body.mime_type = (!mime.trim().is_empty()).then(|| mime.trim().to_owned());
     }
     if let Some(vars) = s(args, "graphql_variables") {
         request.graphql_variables.clone_from(&vars.to_owned());

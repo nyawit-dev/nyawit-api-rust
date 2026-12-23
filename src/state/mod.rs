@@ -1,6 +1,7 @@
 pub mod console;
 pub mod git;
 pub mod productivity;
+pub mod response_tools;
 pub mod response_view;
 pub mod session;
 pub mod sidebar;

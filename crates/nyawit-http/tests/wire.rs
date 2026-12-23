@@ -611,3 +611,33 @@ async fn cookies_persist_in_the_shared_jar_across_clients() {
     assert_eq!(hops[1].header("cookie"), ["session=abc"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[tokio::test]
+async fn a_custom_method_and_binary_body_go_over_the_wire_verbatim() {
+    let (url, captured) = serve_once(ok());
+    let mut req = post(url, BodyType::Binary);
+    req.method = "PROPFIND".parse().unwrap();
+    req.binary_body = nyawit_core::domain::request::BinaryBody {
+        file_name: Some("blob.bin".into()),
+        data: Some(general_purpose::STANDARD.encode([0u8, 159, 146, 150, 255])),
+        mime_type: Some("application/x-blob".into()),
+    };
+    send_to_test_server(&req).await;
+    let captured = captured.join().unwrap();
+    assert!(
+        captured.head.starts_with("PROPFIND / HTTP/1.1"),
+        "{}",
+        captured.head
+    );
+    assert_eq!(captured.header("content-type"), ["application/x-blob"]);
+    assert_eq!(captured.body, [0u8, 159, 146, 150, 255]);
+}
+
+#[tokio::test]
+async fn a_binary_body_without_a_picked_file_fails_before_sending() {
+    let mut req = post("http://127.0.0.1:1/".into(), BodyType::Binary);
+    req.binary_body.file_name = Some("catalog.pdf".into());
+    let response = send(&req).await;
+    let error = response.error.expect("no file picked is an error");
+    assert!(error.contains("catalog.pdf"), "{error}");
+    assert!(error.contains("pick a file"), "{error}");
+}

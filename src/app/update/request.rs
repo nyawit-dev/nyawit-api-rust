@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::app::AppState;
 use crate::app::request_ops::{format_body, send_request};
 use crate::consts::{IMPORT_FILE_LIMIT, PASTE_GUARD_LEN, URL_GUARD_LEN};
-use crate::domain::request::{BodyType, sync_params_from_url, sync_url_from_params};
+use crate::domain::request::{BodyType, HttpMethod, sync_params_from_url, sync_url_from_params};
 use crate::jobs::JobKind;
 use crate::message::{AppMsg, FormatTarget, Message, PickedFile, RequestMsg};
 use crate::services::curl;
@@ -243,7 +243,11 @@ fn send(state: &mut AppState) -> Task<Message> {
     if !tab.is_loading
         && let Some(resp) = tab.response.take()
     {
+        // The same response re-shown (its view refreshed), not a new
+        // run: the previous-run diff base must not become itself.
+        let previous = tab.previous_response.take();
         tab.set_response(resp, timeout_ms);
+        tab.previous_response = previous;
     }
     task
 }
@@ -1068,9 +1072,76 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::MethodChanged(m) => {
             if tab.method != m {
+                tab.custom_method_open = m.is_custom();
+                tab.custom_method_input = if m.is_custom() {
+                    m.as_str().to_owned()
+                } else {
+                    String::new()
+                };
                 tab.method = m;
                 tab.modified = true;
             }
+        }
+        RequestMsg::CustomMethodOpened => {
+            tab.custom_method_open = true;
+            if tab.custom_method_input.is_empty() && tab.method.is_custom() {
+                tab.custom_method_input = tab.method.as_str().to_owned();
+            }
+        }
+        RequestMsg::CustomMethodChanged(text) => {
+            // Kept verbatim while typing; a valid token becomes the
+            // method at once (a standard name typed here becomes that
+            // standard method), an invalid one changes nothing sent.
+            if let Ok(method) = text.trim().parse::<HttpMethod>()
+                && tab.method != method
+            {
+                tab.method = method;
+                tab.modified = true;
+            }
+            tab.custom_method_input = text;
+        }
+        RequestMsg::BinaryPickFile => {
+            let tab_id = tab.id.clone();
+            return Task::perform(
+                async move {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_title("Select file to send as the body")
+                        .pick_file()
+                        .await?;
+                    Some(read_upload(file.path()).await)
+                },
+                move |picked| match picked {
+                    Some(file) => Message::Request(RequestMsg::BinaryFilePicked { tab_id, file }),
+                    None => Message::App(AppMsg::Noop),
+                },
+            );
+        }
+        RequestMsg::BinaryFilePicked { tab_id, file } => {
+            let Some(target) = state.tabs.get_mut(&tab_id) else {
+                return Task::none();
+            };
+            match file {
+                Ok(picked) => {
+                    target.checkpoint(crate::state::tabs::Keeps::Form);
+                    target.binary_body.mime_type = guess_mime(&picked.name);
+                    target.binary_body.file_name = Some(picked.name);
+                    target.binary_body.data = Some(picked.base64);
+                    target.body_type = BodyType::Binary;
+                    target.modified = true;
+                }
+                Err(error) => state.status_message = Some(error),
+            }
+        }
+        RequestMsg::BinaryClear => {
+            if !tab.binary_body.is_empty() {
+                tab.binary_body = Default::default();
+                tab.modified = true;
+            }
+        }
+        RequestMsg::BinaryMimeChanged(text) => {
+            let mime = text.trim();
+            tab.binary_body.mime_type = (!mime.is_empty()).then(|| mime.to_owned());
+            tab.modified = true;
         }
         RequestMsg::TimeoutEdited(text) => {
             // The field's text is kept verbatim; only a parseable value (or
@@ -2213,6 +2284,14 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
             Break
         }
         M::MethodChanged(m) => picked(tab.method != *m, Keeps::Fields),
+        M::CustomMethodChanged(v) => field(&tab.custom_method_input, v, K::CustomMethod),
+        M::BinaryClear => picked(!tab.binary_body.is_empty(), Keeps::Form),
+        M::BinaryMimeChanged(v) => typed(
+            tab.binary_body.mime_type.as_deref().unwrap_or(""),
+            v.trim(),
+            K::BinaryMime,
+            Keeps::Form,
+        ),
         // Coalesced by the field's own text: compare what the input shows,
         // not the parsed value an in-progress entry has not produced yet.
         M::TimeoutEdited(v) => field(&tab.timeout_input, v, K::Timeout),
@@ -3941,6 +4020,7 @@ fn apply_parsed_command(
         body,
         cookies,
         form,
+        binary_file,
         auth: curl_auth,
         mut notes,
     } = parsed;
@@ -3962,6 +4042,7 @@ fn apply_parsed_command(
         tab.body_editor = make_nyawit_editor("", "json");
         tab.graphql_variables_editor = make_nyawit_editor("", "json");
         tab.form_fields.clear();
+        tab.binary_body = Default::default();
         tab.form_viewers.clear();
         tab.auth_type = AuthType::None;
         tab.cookie_string.clear();
@@ -4006,6 +4087,13 @@ fn apply_parsed_command(
         tab.body_editor = make_nyawit_editor(&body, syntax);
     }
 
+    if let Some(file) = binary_file {
+        tab.body_type = BodyType::Binary;
+        tab.binary_body.file_name = Some(file);
+        tab.binary_body.data = None;
+        tab.binary_body.mime_type = content_type.clone();
+    }
+
     let mut uploads = Vec::new();
     if !form.is_empty() {
         tab.body_type = BodyType::FormData;
@@ -4017,7 +4105,7 @@ fn apply_parsed_command(
             .collect();
     }
 
-    let focus = if has_body || !tab.form_fields.is_empty() {
+    let focus = if has_body || !tab.form_fields.is_empty() || tab.body_type == BodyType::Binary {
         Some(RequestTab::Body)
     } else if has_auth {
         Some(RequestTab::Auth)

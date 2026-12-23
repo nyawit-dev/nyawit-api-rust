@@ -99,6 +99,7 @@ const BODY_TYPES: [(BodyType, &str); 6] = [
     (BodyType::FormData, "Form"),
     (BodyType::GraphQL, "GraphQL"),
     (BodyType::File, "File"),
+    (BodyType::Binary, "Binary / File"),
 ];
 
 /// Width of the body-type menu panel.
@@ -241,6 +242,7 @@ pub fn body_type_label(kind: &BodyType) -> String {
         BodyType::FormData => t!("request.body_type.form").to_string(),
         BodyType::GraphQL => "GraphQL".to_owned(),
         BodyType::File => "File".to_owned(),
+        BodyType::Binary => t!("request.body_type.binary").to_string(),
     }
 }
 

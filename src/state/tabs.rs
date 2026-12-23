@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use crate::consts::{BODY_PASTE_LIMIT, VIEWER_PAGE_BYTES, VIEWER_PAGE_LINES};
 use crate::domain::{
     collection::SavedRequest,
-    request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue},
+    request::{ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue},
     response::HttpResponse,
 };
 use crate::jobs::{JobKind, JobManager};
@@ -739,6 +739,15 @@ pub struct RequestTabState {
     /// Live large-transfer progress while sending, for the loading pane.
     pub transfer: Option<nyawit_core::run::TransferProgress>,
     pub transfer_cancel: Option<nyawit_core::run::TransferCancel>,
+    /// The binary/file body (sent when `body_type` is `Binary`).
+    pub binary_body: BinaryBody,
+    /// The custom-method field's text while a custom method is being
+    /// typed; mirrors `method` when it is `Custom`, kept verbatim so an
+    /// in-progress (invalid) entry survives focus changes.
+    pub custom_method_input: String,
+    /// The custom-method field is open ("Custom…" was picked), even
+    /// before a valid method is typed. Runtime-only.
+    pub custom_method_open: bool,
     /// Expanded editors for big form values, by field id. A value too big for
     /// an inline cell gets a preview row; expanding opens one bounded page in
     /// the same code-editor UI as the response viewer, fully editable with
@@ -854,6 +863,11 @@ pub struct RequestTabState {
     pub active_request_tab: crate::message::RequestTab,
     pub active_response_tab: crate::message::ResponseTab,
     pub response: Option<HttpResponse>,
+    /// The response this tab showed before `response`, for diffing the
+    /// current run against the previous one. Runtime-only.
+    pub previous_response: Option<HttpResponse>,
+    /// Table / JSONPath / diff state for the response body pane.
+    pub response_tools: crate::state::response_tools::ResponseTools,
     /// Display strings for `response`, derived when it is set.
     pub response_view: Option<ResponseView>,
     /// The request last put on the wire, for the loading state and the
@@ -999,6 +1013,10 @@ pub enum EditKind {
     Body,
     /// The per-request timeout field.
     Timeout,
+    /// The custom-method field.
+    CustomMethod,
+    /// The binary body's Content-Type field.
+    BinaryMime,
     Description,
     TagInput,
 }
@@ -1088,6 +1106,7 @@ pub struct EditSnapshot {
     tags: Vec<String>,
     network: nyawit_core::domain::network::NetworkSettings,
     form_fields: Option<Vec<FormField>>,
+    binary_body: Option<BinaryBody>,
     body: Option<Box<BodySnapshot>>,
 }
 
@@ -1278,6 +1297,7 @@ impl RequestTabState {
                 file_name: self.body_file_name.clone(),
                 file_mime: self.body_file_mime.clone(),
                 file_tus: self.body_file_tus,
+                binary: self.binary_body.clone(),
             },
             auth: AuthSettings {
                 active: self.auth_type.clone().into(),
@@ -1466,6 +1486,12 @@ impl RequestTabState {
             timeout_ms,
         ));
         self.failure_details_open = false;
+        if let Some(old) = self.response.take()
+            && old.error.is_none()
+        {
+            self.previous_response = Some(old);
+        }
+        self.response_tools.refresh(&resp.body);
         self.response = Some(resp);
     }
 
@@ -1499,6 +1525,9 @@ impl RequestTabState {
             body_file_tus: false,
             transfer: None,
             transfer_cancel: None,
+            binary_body: BinaryBody::default(),
+            custom_method_input: String::new(),
+            custom_method_open: false,
             form_viewers: std::collections::HashMap::new(),
             auth_type: AuthType::None,
             bearer_token: String::new(),
@@ -1578,6 +1607,8 @@ impl RequestTabState {
             gql_sub: GqlSubState::default(),
             grpc: GrpcState::default(),
             response: None,
+            previous_response: None,
+            response_tools: crate::state::response_tools::ResponseTools::default(),
             response_view: None,
             sent: None,
             failure_details_open: false,
@@ -1673,6 +1704,11 @@ impl RequestTabState {
     /// performs into the existing editor so the cursor survives.
     pub fn set_url(&mut self, url: String) {
         self.url = url;
+        self.custom_method_input = if self.method.is_custom() {
+            self.method.as_str().to_owned()
+        } else {
+            String::new()
+        };
         self.url_editor = text_editor::Content::with_text(&self.url);
     }
 
@@ -1748,6 +1784,7 @@ impl RequestTabState {
             tags: self.tags.clone(),
             network: self.network.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
+            binary_body: (keeps != Keeps::Fields).then(|| self.binary_body.clone()),
             body: (keeps == Keeps::Body).then(|| {
                 Box::new(BodySnapshot {
                     text: self.body_editor.content(),
@@ -1768,6 +1805,9 @@ impl RequestTabState {
         let form_fields = s
             .form_fields
             .map(|form| replace(&mut self.form_fields, form));
+        let binary_body = s
+            .binary_body
+            .map(|binary| replace(&mut self.binary_body, binary));
         if form_fields.is_some() {
             self.resync_form_viewers();
         }
@@ -1865,6 +1905,7 @@ impl RequestTabState {
             tags: replace(&mut self.tags, s.tags),
             network: replace(&mut self.network, s.network),
             form_fields,
+            binary_body,
             body,
         };
         self.url_editor = text_editor::Content::with_text(&self.url);
@@ -2253,6 +2294,13 @@ impl RequestTabState {
             body_file_mime: req.body_file_mime.clone(),
             body_file_size: std::fs::metadata(&req.body_file_path).ok().map(|m| m.len()),
             body_file_tus: req.body_file_tus,
+            binary_body: req.binary_body.clone(),
+            custom_method_input: if req.method.is_custom() {
+                req.method.as_str().to_owned()
+            } else {
+                String::new()
+            },
+            custom_method_open: req.method.is_custom(),
             auth_type: req.auth_type.clone(),
             bearer_token: req.bearer_token.clone(),
             basic_user: req.basic_user.clone(),
@@ -2374,6 +2422,8 @@ impl RequestTabState {
         self.active_request_tab = old.active_request_tab;
         self.active_response_tab = old.active_response_tab;
         self.response = old.response;
+        self.previous_response = old.previous_response;
+        self.response_tools = old.response_tools;
         self.response_view = old.response_view;
         self.sent = old.sent;
         self.failure_details_open = old.failure_details_open;
@@ -2442,6 +2492,7 @@ impl RequestTabState {
             body_file_mime,
             body_file_size,
             body_file_tus,
+            binary_body,
             auth_type,
             bearer_token,
             basic_user,
@@ -2547,6 +2598,12 @@ impl RequestTabState {
                 docs: "",
             }
         };
+        let custom_method_open = method.is_custom();
+        let custom_method_input = if custom_method_open {
+            method.as_str().to_owned()
+        } else {
+            String::new()
+        };
         let mut tab = Self {
             id,
             title,
@@ -2560,6 +2617,9 @@ impl RequestTabState {
             body_file_mime,
             body_file_size,
             body_file_tus,
+            binary_body,
+            custom_method_input,
+            custom_method_open,
             auth_type,
             bearer_token,
             basic_user,
@@ -3411,6 +3471,8 @@ pub struct TabSnapshot {
     pub body_file_size: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub body_file_tus: bool,
+    #[serde(default, skip_serializing_if = "BinaryBody::is_empty")]
+    pub binary_body: BinaryBody,
     pub auth_type: AuthType,
     pub bearer_token: String,
     pub basic_user: String,
@@ -3597,6 +3659,9 @@ impl From<&RequestTabState> for TabSnapshot {
             body_file_tus,
             transfer: _,
             transfer_cancel: _,
+            binary_body,
+            custom_method_input: _,
+            custom_method_open: _,
             form_viewers: _,
             auth_type,
             bearer_token,
@@ -3672,6 +3737,8 @@ impl From<&RequestTabState> for TabSnapshot {
             active_request_tab,
             active_response_tab,
             response: _,
+            previous_response: _,
+            response_tools: _,
             response_view: _,
             sent: _,
             failure_details_open: _,
@@ -3735,6 +3802,7 @@ impl From<&RequestTabState> for TabSnapshot {
             body_file_mime: body_file_mime.clone(),
             body_file_size: *body_file_size,
             body_file_tus: *body_file_tus,
+            binary_body: binary_body.clone(),
             auth_type: auth_type.clone(),
             bearer_token: bearer_token.clone(),
             basic_user: basic_user.clone(),

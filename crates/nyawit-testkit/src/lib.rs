@@ -197,6 +197,7 @@ pub fn every_body_type() -> Vec<BodyType> {
         BodyType::FormData,
         BodyType::GraphQL,
         BodyType::File,
+        BodyType::Binary,
     ];
     for b in &all {
         match b {
@@ -205,7 +206,8 @@ pub fn every_body_type() -> Vec<BodyType> {
             | BodyType::Text
             | BodyType::FormData
             | BodyType::GraphQL
-            | BodyType::File => {}
+            | BodyType::File
+            | BodyType::Binary => {}
         }
     }
     all.to_vec()
@@ -251,6 +253,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         api_key_value: String::new(),
         api_key_location: ApiKeyLocation::Header,
         form_data_fields: Vec::new(),
+        binary_body: Default::default(),
         cookie_string: String::new(),
         cookies: Vec::new(),
         jwt_secret: String::new(),
@@ -373,6 +376,7 @@ pub fn full_saved_request() -> SavedRequest {
         api_key_value: "key-456".into(),
         api_key_location: ApiKeyLocation::Query,
         form_data_fields: form_fields(),
+        binary_body: Default::default(),
         cookie_string: "session=abc; theme=dark".into(),
         cookies: vec![
             kv("c-session", "session", "abc", true),
@@ -720,5 +724,7 @@ pub fn history_entry() -> HistoryEntry {
         duration_ms: 87,
         request,
         omitted: Vec::new(),
+        response_status_text: "Created".into(),
+        response_body: "{\"id\": 42}".into(),
     }
 }

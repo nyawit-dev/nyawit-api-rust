@@ -22,7 +22,20 @@ pub struct HistoryEntry {
     /// What was left out of `request` for its size.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted: Vec<OmittedPart>,
+    /// The response body as received (text only; empty for binary or
+    /// failed sends and for entries written before this field existed),
+    /// so a later response can be diffed against this run. Capped by
+    /// [`HISTORY_RESPONSE_LIMIT`] when recorded.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub response_body: String,
+    /// The response status text ("OK"), beside `status`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub response_status_text: String,
 }
+
+/// Response bodies larger than this many bytes are truncated in history
+/// (the diff view says so via the stored length).
+pub const HISTORY_RESPONSE_LIMIT: usize = 1024 * 1024;
 
 /// Request content left out of a history entry, and how large it was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +50,8 @@ pub enum OmittedContent {
     Body,
     /// The file of the form field with this key.
     FormFile(String),
+    /// The binary/file body.
+    BinaryBody,
 }
 
 impl HistoryEntry {
@@ -51,13 +66,38 @@ impl HistoryEntry {
             duration_ms,
             request,
             omitted: Vec::new(),
+            response_body: String::new(),
+            response_status_text: String::new(),
         }
+    }
+
+    /// Records the response this run got, for diffing a later response
+    /// against it. The body is truncated to [`HISTORY_RESPONSE_LIMIT`]
+    /// bytes on a char boundary.
+    pub fn with_response(mut self, status_text: &str, body: &str) -> Self {
+        self.response_status_text = status_text.to_owned();
+        self.response_body = if body.len() > HISTORY_RESPONSE_LIMIT {
+            let mut end = HISTORY_RESPONSE_LIMIT;
+            while !body.is_char_boundary(end) {
+                end -= 1;
+            }
+            body[..end].to_owned()
+        } else {
+            body.to_owned()
+        };
+        self
     }
 
     /// Whether the request carries a body or form file larger than `limit`
     /// bytes, which [`omit_large_parts`](Self::omit_large_parts) would drop.
     pub fn has_large_parts(&self, limit: usize) -> bool {
         self.request.body.len() > limit
+            || self
+                .request
+                .binary_body
+                .data
+                .as_deref()
+                .is_some_and(|d| decoded_len(d) > limit)
             || self.request.form_data_fields.iter().any(|f| {
                 f.file_data
                     .as_deref()
@@ -75,6 +115,17 @@ impl HistoryEntry {
             self.omitted.push(OmittedPart {
                 what: OmittedContent::Body,
                 bytes: body as u64,
+            });
+        }
+        if let Some(data) = self
+            .request
+            .binary_body
+            .data
+            .take_if(|data| decoded_len(data) > limit)
+        {
+            self.omitted.push(OmittedPart {
+                what: OmittedContent::BinaryBody,
+                bytes: decoded_len(&data) as u64,
             });
         }
         for field in &mut self.request.form_data_fields {
@@ -155,6 +206,26 @@ mod tests {
             })
             .collect();
         HistoryEntry::new(request, 200, 1)
+    }
+
+    #[test]
+    fn a_recorded_response_is_kept_for_diffing_and_capped() {
+        let recorded = entry("", &[]).with_response("OK", "{\"a\":1}");
+        assert_eq!(recorded.response_status_text, "OK");
+        assert_eq!(recorded.response_body, "{\"a\":1}");
+        let big = "x".repeat(HISTORY_RESPONSE_LIMIT + 10);
+        let capped = entry("", &[]).with_response("OK", &big);
+        assert_eq!(capped.response_body.len(), HISTORY_RESPONSE_LIMIT);
+    }
+
+    #[test]
+    fn an_oversized_binary_body_is_left_out_of_history() {
+        let mut e = entry("", &[]);
+        e.request.binary_body.data = Some("QUJDREVGRw==".into()); // 7 bytes
+        assert!(e.has_large_parts(5));
+        e.omit_large_parts(5);
+        assert!(e.request.binary_body.data.is_none());
+        assert_eq!(e.omitted[0].what, OmittedContent::BinaryBody);
     }
 
     #[test]

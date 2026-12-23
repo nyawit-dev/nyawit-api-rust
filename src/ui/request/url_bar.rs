@@ -90,7 +90,13 @@ pub fn view<'a>(
     // width leaves no room to shrink into. No expanded-URL preview line:
     // `{{variables}}` are coloured in the field itself instead.
     if !ws && !sse && !grpc {
-        outer = outer.push(container(timeout_field(tab, t)).padding(Padding {
+        let mut under = row![timeout_field(tab, t)]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center);
+        if tab.custom_method_open || tab.method.is_custom() {
+            under = under.push(custom_method_field(tab, t));
+        }
+        outer = outer.push(container(under).padding(Padding {
             top: 0.0,
             right: SPACE_LG,
             bottom: SPACE_MD,
@@ -240,9 +246,63 @@ fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Mes
             .into()
         })
         .collect();
+    if tab.method.is_custom() {
+        entries.push(
+            Item::new(
+                tab.method.as_str().to_owned(),
+                Message::Request(RequestMsg::CustomMethodOpened),
+            )
+            .styled(t.on_raised.methods.for_method(tab.method.as_str()), MONO)
+            .checked(true)
+            .into(),
+        );
+    }
+    entries.push(
+        Item::new("Custom…", Message::Request(RequestMsg::CustomMethodOpened))
+            .checked(tab.custom_method_open && !tab.method.is_custom())
+            .into(),
+    );
     entries.push(Entry::Separator);
     entries.extend(protocol_entries(tab));
     entries
+}
+
+/// The custom-method field, under the URL bar while it is open: type any
+/// method token (`PROPFIND`, `PURGE`, `QUERY`, …); a valid one becomes
+/// the method at once, an invalid one is named and nothing is sent with it.
+fn custom_method_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let input = &tab.custom_method_input;
+    let valid = input.trim().parse::<HttpMethod>().is_ok();
+    let hint: Element<'a, Message> = if input.trim().is_empty() {
+        text("Any HTTP method token, e.g. PROPFIND, PURGE, QUERY")
+            .size(TEXT_SM)
+            .color(t.text_subtle)
+            .into()
+    } else if valid {
+        text(format!("Sends as {}", input.trim().to_ascii_uppercase()))
+            .size(TEXT_SM)
+            .color(t.status.success)
+            .into()
+    } else {
+        text("Not a valid method: letters, digits and -._~ only, no spaces")
+            .size(TEXT_SM)
+            .color(t.status.error)
+            .into()
+    };
+    row![
+        text("Method").size(TEXT_SM).color(t.text_muted),
+        text_input("PROPFIND", input)
+            .on_input(|v: String| Message::Request(RequestMsg::CustomMethodChanged(v)))
+            .font(MONO)
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .width(Length::Fixed(160.0))
+            .style(move |_, s| field::field_on(t, s, Surface::Canvas)),
+        hint,
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The protocol kinds, for switching this tab between HTTP, WebSocket,

@@ -852,6 +852,12 @@ fn body_shape<'a>(req: &ResolvedRequest<'a>) -> Result<BodyShape<'a>, String> {
             }
         }
         ResolvedBody::File { path, .. } => BodyShape::File(path.clone()),
+        ResolvedBody::Binary { .. } => {
+            return Err(
+                "Generate Code doesn't support binary/file bodies yet; the cURL export does (--data-binary @file)."
+                    .to_owned(),
+            );
+        }
         ResolvedBody::Form(fields) => {
             if is_multipart_form(fields) {
                 BodyShape::Multipart(fields.clone())

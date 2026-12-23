@@ -1635,3 +1635,165 @@ fn oauth_screenshot() {
         eprintln!("OAUTH SHOT {} -> {}", name, path.display());
     }
 }
+/// Screenshots of the advanced response views (table, JSONPath, diff) and
+/// the custom-method + binary-body request surface, written as PNGs to
+/// `NYAWIT_SHOTS_DIR` (default `~/workspace/proactivity/nyawit-plan-response2/shots`).
+///
+/// `cargo test --bin nyawit app::boot::bench::response_tools_shots -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "screenshot capture: writes PNGs for review"]
+fn response_tools_shots() {
+    use crate::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
+    use crate::domain::request::{BinaryBody, HttpMethod};
+    use crate::state::response_tools::{BodyViewMode, DiffSource};
+
+    load_fonts();
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        UI_FONT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    )) else {
+        eprintln!("SHOTS SKIP no software renderer");
+        return;
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    let scratch = Scratch::fresh("response-tools-shots");
+    let mut state = super::load(scratch.path());
+
+    let current = r#"{
+  "data": [
+    {"id": 1, "name": "Sawit Emas", "price": 8.95, "stock": 120, "active": true},
+    {"id": 2, "name": "Batu Bara", "price": 12.99, "stock": 45, "active": true},
+    {"id": 3, "name": "Karet Alam", "price": 8.99, "stock": 0, "active": false},
+    {"id": 4, "name": "Kopi Robusta", "price": 21.50, "stock": 78, "active": true}
+  ],
+  "total": 4
+}"#;
+    let example_body = r#"{
+  "data": [
+    {"id": 1, "name": "Sawit Emas", "price": 7.95, "stock": 140, "active": true},
+    {"id": 2, "name": "Batu Bara", "price": 12.99, "stock": 45, "active": true},
+    {"id": 3, "name": "Karet Alam", "price": 8.99, "stock": 12, "active": true}
+  ],
+  "total": 3
+}"#;
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.title = "Products".into();
+        tab.method = HttpMethod::Custom("PROPFIND".into());
+        tab.custom_method_input = "PROPFIND".into();
+        tab.custom_method_open = true;
+        tab.set_url("https://api.example.com/v1/products".into());
+        tab.revealed = true;
+        tab.body_type = BodyType::Binary;
+        tab.binary_body = BinaryBody {
+            file_name: Some("catalog.pdf".into()),
+            data: Some("JVBERi0xLjQ=".into()),
+            mime_type: Some("application/pdf".into()),
+        };
+        tab.active_request_tab = RequestTab::Body;
+        tab.examples = vec![RequestExample {
+            name: "Success".into(),
+            description: String::new(),
+            request: ExampleRequest {
+                method: HttpMethod::Get,
+                url: "https://api.example.com/v1/products".into(),
+                ..ExampleRequest::default()
+            },
+            response: ExampleResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body_type: "json".into(),
+                body: example_body.into(),
+                ..ExampleResponse::default()
+            },
+        }];
+        tab.previous_response = Some(HttpResponse {
+            status: 200,
+            status_text: "OK".into(),
+            body: example_body.into(),
+            ..HttpResponse::default()
+        });
+        tab.set_response(
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body: current.into(),
+                body_size: current.len(),
+                duration_ms: 42,
+                headers: [("content-type".into(), "application/json".into())]
+                    .into_iter()
+                    .collect(),
+                ..HttpResponse::default()
+            },
+            30_000,
+        );
+        tab.set_viewer_content(current.into(), true);
+        tab.viewer_processing = false;
+    }
+    state.history = vec![nyawit_core::domain::history::HistorySummary {
+        id: "shot-history".into(),
+        timestamp: 0,
+        method: "GET".into(),
+        url: "https://api.example.com/v1/products".into(),
+        status: 200,
+        duration_ms: 40,
+    }];
+
+    let dir = std::env::var_os("NYAWIT_SHOTS_DIR").map_or_else(
+        || {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("workspace/proactivity/nyawit-plan-response2/shots")
+        },
+        PathBuf::from,
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut shoot = |state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(
+            pixels.len(),
+            (VIS_W * VIS_H * 4) as usize,
+            "screenshot for {name} returned {} bytes",
+            pixels.len()
+        );
+        let path = dir.join(name);
+        image::save_buffer(&path, &pixels, VIS_W, VIS_H, image::ColorType::Rgba8).unwrap();
+        eprintln!("SHOT {name} -> {}", path.display());
+    };
+
+    // 1. Custom method + binary body (request pane), plain response body.
+    shoot(&state, "01-custom-method-binary-body.png");
+
+    // 2. Table view.
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.response_tools.mode = BodyViewMode::Table;
+        tab.response_tools.refresh(current);
+    }
+    shoot(&state, "02-response-table.png");
+
+    // 3. JSONPath filter view.
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.response_tools.mode = BodyViewMode::Query;
+        tab.response_tools.query = "$.data[?(@.price < 10)].name".into();
+        tab.response_tools.refresh(current);
+    }
+    shoot(&state, "03-response-jsonpath.png");
+
+    // 4. Diff against the saved example.
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.response_tools.mode = BodyViewMode::Diff;
+        tab.response_tools.diff_source = Some(DiffSource::Example(0));
+        tab.response_tools.diff_base =
+            Some(("Example · Success · 200 OK".into(), example_body.into()));
+        tab.response_tools.refresh(current);
+    }
+    shoot(&state, "04-response-diff-example.png");
+}

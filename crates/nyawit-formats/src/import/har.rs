@@ -27,7 +27,7 @@ use nyawit_core::domain::{
     collection::{Collection, SavedRequest},
     group::ImportedCollection,
     request::{
-        BodyType, FormField, FormFieldType, HttpMethod, KeyValue, reconcile_url_params,
+        BinaryBody, BodyType, FormField, FormFieldType, HttpMethod, KeyValue, reconcile_url_params,
         sync_params_from_url,
     },
 };
@@ -138,7 +138,7 @@ fn convert(request: &Value, collection_id: &str, unknown_methods: &mut usize) ->
         reconcile_url_params(&format!("{base}{fragment}"), &query)
     };
 
-    let (body_type, body, form_data_fields) = body_of(request.get("postData"));
+    let (body_type, body, form_data_fields, binary_body) = body_of(request.get("postData"));
 
     let mut req = SavedRequest::new_in(collection_id.to_owned(), request_name(&method, &url));
     req.method = method;
@@ -155,6 +155,7 @@ fn convert(request: &Value, collection_id: &str, unknown_methods: &mut usize) ->
     req.body_type = body_type;
     req.body = body;
     req.form_data_fields = form_data_fields;
+    req.binary_body = binary_body;
     req
 }
 
@@ -177,9 +178,14 @@ fn request_name(method: &HttpMethod, url: &str) -> String {
 }
 
 /// `(body type, body text, form fields)` for a HAR `postData`.
-fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>) {
+fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>, BinaryBody) {
     let Some(post_data) = post_data.filter(|p| p.is_object()) else {
-        return (BodyType::None, String::new(), Vec::new());
+        return (
+            BodyType::None,
+            String::new(),
+            Vec::new(),
+            BinaryBody::default(),
+        );
     };
     let mime = text_field(post_data, "mimeType")
         .unwrap_or_default()
@@ -192,7 +198,7 @@ fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>) {
     let params = post_data.get("params").and_then(Value::as_array);
 
     if mime.contains("graphql") {
-        (BodyType::GraphQL, text, Vec::new())
+        (BodyType::GraphQL, text, Vec::new(), BinaryBody::default())
     } else if mime.contains("x-www-form-urlencoded") {
         // Like a Postman `urlencoded` body, Nyawit API sends a form with
         // no file fields in this encoding, so the fields are kept as such.
@@ -219,7 +225,7 @@ fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>) {
         } else {
             BodyType::FormData
         };
-        (kind, String::new(), fields)
+        (kind, String::new(), fields, BinaryBody::default())
     } else if mime.contains("multipart/form-data") {
         // Without its params a raw multipart payload sends nothing useful
         // as text, so it imports as no body rather than a wrong one.
@@ -240,13 +246,29 @@ fn body_of(post_data: Option<&Value>) -> (BodyType, String, Vec<FormField>) {
         } else {
             BodyType::FormData
         };
-        (kind, String::new(), fields)
+        (kind, String::new(), fields, BinaryBody::default())
+    } else if text_field(post_data, "encoding").as_deref() == Some("base64") && !text.is_empty() {
+        (
+            BodyType::Binary,
+            String::new(),
+            Vec::new(),
+            BinaryBody {
+                file_name: None,
+                data: Some(text),
+                mime_type: (!mime.is_empty()).then_some(mime),
+            },
+        )
     } else if text.is_empty() {
-        (BodyType::None, String::new(), Vec::new())
+        (
+            BodyType::None,
+            String::new(),
+            Vec::new(),
+            BinaryBody::default(),
+        )
     } else if mime.contains("json") || (mime.is_empty() && is_json_document(&text)) {
-        (BodyType::Json, text, Vec::new())
+        (BodyType::Json, text, Vec::new(), BinaryBody::default())
     } else {
-        (BodyType::Text, text, Vec::new())
+        (BodyType::Text, text, Vec::new(), BinaryBody::default())
     }
 }
 
@@ -422,6 +444,13 @@ fn export_post_data(req: &SavedRequest) -> Option<Value> {
             "text": req.body_file_path,
         })),
         BodyType::FormData => export_form(req),
+        BodyType::Binary => req.binary_body.data.as_ref().map(|data| {
+            json!({
+                "mimeType": req.binary_body.mime_type.as_deref().unwrap_or("application/octet-stream"),
+                "text": data,
+                "encoding": "base64",
+            })
+        }),
         BodyType::Json | BodyType::Text | BodyType::GraphQL => None,
     }
 }

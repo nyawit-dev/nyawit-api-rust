@@ -23,8 +23,8 @@ use nyawit_core::domain::{
     environment::{AppEnvironment, EnvVarMeta},
     group::ImportedCollection,
     request::{
-        ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
-        reconcile_url_params,
+        ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, FormFieldType, HttpMethod,
+        KeyValue, reconcile_url_params,
     },
 };
 
@@ -881,21 +881,19 @@ pub fn request_of(
         ));
         return None;
     }
+    // The method block is named for the method (`get { … }`,
+    // `propfind { … }` for a custom one) and holds the url row; the
+    // other blocks never do.
     let method_block = blocks.iter().find(|block| {
-        matches!(
-            block.name.as_str(),
-            "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
-        )
+        HttpMethod::is_valid_token(&block.name)
+            && dictionary(&block.text)
+                .iter()
+                .any(|(key, _, _)| key == "url")
     })?;
-    let method = match method_block.name.as_str() {
-        "post" => HttpMethod::Post,
-        "put" => HttpMethod::Put,
-        "patch" => HttpMethod::Patch,
-        "delete" => HttpMethod::Delete,
-        "head" => HttpMethod::Head,
-        "options" => HttpMethod::Options,
-        _ => HttpMethod::Get,
-    };
+    let method = method_block
+        .name
+        .parse::<HttpMethod>()
+        .unwrap_or(HttpMethod::Get);
     let method_rows = dictionary(&method_block.text);
     let url = dict_get(&method_rows, "url").unwrap_or_default().to_owned();
     let body_kind = dict_get(&method_rows, "body").unwrap_or("none").to_owned();
@@ -1037,6 +1035,11 @@ pub fn request_of(
                         _ => {}
                     }
                 }
+            req.binary_body = BinaryBody {
+                file_name: (!req.body_file_name.is_empty()).then(|| req.body_file_name.clone()),
+                data: None,
+                mime_type: (!req.body_file_mime.is_empty()).then(|| req.body_file_mime.clone()),
+            };
             }
         }
         _ => {}
@@ -1161,19 +1164,10 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     .unwrap_or_default()
                     .to_owned(),
                 request: ExampleRequest {
-                    method: match dict_get(&request_rows, "method")
+                    method: dict_get(&request_rows, "method")
                         .unwrap_or("get")
-                        .to_ascii_lowercase()
-                        .as_str()
-                    {
-                        "post" => HttpMethod::Post,
-                        "put" => HttpMethod::Put,
-                        "patch" => HttpMethod::Patch,
-                        "delete" => HttpMethod::Delete,
-                        "head" => HttpMethod::Head,
-                        "options" => HttpMethod::Options,
-                        _ => HttpMethod::Get,
-                    },
+                        .parse::<HttpMethod>()
+                        .unwrap_or(HttpMethod::Get),
                     url: dict_get(&request_rows, "url")
                         .unwrap_or_default()
                         .to_owned(),
@@ -1188,6 +1182,7 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     body_type: match mode {
                         "json" => BodyType::Json,
                         "graphql" => BodyType::GraphQL,
+                        "file" => BodyType::Binary,
                         "none" | "" => BodyType::None,
                         _ => BodyType::Text,
                     },
@@ -1270,6 +1265,36 @@ settings {
   timeout: 5000
 }
 "#;
+
+    #[test]
+    fn a_custom_method_block_and_file_body_import() {
+        let text = "meta {
+  name: Upload
+  type: http
+  seq: 1
+}
+
+propfind {
+  url: https://x.io/files
+  body: file
+  auth: none
+}
+
+body:file {
+  file: @file(catalog.pdf)
+  content-type: application/pdf
+}
+";
+        let outcome = import(text).expect("imports");
+        let req = &outcome.collections[0].requests[0];
+        assert_eq!(req.method.as_str(), "PROPFIND");
+        assert_eq!(req.body_type, BodyType::Binary);
+        assert_eq!(req.binary_body.file_name.as_deref(), Some("catalog.pdf"));
+        assert_eq!(
+            req.binary_body.mime_type.as_deref(),
+            Some("application/pdf")
+        );
+    }
 
     #[test]
     fn a_request_file_reads_with_no_id_anywhere() {

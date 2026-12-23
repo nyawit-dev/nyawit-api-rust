@@ -29,6 +29,9 @@ pub struct ParsedCurl {
     /// form-encoded, so decoding `+` or `%2B` would corrupt base64 values.
     pub cookies: Vec<(String, String)>,
     pub form: Vec<CurlForm>,
+    /// The file a `--data-binary @file` / `-T file` body reads, as
+    /// written; its bytes are not loaded, so it is picked again in Body.
+    pub binary_file: Option<String>,
     /// `--digest` / `--ntlm` / `--aws-sigv4` with their `-u` credentials:
     /// schemes that sign or answer a challenge instead of sending a
     /// header, so they cannot ride in `header`.
@@ -159,6 +162,7 @@ struct Builder {
     bearer: Option<String>,
     body: Option<String>,
     body_source: Option<BodySource>,
+    binary_file: Option<String>,
     cookies: Cookies,
     form: Vec<CurlForm>,
     notes: Vec<String>,
@@ -187,7 +191,17 @@ impl Builder {
             "cookie" => self.cookie(&value),
             "user" => self.basic = Some(value),
             "oauth2-bearer" => self.bearer = Some(value),
-            "data" | "data-ascii" | "data-binary" => match value.strip_prefix('@') {
+            "data-binary" => match value.strip_prefix('@') {
+                Some(file) if file != "-" => {
+                    self.binary_file = Some(file.to_owned());
+                    self.note(format!(
+                        "The binary body file {file} wasn't loaded — pick it in Body."
+                    ));
+                }
+                Some(file) => self.note_file_body(file),
+                None => self.append_data(&value, BodySource::Data),
+            },
+            "data" | "data-ascii" => match value.strip_prefix('@') {
                 Some(file) => self.note_file_body(file),
                 None => self.append_data(&value, BodySource::Data),
             },
@@ -210,7 +224,10 @@ impl Builder {
             "head" => self.head = true,
             "upload-file" => {
                 self.upload = true;
-                self.note(format!("The upload file {value} wasn't loaded — add it in Body."));
+                self.binary_file = Some(value.clone());
+                self.note(format!(
+                    "The upload file {value} wasn't loaded — pick it in Body."
+                ));
             }
             "insecure" => self.note(
                 "-k: certificate checks stay on. Turn on \"Accept invalid certificates\" in Settings if the server needs it."
@@ -454,7 +471,8 @@ impl Builder {
             }
         }
 
-        let has_payload = self.body.is_some() || !self.form.is_empty();
+        let has_payload =
+            self.body.is_some() || !self.form.is_empty() || self.binary_file.is_some();
         let method = self.method.take().unwrap_or_else(|| {
             let method = if self.head {
                 "HEAD"
@@ -510,6 +528,7 @@ impl Builder {
             body: self.body,
             cookies: self.cookies.pairs,
             form: self.form,
+            binary_file: self.binary_file,
             auth,
             notes: self.notes,
         }
