@@ -42,6 +42,7 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
             message,
             Message::App(
                 crate::message::AppMsg::BootLoaded
+                    | crate::message::AppMsg::BruScanFinished(_)
                     | crate::message::AppMsg::SpinnerTick
                     | crate::message::AppMsg::WindowCloseRequested(_)
                     | crate::message::AppMsg::McpServerStarted(_)
@@ -76,11 +77,23 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
         state.chrome.variable_hover = None;
     }
     let dirty = marks_session_dirty(&message);
+    if affects_tree(&message) {
+        state
+            .tree_generation
+            .set(state.tree_generation.get().wrapping_add(1));
+    }
     let before = (state.tabs.active, state.tabs.tabs.len());
     let status_before = state.status_message.clone();
     #[cfg(feature = "self-update")]
     let update_before = update_notice(&state.update);
     let task = dispatch(state, message);
+    // A response landing under an open find bar owes a background
+    // scan of the new body; spawn it here so no landing path scans
+    // synchronously or forgets.
+    let task = Task::batch([task, response::pending_scan_tasks(state)]);
+    state
+        .tabs
+        .enforce_memory_budget(crate::state::tabs::TAB_RESPONSE_BUDGET_BYTES);
     collect_notifications(state, status_before.as_deref());
     #[cfg(feature = "self-update")]
     if let Some(notice) = update_notice(&state.update).filter(|n| Some(n) != update_before.as_ref())
@@ -157,6 +170,60 @@ fn update_notice(update: &super::UpdateState) -> Option<String> {
     }
 }
 
+/// Whether `message` can change the collections tree rows. Deliberately
+/// conservative — everything not plainly transient counts — because a
+/// spurious bump only rebuilds the rows once, while a missed one leaves
+/// stale rows on screen. The win is the common case: view builds
+/// between messages (frames, hovers, scrolls, spinner ticks, typing in
+/// editors) reuse the cached rows instead of hashing the whole
+/// workspace to prove nothing changed.
+fn affects_tree(message: &Message) -> bool {
+    !matches!(
+        message,
+        Message::Window(_)
+            | Message::ModifiersChanged(_)
+            | Message::Palette(_)
+            | Message::Layout(_)
+            | Message::App(
+                crate::message::AppMsg::SpinnerTick
+                    | crate::message::AppMsg::MenuToggled(_)
+                    | crate::message::AppMsg::MenuDismissed
+                    | crate::message::AppMsg::TabStripScrolled { .. }
+                    | crate::message::AppMsg::ToggleVersionPanel
+                    | crate::message::AppMsg::ToggleNotificationsPanel
+                    | crate::message::AppMsg::CloseStatusPanels
+                    | crate::message::AppMsg::ClearNotifications
+                    | crate::message::AppMsg::DismissStatus(_)
+                    | crate::message::AppMsg::FocusNextField
+                    | crate::message::AppMsg::FocusPreviousField
+                    | crate::message::AppMsg::McpServerStarted(_)
+                    | crate::message::AppMsg::McpServerStopped
+                    | crate::message::AppMsg::McpScreenshotReady { .. }
+            )
+            | Message::Response(
+                crate::message::ResponseMsg::SearchOpen
+                    | crate::message::ResponseMsg::SearchClose
+                    | crate::message::ResponseMsg::SearchQueryChanged(_)
+                    | crate::message::ResponseMsg::SearchSettled { .. }
+                    | crate::message::ResponseMsg::SearchScanned { .. }
+                    | crate::message::ResponseMsg::SearchToggleCase
+                    | crate::message::ResponseMsg::SearchNext
+                    | crate::message::ResponseMsg::SearchPrev
+                    | crate::message::ResponseMsg::ViewerEdited(_)
+                    | crate::message::ResponseMsg::ViewerPagePrev
+                    | crate::message::ResponseMsg::ViewerPageNext
+                    | crate::message::ResponseMsg::ConsoleEdited(_)
+            )
+            | Message::Sidebar(
+                crate::message::SidebarMsg::ItemPressed(_)
+                    | crate::message::SidebarMsg::ItemDragStarted(_)
+                    | crate::message::SidebarMsg::ItemDragHover { .. }
+                    | crate::message::SidebarMsg::ItemDragLeave(_)
+                    | crate::message::SidebarMsg::TreeScrolled(_)
+            )
+    )
+}
+
 /// Whether `message` changes persisted session state, i.e. whether a
 /// manual save (or the exit flush) would write anything new. Transient UI
 /// (manual-save ticks, spinner frames, read-only viewer navigation) must
@@ -194,6 +261,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick
                 | crate::message::AppMsg::BootLoaded
+                | crate::message::AppMsg::BruScanFinished(_)
                 | crate::message::AppMsg::WorkspaceFilesChanged { .. }
                 | crate::message::AppMsg::McpServerStarted(_)
                 | crate::message::AppMsg::McpServerStopped
@@ -221,6 +289,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::ResponseMsg::SearchClose
                 | crate::message::ResponseMsg::SearchQueryChanged(_)
                 | crate::message::ResponseMsg::SearchSettled { .. }
+                | crate::message::ResponseMsg::SearchScanned { .. }
                 | crate::message::ResponseMsg::SearchToggleCase
                 | crate::message::ResponseMsg::SearchNext
                 | crate::message::ResponseMsg::SearchPrev

@@ -839,6 +839,14 @@ pub enum ResponseMsg {
         tab_id: String,
         edit: u64,
     },
+    /// A background scan of a large body finished (see
+    /// `BodySearch::claim_scan`); stale edits are dropped.
+    SearchScanned {
+        tab_id: String,
+        edit: u64,
+        matches: Vec<std::ops::Range<usize>>,
+        capped: bool,
+    },
     SearchToggleCase,
     /// Enter / F3 and Shift+Enter / Shift+F3: step matches, wrapping.
     SearchNext,
@@ -1491,6 +1499,10 @@ pub enum AppMsg {
     /// `boot::take_boot_result` (it is neither `Clone` nor `Debug`, so it
     /// cannot ride in the message itself).
     BootLoaded,
+    /// The background startup scan for legacy `.bru` folders finished:
+    /// non-empty raises the migration dialog before anything loads,
+    /// empty starts the background workspace load.
+    BruScanFinished(Vec<crate::state::workspaces::BruFolderSummary>),
     /// The background search index finished scanning request metadata;
     /// the palette searches it beside the requests already in memory.
     IndexReady(Vec<crate::app::lazy::IndexEntry>),

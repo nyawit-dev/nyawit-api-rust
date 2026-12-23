@@ -9,6 +9,90 @@ use crate::{
 
 use super::AppState;
 
+/// Filesystem-derived inputs of [`subscription`], cached across calls.
+/// iced asks for the subscription on every frame; uncached, that read
+/// and YAML-parsed `workspace.yml`, re-read an environment variable and
+/// rebuilt the deduplicated watcher-root set (cloning every folder
+/// path) sixty times a second.
+#[derive(Default)]
+pub(crate) struct SubscriptionCache {
+    /// `(workspace dir, manifest mtime-nanos, manifest size, verdict)`.
+    /// The manifest is stat'ed per call (one syscall) but only read and
+    /// parsed when its stamp changes, so an externally created or
+    /// removed manifest is still picked up at once.
+    workspace: Option<(std::path::PathBuf, u64, u64, bool)>,
+    /// `(fingerprint of folder collections + workspace dir, roots
+    /// outside the workspace, deduplicated)`.
+    folder_roots: Option<(u64, Vec<std::path::PathBuf>)>,
+    /// `(data dir, MCP state dir)`: the environment override is read
+    /// once per data dir, not per frame.
+    mcp_dir: Option<(std::path::PathBuf, std::path::PathBuf)>,
+}
+
+impl SubscriptionCache {
+    fn is_workspace(&mut self, dir: &std::path::Path) -> bool {
+        let manifest = dir.join(nyawit_store::bruno_workspace::WORKSPACE_YML);
+        let (mtime, size) = std::fs::metadata(&manifest).map_or((0, 0), |meta| {
+            (
+                meta.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos() as u64),
+                meta.len(),
+            )
+        });
+        if let Some((cached_dir, cached_mtime, cached_size, verdict)) = &self.workspace
+            && cached_dir == dir
+            && *cached_mtime == mtime
+            && *cached_size == size
+        {
+            return *verdict;
+        }
+        let verdict = nyawit_store::bruno_workspace::is_workspace(dir);
+        self.workspace = Some((dir.to_path_buf(), mtime, size, verdict));
+        verdict
+    }
+
+    fn folder_roots(&mut self, state: &AppState) -> Vec<std::path::PathBuf> {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        state.workspace_dir.hash(&mut hasher);
+        // HashMap iteration order is stable for an unchanged map, and a
+        // spurious fingerprint change only costs one rebuild.
+        for (id, root) in &state.folder_collections {
+            id.hash(&mut hasher);
+            root.hash(&mut hasher);
+        }
+        let fingerprint = hasher.finish();
+        if let Some((cached, roots)) = &self.folder_roots
+            && *cached == fingerprint
+        {
+            return roots.clone();
+        }
+        let roots: Vec<std::path::PathBuf> = state
+            .folder_collections
+            .values()
+            .filter(|root| !root.starts_with(&state.workspace_dir))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.folder_roots = Some((fingerprint, roots.clone()));
+        roots
+    }
+
+    fn mcp_dir(&mut self, state: &AppState) -> std::path::PathBuf {
+        if let Some((data_dir, dir)) = &self.mcp_dir
+            && *data_dir == state.data_dir
+        {
+            return dir.clone();
+        }
+        let dir = super::update::settings::mcp_dir(state);
+        self.mcp_dir = Some((state.data_dir.clone(), dir.clone()));
+        dir
+    }
+}
+
 pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     let keys: KeyListener = if state.modal_open() {
         window_keys
@@ -52,13 +136,20 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // WebSocket subscriptions above. The HTTP client is cloned in only for
     // tabs that actually stream; a client that failed to build was already
     // reported as an error at Connect, so such a tab has no subscription.
+    let sse_client = state
+        .tabs
+        .tabs
+        .iter()
+        .any(|t| t.sse.connecting || t.sse.connected)
+        .then(|| state.http().ok().cloned())
+        .flatten();
     let sse_subs: Vec<_> = state
         .tabs
         .tabs
         .iter()
         .filter(|t| t.sse.connecting || t.sse.connected)
         .filter_map(|t| {
-            state.http().ok().cloned().map(|client| {
+            sse_client.clone().map(|client| {
                 Subscription::run_with(
                     SseConn {
                         tab_id: t.id.clone(),
@@ -121,7 +212,15 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // dropping this subscription under a dialog would restart the stream
     // afterwards and re-baseline it, silently consuming the very change
     // that should reload. Deferral lives in the handler instead.
-    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
+    let (is_workspace, folder_roots, mcp_dir) = {
+        let mut cache = state.subscription_cache.borrow_mut();
+        (
+            cache.is_workspace(&state.workspace_dir),
+            cache.folder_roots(state),
+            cache.mcp_dir(state),
+        )
+    };
+    if is_workspace {
         all.push(Subscription::run_with(
             WorkspaceWatcher {
                 dir: state.workspace_dir.clone(),
@@ -134,12 +233,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // external edits there reload the same way (the handler re-reads
     // every folder). Folders inside the workspace are already covered
     // by the workspace watcher above.
-    let folder_roots: std::collections::BTreeSet<std::path::PathBuf> =
-        state.folder_collections.values().cloned().collect();
-    for root in folder_roots
-        .into_iter()
-        .filter(|root| !root.starts_with(&state.workspace_dir))
-    {
+    for root in folder_roots {
         all.push(Subscription::run_with(
             WorkspaceWatcher {
                 dir: root,
@@ -154,9 +248,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // publishes agent-connection.json; tool activity and UI
     // requests arrive here as messages so changes show live.
     all.push(Subscription::run_with(
-        McpServerDir {
-            dir: super::update::settings::mcp_dir(state),
-        },
+        McpServerDir { dir: mcp_dir },
         mcp_server_stream,
     ));
     all.push(
@@ -333,54 +425,167 @@ struct WorkspaceWatcher {
     generation: u64,
 }
 
-/// `(path, mtime-nanos, size)` of every collection file (YAML, legacy
-/// `.bru`, `bruno.json`) under a folder, sorted — the stamp set polling
-/// diffs.
-fn folder_snapshot(root: &std::path::Path) -> Vec<(std::path::PathBuf, u64, u64)> {
-    fn collect(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, u64, u64)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
-                if name != ".git"
-                    && name != ".nyawit"
-                    && name != "node_modules"
-                    && !name.starts_with('.')
-                {
-                    collect(&path, out);
-                }
-            } else if matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("yml" | "yaml" | "bru" | "json")
-            ) && let Ok(meta) = entry.metadata()
-            {
-                let mtime = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos() as u64);
-                out.push((path, mtime, meta.len()));
-            }
+/// Incremental folder watcher: what changed under a root since the
+/// last poll, without rescanning the whole tree every two seconds.
+///
+/// The old poll recursively listed every directory, sorted every
+/// collection file and diffed the two snapshots with a linear search
+/// per path — O(n²) string comparisons plus a full walk, per watcher,
+/// forever, however large the workspace. This keeps the stamp of every
+/// known file and directory instead: a poll stats the known files
+/// (content edits do not move a directory's mtime) and only lists
+/// directories whose own mtime moved, which is exactly when entries
+/// were created, deleted or renamed inside them.
+struct FolderWatch {
+    root: std::path::PathBuf,
+    /// Collection file -> `(mtime-nanos, size)`.
+    files: std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
+    /// Directory -> mtime-nanos when last listed.
+    dirs: std::collections::HashMap<std::path::PathBuf, u64>,
+    /// The first poll only baselines; it reports nothing.
+    baselined: bool,
+    /// Paths changed since the last report, held until a poll finds no
+    /// further change: our own writes pass through a brief window where
+    /// files changed but the write has not landed everywhere, while a
+    /// real external edit (or a `git pull`) goes quiet.
+    pending: std::collections::HashSet<std::path::PathBuf>,
+}
+
+fn stamp(meta: &std::fs::Metadata) -> (u64, u64) {
+    (
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64),
+        meta.len(),
+    )
+}
+
+fn watched_file(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("yml" | "yaml" | "bru" | "json")
+    )
+}
+
+fn skipped_dir(name: &str) -> bool {
+    name == ".git" || name == ".nyawit" || name == "node_modules" || name.starts_with('.')
+}
+
+impl FolderWatch {
+    fn new(root: std::path::PathBuf) -> Self {
+        Self {
+            root,
+            files: std::collections::HashMap::new(),
+            dirs: std::collections::HashMap::new(),
+            baselined: false,
+            pending: std::collections::HashSet::new(),
         }
     }
-    let mut out = Vec::new();
-    collect(root, &mut out);
-    out.sort();
-    out
+
+    /// One poll. Returns `Some(changed)` once a change has been seen
+    /// and the next poll found the tree quiet again — the confirmed
+    /// external edit the handler reloads for.
+    fn poll(&mut self) -> Option<usize> {
+        let mut changed: std::collections::HashSet<std::path::PathBuf> =
+            std::collections::HashSet::new();
+
+        // Known files: stat each; a vanished or restamped file changed.
+        let known: Vec<std::path::PathBuf> = self.files.keys().cloned().collect();
+        for path in known {
+            match std::fs::metadata(&path) {
+                Ok(meta) => {
+                    let now = stamp(&meta);
+                    if self.files.get(&path) != Some(&now) {
+                        self.files.insert(path.clone(), now);
+                        changed.insert(path);
+                    }
+                }
+                Err(_) => {
+                    self.files.remove(&path);
+                    changed.insert(path);
+                }
+            }
+        }
+
+        // Directories: list only the ones whose mtime moved (or that
+        // are new), discovering created/deleted entries there. A
+        // directory that vanished takes its known files with it, which
+        // the stat pass above already reported.
+        // Known subdirectories by parent, built once per poll.
+        let mut children: std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>> =
+            std::collections::HashMap::new();
+        for dir in self.dirs.keys() {
+            if let Some(parent) = dir.parent() {
+                children
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .push(dir.clone());
+            }
+        }
+        let mut stack = vec![self.root.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(meta) = std::fs::metadata(&dir) else {
+                self.dirs.remove(&dir);
+                continue;
+            };
+            let mtime = stamp(&meta).0;
+            if self.dirs.get(&dir) == Some(&mtime) {
+                // Unchanged listing; still descend into known subdirs,
+                // whose own mtimes decide whether they need listing.
+                if let Some(subs) = children.get(&dir) {
+                    stack.extend(subs.iter().cloned());
+                }
+                continue;
+            }
+            self.dirs.insert(dir.clone(), mtime);
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if !skipped_dir(&name) {
+                        stack.push(path);
+                    }
+                } else if watched_file(&path)
+                    && let Ok(meta) = entry.metadata()
+                    && self.files.insert(path.clone(), stamp(&meta)).is_none()
+                    && self.baselined
+                {
+                    changed.insert(path);
+                }
+            }
+        }
+        // Forget directories that no longer exist so a recreated folder
+        // is listed afresh instead of matching a stale mtime.
+        self.dirs.retain(|dir, _| dir.exists());
+
+        if !self.baselined {
+            self.baselined = true;
+            return None;
+        }
+        if changed.is_empty() {
+            if self.pending.is_empty() {
+                None
+            } else {
+                let count = self.pending.len();
+                self.pending.clear();
+                Some(count)
+            }
+        } else {
+            self.pending.extend(changed);
+            None
+        }
+    }
 }
 
 /// Polls a folder every ~2 s for changes made outside the app and
 /// reports each confirmed change as `AppMsg::WorkspaceFilesChanged`.
-///
-/// A change is only reported once the same set of paths shows up on two
-/// consecutive polls: our own writes pass through a brief window where
-/// files changed but the write has not landed everywhere, while a real
-/// external edit (or a `git pull`) is stable. While a reported change
-/// stays unloaded (the handler deferred it), it is re-reported each
-/// tick; the handler is responsible for not nagging about it.
+/// While a reported change stays unloaded (the handler deferred it),
+/// the handler re-checks on its own; the watcher itself reports each
+/// quiet-after-change once.
 fn workspace_watch_stream(
     watcher: &WorkspaceWatcher,
 ) -> impl iced::futures::Stream<Item = Message> + use<> {
@@ -388,52 +593,29 @@ fn workspace_watch_stream(
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            let mut last_snapshot: Option<Vec<(std::path::PathBuf, u64, u64)>> = None;
-            let mut last: Vec<std::path::PathBuf> = Vec::new();
-            let mut streak: u32 = 0;
+            let mut watch = FolderWatch::new(dir.clone());
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                let for_poll = dir.clone();
-                let polled = tokio::task::spawn_blocking(move || folder_snapshot(&for_poll)).await;
-                let changed: Vec<std::path::PathBuf> = match polled {
-                    Ok(snapshot) => {
-                        let changed = match &last_snapshot {
-                            None => Vec::new(),
-                            Some(previous) => previous
-                                .iter()
-                                .chain(snapshot.iter())
-                                .map(|(path, _, _)| path.clone())
-                                .collect::<std::collections::BTreeSet<_>>()
-                                .into_iter()
-                                .filter(|path| {
-                                    previous.iter().find(|(p, _, _)| p == path)
-                                        != snapshot.iter().find(|(p, _, _)| p == path)
-                                })
-                                .collect(),
-                        };
-                        last_snapshot = Some(snapshot);
-                        changed
-                    }
-                    Err(_) => Vec::new(),
+                // The poll stats files; keep it off the async workers.
+                // FolderWatch moves into the blocking task and back.
+                let mut taken = std::mem::replace(&mut watch, FolderWatch::new(dir.clone()));
+                let (returned, confirmed) = match tokio::task::spawn_blocking(move || {
+                    let confirmed = taken.poll();
+                    (taken, confirmed)
+                })
+                .await
+                {
+                    Ok(pair) => pair,
+                    Err(_) => (FolderWatch::new(dir.clone()), None),
                 };
-                if changed.is_empty() {
-                    last.clear();
-                    streak = 0;
-                } else {
-                    if changed == last {
-                        streak += 1;
-                    } else {
-                        last.clone_from(&changed);
-                        streak = 1;
-                    }
-                    if streak >= 2 {
-                        let msg = Message::App(AppMsg::WorkspaceFilesChanged {
-                            dir: dir.clone(),
-                            changed: changed.len(),
-                        });
-                        if output.send(msg).await.is_err() {
-                            break;
-                        }
+                watch = returned;
+                if let Some(changed) = confirmed {
+                    let msg = Message::App(AppMsg::WorkspaceFilesChanged {
+                        dir: dir.clone(),
+                        changed,
+                    });
+                    if output.send(msg).await.is_err() {
+                        break;
                     }
                 }
             }
@@ -525,7 +707,7 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
     };
 
     match key.as_ref() {
-        keyboard::Key::Character("p") if modifiers.command() => {
+        keyboard::Key::Character("p" | "k") if modifiers.command() => {
             Some(Message::Palette(PaletteMsg::Open))
         }
         keyboard::Key::Character("t") if modifiers.command() => {
@@ -733,6 +915,51 @@ mod tests {
             with_manifest - 1,
             "no manifest, no watcher (booting created one, so this proves it was subscribed)"
         );
+    }
+
+    #[test]
+    fn folder_watch_reports_a_quiet_external_edit_once() {
+        let dir = crate::test_support::TempDir::new("folder-watch");
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("api")).unwrap();
+        std::fs::write(root.join("api/get.yml"), "name: Get\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "ignored\n").unwrap();
+        let mut watch = FolderWatch::new(root.clone());
+        assert_eq!(watch.poll(), None, "first poll only baselines");
+        assert_eq!(watch.poll(), None, "quiet tree reports nothing");
+
+        // Content edit: seen on one poll, confirmed when quiet.
+        std::fs::write(root.join("api/get.yml"), "name: Get v2 longer\n").unwrap();
+        assert_eq!(watch.poll(), None, "not yet confirmed");
+        assert_eq!(watch.poll(), Some(1));
+        assert_eq!(watch.poll(), None, "reported once");
+
+        // New file in a new folder, then a deletion.
+        std::fs::create_dir_all(root.join("api/sub")).unwrap();
+        std::fs::write(root.join("api/sub/post.yml"), "name: Post\n").unwrap();
+        assert_eq!(watch.poll(), None);
+        assert_eq!(watch.poll(), Some(1));
+        std::fs::remove_file(root.join("api/sub/post.yml")).unwrap();
+        assert_eq!(watch.poll(), None);
+        assert_eq!(watch.poll(), Some(1));
+
+        // Ignored trees never report.
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config.yml"), "x: 1\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "changed but unwatched\n").unwrap();
+        assert_eq!(watch.poll(), None);
+        assert_eq!(watch.poll(), None);
+    }
+
+    #[test]
+    fn ctrl_k_opens_the_palette_like_ctrl_p() {
+        let id = window::Id::unique();
+        for chord in ["p", "k"] {
+            assert!(matches!(
+                global_keys(press(chord, Modifiers::COMMAND), event::Status::Ignored, id),
+                Some(Message::Palette(PaletteMsg::Open))
+            ));
+        }
     }
 
     #[test]

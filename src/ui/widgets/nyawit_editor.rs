@@ -328,6 +328,9 @@ impl NyawitEditor {
             .iter()
             .map(|range| (range.start_line, range.end_line))
             .collect();
+        // Sorted by start line so draw/click can binary-search instead of
+        // scanning every fold range for every visible row.
+        self.fold_ranges.sort_unstable();
         self.folded = folds.folded_lines().collect();
     }
 
@@ -338,6 +341,34 @@ impl NyawitEditor {
             Ok(row) => row,
             Err(row) => row.saturating_sub(1),
         }
+    }
+
+    /// Byte start and text of one document line, sliced from the rope.
+    /// The viewport paths (draw, hover geometry, click mapping) use this
+    /// instead of copying and splitting the whole buffer per frame: on a
+    /// 10 MB response page that copy was the frame cost, however few
+    /// rows were on screen. `line_text` on the library buffer copies the
+    /// whole text too, so it is not used here.
+    fn line_slice(&self, line: usize) -> Option<(usize, String)> {
+        let buffer = self.state.buffer();
+        let start = buffer.line_index().line_start(line)?;
+        let end = buffer
+            .line_index()
+            .line_start(line + 1)
+            .map_or_else(|| buffer.len_bytes(), |next| next.saturating_sub(1));
+        let mut text = buffer.slice(start..end.max(start)).ok()?;
+        if text.ends_with('\r') {
+            text.pop();
+        }
+        Some((start, text))
+    }
+
+    /// Whether `line` starts a fold region (binary search over the
+    /// sorted ranges).
+    fn is_fold_start(&self, line: usize) -> bool {
+        self.fold_ranges
+            .binary_search_by_key(&line, |(start, _)| *start)
+            .is_ok()
     }
 
     pub fn content(&self) -> String {
@@ -368,14 +399,24 @@ impl NyawitEditor {
     /// widget-relative text origin, row height, and character width,
     /// honouring folds and both scroll offsets.
     pub fn variable_geometry(&self) -> Vec<VariableLine> {
-        let text = self.state.text();
-        let lines: Vec<&str> = text.split('\n').collect();
+        // Viewport rows only: the hover overlay filters to the viewport
+        // anyway, and building geometry (with a text copy) for every
+        // unfolded line of a large body on every view build was pure
+        // waste. One row of overscan each side keeps hover exact at the
+        // edges while scrolling.
+        let first_row = ((self.scroll_y - TOP_PADDING) / EDITOR_LINE_HEIGHT)
+            .floor()
+            .max(0.0) as usize;
+        let first_row = first_row.saturating_sub(1);
+        let rows = (self.viewport.height / EDITOR_LINE_HEIGHT).ceil() as usize + 2;
         self.visible
             .iter()
             .enumerate()
+            .skip(first_row)
+            .take(rows)
             .filter_map(|(row, index)| {
-                lines.get(*index).map(|line| VariableLine {
-                    text: (*line).to_owned(),
+                self.line_slice(*index).map(|(_, line)| VariableLine {
+                    text: line,
                     x: GUTTER_WIDTH + PADDING - self.scroll_x,
                     y: TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT - self.scroll_y,
                     height: EDITOR_LINE_HEIGHT,
@@ -409,7 +450,7 @@ impl NyawitEditor {
     /// Baris dan kolom karakter (bukan byte) kursor primer.
     pub fn cursor_position(&self) -> (usize, usize) {
         let pos = self.state.cursor_position();
-        let line = self.state.buffer().line_text(pos.line).unwrap_or_default();
+        let line = self.line_slice(pos.line).map_or_default(|(_, text)| text);
         let col = line
             .get(..pos.column.min(line.len()))
             .map_or(0, |head| head.chars().count());
@@ -419,22 +460,19 @@ impl NyawitEditor {
     /// Pilih `chars` karakter dari (`line`, `col` karakter) dan gulir
     /// sampai terlihat; dipakai reveal hasil find response.
     pub fn select_range(&mut self, line: usize, col: usize, chars: usize) {
-        let text = self.state.text();
-        let mut offset = 0usize;
-        for (index, part) in text.split_inclusive('\n').enumerate() {
-            if index == line {
-                let head: String = part.chars().take(col).collect();
-                offset += head.len();
-                let tail: String = part.chars().skip(col).take(chars).collect();
+        match self.line_slice(line) {
+            Some((start, text)) => {
+                let head: String = text.chars().take(col).collect();
+                let tail: String = text.chars().skip(col).take(chars).collect();
+                let offset = start + head.len();
                 self.state
                     .set_selection(Selection::new(offset, offset + tail.len()));
-                self.reveal_cursor();
-                return;
             }
-            offset += part.len();
+            None => {
+                let end = self.state.buffer().len_bytes();
+                self.state.set_selection(Selection::cursor(end));
+            }
         }
-        let end = text.len();
-        self.state.set_selection(Selection::cursor(end));
         self.reveal_cursor();
     }
 
@@ -464,18 +502,26 @@ impl NyawitEditor {
     /// diakhiri pasangan penutupnya) — penanda JSON untuk sniffing
     /// sintaks body, tanpa menyalin seluruh buffer.
     pub fn looks_structural(&self) -> bool {
-        let text = self.state.text();
-        let trimmed = text.trim();
+        let rope = self.state.buffer().rope();
+        let first = rope
+            .chunks()
+            .flat_map(str::chars)
+            .find(|c| !c.is_whitespace());
+        let last = rope
+            .chunks()
+            .rev()
+            .flat_map(|chunk| chunk.chars().rev())
+            .find(|c| !c.is_whitespace());
         matches!(
-            (trimmed.as_bytes().first(), trimmed.as_bytes().last()),
-            (Some(b'{'), Some(b'}')) | (Some(b'['), Some(b']'))
+            (first, last),
+            (Some('{'), Some('}')) | (Some('['), Some(']'))
         )
     }
 
     /// Posisi kursor relatif widget, untuk jangkar popup completion.
     pub fn cursor_screen_position(&self) -> Option<Point> {
         let (line, col) = self.cursor_position();
-        let line_text = self.state.buffer().line_text(line).unwrap_or_default();
+        let line_text = self.line_slice(line).map_or_default(|(_, text)| text);
         let prefix: String = line_text.chars().take(col).collect();
         Some(Point::new(
             GUTTER_WIDTH + PADDING + visual_col(&prefix) as f32 * char_width() - self.scroll_x,
@@ -505,7 +551,7 @@ impl NyawitEditor {
             }
             Msg::Click { offset, extend } => {
                 self.focused = true;
-                let offset = (*offset).min(self.state.text().len());
+                let offset = (*offset).min(self.state.buffer().len_bytes());
                 if *extend {
                     let anchor = self.state.selection().anchor;
                     self.state.set_selection(Selection::new(anchor, offset));
@@ -514,7 +560,7 @@ impl NyawitEditor {
                 }
             }
             Msg::Drag { offset } => {
-                let offset = (*offset).min(self.state.text().len());
+                let offset = (*offset).min(self.state.buffer().len_bytes());
                 let anchor = self.state.selection().anchor;
                 self.state.set_selection(Selection::new(anchor, offset));
             }
@@ -590,7 +636,7 @@ impl NyawitEditor {
         } else if top + EDITOR_LINE_HEIGHT > self.scroll_y + self.viewport.height {
             self.scroll_y = top + EDITOR_LINE_HEIGHT - self.viewport.height;
         }
-        let line_text = self.state.buffer().line_text(line).unwrap_or_default();
+        let line_text = self.line_slice(line).map_or_default(|(_, text)| text);
         let prefix: String = line_text.chars().take(_col).collect();
         let x = visual_col(&prefix) as f32 * char_width();
         let visible = (self.viewport.width - GUTTER_WIDTH - PADDING * 2.0).max(char_width());
@@ -682,21 +728,17 @@ impl EditorWidget<'_> {
 
     /// Offset byte dari titik di dalam area widget.
     fn offset_at(&self, area: Rectangle, point: Point) -> usize {
-        let text = self.editor.state.text();
         let line = self.line_at_y(area, point.y);
         let target =
             (point.x - area.x - GUTTER_WIDTH - PADDING + self.editor.scroll_x) / char_width();
-        let mut offset = 0usize;
-        for (index, part) in text.split_inclusive('\n').enumerate() {
-            let body = part.trim_end_matches(['\n', '\r']);
-            if index == line {
-                let col = char_index_at_visual_col(body, target.max(0.0));
+        match self.editor.line_slice(line) {
+            Some((start, body)) => {
+                let col = char_index_at_visual_col(&body, target.max(0.0));
                 let head: String = body.chars().take(col).collect();
-                return offset + head.len();
+                start + head.len()
             }
-            offset += part.len();
+            None => self.editor.state.buffer().len_bytes(),
         }
-        text.len()
     }
 
     /// Baris lipat bila titik mengenai chevron gutter-nya.
@@ -705,11 +747,7 @@ impl EditorWidget<'_> {
             return None;
         }
         let line = self.line_at_y(area, point.y);
-        self.editor
-            .fold_ranges
-            .iter()
-            .any(|(start, _)| *start == line)
-            .then_some(line)
+        self.editor.is_fold_start(line).then_some(line)
     }
 }
 
@@ -770,8 +808,8 @@ where
             to_iced(theme.gutter_background),
         );
 
-        let text = editor.state.text();
-        let lines: Vec<&str> = text.split('\n').collect();
+        // Viewport-only: rows on screen slice their line from the rope;
+        // the whole buffer is never copied or split to draw ~40 rows.
         let first_row = ((editor.scroll_y - TOP_PADDING) / EDITOR_LINE_HEIGHT)
             .floor()
             .max(0.0) as usize;
@@ -779,13 +817,6 @@ where
         let selection = editor.state.selection().range();
         let (cursor_line, cursor_col) = editor.cursor_position();
         let cw = char_width();
-
-        let mut line_starts = Vec::with_capacity(lines.len());
-        let mut acc = 0usize;
-        for line in &lines {
-            line_starts.push(acc);
-            acc += line.len() + 1;
-        }
 
         let draw_text = |renderer: &mut Renderer,
                          content: String,
@@ -813,9 +844,10 @@ where
 
         for row in first_row..(first_row + visible_rows).min(editor.visible.len()) {
             let index = editor.visible[row];
-            let Some(line) = lines.get(index).copied() else {
+            let Some((start, line)) = editor.line_slice(index) else {
                 continue;
             };
+            let line = line.as_str();
             let y = row_top(area.y, row, editor.scroll_y);
             // The diff editor's removed/added tint, under everything
             // else on the row but over the plain background.
@@ -857,7 +889,7 @@ where
                 }),
             );
             // Chevron folding: berfungsi, bukan sisa widget lama.
-            if editor.fold_ranges.iter().any(|(start, _)| *start == index) {
+            if editor.is_fold_start(index) {
                 let folded = editor.folded.contains(&index);
                 draw_text(
                     renderer,
@@ -873,7 +905,6 @@ where
                 );
             }
 
-            let start = line_starts[index];
             let content_x = area.x + GUTTER_WIDTH + PADDING - editor.scroll_x;
             // Latar seleksi pada baris ini.
             let sel_start = selection.start.max(start);
@@ -898,9 +929,10 @@ where
             // Segmen teks per span highlight; sisanya warna foreground.
             let mut segments: Vec<(usize, usize, Color)> = Vec::new();
             let mut covered = start;
-            for span in &editor.spans {
-                if span.range.end <= start || span.range.start >= start + line.len() {
-                    continue;
+            let span_from = editor.spans.partition_point(|span| span.range.end <= start);
+            for span in &editor.spans[span_from..] {
+                if span.range.start >= start + line.len() {
+                    break;
                 }
                 let s = span.range.start.max(start);
                 let e = span.range.end.min(start + line.len());
@@ -1206,6 +1238,37 @@ mod tests {
         assert_eq!(char_index_at_visual_col("\tx", 3.6), 1);
         assert_eq!(char_index_at_visual_col("abc", 1.4), 1);
         assert_eq!(char_index_at_visual_col("abc", 9.0), 3);
+    }
+
+    #[test]
+    fn variable_geometry_is_viewport_bounded_on_a_huge_body() {
+        let body = (0..50_000)
+            .map(|i| format!("{{{{var{i}}}}} line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut editor = NyawitEditor::new(&body, "txt", true);
+        let _ = editor.update(&Msg::Viewport {
+            width: 800.0,
+            height: 400.0,
+        });
+        let geometry = editor.variable_geometry();
+        assert!(
+            geometry.len() < 60,
+            "viewport rows only, got {}",
+            geometry.len()
+        );
+        assert!(geometry[0].text.contains("line 0"));
+        editor.set_scroll_y(EDITOR_LINE_HEIGHT * 10_000.0);
+        let geometry = editor.variable_geometry();
+        assert!(geometry.len() < 60);
+        assert!(
+            geometry.iter().any(|line| line.text.contains("line 10000")),
+            "scrolled geometry follows the viewport"
+        );
+        // Line slicing agrees with the buffer, CRLF included.
+        let crlf = NyawitEditor::new("a\r\nbb\r\nccc", "txt", true);
+        assert_eq!(crlf.line_slice(1), Some((3, "bb".to_owned())));
+        assert_eq!(crlf.line_slice(9), None);
     }
 
     #[test]

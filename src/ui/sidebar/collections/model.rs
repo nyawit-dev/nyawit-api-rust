@@ -1,8 +1,9 @@
-//! The collections tree flattened into the rows on screen, and a cheap
-//! fingerprint of everything those rows are built from.
+//! The collections tree flattened into the rows on screen. The cache
+//! keys on `AppState::tree_generation`, bumped by `update` for every
+//! message that can change these rows, instead of hashing every
+//! collection, group and request on every view build.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
 use crate::app::AppState;
 use crate::app::tree::NodeKind;
@@ -228,117 +229,5 @@ impl<'a> Index<'a> {
                 });
             }
         }
-    }
-}
-
-/// A hash of every input to [`rows`]. Comparing it is how the view knows
-/// the tree is unchanged, whichever code path mutated the workspace.
-pub fn fingerprint(state: &AppState) -> u64 {
-    let mut h = FxHasher::default();
-    for c in &state.collections {
-        (&c.id, &c.name, c.source.is_some()).hash(&mut h);
-    }
-    for g in &state.groups {
-        (
-            &g.id,
-            &g.parent_id,
-            g.parent_is_collection,
-            g.sort_order,
-            &g.name,
-        )
-            .hash(&mut h);
-    }
-    for (collection_id, requests) in &state.requests {
-        collection_id.hash(&mut h);
-        for r in requests {
-            (&r.id, &r.group_id, r.sort_order, &r.name, r.method.as_str()).hash(&mut h);
-            for example in &r.examples {
-                example.name.hash(&mut h);
-            }
-        }
-    }
-    for file in &state.sidebar.collection_files {
-        (&file.id, &file.name, &file.parent_id).hash(&mut h);
-    }
-    let expanded_examples = state
-        .sidebar
-        .expanded_examples
-        .iter()
-        .map(|id| {
-            let mut one = FxHasher::default();
-            id.hash(&mut one);
-            one.finish()
-        })
-        .fold(0, u64::wrapping_add);
-    expanded_examples.hash(&mut h);
-    let expanded = state
-        .sidebar
-        .expanded
-        .iter()
-        .map(|id| {
-            let mut one = FxHasher::default();
-            id.hash(&mut one);
-            one.finish()
-        })
-        .fold(0, u64::wrapping_add);
-    expanded.hash(&mut h);
-    // Folder loads in flight, and which of them have taken long
-    // enough to show the spinner: the tick that crosses the delay
-    // must rebuild the rows even though nothing else changed.
-    let loading = state
-        .lazy
-        .loading_groups
-        .keys()
-        .map(|id| {
-            let mut one = FxHasher::default();
-            (id, crate::app::lazy::spinner_visible(state, id)).hash(&mut one);
-            one.finish()
-        })
-        .fold(0, u64::wrapping_add);
-    loading.hash(&mut h);
-    h.finish()
-}
-
-/// The multiply-rotate hash rustc uses internally: much faster than `SipHash`
-/// on the short strings hashed here, and collision resistance against
-/// adversarial input is irrelevant for a cache key.
-#[derive(Default)]
-struct FxHasher(u64);
-
-impl FxHasher {
-    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
-
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
-    }
-}
-
-impl Hasher for FxHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let (chunks, rest) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            self.add(u64::from_le_bytes(*chunk));
-        }
-        if !rest.is_empty() {
-            let mut word = [0; 8];
-            word[..rest.len()].copy_from_slice(rest);
-            self.add(u64::from_le_bytes(word));
-        }
-    }
-
-    fn write_u8(&mut self, n: u8) {
-        self.add(u64::from(n));
-    }
-
-    fn write_u64(&mut self, n: u64) {
-        self.add(n);
-    }
-
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
     }
 }

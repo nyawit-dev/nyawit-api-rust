@@ -96,10 +96,7 @@ pub struct RepoStatus {
 /// The current branch, pending changes and position against `origin`.
 pub fn status(data_dir: &Path) -> Result<RepoStatus, GitError> {
     let repo = open(data_dir)?;
-    let mut opts = StatusOptions::new();
-    opts.include_untracked(true).recurse_untracked_dirs(true);
-    let changes = repo
-        .statuses(Some(&mut opts))?
+    let changes = statuses(&repo)?
         .iter()
         .filter_map(|entry| {
             let s = entry.status();
@@ -135,6 +132,38 @@ pub fn status(data_dir: &Path) -> Result<RepoStatus, GitError> {
         ahead,
         behind,
     })
+}
+
+/// Working-tree statuses with the index's stat cache refreshed on
+/// disk (`update_index`), so the next status over a large repository
+/// trusts cached stats instead of re-hashing every file whose stat
+/// merely looks racily clean. A read-only index falls back to a plain
+/// status rather than failing the panel.
+fn statuses(repo: &Repository) -> Result<git2::Statuses<'_>, GitError> {
+    let mut opts = StatusOptions::new();
+    opts.include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .update_index(true);
+    match repo.statuses(Some(&mut opts)) {
+        Ok(statuses) => Ok(statuses),
+        Err(_) => {
+            let mut opts = StatusOptions::new();
+            opts.include_untracked(true).recurse_untracked_dirs(true);
+            Ok(repo.statuses(Some(&mut opts))?)
+        }
+    }
+}
+
+/// Branch and change count only, for repositories that are not the
+/// panel's active one: no per-file allocation, no remote/ahead-behind
+/// work. The count matches [`status`]'s `changes.len()`.
+pub fn status_summary(data_dir: &Path) -> Result<(String, usize), GitError> {
+    let repo = open(data_dir)?;
+    let count = statuses(&repo)?
+        .iter()
+        .filter(|entry| entry.path().is_ok())
+        .count();
+    Ok((branch_name(&repo), count))
 }
 
 /// The checked-out branch, read from HEAD alone; `None` if `data_dir` is
@@ -483,10 +512,7 @@ pub fn checkout_branch(data_dir: &Path, name: &str, mode: Checkout) -> Result<()
 
 /// Every path with uncommitted changes, untracked files included.
 fn uncommitted(repo: &Repository) -> Result<Vec<String>, GitError> {
-    let mut opts = StatusOptions::new();
-    opts.include_untracked(true).recurse_untracked_dirs(true);
-    Ok(repo
-        .statuses(Some(&mut opts))?
+    Ok(statuses(repo)?
         .iter()
         .filter_map(|entry| entry.path().ok().map(str::to_owned))
         .collect())

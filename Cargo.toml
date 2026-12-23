@@ -49,7 +49,10 @@ bytes = "1"
 dirs = "6"
 flate2 = "1"
 futures-util = "0.3"
-git2 = { version = "0.21", features = ["vendored-libgit2", "vendored-openssl"] }
+# Local operations only: clone/fetch/push run through the system git CLI
+# (see nyawit-git remote), so libgit2 needs no https/ssh transport and no
+# OpenSSL is vendored or linked.
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
 hmac = "0.13"
 md-5 = "0.11"
 sha1 = "0.11"
@@ -143,7 +146,9 @@ self-update = ["dep:nyawit-update"]
 
 [dependencies]
 # GUI
-iced = { version = "0.14", features = ["tokio", "advanced", "image", "svg"] }
+# No "svg" feature: nothing draws iced::widget::svg (icons are font glyphs),
+# so resvg/usvg stay out of the binary.
+iced = { version = "0.14", features = ["tokio", "advanced", "image"] }
 iced_core = "0.14"
 # Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"

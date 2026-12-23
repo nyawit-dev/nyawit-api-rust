@@ -396,14 +396,30 @@ pub(super) fn handle(state: &mut AppState, msg: ResponseMsg) -> Task<Message> {
             );
         }
         ResponseMsg::SearchSettled { tab_id, edit } => {
-            if let Some(tab) = state.tabs.get_mut(&tab_id)
-                && tab.viewer_search.unscanned == Some(edit)
-            {
-                return refine_search(tab, BodySearch::rescan);
+            if let Some(tab) = state.tabs.get_mut(&tab_id) {
+                tab.viewer_search.mark_ready(edit);
+                return scan_task(tab);
+            }
+        }
+        ResponseMsg::SearchScanned {
+            tab_id,
+            edit,
+            matches,
+            capped,
+        } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id) {
+                let anchor = search_anchor(tab);
+                if tab.viewer_search.apply_scan(edit, matches, capped)
+                    && tab.viewer_search.select_from(anchor).is_some()
+                {
+                    return reveal_current(tab);
+                }
             }
         }
         ResponseMsg::SearchToggleCase => {
-            return refine_search(state.tabs.active_tab_mut(), BodySearch::toggle_case);
+            let tab = state.tabs.active_tab_mut();
+            let task = refine_search(tab, BodySearch::toggle_case);
+            return Task::batch([task, scan_task(tab)]);
         }
         ResponseMsg::SearchNext => return step_search(state.tabs.active_tab_mut(), true),
         ResponseMsg::SearchPrev => return step_search(state.tabs.active_tab_mut(), false),
@@ -438,7 +454,54 @@ fn open_search(tab: &mut RequestTabState) -> Task<Message> {
     Task::batch([
         iced::widget::operation::focus(id),
         iced::widget::operation::select_all(id),
+        scan_task(tab),
     ])
+}
+
+/// Spawn the background scan for a tab whose find is ready, if any.
+/// The body is cloned for the blocking task (a memcpy) instead of
+/// scanned on the UI thread (a full pass with case folding): on a
+/// 10 MB response the scan, not the copy, was the freeze.
+pub(super) fn scan_task(tab: &mut RequestTabState) -> Task<Message> {
+    let Some(edit) = tab.viewer_search.claim_scan() else {
+        return Task::none();
+    };
+    let tab_id = tab.id.clone();
+    let text = tab.viewer_full.clone();
+    let query = tab.viewer_search.query.clone();
+    let case_sensitive = tab.viewer_search.case_sensitive;
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                format::find_matches(&text, &query, case_sensitive, format::MAX_SEARCH_MATCHES)
+            })
+            .await
+            .unwrap_or_default()
+        },
+        move |(matches, capped)| {
+            Message::Response(ResponseMsg::SearchScanned {
+                tab_id,
+                edit,
+                matches,
+                capped,
+            })
+        },
+    )
+}
+
+/// Background scans owed after a dispatch that replaced a viewer body
+/// (a response landing while the find bar is open): `set_viewer_content`
+/// marks the scan ready, this spawns it. Cheap when nothing is owed:
+/// one flag check per tab.
+pub(super) fn pending_scan_tasks(state: &mut AppState) -> Task<Message> {
+    let tasks: Vec<Task<Message>> = state
+        .tabs
+        .tabs
+        .iter_mut()
+        .map(scan_task)
+        .filter(|task| task.units() > 0)
+        .collect();
+    Task::batch(tasks)
 }
 
 /// Hide the find bar and give the keyboard back to the viewer, leaving the
@@ -469,8 +532,12 @@ fn refine_search(
 /// Next/previous match across all pages, wrapping at either end. A query
 /// still waiting for its scan lands on its first match instead.
 fn step_search(tab: &mut RequestTabState, forward: bool) -> Task<Message> {
-    if tab.viewer_search.unscanned.is_some() {
-        return refine_search(tab, BodySearch::rescan);
+    if let Some(edit) = tab.viewer_search.unscanned {
+        // Enter on an unscanned query: scan in the background; the
+        // landing scan selects the first match from the anchor, as the
+        // old synchronous refine did, without blocking the UI on it.
+        tab.viewer_search.mark_ready(edit);
+        return scan_task(tab);
     }
     let anchor = viewer_cursor_offset(tab);
     if tab.viewer_search.step(forward, anchor).is_none() {
@@ -638,6 +705,32 @@ mod body_search_tests {
                 },
             );
         }
+        complete_scan(state);
+    }
+
+    /// Land the background scan the handler spawned, as the runtime
+    /// would: compute the matches off-thread (here, inline) and deliver
+    /// them as `SearchScanned`.
+    fn complete_scan(state: &mut AppState) {
+        let tab = state.tabs.active_tab();
+        if let Some(edit) = tab.viewer_search.unscanned {
+            let (matches, capped) = format::find_matches(
+                &tab.viewer_full,
+                &tab.viewer_search.query,
+                tab.viewer_search.case_sensitive,
+                format::MAX_SEARCH_MATCHES,
+            );
+            let tab_id = tab.id.clone();
+            send(
+                state,
+                ResponseMsg::SearchScanned {
+                    tab_id,
+                    edit,
+                    matches,
+                    capped,
+                },
+            );
+        }
     }
 
     /// What the viewer has selected, read back from its page buffer: the
@@ -718,6 +811,7 @@ mod body_search_tests {
         send(&mut state, ResponseMsg::SearchOpen);
         search_for(&mut state, "needle");
         send(&mut state, ResponseMsg::SearchToggleCase);
+        complete_scan(&mut state);
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.matches.len(), 1, "only the lowercase one");
         assert_eq!(selected_word(tab, 6), "needle");
@@ -757,6 +851,12 @@ mod body_search_tests {
             ResponseMsg::SearchSettled {
                 tab_id: "t".into(),
                 edit: 1,
+            },
+            ResponseMsg::SearchScanned {
+                tab_id: "t".into(),
+                edit: 1,
+                matches: Vec::new(),
+                capped: false,
             },
             ResponseMsg::SearchToggleCase,
             ResponseMsg::SearchNext,
@@ -802,6 +902,11 @@ mod body_search_tests {
         );
 
         send(&mut state, ResponseMsg::SearchNext);
+        assert!(
+            state.tabs.active_tab().viewer_search.matches.is_empty(),
+            "Enter spawns the scan instead of blocking on it"
+        );
+        complete_scan(&mut state);
         let tab = state.tabs.active_tab();
         assert_eq!(tab.viewer_search.matches.len(), 2);
         assert_eq!(

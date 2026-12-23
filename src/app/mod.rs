@@ -197,6 +197,10 @@ pub struct AppState {
     pub palette_query: String,
     pub palette_selected: usize,
     pub palette_results: crate::ui::command_palette::Results,
+    /// Corpus built once when the palette opens and reused per keystroke;
+    /// dropped on close. While the palette is open it is modal, so the
+    /// collections/tabs/history it snapshots cannot change under it.
+    pub palette_corpus: Option<crate::ui::command_palette::search::OwnedCorpus>,
     /// The open Settings page; `None` when Settings is closed.
     pub settings_page: Option<crate::ui::settings::Page>,
     /// Draft allowed-hosts text per MCP collection handle, while typing.
@@ -306,6 +310,20 @@ pub struct AppState {
     /// reporting the app's own writes as external edits. A `Cell` so the
     /// write paths (`&AppState`) can bump it too.
     pub watch_generation: std::cell::Cell<u64>,
+    /// Bumped by `update` for every message that can change the
+    /// collections tree; the tree cache keys on it instead of hashing
+    /// every collection/group/request on every view build.
+    pub tree_generation: std::cell::Cell<u64>,
+    /// Fingerprint of each folder collection as last successfully
+    /// persisted, so a blanket persist skips collections nobody touched
+    /// instead of cloning and rewriting every folder on every save.
+    pub persisted_collections: std::collections::HashMap<String, u64>,
+    /// Same, for the workspace global environments.
+    pub persisted_global_envs: Option<u64>,
+    /// Filesystem-derived subscription inputs (workspace-manifest check,
+    /// watcher roots, MCP dir), cached across `subscription()` calls,
+    /// which iced makes on every frame.
+    pub subscription_cache: std::cell::RefCell<subscription::SubscriptionCache>,
     /// Closing the window with several dirty tabs: the quit prompt
     /// (Save all / Discard all / Cancel) is up.
     pub quit_confirm: bool,

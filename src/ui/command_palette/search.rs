@@ -82,7 +82,7 @@ pub struct TabItem<'a> {
     pub method: &'a str,
     pub title: &'a str,
     pub url: &'a str,
-    pub path: String,
+    pub path: &'a str,
 }
 
 /// One saved request.
@@ -92,7 +92,73 @@ pub struct RequestItem<'a> {
     pub name: &'a str,
     pub url: &'a str,
     /// "Collection / Folder".
+    pub path: &'a str,
+}
+
+/// The corpus as owned data, built once when the palette opens and
+/// searched per keystroke. Building it walks every request and joins
+/// its collection path; doing that on every keystroke made typing in
+/// the palette O(requests) of allocation per character.
+#[derive(Debug, Default)]
+pub struct OwnedCorpus {
+    pub tabs: Vec<OwnedTab>,
+    pub open: HashSet<String>,
+    pub requests: Vec<OwnedRequest>,
+    pub history: Vec<HistorySummary>,
+}
+
+#[derive(Debug)]
+pub struct OwnedTab {
+    pub id: String,
+    pub index: usize,
+    pub method: String,
+    pub title: String,
+    pub url: String,
     pub path: String,
+}
+
+#[derive(Debug)]
+pub struct OwnedRequest {
+    pub id: String,
+    pub method: String,
+    pub name: String,
+    pub url: String,
+    pub path: String,
+}
+
+impl OwnedCorpus {
+    /// Borrowed view for one search; `now_ms` is fresh per keystroke so
+    /// history ages stay honest while the palette sits open.
+    pub fn as_corpus(&self, now_ms: i64) -> Corpus<'_> {
+        Corpus {
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| TabItem {
+                    id: &t.id,
+                    index: t.index,
+                    method: &t.method,
+                    title: &t.title,
+                    url: &t.url,
+                    path: &t.path,
+                })
+                .collect(),
+            open: self.open.iter().map(String::as_str).collect(),
+            requests: self
+                .requests
+                .iter()
+                .map(|r| RequestItem {
+                    id: &r.id,
+                    method: &r.method,
+                    name: &r.name,
+                    url: &r.url,
+                    path: &r.path,
+                })
+                .collect(),
+            history: &self.history,
+            now_ms,
+        }
+    }
 }
 
 pub struct Corpus<'a> {
@@ -168,7 +234,7 @@ fn tabs(corpus: &Corpus<'_>, query: &str) -> Vec<Hit> {
             target: Target::Tab(tab.id.to_owned()),
             method: Some(tab.method.to_owned()),
             label: tab.title.to_owned(),
-            sub: tab.path.clone(),
+            sub: tab.path.to_owned(),
             host: None,
             end: if tab.index < 9 {
                 End::Shortcut(format!("Alt {}", tab.index + 1))
@@ -192,7 +258,7 @@ fn requests(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
             target: Target::Request(r.id.to_owned()),
             method: Some(r.method.to_owned()),
             label: r.name.to_owned(),
-            sub: r.path.clone(),
+            sub: r.path.to_owned(),
             host: None,
             end: End::None,
         })
@@ -285,7 +351,7 @@ mod tests {
             method: "GET",
             name,
             url,
-            path: "Acme API / Users".into(),
+            path: "Acme API / Users",
         }
     }
 
@@ -341,7 +407,7 @@ mod tests {
                 method: "GET",
                 title: "Who am I",
                 url: "http://x/auth/me",
-                path: String::new(),
+                path: "",
             }],
             open: HashSet::from(["1"]),
             requests: vec![
