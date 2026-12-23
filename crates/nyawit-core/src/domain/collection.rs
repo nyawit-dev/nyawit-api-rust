@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use super::network::NetworkSettings;
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 
 fn default_body_type() -> BodyType {
@@ -295,6 +296,11 @@ pub struct SavedRequest {
     /// Tags edited in Bruno's request Settings, absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Per-request network settings (Bruno's `settings:` block plus
+    /// `verifyTls`/`proxy`). Absent when Bruno's defaults, so older
+    /// files stay byte-identical.
+    #[serde(default, skip_serializing_if = "NetworkSettings::is_default")]
+    pub network: NetworkSettings,
 }
 
 /// One declarative assertion on a request, Bruno's Assert-tab row. The
@@ -506,6 +512,7 @@ impl SavedRequest {
             docs: String::new(),
             description: String::new(),
             tags: Vec::new(),
+            network: NetworkSettings::default(),
         }
     }
 }

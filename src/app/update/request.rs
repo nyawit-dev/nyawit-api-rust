@@ -291,7 +291,7 @@ fn graphql_fetch_schema(state: &mut AppState) -> Task<Message> {
         }
     };
     let runner = nyawit_core::run::Runner::new(
-        crate::services::http::ReqwestTransport::new(client),
+        state.transport(client),
         nyawit_core::run::SendOptions {
             timeout: state.request_timeout(),
             ..nyawit_core::run::SendOptions::default()
@@ -812,6 +812,39 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.tags.remove(index);
                 tab.modified = true;
             }
+        }
+        RequestMsg::FollowRedirectsToggled => {
+            tab.network.follow_redirects = !tab.network.follow_redirects;
+            tab.modified = true;
+        }
+        RequestMsg::EncodeUrlToggled => {
+            tab.network.encode_url = !tab.network.encode_url;
+            tab.modified = true;
+        }
+        RequestMsg::MaxRedirectsEdited(text) => {
+            if let Ok(max) = text.trim().parse::<u32>()
+                && tab.network.max_redirects != max
+            {
+                tab.network.max_redirects = max;
+                tab.modified = true;
+            }
+            tab.max_redirects_input = text;
+        }
+        RequestMsg::VerifyTlsCycled => {
+            tab.network.verify_tls = match tab.network.verify_tls {
+                None => Some(true),
+                Some(true) => Some(false),
+                Some(false) => None,
+            };
+            tab.modified = true;
+        }
+        RequestMsg::ProxyEdited(text) => {
+            let proxy = (!text.trim().is_empty()).then(|| text.trim().to_owned());
+            if tab.network.proxy != proxy {
+                tab.network.proxy = proxy;
+                tab.modified = true;
+            }
+            tab.proxy_input = text;
         }
         RequestMsg::PreRequestScriptEdited(msg) => {
             if msg.edits_content() {
@@ -1622,6 +1655,11 @@ fn edit_class(tab: &RequestTabState, msg: &RequestMsg) -> EditClass {
         M::TagRemoved(index) => picked(*index < tab.tags.len(), Keeps::Fields),
         M::DescriptionChanged(v) => field(&tab.description, v, K::Description),
         M::TagInputChanged(v) => field(&tab.tag_input, v, K::TagInput),
+        M::FollowRedirectsToggled | M::EncodeUrlToggled | M::VerifyTlsCycled => {
+            Discrete(Keeps::Fields)
+        }
+        M::MaxRedirectsEdited(v) => field(&tab.max_redirects_input, v, K::Timeout),
+        M::ProxyEdited(v) => field(&tab.proxy_input, v, K::Description),
         M::DocsEdited(_) | M::DocsEditToggled => Break,
         M::AssertionRemoved(index) | M::AssertionToggled(index) => {
             picked(*index < tab.assertions.len(), Keeps::Fields)

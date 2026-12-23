@@ -42,6 +42,9 @@ pub struct ImportOutcome {
     pub warnings: Vec<String>,
     /// The OpenAPI `operationId` each request was made from, by request id.
     pub operation_ids: BTreeMap<String, String>,
+    /// Cookies the file carried (an Insomnia cookie jar), for the
+    /// app's persistent jar.
+    pub cookies: Vec<nyawit_core::cookies::Cookie>,
 }
 
 impl ImportOutcome {

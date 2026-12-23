@@ -5,7 +5,9 @@ use nyawit_core::domain::resolved::ResolvedRequest;
 use nyawit_core::domain::response::Redirect;
 use nyawit_core::run::{HttpTransport, Response, SendOptions, TransportError};
 use reqwest::header::{AUTHORIZATION, HeaderValue, WWW_AUTHENTICATE};
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, Proxy, StatusCode};
+
+use crate::client::{ProxyMode, SharedCookieJar, TlsOptions, try_build_client_for_request};
 
 use crate::auth::{apply_signing, resign_after_redirect};
 use crate::error::SendError;
@@ -17,11 +19,68 @@ use crate::{oauth, redirect, request, response};
 #[derive(Debug, Clone)]
 pub struct ReqwestTransport {
     client: Client,
+    /// The TLS behaviour `client` was built with, so a request with
+    /// its own `verifyTls`/`proxy` can rebuild a client that differs
+    /// only there.
+    tls: TlsOptions,
+    jar: Option<SharedCookieJar>,
+    /// The proxy `client` already uses (PAC), kept when a request
+    /// overrides only TLS.
+    base_proxy: Option<Proxy>,
 }
 
 impl ReqwestTransport {
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            tls: TlsOptions::default(),
+            jar: None,
+            base_proxy: None,
+        }
+    }
+
+    /// A transport whose per-request network settings rebuild from
+    /// `tls`, sharing the persistent cookie jar.
+    pub fn with_network(client: Client, tls: TlsOptions, jar: SharedCookieJar) -> Self {
+        Self {
+            client,
+            tls,
+            jar: Some(jar),
+            base_proxy: None,
+        }
+    }
+
+    /// Records the proxy the base client was built with (PAC), so a
+    /// TLS-only override keeps it.
+    pub fn with_base_proxy(mut self, proxy: Proxy) -> Self {
+        self.base_proxy = Some(proxy);
+        self
+    }
+
+    /// The client for one request: the shared one, unless the request
+    /// carries its own TLS verification or proxy choice.
+    fn client_for(
+        &self,
+        network: &nyawit_core::domain::network::NetworkSettings,
+    ) -> Result<Client, SendError> {
+        if network.verify_tls.is_none() && network.proxy_choice().is_none() {
+            return Ok(self.client.clone());
+        }
+        let mut tls = self.tls.clone();
+        if let Some(verify) = network.verify_tls {
+            tls.accept_invalid_certs = !verify;
+        }
+        let proxy = match network.proxy_choice() {
+            None => match &self.base_proxy {
+                Some(proxy) => ProxyMode::Proxy(proxy.clone()),
+                None => ProxyMode::Environment,
+            },
+            Some(None) => ProxyMode::Direct,
+            Some(Some(url)) => ProxyMode::Proxy(
+                Proxy::all(url).map_err(|e| SendError::Proxy(format!("{url}: {e}")))?,
+            ),
+        };
+        try_build_client_for_request(&tls, proxy, self.jar.clone()).map_err(SendError::Proxy)
     }
 }
 
@@ -31,7 +90,10 @@ impl HttpTransport for ReqwestTransport {
         request: ResolvedRequest<'_>,
         options: &SendOptions,
     ) -> Result<Response, TransportError> {
-        let (result, attempts) = exchange(&self.client, request, options).await;
+        let client = self
+            .client_for(&request.network)
+            .map_err(|e| TransportError::new(e.to_string()))?;
+        let (result, attempts) = exchange(&client, request, options).await;
         result.map_err(|e| TransportError::with_attempts(e.to_string(), attempts))
     }
 }
@@ -124,6 +186,7 @@ async fn exchange_once(
     options: &SendOptions,
     deadline: Instant,
 ) -> Result<Response, SendError> {
+    let network = request.network.clone();
     let Built {
         request: mut next,
         mut auth,
@@ -139,14 +202,18 @@ async fn exchange_once(
         let again = next.try_clone();
         *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
         let response = send_with_challenge(client, next, &auth, deadline).await?;
-        let followed = again.zip(redirect::target(&response));
+        let followed = if network.follow_redirects {
+            again.zip(redirect::target(&response))
+        } else {
+            None
+        };
         let Some((again, to)) = followed else {
             let mut out = response::read(response, options.body_limit).await?;
             out.redirects = redirects;
             return Ok(out);
         };
-        if redirects.len() == redirect::MAX_REDIRECTS {
-            return Err(SendError::TooManyRedirects);
+        if redirects.len() >= network.max_redirects as usize {
+            return Err(SendError::TooManyRedirects(network.max_redirects));
         }
         redirects.push(Redirect {
             status: response.status().as_u16(),

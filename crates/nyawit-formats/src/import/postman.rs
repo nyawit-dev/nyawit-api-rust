@@ -1,9 +1,10 @@
 //! Postman collections and environments: import of the v2.0 and v2.1
 //! collection formats and of environment files, export as v2.1.
 //!
-//! Nyawit API has nowhere to keep descriptions or saved response examples,
-//! so those are reported as warnings on import instead of vanishing
-//! silently. Collection and folder scripts and auth are inherited by the
+//! Descriptions land in `docs` (the full markdown) with the first line
+//! as the short `description`, and saved response examples become the
+//! request's examples, so both round-trip. Row descriptions on headers
+//! or parameters still warn: rows have nowhere to keep them. Collection and folder scripts and auth are inherited by the
 //! requests under them, as Postman runs them; on export each request
 //! carries the scripts and auth it ended up with. Environments hold no
 //! disabled variables, so a disabled one is warned about and left out.
@@ -14,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use nyawit_core::domain::{
-    collection::{Collection, SavedRequest},
+    collection::{Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest},
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
@@ -73,8 +74,11 @@ struct RawItem {
     /// `prerequest`/`test` scripts, read by [`scripts`].
     event: Option<Value>,
     description: Option<Value>,
-    /// Saved response examples, which Nyawit API can't store.
+    /// Saved response examples, imported as the request's examples.
     response: Option<Value>,
+    /// `protocolProfileBehavior`: per-request redirect behaviour.
+    #[serde(rename = "protocolProfileBehavior")]
+    protocol_profile_behavior: Option<Value>,
 }
 
 struct PostmanFolder {
@@ -91,6 +95,7 @@ struct PostmanRequestItem {
     event: Option<Value>,
     description: Option<Value>,
     response: Option<Value>,
+    protocol_profile_behavior: Option<Value>,
 }
 
 /// Why an entry of an `item` list can't be imported. `serde_json` appends the
@@ -136,6 +141,7 @@ impl TryFrom<RawItem> for PostmanItem {
             event,
             description,
             response,
+            protocol_profile_behavior,
         } = raw;
         if let Some(item) = item {
             let auth = auth
@@ -168,6 +174,7 @@ impl TryFrom<RawItem> for PostmanItem {
             event,
             description,
             response,
+            protocol_profile_behavior,
         })))
     }
 }
@@ -554,13 +561,141 @@ fn description_text(description: Option<&Value>) -> String {
     }
 }
 
-/// Warns that `name`'s description has nowhere to go, when it has one.
-fn warn_description(warnings: &mut Vec<String>, name: &str, description: Option<&Value>) {
-    if !description_text(description).trim().is_empty() {
-        warnings.push(format!(
-            "\"{name}\" has a description, which Nyawit API can't store, so it was not imported"
-        ));
+/// A Postman description as Nyawit API's `(description, docs)`: the
+/// first non-empty line (markdown heading marks stripped) is the short
+/// description; the full text is the docs when it says more than that
+/// line.
+fn split_description(description: Option<&Value>) -> (String, String) {
+    let text = description_text(description);
+    let text = text.trim();
+    if text.is_empty() {
+        return (String::new(), String::new());
     }
+    let first = text
+        .lines()
+        .map(|line| line.trim().trim_start_matches('#').trim())
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    let docs = if text == first {
+        String::new()
+    } else {
+        text.to_owned()
+    };
+    (first, docs)
+}
+
+/// The saved response examples of an item, as request examples. The
+/// `originalRequest` a saved example carries becomes the example's
+/// request half; without one, the request itself stands in.
+fn saved_examples(item: &PostmanRequestItem, req: &SavedRequest) -> Vec<RequestExample> {
+    let Some(responses) = item.response.as_ref().and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    responses
+        .iter()
+        .map(|response| {
+            let text = |key: &str| {
+                response
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let original = response.get("originalRequest");
+            let example_request = match original {
+                Some(original) => {
+                    let url = match original.get("url") {
+                        Some(Value::String(url)) => url.clone(),
+                        Some(object) => object
+                            .get("raw")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        None => String::new(),
+                    };
+                    ExampleRequest {
+                        method: original
+                            .get("method")
+                            .and_then(Value::as_str)
+                            .and_then(|m| m.parse().ok())
+                            .unwrap_or(HttpMethod::Get),
+                        url,
+                        headers: header_rows(original.get("header")),
+                        params: Vec::new(),
+                        body_type: if original
+                            .get("body")
+                            .and_then(|body| body.get("raw"))
+                            .and_then(Value::as_str)
+                            .is_some_and(|raw| !raw.is_empty())
+                        {
+                            BodyType::Json
+                        } else {
+                            BodyType::None
+                        },
+                        body: original
+                            .get("body")
+                            .and_then(|body| body.get("raw"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    }
+                }
+                None => ExampleRequest {
+                    method: req.method.clone(),
+                    url: req.url.clone(),
+                    headers: req.headers.clone(),
+                    params: req.params.clone(),
+                    body_type: req.body_type.clone(),
+                    body: req.body.clone(),
+                },
+            };
+            RequestExample {
+                name: {
+                    let name = text("name");
+                    if name.is_empty() {
+                        "Example".into()
+                    } else {
+                        name
+                    }
+                },
+                description: description_text(response.get("description")),
+                request: example_request,
+                response: ExampleResponse {
+                    status: response
+                        .get("code")
+                        .and_then(Value::as_u64)
+                        .and_then(|code| u16::try_from(code).ok())
+                        .unwrap_or_default(),
+                    status_text: text("status"),
+                    headers: header_rows(response.get("header")),
+                    body_type: text("_postman_previewlanguage"),
+                    body: text("body"),
+                },
+            }
+        })
+        .collect()
+}
+
+/// Postman header rows (`[{key, value, disabled}]`) as key-values.
+fn header_rows(value: Option<&Value>) -> Vec<KeyValue> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let key = row.get("key").and_then(Value::as_str)?;
+            (!key.is_empty()).then(|| {
+                key_value(
+                    key,
+                    row.get("value").and_then(Value::as_str).unwrap_or_default(),
+                    row.get("disabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                )
+            })
+        })
+        .collect()
 }
 
 /// The `(pre-request, test)` scripts of an `event` list. `exec` is a list
@@ -671,16 +806,12 @@ pub fn import(json: &str) -> Result<ImportOutcome, String> {
 /// The collection a parsed file describes, plus warnings about what it
 /// held that Nyawit API can't represent.
 fn convert(file: PostmanCollection) -> (ImportedCollection, Vec<String>) {
-    let collection = Collection::new(file.info.name);
+    let mut collection = Collection::new(file.info.name);
+    (collection.description, collection.docs) = split_description(file.info.description.as_ref());
     let mut importer = Importer {
         collection_id: collection.id.clone(),
         warnings: Vec::new(),
     };
-    warn_description(
-        &mut importer.warnings,
-        &collection.name,
-        file.info.description.as_ref(),
-    );
     let root_auth = importer.auth(file.auth.as_ref(), &Auth::None, &collection.name);
     let (pre_scripts, test_scripts) = scripts(
         file.event.as_ref(),
@@ -748,7 +879,7 @@ impl Importer {
         sort_order: i64,
     ) -> ImportedGroup {
         let id = uuid::Uuid::new_v4().to_string();
-        let description = description_text(folder.description.as_ref());
+        let (description, docs) = split_description(folder.description.as_ref());
         let auth = self.auth(folder.auth.as_ref(), parent.auth, &folder.name);
         let (own_pre, own_test) = scripts(folder.event.as_ref(), &folder.name, &mut self.warnings);
         let mut pre_scripts = parent.pre_scripts.to_vec();
@@ -767,7 +898,7 @@ impl Importer {
             parent_is_collection: parent.group_id.is_none(),
             name: folder.name.clone(),
             sort_order,
-            docs: String::new(),
+            docs,
             description,
             tags: Vec::new(),
             requests,
@@ -821,28 +952,27 @@ impl Importer {
         req.pre_request_script = join_scripts(parent.pre_scripts, &own_pre);
         req.test_script = join_scripts(parent.test_scripts, &own_test);
         // The description can sit on the item or inside `request`.
-        warn_description(
-            &mut self.warnings,
-            &item.name,
-            item.description.as_ref().or(r.description.as_ref()),
-        );
+        (req.description, req.docs) =
+            split_description(item.description.as_ref().or(r.description.as_ref()));
+        if let Some(behavior) = &item.protocol_profile_behavior {
+            if let Some(follow) = behavior.get("followRedirects").and_then(Value::as_bool) {
+                req.network.follow_redirects = follow;
+            }
+            if let Some(max) = behavior
+                .get("maxRedirects")
+                .and_then(Value::as_u64)
+                .and_then(|max| u32::try_from(max).ok())
+            {
+                req.network.max_redirects = max;
+            }
+        }
         if row_descriptions(r) {
             self.warnings.push(format!(
                 "\"{}\" has descriptions on its headers or parameters, which Nyawit API can't store, so they were not imported",
                 item.name
             ));
         }
-        if item
-            .response
-            .as_ref()
-            .and_then(Value::as_array)
-            .is_some_and(|responses| !responses.is_empty())
-        {
-            self.warnings.push(format!(
-                "\"{}\" has saved response examples, which Nyawit API can't store, so they were not imported",
-                item.name
-            ));
-        }
+        req.examples = saved_examples(item, &req);
         req
     }
 
@@ -1354,6 +1484,14 @@ pub fn export_with_environments(
         },
         "item": export_items(&imported.groups, &imported.requests),
     });
+    let collection_description = if imported.collection.docs.is_empty() {
+        imported.collection.description.clone()
+    } else {
+        imported.collection.docs.clone()
+    };
+    if !collection_description.is_empty() {
+        col["info"]["description"] = json!(collection_description);
+    }
     let variable = exported_variables(environments, options, "string");
     if !variable.is_empty() {
         col["variable"] = Value::Array(variable);
@@ -1422,7 +1560,17 @@ fn export_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Valu
 }
 
 fn export_group(group: &ImportedGroup) -> Value {
-    json!({ "name": group.name, "item": export_items(&group.groups, &group.requests) })
+    let mut item =
+        json!({ "name": group.name, "item": export_items(&group.groups, &group.requests) });
+    let description = if group.docs.is_empty() {
+        &group.description
+    } else {
+        &group.docs
+    };
+    if !description.is_empty() {
+        item["description"] = json!(description);
+    }
+    item
 }
 
 fn export_request(req: &SavedRequest) -> Value {
@@ -1463,6 +1611,46 @@ fn export_request(req: &SavedRequest) -> Value {
     let event = export_events(req);
     if !event.is_empty() {
         item["event"] = Value::Array(event);
+    }
+    let description = if req.docs.is_empty() {
+        &req.description
+    } else {
+        &req.docs
+    };
+    if !description.is_empty() {
+        item["description"] = json!(description);
+    }
+    if !req.examples.is_empty() {
+        item["response"] = Value::Array(
+            req.examples
+                .iter()
+                .map(|example| {
+                    json!({
+                        "name": example.name,
+                        "originalRequest": {
+                            "method": example.request.method.as_str(),
+                            "header": example.request.headers.iter().map(|h| json!({
+                                "key": h.key, "value": h.value, "disabled": !h.enabled
+                            })).collect::<Vec<_>>(),
+                            "url": { "raw": example.request.url },
+                            "body": { "mode": "raw", "raw": example.request.body },
+                        },
+                        "status": example.response.status_text,
+                        "code": example.response.status,
+                        "header": example.response.headers.iter().map(|h| json!({
+                            "key": h.key, "value": h.value, "disabled": !h.enabled
+                        })).collect::<Vec<_>>(),
+                        "body": example.response.body,
+                    })
+                })
+                .collect(),
+        );
+    }
+    if !req.network.follow_redirects || req.network.max_redirects != 5 {
+        item["protocolProfileBehavior"] = json!({
+            "followRedirects": req.network.follow_redirects,
+            "maxRedirects": req.network.max_redirects,
+        });
     }
     item
 }
@@ -2855,13 +3043,24 @@ mod import_export_tests {
     }
 
     #[test]
-    fn descriptions_and_saved_responses_warn_instead_of_vanishing() {
+    fn descriptions_and_saved_responses_are_stored_not_warned() {
         let outcome = import(&fixture("postman-v2.1-roundtrip.json")).unwrap();
+        assert_eq!(
+            outcome.collections[0].collection.description,
+            "Every feature the importer should carry."
+        );
+        let ping = outcome.collections[0]
+            .all_requests()
+            .into_iter()
+            .find(|r| r.name == "Ping")
+            .expect("Ping");
+        assert_eq!(ping.description, "Plain health check.");
+        assert_eq!(ping.examples.len(), 1);
+        assert_eq!(ping.examples[0].name, "OK");
+        assert_eq!(ping.examples[0].response.status, 200);
+        assert_eq!(ping.examples[0].response.body, "{\"ok\": true}");
         for warning in [
-            "\"Roundtrip API\" has a description, which Nyawit API can't store, so it was not imported",
-            "\"Ping\" has a description, which Nyawit API can't store, so it was not imported",
             "\"Ping\" has descriptions on its headers or parameters, which Nyawit API can't store, so they were not imported",
-            "\"Ping\" has saved response examples, which Nyawit API can't store, so they were not imported",
             "collection variable \"legacy_host\" is disabled, and environments can't hold disabled variables, so it was not imported",
         ] {
             assert!(

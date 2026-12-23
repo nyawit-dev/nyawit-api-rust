@@ -194,6 +194,13 @@ pub struct AppState {
     pub collab_dialog: Option<crate::state::workspaces::CollabDialog>,
     pub git_restore_confirm: Option<String>,
     pub spinner_frame: u32,
+    /// The persistent cookie jar every client shares; Settings →
+    /// Cookies edits this same jar.
+    pub cookie_jar: crate::services::http::SharedCookieJar,
+    /// The add-cookie row being typed in Settings → Cookies.
+    pub cookie_draft: [String; 4],
+    /// The global search & replace dialog, while open.
+    pub global_search: Option<GlobalSearchState>,
     pub palette_open: bool,
     pub palette_query: String,
     pub palette_selected: usize,
@@ -335,6 +342,17 @@ pub struct AppState {
     pub keyboard_modifiers: iced::keyboard::Modifiers,
 }
 
+/// The global search & replace dialog's state.
+#[derive(Debug, Clone, Default)]
+pub struct GlobalSearchState {
+    pub query: String,
+    pub replacement: String,
+    pub case_sensitive: bool,
+    pub hits: Vec<nyawit_core::search::SearchHit>,
+    /// What the last replace did, or why it didn't run.
+    pub status: Option<String>,
+}
+
 /// One entry in the bottom-right notifications list.
 #[derive(Debug, Clone)]
 pub struct Notification {
@@ -374,8 +392,22 @@ impl AppState {
 
     /// A dialog, the palette or Settings covers the window and owns the
     /// keyboard.
+    /// A transport over `client` that shares the cookie jar and can
+    /// rebuild for a request's own TLS/proxy settings.
+    pub(crate) fn transport(
+        &self,
+        client: reqwest::Client,
+    ) -> crate::services::http::ReqwestTransport {
+        crate::services::http::ReqwestTransport::with_network(
+            client,
+            self.tls_options.clone(),
+            self.cookie_jar.clone(),
+        )
+    }
+
     pub(crate) fn modal_open(&self) -> bool {
-        self.palette_open
+        self.global_search.is_some()
+            || self.palette_open
             || self.quit_confirm
             || self.close_confirm_tab.is_some()
             || self.git_restore_confirm.is_some()
@@ -583,7 +615,10 @@ impl AppState {
         if let Some(client) = self.http_client.get() {
             return Ok(client);
         }
-        let client = crate::services::http::build_client_with(&self.tls_options)?;
+        let client = crate::services::http::build_client_with_jar(
+            &self.tls_options,
+            self.cookie_jar.clone(),
+        )?;
         Ok(self.http_client.get_or_init(|| client))
     }
 

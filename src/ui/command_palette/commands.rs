@@ -45,7 +45,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 27] = [
+pub static COMMANDS: [Command; 29] = [
     suggested(command("New Tab", Some("T"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
@@ -113,6 +113,17 @@ pub static COMMANDS: [Command; 27] = [
     }),
     command("Show Source Control", None, icons::git_branch, || {
         Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Git))
+    }),
+    command(
+        "Search And Replace In Collections",
+        None,
+        icons::search,
+        || Message::GlobalSearch(crate::message::GlobalSearchMsg::Open),
+    ),
+    command("Open Cookie Jar Settings", None, icons::globe, || {
+        Message::Settings(SettingsMsg::PageSelected(
+            crate::ui::settings::Page::Cookies,
+        ))
     }),
     command("Open Settings", None, icons::settings, || {
         Message::Settings(SettingsMsg::PageSelected(

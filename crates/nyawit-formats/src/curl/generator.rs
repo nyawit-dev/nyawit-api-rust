@@ -36,6 +36,19 @@ pub fn export(req: &ResolvedRequest<'_>) -> Result<String, String> {
         parts.extend(cookie_arg(cookies));
     }
     parts.extend(body);
+    // The request's network settings, in curl's spelling.
+    if req.network.follow_redirects {
+        parts.push("--location".to_owned());
+        parts.push(format!("--max-redirs {}", req.network.max_redirects));
+    }
+    if req.network.verify_tls == Some(false) {
+        parts.push("--insecure".to_owned());
+    }
+    match req.network.proxy_choice() {
+        Some(Some(proxy)) => parts.push(format!("--proxy {}", shell_escape(proxy))),
+        Some(None) => parts.push("--noproxy '*'".to_owned()),
+        None => {}
+    }
     let (first, rest) = parts.split_first().expect("the method part");
     if rest.is_empty() {
         Ok(format!("curl {first}"))
@@ -271,6 +284,7 @@ mod tests {
             headers: [("X-Tag", "1")].into_iter().collect(),
             auth,
             body,
+            network: Default::default(),
         }
     }
 
@@ -280,7 +294,7 @@ mod tests {
         assert_eq!(
             export(&req).unwrap(),
             "curl --request POST \\\n  --url 'https://x.io/a?q=a%20b' \\\n  \
-             --header 'X-Tag: 1' \\\n  --data-raw '{\"a\":1}'"
+             --header 'X-Tag: 1' \\\n  --data-raw '{\"a\":1}' \\\n  --location \\\n  --max-redirs 5"
         );
     }
 

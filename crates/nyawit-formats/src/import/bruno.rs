@@ -8,10 +8,12 @@
 //! `{content, type: text/markdown}` object on a folder/collection,
 //! `info.tags`/`info.description`). Nyawit API has only pre-request and
 //! test scripts, so Bruno's
-//! post-response script and tests share the test script. A request
-//! `settings.timeout` round-trips as the per-request timeout; the other
-//! settings (`followRedirects`, `encodeUrl`, `maxRedirects`) have no Nyawit
-//! API home and are reported as warnings. OAuth 2.0 with its flow config
+//! post-response script and tests share the test script. A request's
+//! `settings` round-trip: `timeout` as the per-request timeout and
+//! `followRedirects`/`encodeUrl`/`maxRedirects` as its network
+//! settings, beside Nyawit API's own `verifyTls`/`proxy` rows in the
+//! same block (written only when set; Bruno ignores rows it doesn't
+//! know, and a Bruno save may drop those two). OAuth 2.0 with its flow config
 //! (authorization code, client credentials, password), JWT (HS256),
 //! Digest, NTLM, AWS Signature v4 and OAuth 1.0 round-trip as Nyawit API
 //! auth; a bare saved OAuth 2.0 token degrades to the bearer/API-key auth
@@ -31,6 +33,7 @@ use nyawit_core::domain::{
     },
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
+    network::NetworkSettings,
     request::{
         ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
         reconcile_url_params,
@@ -433,25 +436,56 @@ fn warn_unsupported_auth(warnings: &mut Vec<String>, name: &str, kind: &str) {
     ));
 }
 
-/// The `settings` rows that differ from Bruno's defaults, as `key: value`
-/// text. `timeout` never warns here: it is consumed as the request's
-/// per-request timeout (see [`yaml_timeout`]). Nyawit API has no redirect
-/// or URL-encoding settings, so only their defaults (which Bruno writes
-/// into every file) pass silently.
+/// The `settings` rows Nyawit API doesn't carry, as `key: value` text.
+/// `timeout` and the network rows are consumed (see [`yaml_timeout`]
+/// and [`network_of`]); `forwardAuthorizationHeader` is read and
+/// dropped on purpose — credentials never travel to another host here,
+/// whatever the file says.
 fn non_default_settings(rows: &[(String, String)]) -> Vec<String> {
     rows.iter()
-        .filter(|(key, value)| {
-            let value = value.trim();
-            key != "timeout"
-                && !matches!(
-                    (key.as_str(), value),
-                    ("followRedirects" | "encodeUrl", "true")
-                        | ("maxRedirects", "5")
-                        | ("forwardAuthorizationHeader", "true" | "false")
-                )
+        .filter(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "timeout"
+                    | "followRedirects"
+                    | "encodeUrl"
+                    | "maxRedirects"
+                    | "verifyTls"
+                    | "proxy"
+                    | "forwardAuthorizationHeader"
+            )
         })
         .map(|(key, value)| format!("{key}: {}", value.trim()))
         .collect()
+}
+
+/// A request's network settings from its `settings` rows. Absent rows
+/// are Bruno's defaults; `verifyTls`/`proxy` stay unset (inherit)
+/// unless the file names them.
+pub(super) fn network_of(rows: &[(String, String)]) -> NetworkSettings {
+    let get = |key: &str| {
+        rows.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.trim())
+    };
+    let boolean = |key: &str| match get(key) {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    };
+    let mut network = NetworkSettings::default();
+    if let Some(value) = boolean("followRedirects") {
+        network.follow_redirects = value;
+    }
+    if let Some(value) = boolean("encodeUrl") {
+        network.encode_url = value;
+    }
+    if let Some(value) = get("maxRedirects").and_then(|v| v.parse().ok()) {
+        network.max_redirects = value;
+    }
+    network.verify_tls = boolean("verifyTls");
+    network.proxy = get("proxy").map(str::to_owned);
+    network
 }
 
 fn warn_settings(warnings: &mut Vec<String>, name: &str, rows: &[(String, String)]) {
@@ -1204,6 +1238,7 @@ impl YamlImporter {
             yaml_settings_rows(field(item, "settings").or_else(|| field(&http, "settings")));
         warn_settings(&mut self.warnings, &name, &settings_rows);
         req.timeout_ms = yaml_timeout(&settings_rows);
+        req.network = network_of(&settings_rows);
         req.examples = yaml_examples(field(item, "examples").or_else(|| field(&http, "examples")));
         Some(req)
     }
@@ -2564,18 +2599,25 @@ pub(super) fn yaml_request(req: &SavedRequest, seq: i64) -> Value {
         );
     }
 
+    let mut settings = json!({
+        "encodeUrl": req.network.encode_url,
+        "timeout": req.timeout_ms.unwrap_or(0),
+        "followRedirects": req.network.follow_redirects,
+        "maxRedirects": req.network.max_redirects,
+        "forwardAuthorizationHeader": false,
+    });
+    if let Some(verify) = req.network.verify_tls {
+        settings["verifyTls"] = json!(verify);
+    }
+    if let Some(proxy) = &req.network.proxy {
+        settings["proxy"] = json!(proxy);
+    }
     let mut item = json!({
         "info": info_value(&req.name, Some("http"), Some(seq), &req.tags, &req.description),
         "http": http,
         // Bruno writes the request settings at the top level, defaults
         // included; timeout 0 is the app-wide default.
-        "settings": {
-            "encodeUrl": true,
-            "timeout": req.timeout_ms.unwrap_or(0),
-            "followRedirects": true,
-            "maxRedirects": 5,
-            "forwardAuthorizationHeader": false,
-        },
+        "settings": settings,
     });
     let mut scripts = Vec::new();
     if !req.pre_request_script.is_empty() {
@@ -2941,8 +2983,6 @@ http:
         let ic = &outcome.collections[0];
         let warnings = outcome.warnings.join("\n");
         for expected in [
-            "followRedirects: false",
-            "encodeUrl: false",
             "file body",
             "multipart form with no file field",
             "OAuth 2.0",
@@ -2962,6 +3002,10 @@ http:
             "timeout is stored now:\n{warnings}"
         );
         assert_eq!(request(ic, "Nested Basic").timeout_ms, Some(5000));
+        // Network settings are stored now, not warned about.
+        assert!(!warnings.contains("followRedirects"), "{warnings}");
+        assert!(!request(ic, "Nested Basic").network.follow_redirects);
+        assert!(!request(ic, "Nested Basic").network.encode_url);
         // Saved response examples are stored now, not warned about.
         let examples = &request(ic, "Nested Basic").examples;
         assert_eq!(examples.len(), 1);

@@ -1470,6 +1470,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         |c| format!("collection:{}", c.id),
     );
 
+    let cookie_jar = crate::services::http::SharedCookieJar::load(data_dir.join("cookies.json"));
     let mut state = AppState {
         tabs: tabs.unwrap_or_default(),
         chrome: crate::app::Chrome::default(),
@@ -1507,6 +1508,9 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         close_confirm_tab: None,
         git_restore_confirm: None,
         spinner_frame: 0,
+        cookie_jar,
+        cookie_draft: Default::default(),
+        global_search: None,
         palette_open: false,
         palette_query: String::new(),
         palette_selected: 0,

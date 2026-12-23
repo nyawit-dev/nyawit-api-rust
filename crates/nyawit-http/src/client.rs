@@ -1,8 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use nyawit_core::cookies::CookieJar;
+use reqwest::cookie::CookieStore;
+use reqwest::header::HeaderValue;
 use reqwest::redirect::Policy;
 use reqwest::tls::Version;
-use reqwest::{Certificate, Client, Identity, NoProxy, Proxy};
+use reqwest::{Certificate, Client, Identity, NoProxy, Proxy, Url};
 
 const USER_AGENT: &str = concat!("nyawit/", env!("CARGO_PKG_VERSION"));
 
@@ -42,20 +46,151 @@ pub enum TlsPin {
     Tls13,
 }
 
+/// The app's cookie jar, shared by every client it builds and persisted
+/// to `path` (JSON) whenever a response changes it, so cookies survive
+/// restarts and Settings → Cookies shows the same jar requests use.
+/// Cloning shares the one jar.
+#[derive(Debug, Clone)]
+pub struct SharedCookieJar {
+    inner: Arc<Mutex<CookieJar>>,
+    path: Option<PathBuf>,
+}
+
+impl SharedCookieJar {
+    /// The jar stored at `path`, or an empty one when the file is
+    /// missing or unreadable (a corrupt jar must not stop the app;
+    /// the next change rewrites it).
+    pub fn load(path: PathBuf) -> Self {
+        let jar = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        Self {
+            inner: Arc::new(Mutex::new(jar)),
+            path: Some(path),
+        }
+    }
+
+    /// An in-memory jar (tests, one-shot sends).
+    pub fn ephemeral() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(CookieJar::default())),
+            path: None,
+        }
+    }
+
+    /// A copy of the jar as it stands, expired cookies purged.
+    pub fn snapshot(&self) -> CookieJar {
+        let mut jar = self.lock();
+        jar.purge_expired(now_secs());
+        jar.clone()
+    }
+
+    /// Replaces the jar (the Settings UI edited it) and persists it.
+    pub fn replace(&self, jar: CookieJar) {
+        *self.lock() = jar;
+        self.persist();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, CookieJar> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn persist(&self) {
+        let Some(path) = &self.path else { return };
+        let Ok(text) = serde_json::to_string_pretty(&*self.lock()) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // Write-then-rename, so a crash mid-write keeps the old jar.
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+impl CookieStore for SharedCookieJar {
+    fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, url: &Url) {
+        let now = now_secs();
+        let mut changed = false;
+        {
+            let mut jar = self.lock();
+            for header in cookie_headers {
+                if let Ok(text) = header.to_str() {
+                    changed |= jar.set_from_header(url.as_str(), text, now);
+                }
+            }
+        }
+        if changed {
+            self.persist();
+        }
+    }
+
+    fn cookies(&self, url: &Url) -> Option<HeaderValue> {
+        let header = self.lock().header_for(url.as_str(), now_secs())?;
+        HeaderValue::from_str(&header).ok()
+    }
+}
+
+/// Where a client's requests go: the environment proxies, straight
+/// out, or one named proxy.
+#[derive(Debug, Clone)]
+pub enum ProxyMode {
+    Environment,
+    Direct,
+    Proxy(Proxy),
+}
+
 /// A client with cookie storage and the given TLS behaviour, or why reqwest
 /// rejected the combination.
 ///
 /// TLS settings live on the client because it owns the connection pool, so
 /// changing them means building a new one.
 pub fn try_build_client(options: &TlsOptions) -> Result<Client, String> {
-    build_client(options, None)
+    build_client(options, ProxyMode::Environment, None)
+}
+
+/// [`try_build_client`] sharing the app's persistent cookie jar.
+pub fn try_build_client_with_jar(
+    options: &TlsOptions,
+    jar: SharedCookieJar,
+) -> Result<Client, String> {
+    build_client(options, ProxyMode::Environment, Some(jar))
+}
+
+/// A client for one request's own network settings: its TLS behaviour,
+/// its proxy choice and the shared cookie jar.
+pub fn try_build_client_for_request(
+    options: &TlsOptions,
+    proxy: ProxyMode,
+    jar: Option<SharedCookieJar>,
+) -> Result<Client, String> {
+    build_client(options, proxy, jar)
 }
 
 /// A client like [`try_build_client`]'s but sending everything through
 /// `proxy` instead of the environment proxies. The proxy carries its own
 /// no-proxy list; the caller decides what bypasses it.
 pub fn try_build_client_with_proxy(options: &TlsOptions, proxy: Proxy) -> Result<Client, String> {
-    build_client(options, Some(proxy))
+    build_client(options, ProxyMode::Proxy(proxy), None)
+}
+
+/// [`try_build_client_with_proxy`] sharing the persistent cookie jar.
+pub fn try_build_client_with_proxy_and_jar(
+    options: &TlsOptions,
+    proxy: Proxy,
+    jar: SharedCookieJar,
+) -> Result<Client, String> {
+    build_client(options, ProxyMode::Proxy(proxy), Some(jar))
 }
 
 /// [`try_build_client_with_proxy`]'s fallback-friendly form, mirroring
@@ -67,12 +202,20 @@ pub fn build_client_with_proxy(options: &TlsOptions, proxy: Proxy) -> Result<Cli
     })
 }
 
-fn build_client(options: &TlsOptions, proxy: Option<Proxy>) -> Result<Client, String> {
+fn build_client(
+    options: &TlsOptions,
+    proxy: ProxyMode,
+    jar: Option<SharedCookieJar>,
+) -> Result<Client, String> {
     // Bodies are decoded in `response::read`, behind the size cap.
     // Redirects are followed in `transport`, which strips what they mustn't
     // carry to another host.
-    let mut builder = Client::builder()
-        .cookie_store(true)
+    let mut builder = Client::builder();
+    builder = match jar {
+        Some(jar) => builder.cookie_provider(Arc::new(jar)),
+        None => builder.cookie_store(true),
+    };
+    let mut builder = builder
         .redirect(Policy::none())
         .user_agent(USER_AGENT)
         .no_gzip()
@@ -105,11 +248,15 @@ fn build_client(options: &TlsOptions, proxy: Option<Proxy>) -> Result<Client, St
         builder = builder.identity(identity);
     }
     match proxy {
-        // An explicit proxy (PAC) replaces the environment ones entirely.
-        Some(proxy) => {
+        // An explicit proxy (PAC, per-request) replaces the
+        // environment ones entirely; direct bypasses them all.
+        ProxyMode::Proxy(proxy) => {
             builder = builder.no_proxy().proxy(proxy);
         }
-        None => {
+        ProxyMode::Direct => {
+            builder = builder.no_proxy();
+        }
+        ProxyMode::Environment => {
             for proxy in env_proxies() {
                 builder = builder.proxy(proxy);
             }
@@ -192,6 +339,14 @@ pub fn build_client_with(options: &TlsOptions) -> Result<Client, String> {
     try_build_client(options).or_else(|err| {
         log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
         try_build_client(&TlsOptions::default())
+    })
+}
+
+/// [`build_client_with`] sharing the persistent cookie jar.
+pub fn build_client_with_jar(options: &TlsOptions, jar: SharedCookieJar) -> Result<Client, String> {
+    try_build_client_with_jar(options, jar.clone()).or_else(|err| {
+        log::warn!("TLS options rejected ({err}); falling back to the default TLS settings");
+        try_build_client_with_jar(&TlsOptions::default(), jar)
     })
 }
 

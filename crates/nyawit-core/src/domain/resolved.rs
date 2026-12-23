@@ -5,6 +5,7 @@ use super::collection::SavedRequest;
 use super::environment::AppEnvironment;
 use super::headers::Headers;
 use super::model::{Auth, Body, Request};
+use super::network::NetworkSettings;
 use super::request::{
     ApiKeyLocation, FormField, FormFieldType, HttpMethod, KeyValue, graphql_body,
 };
@@ -25,6 +26,9 @@ pub struct ResolvedRequest<'a> {
     pub headers: Headers,
     pub auth: Auth<String>,
     pub body: ResolvedBody<'a>,
+    /// Per-request network behaviour (redirects, URL encoding, TLS,
+    /// proxy); `{{variables}}` in the proxy URL are expanded.
+    pub network: NetworkSettings,
 }
 
 /// The body that is sent, variables expanded.
@@ -70,6 +74,7 @@ impl Request {
             headers: &self.headers,
             auth: self.auth.effective(),
             body: self.body.effective(),
+            network: &self.network,
         }
         .resolve(env)
     }
@@ -85,6 +90,7 @@ impl SavedRequest {
             headers: &self.headers,
             auth: self.effective_auth(),
             body: self.effective_body(),
+            network: &self.network,
         }
         .resolve(env)
     }
@@ -98,6 +104,7 @@ struct Sendable<'a> {
     headers: &'a [KeyValue],
     auth: Auth<&'a str>,
     body: Body<'a>,
+    network: &'a NetworkSettings,
 }
 
 impl<'a> Sendable<'a> {
@@ -146,6 +153,10 @@ impl<'a> Sendable<'a> {
             headers,
             auth,
             body: resolve_body(self.body, env),
+            network: NetworkSettings {
+                proxy: self.network.proxy.as_deref().map(|proxy| sub(proxy)),
+                ..self.network.clone()
+            },
         }
     }
 }
@@ -231,10 +242,18 @@ impl ResolvedRequest<'_> {
             } else if !url.ends_with(['?', '&']) {
                 url.push('&');
             }
-            url.push_str(&encode_query_component(key));
+            if self.network.encode_url {
+                url.push_str(&encode_query_component(key));
+            } else {
+                url.push_str(key);
+            }
             if !value.is_empty() {
                 url.push('=');
-                url.push_str(&encode_query_component(value));
+                if self.network.encode_url {
+                    url.push_str(&encode_query_component(value));
+                } else {
+                    url.push_str(value);
+                }
             }
         }
         url.push_str(fragment);

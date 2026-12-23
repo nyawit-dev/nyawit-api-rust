@@ -4,6 +4,7 @@
 //! I/O.
 
 pub mod auth_sign;
+pub mod cookies;
 pub mod data_file;
 pub mod domain;
 pub mod jwt;
@@ -12,6 +13,7 @@ pub mod retry;
 pub mod productivity;
 pub mod run;
 pub mod script;
+pub mod search;
 pub mod secrets;
 pub mod store;
 pub mod template;

@@ -743,6 +743,9 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         keyboard::Key::Character("f") if modifiers.command() && modifiers.shift() => {
             Some(Message::Palette(PaletteMsg::Open))
         }
+        keyboard::Key::Character("h") if modifiers.command() && modifiers.shift() => {
+            Some(Message::GlobalSearch(crate::message::GlobalSearchMsg::Open))
+        }
         // Manual session save. Plain Ctrl+S stays "save request" (handled
         // in the layout's key guard); this one persists open tabs +
         // settings without touching the saved-request path.
