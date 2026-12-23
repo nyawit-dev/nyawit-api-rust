@@ -42,6 +42,7 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
             message,
             Message::App(
                 crate::message::AppMsg::BootLoaded
+                    | crate::message::AppMsg::SmokeExit(_)
                     | crate::message::AppMsg::SpinnerTick
                     | crate::message::AppMsg::WindowCloseRequested(_)
                     | crate::message::AppMsg::McpServerStarted(_)
@@ -194,6 +195,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick
                 | crate::message::AppMsg::BootLoaded
+                | crate::message::AppMsg::SmokeExit(_)
                 | crate::message::AppMsg::WorkspaceFilesChanged { .. }
                 | crate::message::AppMsg::McpServerStarted(_)
                 | crate::message::AppMsg::McpServerStopped

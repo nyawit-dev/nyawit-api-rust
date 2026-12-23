@@ -522,6 +522,28 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             }
             state.boot_loading = false;
         }
+        AppMsg::SmokeExit(attempt) => {
+            // Wait for the boot load (250 ms per retry, ~30 s at most) so
+            // the marker means "window up and workspace loaded", not just
+            // "process started". See `boot::with_smoke_exit`.
+            if state.boot_loading && attempt < 120 {
+                return Task::perform(
+                    async { tokio::time::sleep(std::time::Duration::from_millis(250)).await },
+                    move |()| Message::App(AppMsg::SmokeExit(attempt + 1)),
+                );
+            }
+            if let Some(path) = std::env::var_os("NYAWIT_SMOKE_READY_FILE") {
+                let marker = if state.boot_loading {
+                    "boot-timeout\n"
+                } else {
+                    "ready\n"
+                };
+                if let Err(error) = std::fs::write(&path, marker) {
+                    log::warn!("smoke ready marker {}: {error}", path.to_string_lossy());
+                }
+            }
+            return iced::exit();
+        }
         AppMsg::IndexReady(entries) => {
             state.lazy.index = entries;
             state.lazy.index_ready = true;

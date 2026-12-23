@@ -1102,6 +1102,15 @@ const VIS_CHANNEL_TOL: u8 = 16;
 /// A shot fails when more than this share of its pixels differs.
 const VIS_MAX_DIFF_PCT: f64 = 0.5;
 const VIS_BLESS_ENV: &str = "NYAWIT_VISUAL_BLESS";
+/// CI sets this so a skip can never pass the gate silently: no renderer,
+/// an empty frame or a missing second theme all fail instead of skipping.
+const VIS_STRICT_ENV: &str = "NYAWIT_VISUAL_STRICT";
+/// Where a failing shot's actual PNG lands, for the CI artifact upload.
+const VIS_ACTUAL_ENV: &str = "NYAWIT_VISUAL_ACTUAL_DIR";
+
+fn visual_strict() -> bool {
+    std::env::var_os(VIS_STRICT_ENV).is_some_and(|v| v == "1")
+}
 
 fn visual_bless() -> bool {
     let bless = std::env::var_os(VIS_BLESS_ENV).is_some_and(|v| v == "1");
@@ -1175,7 +1184,10 @@ fn visual_diff_counts_pixels_over_tolerance() {
 /// the same command; blessing is refused when `CI` is set, mirroring
 /// `NYAWIT_BLESS` for the golden tests. A missing baseline fails with the
 /// bless instructions (no panic); an empty/short screenshot skips that case
-/// with a `VISUAL SKIP` note instead of failing it.
+/// with a `VISUAL SKIP` note instead of failing it — unless
+/// `NYAWIT_VISUAL_STRICT=1` (the CI gate), where every skip and a missing
+/// renderer fail, so the gate can never pass without comparing. A failing
+/// shot's actual PNG is written under `NYAWIT_VISUAL_ACTUAL_DIR` when set.
 ///
 /// Baselines are bound to the fonts, OS, iced version and rasterizer that
 /// produced them (here: the bundled fonts on tiny-skia). Pixel-identical
@@ -1189,12 +1201,18 @@ fn visual_diff_counts_pixels_over_tolerance() {
 #[allow(clippy::too_many_lines)]
 fn visual_regression() {
     let bless = visual_bless();
+    let strict = visual_strict();
     load_fonts();
     let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
         UI_FONT,
         Pixels(16.0),
         Some("tiny-skia"),
     )) else {
+        assert!(
+            !strict,
+            "VISUAL FAIL no software renderer (tiny-skia headless unavailable) \
+             and {VIS_STRICT_ENV}=1: the gate must compare, not skip"
+        );
         eprintln!(
             "VISUAL SKIP no software renderer (tiny-skia headless unavailable on this machine)"
         );
@@ -1219,7 +1237,13 @@ fn visual_regression() {
         .find(|(i, spec)| *i != default_idx && spec.dark)
     {
         Some((idx, _)) => cases.push((idx, "dark")),
-        None => eprintln!("VISUAL SKIP no second dark theme in THEMES"),
+        None => {
+            assert!(
+                !strict,
+                "VISUAL FAIL no second dark theme in THEMES and {VIS_STRICT_ENV}=1"
+            );
+            eprintln!("VISUAL SKIP no second dark theme in THEMES");
+        }
     }
 
     let mut failures: Vec<String> = Vec::new();
@@ -1248,11 +1272,19 @@ fn visual_regression() {
         let expected = (VIS_W * VIS_H * 4) as usize;
         if pixels.len() != expected {
             skipped += 1;
-            eprintln!(
-                "VISUAL SKIP {name}: screenshot returned {} bytes, expected {expected} ({VIS_W}x{VIS_H} RGBA); \
-                 the renderer returned no usable frame, so this case is skipped, not failed",
-                pixels.len()
-            );
+            if strict {
+                failures.push(format!(
+                    "visual strict {name}: screenshot returned {} bytes, expected {expected} \
+                     ({VIS_W}x{VIS_H} RGBA); {VIS_STRICT_ENV}=1 turns this skip into a failure",
+                    pixels.len()
+                ));
+            } else {
+                eprintln!(
+                    "VISUAL SKIP {name}: screenshot returned {} bytes, expected {expected} ({VIS_W}x{VIS_H} RGBA); \
+                     the renderer returned no usable frame, so this case is skipped, not failed",
+                    pixels.len()
+                );
+            }
             continue;
         }
 
@@ -1308,6 +1340,17 @@ fn visual_regression() {
         let (differing, pct, mean) = visual_diff(&pixels, baseline.as_raw());
         compared += 1;
         if pct > VIS_MAX_DIFF_PCT {
+            if let Some(dir) = std::env::var_os(VIS_ACTUAL_ENV) {
+                let actual = Path::new(&dir).join(&name);
+                let saved = std::fs::create_dir_all(&dir).and_then(|()| {
+                    image::save_buffer(&actual, &pixels, VIS_W, VIS_H, image::ColorType::Rgba8)
+                        .map_err(std::io::Error::other)
+                });
+                match saved {
+                    Ok(()) => eprintln!("VISUAL ACTUAL {name} -> {}", actual.display()),
+                    Err(e) => eprintln!("VISUAL ACTUAL {name} could not be saved: {e}"),
+                }
+            }
             failures.push(format!(
                 "visual diff {name}: {differing} pixels differ ({pct:.3}%, tolerance {VIS_MAX_DIFF_PCT}%, \
                  per-channel >{VIS_CHANNEL_TOL}, mean |channel diff| {mean:.2}) against {}; \
@@ -1323,6 +1366,12 @@ fn visual_regression() {
 
     state.theme_idx = original_idx;
     crate::ui::theme::Palette::set_theme_idx(original_idx);
+    if strict && !bless && (compared == 0 || skipped > 0) {
+        failures.push(format!(
+            "visual strict: compared {compared}, skipped {skipped}; \
+             {VIS_STRICT_ENV}=1 requires every case compared"
+        ));
+    }
     eprintln!(
         "VISUAL summary: compared {compared}, blessed {blessed}, skipped {skipped}, failed {}",
         failures.len()

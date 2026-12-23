@@ -1,33 +1,28 @@
 name: CI — Nyawit API iced
 
+# Quality gate for master only (Tuan's decision, 2026-12-22): development
+# pushes run no CI — Tuan tests those himself — but nothing lands on
+# master, and no release is cut from it, without this gate green. The
+# workflow file itself is developed on development; it only ever fires
+# for master pushes and pull requests targeting master. There is no
+# paths filter on purpose: the gate is a required status check, and a
+# docs-only PR whose gate never runs would wait on it forever.
 on:
   push:
-    branches: [master, development]
-    paths:
-      - "src/**"
-      - "crates/**"
-      - "tests/**"
-      - "build.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "clippy.toml"
-      - ".github/workflows/ci-iced.yml"
+    branches: [master]
   pull_request:
-    paths:
-      - "src/**"
-      - "crates/**"
-      - "tests/**"
-      - "build.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "clippy.toml"
-      - ".github/workflows/ci-iced.yml"
+    branches: [master]
+
+permissions:
+  contents: read
 
 # Push beruntun ke ref yang sama membatalkan run lama agar job macOS
 # yang antre tidak berebut runner langka dengan run yang sudah basi.
+# Master itself is never cancelled: a cancelled master run would leave
+# the gate verdict unknown for code that already landed.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   build-linux:
@@ -41,6 +36,9 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-D warnings"
 
     steps:
       - uses: actions/checkout@v4
@@ -93,11 +91,16 @@ jobs:
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     # Bash on every OS so the apt install script and any shell expansion stay
     # identical across Linux, macOS and Windows (Windows defaults to pwsh).
     defaults:
       run:
         shell: bash
+    env:
+      # Warnings fail the test build too, not only clippy: a warning that
+      # only appears under cfg(test) must not slip past the gate.
+      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v4
 
@@ -137,19 +140,10 @@ jobs:
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
-    # $LIB_CRATES below is a bash env-var expansion; force bash on Windows
-    # (whose default shell is pwsh) so the crate list is applied everywhere.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
-    env:
-      # The library crates are held to fmt + clippy (with the curated
-      # pedantic set in [workspace.lints]) now; the app joins once its own
-      # cleanup lands.
-      LIB_CRATES: >-
-        -p nyawit-cli -p nyawit-core -p nyawit-formats -p nyawit-git
-        -p nyawit-http -p nyawit-script -p nyawit-store -p nyawit-testkit
-        -p nyawit-update
     steps:
       - uses: actions/checkout@v4
 
@@ -171,24 +165,157 @@ jobs:
       - name: Cache build artefacts
         uses: Swatinem/rust-cache@v2
 
-      - name: rustfmt (library crates)
-        run: cargo fmt --check $LIB_CRATES
-
-      - name: clippy (library crates)
-        run: cargo clippy $LIB_CRATES --all-targets -- -D warnings
-
-      # Clippy also covers both feature sets, mirroring the test job.
-      - name: clippy (library crates, no default features)
-        run: cargo clippy $LIB_CRATES --all-targets --no-default-features -- -D warnings
-
+      # The whole workspace, app included, in both feature sets, with no
+      # continue-on-error anywhere: fmt or clippy red means the gate is
+      # red. (This used to be library-crates-only with the workspace run
+      # as information; the app cleanup landed, so the exception is gone.)
       - name: rustfmt (workspace)
-        continue-on-error: true
         run: cargo fmt --all --check
 
       - name: clippy (workspace)
-        continue-on-error: true
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: clippy (workspace, no default features)
-        continue-on-error: true
         run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+
+  smoke:
+    name: Smoke · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-latest
+            python: python3
+            exe: ""
+          - os: macos
+            runner: macos-15
+            python: python3
+            exe: ""
+          - os: windows
+            runner: windows-latest
+            python: python
+            exe: ".exe"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      # Linux also needs a virtual display and software GL/Vulkan so the
+      # real window can open on a GPU-less runner.
+      - name: Install system dependencies (Linux only)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev \
+            libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential \
+            xvfb libgl1-mesa-dri mesa-vulkan-drivers
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache build artefacts
+        uses: Swatinem/rust-cache@v2
+
+      # The shipped profile, not debug: panic=abort and LTO are part of
+      # what is being smoke-tested.
+      - name: Build app and CLI (release)
+        run: cargo build --release -p nyawit -p nyawit-cli
+
+      # Real request through nyawit-cli against a local server, then the
+      # GUI itself: window up, boot load landed, clean self-exit.
+      - name: Smoke test (startup + request)
+        run: >-
+          ${{ matrix.python }} scripts/smoke-test.py
+          --app target/release/nyawit${{ matrix.exe }}
+          --cli target/release/nyawit-cli${{ matrix.exe }}
+          --timeout 120
+
+  visual:
+    name: Visual regression · Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-D warnings"
+      # Strict: a skip (no renderer, empty frame) fails instead of
+      # passing silently, and failing shots land in visual-actual/ for
+      # the artifact below. Baselines: tests/fixtures/visual/.
+      NYAWIT_VISUAL_STRICT: "1"
+      NYAWIT_VISUAL_ACTUAL_DIR: ${{ github.workspace }}/visual-actual
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libxi-dev libx11-dev \
+            libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache build artefacts
+        uses: Swatinem/rust-cache@v2
+
+      # Headless tiny-skia render of the fresh window (two themes)
+      - name: Visual regression
+        run: >-
+          cargo test --bin nyawit app::boot::bench::visual_regression
+          -- --ignored --nocapture --test-threads=1
+
+      - name: Upload actual screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-actual
+          path: visual-actual/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  workflows:
+    name: Workflow YAML
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # A release.yml syntax error must be caught here, in the PR gate,
+      # not when a tag is already pushed. Ruby's YAML is stdlib on the
+      # runner image; no extra dependency.
+      - name: Parse every workflow file
+        run: |
+          ruby -ryaml -e '
+            Dir[".github/workflows/*.yml"].sort.each do |file|
+              YAML.load_file(file)
+              puts "ok #{file}"
+            end
+          '
+
+  # One required status check for branch protection on master. Runs even
+  # when a needed job failed (a skipped required check can count as
+  # passing) and fails unless every job above succeeded.
+  gate:
+    name: CI gate
+    needs: [build-linux, test, lint, smoke, visual, workflows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every gate job green
+        run: |
+          results="${{ join(needs.*.result, ' ') }}"
+          echo "job results: $results"
+          for result in $results; do
+            if [ "$result" != "success" ]; then
+              echo "::error::CI gate is red: $results"
+              exit 1
+            fi
+          done
+          echo "CI gate green"
