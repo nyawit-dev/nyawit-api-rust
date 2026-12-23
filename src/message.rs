@@ -1061,6 +1061,10 @@ pub enum MenuId {
     SettingsZoom,
     /// The response Diff view's source picker.
     DiffSource,
+    /// Request pane tabs that do not fit, in the overflow menu.
+    RequestTabsOverflow,
+    /// Response pane tabs that do not fit, in the overflow menu.
+    ResponseTabsOverflow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
@@ -1702,7 +1706,6 @@ pub enum AppMsg {
     },
     /// The overflow chevron on a pane tab bar was clicked: scroll that
     /// bar sideways so the hidden tabs come into view.
-    PaneTabsScrollMore(&'static str),
     /// Window is closing. Unsaved tab edits ask first (the close prompt,
     /// or the quit prompt when several tabs are dirty); nothing is
     /// written on the way out.

@@ -629,12 +629,6 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 content,
             };
         }
-        AppMsg::PaneTabsScrollMore(id) => {
-            return iced::widget::operation::scroll_by(
-                id,
-                iced::widget::scrollable::AbsoluteOffset { x: 140.0, y: 0.0 },
-            );
-        }
         AppMsg::FocusNextField => {
             return if state.modal_open() {
                 crate::ui::widgets::focus_nav::focus_next_in(crate::ui::layout::MODAL_ID)

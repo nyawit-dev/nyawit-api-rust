@@ -40,7 +40,7 @@ pub fn pane<'a>(
     // On a narrow pane the header drops its timing/size meta so the
     // tabs, status, and actions all stay reachable.
     let bar: Element<'a, Message> = iced::widget::responsive(move |size| {
-        let bar = tabs::bar(tab, t);
+        let bar = tabs::bar(tab, t, open_menu);
         let header = if size.width < 420.0 {
             header::trailing_compact(tab, t)
         } else {

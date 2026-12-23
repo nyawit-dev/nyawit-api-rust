@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use crate::i18n::t;
 
-use crate::message::{AppMsg, Message, ResponseMsg, ResponseTab};
+use crate::message::{AppMsg, MenuId, Message, ResponseMsg, ResponseTab};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::tab_bar::{Tab, TabBar};
 use crate::ui::theme::Tokens;
@@ -58,11 +58,16 @@ fn tab_label(kind: &ResponseTab) -> &'static str {
 }
 
 /// The bar with the pane's tabs; `trailing` goes at its end.
-pub fn bar<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> TabBar<'a, Message> {
+pub fn bar<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+    open_menu: Option<MenuId>,
+) -> TabBar<'a, Message> {
     TABS.iter().fold(
-        TabBar::new(t).scrollable(
-            "response-pane-tabs",
-            Message::App(AppMsg::PaneTabsScrollMore("response-pane-tabs")),
+        TabBar::new(t).overflow(
+            open_menu == Some(MenuId::ResponseTabsOverflow),
+            Message::App(AppMsg::MenuToggled(MenuId::ResponseTabsOverflow)),
+            Message::App(AppMsg::MenuDismissed),
         ),
         |bar, kind| {
             bar.tab(

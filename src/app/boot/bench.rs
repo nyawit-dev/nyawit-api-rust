@@ -2019,3 +2019,77 @@ fn body_screenshots() {
     state.chrome.open_menu = None;
     shoot(&mut frames, &state, "10-tab-bar.png");
 }
+
+/// Narrow-window tab overflow + pane collapse shots: hidden request
+/// tabs listed in the overflow menu, response pane folded fully away
+/// (no floating divider buttons), then reopened.
+#[test]
+#[ignore = "screenshot capture: writes PNGs for review"]
+fn tab_overflow_collapse_shots() {
+    load_fonts();
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        UI_FONT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    )) else {
+        eprintln!("SHOTS SKIP no software renderer");
+        return;
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    let scratch = Scratch::fresh("tab-overflow-collapse");
+    let mut state = super::load(scratch.path());
+    state.horizontal_layout = true;
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.title = "Get Items".into();
+        tab.set_url("{{base}}/items".into());
+        let body = "{\n  \"id\": 1,\n  \"name\": \"Nyawit Demo\"\n}";
+        tab.set_response(
+            HttpResponse {
+                status: 200,
+                status_text: "OK".into(),
+                body: body.into(),
+                body_size: body.len(),
+                duration_ms: 10,
+                headers: [("content-type".into(), "application/json".into())]
+                    .into_iter()
+                    .collect(),
+                ..HttpResponse::default()
+            },
+            30_000,
+        );
+        tab.set_viewer_content(body.into(), true);
+        tab.viewer_processing = false;
+    }
+    let dir = std::env::var_os("NYAWIT_SHOTS_DIR").map_or_else(
+        || {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("workspace/proactivity/nyawit-tab-overflow/shots")
+        },
+        PathBuf::from,
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame_size(state, 930, 800);
+        let pixels = frames.screenshot_frame_size(state, 930, 800);
+        assert_eq!(pixels.len(), (930 * 800 * 4) as usize);
+        let path = dir.join(name);
+        image::save_buffer(&path, &pixels, 930, 800, image::ColorType::Rgba8).unwrap();
+        eprintln!("SHOT {name} -> {}", path.display());
+    };
+    shoot(&mut frames, &state, "01-sempit-tab-overflow.png");
+    state.chrome.open_menu = Some(crate::message::MenuId::RequestTabsOverflow);
+    shoot(&mut frames, &state, "02-menu-overflow-tabukak.png");
+    state.chrome.open_menu = None;
+    state.window_prefs.response_collapsed = true;
+    shoot(&mut frames, &state, "03-response-tatutuik-panuah.png");
+    state.window_prefs.response_collapsed = false;
+    state.window_prefs.request_collapsed = true;
+    shoot(&mut frames, &state, "04-request-tatutuik-panuah.png");
+    state.window_prefs.request_collapsed = false;
+    shoot(&mut frames, &state, "05-dibukak-baliak.png");
+}

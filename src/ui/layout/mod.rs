@@ -687,8 +687,8 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
                 Orientation::Stacked,
             )
         };
-        // A collapsed pane folds fully away: only the hairline and
-        // its reopen button on the divider remain.
+        // A collapsed pane folds fully away: only the edge hairline
+        // remains, draggable back open like Bruno/Postman.
         let extent = if prefs.request_collapsed {
             HAIRLINE
         } else if prefs.response_collapsed {
@@ -736,8 +736,6 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
                 Collapse {
                     request_collapsed: prefs.request_collapsed,
                     response_collapsed: prefs.response_collapsed,
-                    on_toggle_request: || Message::Layout(LayoutMsg::ToggleRequestPane),
-                    on_toggle_response: || Message::Layout(LayoutMsg::ToggleResponsePane),
                     on_collapse: |request| Message::Layout(LayoutMsg::CollapsePane(request)),
                 },
             ),

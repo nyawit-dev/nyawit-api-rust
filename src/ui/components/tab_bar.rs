@@ -4,10 +4,11 @@
 
 use std::time::Instant;
 
-use iced::widget::{Space, button, container, row, scrollable, stack, text};
+use iced::widget::{Space, button, container, row, stack, text};
 use iced::{Alignment, Background, Color, Element, Length, Padding};
 
-use crate::ui::components::{hairline, progress, status_dot};
+use crate::ui::components::menu::{self, Align, Entry, Item};
+use crate::ui::components::{hairline, progress, status_dot, tooltip};
 use crate::ui::theme::{
     SPACE_LG, SPACE_MD, SPACE_XL, TAB_BAR_HEIGHT, TAB_INDICATOR, TEXT_CAPTION, TEXT_SM, Tokens,
 };
@@ -67,8 +68,7 @@ pub struct TabBar<'a, M> {
     trailing: Option<Element<'a, M>>,
     progress: Option<Instant>,
     indicator: Option<Color>,
-    scroll_id: Option<&'static str>,
-    on_scroll_more: Option<M>,
+    overflow: Option<(bool, M, M)>,
 }
 
 impl<'a, M: Clone + 'a> TabBar<'a, M> {
@@ -79,8 +79,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
             trailing: None,
             progress: None,
             indicator: None,
-            scroll_id: None,
-            on_scroll_more: None,
+            overflow: None,
         }
     }
 
@@ -102,12 +101,12 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         self
     }
 
-    /// Make the tab strip scrollable under `id`, with a visible
-    /// overflow chevron at its right edge whenever the tabs are wider
-    /// than the pane; clicking it sends `on_scroll_more`.
-    pub fn scrollable(mut self, id: &'static str, on_scroll_more: M) -> Self {
-        self.scroll_id = Some(id);
-        self.on_scroll_more = Some(on_scroll_more);
+    /// Tabs that do not fit go into an overflow ("…") menu at the end
+    /// of the strip, like Bruno/Postman: every hidden tab is listed
+    /// there and clickable, nothing is cut off unreachable. `open` is
+    /// the menu state, `on_toggle` its trigger, `on_dismiss` closes it.
+    pub fn overflow(mut self, open: bool, on_toggle: M, on_dismiss: M) -> Self {
+        self.overflow = Some((open, on_toggle, on_dismiss));
         self
     }
 
@@ -120,19 +119,15 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
         let t = self.tokens;
         let indicator = self.indicator;
         let tabs = self.tabs;
-        let scroll_id = self.scroll_id;
-        let on_scroll_more = self.on_scroll_more;
-        // The tabs scroll sideways inside the space left of the trailing
-        // area, so on a narrow pane no tab is cut off and unreachable and
-        // the trailing status/actions keep their natural width instead of
-        // being squeezed over the tabs. Same hidden-bar strip as the main
-        // tab strip; the wheel turns sideways over it. When the tabs are
-        // wider than the strip, a chevron at the right edge says so and
-        // scrolls them on click, so hidden tabs never look lost.
-        let content_width = tabs_content_width(&tabs);
+        let overflow = self.overflow;
+        // Bruno/Postman behaviour: tabs that fit stay in the strip,
+        // the rest move into an overflow menu whose entries are the
+        // hidden tabs themselves. The active tab always stays visible.
+        // No scroll arrow, no tab hidden where it cannot be reached.
         let strip: Element<'a, M> = iced::widget::responsive(move |size| {
+            let (visible, hidden, spacing) = split_tabs(&tabs, size.width, overflow.is_some());
             let mut row = row![]
-                .spacing(SPACE_XL)
+                .spacing(spacing)
                 .align_y(Alignment::Center)
                 .height(TAB_BAR_HEIGHT)
                 .padding(Padding {
@@ -140,49 +135,49 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                     right: SPACE_MD,
                     ..Padding::ZERO
                 });
-            for tab in tabs.iter().cloned() {
+            for tab in visible {
                 row = row.push(tab_view(t, tab, indicator));
             }
-            let mut scroller = scrollable(row)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(0).scroller_width(0),
-                ))
-                .width(Length::Fill)
-                .height(TAB_BAR_HEIGHT);
-            if let Some(id) = scroll_id {
-                scroller = scroller.id(id);
-            }
-            let scroller = crate::ui::widgets::wheel_horizontal::wheel_horizontal(scroller);
-            if content_width <= size.width + 0.5 {
-                return scroller;
-            }
-            let chevron = button(
-                crate::ui::icons::chevron_right()
-                    .size(13)
-                    .color(t.text_muted),
-            )
-            .width(22)
-            .height(TAB_BAR_HEIGHT)
-            .padding(0)
-            .on_press_maybe(on_scroll_more.clone())
-            .style(move |_, status| button::Style {
-                background: Some(Background::Color(match status {
-                    button::Status::Hovered | button::Status::Pressed => t.hover,
-                    _ => t.canvas,
-                })),
-                text_color: t.text_muted,
-                ..Default::default()
-            });
-            stack![
-                scroller,
-                container(chevron)
-                    .width(Length::Fill)
+            if !hidden.is_empty()
+                && let Some((open, on_toggle, on_dismiss)) = overflow.clone()
+            {
+                let entries: Vec<Entry<'a, M>> = hidden
+                    .iter()
+                    .filter_map(|tab| {
+                        tab.on_press.clone().map(|msg| {
+                            let label = match tab.count {
+                                Some(n) => {
+                                    format!("{} ({})", tab.label, crate::ui::format::count(n))
+                                }
+                                None => tab.label.to_string(),
+                            };
+                            Entry::from(Item::new(label, msg).checked(tab.active))
+                        })
+                    })
+                    .collect();
+                let trigger = button(crate::ui::icons::ellipsis().size(15).color(t.text_muted))
+                    .width(OVERFLOW_WIDTH)
                     .height(TAB_BAR_HEIGHT)
-                    .align_x(Alignment::End),
-            ]
-            .width(Length::Fill)
-            .height(TAB_BAR_HEIGHT)
-            .into()
+                    .padding(0)
+                    .on_press(on_toggle)
+                    .style(move |_, status| button::Style {
+                        background: Some(Background::Color(match status {
+                            button::Status::Hovered | button::Status::Pressed => t.hover,
+                            _ if open => t.hover,
+                            _ => Color::TRANSPARENT,
+                        })),
+                        text_color: t.text_muted,
+                        ..Default::default()
+                    });
+                let trigger = tooltip(t, trigger, "More tabs", None);
+                let panel = open.then(|| menu::panel(t, entries, 200.0));
+                row = row.push(menu::popover(trigger, panel, Align::End, on_dismiss));
+            }
+            container(row)
+                .width(Length::Fill)
+                .height(TAB_BAR_HEIGHT)
+                .clip(true)
+                .into()
         })
         .width(Length::Fill)
         .height(Length::Fixed(TAB_BAR_HEIGHT))
@@ -216,23 +211,68 @@ impl<'a, M: Clone + 'a> From<TabBar<'a, M>> for Element<'a, M> {
     }
 }
 
-/// Estimated laid-out width of the tab row, for deciding whether the
-/// overflow chevron shows. Deliberately a touch generous: a chevron
-/// that shows a few pixels early is clearer than tabs silently cut.
-fn tabs_content_width<M>(tabs: &[Tab<'_, M>]) -> f32 {
-    let labels: f32 = tabs
-        .iter()
-        .map(|tab| {
-            let label = tab.label.chars().count() as f32 * 6.9;
-            let count = tab.count.map_or(0.0, |n| {
-                6.0 + crate::ui::format::count(n).len() as f32 * 6.0
-            });
-            let dot = if tab.dot.is_some() { 14.0 } else { 0.0 };
-            label + count + dot
-        })
-        .sum();
-    let spacing = SPACE_XL * tabs.len().saturating_sub(1) as f32;
-    SPACE_LG + labels + spacing + SPACE_MD
+/// Width reserved for the overflow ("…") button.
+const OVERFLOW_WIDTH: f32 = 30.0;
+
+/// Estimated laid-out width of one tab.
+fn tab_width<M>(tab: &Tab<'_, M>) -> f32 {
+    let label = tab.label.chars().count() as f32 * 6.9;
+    let count = tab.count.map_or(0.0, |n| {
+        6.0 + crate::ui::format::count(n).len() as f32 * 6.0
+    });
+    let dot = if tab.dot.is_some() { 14.0 } else { 0.0 };
+    label + count + dot
+}
+
+/// Split tabs into those that fit `width` and those that move to the
+/// overflow menu. Without an overflow menu every tab stays. The
+/// active tab is always visible: if it would overflow, it takes the
+/// last visible slot and the displaced tab moves to the menu.
+fn split_tabs<'a, M: Clone>(
+    tabs: &[Tab<'a, M>],
+    width: f32,
+    has_overflow: bool,
+) -> (Vec<Tab<'a, M>>, Vec<Tab<'a, M>>, f32) {
+    if !has_overflow {
+        return (tabs.to_vec(), Vec::new(), SPACE_XL);
+    }
+    let total: f32 = SPACE_LG
+        + tabs.iter().map(tab_width).sum::<f32>()
+        + SPACE_XL * tabs.len().saturating_sub(1) as f32
+        + SPACE_MD;
+    if total <= width + 0.5 {
+        return (tabs.to_vec(), Vec::new(), SPACE_XL);
+    }
+    // Narrow pane: tighten tab spacing first, overflow the rest.
+    let spacing = 10.0;
+    let budget = width - SPACE_LG - SPACE_MD - OVERFLOW_WIDTH - spacing;
+    let mut used = 0.0;
+    let mut fit = 0;
+    for tab in tabs {
+        let w = tab_width(tab) + if fit > 0 { spacing } else { 0.0 };
+        if used + w > budget && fit > 0 {
+            break;
+        }
+        used += w;
+        fit += 1;
+    }
+    let mut visible: Vec<usize> = (0..fit).collect();
+    if let Some(active) = tabs.iter().position(|tab| tab.active)
+        && active >= fit
+        && fit > 0
+    {
+        visible[fit - 1] = active;
+    }
+    let mut hidden = Vec::new();
+    let mut shown = Vec::new();
+    for (i, tab) in tabs.iter().enumerate() {
+        if visible.contains(&i) {
+            shown.push(tab.clone());
+        } else {
+            hidden.push(tab.clone());
+        }
+    }
+    (shown, hidden, spacing)
 }
 
 fn tab_view<'a, M: Clone + 'a>(
@@ -310,21 +350,43 @@ mod tests {
         );
     }
 
+    fn request_tabs(active: usize) -> Vec<Tab<'static, ()>> {
+        [
+            "Params", "Headers", "Body", "Auth", "Assert", "Scripts", "Docs", "Settings",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, label)| Tab::new(label, ()).active(i == active))
+        .collect()
+    }
+
     #[test]
-    fn content_width_grows_with_tabs_and_counts() {
-        let narrow: Vec<Tab<()>> = vec![Tab::new("Body", ()), Tab::new("Tests", ())];
-        let wide: Vec<Tab<()>> = vec![
-            Tab::new("Params", ()),
-            Tab::new("Headers", ()).count(10),
-            Tab::new("Body", ()),
-            Tab::new("Auth", ()),
-            Tab::new("Assert", ()),
-            Tab::new("Scripts", ()),
-            Tab::new("Docs", ()),
-            Tab::new("Settings", ()),
-        ];
-        assert!(tabs_content_width(&narrow) < 200.0);
-        assert!(tabs_content_width(&wide) > 420.0);
+    fn narrow_pane_moves_unfitting_tabs_to_overflow() {
+        let tabs = request_tabs(0);
+        let (visible, hidden, _) = split_tabs(&tabs, 320.0, true);
+        assert!(!hidden.is_empty(), "some tabs overflow at 320px");
+        assert_eq!(visible.len() + hidden.len(), tabs.len());
+        let labels: Vec<_> = hidden.iter().map(|t| t.label).collect();
+        assert!(
+            labels.contains(&"Settings"),
+            "hidden tabs are listed: {labels:?}"
+        );
+    }
+
+    #[test]
+    fn wide_pane_shows_every_tab_without_overflow() {
+        let tabs = request_tabs(0);
+        let (visible, hidden, _) = split_tabs(&tabs, 900.0, true);
+        assert_eq!(visible.len(), tabs.len());
+        assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn active_tab_stays_visible_when_it_would_overflow() {
+        let tabs = request_tabs(7);
+        let (visible, hidden, _) = split_tabs(&tabs, 320.0, true);
+        assert!(visible.iter().any(|t| t.label == "Settings" && t.active));
+        assert!(!hidden.iter().any(|t| t.label == "Settings"));
     }
 
     #[test]

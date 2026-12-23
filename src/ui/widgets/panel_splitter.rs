@@ -6,7 +6,7 @@
 
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Layout, Shell, layout, mouse, renderer};
-use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Size};
+use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size};
 
 use crate::ui::theme::{HAIRLINE, MIN_REQUEST_PANE, MIN_RESPONSE_PANE, TAB_INDICATOR, Tokens};
 
@@ -68,14 +68,13 @@ pub fn panel_splitter<'a, M: Clone + 'a>(
     })
 }
 
-/// Collapse controls for the request/response divider: a button on
-/// each side of the line folds that pane fully away (or brings it
-/// back), and dragging the line hard to an edge collapses that pane.
+/// Pane collapse like Bruno/Postman: no buttons floating on the
+/// divider. Dragging the line hard to an edge folds that pane fully
+/// away; dragging it back from the edge (or the layout icons in the
+/// title bar) brings it back.
 pub struct Collapse<M> {
     pub request_collapsed: bool,
     pub response_collapsed: bool,
-    pub on_toggle_request: fn() -> M,
-    pub on_toggle_response: fn() -> M,
     /// `true` = collapse the request pane, `false` = the response.
     pub on_collapse: fn(bool) -> M,
 }
@@ -111,8 +110,6 @@ struct PanelSplitter<'a, M> {
 struct State {
     dragging: bool,
     hovered: bool,
-    /// A collapse button pressed, awaiting release inside it.
-    pressed_button: Option<bool>,
 }
 
 impl<M> PanelSplitter<'_, M> {
@@ -132,139 +129,20 @@ impl<M> PanelSplitter<'_, M> {
     }
 
     fn near_line(&self, area: Rectangle, cursor: mouse::Cursor) -> bool {
+        // A collapsed pane leaves only the edge hairline; give it a
+        // wider grab so it can be dragged back open.
+        let collapsed = self
+            .collapse
+            .as_ref()
+            .is_some_and(|c| c.request_collapsed || c.response_collapsed);
+        let grab = if collapsed { 8.0 } else { GRAB };
         cursor.position_over(area).is_some_and(|p| {
             let line = self.extent - HAIRLINE;
-            (self.along(area, p) - line).abs() <= GRAB
+            (self.along(area, p) - line).abs() <= grab
         })
     }
 
-    /// The collapse button zones, keyed by the pane they toggle:
-    /// `(toggle_request, toggle_response)`. Both open: one button on
-    /// each side folds that side away. One collapsed: a single reopen
-    /// button sits on the open pane's side of the edge line.
-    fn button_zones(&self, area: Rectangle) -> (Option<Rectangle>, Option<Rectangle>) {
-        let Some(collapse) = &self.collapse else {
-            return (None, None);
-        };
-        let line = self.extent - HAIRLINE;
-        let (along_size, across_size) = (20.0, 36.0);
-        let zone = |along_center: f32| match self.orientation {
-            Orientation::SideBySide => Rectangle {
-                x: area.x + along_center - along_size / 2.0,
-                y: area.y + (area.height - across_size) / 2.0,
-                width: along_size,
-                height: across_size,
-            },
-            Orientation::Stacked => Rectangle {
-                x: area.x + (area.width - across_size) / 2.0,
-                y: area.y + along_center - along_size / 2.0,
-                width: across_size,
-                height: along_size,
-            },
-        };
-        let request = if collapse.request_collapsed {
-            Some(zone(line + 13.0))
-        } else if collapse.response_collapsed {
-            None
-        } else {
-            Some(zone(line - 13.0))
-        };
-        let response = if collapse.response_collapsed {
-            Some(zone(line - 13.0))
-        } else if collapse.request_collapsed {
-            None
-        } else {
-            Some(zone(line + 13.0))
-        };
-        (request, response)
-    }
-
     /// Which pane's toggle the cursor is over: `true` = request.
-    fn button_at(&self, area: Rectangle, cursor: mouse::Cursor) -> Option<bool> {
-        let position = cursor.position_over(area)?;
-        let (request, response) = self.button_zones(area);
-        if request.is_some_and(|zone| zone.contains(position)) {
-            Some(true)
-        } else if response.is_some_and(|zone| zone.contains(position)) {
-            Some(false)
-        } else {
-            None
-        }
-    }
-
-    /// The collapse buttons on the divider: a small raised tab with a
-    /// chevron pointing the way the pane will fold (or unfold).
-    fn draw_buttons(&self, renderer: &mut impl renderer::Renderer, area: Rectangle) {
-        let Some(collapse) = &self.collapse else {
-            return;
-        };
-        let (request, response) = self.button_zones(area);
-        // Chevron direction along the split: -1 = toward the request
-        // edge, +1 = toward the response edge.
-        let buttons = [
-            (
-                request,
-                if collapse.request_collapsed {
-                    1.0
-                } else {
-                    -1.0
-                },
-            ),
-            (
-                response,
-                if collapse.response_collapsed {
-                    -1.0
-                } else {
-                    1.0
-                },
-            ),
-        ];
-        for (zone, direction) in buttons {
-            let Some(zone) = zone else { continue };
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: zone,
-                    border: Border {
-                        color: self.tokens.border,
-                        width: 1.0,
-                        radius: 5.0.into(),
-                    },
-                    ..Default::default()
-                },
-                Background::Color(self.tokens.raised),
-            );
-            // Chevron from two short bars meeting at the point.
-            let (cx, cy) = (zone.x + zone.width / 2.0, zone.y + zone.height / 2.0);
-            for side in [-1.0_f32, 1.0] {
-                let bounds = match self.orientation {
-                    Orientation::SideBySide => Rectangle {
-                        x: cx + direction * 1.5 - 1.0,
-                        y: cy + side * 3.5 - 1.0,
-                        width: 2.0,
-                        height: 5.0,
-                    },
-                    Orientation::Stacked => Rectangle {
-                        x: cx + side * 3.5 - 1.0,
-                        y: cy + direction * 1.5 - 1.0,
-                        width: 5.0,
-                        height: 2.0,
-                    },
-                };
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds,
-                        border: Border {
-                            radius: 1.0.into(),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    },
-                    Background::Color(self.tokens.text_muted),
-                );
-            }
-        }
-    }
-
     /// The accent line drawn over the hairline while active.
     fn indicator(&self, area: Rectangle) -> Rectangle {
         let start = self.extent - HAIRLINE - (TAB_INDICATOR - HAIRLINE) / 2.0;
@@ -318,7 +196,6 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
-        self.draw_buttons(renderer, layout.bounds());
         if !(state.hovered || state.dragging) {
             return;
         }
@@ -344,9 +221,6 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        if self.button_at(layout.bounds(), cursor).is_some() {
-            return mouse::Interaction::Pointer;
-        }
         if !(state.dragging || self.near_line(layout.bounds(), cursor)) {
             return mouse::Interaction::None;
         }
@@ -371,10 +245,7 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
         let area = layout.bounds();
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                if let Some(button) = self.button_at(area, cursor) {
-                    state.pressed_button = Some(button);
-                    shell.capture_event();
-                } else if self.near_line(area, cursor) {
+                if self.near_line(area, cursor) {
                     state.dragging = true;
                     shell.capture_event();
                 }
@@ -405,18 +276,7 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(button) = state.pressed_button.take() {
-                    if self.button_at(area, cursor) == Some(button)
-                        && let Some(collapse) = &self.collapse
-                    {
-                        shell.publish(if button {
-                            (collapse.on_toggle_request)()
-                        } else {
-                            (collapse.on_toggle_response)()
-                        });
-                    }
-                    shell.request_redraw();
-                } else if state.dragging {
+                if state.dragging {
                     state.dragging = false;
                     shell.request_redraw();
                 }

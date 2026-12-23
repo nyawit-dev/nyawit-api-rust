@@ -104,9 +104,10 @@ pub fn view<'a>(
     open_menu: Option<MenuId>,
 ) -> Element<'a, Message> {
     let bar = TABS.iter().fold(
-        TabBar::new(t).scrollable(
-            "request-pane-tabs",
-            Message::App(AppMsg::PaneTabsScrollMore("request-pane-tabs")),
+        TabBar::new(t).overflow(
+            open_menu == Some(MenuId::RequestTabsOverflow),
+            Message::App(AppMsg::MenuToggled(MenuId::RequestTabsOverflow)),
+            Message::App(AppMsg::MenuDismissed),
         ),
         |bar, kind| {
             bar.tab(
