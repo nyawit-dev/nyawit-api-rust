@@ -696,11 +696,16 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         let request = container(request_pane(state, t))
             .style(canvas_style)
             .clip(true);
-        let response = container(response::pane(tab, t))
-            .style(canvas_style)
-            .clip(true)
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let response = container(response::pane(
+            tab,
+            &state.history,
+            state.chrome.open_menu,
+            t,
+        ))
+        .style(canvas_style)
+        .clip(true)
+        .width(Length::Fill)
+        .height(Length::Fill);
         let split: Element<Message> = if side_by_side {
             row![
                 request.width(extent - HAIRLINE).height(Length::Fill),

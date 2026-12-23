@@ -18,8 +18,8 @@ use nyawit_core::domain::{
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
     request::{
-        ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
-        reconcile_url_params,
+        ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, FormFieldType, HttpMethod,
+        KeyValue, reconcile_url_params,
     },
 };
 use nyawit_core::secrets::{is_credential_name, is_secret_value};
@@ -368,8 +368,15 @@ struct PostmanBody {
     formdata: Option<Vec<PostmanFormField>>,
     urlencoded: Option<Vec<PostmanParam>>,
     graphql: Option<PostmanGraphQl>,
+    file: Option<PostmanFileBody>,
     #[serde(default)]
     disabled: bool,
+}
+
+/// A `file`/`binary` body: the path Postman named, never its bytes.
+#[derive(Deserialize)]
+struct PostmanFileBody {
+    src: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -993,6 +1000,7 @@ struct ImportedBody {
     text: String,
     graphql_variables: String,
     form_fields: Vec<FormField>,
+    binary: BinaryBody,
 }
 
 impl ImportedBody {
@@ -1002,6 +1010,7 @@ impl ImportedBody {
             text,
             graphql_variables: String::new(),
             form_fields: Vec::new(),
+            binary: BinaryBody::default(),
         }
     }
 
@@ -1013,7 +1022,7 @@ impl ImportedBody {
     }
 
     /// The body, and a warning when its mode is one Nyawit API can't send
-    /// (`file`/`binary`, or anything unrecognised): those import as no
+    /// (anything unrecognised): those import as no
     /// body rather than vanishing silently. A disabled body sends nothing
     /// in Postman either, so it is simply no body.
     fn from_postman(body: Option<&PostmanBody>, name: &str) -> (Self, Option<String>) {
@@ -1043,6 +1052,18 @@ impl ImportedBody {
                     .map(|p| form_field(&p.key, Some(&p.value_text()), p.is_disabled()))
                     .collect(),
             ),
+            Some("file" | "binary") => Self {
+                binary: BinaryBody {
+                    file_name: body
+                        .file
+                        .as_ref()
+                        .and_then(|file| file.src.clone())
+                        .filter(|src| !src.is_empty()),
+                    data: None,
+                    mime_type: None,
+                },
+                ..Self::new(BodyType::Binary, String::new())
+            },
             Some("none") | None => Self::new(BodyType::None, String::new()),
             Some(mode) => {
                 return (
@@ -1078,6 +1099,7 @@ impl ImportedBody {
         req.body = self.text;
         req.graphql_variables = self.graphql_variables;
         req.form_data_fields = self.form_fields;
+        req.binary_body = self.binary;
     }
 }
 
@@ -1515,6 +1537,10 @@ fn export_body(req: &SavedRequest) -> Value {
                 "query": req.body,
                 "variables": req.graphql_variables,
             },
+        }),
+        BodyType::Binary => json!({
+            "mode": "file",
+            "file": { "src": req.binary_body.file_name.clone().unwrap_or_default() },
         }),
         BodyType::None => json!({ "mode": "none" }),
     }

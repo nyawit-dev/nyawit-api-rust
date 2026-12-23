@@ -68,6 +68,9 @@ fn reqwest_method(method: &HttpMethod) -> Method {
         HttpMethod::Delete => Method::DELETE,
         HttpMethod::Head => Method::HEAD,
         HttpMethod::Options => Method::OPTIONS,
+        // Validated as a token when parsed/typed, so this cannot fail;
+        // GET is the unreachable fallback rather than a panic.
+        HttpMethod::Custom(name) => Method::from_bytes(name.as_bytes()).unwrap_or(Method::GET),
     }
 }
 
@@ -109,6 +112,14 @@ fn with_body(builder: RequestBuilder, body: ResolvedBody<'_>) -> Result<RequestB
             builder.body(graphql_body(&query, &variables).map_err(SendError::GraphQl)?)
         }
         ResolvedBody::Form(fields) => with_form(builder, fields)?,
+        ResolvedBody::Binary {
+            file_name, data, ..
+        } => {
+            let data = data.ok_or_else(|| {
+                SendError::MissingFile(file_name.unwrap_or("binary body").to_owned())
+            })?;
+            builder.body(general_purpose::STANDARD.decode(data)?)
+        }
     })
 }
 

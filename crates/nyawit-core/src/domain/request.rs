@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::url::{decode_query_component, encode_query_component, split_fragment};
 
-/// The HTTP methods a request can use.
+/// The HTTP methods a request can use: the seven standard ones, plus any
+/// other valid method token (`PROPFIND`, `PURGE`, `QUERY`, …) as
+/// [`HttpMethod::Custom`], kept exactly as typed (upper-cased).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HttpMethod {
     Get,
@@ -16,11 +18,13 @@ pub enum HttpMethod {
     Delete,
     Head,
     Options,
+    /// A non-standard method token, upper-cased.
+    Custom(String),
 }
 
 impl HttpMethod {
     /// The method as it appears on the wire.
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
@@ -29,7 +33,40 @@ impl HttpMethod {
             Self::Delete => "DELETE",
             Self::Head => "HEAD",
             Self::Options => "OPTIONS",
+            Self::Custom(name) => name,
         }
+    }
+
+    /// Whether this is a non-standard method.
+    pub fn is_custom(&self) -> bool {
+        matches!(self, Self::Custom(_))
+    }
+
+    /// Whether `name` is a valid HTTP method token (RFC 9110 `token`):
+    /// ASCII letters, digits and `!#$%&'*+-.^_`|~`, at most 32 characters.
+    pub fn is_valid_token(name: &str) -> bool {
+        !name.is_empty()
+            && name.len() <= 32
+            && name.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(
+                        b,
+                        b'!' | b'#'
+                            | b'$'
+                            | b'%'
+                            | b'&'
+                            | b'\''
+                            | b'*'
+                            | b'+'
+                            | b'-'
+                            | b'.'
+                            | b'^'
+                            | b'_'
+                            | b'`'
+                            | b'|'
+                            | b'~'
+                    )
+            })
     }
 
     /// Every method, in menu order.
@@ -56,11 +93,19 @@ impl FromStr for HttpMethod {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::all()
+        let name = s.trim();
+        if let Some(standard) = Self::all()
             .iter()
-            .find(|m| m.as_str().eq_ignore_ascii_case(s))
-            .cloned()
-            .ok_or_else(|| format!("Unknown HTTP method: {}", s.to_ascii_uppercase()))
+            .find(|m| m.as_str().eq_ignore_ascii_case(name))
+        {
+            return Ok(standard.clone());
+        }
+        if Self::is_valid_token(name) {
+            return Ok(Self::Custom(name.to_ascii_uppercase()));
+        }
+        Err(format!(
+            "'{s}' is not a valid HTTP method (letters, digits and -._~ only, no spaces)"
+        ))
     }
 }
 
@@ -72,6 +117,43 @@ pub enum BodyType {
     Text,
     FormData,
     GraphQL,
+    /// A file sent as the whole body, byte for byte (see [`BinaryBody`]).
+    Binary,
+}
+
+/// A binary/file body: one file's bytes carried inline as base64, like a
+/// form file field, so the request file stays self-contained.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinaryBody {
+    /// The picked file's name, for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// The file's bytes, base64. `None` until a file is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// The `Content-Type` to send; `None` means `application/octet-stream`
+    /// unless a header row names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+}
+
+impl BinaryBody {
+    /// The decoded size in bytes, from the base64 length alone.
+    pub fn byte_len(&self) -> Option<usize> {
+        let data = self.data.as_deref()?;
+        let padding = data.bytes().rev().take_while(|&b| b == b'=').count();
+        Some((data.len().saturating_sub(padding)) * 3 / 4)
+    }
+
+    /// Whether nothing is set (absent from the request file then).
+    pub fn is_empty(&self) -> bool {
+        self.file_name.is_none() && self.data.is_none() && self.mime_type.is_none()
+    }
+
+    /// Whether a file has been picked.
+    pub fn is_picked(&self) -> bool {
+        self.data.is_some()
+    }
 }
 
 /// How a request authenticates.
@@ -497,5 +579,44 @@ mod query_sync_tests {
         let (url2, params2) = reconcile_url_params(&url, &params);
         assert_eq!(url, url2);
         assert_eq!(params.len(), params2.len());
+    }
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::*;
+
+    #[test]
+    fn standard_methods_parse_case_insensitively() {
+        assert_eq!("get".parse::<HttpMethod>().unwrap(), HttpMethod::Get);
+        assert_eq!("Patch".parse::<HttpMethod>().unwrap(), HttpMethod::Patch);
+    }
+
+    #[test]
+    fn custom_methods_are_kept_upper_cased() {
+        let method = "propfind".parse::<HttpMethod>().unwrap();
+        assert_eq!(method, HttpMethod::Custom("PROPFIND".into()));
+        assert_eq!(method.as_str(), "PROPFIND");
+        assert!(method.is_custom());
+        assert_eq!("PURGE".parse::<HttpMethod>().unwrap().as_str(), "PURGE");
+    }
+
+    #[test]
+    fn invalid_methods_are_rejected_with_a_reason() {
+        for bad in ["", "GE T", "GET/POST", "método", &"X".repeat(33)] {
+            assert!(bad.parse::<HttpMethod>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn binary_body_reports_its_decoded_size() {
+        let body = BinaryBody {
+            file_name: Some("a.bin".into()),
+            data: Some("AAEC".into()),
+            mime_type: None,
+        };
+        assert_eq!(body.byte_len(), Some(3));
+        assert!(body.is_picked());
+        assert!(BinaryBody::default().is_empty());
     }
 }

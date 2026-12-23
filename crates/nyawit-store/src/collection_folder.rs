@@ -1721,21 +1721,13 @@ fn scan_bru_stub(text: &str) -> Option<StubFile> {
     let seq = meta
         .and_then(|block| row(block, "seq"))
         .and_then(|seq| seq.parse::<i64>().ok());
-    let method_block = blocks.iter().find(|block| {
-        matches!(
-            block.name.as_str(),
-            "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
-        )
-    })?;
-    let method = match method_block.name.as_str() {
-        "post" => HttpMethod::Post,
-        "put" => HttpMethod::Put,
-        "patch" => HttpMethod::Patch,
-        "delete" => HttpMethod::Delete,
-        "head" => HttpMethod::Head,
-        "options" => HttpMethod::Options,
-        _ => HttpMethod::Get,
-    };
+    let method_block = blocks
+        .iter()
+        .find(|block| HttpMethod::is_valid_token(&block.name) && row(block, "url").is_some())?;
+    let method = method_block
+        .name
+        .parse::<HttpMethod>()
+        .unwrap_or(HttpMethod::Get);
     let url = row(method_block, "url").unwrap_or_default();
     let example_names = blocks
         .iter()

@@ -61,7 +61,14 @@ pub fn parse(input: &str) -> ParsedCurl {
             _ if token.starts_with('-') => {}
             _ if method.is_none()
                 && url.is_none()
-                && METHODS.contains(&token.to_uppercase().as_str()) =>
+                && (METHODS.contains(&token.to_uppercase().as_str())
+                    // A custom method (PROPFIND, PURGE, …): an all-caps
+                    // token where the method goes, before the URL.
+                    || (!token.contains('.')
+                        && token.len() > 1
+                        && token
+                            .chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-'))) =>
             {
                 method = Some(token.to_uppercase());
             }

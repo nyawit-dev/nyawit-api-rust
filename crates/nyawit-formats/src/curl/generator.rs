@@ -148,6 +148,12 @@ fn body_args(body: &ResolvedBody<'_>) -> Result<Vec<String>, String> {
             }
         }
         ResolvedBody::Form(fields) => form_args(fields),
+        // Like a form file: the bytes live in the model, so the command
+        // names the file for the user to point at their copy.
+        ResolvedBody::Binary { file_name, .. } => vec![format!(
+            "--data-binary {}",
+            shell_escape(&format!("@{}", file_name.unwrap_or("file")))
+        )],
     })
 }
 

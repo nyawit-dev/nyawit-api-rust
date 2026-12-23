@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
+use super::request::{
+    ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue,
+};
 
 fn default_body_type() -> BodyType {
     BodyType::None
@@ -138,6 +140,10 @@ pub struct SavedRequest {
     pub api_key_value: String,
     pub api_key_location: ApiKeyLocation,
     pub form_data_fields: Vec<FormField>,
+    /// The binary/file body (sent when `body_type` is `Binary`): the file's
+    /// bytes inline as base64. Absent when no file was ever picked.
+    #[serde(default, skip_serializing_if = "BinaryBody::is_empty")]
+    pub binary_body: BinaryBody,
     pub cookie_string: String,
     pub cookies: Vec<KeyValue>,
     #[serde(default)]
@@ -455,6 +461,7 @@ impl SavedRequest {
             api_key_value: String::new(),
             api_key_location: ApiKeyLocation::Header,
             form_data_fields: Vec::new(),
+            binary_body: Default::default(),
             cookie_string: String::new(),
             cookies: Vec::new(),
             jwt_secret: String::new(),

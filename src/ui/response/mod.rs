@@ -3,7 +3,9 @@
 use iced::Element;
 use iced::widget::column;
 
-use crate::message::{Message, ResponseTab};
+use nyawit_core::domain::history::HistorySummary;
+
+use crate::message::{MenuId, Message, ResponseTab};
 use crate::state::tabs::RequestTabState;
 use crate::ui::theme::Tokens;
 
@@ -15,9 +17,15 @@ pub mod headers;
 pub mod states;
 pub mod tabs;
 pub mod tests;
+pub mod tools;
 
 /// The whole pane: response tabs only once there is a response to show.
-pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+pub fn pane<'a>(
+    tab: &'a RequestTabState,
+    history: &'a [HistorySummary],
+    open_menu: Option<MenuId>,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     if tab.is_loading {
         return states::loading(tab, t);
     }
@@ -35,7 +43,25 @@ pub fn pane<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         None => bar,
     };
     let content = match tab.active_response_tab {
-        ResponseTab::Body => body::view(tab),
+        ResponseTab::Body => {
+            // The advanced views (table / JSONPath / diff) sit over the
+            // plain body; a binary body has no text to run them on.
+            let binary = tab.response.as_ref().is_some_and(|resp| resp.is_binary);
+            if binary {
+                body::view(tab)
+            } else if tab.response_tools.mode == crate::state::response_tools::BodyViewMode::Body {
+                column![tools::toolbar(tab, history, open_menu, t), body::view(tab)]
+                    .height(iced::Length::Fill)
+                    .into()
+            } else {
+                column![
+                    tools::toolbar(tab, history, open_menu, t),
+                    tools::view(tab, t)
+                ]
+                .height(iced::Length::Fill)
+                .into()
+            }
+        }
         ResponseTab::Headers => headers::view(tab),
         ResponseTab::Cookies => cookies::view(tab),
         ResponseTab::Tests => tests::view(tab, t),

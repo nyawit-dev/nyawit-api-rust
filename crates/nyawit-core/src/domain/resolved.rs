@@ -39,6 +39,13 @@ pub enum ResolvedBody<'a> {
         query: String,
         variables: String,
     },
+    /// A file sent as the whole body: its bytes as base64 (`None` until a
+    /// file is picked) and the `Content-Type` it carries.
+    Binary {
+        file_name: Option<&'a str>,
+        data: Option<&'a str>,
+        mime_type: Option<&'a str>,
+    },
 }
 
 /// An enabled form field, its name and text expanded.
@@ -131,6 +138,12 @@ impl<'a> Sendable<'a> {
         let implied_type = match self.body {
             Body::Json(_) | Body::GraphQl { .. } => Some("application/json"),
             Body::Text(_) => Some("text/plain"),
+            Body::Binary(binary) => Some(
+                binary
+                    .mime_type
+                    .as_deref()
+                    .unwrap_or("application/octet-stream"),
+            ),
             Body::None | Body::Form(_) => None,
         };
         if let Some(content_type) = implied_type
@@ -159,6 +172,11 @@ fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBod
         Body::GraphQl { query, variables } => ResolvedBody::GraphQl {
             query: sub(query),
             variables: sub(variables),
+        },
+        Body::Binary(binary) => ResolvedBody::Binary {
+            file_name: binary.file_name.as_deref(),
+            data: binary.data.as_deref(),
+            mime_type: binary.mime_type.as_deref(),
         },
         Body::Form(fields) => ResolvedBody::Form(
             fields
@@ -199,7 +217,9 @@ impl ResolvedBody<'_> {
     /// sent; nothing for no body or a form, which is no one text.
     pub fn sent_text(&self) -> String {
         match self {
-            ResolvedBody::None | ResolvedBody::Form(_) => String::new(),
+            ResolvedBody::None | ResolvedBody::Form(_) | ResolvedBody::Binary { .. } => {
+                String::new()
+            }
             ResolvedBody::Json(text) | ResolvedBody::Text(text) => text.clone(),
             ResolvedBody::GraphQl { query, variables } => {
                 graphql_body(query, variables).unwrap_or_else(|_| query.clone())

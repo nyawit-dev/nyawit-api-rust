@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::collection::SavedRequest;
 use super::ids::{CollectionId, GroupId, RequestId};
-use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
+use super::request::{
+    ApiKeyLocation, AuthType, BinaryBody, BodyType, FormField, HttpMethod, KeyValue,
+};
 use crate::jwt::make_jwt;
 
 /// The only JWT algorithm Nyawit API signs with.
@@ -69,6 +71,7 @@ pub enum BodyKind {
     Text,
     Form,
     GraphQl,
+    Binary,
 }
 
 /// The body as edited: the active kind plus what every kind holds.
@@ -80,6 +83,8 @@ pub struct BodySettings {
     /// GraphQL variables as typed (JSON text).
     pub graphql_variables: String,
     pub form: Vec<FormField>,
+    /// The binary/file body, kept while other kinds are active too.
+    pub binary: BinaryBody,
 }
 
 /// The body that is sent.
@@ -90,12 +95,19 @@ pub enum Body<'a> {
     Text(&'a str),
     Form(&'a [FormField]),
     GraphQl { query: &'a str, variables: &'a str },
+    Binary(&'a BinaryBody),
 }
 
 impl BodySettings {
     /// The body of the active kind.
     pub fn effective(&self) -> Body<'_> {
-        select_body(self.kind, &self.text, &self.graphql_variables, &self.form)
+        select_body(
+            self.kind,
+            &self.text,
+            &self.graphql_variables,
+            &self.form,
+            &self.binary,
+        )
     }
 }
 
@@ -104,6 +116,7 @@ fn select_body<'a>(
     text: &'a str,
     variables: &'a str,
     form: &'a [FormField],
+    binary: &'a BinaryBody,
 ) -> Body<'a> {
     match kind {
         BodyKind::None => Body::None,
@@ -114,6 +127,7 @@ fn select_body<'a>(
             query: text,
             variables,
         },
+        BodyKind::Binary => Body::Binary(binary),
     }
 }
 
@@ -634,6 +648,7 @@ impl SavedRequest {
             &self.body,
             &self.graphql_variables,
             &self.form_data_fields,
+            &self.binary_body,
         )
     }
 }
@@ -668,6 +683,7 @@ impl From<BodyType> for BodyKind {
             BodyType::Text => Self::Text,
             BodyType::FormData => Self::Form,
             BodyType::GraphQL => Self::GraphQl,
+            BodyType::Binary => Self::Binary,
         }
     }
 }
@@ -680,6 +696,7 @@ impl From<BodyKind> for BodyType {
             BodyKind::Text => Self::Text,
             BodyKind::Form => Self::FormData,
             BodyKind::GraphQl => Self::GraphQL,
+            BodyKind::Binary => Self::Binary,
         }
     }
 }
@@ -737,6 +754,7 @@ impl From<SavedRequest> for Request {
                 text: r.body,
                 graphql_variables: r.graphql_variables,
                 form: r.form_data_fields,
+                binary: r.binary_body,
             },
             auth: AuthSettings {
                 active: r.auth_type.into(),
@@ -859,6 +877,7 @@ impl From<Request> for SavedRequest {
             api_key_value: api_key.value,
             api_key_location: api_key.location,
             form_data_fields: r.body.form,
+            binary_body: r.body.binary,
             cookie_string: cookie.cookies,
             cookies: r.script_cookies,
             jwt_secret: jwt.secret,
@@ -1306,6 +1325,7 @@ mod tests {
             text: "{\"a\":1}".into(),
             graphql_variables: "{}".into(),
             form: Vec::new(),
+            binary: BinaryBody::default(),
         };
         assert_eq!(body.effective(), Body::None, "text is present but not sent");
         body.kind = BodyKind::Json;

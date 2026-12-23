@@ -92,12 +92,13 @@ fn tab_label(kind: &RequestTab) -> &'static str {
     })
 }
 
-const BODY_TYPES: [(BodyType, &str); 5] = [
+const BODY_TYPES: [(BodyType, &str); 6] = [
     (BodyType::None, "None"),
     (BodyType::Json, "JSON"),
     (BodyType::Text, "Text"),
     (BodyType::FormData, "Form"),
     (BodyType::GraphQL, "GraphQL"),
+    (BodyType::Binary, "Binary / File"),
 ];
 
 /// Width of the body-type menu panel.
@@ -239,6 +240,7 @@ pub fn body_type_label(kind: &BodyType) -> String {
         BodyType::Text => t!("request.body_type.text").to_string(),
         BodyType::FormData => t!("request.body_type.form").to_string(),
         BodyType::GraphQL => "GraphQL".to_owned(),
+        BodyType::Binary => t!("request.body_type.binary").to_string(),
     }
 }
 

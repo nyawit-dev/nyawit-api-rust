@@ -753,6 +753,19 @@ fn apply_native_body(root: &Value, req: &mut SavedRequest, name: &str, warnings:
             req.body = String::new();
             req.form_data_fields = parse_form_fields(body.get("fields"));
         }
+        "binary" | "file" => {
+            req.body_type = BodyType::Binary;
+            req.body = String::new();
+            let text = |key: &str| {
+                let value = field_text(body, key);
+                (!value.is_empty()).then_some(value)
+            };
+            req.binary_body = nyawit_core::domain::request::BinaryBody {
+                file_name: text("file_name"),
+                data: text("file_data"),
+                mime_type: text("mime_type"),
+            };
+        }
         other => warnings.push(format!(
             "\"{name}\" has a {other} body, which Nyawit API can't send, so it was imported without a body"
         )),
@@ -1664,6 +1677,19 @@ fn native_body_value(request: &SavedRequest) -> Value {
                 })
                 .collect();
             json!({ "kind": "form", "content": "", "fields": fields })
+        }
+        BodyType::Binary => {
+            let mut value = json!({ "kind": "binary", "content": "" });
+            if let Some(file_name) = &request.binary_body.file_name {
+                value["file_name"] = json!(file_name);
+            }
+            if let Some(mime_type) = &request.binary_body.mime_type {
+                value["mime_type"] = json!(mime_type);
+            }
+            if let Some(data) = &request.binary_body.data {
+                value["file_data"] = json!(data);
+            }
+            value
         }
     }
 }

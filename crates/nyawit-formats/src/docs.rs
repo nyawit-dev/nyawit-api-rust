@@ -735,6 +735,25 @@ fn body_section(out: &mut String, request: &SavedRequest) {
             }
             out.push_str("</table>\n");
         }
+        BodyType::Binary => {
+            // Documents the file it sends, never the bytes inline.
+            let name = request
+                .binary_body
+                .file_name
+                .as_deref()
+                .unwrap_or("(no file picked)");
+            let mime = request
+                .binary_body
+                .mime_type
+                .as_deref()
+                .unwrap_or("application/octet-stream");
+            let _ = writeln!(
+                out,
+                "<h4>Body (binary file)</h4>\n<p><code>{}</code> ({})</p>",
+                escape(name),
+                escape(mime)
+            );
+        }
     }
 }
 
