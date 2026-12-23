@@ -15,6 +15,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml = "1"
+ureq.workspace = true
+flate2.workspace = true
+tar.workspace = true
+sha2.workspace = true
 # Core-wasm guest host only: no WASI, no component model, and no `wat`:
 # production accepts binary modules only (the host also checks the
 # `\0asm` magic, so WAT text is rejected even if a future dependency

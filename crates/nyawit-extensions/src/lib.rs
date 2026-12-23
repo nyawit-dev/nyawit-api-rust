@@ -28,6 +28,7 @@ pub mod host;
 pub mod installed;
 pub mod manifest;
 pub mod permission;
+pub mod registry;
 pub mod scan;
 pub mod store;
 pub mod version;
@@ -49,6 +50,10 @@ pub use installed::{
 pub use manifest::{
     ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
     valid_extension_id, valid_license,
+};
+pub use registry::{
+    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, install_default_extensions,
+    install_package_bytes,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};

@@ -3342,10 +3342,14 @@ dependencies = [
 name = "nyawit-extensions"
 version = "0.9.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "thiserror 2.0.18",
  "toml",
+ "ureq",
  "wasmtime",
  "wat",
 ]
