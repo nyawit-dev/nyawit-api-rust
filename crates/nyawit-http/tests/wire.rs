@@ -13,7 +13,9 @@ use nyawit_core::domain::request::{
 };
 use nyawit_core::domain::response::{HttpResponse, Redirect};
 use nyawit_core::run::{Runner, SendOptions};
-use nyawit_http::{ReqwestTransport, TlsOptions, build_client_with};
+use nyawit_http::{
+    ReqwestTransport, SharedCookieJar, TlsOptions, build_client_with, build_client_with_jar,
+};
 
 struct Captured {
     head: String,
@@ -220,18 +222,19 @@ async fn a_redirect_to_another_host_carries_none_of_the_request_s_headers() {
 }
 
 #[tokio::test]
-async fn a_redirect_loop_stops_after_ten_hops_keeping_same_origin_headers() {
-    let (url, server) = serve(vec![redirect("301 Moved Permanently", "/again"); 11]);
+async fn a_redirect_loop_stops_after_five_hops_keeping_same_origin_headers() {
+    // Bruno's default maxRedirects is 5.
+    let (url, server) = serve(vec![redirect("301 Moved Permanently", "/again"); 6]);
 
     let response = send(&credentialed(url)).await;
 
     assert_eq!(
         response.error.as_deref(),
-        Some("Too many redirects (more than 10)")
+        Some("Too many redirects (more than 5)")
     );
     let hops = server.join().unwrap();
     assert_eq!(
-        hops[10].header("x-api-key"),
+        hops[5].header("x-api-key"),
         ["k"],
         "the same origin keeps its headers"
     );
@@ -533,4 +536,74 @@ async fn loopback_skips_the_environment_s_proxy_and_other_hosts_use_it() {
         proxied.join().unwrap().target(),
         "http://proxied.invalid/remote"
     );
+}
+
+#[tokio::test]
+async fn follow_redirects_off_returns_the_redirect_itself() {
+    let (url, server) = serve_once(redirect("302 Found", "/elsewhere"));
+    let mut req = credentialed(url);
+    req.network.follow_redirects = false;
+    let response = send_to_test_server(&req).await;
+    assert_eq!(response.status, 302);
+    assert!(response.redirects.is_empty());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn max_redirects_is_per_request() {
+    let (url, server) = serve(vec![redirect("301 Moved Permanently", "/again"); 3]);
+    let mut req = credentialed(url);
+    req.network.max_redirects = 2;
+    let response = send(&req).await;
+    assert_eq!(
+        response.error.as_deref(),
+        Some("Too many redirects (more than 2)")
+    );
+    assert_eq!(server.join().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn encode_url_off_sends_the_query_as_typed() {
+    let (url, server) = serve_once(ok());
+    let mut req = post(format!("{url}/search"), BodyType::None);
+    req.method = HttpMethod::Get;
+    req.params = vec![KeyValue {
+        id: "1".into(),
+        key: "q".into(),
+        value: "a+b%20c".into(),
+        enabled: true,
+    }];
+    req.network.encode_url = false;
+    send_to_test_server(&req).await;
+    let wire = server.join().unwrap();
+    assert_eq!(wire.target(), "/search?q=a+b%20c");
+}
+
+#[tokio::test]
+async fn cookies_persist_in_the_shared_jar_across_clients() {
+    let dir = std::env::temp_dir().join(format!("nyawit-jar-test-{}", std::process::id()));
+    let path = dir.join("cookies.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    let jar = SharedCookieJar::load(path.clone());
+    let set = b"HTTP/1.1 200 OK\r\nSet-Cookie: session=abc; Path=/; HttpOnly\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec();
+    let (url, server) = serve(vec![set, ok()]);
+    let send_with = |jar: SharedCookieJar, url: String| async move {
+        let client = build_client_with_jar(&TlsOptions::default(), jar.clone()).unwrap();
+        let transport = ReqwestTransport::with_network(client, TlsOptions::default(), jar);
+        let mut req = post(url, BodyType::None);
+        req.method = HttpMethod::Get;
+        Runner::new(transport, SendOptions::default())
+            .execute(req.resolve(None))
+            .await
+    };
+    send_with(jar, format!("{url}/login")).await;
+    // A fresh jar loaded from disk (an app restart) still sends it.
+    let reloaded = SharedCookieJar::load(path.clone());
+    assert_eq!(reloaded.snapshot().cookies.len(), 1);
+    assert_eq!(reloaded.snapshot().cookies[0].name, "session");
+    send_with(reloaded, format!("{url}/me")).await;
+    let hops = server.join().unwrap();
+    assert!(hops[0].header("cookie").is_empty(), "{}", hops[0].head);
+    assert_eq!(hops[1].header("cookie"), ["session=abc"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

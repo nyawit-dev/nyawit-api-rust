@@ -122,6 +122,55 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.status_message =
                 Some("All AI access disconnected and every collection unchecked".to_owned());
         }
+        SettingsMsg::CookieRemoved(index) => {
+            let mut jar = state.cookie_jar.snapshot();
+            if jar.remove_at(index) {
+                state.cookie_jar.replace(jar);
+            }
+        }
+        SettingsMsg::CookiesCleared => {
+            state
+                .cookie_jar
+                .replace(nyawit_core::cookies::CookieJar::default());
+            state.status_message = Some("Cookie jar cleared".to_owned());
+        }
+        SettingsMsg::CookieDraftChanged(field, value) => {
+            use crate::message::CookieDraftField;
+            let index = match field {
+                CookieDraftField::Name => 0,
+                CookieDraftField::Value => 1,
+                CookieDraftField::Domain => 2,
+                CookieDraftField::Path => 3,
+            };
+            state.cookie_draft[index] = value;
+        }
+        SettingsMsg::CookieAdded => {
+            let [name, value, domain, path] = &state.cookie_draft;
+            let domain = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+            if name.trim().is_empty() || domain.is_empty() {
+                state.status_message =
+                    Some("A cookie needs at least a name and a domain".to_owned());
+            } else {
+                let mut jar = state.cookie_jar.snapshot();
+                jar.upsert(nyawit_core::cookies::Cookie {
+                    name: name.trim().to_owned(),
+                    value: value.clone(),
+                    domain,
+                    path: if path.trim().starts_with('/') {
+                        path.trim().to_owned()
+                    } else {
+                        "/".to_owned()
+                    },
+                    secure: false,
+                    http_only: false,
+                    host_only: true,
+                    expires_at: None,
+                });
+                state.cookie_jar.replace(jar);
+                state.cookie_draft = Default::default();
+                state.status_message = Some("Cookie added to the jar".to_owned());
+            }
+        }
         SettingsMsg::LocaleChanged(locale) => {
             // The live locale is rust-i18n's global one (see the `locale`
             // field on `AppSession`); the next manual save persists it.

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::collection::SavedRequest;
 use super::ids::{CollectionId, GroupId, RequestId};
+use super::network::NetworkSettings;
 use super::request::{ApiKeyLocation, AuthType, BodyType, FormField, HttpMethod, KeyValue};
 use crate::jwt::make_jwt;
 
@@ -51,6 +52,8 @@ pub struct Request {
     pub description: String,
     /// Tags (Bruno's request Settings).
     pub tags: Vec<String>,
+    /// Per-request network settings; see [`NetworkSettings`].
+    pub network: NetworkSettings,
 }
 
 /// The pre-request and test scripts.
@@ -819,6 +822,7 @@ impl From<SavedRequest> for Request {
             docs: r.docs,
             description: r.description,
             tags: r.tags,
+            network: r.network,
         }
     }
 }
@@ -910,6 +914,7 @@ impl From<Request> for SavedRequest {
             docs: r.docs,
             description: r.description,
             tags: r.tags,
+            network: r.network,
         }
     }
 }
@@ -1024,6 +1029,18 @@ struct SavedRequestRef<'a> {
     oauth_password: &'a str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     oauth1_include_body_hash: bool,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    examples: &'a [super::collection::RequestExample],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    assertions: &'a [super::collection::Assertion],
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    docs: &'a str,
+    #[serde(skip_serializing_if = "str_ref_is_empty")]
+    description: &'a str,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    tags: &'a [String],
+    #[serde(skip_serializing_if = "NetworkSettings::is_default")]
+    network: &'a NetworkSettings,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -1101,6 +1118,12 @@ impl Serialize for Request {
             oauth_username: &auth.oauth2.username,
             oauth_password: &auth.oauth2.password,
             oauth1_include_body_hash: auth.oauth1.include_body_hash,
+            examples: &self.examples,
+            assertions: &self.assertions,
+            docs: &self.docs,
+            description: &self.description,
+            tags: &self.tags,
+            network: &self.network,
         }
         .serialize(serializer)
     }

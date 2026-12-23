@@ -162,6 +162,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::bru_migration_dialog(state)
     } else if let Some(modal) = dialogs::collection::collection_modal(state) {
         modal
+    } else if state.global_search.is_some() {
+        crate::ui::global_search::view(state)
     } else if state.palette_open {
         crate::ui::command_palette::view(state)
     } else if state.quit_confirm {

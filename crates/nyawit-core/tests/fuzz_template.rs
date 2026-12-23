@@ -441,6 +441,7 @@ fn params_go_before_the_fragment() {
         headers: Headers::default(),
         auth: Auth::None,
         body: ResolvedBody::None,
+        network: Default::default(),
     };
     assert_eq!(sent.full_url(), "https://x.io/a?q=1#top");
 }

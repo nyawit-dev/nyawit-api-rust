@@ -665,6 +665,7 @@ fn round_trip_request(rng: &mut Rng) -> ResolvedRequest<'static> {
         headers,
         auth,
         body,
+        network: Default::default(),
     }
 }
 
@@ -798,6 +799,7 @@ fn exported_text_forms_import_back_as_their_urlencoded_body() {
             headers: Headers::default(),
             auth: Auth::None,
             body: ResolvedBody::Form(fields),
+            network: Default::default(),
         };
         let command = curl::export(&req).expect("no GraphQL here");
         let parsed = curl::parse(&command);
@@ -870,6 +872,7 @@ fn an_exported_get_with_a_body_stays_a_get() {
         headers: [("Content-Type", "application/json")].into_iter().collect(),
         auth: Auth::None,
         body: ResolvedBody::Json("{\"q\":1}".into()),
+        network: Default::default(),
     };
     assert_round_trips(&req);
 }
@@ -883,6 +886,7 @@ fn an_exported_empty_header_is_sent_empty() {
         headers: [("X-Empty", "")].into_iter().collect(),
         auth: Auth::None,
         body: ResolvedBody::None,
+        network: Default::default(),
     };
     assert_round_trips(&req);
 }

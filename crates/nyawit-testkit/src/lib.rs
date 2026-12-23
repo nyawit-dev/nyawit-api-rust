@@ -296,6 +296,7 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        network: Default::default(),
     }
 }
 
@@ -410,6 +411,13 @@ pub fn full_saved_request() -> SavedRequest {
         docs: String::new(),
         description: String::new(),
         tags: Vec::new(),
+        network: nyawit_core::domain::network::NetworkSettings {
+            follow_redirects: false,
+            max_redirects: 3,
+            encode_url: false,
+            verify_tls: Some(false),
+            proxy: Some("http://proxy.corp:8080".into()),
+        },
     }
 }
 

@@ -28,6 +28,7 @@ use nyawit_core::domain::{
     },
 };
 
+use super::bruno::network_of;
 use super::{Confidence, ImportOutcome};
 
 /// One parsed block: its full name (`body:json`) and raw inner text.
@@ -1067,10 +1068,27 @@ pub fn request_of(
             {
                 req.timeout_ms = Some(timeout);
             }
+            req.network = network_of(
+                &rows
+                    .iter()
+                    .map(|(key, value, _)| (key.clone(), value.clone()))
+                    .collect::<Vec<_>>(),
+            );
             let other: Vec<&str> = rows
                 .iter()
                 .map(|(key, _, _)| key.as_str())
-                .filter(|key| *key != "timeout")
+                .filter(|key| {
+                    !matches!(
+                        *key,
+                        "timeout"
+                            | "followRedirects"
+                            | "encodeUrl"
+                            | "maxRedirects"
+                            | "verifyTls"
+                            | "proxy"
+                            | "forwardAuthorizationHeader"
+                    )
+                })
                 .collect();
             if !other.is_empty() {
                 warnings.push(format!(

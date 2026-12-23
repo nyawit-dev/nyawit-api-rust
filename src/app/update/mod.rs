@@ -6,6 +6,7 @@ use super::AppState;
 
 mod app_msg;
 mod git;
+pub(crate) mod global_search;
 mod grpc;
 mod import;
 mod palette;
@@ -321,6 +322,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Response(msg) => response::handle(state, msg),
         Message::WebSocket(msg) => ws::handle(state, msg),
         Message::Palette(msg) => palette::handle(state, msg),
+        Message::GlobalSearch(msg) => global_search::handle(state, msg),
         Message::SaveDialog(msg) => save_dialog::handle(state, msg),
         Message::Git(msg) => git::handle(state, msg),
         Message::Import(msg) => import::handle(state, msg),

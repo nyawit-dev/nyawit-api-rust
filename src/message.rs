@@ -11,6 +11,7 @@ pub enum Message {
     Sse(SseMsg),
     Grpc(GrpcMsg),
     Palette(PaletteMsg),
+    GlobalSearch(GlobalSearchMsg),
     SaveDialog(SaveDialogMsg),
     Git(GitMsg),
     Import(ImportMsg),
@@ -647,6 +648,13 @@ pub enum RequestMsg {
     TagInputChanged(String),
     TagAdded,
     TagRemoved(usize),
+    // Per-request network settings (request Settings tab)
+    FollowRedirectsToggled,
+    EncodeUrlToggled,
+    MaxRedirectsEdited(String),
+    /// Cycle TLS verification: inherit → verify → don't verify.
+    VerifyTlsCycled,
+    ProxyEdited(String),
     // Scripts
     PreRequestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
     TestScriptEdited(crate::ui::widgets::nyawit_editor::Msg),
@@ -1303,6 +1311,20 @@ pub enum SaveDialogMsg {
 // ── Command palette ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
+/// The global search & replace dialog (Ctrl+Shift+H).
+#[derive(Debug, Clone)]
+pub enum GlobalSearchMsg {
+    Open,
+    Close,
+    QueryChanged(String),
+    ReplacementChanged(String),
+    CaseSensitiveToggled,
+    /// Open the request of hit `index`.
+    HitSelected(usize),
+    /// Replace every match in every collection.
+    ReplaceAll,
+}
+
 pub enum PaletteMsg {
     Open,
     Close,
@@ -1623,6 +1645,23 @@ pub enum SettingsMsg {
     McpRegenerateToken,
     /// Disconnect every AI session and uncheck every collection.
     McpDisconnectAll,
+    /// Settings → Cookies: delete the cookie at this row.
+    CookieRemoved(usize),
+    /// Settings → Cookies: delete every cookie.
+    CookiesCleared,
+    /// Settings → Cookies: a draft field of the add-cookie row.
+    CookieDraftChanged(CookieDraftField, String),
+    /// Settings → Cookies: add the drafted cookie to the jar.
+    CookieAdded,
+}
+
+/// One field of the add-cookie row in Settings → Cookies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieDraftField {
+    Name,
+    Value,
+    Domain,
+    Path,
 }
 
 /// One per-collection MCP permission, for `SettingsMsg::McpPermissionToggled`.

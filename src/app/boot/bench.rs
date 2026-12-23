@@ -1333,3 +1333,104 @@ fn visual_regression() {
         failures.join("\n")
     );
 }
+
+/// Feature screenshots for review: the global search dialog, the
+/// cookie jar page and a request's network settings, written to
+/// `NYAWIT_SHOT_DIR` (ignored unless run explicitly).
+#[test]
+#[ignore = "screenshots: NYAWIT_SHOT_DIR=<dir> cargo test --bin nyawit feature_screenshots -- --ignored --nocapture"]
+fn feature_screenshots() {
+    let dir = PathBuf::from(
+        std::env::var("NYAWIT_SHOT_DIR").expect("NYAWIT_SHOT_DIR names the output directory"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    load_fonts();
+    let mut frames = Frames::new();
+    let scratch = Scratch::fresh("feature-shots");
+    let mut state = super::load(scratch.path());
+    state.boot_loading = false;
+    // Two collections with requests the search can find.
+    for (cid, name, url) in [
+        ("c1", "Storefront API", "https://api.example.com/users"),
+        ("c2", "Billing API", "https://billing.example.com/invoices"),
+    ] {
+        state.collections.push(Collection {
+            id: cid.into(),
+            name: name.into(),
+            created_at: 0,
+            source: None,
+            variables: Default::default(),
+            variable_descriptions: Default::default(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
+        });
+        let mut request = SavedRequest::new_in(cid.into(), format!("List {name}"));
+        request.url = url.into();
+        request.docs = "Reads example.com data.".into();
+        request.network.follow_redirects = false;
+        request.network.max_redirects = 3;
+        request.network.verify_tls = Some(false);
+        request.network.proxy = Some("http://proxy.corp:8080".into());
+        state.requests.insert(cid.into(), vec![request]);
+    }
+    let mut jar = nyawit_core::cookies::CookieJar::default();
+    jar.set_from_header(
+        "https://api.example.com/login",
+        "session=abc123; Path=/; Secure; HttpOnly; Max-Age=86400",
+        1_700_000_000,
+    );
+    jar.set_from_header(
+        "https://billing.example.com/",
+        "theme=dark; Domain=example.com",
+        1_700_000_000,
+    );
+    state.cookie_jar.replace(jar);
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "{name} frame");
+        image::save_buffer(
+            dir.join(name),
+            &pixels,
+            VIS_W,
+            VIS_H,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        eprintln!("SHOT {name}");
+    };
+    // 1. Global search with hits.
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::GlobalSearch(crate::message::GlobalSearchMsg::Open),
+    );
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::GlobalSearch(crate::message::GlobalSearchMsg::QueryChanged(
+            "example.com".into(),
+        )),
+    );
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::GlobalSearch(crate::message::GlobalSearchMsg::ReplacementChanged(
+            "api.nyawit.dev".into(),
+        )),
+    );
+    shoot(&mut frames, &state, "global-search.png");
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::GlobalSearch(crate::message::GlobalSearchMsg::Close),
+    );
+    // 2. Settings → Cookies.
+    state.settings_page = Some(crate::ui::settings::Page::Cookies);
+    shoot(&mut frames, &state, "cookie-jar.png");
+    state.settings_page = None;
+    // 3. Request Settings tab with the network section.
+    let request = state.requests["c1"][0].clone();
+    let mut tab = crate::state::tabs::RequestTabState::from_saved(&request);
+    tab.active_request_tab = crate::message::RequestTab::Settings;
+    state.tabs.tabs = vec![tab];
+    state.tabs.active = 0;
+    shoot(&mut frames, &state, "request-network-settings.png");
+}

@@ -664,6 +664,12 @@ pub struct RequestTabState {
     pub description: String,
     /// Tags (Bruno's request Settings).
     pub tags: Vec<String>,
+    /// Per-request network settings (Bruno's `settings:` block).
+    pub network: nyawit_core::domain::network::NetworkSettings,
+    /// The max-redirects field as typed; empty/invalid keeps the value.
+    pub max_redirects_input: String,
+    /// The proxy field as typed (empty = inherit).
+    pub proxy_input: String,
     /// The Docs markdown editor; `docs` mirrors its content.
     pub docs_editor: NyawitEditor,
     /// Docs shows the editor (true) or the preview (false), as Bruno.
@@ -908,6 +914,7 @@ pub struct EditSnapshot {
     docs: String,
     description: String,
     tags: Vec<String>,
+    network: nyawit_core::domain::network::NetworkSettings,
     form_fields: Option<Vec<FormField>>,
     body: Option<Box<BodySnapshot>>,
 }
@@ -1173,6 +1180,7 @@ impl RequestTabState {
             docs: self.docs.clone(),
             description: self.description.clone(),
             tags: self.tags.clone(),
+            network: self.network.clone(),
         }
     }
 
@@ -1358,6 +1366,9 @@ impl RequestTabState {
             docs: text.docs.to_owned(),
             description: String::new(),
             tags: Vec::new(),
+            network: Default::default(),
+            max_redirects_input: String::new(),
+            proxy_input: String::new(),
             docs_editor: NyawitEditor::new(text.docs, "md", false),
             docs_editing: false,
             tag_input: String::new(),
@@ -1532,6 +1543,7 @@ impl RequestTabState {
             docs: self.docs.clone(),
             description: self.description.clone(),
             tags: self.tags.clone(),
+            network: self.network.clone(),
             form_fields: (keeps != Keeps::Fields).then(|| self.form_fields.clone()),
             body: (keeps == Keeps::Body).then(|| {
                 Box::new(BodySnapshot {
@@ -1641,6 +1653,7 @@ impl RequestTabState {
             docs: replace(&mut self.docs, s.docs),
             description: replace(&mut self.description, s.description),
             tags: replace(&mut self.tags, s.tags),
+            network: replace(&mut self.network, s.network),
             form_fields,
             body,
         };
@@ -2079,6 +2092,9 @@ impl RequestTabState {
             assertions: req.assertions.clone(),
             description: req.description.clone(),
             tags: req.tags.clone(),
+            network: req.network.clone(),
+            max_redirects_input: req.network.max_redirects.to_string(),
+            proxy_input: req.network.proxy.clone().unwrap_or_default(),
             timeout_ms: req.timeout_ms,
             timeout_input: timeout_text(req.timeout_ms),
             saved_as: Some((req.collection_id.clone(), req.id.clone())),
@@ -2266,6 +2282,7 @@ impl RequestTabState {
             docs,
             description,
             tags,
+            network,
             example,
             git_diff_path,
         } = snap;
@@ -2367,6 +2384,9 @@ impl RequestTabState {
             assertions,
             description,
             tags,
+            max_redirects_input: network.max_redirects.to_string(),
+            proxy_input: network.proxy.clone().unwrap_or_default(),
+            network,
             timeout_ms,
             timeout_input: timeout_text(timeout_ms),
             saved_as,
@@ -3026,6 +3046,11 @@ pub struct TabSnapshot {
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "nyawit_core::domain::network::NetworkSettings::is_default"
+    )]
+    pub network: nyawit_core::domain::network::NetworkSettings,
     /// Set when the tab showed a saved example read-only; it reopens
     /// as that example tab, not as an editable draft of its request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3135,6 +3160,9 @@ impl From<&RequestTabState> for TabSnapshot {
             docs,
             description,
             tags,
+            network,
+            max_redirects_input: _,
+            proxy_input: _,
             docs_editor: _,
             docs_editing: _,
             tag_input: _,
@@ -3270,6 +3298,7 @@ impl From<&RequestTabState> for TabSnapshot {
             docs: docs.clone(),
             description: description.clone(),
             tags: tags.clone(),
+            network: network.clone(),
             example: example.as_ref().map(|e| ExampleTabSnapshot {
                 collection_id: e.collection_id.clone(),
                 request_id: e.request_id.clone(),

@@ -100,6 +100,13 @@ pub fn strip_secrets(request: &mut SavedRequest) {
             .replace_range(password.start - 1..password.end, "");
     }
     strip_url_query_secrets(&mut request.url);
+    // A proxy URL can carry its own credentials.
+    if let Some(proxy) = &mut request.network.proxy
+        && let Some(password) = userinfo_password(proxy)
+        && is_secret_value(&proxy[password.clone()])
+    {
+        proxy.replace_range(password.start - 1..password.end, "");
+    }
 }
 
 /// Blanks the value of each credential-named pair in `url`'s query string

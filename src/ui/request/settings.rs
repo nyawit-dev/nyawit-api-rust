@@ -1,6 +1,7 @@
 //! The request Settings tab, where Bruno edits a request's tags:
 //! type a tag, Enter makes it a chip, the chip's × removes it. The
-//! description (`info.description`) sits under it. Folder tags are
+//! description (`info.description`) sits under it, then the request's
+//! network settings (Bruno's `settings:` block). Folder tags are
 //! inherited by the runner/docs filter, as in Bruno; the hint says so.
 
 use iced::widget::{column, container, row, text, text_input};
@@ -58,7 +59,7 @@ pub fn tags_editor<'a>(
     .into()
 }
 
-pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+pub fn view<'a>(tab: &'a RequestTabState, t: &'static Tokens) -> Element<'a, Message> {
     let col = column![
         text("Configure request settings for this item.")
             .size(TEXT_MD)
@@ -83,6 +84,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
             .padding([6, 8])
             .style(move |_, status| field::field(t, status))
             .width(Length::Fill),
+        network_section(tab, t),
     ]
     .spacing(SPACE_MD)
     .padding(SPACE_LG);
@@ -90,4 +92,110 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message>
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// The per-request network settings: Bruno's `followRedirects`,
+/// `maxRedirects` and `encodeUrl`, plus TLS verification and a proxy
+/// override for this request alone.
+fn network_section<'a>(tab: &'a RequestTabState, t: &'static Tokens) -> Element<'a, Message> {
+    let network = &tab.network;
+    let label = |text_: &'static str| text(text_).size(TEXT_MD).color(t.text);
+    let hint = |text_: &'static str| {
+        text(text_)
+            .size(TEXT_SM)
+            .color(Palette::text_muted())
+            .width(Length::Fill)
+    };
+    let input = |placeholder: &'static str,
+                 value: &'a str,
+                 on_input: fn(String) -> RequestMsg,
+                 width: f32|
+     -> Element<'a, Message> {
+        text_input(placeholder, value)
+            .on_input(move |value| Message::Request(on_input(value)))
+            .size(TEXT_MD)
+            .padding([6, 8])
+            .style(move |_, status| field::field(t, status))
+            .width(width)
+            .into()
+    };
+    let verify_label = match network.verify_tls {
+        None => "Inherit app setting",
+        Some(true) => "Verify",
+        Some(false) => "Don't verify",
+    };
+    column![
+        text("Network").size(TEXT_SM).color(Palette::text_muted()),
+        row![
+            column![
+                label("Follow redirects"),
+                hint("Follow 301/302/303/307/308 responses (followRedirects)."),
+            ]
+            .width(Length::Fill),
+            crate::ui::settings::switch(
+                t,
+                network.follow_redirects,
+                Message::Request(RequestMsg::FollowRedirectsToggled),
+            ),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+        row![
+            column![
+                label("Max redirects"),
+                hint("Redirects followed before giving up (maxRedirects)."),
+            ]
+            .width(Length::Fill),
+            input(
+                "5",
+                &tab.max_redirects_input,
+                RequestMsg::MaxRedirectsEdited,
+                90.0,
+            ),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+        row![
+            column![
+                label("Encode URL"),
+                hint("Percent-encode the query when sending (encodeUrl). Off sends it as typed."),
+            ]
+            .width(Length::Fill),
+            crate::ui::settings::switch(
+                t,
+                network.encode_url,
+                Message::Request(RequestMsg::EncodeUrlToggled),
+            ),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+        row![
+            column![
+                label("Verify TLS certificate"),
+                hint("For this request only; click to cycle inherit / verify / don't verify."),
+            ]
+            .width(Length::Fill),
+            button(t, verify_label, Variant::Ghost, Size::Compact)
+                .on_press(Message::Request(RequestMsg::VerifyTlsCycled)),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+        row![
+            column![
+                label("Proxy"),
+                hint("Proxy URL for this request (http://… or socks5://…); empty inherits, \"direct\" bypasses."),
+            ]
+            .width(Length::Fill),
+            input(
+                "http://proxy.corp:8080",
+                &tab.proxy_input,
+                RequestMsg::ProxyEdited,
+                260.0,
+            ),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(SPACE_MD)
+    .into()
 }

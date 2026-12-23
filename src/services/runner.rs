@@ -203,7 +203,7 @@ pub struct CollectionRun {
 /// environment.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_collection(
-    client: reqwest::Client,
+    transport: ReqwestTransport,
     collections: Vec<ImportedCollection>,
     global: &Scripts,
     env: Option<AppEnvironment>,
@@ -261,7 +261,7 @@ pub async fn run_collection(
                     .filter(|ms| *ms > 0)
                     .map_or(timeout, Duration::from_millis);
                 let runner = Runner::new(
-                    ReqwestTransport::new(client.clone()),
+                    transport.clone(),
                     SendOptions {
                         timeout: per_request,
                         ..SendOptions::default()

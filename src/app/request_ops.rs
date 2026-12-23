@@ -465,19 +465,23 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     if let Some(Err(error)) = &pac_outcome {
         state.status_message = Some(format!("PAC check failed ({error}); sending directly"));
     }
-    let client = match &pac_outcome {
+    let (client, pac_proxy) = match &pac_outcome {
         Some(Ok(crate::services::pac::PacDecision::Proxy { host_port })) => {
-            match crate::services::pac::build_pac_client(&state.tls_options, host_port) {
-                Ok(pac_client) => pac_client,
+            match crate::services::pac::build_pac_client(
+                &state.tls_options,
+                host_port,
+                state.cookie_jar.clone(),
+            ) {
+                Ok((pac_client, proxy)) => (pac_client, Some(proxy)),
                 Err(error) => {
                     state.status_message = Some(format!(
                         "Couldn't build the PAC proxy client ({error}); sending directly"
                     ));
-                    client
+                    (client, None)
                 }
             }
         }
-        _ => client,
+        _ => (client, None),
     };
 
     let tab = state.tabs.active_tab_mut();
@@ -492,7 +496,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         .timeout_ms
         .filter(|ms| *ms > 0)
         .map_or_else(|| state.request_timeout(), Duration::from_millis);
-    let runner = Runner::new(ReqwestTransport::new(client), send_options(timeout));
+    let mut transport = state.transport(client);
+    if let Some(proxy) = pac_proxy {
+        transport = transport.with_base_proxy(proxy);
+    }
+    let runner = Runner::new(transport, send_options(timeout));
 
     Task::perform(
         async move {

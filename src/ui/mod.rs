@@ -1,6 +1,7 @@
 pub mod command_palette;
 pub mod components;
 pub mod format;
+pub mod global_search;
 pub mod icons;
 pub mod layout;
 pub mod request;

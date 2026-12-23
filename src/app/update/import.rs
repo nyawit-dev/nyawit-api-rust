@@ -183,6 +183,13 @@ fn add(state: &mut AppState, outcome: ImportOutcome) {
             log::error!("couldn't write imported workspace environments: {e}");
         }
     }
+    if !outcome.cookies.is_empty() {
+        let mut jar = state.cookie_jar.snapshot();
+        for cookie in outcome.cookies {
+            jar.upsert(cookie);
+        }
+        state.cookie_jar.replace(jar);
+    }
     clash::add(state, outcome.collections, 0, outcome.warnings);
 }
 
@@ -200,7 +207,7 @@ fn fetch_source(
         Ok(client) => client.clone(),
         Err(e) => return Task::done(done(Err(format!("Couldn't set up the HTTP client: {e}")))),
     };
-    let transport = ReqwestTransport::new(client);
+    let transport = state.transport(client);
     let env = state.active_env_for_resolve();
     let options = SendOptions {
         timeout: state.request_timeout(),

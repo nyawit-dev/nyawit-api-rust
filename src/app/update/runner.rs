@@ -273,8 +273,8 @@ fn run(state: &mut AppState) -> Task<Message> {
         .as_mut()
         .expect("checked above")
         .begin_run();
-    let client = match state.http() {
-        Ok(client) => client.clone(),
+    let transport = match state.http() {
+        Ok(client) => state.transport(client.clone()),
         Err(error) => {
             if let Some(dialog) = &mut state.runner_dialog {
                 dialog.finish_run(
@@ -289,7 +289,7 @@ fn run(state: &mut AppState) -> Task<Message> {
     Task::perform(
         async move {
             runner::run_collection(
-                client,
+                transport,
                 vec![imported],
                 &global,
                 env,
