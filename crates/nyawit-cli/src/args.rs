@@ -4,6 +4,11 @@ use std::time::Duration;
 
 pub(crate) const USAGE: &str = "\
 Usage: nyawit-cli run <SOURCE> [OPTIONS]
+       nyawit-cli request [METHOD] <URL> [OPTIONS]
+       nyawit-cli import <SOURCE> --to <FOLDER> [--force]
+       nyawit-cli export <SOURCE> [--format <FORMAT>] [-o <PATH>]
+       nyawit-cli codegen <SOURCE> --lang <LANG> [--request <NAME>]
+       nyawit-cli validate <SOURCE> [--json] [--strict]
        nyawit-cli docs generate [SOURCE] [OPTIONS]
        nyawit-cli git <ACTION> [PATH] [OPTIONS]
        nyawit-cli mcp [--headless] [--when-closed launch|headless|error] [--bridge 127.0.0.1:PORT]
@@ -27,6 +32,9 @@ Options:
                      own plus its folders'; Bruno's --tags, repeatable)
   --exclude-tags <A,B>  Leave out requests with any of these tags
   --bail             Stop after the first failed request
+  --parallel <N>     Send up to N requests at once [default: 1]. Script
+                     variables do not carry between parallel requests,
+                     and --delay does not combine with it
   --delay <MS>       Wait this long between requests
   --csv-file-path <PATH>   Run once per CSV row (header names the variables)
   --json-file-path <PATH>  Run once per object of a JSON array
@@ -41,6 +49,32 @@ Options:
   --data-dir <DIR>   Where the app keeps its data [default: the app's]
   -h, --help         Print this help
   -V, --version      Print the version
+
+Ad-hoc request (no collection): METHOD defaults to GET, or POST
+when --data/--form is given. Options: -H 'Name: value' (repeatable),
+--query K=V, -d/--data <BODY>, --body-type none|json|text|form|graphql,
+--form K=V (repeatable), --bearer <TOKEN>, --basic <USER:PASSWORD>,
+--curl '<curl or httpie command>', --var K=V ({{variables}} in the
+URL, headers and body), --timeout, --insecure, --json (status,
+headers and body as JSON), -o <PATH> (body to a file), --fail (exit
+1 when the status is 400 or more; a transport error always exits 1).
+
+Import reads any supported collection file or folder (Postman,
+OpenAPI/Swagger, Insomnia, HAR, Bruno/OpenCollection, Nyawit native)
+and writes it as a Bruno/OpenCollection folder under --to, one
+subfolder per collection when the source holds several. It refuses
+to write into a non-empty folder without --force, and never writes
+secrets. Export writes one collection (several: a JSON/YAML list for
+native, otherwise the first with a warning) as --format native
+(default), postman, openapi, openapi-yaml, bruno or har, to stdout
+or -o; secrets are stripped unless --include-secrets. Codegen prints
+one request (--request names it; a one-request collection needs
+none, --curl '<command>' works without a collection) as --lang rust,
+kotlin, csharp, swift, node, python, javascript, go or curl, with
+{{variables}} expanded from --env/--var. Validate parses the source
+and reports empty URLs, duplicate names in a folder, invalid JSON
+bodies and unresolved {{variables}}; unresolved variables are
+warnings unless --strict, errors exit 1.
 
 Docs options (Bruno's `bru docs generate`):
   -o, --output <PATH>  Where to write the page [default:
@@ -110,6 +144,8 @@ pub(crate) enum ReportFormat {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Run(Box<RunOptions>),
+    Request(Box<AdHocOptions>),
+    Transfer(Box<TransferOptions>),
     Docs(Box<DocsOptions>),
     Git(Box<GitOptions>),
     Mcp(McpOptions),
@@ -143,6 +179,7 @@ pub(crate) struct RunOptions {
     pub(crate) tags: Vec<String>,
     pub(crate) exclude_tags: Vec<String>,
     pub(crate) bail: bool,
+    pub(crate) parallel: usize,
     pub(crate) delay: Duration,
     pub(crate) csv_file: Option<PathBuf>,
     pub(crate) json_file: Option<PathBuf>,
@@ -350,6 +387,15 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     let mut args = args.into_iter();
     match args.next().as_deref() {
         Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
+        Some("request") => parse_request(args).map(|options| Command::Request(Box::new(options))),
+        Some("import") => parse_transfer(TransferKind::Import, args)
+            .map(|options| Command::Transfer(Box::new(options))),
+        Some("export") => parse_transfer(TransferKind::Export, args)
+            .map(|options| Command::Transfer(Box::new(options))),
+        Some("codegen") => parse_transfer(TransferKind::Codegen, args)
+            .map(|options| Command::Transfer(Box::new(options))),
+        Some("validate") => parse_transfer(TransferKind::Validate, args)
+            .map(|options| Command::Transfer(Box::new(options))),
         Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
         Some("git") => parse_git(args).map(|options| Command::Git(Box::new(options))),
         Some("mcp") => parse_mcp(args).map(Command::Mcp),
@@ -374,6 +420,7 @@ impl Default for RunOptions {
             tags: Vec::new(),
             exclude_tags: Vec::new(),
             bail: false,
+            parallel: 1,
             delay: Duration::ZERO,
             csv_file: None,
             json_file: None,
@@ -651,6 +698,16 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
             "--tags" => options.tags.extend(names(&value()?)),
             "--exclude-tags" => options.exclude_tags.extend(names(&value()?)),
             "--bail" => options.bail = true,
+            "--parallel" => {
+                let count = value()?;
+                options.parallel = count
+                    .parse()
+                    .ok()
+                    .filter(|count: &usize| (1..=64).contains(count))
+                    .ok_or_else(|| {
+                        format!("--parallel takes a number from 1 to 64, not '{count}'")
+                    })?;
+            }
             "--json" => options.json = true,
             "--reporter-json" => options.reporter_json = Some(PathBuf::from(value()?)),
             "--reporter-html" | "--html" => options.html = Some(PathBuf::from(value()?)),
@@ -678,10 +735,295 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
     if options.csv_file.is_some() && options.json_file.is_some() {
         return Err("--csv-file-path and --json-file-path cannot be used together".to_owned());
     }
+    if options.parallel > 1 && !options.delay.is_zero() {
+        return Err("--parallel and --delay cannot be used together".to_owned());
+    }
     if format_given && options.output.is_none() {
         return Err("--format needs --output to write the report to".to_owned());
     }
     options.source = source.ok_or("missing SOURCE")?;
+    Ok(options)
+}
+
+/// `request`: one ad-hoc request, no collection needed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AdHocOptions {
+    pub(crate) method: Option<String>,
+    pub(crate) url: Option<String>,
+    /// A whole curl/HTTPie command to send instead of METHOD/URL.
+    pub(crate) curl: Option<String>,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) query: Vec<(String, String)>,
+    pub(crate) body: Option<String>,
+    /// none, json, text, form or graphql; inferred from --data when
+    /// unset (JSON-looking data is json, anything else text).
+    pub(crate) body_type: Option<String>,
+    pub(crate) form: Vec<(String, String)>,
+    pub(crate) bearer: Option<String>,
+    pub(crate) basic: Option<String>,
+    pub(crate) vars: Vec<(String, String)>,
+    pub(crate) timeout: Duration,
+    pub(crate) insecure: bool,
+    pub(crate) json: bool,
+    pub(crate) output: Option<PathBuf>,
+    pub(crate) fail: bool,
+}
+
+impl Default for AdHocOptions {
+    fn default() -> Self {
+        Self {
+            method: None,
+            url: None,
+            curl: None,
+            headers: Vec::new(),
+            query: Vec::new(),
+            body: None,
+            body_type: None,
+            form: Vec::new(),
+            bearer: None,
+            basic: None,
+            vars: Vec::new(),
+            timeout: Duration::from_secs(30),
+            insecure: false,
+            json: false,
+            output: None,
+            fail: false,
+        }
+    }
+}
+
+/// Which of the collection tools a [`TransferOptions`] belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransferKind {
+    Import,
+    Export,
+    Codegen,
+    Validate,
+}
+
+impl TransferKind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Import => "import",
+            Self::Export => "export",
+            Self::Codegen => "codegen",
+            Self::Validate => "validate",
+        }
+    }
+}
+
+/// `import`, `export`, `codegen` and `validate` share one shape:
+/// a SOURCE (file, folder, saved collection name, or `--curl` for
+/// codegen), the format/language to write, and where to write it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TransferOptions {
+    pub(crate) kind: Option<TransferKind>,
+    pub(crate) source: Option<String>,
+    pub(crate) curl: Option<String>,
+    pub(crate) output: Option<PathBuf>,
+    pub(crate) format: Option<String>,
+    pub(crate) lang: Option<String>,
+    pub(crate) request: Option<String>,
+    pub(crate) env: Option<String>,
+    pub(crate) vars: Vec<(String, String)>,
+    pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) include_secrets: bool,
+    pub(crate) force: bool,
+    pub(crate) json: bool,
+    pub(crate) strict: bool,
+}
+
+/// `KEY=VALUE`, named in its error.
+fn key_value(flag: &str, value: &str) -> Result<(String, String), String> {
+    let (key, value) = value
+        .split_once('=')
+        .ok_or_else(|| format!("{flag} takes KEY=VALUE, not '{value}'"))?;
+    if key.trim().is_empty() {
+        return Err(format!("{flag} takes KEY=VALUE with a name, not '{value}'"));
+    }
+    Ok((key.to_owned(), value.to_owned()))
+}
+
+/// `Name: value`, as curl spells `-H`.
+fn header_value(value: &str) -> Result<(String, String), String> {
+    let (name, value) = value
+        .split_once(':')
+        .ok_or_else(|| format!("-H takes 'Name: value', not '{value}'"))?;
+    if name.trim().is_empty() {
+        return Err(format!("-H takes 'Name: value' with a name, not '{value}'"));
+    }
+    Ok((name.trim().to_owned(), value.trim().to_owned()))
+}
+
+fn parse_request(mut args: impl Iterator<Item = String>) -> Result<AdHocOptions, String> {
+    let mut options = AdHocOptions::default();
+    let mut positionals: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => {
+                (flag.to_owned(), Some(value.to_owned()))
+            }
+            _ => (arg, None),
+        };
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| args.next())
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match flag.as_str() {
+            "-H" | "--header" => options.headers.push(header_value(&value()?)?),
+            "--query" => options.query.push(key_value("--query", &value()?)?),
+            "-d" | "--data" | "--body" => options.body = Some(value()?),
+            "--body-type" => {
+                let kind = value()?;
+                if !matches!(kind.as_str(), "none" | "json" | "text" | "form" | "graphql") {
+                    return Err(format!(
+                        "--body-type must be none, json, text, form or graphql, not '{kind}'"
+                    ));
+                }
+                options.body_type = Some(kind);
+            }
+            "--form" => options.form.push(key_value("--form", &value()?)?),
+            "--bearer" => options.bearer = Some(value()?),
+            "--basic" => options.basic = Some(value()?),
+            "--curl" => options.curl = Some(value()?),
+            "--var" | "--env-var" => options.vars.push(key_value(&flag, &value()?)?),
+            "--timeout" => options.timeout = millis("--timeout", &value()?)?,
+            "--insecure" => options.insecure = true,
+            "--json" => options.json = true,
+            "--fail" => options.fail = true,
+            "-o" | "--output" => options.output = Some(PathBuf::from(value()?)),
+            "-X" | "--method" => options.method = Some(value()?),
+            flag if flag.starts_with('-') => return Err(format!("unknown option '{flag}'")),
+            _ => positionals.push(flag),
+        }
+    }
+    match positionals.as_slice() {
+        [] => {}
+        [url] => options.url = Some(url.clone()),
+        [method, url] => {
+            if options.method.is_some() {
+                return Err("method given twice: -X and the positional".to_owned());
+            }
+            options.method = Some(method.clone());
+            options.url = Some(url.clone());
+        }
+        [_, _, extra, ..] => return Err(format!("unexpected argument '{extra}'")),
+    }
+    if options.curl.is_some() && options.url.is_some() {
+        return Err("give either a URL or --curl, not both".to_owned());
+    }
+    if options.curl.is_none() && options.url.is_none() {
+        return Err("missing URL (or --curl '<command>')".to_owned());
+    }
+    if options.bearer.is_some() && options.basic.is_some() {
+        return Err("--bearer and --basic cannot be used together".to_owned());
+    }
+    if let Some(basic) = &options.basic
+        && !basic.contains(':')
+    {
+        return Err("--basic takes USER:PASSWORD".to_owned());
+    }
+    Ok(options)
+}
+
+fn parse_transfer(
+    kind: TransferKind,
+    mut args: impl Iterator<Item = String>,
+) -> Result<TransferOptions, String> {
+    let mut options = TransferOptions {
+        kind: Some(kind),
+        ..TransferOptions::default()
+    };
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => {
+                (flag.to_owned(), Some(value.to_owned()))
+            }
+            _ => (arg, None),
+        };
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| args.next())
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match flag.as_str() {
+            "-o" | "--output" | "--to" => options.output = Some(PathBuf::from(value()?)),
+            "--format" => options.format = Some(value()?),
+            "--lang" | "--language" => options.lang = Some(value()?),
+            "--request" => options.request = Some(value()?),
+            "--env" => options.env = Some(value()?),
+            "--curl" => options.curl = Some(value()?),
+            "--var" | "--env-var" => options.vars.push(key_value(&flag, &value()?)?),
+            "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),
+            "--include-secrets" => options.include_secrets = true,
+            "--force" => options.force = true,
+            "--json" => options.json = true,
+            "--strict" => options.strict = true,
+            flag if flag.starts_with('-') => {
+                return Err(format!("unknown option '{flag}' for {}", kind.name()));
+            }
+            _ if options.source.is_none() => options.source = Some(flag),
+            extra => return Err(format!("unexpected argument '{extra}'")),
+        }
+    }
+    // Each tool refuses the others' options rather than ignoring them.
+    let refuse = |given: bool, flag: &str| -> Result<(), String> {
+        if given {
+            Err(format!("{flag} does not belong to {}", kind.name()))
+        } else {
+            Ok(())
+        }
+    };
+    match kind {
+        TransferKind::Import => {
+            refuse(options.format.is_some(), "--format")?;
+            refuse(options.lang.is_some(), "--lang")?;
+            refuse(options.request.is_some(), "--request")?;
+            refuse(options.include_secrets, "--include-secrets")?;
+            refuse(options.curl.is_some(), "--curl")?;
+            if options.output.is_none() {
+                return Err("import needs --to <folder> to write the collection into".to_owned());
+            }
+        }
+        TransferKind::Export => {
+            refuse(options.lang.is_some(), "--lang")?;
+            refuse(options.request.is_some(), "--request")?;
+            refuse(options.curl.is_some(), "--curl")?;
+            refuse(options.force, "--force")?;
+        }
+        TransferKind::Codegen => {
+            refuse(options.format.is_some(), "--format")?;
+            refuse(options.include_secrets, "--include-secrets")?;
+            refuse(options.force, "--force")?;
+            if options.lang.is_none() {
+                return Err(
+                    "codegen needs --lang <rust|kotlin|csharp|swift|node|python|javascript|go|curl>"
+                        .to_owned(),
+                );
+            }
+            if options.curl.is_some() && options.source.is_some() {
+                return Err("give either a SOURCE or --curl, not both".to_owned());
+            }
+            if options.curl.is_some() && options.request.is_some() {
+                return Err("--request does not belong with --curl".to_owned());
+            }
+        }
+        TransferKind::Validate => {
+            refuse(options.format.is_some(), "--format")?;
+            refuse(options.lang.is_some(), "--lang")?;
+            refuse(options.request.is_some(), "--request")?;
+            refuse(options.output.is_some(), "--output")?;
+            refuse(options.include_secrets, "--include-secrets")?;
+            refuse(options.force, "--force")?;
+            refuse(options.curl.is_some(), "--curl")?;
+        }
+    }
+    if options.source.is_none() && options.curl.is_none() {
+        return Err(format!("missing SOURCE for {}", kind.name()));
+    }
     Ok(options)
 }
 
@@ -1080,6 +1422,73 @@ mod tests {
             git(&["status", "--path"]).unwrap_err(),
             "--path needs a value"
         );
+    }
+    #[test]
+    fn ad_hoc_request_and_transfer_commands_parse() {
+        let args = [
+            "request",
+            "POST",
+            "https://x.io/items",
+            "-H",
+            "Accept: application/json",
+            "--query",
+            "verbose=true",
+            "-d",
+            "{\"name\":\"ada\"}",
+            "--var",
+            "host=x.io",
+            "--json",
+            "--fail",
+        ]
+        .into_iter()
+        .map(str::to_owned);
+        match parse(args).unwrap() {
+            Command::Request(options) => {
+                assert_eq!(options.method.as_deref(), Some("POST"));
+                assert_eq!(options.url.as_deref(), Some("https://x.io/items"));
+                assert_eq!(
+                    options.headers,
+                    [("Accept".into(), "application/json".into())]
+                );
+                assert!(options.json && options.fail);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(parse(["request".to_owned()]).is_err());
+        assert!(
+            parse([
+                "request".to_owned(),
+                "--curl".to_owned(),
+                "curl https://x.io".to_owned()
+            ])
+            .is_ok()
+        );
+        for (argv, kind) in [
+            (
+                vec!["import", "api.json", "--to", "out"],
+                TransferKind::Import,
+            ),
+            (
+                vec!["export", "col", "--format", "postman"],
+                TransferKind::Export,
+            ),
+            (
+                vec!["codegen", "col", "--lang", "rust"],
+                TransferKind::Codegen,
+            ),
+            (vec!["validate", "col", "--strict"], TransferKind::Validate),
+        ] {
+            match parse(argv.into_iter().map(str::to_owned)).unwrap() {
+                Command::Transfer(options) => assert_eq!(options.kind, Some(kind)),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(parse(["import".to_owned(), "api.json".to_owned()]).is_err());
+        assert!(parse(["codegen".to_owned(), "col".to_owned()]).is_err());
+        let options = run(&["col", "--parallel", "4"]).unwrap();
+        assert_eq!(options.parallel, 4);
+        assert!(run(&["col", "--parallel", "0"]).is_err());
+        assert!(run(&["col", "--parallel", "2", "--delay", "10"]).is_err());
     }
 }
 
