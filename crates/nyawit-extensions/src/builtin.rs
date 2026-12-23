@@ -118,7 +118,7 @@ pub fn example_auth_extension(granted: &[Permission]) -> Result<std::sync::Arc<A
         std::sync::Mutex::new(None);
     let mut cache = CACHE
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((cached_grant, extension)) = cache.as_ref()
         && cached_grant.as_slice() == granted
     {

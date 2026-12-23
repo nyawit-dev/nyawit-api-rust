@@ -331,7 +331,7 @@ pub fn valid_extension_id(id: &str) -> bool {
 /// prefix), never empty and never a bare operator.
 pub fn valid_license(license: &str) -> bool {
     let tokens: Vec<&str> = license.split_whitespace().collect();
-    if tokens.is_empty() || tokens.len() % 2 == 0 {
+    if tokens.is_empty() || tokens.len().is_multiple_of(2) {
         return false;
     }
     tokens.iter().enumerate().all(|(index, token)| {

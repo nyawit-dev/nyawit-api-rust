@@ -42,13 +42,13 @@ pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
     SignResponse, Variables, redact_sign_request, scrub_secret, validate_sign_response,
 };
-pub use manifest::{
-    ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
-    valid_extension_id, valid_license,
-};
 pub use installed::{
     ApprovedInstall, InstallAction, InstallPlan, InstallSource, InstalledExtension,
     InstalledRegistry,
+};
+pub use manifest::{
+    ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
+    valid_extension_id, valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};

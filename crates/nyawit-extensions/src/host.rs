@@ -434,7 +434,7 @@ fn is_credential_name(name: &str) -> bool {
     let decoded = percent_decode_lossy(name).to_ascii_lowercase();
     let joined: String = decoded
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .collect();
     if CREDENTIAL_JOINED.iter().any(|word| joined.contains(word)) {
         return true;
@@ -838,12 +838,14 @@ fn missing_export(name: &str) -> ExtensionError {
 }
 
 fn pack(ptr: i32, len: usize) -> i64 {
-    ((i64::from(ptr as u32)) << 32) | (len as u32 as i64)
+    let len = u32::try_from(len).unwrap_or(u32::MAX);
+    i64::from_ne_bytes((u64::from(ptr.cast_unsigned()) << 32 | u64::from(len)).to_ne_bytes())
 }
 
 fn unpack(packed: i64) -> (i32, usize) {
-    let ptr = (packed >> 32) as u32 as i32;
-    let len = (packed & 0xffff_ffff) as u32 as usize;
+    let bits = u64::from_ne_bytes(packed.to_ne_bytes());
+    let ptr = u32::try_from(bits >> 32).unwrap_or(u32::MAX).cast_signed();
+    let len = usize::try_from(bits & 0xffff_ffff).unwrap_or(usize::MAX);
     (ptr, len)
 }
 
@@ -881,7 +883,10 @@ fn host_get_variable(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> i
     if name_len == 0 || name_len > MAX_VARIABLE_NAME_BYTES || !caller.data().variables_allowed {
         return 0;
     }
-    let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+    let Some(memory) = caller
+        .get_export("memory")
+        .and_then(wasmtime::Extern::into_memory)
+    else {
         return 0;
     };
     let Ok(name_start) = usize::try_from(ptr) else {
@@ -904,7 +909,7 @@ fn host_get_variable(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> i
     };
     let Ok(alloc) = caller
         .get_export("alloc")
-        .and_then(|e| e.into_func())
+        .and_then(wasmtime::Extern::into_func)
         .ok_or(())
         .and_then(|func| func.typed::<i32, i32>(&caller).map_err(|_| ()))
     else {

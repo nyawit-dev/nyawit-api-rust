@@ -429,12 +429,13 @@ impl InstalledRegistry {
         let extension = catalog.require(id)?;
         let release = match version {
             Some(wanted) => {
-                let release = extension.version(wanted).ok_or_else(|| {
-                    ExtensionError::VersionNotFound {
-                        id: id.to_owned(),
-                        version: wanted.to_string(),
-                    }
-                })?;
+                let release =
+                    extension
+                        .version(wanted)
+                        .ok_or_else(|| ExtensionError::VersionNotFound {
+                            id: id.to_owned(),
+                            version: wanted.to_string(),
+                        })?;
                 if release.yanked {
                     return Err(ExtensionError::VersionYanked {
                         id: id.to_owned(),
@@ -502,7 +503,11 @@ impl InstalledRegistry {
         let previous = record
             .previous_version
             .ok_or_else(|| ExtensionError::NoRollbackVersion(id.to_owned()))?;
-        if catalog.get(id).and_then(|ext| ext.version(previous)).is_none() {
+        if catalog
+            .get(id)
+            .and_then(|ext| ext.version(previous))
+            .is_none()
+        {
             return Err(ExtensionError::NoRollbackVersion(id.to_owned()));
         }
         self.prepare_install(catalog, store_kind, id, Some(previous))
@@ -540,9 +545,8 @@ impl InstalledRegistry {
             }
             Some(_) => InstallAction::ChangeVersion,
         };
-        let already_granted: &[Permission] = current
-            .map(|record| record.granted_permissions.as_slice())
-            .unwrap_or_default();
+        let already_granted: &[Permission] =
+            current.map_or_default(|record| record.granted_permissions.as_slice());
         let added_permissions: Vec<Permission> = release
             .permissions
             .iter()
@@ -660,8 +664,8 @@ impl InstalledRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::tests::{catalog, catalog_extension, release};
     use crate::store::Store;
+    use crate::store::tests::{catalog, catalog_extension, release};
 
     const ID: &str = "dev.contoh.auth";
 
@@ -709,7 +713,10 @@ mod tests {
             .expect("apply");
         assert_eq!(record.version, Version::new(2, 1, 0));
         assert!(record.enabled);
-        assert_eq!(record.source.store_id(), Some(crate::store::OFFICIAL_STORE_ID));
+        assert_eq!(
+            record.source.store_id(),
+            Some(crate::store::OFFICIAL_STORE_ID)
+        );
         assert!(record.checksum_sha256.is_some());
         assert_eq!(record.previous_version, None);
     }
@@ -719,7 +726,12 @@ mod tests {
         let catalog = official_catalog();
         let mut registry = InstalledRegistry::new();
         let plan = registry
-            .prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(1, 0, 0)))
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
             .expect("prepare 1.x while 2.x exists");
         assert_eq!(plan.version, Version::new(1, 0, 0));
         let approved = plan
@@ -743,11 +755,21 @@ mod tests {
         catalog.extensions[0].versions[0].yanked = true;
         let registry = InstalledRegistry::new();
         assert!(matches!(
-            registry.prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(1, 0, 0))),
+            registry.prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0))
+            ),
             Err(ExtensionError::VersionYanked { .. })
         ));
         assert!(matches!(
-            registry.prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(9, 9, 9))),
+            registry.prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(9, 9, 9))
+            ),
             Err(ExtensionError::VersionNotFound { .. })
         ));
         assert!(matches!(
@@ -761,7 +783,12 @@ mod tests {
         let catalog = official_catalog();
         let mut registry = InstalledRegistry::new();
         let plan = registry
-            .prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(1, 5, 0)))
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 5, 0)),
+            )
             .expect("prepare 1.5.0");
         let approved = plan
             .approve(&[Permission::AuthSign, Permission::VariablesRead])
@@ -777,7 +804,9 @@ mod tests {
         assert!(plan.added_permissions.is_empty());
         assert!(plan.auto_update_allowed());
         let approved = plan.approve(&[]).expect("no new approval needed");
-        let record = registry.apply_install(approved, None).expect("apply update");
+        let record = registry
+            .apply_install(approved, None)
+            .expect("apply update");
         assert_eq!(record.version, Version::new(2, 1, 0));
         assert_eq!(record.previous_version, Some(Version::new(1, 5, 0)));
         assert!(!record.enabled, "enabled choice survives an update");
@@ -788,7 +817,9 @@ mod tests {
         assert_eq!(rollback.version, Version::new(1, 5, 0));
         assert_eq!(rollback.action, InstallAction::ChangeVersion);
         let approved = rollback.approve(&[]).expect("approve rollback");
-        let record = registry.apply_install(approved, None).expect("apply rollback");
+        let record = registry
+            .apply_install(approved, None)
+            .expect("apply rollback");
         assert_eq!(record.version, Version::new(1, 5, 0));
         assert_eq!(record.previous_version, Some(Version::new(2, 1, 0)));
     }
@@ -800,15 +831,22 @@ mod tests {
         catalog.extensions[0].versions[0].permissions = vec![Permission::AuthSign];
         let mut registry = InstalledRegistry::new();
         let plan = registry
-            .prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(1, 0, 0)))
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
             .expect("prepare 1.0.0");
         let approved = plan.approve(&[Permission::AuthSign]).expect("approve");
         registry.apply_install(approved, None).expect("apply");
 
-        assert!(registry
-            .auto_update_plan(&catalog, StoreKind::Official, ID)
-            .expect("auto plan query")
-            .is_none());
+        assert!(
+            registry
+                .auto_update_plan(&catalog, StoreKind::Official, ID)
+                .expect("auto plan query")
+                .is_none()
+        );
         let plan = registry
             .prepare_install(&catalog, StoreKind::Official, ID, None)
             .expect("prepare update");
@@ -824,7 +862,12 @@ mod tests {
         let catalog = official_catalog();
         let mut registry = InstalledRegistry::new();
         let plan = registry
-            .prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(1, 0, 0)))
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
             .expect("prepare 1.0.0");
         let approved = plan
             .approve(&[Permission::AuthSign, Permission::VariablesRead])
@@ -841,17 +884,24 @@ mod tests {
         assert!(registry.update_available(&catalog, ID).is_some());
 
         let plan = registry
-            .prepare_install(&catalog, StoreKind::Official, ID, Some(Version::new(1, 5, 0)))
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 5, 0)),
+            )
             .expect("manual change while pinned");
         let approved = plan.approve(&[]).expect("approve");
         let record = registry.apply_install(approved, None).expect("apply");
         assert_eq!(record.pinned_version, Some(Version::new(1, 5, 0)));
 
         registry.set_pin(ID, None).expect("release pin");
-        assert!(registry
-            .auto_update_plan(&catalog, StoreKind::Official, ID)
-            .expect("auto plan after unpin")
-            .is_some());
+        assert!(
+            registry
+                .auto_update_plan(&catalog, StoreKind::Official, ID)
+                .expect("auto plan after unpin")
+                .is_some()
+        );
     }
 
     #[test]
@@ -905,7 +955,10 @@ mod tests {
 
         registry.enter_safe_mode();
         assert!(registry.safe_mode());
-        assert!(!registry.effective_enabled(ID), "third-party off in safe mode");
+        assert!(
+            !registry.effective_enabled(ID),
+            "third-party off in safe mode"
+        );
         assert!(
             registry.effective_enabled(crate::EXAMPLE_AUTH_ID),
             "built-in keeps running in safe mode"
@@ -925,8 +978,8 @@ mod tests {
             .set_pin(ID, Some(Version::new(2, 1, 0)))
             .expect("pin");
         registry.enter_safe_mode();
-        let restored = InstalledRegistry::from_json(&registry.to_json().expect("serialise"))
-            .expect("load");
+        let restored =
+            InstalledRegistry::from_json(&registry.to_json().expect("serialise")).expect("load");
         assert_eq!(restored, registry);
         assert!(InstalledRegistry::from_json("{bukan json").is_err());
     }

@@ -96,19 +96,18 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             }
         }
         SidebarMsg::ExtensionPinToggled(id) => {
-            if let Some(pinned) = state.extension_ui.toggle_pin(&id) {
-                if let (Some(entry), Some(ext)) =
+            if let Some(pinned) = state.extension_ui.toggle_pin(&id)
+                && let (Some(entry), Some(ext)) =
                     (ext_ui::market_entry(&id), state.extension_ui.installed(&id))
-                {
-                    notice(
-                        state,
-                        if pinned {
-                            format!("{} pinned to v{}.", entry.name, ext.version)
-                        } else {
-                            format!("{} unpinned.", entry.name)
-                        },
-                    );
-                }
+            {
+                notice(
+                    state,
+                    if pinned {
+                        format!("{} pinned to v{}.", entry.name, ext.version)
+                    } else {
+                        format!("{} unpinned.", entry.name)
+                    },
+                );
             }
         }
         SidebarMsg::ExtensionRollback(id) => match state.extension_ui.rollback(&id) {

@@ -26,7 +26,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ExtensionError, Result};
-use crate::manifest::{ExtensionKind, api_version_compatible, parse_version, valid_extension_id, valid_license};
+use crate::manifest::{
+    ExtensionKind, api_version_compatible, parse_version, valid_extension_id, valid_license,
+};
 use crate::permission::Permission;
 use crate::version::Version;
 
@@ -372,12 +374,13 @@ impl Signature {
         }
         match self.algorithm {
             SignatureAlgorithm::Ed25519 => {
-                let hex = self.value.len() == 128
-                    && self.value.bytes().all(|b| b.is_ascii_hexdigit());
+                let hex =
+                    self.value.len() == 128 && self.value.bytes().all(|b| b.is_ascii_hexdigit());
                 let base64 = self.value.len() == 88
-                    && self.value.bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
-                    });
+                    && self
+                        .value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
                 if !hex && !base64 {
                     return Err(invalid(
                         "ed25519 signature must be 64 bytes, base64 or hex encoded",
@@ -459,9 +462,7 @@ impl CatalogVersion {
     /// Whether this release can run on this host (its `api-version`
     /// is compatible; see [`api_version_compatible`]).
     pub fn api_compatible(&self) -> bool {
-        parse_version("api-version", &self.api_version)
-            .map(api_version_compatible)
-            .unwrap_or(false)
+        parse_version("api-version", &self.api_version).is_ok_and(api_version_compatible)
     }
 
     /// Whether this release may be installed at all: not yanked and
@@ -559,7 +560,7 @@ impl CatalogExtension {
     /// Releases newest first.
     pub fn versions_desc(&self) -> Vec<&CatalogVersion> {
         let mut versions: Vec<&CatalogVersion> = self.versions.iter().collect();
-        versions.sort_by(|a, b| b.version.cmp(&a.version));
+        versions.sort_by_key(|a| std::cmp::Reverse(a.version));
         versions
     }
 
@@ -579,7 +580,9 @@ impl CatalogExtension {
 
     /// One specific release by version.
     pub fn version(&self, version: Version) -> Option<&CatalogVersion> {
-        self.versions.iter().find(|release| release.version == version)
+        self.versions
+            .iter()
+            .find(|release| release.version == version)
     }
 
     fn validate(&self, signature_required: bool) -> Result<()> {
@@ -662,10 +665,10 @@ impl Catalog {
     /// be signed, custom-store releases need a checksum and a valid
     /// signature when one is present.
     pub fn from_json(store: &Store, json: &str) -> Result<Self> {
-        let mut catalog: Catalog =
-            serde_json::from_str(json).map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+        let mut catalog: Catalog = serde_json::from_str(json)
+            .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
         if catalog.store_id.is_empty() {
-            catalog.store_id = store.id.clone();
+            catalog.store_id.clone_from(&store.id);
         }
         catalog.validate(store)?;
         Ok(catalog)
@@ -786,8 +789,8 @@ impl CatalogCache {
     /// against its store when the store is still registered; a
     /// catalog for a removed store is dropped, not trusted.
     pub fn from_json(stores: &StoreRegistry, json: &str) -> Result<Self> {
-        let parsed: CatalogCache =
-            serde_json::from_str(json).map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+        let parsed: CatalogCache = serde_json::from_str(json)
+            .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
         let mut cache = CatalogCache::new();
         for catalog in parsed.catalogs {
             if let Some(store) = stores.get(&catalog.store_id) {
@@ -882,7 +885,10 @@ pub(crate) mod tests {
             "https:///toko",
             "",
         ] {
-            assert!(Store::custom("Buruk", bad).is_err(), "{bad:?} must be rejected");
+            assert!(
+                Store::custom("Buruk", bad).is_err(),
+                "{bad:?} must be rejected"
+            );
         }
     }
 
@@ -897,8 +903,7 @@ pub(crate) mod tests {
             registry.add_custom(same_id),
             Err(ExtensionError::DuplicateStore(_))
         ));
-        let same_url =
-            Store::custom("Toko Lain", "https://example.com/toko/").expect("custom");
+        let same_url = Store::custom("Toko Lain", "https://example.com/toko/").expect("custom");
         assert!(matches!(
             registry.add_custom(same_url),
             Err(ExtensionError::DuplicateStore(_))
@@ -935,7 +940,10 @@ pub(crate) mod tests {
             Some(Version::new(2, 1, 0))
         );
         extension.versions[1].yanked = true;
-        assert_eq!(extension.latest().map(|r| r.version), Some(Version::new(2, 1, 0)));
+        assert_eq!(
+            extension.latest().map(|r| r.version),
+            Some(Version::new(2, 1, 0))
+        );
         assert_eq!(
             extension.latest_installable().map(|r| r.version),
             Some(Version::new(1, 5, 0))
@@ -1013,7 +1021,9 @@ pub(crate) mod tests {
         good.validate("dev.contoh.auth").expect("hex signature");
         let mut base64 = good.clone();
         base64.value = "A".repeat(87) + "=";
-        base64.validate("dev.contoh.auth").expect("base64 signature");
+        base64
+            .validate("dev.contoh.auth")
+            .expect("base64 signature");
         let mut short = good.clone();
         short.value = "abcd".to_owned();
         assert!(short.validate("dev.contoh.auth").is_err());

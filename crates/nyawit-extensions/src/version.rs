@@ -96,12 +96,24 @@ mod tests {
         let version = Version::parse("1.2.3").expect("valid version");
         assert_eq!(version, Version::new(1, 2, 3));
         assert_eq!(version.to_string(), "1.2.3");
-        assert_eq!("2.0.0".parse::<Version>().expect("valid"), Version::new(2, 0, 0));
+        assert_eq!(
+            "2.0.0".parse::<Version>().expect("valid"),
+            Version::new(2, 0, 0)
+        );
     }
 
     #[test]
     fn rejects_malformed_versions() {
-        for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "v1.2.3", "1.2.3-beta", "-1.2.3"] {
+        for bad in [
+            "",
+            "1",
+            "1.2",
+            "1.2.3.4",
+            "1.2.x",
+            "v1.2.3",
+            "1.2.3-beta",
+            "-1.2.3",
+        ] {
             assert!(Version::parse(bad).is_err(), "{bad:?} must be rejected");
         }
     }

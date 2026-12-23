@@ -214,7 +214,7 @@ pub(crate) fn example_auth_enabled(
     grants: &BTreeMap<String, Vec<String>>,
 ) -> bool {
     builtin(nyawit_extensions::EXAMPLE_AUTH_ID)
-        .is_some_and(|ext| is_enabled(overrides, grants, &ext))
+        .is_some_and(|ext| is_enabled(overrides, grants, ext))
 }
 
 /// Whether `ext` matches the panel search text (name, id, author,
@@ -1014,7 +1014,7 @@ fn tab_button<'a>(
     .into()
 }
 
-fn section_label<'a>(t: &'static Tokens, label: &str) -> Element<'a, Message> {
+fn section_label<'a>(t: &'static Tokens, label: &'static str) -> Element<'a, Message> {
     container(
         text(crate::i18n::tr(label))
             .size(TEXT_SM)
@@ -1778,15 +1778,14 @@ fn market_detail<'a>(
     }
 
     let shown_permissions: Vec<String> = match confirm {
-        Some(ExtConfirm::Install { version, .. } | ExtConfirm::Update { version, .. }) => entry
-            .version(version)
-            .map(|v| {
+        Some(ExtConfirm::Install { version, .. } | ExtConfirm::Update { version, .. }) => {
+            entry.version(version).map_or_default(|v| {
                 v.permissions
                     .iter()
                     .map(|permission| (*permission).to_owned())
                     .collect()
             })
-            .unwrap_or_default(),
+        }
         _ => installed.map_or_else(
             || {
                 chosen
@@ -1834,8 +1833,7 @@ fn confirm_panel<'a>(
             ),
             entry
                 .version(version)
-                .map(|v| v.permissions)
-                .unwrap_or_default(),
+                .map_or_default(|v| v.permissions),
             "Install".to_owned(),
             false,
         ),
@@ -1844,8 +1842,7 @@ fn confirm_panel<'a>(
             "The current version is kept for rollback. Confirming grants exactly the permissions below for the new version.".to_owned(),
             entry
                 .version(version)
-                .map(|v| v.permissions)
-                .unwrap_or_default(),
+                .map_or_default(|v| v.permissions),
             format!("Update to v{version}"),
             false,
         ),
