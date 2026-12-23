@@ -9,6 +9,7 @@ pub enum Message {
     Response(ResponseMsg),
     WebSocket(WsMsg),
     Sse(SseMsg),
+    GraphQLSub(GqlSubMsg),
     Grpc(GrpcMsg),
     Palette(PaletteMsg),
     GlobalSearch(GlobalSearchMsg),
@@ -1063,6 +1064,30 @@ pub enum SseMsg {
         attempt: u32,
         delay_ms: u64,
         reason: String,
+    },
+}
+
+// ── GraphQL subscription ──────────────────────────────────────────────────────
+
+/// Messages of a tab's GraphQL subscription (the GraphQL body pane's
+/// Subscribe button; see `GqlSubState`), mirroring [`SseMsg`]: the
+/// controls name the active tab, while stream events carry the tab and
+/// the run generation they belong to.
+#[derive(Debug, Clone)]
+pub enum GqlSubMsg {
+    /// Start the active tab's subscription operation over WebSocket.
+    Start,
+    /// Stop it (protocol stop message + socket close).
+    Stop,
+    /// Empty the feed without stopping.
+    ClearFeed,
+    /// Pick the dialect the next Subscribe speaks.
+    ProtocolChanged(nyawit_http::graphql_ws::GqlProtocol),
+    /// One event from tab `tab_id`'s run.
+    Event {
+        tab_id: String,
+        generation: u64,
+        event: nyawit_http::graphql_ws::GqlEvent,
     },
 }
 

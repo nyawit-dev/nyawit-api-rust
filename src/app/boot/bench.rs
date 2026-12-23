@@ -1483,3 +1483,89 @@ fn feature_screenshots() {
     state.tabs.active = 0;
     shoot(&mut frames, &state, "request-network-settings.png");
 }
+
+/// Screenshot the GraphQL subscription pane (idle and live feed) into
+/// `NYAWIT_GQL_SHOT_DIR`, for reviewing the feature's UI without a window:
+/// `NYAWIT_GQL_SHOT_DIR=<dir> cargo test --bin nyawit graphql_subscription_screenshots -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "screenshot: writes GraphQL subscription PNGs to NYAWIT_GQL_SHOT_DIR"]
+fn graphql_subscription_screenshots() {
+    use crate::state::tabs::{GqlFeedKind, GqlSubStatus, make_nyawit_editor};
+    let Some(dir) = std::env::var_os("NYAWIT_GQL_SHOT_DIR").map(PathBuf::from) else {
+        eprintln!("GQL SHOT SKIP NYAWIT_GQL_SHOT_DIR not set");
+        return;
+    };
+    load_fonts();
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        UI_FONT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    )) else {
+        eprintln!("GQL SHOT SKIP no software renderer");
+        return;
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    let scratch = Scratch::fresh("gql-shot");
+    let mut state = super::load(scratch.path());
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.title = "Price subscription".to_owned();
+        tab.set_url("http://127.0.0.1:8791/graphql".to_owned());
+        tab.body_type = BodyType::GraphQL;
+        tab.active_request_tab = RequestTab::Body;
+        let _ = tab.replace_body_text(
+            "subscription OnPrice($symbol: String!) {\n  priceUpdated(symbol: $symbol) {\n    symbol\n    price\n    tick\n  }\n}"
+                .to_owned(),
+        );
+        tab.graphql_variables_editor = make_nyawit_editor("{\n  \"symbol\": \"SAWIT\"\n}", "json");
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "empty frame");
+        let path = dir.join(name);
+        image::save_buffer(&path, &pixels, VIS_W, VIS_H, image::ColorType::Rgba8).unwrap();
+        eprintln!("GQL SHOT {}", path.display());
+    };
+    shoot(&mut frames, &state, "01-graphql-subscription-idle.png");
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.gql_sub.active = true;
+        tab.gql_sub.status = GqlSubStatus::Connected;
+        tab.gql_sub.received = 3;
+        tab.gql_sub
+            .feed
+            .push(GqlFeedKind::Info, "Connecting (graphql-transport-ws)…");
+        tab.gql_sub
+            .feed
+            .push(GqlFeedKind::Info, "Connected — subscribed.");
+        for tick in 1..=3 {
+            tab.gql_sub.feed.push(
+                GqlFeedKind::Next,
+                &format!(
+                    "{{\n  \"data\": {{\n    \"priceUpdated\": {{\n      \"symbol\": \"SAWIT\",\n      \"price\": {},\n      \"tick\": {tick}\n    }}\n  }}\n}}",
+                    1000 + tick * 25
+                ),
+            );
+        }
+    }
+    shoot(&mut frames, &state, "02-graphql-subscription-feed.png");
+    {
+        let tab = state.tabs.active_tab_mut();
+        tab.gql_sub.status = GqlSubStatus::Reconnecting { attempt: 2 };
+        tab.gql_sub.feed.push(
+            GqlFeedKind::Info,
+            "Connection dropped (socket closed by the server). Reconnecting in 2s (attempt 2)…",
+        );
+    }
+    shoot(
+        &mut frames,
+        &state,
+        "03-graphql-subscription-reconnecting.png",
+    );
+}

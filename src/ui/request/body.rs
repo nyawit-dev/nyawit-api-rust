@@ -5,12 +5,13 @@ use iced::{
 
 use crate::{
     domain::request::{BodyType, FormField, FormFieldType},
-    message::{Message, RequestMsg},
-    state::tabs::RequestTabState,
+    message::{GqlSubMsg, Message, RequestMsg},
+    state::tabs::{GqlFeedKind, GqlSubStatus, RequestTabState},
     ui::{
         icons,
         request::variables::{self, VariableSettings},
-        theme::{Palette, Tokens},
+        theme::{MONO, Palette, TEXT_CAPTION, Tokens},
+        widgets::keyed_list::keyed_list,
     },
 };
 
@@ -86,8 +87,15 @@ pub fn view<'a>(
                 )
                 .padding([2, 8]);
 
-            column![
-                row![pane_label("Query"), Space::new().width(Length::Fill), fetch,],
+            let mut pane = column![
+                row![
+                    pane_label("Query"),
+                    Space::new().width(Length::Fill),
+                    protocol_toggle(tab),
+                    subscribe_button(tab),
+                    fetch,
+                ]
+                .align_y(iced::Alignment::Center),
                 container(query)
                     .height(Length::FillPortion(3))
                     .width(Length::Fill),
@@ -96,9 +104,13 @@ pub fn view<'a>(
                     .height(Length::FillPortion(2))
                     .width(Length::Fill),
             ]
-            .spacing(0)
-            .height(Length::Fill)
-            .into()
+            .spacing(0);
+            // The subscription feed takes its share only once a run exists,
+            // so a plain query tab keeps the two-editor layout.
+            if tab.gql_sub.feed_visible() {
+                pane = pane.push(subscription_feed(tab));
+            }
+            pane.height(Length::Fill).into()
         }
     }
 }
@@ -247,6 +259,168 @@ fn pane_label(label: &'static str) -> Element<'static, Message> {
         })
         .width(Length::Fill)
         .into()
+}
+
+/// The dialect toggle beside Subscribe: modern `graphql-ws` or the legacy
+/// Apollo protocol. Locked while a run is live (it speaks the dialect it
+/// started with).
+fn protocol_toggle(tab: &RequestTabState) -> Element<'_, Message> {
+    use nyawit_http::graphql_ws::GqlProtocol;
+    let mut toggle = row![].spacing(2).align_y(iced::Alignment::Center);
+    for protocol in [GqlProtocol::GraphqlWs, GqlProtocol::Legacy] {
+        let selected = tab.gql_sub.protocol == protocol;
+        toggle = toggle.push(
+            button(text(protocol.label()).size(10).color(if selected {
+                Palette::accent()
+            } else {
+                Palette::text_subtle()
+            }))
+            .on_press_maybe(
+                (!tab.gql_sub.active && !selected)
+                    .then_some(Message::GraphQLSub(GqlSubMsg::ProtocolChanged(protocol))),
+            )
+            .style(move |_, _| iced::widget::button::Style {
+                background: selected.then_some(Background::Color(Palette::accent_soft())),
+                border: Border {
+                    color: if selected {
+                        Palette::accent()
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            })
+            .padding([2, 6]),
+        );
+    }
+    toggle.into()
+}
+
+/// Subscribe/Stop for the document's subscription operation. A document
+/// without one is refused by the handler with a feed error explaining
+/// why, so the button is always offered in the GraphQL pane.
+fn subscribe_button(tab: &RequestTabState) -> Element<'_, Message> {
+    let (label, msg) = if tab.gql_sub.active {
+        ("Stop", GqlSubMsg::Stop)
+    } else {
+        ("Subscribe", GqlSubMsg::Start)
+    };
+    button(text(label).size(11).color(if tab.gql_sub.active {
+        Palette::error()
+    } else {
+        Palette::accent()
+    }))
+    .on_press(Message::GraphQLSub(msg))
+    .padding([2, 8])
+    .into()
+}
+
+/// Feed entries the pane draws, newest last (the WS/SSE feed cap).
+const FEED_SHOWN: usize = 200;
+
+/// The subscription feed under the variables editor: a status line
+/// (state, payload count, Clear) over the payloads received so far,
+/// errors in the error colour and lifecycle notes muted.
+fn subscription_feed(tab: &RequestTabState) -> Element<'_, Message> {
+    let sub = &tab.gql_sub;
+    let (label, status_color) = match &sub.status {
+        GqlSubStatus::Idle => ("Stopped".to_owned(), Palette::text_muted()),
+        GqlSubStatus::Connecting => ("Connecting…".to_owned(), Palette::accent()),
+        GqlSubStatus::Connected => ("Subscribed".to_owned(), Palette::success()),
+        GqlSubStatus::Reconnecting { attempt } => (
+            format!("Reconnecting (attempt {attempt})…"),
+            Palette::warning(),
+        ),
+        GqlSubStatus::Completed => ("Completed".to_owned(), Palette::text_muted()),
+        GqlSubStatus::Error(reason) => (reason.clone(), Palette::error()),
+    };
+    let status_bar = container(
+        row![
+            icons::dot(status_color),
+            text(label).size(TEXT_CAPTION).color(status_color),
+            text(format!("{} received", sub.received))
+                .size(TEXT_CAPTION)
+                .color(Palette::text_subtle()),
+            Space::new().width(Length::Fill),
+            button(text("Clear").size(10).color(Palette::text_muted()))
+                .on_press(Message::GraphQLSub(GqlSubMsg::ClearFeed))
+                .style(iced::widget::button::text)
+                .padding([2, 6]),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+    )
+    .padding([4, 8]);
+
+    let mut feed = column![].spacing(4).padding([8, 10]);
+    let hidden = sub.feed.len().saturating_sub(FEED_SHOWN);
+    if hidden > 0 {
+        feed = feed.push(
+            text(format!("{hidden} earlier messages not shown"))
+                .size(TEXT_CAPTION)
+                .color(Palette::text_subtle()),
+        );
+    }
+    if sub.feed.is_empty() {
+        feed = feed.push(
+            container(
+                text("Waiting for the first payload…")
+                    .size(11)
+                    .color(Palette::text_subtle()),
+            )
+            .padding([16, 0])
+            .center_x(Length::Fill)
+            .width(Length::Fill),
+        );
+    } else {
+        feed = feed.push(
+            keyed_list(sub.feed.newest(FEED_SHOWN).map(|(seq, entry)| {
+                let (mark, color) = match entry.kind {
+                    GqlFeedKind::Next => ("← next", Palette::success()),
+                    GqlFeedKind::Error => ("← error", Palette::error()),
+                    GqlFeedKind::Info => ("·", Palette::text_subtle()),
+                };
+                let row_el: Element<Message> = container(
+                    column![
+                        text(mark).size(TEXT_CAPTION).color(color),
+                        text(entry.text.as_str())
+                            .size(11)
+                            .color(match entry.kind {
+                                GqlFeedKind::Info => Palette::text_muted(),
+                                _ => Palette::text(),
+                            })
+                            .font(MONO),
+                    ]
+                    .spacing(2),
+                )
+                .padding([6, 10])
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(Background::Color(Palette::surface_high())),
+                    border: Border {
+                        color: Palette::border_subtle(),
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .width(Length::Fill)
+                .into();
+                (seq, row_el)
+            }))
+            .spacing(4),
+        );
+    }
+
+    column![
+        pane_label("Subscription"),
+        status_bar,
+        crate::ui::components::scroll::vertical(Palette::tokens(), feed).height(Length::Fill),
+    ]
+    .spacing(0)
+    .height(Length::FillPortion(3))
+    .into()
 }
 
 fn form_data_view<'a>(

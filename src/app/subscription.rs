@@ -165,6 +165,29 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         })
         .collect();
 
+    // One subscription per tab with a live GraphQL subscription, mirroring
+    // the SSE subscriptions above. The captured spec is the input; the
+    // cancel token must not churn the identity, so `Hash` skips it.
+    let gql_subs: Vec<_> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|t| t.gql_sub.active)
+        .filter_map(|t| {
+            t.gql_sub.spec.clone().map(|spec| {
+                Subscription::run_with(
+                    GqlSubConn {
+                        tab_id: t.id.clone(),
+                        generation: t.gql_sub.generation,
+                        spec,
+                        cancel: t.gql_sub.cancel.clone().unwrap_or_default(),
+                    },
+                    gql_sub_stream,
+                )
+            })
+        })
+        .collect();
+
     // Modifier changes are rare (a Shift press, not every key), and knowing
     // Shift is what lets a click extend a text selection — see
     // `update::shift_click_extends_selection`.
@@ -257,6 +280,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     );
     all.extend(ws_subs);
     all.extend(sse_subs);
+    all.extend(gql_subs);
     Subscription::batch(all)
 }
 
@@ -420,6 +444,52 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
                     break;
                 }
             }
+        },
+    )
+}
+
+/// Identity + inputs for a tab's GraphQL subscription. `Hash` drives
+/// subscription identity (tab + run generation; the spec is captured per
+/// generation), so the stream is kept alive while the run is live and
+/// replaced on a fresh Subscribe.
+struct GqlSubConn {
+    tab_id: String,
+    generation: u64,
+    spec: nyawit_http::graphql_ws::GqlSubscriptionSpec,
+    cancel: tokio_util::sync::CancellationToken,
+}
+
+impl std::hash::Hash for GqlSubConn {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.tab_id.hash(state);
+        self.generation.hash(state);
+    }
+}
+
+fn gql_sub_stream(conn: &GqlSubConn) -> impl iced::futures::Stream<Item = Message> + use<> {
+    let spec = conn.spec.clone();
+    let cancel = conn.cancel.clone();
+    let tab_id = conn.tab_id.clone();
+    let generation = conn.generation;
+    iced::stream::channel(
+        256,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use crate::message::GqlSubMsg;
+            let (events, mut event_rx) = tokio::sync::mpsc::channel(256);
+            let run = tokio::spawn(nyawit_http::graphql_ws::run(spec, cancel, events));
+            while let Some(event) = event_rx.recv().await {
+                let sent = output
+                    .send(Message::GraphQLSub(GqlSubMsg::Event {
+                        tab_id: tab_id.clone(),
+                        generation,
+                        event,
+                    }))
+                    .await;
+                if sent.is_err() {
+                    break;
+                }
+            }
+            run.abort();
         },
     )
 }

@@ -388,7 +388,7 @@ fn ws_error_reason(err: &WsError) -> String {
 /// rustls needs a process-wide crypto provider before the first handshake.
 /// aws-lc is the only one linked in; installing fails only when one is
 /// already in place, which is just as good.
-fn ensure_crypto_provider() {
+pub(crate) fn ensure_crypto_provider() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

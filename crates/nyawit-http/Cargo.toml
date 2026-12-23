@@ -37,7 +37,7 @@ http = "1"
 reqwest.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 tonic = { version = "0.13", features = ["server", "transport", "tls-aws-lc"] }
 tonic-reflection = { version = "0.13", features = ["server"] }
 prost.workspace = true
