@@ -116,6 +116,16 @@ pub struct AppSession {
     /// sessions are unchanged byte for byte.
     #[serde(default = "default_locale", skip_serializing_if = "is_default_locale")]
     pub locale: String,
+    /// Favorite request keys (`nyawit_core::productivity::request_key`),
+    /// local app data — never written into collection files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_requests: Vec<String>,
+    /// Pinned request keys, like `favorite_requests`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_requests: Vec<String>,
+    /// The visual request chain, local app data like the marks above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub request_chain: Vec<nyawit_core::productivity::ChainStep>,
 }
 
 impl Default for AppSession {
@@ -156,6 +166,9 @@ impl Default for AppSession {
             auto_check_updates: false,
             keybindings: BTreeMap::new(),
             locale: default_locale(),
+            favorite_requests: Vec::new(),
+            pinned_requests: Vec::new(),
+            request_chain: Vec::new(),
         }
     }
 }

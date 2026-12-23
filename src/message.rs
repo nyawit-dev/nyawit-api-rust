@@ -27,6 +27,7 @@ pub enum Message {
     ModifiersChanged(iced::keyboard::Modifiers),
     /// The collection runner dialog and its run.
     Runner(RunnerMsg),
+    Productivity(ProductivityMsg),
 }
 
 // ── Variable hover ────────────────────────────────────────────────────────────
@@ -1730,6 +1731,53 @@ pub enum UpdateMsg {
 
 /// Messages for the in-app collection runner dialog: open it on a collection,
 /// run its saved requests in order, and save the HTML/JUnit report.
+/// The productivity panel: chaining, favorites/pinned/tag filter, bulk
+/// edit and the faker catalog. Request identity is
+/// `nyawit_core::productivity::request_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProductivityMsg {
+    Opened,
+    Closed,
+    TabSelected(crate::state::productivity::ProductivityTab),
+    QueryChanged(String),
+    TagFilterChanged(String),
+    OnlyFavoritesToggled(bool),
+    OnlyPinnedToggled(bool),
+    FavoriteToggled(String),
+    PinToggled(String),
+    SelectedToggled(String, bool),
+    SelectFiltered,
+    ClearSelection,
+    OpenRequest(String),
+    AddSelectedToChain,
+    AddToChain(String),
+    ChainStepEnabled(usize, bool),
+    ChainStepMoved(usize, bool),
+    ChainStepRemoved(usize),
+    ChainExtractVarChanged(usize, String),
+    ChainExtractPathChanged(usize, String),
+    ChainCleared,
+    ChainRun,
+    ChainFinished(Vec<crate::state::productivity::ChainOutcome>),
+    BulkFieldChanged(BulkField, String),
+    BulkApplied,
+    FakerRegenerated,
+    FakerInserted(String),
+}
+
+/// One bulk-edit draft field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkField {
+    AddTags,
+    RemoveTags,
+    HeaderName,
+    HeaderValue,
+    RemoveHeader,
+    UrlFrom,
+    UrlTo,
+    Method,
+}
+
 #[derive(Debug, Clone)]
 pub enum RunnerMsg {
     /// Open the runner dialog on the collection with this id.

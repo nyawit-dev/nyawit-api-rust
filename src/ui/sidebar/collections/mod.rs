@@ -18,7 +18,7 @@ use iced::{Alignment, Element, Length, Padding};
 use crate::i18n::t;
 
 use crate::app::AppState;
-use crate::message::{AppMsg, ImportMsg, MenuId, Message, SidebarMsg};
+use crate::message::{AppMsg, ImportMsg, MenuId, Message, ProductivityMsg, SidebarMsg};
 use crate::ui::components::button::{self, Size, Variant, button_with_icon};
 use crate::ui::components::{
     hairline,
@@ -88,6 +88,14 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
+            button_with_icon(
+                t,
+                icons::play(),
+                "Chain".to_owned(),
+                Variant::Ghost,
+                Size::Regular,
+            )
+            .on_press(Message::Productivity(ProductivityMsg::Opened)),
             new,
         ]
         .align_y(Alignment::Center),
