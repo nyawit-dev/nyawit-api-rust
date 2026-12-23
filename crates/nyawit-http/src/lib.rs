@@ -5,6 +5,7 @@
 mod auth;
 mod client;
 mod error;
+pub mod graphql_ws;
 pub mod grpc;
 pub mod oauth;
 mod redirect;

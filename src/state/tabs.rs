@@ -112,6 +112,117 @@ impl WsFeed {
     }
 }
 
+/// Where a tab's GraphQL subscription stands. `Idle` also covers "never
+/// started"; the feed pane appears once a subscription has run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum GqlSubStatus {
+    #[default]
+    Idle,
+    Connecting,
+    Connected,
+    /// Socket dropped; reconnect `attempt` is counting down.
+    Reconnecting {
+        attempt: u32,
+    },
+    /// The server completed the operation.
+    Completed,
+    /// Ended abnormally; the reason is shown in the feed header.
+    Error(String),
+}
+
+/// One line of a GraphQL subscription feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GqlFeedKind {
+    /// An execution result payload.
+    Next,
+    /// An operation error payload.
+    Error,
+    /// A lifecycle note (connected, reconnecting, stopped, …).
+    Info,
+}
+
+#[derive(Debug, Clone)]
+pub struct GqlFeedEntry {
+    pub kind: GqlFeedKind,
+    pub text: String,
+}
+
+/// Payloads a GraphQL feed keeps, the oldest dropped first — the
+/// [`WsFeed`]-shaped cap, each entry preview-capped like a WS frame.
+#[derive(Debug, Default)]
+pub struct GqlFeed {
+    entries: std::collections::VecDeque<GqlFeedEntry>,
+    pushed: u64,
+}
+
+impl GqlFeed {
+    pub fn push(&mut self, kind: GqlFeedKind, text: &str) {
+        let head = nyawit_core::text::head_capped(text, PREVIEW_BYTES);
+        let text = if head.len() < text.len() {
+            format!("{head}…")
+        } else {
+            head.to_owned()
+        };
+        if self.entries.len() == FEED_MESSAGES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(GqlFeedEntry { kind, text });
+        self.pushed += 1;
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The newest `n` entries, oldest first, each with its sequence number.
+    pub fn newest(&self, n: usize) -> impl Iterator<Item = (u64, &GqlFeedEntry)> {
+        let skip = self.entries.len().saturating_sub(n);
+        let first = self.pushed - self.entries.len() as u64 + skip as u64;
+        (first..).zip(self.entries.iter().skip(skip))
+    }
+}
+
+/// Runtime state of a tab's GraphQL subscription (the Body tab's
+/// Subscribe button). Like [`WsState`] this is never persisted: a
+/// restored tab starts idle with an empty feed.
+#[derive(Debug, Default)]
+pub struct GqlSubState {
+    /// The dialect the next Subscribe speaks; the toggle in the GraphQL
+    /// pane flips it while idle.
+    pub protocol: nyawit_http::graphql_ws::GqlProtocol,
+    pub status: GqlSubStatus,
+    /// A subscription is live (connecting, connected or reconnecting):
+    /// the per-tab subscription exists exactly while this holds.
+    pub active: bool,
+    pub feed: GqlFeed,
+    /// Payloads received on the current/last run.
+    pub received: u64,
+    /// The captured run inputs (resolved URL, headers, query, variables),
+    /// so later edits cannot retarget a live feed.
+    pub spec: Option<nyawit_http::graphql_ws::GqlSubscriptionSpec>,
+    /// Bumped on every Subscribe; events carry the generation they belong
+    /// to so a late event from a previous run cannot land in this one.
+    pub generation: u64,
+    /// Cancels the run when the user stops it (prompt stop message +
+    /// close, instead of waiting for the next payload).
+    pub cancel: Option<CancellationToken>,
+}
+
+impl GqlSubState {
+    /// Whether the feed pane shows: a run is live or one has left entries.
+    pub fn feed_visible(&self) -> bool {
+        self.active || !self.feed.is_empty()
+    }
+}
+
 /// Runtime state of a tab's Server-Sent Events stream. Like [`WsState`]
 /// this is never persisted: events live only as long as the tab does, and a
 /// restored tab starts disconnected with an empty feed.
@@ -752,6 +863,8 @@ pub struct RequestTabState {
     pub ws: WsState,
     /// Runtime-only SSE stream state; see [`SseState`].
     pub sse: SseState,
+    /// Runtime-only GraphQL subscription state; see [`GqlSubState`].
+    pub gql_sub: GqlSubState,
     /// Runtime-only gRPC panel state; see [`GrpcState`].
     pub grpc: GrpcState,
     pub saved_as: Option<(String, String)>,
@@ -1370,6 +1483,7 @@ impl RequestTabState {
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
             sse: SseState::default(),
+            gql_sub: GqlSubState::default(),
             grpc: GrpcState::default(),
             response: None,
             response_view: None,
@@ -3173,6 +3287,7 @@ impl From<&RequestTabState> for TabSnapshot {
             console_editor: _,
             ws: _,
             sse: _,
+            gql_sub: _,
             grpc: _,
             saved_as,
             jobs: _,

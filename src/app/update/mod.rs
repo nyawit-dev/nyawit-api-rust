@@ -6,6 +6,7 @@ use super::AppState;
 
 mod app_msg;
 mod git;
+mod graphql_sub;
 mod grpc;
 mod import;
 mod palette;
@@ -259,6 +260,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
             ))
             | Message::WebSocket(_)
             | Message::Sse(_)
+            | Message::GraphQLSub(_)
             | Message::Grpc(_)
             | Message::Workspace(_)
             | Message::Runner(_)
@@ -317,6 +319,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Workspace(msg) => workspaces::handle(state, msg),
         Message::Request(msg) => request::handle(state, msg),
         Message::Sse(msg) => sse::handle(state, msg),
+        Message::GraphQLSub(msg) => graphql_sub::handle(state, msg),
         Message::Grpc(msg) => grpc::handle(state, msg),
         Message::Response(msg) => response::handle(state, msg),
         Message::WebSocket(msg) => ws::handle(state, msg),

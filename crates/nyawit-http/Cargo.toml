@@ -25,13 +25,13 @@ thiserror.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
 tonic-reflection.workspace = true
-tokio = { workspace = true, features = ["io-util", "net", "rt", "sync"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tokio-tungstenite.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
 
 [dev-dependencies]
 http = "1"
-tokio = { workspace = true, features = ["macros", "net", "rt"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
 
 [lints]
 workspace = true
