@@ -35,7 +35,7 @@ Nothing you do in it leaves your machine.
 
 0.8.0 makes the app AI-friendly on your terms, and polishes the Git Log.
 
-- **AI agents over MCP, off by default.** The app itself is an MCP server while it is open (loopback only), and `nyawit-cli mcp` bridges an agent to the open window or works headless when the app is closed. Nothing runs until you switch it on in Settings → AI / MCP and check the collections the AI may control — unchecked collections are invisible to the agent, secrets never leave, and unchecking or Disconnect cuts access immediately. The workspace, Git mutations and shell stay human; the AI has no CLI path. See `docs/MCP.md`.
+- **AI agents over MCP, off by default.** The app itself is an MCP server while it is open (loopback only), and `nyawit-cli mcp` bridges an agent to the open window or works headless when the app is closed. Nothing runs until you switch it on in Settings → AI / MCP and check the collections the AI may control — unchecked collections are invisible to the agent, secrets never leave, and unchecking or Disconnect cuts access immediately. The workspace, Git mutations and shell stay human; the AI has no CLI path. See [docs/MCP.en.md](docs/MCP.en.md).
 - **Git Log graph, redrawn.** Colourful per-branch lanes with rounded branch/merge elbows, ringed commit dots, and message | date | author | hash columns, drawn by the new `GitLogGraph` component from nyawit-editor-components. Diff stays a full-width editor tab and its right side is editable with an explicit save.
 - **Notifications and version, separated.** The bell opens notifications only; the version opens version/update detail only. Long notification text wraps inside the panel instead of being cut off, and the window buttons wear macOS colours (yellow, blue, red).
 - **`.bru` folders open from everywhere.** Open Collection… now goes through the same optional-migration dialog as every other path: migrate to YAML with detailed progress, open without migrating and fully working, or cancel.
@@ -161,7 +161,7 @@ Ctrl on Linux and Windows, Cmd on macOS. Settings → Shortcuts has the same lis
 
 ### Self update
 
-Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Before replacing the binary the updater keeps the running version beside it as `nyawit-previous`, so rolling back is swapping the two files. Package builds leave the updater out and say so in Settings → About: the package manager owns the binary, delivers updates, and rolls back by reinstalling the previous package. Full procedure, in Indonesian: [docs/DISTRIBUSI.md](docs/DISTRIBUSI.md).
+Settings → About → Updates checks GitHub releases and installs a newer one in place. The download is checked against the release's `SHA256SUMS`, and an older version is never installed. Before replacing the binary the updater keeps the running version beside it as `nyawit-previous`, so rolling back is swapping the two files. Package builds leave the updater out and say so in Settings → About: the package manager owns the binary, delivers updates, and rolls back by reinstalling the previous package. Full procedure: [docs/DISTRIBUTION.en.md](docs/DISTRIBUTION.en.md).
 
 ## Scripting
 
@@ -231,7 +231,7 @@ your window live, with `ui.inspect`/`ui.screenshot` for the agent;
 `nyawit-cli mcp` bridges to the open window or serves headless when the app
 is closed. Copy the ready-made configuration from the AI / MCP menu into
 your agent.
-Full guide: [docs/MCP.md](docs/MCP.md).
+Full guide: [docs/MCP.en.md](docs/MCP.en.md) (English), [docs/MCP.md](docs/MCP.md) (Indonesian).
 
 ## What works and what does not
 
@@ -317,7 +317,8 @@ cargo test --workspace
 ## Documentation
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): building, the workspace crates, the app's architecture, persistence and testing.
-- Indonesian guides: [docs/MCP.md](docs/MCP.md) (AI agents), [docs/GRPC.md](docs/GRPC.md), [docs/SCRIPTING.md](docs/SCRIPTING.md), [docs/FORMAT-WORKSPACE.md](docs/FORMAT-WORKSPACE.md) (workspace/collection format), [docs/DISTRIBUSI.md](docs/DISTRIBUSI.md) (packages, updates, rollback), [docs/BENCHMARK.md](docs/BENCHMARK.md) (10k/50k-request benchmark), [docs/LISENSI.md](docs/LISENSI.md) (licence).
+- English guides: [docs/MCP.en.md](docs/MCP.en.md) (AI agents), [docs/GIT.en.md](docs/GIT.en.md) (Git: workspace, collection and Connect to Git), [docs/BODY.en.md](docs/BODY.en.md) (request body types), [docs/GRPC.en.md](docs/GRPC.en.md), [docs/PROTOCOL.en.md](docs/PROTOCOL.en.md), [docs/SCRIPTING.en.md](docs/SCRIPTING.en.md), [docs/FORMAT-WORKSPACE.en.md](docs/FORMAT-WORKSPACE.en.md) (workspace/collection format), [docs/BRUNO-WORKSPACE-MODEL.md](docs/BRUNO-WORKSPACE-MODEL.md), [docs/CORE-FEATURES.md](docs/CORE-FEATURES.md), [docs/PRODUCTIVITY.en.md](docs/PRODUCTIVITY.en.md), [docs/tab-behaviour.en.md](docs/tab-behaviour.en.md), [docs/DISTRIBUTION.en.md](docs/DISTRIBUTION.en.md) (packages, updates, rollback), [docs/BENCHMARK.en.md](docs/BENCHMARK.en.md) (10k/50k-request benchmark), [docs/LICENSE.en.md](docs/LICENSE.en.md) (licence).
+- Indonesian guides: [docs/MCP.md](docs/MCP.md), [docs/GRPC.md](docs/GRPC.md), [docs/SCRIPTING.md](docs/SCRIPTING.md), [docs/FORMAT-WORKSPACE.md](docs/FORMAT-WORKSPACE.md), [docs/DISTRIBUSI.md](docs/DISTRIBUSI.md), [docs/BENCHMARK.md](docs/BENCHMARK.md), [docs/LISENSI.md](docs/LISENSI.md).
 - [nyawit-dev.github.io/nyawit-api-rust/scripting.html](https://nyawit-dev.github.io/nyawit-api-rust/scripting.html): the scripting reference, with worked examples and an LLM prompt you can copy.
 - [nyawit-dev.github.io/nyawit-api-rust/#roadmap](https://nyawit-dev.github.io/nyawit-api-rust/#roadmap): what I am building next.
 
@@ -337,4 +338,4 @@ New features go through an issue first: open one and agree on the design, then s
 
 ## License
 
-Nyawit Dev contributions are GPL-3.0-or-later and the Rustman heritage stays MIT (SPDX: `GPL-3.0-or-later AND MIT`); see [LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT) and [LICENSE-GPL-3.0-or-later](LICENSE-GPL-3.0-or-later), explained in [docs/LISENSI.md](docs/LISENSI.md). Nyawit API also links [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) (GPL-3.0-or-later), so distributing the combined binary follows the GPL-3.0-or-later obligations, with the corresponding source in this repository. The licence texts ship inside every release package.
+Nyawit Dev contributions are GPL-3.0-or-later and the Rustman heritage stays MIT (SPDX: `GPL-3.0-or-later AND MIT`); see [LICENSE](LICENSE), [LICENSE-MIT](LICENSE-MIT) and [LICENSE-GPL-3.0-or-later](LICENSE-GPL-3.0-or-later), explained in [docs/LICENSE.en.md](docs/LICENSE.en.md). Nyawit API also links [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components) (GPL-3.0-or-later), so distributing the combined binary follows the GPL-3.0-or-later obligations, with the corresponding source in this repository. The licence texts ship inside every release package.
