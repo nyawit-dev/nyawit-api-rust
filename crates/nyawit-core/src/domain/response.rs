@@ -27,6 +27,13 @@ pub struct HttpResponse {
     /// The redirects followed to get here, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redirects: Vec<Redirect>,
+    /// Where a large response was streamed to disk, with its size and
+    /// SHA-256. Runtime only: the path is this machine's, so it is not
+    /// persisted into history or collections.
+    #[serde(skip)]
+    pub file_path: Option<String>,
+    #[serde(skip)]
+    pub file_sha256: Option<String>,
 }
 
 /// A redirect that was followed.

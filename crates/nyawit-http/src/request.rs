@@ -5,9 +5,13 @@ use nyawit_core::domain::request::{HttpMethod, graphql_body};
 use nyawit_core::domain::resolved::{
     FieldValue, ResolvedBody, ResolvedField, ResolvedRequest, is_multipart_form,
 };
+use nyawit_core::run::SendOptions;
+use reqwest::header::CONTENT_LENGTH;
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, Method, RequestBuilder};
+
+use crate::large;
 
 use crate::auth::auth_header;
 use crate::error::SendError;
@@ -22,9 +26,16 @@ pub(crate) struct Built {
     /// Whether it carries anything beyond its URL (headers, auth or a body)
     /// that a redirect to plain HTTP would expose.
     pub(crate) has_payload: bool,
+    /// A streamed file body: exempt from the whole-exchange timeout
+    /// and impossible to resend after a redirect or challenge.
+    pub(crate) large: bool,
 }
 
-pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Built, SendError> {
+pub(crate) async fn build(
+    client: &Client,
+    request: ResolvedRequest<'_>,
+    options: &SendOptions,
+) -> Result<Built, SendError> {
     let url = request.full_url();
     let ResolvedRequest {
         method,
@@ -38,14 +49,18 @@ pub(crate) fn build(client: &Client, request: ResolvedRequest<'_>) -> Result<Bui
     if matches!(&body, ResolvedBody::Form(fields) if is_multipart_form(fields)) {
         headers.retain(|name, value| !is_multipart_type(name, value));
     }
+    let large = matches!(body, ResolvedBody::File { .. })
+        || matches!(&body, ResolvedBody::Form(fields) if fields.iter().any(|f| matches!(&f.value, FieldValue::File { path: Some(_), .. })));
     let builder = client.request(reqwest_method(&method), url);
-    let request = with_body(builder.headers(header_map(headers, &auth)?), body)?
+    let request = with_body(builder.headers(header_map(headers, &auth)?), body, options)
+        .await?
         .build()
         .map_err(SendError::Transport)?;
     Ok(Built {
         request,
         auth,
         has_payload,
+        large,
     })
 }
 
@@ -73,7 +88,7 @@ fn reqwest_method(method: &HttpMethod) -> Method {
 
 /// The header rows, then the auth header, which replaces any row with its
 /// name, then the encodings Nyawit API decodes unless the rows name their own.
-fn header_map(headers: Headers, auth: &Auth<String>) -> Result<HeaderMap, SendError> {
+pub(crate) fn header_map(headers: Headers, auth: &Auth<String>) -> Result<HeaderMap, SendError> {
     let mut map = HeaderMap::with_capacity(headers.len() + 2);
     for (name, value) in headers {
         let name =
@@ -95,7 +110,11 @@ fn header_map(headers: Headers, auth: &Auth<String>) -> Result<HeaderMap, SendEr
     Ok(map)
 }
 
-fn with_body(builder: RequestBuilder, body: ResolvedBody<'_>) -> Result<RequestBuilder, SendError> {
+async fn with_body(
+    builder: RequestBuilder,
+    body: ResolvedBody<'_>,
+    options: &SendOptions,
+) -> Result<RequestBuilder, SendError> {
     Ok(match body {
         ResolvedBody::None => builder,
         ResolvedBody::Json(text) | ResolvedBody::Text(text) if text.is_empty() => builder,
@@ -108,14 +127,29 @@ fn with_body(builder: RequestBuilder, body: ResolvedBody<'_>) -> Result<RequestB
         ResolvedBody::GraphQl { query, variables } => {
             builder.body(graphql_body(&query, &variables).map_err(SendError::GraphQl)?)
         }
-        ResolvedBody::Form(fields) => with_form(builder, fields)?,
+        ResolvedBody::Form(fields) => with_form(builder, fields, options).await?,
+        ResolvedBody::File { path, mime, .. } => {
+            if path.trim().is_empty() {
+                return Err(SendError::MissingFile("body".to_owned()));
+            }
+            let (body, size, _state) = large::file_body(
+                std::path::Path::new(&path),
+                options.on_progress.clone(),
+                options.cancel.clone(),
+            )
+            .await
+            .map_err(|e| SendError::Transfer(e.to_string()))?;
+            let _ = mime; // Content-Type was implied at resolve time.
+            builder.header(CONTENT_LENGTH, size).body(body)
+        }
     })
 }
 
 /// Urlencoded unless [`is_multipart_form`].
-fn with_form(
+async fn with_form(
     builder: RequestBuilder,
     fields: Vec<ResolvedField<'_>>,
+    options: &SendOptions,
 ) -> Result<RequestBuilder, SendError> {
     if !is_multipart_form(&fields) {
         let pairs: Vec<(&str, &str)> = fields
@@ -134,10 +168,30 @@ fn with_form(
             FieldValue::File {
                 file_name,
                 data,
+                path,
                 mime_type,
             } => {
-                let data = data.ok_or_else(|| SendError::MissingFile(name.clone()))?;
-                form.part(name, file_part(data, file_name, mime_type)?)
+                // A path streams from disk; inline base64 is the legacy
+                // shape old requests carry.
+                let part = if let Some(path) = path.filter(|p| !p.trim().is_empty()) {
+                    let (body, size, _state) = large::file_body(
+                        std::path::Path::new(path),
+                        options.on_progress.clone(),
+                        options.cancel.clone(),
+                    )
+                    .await
+                    .map_err(|e| SendError::Transfer(e.to_string()))?;
+                    let part = Part::stream_with_length(body, size)
+                        .file_name(file_name.unwrap_or("file").to_owned());
+                    match mime_type {
+                        Some(mime) => part.mime_str(mime).map_err(SendError::Mime)?,
+                        None => part,
+                    }
+                } else {
+                    let data = data.ok_or_else(|| SendError::MissingFile(name.clone()))?;
+                    file_part(data, file_name, mime_type)?
+                };
+                form.part(name, part)
             }
         };
     }

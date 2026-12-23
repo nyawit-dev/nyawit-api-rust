@@ -28,6 +28,8 @@ pub(crate) enum SendError {
     ReadBody(reqwest::Error),
     #[error("Read body: error decoding response body: {0}")]
     Decode(std::io::Error),
+    #[error("{0}")]
+    Transfer(String),
     #[error("Too many redirects (more than {})", crate::redirect::MAX_REDIRECTS)]
     TooManyRedirects,
     #[error(

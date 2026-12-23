@@ -39,6 +39,13 @@ pub enum ResolvedBody<'a> {
         query: String,
         variables: String,
     },
+    /// Raw file streamed from `path` at send time.
+    File {
+        path: String,
+        name: String,
+        mime: String,
+        tus: bool,
+    },
 }
 
 /// An enabled form field, its name and text expanded.
@@ -56,6 +63,7 @@ pub enum FieldValue<'a> {
     File {
         file_name: Option<&'a str>,
         data: Option<&'a str>,
+        path: Option<&'a str>,
         mime_type: Option<&'a str>,
     },
 }
@@ -132,6 +140,11 @@ impl<'a> Sendable<'a> {
             Body::Json(_) | Body::GraphQl { .. } => Some("application/json"),
             Body::Text(_) => Some("text/plain"),
             Body::None | Body::Form(_) => None,
+            Body::File { mime, .. } => Some(if mime.is_empty() {
+                "application/octet-stream"
+            } else {
+                mime
+            }),
         };
         if let Some(content_type) = implied_type
             && !headers.contains("content-type")
@@ -160,6 +173,17 @@ fn resolve_body<'a>(body: Body<'a>, env: Option<&AppEnvironment>) -> ResolvedBod
             query: sub(query),
             variables: sub(variables),
         },
+        Body::File {
+            path,
+            name,
+            mime,
+            tus,
+        } => ResolvedBody::File {
+            path: sub(path),
+            name: sub(name),
+            mime: sub(mime),
+            tus,
+        },
         Body::Form(fields) => ResolvedBody::Form(
             fields
                 .iter()
@@ -178,6 +202,7 @@ fn resolve_field<'a>(field: &'a FormField, env: Option<&AppEnvironment>) -> Reso
             FormFieldType::File => FieldValue::File {
                 file_name: field.file_name.as_deref(),
                 data: field.file_data.as_deref(),
+                path: field.file_path.as_deref(),
                 mime_type: field.mime_type.as_deref(),
             },
         },
@@ -199,7 +224,7 @@ impl ResolvedBody<'_> {
     /// sent; nothing for no body or a form, which is no one text.
     pub fn sent_text(&self) -> String {
         match self {
-            ResolvedBody::None | ResolvedBody::Form(_) => String::new(),
+            ResolvedBody::None | ResolvedBody::Form(_) | ResolvedBody::File { .. } => String::new(),
             ResolvedBody::Json(text) | ResolvedBody::Text(text) => text.clone(),
             ResolvedBody::GraphQl { query, variables } => {
                 graphql_body(query, variables).unwrap_or_else(|_| query.clone())
@@ -404,6 +429,8 @@ mod tests {
                 enabled: true,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             },
             FormField {
@@ -414,6 +441,8 @@ mod tests {
                 enabled: false,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             },
         ];

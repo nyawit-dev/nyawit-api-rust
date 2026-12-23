@@ -147,15 +147,41 @@ A build only moves when a pin in `Cargo.toml` moves. To bump either: push the ch
 
 Things to watch. The editor library evolves with the app: a new component or editor behaviour is a commit there, then a `rev` bump here, and the workspace tests exercise the adapter against it. The engine evolves the same way: a new built-in is a commit there, a new tag, and a tag bump here. Keep both as plain Cargo dependencies, with no submodules and no committed sibling path deps, or clone-and-build breaks for contributors.
 
-### Large responses
+### Large files and responses
 
-A multi-megabyte response must not crash the UI, exhaust memory or freeze the editor.
+A 100 GB body must cost the same memory as a small one: every transfer
+reuses one 64 KiB buffer (`nyawit_http::large::CHUNK`), hashes SHA-256
+chunk by chunk, reports progress a few times a second, and honours
+cancel. Nothing large is ever base64'd into the model.
 
-- `ReqwestTransport` streams the body, decoding as it goes, and stops just past `SendOptions::body_limit` (10 MB) of decoded bytes, so a small compressed body that inflates to gigabytes is never held whole. A text body keeps that first 10 MB and `body_stored` is set, so the viewer can say the rest was cut off. A binary body past the limit keeps no bytes, and the viewer says the preview was skipped.
-- Bodies are never pretty-printed on the async runtime; the UI does that on a blocking worker. The viewer pages through the body, and search covers the whole body held.
-- The spreadsheet preview reads the first 200 rows and 26 columns of the first sheet.
-
-Streaming the rest of an oversized body to disk and viewing it in windows is not started.
+- **Download.** With `SendOptions::spool_dir` set (the GUI uses
+  `Downloads/Nyawit API`), a response past `body_limit` (10 MB) streams
+  to `<name>.part` there and is renamed into place when complete; only
+  a 256 KiB preview prefix stays in memory, and the response carries
+  the file's path, size and SHA-256. Without a spool dir, reading stops
+  just past the limit as before, copying only the slice up to the cap
+  from each chunk. A known size that cannot fit the disk is refused up
+  front with the numbers; a nearly-full disk warns in the progress UI.
+  Cancelling (or a dropped connection) keeps the `.part` plus a small
+  sidecar naming its URL and ETag; sending the same GET again asks
+  `Range: bytes=<offset>-` with `If-Range`, and only a real `206`
+  whose `Content-Range` starts at that offset appends — anything else
+  restarts cleanly. The existing partial is re-hashed in chunks so the
+  final checksum covers the whole file.
+- **Upload.** The `File` body type streams a raw file from its path as
+  `application/octet-stream` (or the typed content type); multipart
+  file fields picked in the GUI likewise store only a path and stream
+  as parts with a known length. Legacy inline-base64 fields still send.
+  Only paths are saved in requests, autosave and history.
+- **tus.** A raw-file body marked resumable tries tus 1.0 first:
+  create with `Upload-Length`/`Upload-Metadata`, PATCH in 1 MiB runs
+  each carrying its SHA-256 `Upload-Checksum`, the upload URL persisted
+  beside the spool dir so an interrupted upload resumes from the
+  server's `Upload-Offset` (HEAD). An endpoint that does not speak tus
+  falls back to the plain streamed request.
+- Large transfers are exempt from the whole-exchange timeout; the
+  user's cancel is the bound. Redirects and auth challenges cannot
+  resend a streamed body, so those responses stand as received.
 
 ### Release profile
 

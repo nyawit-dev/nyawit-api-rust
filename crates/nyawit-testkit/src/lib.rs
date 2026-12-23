@@ -196,6 +196,7 @@ pub fn every_body_type() -> Vec<BodyType> {
         BodyType::Text,
         BodyType::FormData,
         BodyType::GraphQL,
+        BodyType::File,
     ];
     for b in &all {
         match b {
@@ -203,7 +204,8 @@ pub fn every_body_type() -> Vec<BodyType> {
             | BodyType::Json
             | BodyType::Text
             | BodyType::FormData
-            | BodyType::GraphQL => {}
+            | BodyType::GraphQL
+            | BodyType::File => {}
         }
     }
     all.to_vec()
@@ -237,6 +239,10 @@ pub fn blank_request(id: &str, name: &str) -> SavedRequest {
         body: String::new(),
         body_type: BodyType::None,
         graphql_variables: String::new(),
+        body_file_path: String::new(),
+        body_file_name: String::new(),
+        body_file_mime: String::new(),
+        body_file_tus: false,
         auth_type: AuthType::None,
         bearer_token: String::new(),
         basic_user: String::new(),
@@ -309,6 +315,8 @@ pub fn form_fields() -> Vec<FormField> {
             enabled: true,
             file_name: None,
             file_data: None,
+            file_path: None,
+            file_size: None,
             mime_type: None,
         },
         FormField {
@@ -320,6 +328,8 @@ pub fn form_fields() -> Vec<FormField> {
             file_name: Some("front.png".into()),
             // base64 of "hello world": file uploads live inside the model.
             file_data: Some("aGVsbG8gd29ybGQ=".into()),
+            file_path: None,
+            file_size: None,
             mime_type: Some("image/png".into()),
         },
     ]
@@ -348,6 +358,10 @@ pub fn full_saved_request() -> SavedRequest {
         body: "query Product($id: ID!) { product(id: $id) { id name } }".into(),
         body_type: BodyType::GraphQL,
         graphql_variables: "{\n  \"id\": \"42\"\n}".into(),
+        body_file_path: "/tmp/product.bin".into(),
+        body_file_name: "product.bin".into(),
+        body_file_mime: "application/octet-stream".into(),
+        body_file_tus: true,
         auth_type: AuthType::JwtUser,
         bearer_token: "bearer-token-123".into(),
         basic_user: "alice".into(),

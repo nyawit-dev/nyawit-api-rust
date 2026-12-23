@@ -483,6 +483,9 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let tab = state.tabs.active_tab_mut();
     tab.is_loading = true;
     tab.response = None;
+    tab.transfer = None;
+    let transfer_cancel = nyawit_core::run::TransferCancel::default();
+    tab.transfer_cancel = Some(transfer_cancel.clone());
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
 
     let tab_id = tab.id.clone();
@@ -492,26 +495,59 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         .timeout_ms
         .filter(|ms| *ms > 0)
         .map_or_else(|| state.request_timeout(), Duration::from_millis);
-    let runner = Runner::new(ReqwestTransport::new(client), send_options(timeout));
-
-    Task::perform(
-        async move {
-            tokio::select! {
+    // Large responses stream to Downloads/Nyawit API (only a preview
+    // stays in memory); progress reports ride the same task stream as
+    // the final response.
+    let spool_dir = dirs::download_dir().map(|dir| dir.join("Nyawit API"));
+    Task::stream(iced::stream::channel(
+        64,
+        move |output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            let sender = std::sync::Arc::new(std::sync::Mutex::new(output));
+            let progress_sender = sender.clone();
+            let progress_tab = tab_id.clone();
+            let options = SendOptions {
+                timeout,
+                spool_dir,
+                cancel: transfer_cancel,
+                on_progress: Some(std::sync::Arc::new(move |progress| {
+                    if let Ok(mut sender) = progress_sender.lock() {
+                        let _ = sender.try_send(Message::App(AppMsg::TransferProgress {
+                            generation,
+                            tab_id: progress_tab.clone(),
+                            progress,
+                        }));
+                    }
+                })),
+                ..SendOptions::default()
+            };
+            let runner = Runner::new(ReqwestTransport::new(client), options);
+            let outcome = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => None,
                 execution = runner.execute(model.resolve(scoped_env.as_ref())) => {
                     Some(HttpResult { tab_id, env_id, request: model, response: execution.into() })
                 }
+            };
+            let message = match outcome {
+                Some(result) => Message::App(AppMsg::HttpResponse {
+                    generation,
+                    result: Box::new(result),
+                }),
+                None => Message::App(AppMsg::Noop),
+            };
+            // The finish message must land even if progress filled the
+            // channel.
+            loop {
+                let sent = sender
+                    .lock()
+                    .is_ok_and(|mut sender| sender.try_send(message.clone()).is_ok());
+                if sent {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
         },
-        move |outcome| match outcome {
-            Some(result) => Message::App(AppMsg::HttpResponse {
-                generation,
-                result: Box::new(result),
-            }),
-            None => Message::App(AppMsg::Noop),
-        },
-    )
+    ))
 }
 
 fn send_options(timeout: Duration) -> SendOptions {

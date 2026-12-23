@@ -460,11 +460,13 @@ pub enum SidebarPanel {
 
 // ── Request ───────────────────────────────────────────────────────────────────
 
-/// A file read for a form upload.
+/// A file picked for upload: only its path and size. The bytes are
+/// streamed from disk at send time, however large the file is.
 #[derive(Debug, Clone)]
 pub struct PickedFile {
     pub name: String,
-    pub base64: String,
+    pub path: String,
+    pub size: u64,
 }
 
 impl Message {
@@ -478,10 +480,8 @@ impl Message {
 }
 
 impl PickedFile {
-    /// Size of the file itself, not of its base64 text.
     pub fn size(&self) -> usize {
-        let padding = self.base64.bytes().rev().take_while(|&b| b == b'=').count();
-        self.base64.len() / 4 * 3 - padding
+        usize::try_from(self.size).unwrap_or(usize::MAX)
     }
 }
 
@@ -624,6 +624,14 @@ pub enum RequestMsg {
     FormFieldPickFile(String),
     /// A file read for form field `field_id` of tab `tab_id`, or why it
     /// couldn't be.
+    /// Pick the raw-file body's file.
+    BodyFilePick,
+    BodyFilePicked {
+        tab_id: String,
+        file: Result<PickedFile, String>,
+    },
+    BodyFileTusToggled,
+    BodyFileMimeChanged(String),
     FormFieldFilePicked {
         tab_id: String,
         field_id: String,
@@ -1433,6 +1441,12 @@ pub enum AppMsg {
     HttpResponse {
         generation: u64,
         result: Box<HttpResult>,
+    },
+    /// One large-transfer progress report for a sending tab.
+    TransferProgress {
+        generation: u64,
+        tab_id: String,
+        progress: nyawit_core::run::TransferProgress,
     },
     /// Open a URL or a folder in the system's default app.
     OpenUrl(String),

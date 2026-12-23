@@ -22,7 +22,34 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let Some(resp) = tab.response.as_ref() else {
         return Space::new().into();
     };
+    if let Some(path) = &resp.file_path {
+        let sha = resp.file_sha256.as_deref().unwrap_or_default();
+        let banner = container(
+            column![
+                text(format!(
+                    "Saved to disk · {} · preview below shows only the start",
+                    nyawit_core::text::human_size(resp.body_size)
+                ))
+                .size(TEXT_SM)
+                .color(Palette::accent()),
+                text(path.clone()).size(TEXT_SM).color(Palette::text()),
+                text(format!("SHA-256 {sha}"))
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(Palette::text_muted()),
+            ]
+            .spacing(2),
+        )
+        .padding([8, 12])
+        .width(Length::Fill);
+        return column![banner, view_body(tab, resp)]
+            .height(Length::Fill)
+            .into();
+    }
+    view_body(tab, resp)
+}
 
+fn view_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
     if resp.is_binary {
         // An oversized binary download has no bytes kept in memory at all, so
         // there is nothing to build a preview from. Say that plainly rather

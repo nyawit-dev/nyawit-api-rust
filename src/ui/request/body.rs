@@ -45,6 +45,8 @@ pub fn view<'a>(
 
         BodyType::FormData => form_data_view(tab, settings),
 
+        BodyType::File => file_body_view(tab),
+
         BodyType::GraphQL => {
             // Postman's layout: query on top, variables underneath. Both panes
             // are code editors, so both keep their own undo history and the
@@ -284,7 +286,16 @@ fn form_data_view<'a>(
         .padding([2, 6]);
 
         let value_widget: Element<Message> = if is_file {
-            let label = field.file_name.as_deref().unwrap_or("Choose file…");
+            let label = match (&field.file_name, field.file_size) {
+                (Some(name), Some(size)) => {
+                    format!(
+                        "{name} · {}",
+                        nyawit_core::text::human_size(usize::try_from(size).unwrap_or(usize::MAX))
+                    )
+                }
+                (Some(name), None) => name.clone(),
+                _ => "Choose file…".to_owned(),
+            };
             row![
                 button(text(label).size(11).color(Palette::text()))
                     .on_press(Message::Request(RequestMsg::FormFieldPickFile(
@@ -456,4 +467,67 @@ fn completion_popup<'a>(
         .height(Length::Fill)
         .into(),
     )
+}
+
+/// Raw-file body: streamed from disk as `application/octet-stream`
+/// (or the content type typed here), with optional tus resumable
+/// upload when the endpoint supports it. Only the path is stored.
+fn file_body_view(tab: &RequestTabState) -> Element<'_, Message> {
+    let chosen = !tab.body_file_path.is_empty();
+    let title = if chosen {
+        tab.body_file_name.clone()
+    } else {
+        "No file chosen".to_owned()
+    };
+    let detail = if chosen {
+        let size = tab
+            .body_file_size
+            .map(|size| nyawit_core::text::human_size(usize::try_from(size).unwrap_or(usize::MAX)))
+            .unwrap_or_else(|| "size unknown".to_owned());
+        format!(
+            "{} · {size} · streamed from disk, never loaded into memory",
+            tab.body_file_path
+        )
+    } else {
+        "The file is streamed chunk by chunk at send time — a 100 GB file costs the same memory as a small one.".to_owned()
+    };
+    let tus_label = if tab.body_file_tus {
+        "✓ Resumable upload (tus) when the endpoint supports it"
+    } else {
+        "Resumable upload (tus) when the endpoint supports it"
+    };
+    container(
+        column![
+            text("Raw file body").size(13).color(Palette::text()),
+            text(title).size(12).color(Palette::accent()),
+            text(detail).size(11).color(Palette::text_muted()),
+            row![
+                button(text("Choose file…").size(11).color(Palette::text()))
+                    .on_press(Message::Request(RequestMsg::BodyFilePick))
+                    .padding([5, 12]),
+                iced::widget::text_input("application/octet-stream", &tab.body_file_mime)
+                    .on_input(|mime| Message::Request(RequestMsg::BodyFileMimeChanged(mime)))
+                    .size(11)
+                    .width(Length::Fixed(240.0))
+                    .padding([5, 8]),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            button(text(tus_label).size(11).color(if tab.body_file_tus {
+                Palette::accent()
+            } else {
+                Palette::text_muted()
+            }))
+            .on_press(Message::Request(RequestMsg::BodyFileTusToggled))
+            .style(iced::widget::button::text)
+            .padding([3, 0]),
+            text("Progress, cancel and SHA-256 are shown while sending. If tus is not supported, the upload falls back to a plain streamed request.")
+                .size(11)
+                .color(Palette::text_subtle()),
+        ]
+        .spacing(8),
+    )
+    .padding([16, 16])
+    .width(Length::Fill)
+    .into()
 }

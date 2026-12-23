@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use nyawit_core::domain::model::Auth;
-use nyawit_core::domain::resolved::ResolvedRequest;
+use nyawit_core::domain::resolved::{ResolvedBody, ResolvedRequest};
 use nyawit_core::domain::response::Redirect;
 use nyawit_core::run::{HttpTransport, Response, SendOptions, TransportError};
 use reqwest::header::{AUTHORIZATION, HeaderValue, WWW_AUTHENTICATE};
@@ -10,7 +10,7 @@ use reqwest::{Client, StatusCode};
 use crate::auth::{apply_signing, resign_after_redirect};
 use crate::error::SendError;
 use crate::request::Built;
-use crate::{oauth, redirect, request, response};
+use crate::{large, oauth, redirect, request, response};
 
 /// [`HttpTransport`] over a reqwest [`Client`], whose cookie store, pool and
 /// TLS settings every request shares.
@@ -47,12 +47,84 @@ async fn exchange(
     request: ResolvedRequest<'_>,
     options: &SendOptions,
 ) -> Result<Response, SendError> {
+    // A raw-file body marked tus tries the resumable protocol first;
+    // an endpoint that does not speak it falls back to the plain
+    // streamed upload below.
+    if let ResolvedBody::File {
+        path,
+        mime,
+        tus: true,
+        ..
+    } = &request.body
+    {
+        let url = request.full_url();
+        let headers = request::header_map(request.headers.clone(), &request.auth)?;
+        let state_path = options.spool_dir.as_ref().map(|dir| {
+            dir.join(format!(
+                ".tus-{}.json",
+                &large::hex(&<sha2::Sha256 as sha2::Digest>::digest(
+                    format!("{url}\n{path}").as_bytes(),
+                ))[..16]
+            ))
+        });
+        match large::tus_upload(
+            client,
+            &url,
+            &headers,
+            std::path::Path::new(path),
+            (!mime.is_empty()).then_some(mime.as_str()),
+            state_path.as_deref(),
+            options.on_progress.clone(),
+            &options.cancel,
+        )
+        .await
+        {
+            Ok((status, headers, _done)) => {
+                return Ok(Response {
+                    status: status.as_u16(),
+                    reason: status.canonical_reason().unwrap_or_default().to_owned(),
+                    headers: headers
+                        .iter()
+                        .map(|(n, v)| (n.as_str(), String::from_utf8_lossy(v.as_bytes())))
+                        .collect(),
+                    body: Vec::new(),
+                    truncated: false,
+                    size: Default::default(),
+                    redirects: Vec::new(),
+                    file: None,
+                });
+            }
+            Err(large::TransferError::TusUnsupported(_)) => {}
+            Err(e) => return Err(SendError::Transfer(e.to_string())),
+        }
+    }
+    let url = request.full_url();
+    let method_is_get = matches!(
+        request.method,
+        nyawit_core::domain::request::HttpMethod::Get
+    );
+    // Where a large response streams to, and the offset a previous
+    // interrupted download of this URL can resume from.
+    let spool_dest = options
+        .spool_dir
+        .as_ref()
+        .map(|dir| dir.join(spool_file_name(&url)));
+    let resume = match (&spool_dest, method_is_get) {
+        (Some(dest), true) => large::resume_offset(dest, &url),
+        _ => None,
+    };
     let deadline = Instant::now() + options.timeout;
     let Built {
         request: mut next,
         mut auth,
         has_payload,
-    } = request::build(client, request)?;
+        large: large_upload,
+    } = request::build(client, request, options).await?;
+    if let Some((offset, meta)) = &resume {
+        for (name, value) in large::range_headers(*offset, meta.etag.as_deref()).iter() {
+            next.headers_mut().insert(name.clone(), value.clone());
+        }
+    }
     fetch_grant_token(client, &mut next, &auth).await?;
     apply_signing(&mut next, &auth)?;
     let origin = next.url().origin();
@@ -61,11 +133,19 @@ async fn exchange(
         // A streamed body (a multipart upload) can't be sent twice, so its
         // redirect is returned rather than followed.
         let again = next.try_clone();
-        *next.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
+        // Large transfers are bounded by the user's cancel, not by a
+        // whole-exchange timeout a 100 GB body could never meet.
+        *next.timeout_mut() = if large_upload || spool_dest.is_some() {
+            None
+        } else {
+            Some(deadline.saturating_duration_since(Instant::now()))
+        };
         let response = send_with_challenge(client, next, &auth, deadline).await?;
         let followed = again.zip(redirect::target(&response));
         let Some((again, to)) = followed else {
-            let mut out = response::read(response, options.body_limit).await?;
+            let resume_offset = resume.as_ref().map_or(0, |(offset, _)| *offset);
+            let mut out =
+                response::read(response, options, &url, spool_dest.clone(), resume_offset).await?;
             out.redirects = redirects;
             return Ok(out);
         };
@@ -225,4 +305,26 @@ async fn send_with_challenge(
     retry.headers_mut().insert(AUTHORIZATION, value);
     *retry.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
     client.execute(retry).await.map_err(SendError::Transport)
+}
+
+/// The file name a spooled response lands under: the URL's last path
+/// segment, sanitised, or a plain default.
+fn spool_file_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        "response.bin".to_owned()
+    } else {
+        clean
+    }
 }

@@ -748,6 +748,13 @@ fn apply_native_body(root: &Value, req: &mut SavedRequest, name: &str, warnings:
             let variables = body.get("variables").or_else(|| body.get("graphql_variables"));
             req.graphql_variables = variables.map_or_else(String::new, text_of);
         }
+        "file" => {
+            req.body_type = BodyType::File;
+            req.body_file_path = first_text(body, &["path", "file_path", "filePath"]);
+            req.body_file_name = first_text(body, &["file_name", "fileName", "name"]);
+            req.body_file_mime = first_text(body, &["mime_type", "mimeType", "contentType"]);
+            req.body_file_tus = body.get("tus").and_then(Value::as_bool).unwrap_or(false);
+        }
         "form" => {
             req.body_type = BodyType::FormData;
             req.body = String::new();
@@ -902,6 +909,8 @@ fn parse_form_fields(value: Option<&Value>) -> Vec<FormField> {
                 enabled: true,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: None,
             })
             .collect(),
@@ -946,6 +955,11 @@ fn parse_form_field(field: &Value) -> Option<FormField> {
             value,
             field_type: FormFieldType::File,
             enabled,
+            file_path: file_name
+                .as_ref()
+                .filter(|name| name.contains(['/', '\\']))
+                .cloned(),
+            file_size: None,
             file_name,
             file_data,
             mime_type,
@@ -959,6 +973,8 @@ fn parse_form_field(field: &Value) -> Option<FormField> {
             enabled,
             file_name,
             file_data,
+            file_path: None,
+            file_size: None,
             mime_type,
         })
     }
@@ -1640,6 +1656,13 @@ fn native_body_value(request: &SavedRequest) -> Value {
                 })
             }
         }
+        BodyType::File => json!({
+            "kind": "file",
+            "path": request.body_file_path,
+            "file_name": request.body_file_name,
+            "mime_type": request.body_file_mime,
+            "tus": request.body_file_tus,
+        }),
         BodyType::FormData => {
             let fields: Vec<Value> = request
                 .form_data_fields
@@ -1653,6 +1676,9 @@ fn native_body_value(request: &SavedRequest) -> Value {
                     });
                     if let Some(file_name) = &field.file_name {
                         row["file_name"] = json!(file_name);
+                    }
+                    if let Some(file_path) = &field.file_path {
+                        row["file_path"] = json!(file_path);
                     }
                     if let Some(mime_type) = &field.mime_type {
                         row["mime_type"] = json!(mime_type);
@@ -2358,6 +2384,8 @@ mod tests {
                 enabled: true,
                 file_name: None,
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: Some("text/plain".into()),
             },
             FormField {
@@ -2368,6 +2396,8 @@ mod tests {
                 enabled: false,
                 file_name: Some("./avatar.png".into()),
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: Some("image/png".into()),
             },
         ];

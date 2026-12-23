@@ -932,6 +932,8 @@ fn random_request(rng: &mut Rng, i: usize) -> SavedRequest {
                 enabled: rng.chance(80),
                 file_name: file.then(|| plain(rng)).filter(|n| !n.is_empty()),
                 file_data: None,
+                file_path: None,
+                file_size: None,
                 mime_type: rng.chance(30).then(|| "image/png".to_owned()),
             }
         })

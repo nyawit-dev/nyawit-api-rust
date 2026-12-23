@@ -246,6 +246,10 @@ fn request_body(req: &SavedRequest) -> Option<Value> {
             "text/plain",
             json!({ "type": "string", "example": req.body }),
         ),
+        BodyType::File => (
+            "application/octet-stream",
+            json!({ "type": "string", "format": "binary" }),
+        ),
         BodyType::GraphQL => (
             "application/graphql",
             json!({ "type": "string", "example": req.body }),
