@@ -70,27 +70,32 @@ pub(crate) fn init() -> (AppState, Task<Message>) {
     // lock, so nothing can be saved over the real data meanwhile, and
     // update holds input until the swap.
     let dir = data_dir();
-    let mut state = load_inner(dir.clone(), false);
+    let state = load_inner(dir.clone(), false);
     // A startup project still holding `.bru` folders is not opened
     // silently any more: the migration dialog asks first, and the
-    // load only starts after the user agrees (or not at all).
+    // load only starts after the user agrees (or not at all). The scan
+    // for those folders walks every registered collection folder, so
+    // it runs in the background too — the window and its loading
+    // indicator come up first, and `BruScanFinished` either raises
+    // the dialog or starts the load.
     let extra: Vec<PathBuf> = state
         .collection_folders
         .recent()
         .iter()
         .map(|f| f.path.clone())
         .collect();
-    let bru_folders = super::update::bru_folders_in_workspace(&state.workspace_dir.clone(), &extra);
-    if !bru_folders.is_empty() {
-        state.workspace_not_opened = true;
-        state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
-            folders: bru_folders,
-            pending: crate::state::workspaces::BruOpenAction::Boot,
-        });
-        return (state, with_smoke_exit(Task::none()));
-    }
-    let load_task = boot_load_task(&state);
-    (state, with_smoke_exit(load_task))
+    let workspace_dir = state.workspace_dir.clone();
+    let scan_task = Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                super::update::bru_folders_in_workspace(&workspace_dir, &extra)
+            })
+            .await
+            .unwrap_or_default()
+        },
+        |folders| Message::App(crate::message::AppMsg::BruScanFinished(folders)),
+    );
+    (state, with_smoke_exit(scan_task))
 }
 
 /// The background load of the active workspace, landing through
@@ -853,6 +858,64 @@ pub(crate) fn rename_env_secrets(state: &AppState, owner: &std::path::Path, old:
     }
 }
 
+/// Hashing writer for persist fingerprints: serialises straight into
+/// the hasher, so fingerprinting a collection allocates nothing like
+/// the clones + file writes it lets a blanket persist skip.
+struct HashWriter(std::collections::hash_map::DefaultHasher);
+
+impl std::io::Write for HashWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::hash::Hasher as _;
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn fingerprint_of<T: serde::Serialize>(value: &T) -> u64 {
+    use std::hash::Hasher as _;
+    let mut writer = HashWriter(std::collections::hash_map::DefaultHasher::new());
+    let _ = serde_json::to_writer(&mut writer, value);
+    writer.0.finish()
+}
+
+/// Everything a folder-collection write would put on disk, hashed.
+/// Groups are hashed whole (any folder edit invalidates every
+/// collection's fingerprint — conservative, and still skips the common
+/// save where nothing in the tree changed at all).
+fn collection_fingerprint(state: &AppState, collection_id: &str, root: &std::path::Path) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut hasher);
+    if let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) {
+        fingerprint_of(collection).hash(&mut hasher);
+    }
+    fingerprint_of(&state.groups).hash(&mut hasher);
+    if let Some(requests) = state.requests.get(collection_id) {
+        fingerprint_of(requests).hash(&mut hasher);
+    }
+    let envs: Vec<&crate::domain::environment::AppEnvironment> = state
+        .environments
+        .iter()
+        .filter(|env| {
+            state
+                .folder_environments
+                .get(&env.id)
+                .is_some_and(|r| r == root)
+        })
+        .collect();
+    fingerprint_of(&envs).hash(&mut hasher);
+    if let Some(dirs) = state.lazy.loaded_dirs.get(collection_id) {
+        dirs.hash(&mut hasher);
+    }
+    let mut stubs: Vec<&String> = state.lazy.stub_requests.iter().collect();
+    stubs.sort();
+    stubs.hash(&mut hasher);
+    hasher.finish()
+}
+
 pub(crate) fn persist_workspace_folders(state: &mut AppState) {
     if state.store.as_ref().is_none_or(|store| !store.writable()) {
         return;
@@ -874,6 +937,14 @@ pub(crate) fn persist_workspace_folders(state: &mut AppState) {
         if nyawit_store::collection_folder::is_legacy_bru_folder(root)
             && super::lazy::collection_incomplete(state, collection_id)
         {
+            continue;
+        }
+        // Dirty tracking: a collection whose in-memory form hashes to
+        // what the last successful persist wrote is not cloned,
+        // conflict-scanned or rewritten. The first persist after boot
+        // has no baseline and writes as before.
+        let fingerprint = collection_fingerprint(state, collection_id, root);
+        if state.persisted_collections.get(collection_id) == Some(&fingerprint) {
             continue;
         }
         if crate::services::vcs::has_conflicts(root) {
@@ -901,11 +972,15 @@ pub(crate) fn persist_workspace_folders(state: &mut AppState) {
             .filter(|env| state.folder_environments.get(&env.id) == Some(&state.workspace_dir))
             .cloned()
             .collect();
-        if let Err(e) =
+        let fingerprint = fingerprint_of(&globals);
+        if state.persisted_global_envs == Some(fingerprint) {
+            // Unchanged since the last successful write.
+        } else if let Err(e) =
             nyawit_store::bruno_workspace::write_global_environments(&state.workspace_dir, &globals)
         {
             log::error!("couldn't write the workspace environments: {e}");
         } else {
+            state.persisted_global_envs = Some(fingerprint);
             state
                 .watch_generation
                 .set(state.watch_generation.get().wrapping_add(1));
@@ -1161,6 +1236,10 @@ pub(crate) fn write_folder_collection(
     state
         .watch_generation
         .set(state.watch_generation.get().wrapping_add(1));
+    let fingerprint = collection_fingerprint(state, collection_id, &root);
+    state
+        .persisted_collections
+        .insert(collection_id.to_owned(), fingerprint);
     Ok(())
 }
 
@@ -1431,6 +1510,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         palette_query: String::new(),
         palette_selected: 0,
         palette_results: Default::default(),
+        palette_corpus: None,
         settings_page: None,
         mcp_hosts_drafts: std::collections::HashMap::new(),
         mcp_server_url: None,
@@ -1485,6 +1565,10 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         session_dirty: false,
         boot_loading: !full,
         watch_generation: std::cell::Cell::new(0),
+        tree_generation: std::cell::Cell::new(0),
+        persisted_collections: std::collections::HashMap::new(),
+        persisted_global_envs: None,
+        subscription_cache: std::cell::RefCell::new(Default::default()),
         quit_confirm: false,
         quit_pending: false,
         keyboard_modifiers: iced::keyboard::Modifiers::default(),

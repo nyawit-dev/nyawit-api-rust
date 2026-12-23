@@ -495,6 +495,16 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         AppMsg::SpinnerTick => {
             state.spinner_frame = state.spinner_frame.wrapping_add(1);
         }
+        AppMsg::BruScanFinished(folders) => {
+            if folders.is_empty() {
+                return crate::app::boot::boot_load_task(state);
+            }
+            state.workspace_not_opened = true;
+            state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
+                folders,
+                pending: crate::state::workspaces::BruOpenAction::Boot,
+            });
+        }
         AppMsg::BootLoaded => {
             if let Some(loaded) = crate::app::boot::take_boot_result() {
                 let registry_error = state.storage_error.take();

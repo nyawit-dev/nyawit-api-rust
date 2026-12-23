@@ -353,6 +353,12 @@ pub struct BodySearch {
     /// The number of a query edit not scanned yet (see [`Self::defer_query`]).
     /// `matches` still belong to the query before it.
     pub unscanned: Option<u64>,
+    /// The unscanned edit may be scanned now (typing settled, Enter,
+    /// case toggle, new content). Until then it is only a stored query.
+    pub scan_ready: bool,
+    /// The edit a background scan is running for, so the same scan is
+    /// never spawned twice.
+    pub scanning: Option<u64>,
     edits: u64,
 }
 
@@ -375,6 +381,8 @@ impl BodySearch {
         self.matches = Vec::new();
         self.capped = false;
         self.unscanned = None;
+        self.scan_ready = false;
+        self.scanning = None;
         self.forget_position();
     }
 
@@ -391,7 +399,56 @@ impl BodySearch {
         head_capped(query, MAX_SEARCH_QUERY_BYTES).clone_into(&mut self.query);
         self.edits = self.edits.wrapping_add(1);
         self.unscanned = Some(self.edits);
+        self.scan_ready = false;
         self.edits
+    }
+
+    /// Mark edit `edit` ready to scan (typing settled). A superseded
+    /// edit is ignored.
+    pub fn mark_ready(&mut self, edit: u64) {
+        if self.unscanned == Some(edit) {
+            self.scan_ready = true;
+        }
+    }
+
+    /// Claim the pending scan for a background task: returns the edit
+    /// to scan, or `None` when nothing is ready or it is already
+    /// running. The caller scans off the UI thread and answers with
+    /// [`Self::apply_scan`].
+    pub fn claim_scan(&mut self) -> Option<u64> {
+        let edit = self.unscanned?;
+        if self.query.is_empty() {
+            self.unscanned = None;
+            self.scan_ready = false;
+            self.matches = Vec::new();
+            self.capped = false;
+            return None;
+        }
+        if !self.scan_ready || self.scanning == Some(edit) {
+            return None;
+        }
+        self.scanning = Some(edit);
+        Some(edit)
+    }
+
+    /// Land a background scan's result. Stale results (a newer query,
+    /// case toggle or body came first) are dropped.
+    pub fn apply_scan(
+        &mut self,
+        edit: u64,
+        matches: Vec<std::ops::Range<usize>>,
+        capped: bool,
+    ) -> bool {
+        if self.unscanned != Some(edit) {
+            return false;
+        }
+        self.matches = matches;
+        self.capped = capped;
+        self.unscanned = None;
+        self.scan_ready = false;
+        self.scanning = None;
+        self.forget_position();
+        true
     }
 
     /// Flip case sensitivity and rescan.
@@ -400,13 +457,28 @@ impl BodySearch {
         self.rescan(text);
     }
 
-    /// Recompute matches for the current query. Drops the current match.
+    /// Recompute matches for the current query. Drops the current
+    /// match. A body past [`SEARCH_AS_YOU_TYPE_BYTES`] is never scanned
+    /// on the caller's (UI) thread: the scan is marked ready for a
+    /// background task instead, and the old matches are dropped so the
+    /// counter never shows a count for another query or body.
     pub fn rescan(&mut self, text: &str) {
+        if text.len() > SEARCH_AS_YOU_TYPE_BYTES && !self.query.is_empty() {
+            self.matches = Vec::new();
+            self.capped = false;
+            self.edits = self.edits.wrapping_add(1);
+            self.unscanned = Some(self.edits);
+            self.scan_ready = true;
+            self.forget_position();
+            return;
+        }
         let (matches, capped) =
             find_matches(text, &self.query, self.case_sensitive, MAX_SEARCH_MATCHES);
         self.matches = matches;
         self.capped = capped;
         self.unscanned = None;
+        self.scan_ready = false;
+        self.scanning = None;
         self.forget_position();
     }
 

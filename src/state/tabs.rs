@@ -2730,7 +2730,76 @@ impl Default for TabManager {
     }
 }
 
+/// Total response bytes (raw body + display text + HTML fallback +
+/// find matches) retained across all tabs. Past this, inactive tabs'
+/// responses are evicted oldest-cost first — see
+/// [`TabManager::enforce_memory_budget`]. Generous enough that ordinary
+/// work never notices; bounded so fifty tabs of 10 MB responses cannot
+/// pin gigabytes for the life of the window.
+pub const TAB_RESPONSE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
 impl TabManager {
+    /// Response bytes one tab retains.
+    fn retained_response_bytes(tab: &RequestTabState) -> usize {
+        tab.viewer_full.len()
+            + tab.response.as_ref().map_or(0, |r| r.body.len())
+            + tab.html_fallback_text.as_ref().map_or(0, String::len)
+            + tab.viewer_search.matches.len() * std::mem::size_of::<std::ops::Range<usize>>()
+    }
+
+    /// Evict inactive tabs' retained responses until the total fits
+    /// `budget`. The active tab is never evicted, however large its
+    /// response: what the user is looking at stays. An evicted tab
+    /// keeps its status, headers and timing; its body is replaced by a
+    /// note saying why, so switching back never shows silent emptiness.
+    /// Returns how many tabs were evicted.
+    pub fn enforce_memory_budget(&mut self, budget: usize) -> usize {
+        let mut total: usize = self.tabs.iter().map(Self::retained_response_bytes).sum();
+        let mut evicted = 0;
+        while total > budget {
+            // Largest inactive holder first: fewest evictions to fit.
+            let Some(index) = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != self.active)
+                .max_by_key(|(_, tab)| Self::retained_response_bytes(tab))
+                .map(|(index, _)| index)
+            else {
+                break;
+            };
+            let held = Self::retained_response_bytes(&self.tabs[index]);
+            if held == 0 {
+                break;
+            }
+            let tab = &mut self.tabs[index];
+            let original = tab
+                .response
+                .as_ref()
+                .map_or(tab.viewer_full.len(), |r| r.body_size.max(r.body.len()));
+            if let Some(response) = &mut tab.response {
+                response.body = String::new();
+                response.body.shrink_to_fit();
+            }
+            tab.html_fallback_text = None;
+            tab.response_preview = ResponsePreview::None;
+            tab.viewer_search.matches = Vec::new();
+            tab.viewer_search.unscanned = None;
+            tab.viewer_search.scan_ready = false;
+            tab.viewer_search.scanning = None;
+            tab.set_viewer_content(
+                "Response body released to stay within the tab memory budget.\n\
+                 Send the request again to fetch it."
+                    .to_owned(),
+                false,
+            );
+            tab.response_truncated_bytes = Some(original);
+            total = total.saturating_sub(held);
+            evicted += 1;
+        }
+        evicted
+    }
+
     pub fn active_tab(&self) -> &RequestTabState {
         &self.tabs[self.active]
     }
@@ -3453,6 +3522,43 @@ mod viewer_page_tests {
             pages
                 .iter()
                 .all(|p| p.lines().count() <= VIEWER_PAGE_LINES + 1)
+        );
+    }
+
+    #[test]
+    fn tab_memory_budget_evicts_inactive_responses_only() {
+        let mut manager = TabManager::default();
+        for _ in 0..2 {
+            manager.new_tab();
+        }
+        for tab in &mut manager.tabs {
+            tab.response = Some(HttpResponse {
+                body: "x".repeat(10_000),
+                body_size: 10_000,
+                ..Default::default()
+            });
+            tab.set_viewer_content("y".repeat(10_000), false);
+        }
+        manager.active = 2;
+        let evicted = manager.enforce_memory_budget(25_000);
+        assert_eq!(evicted, 2, "both inactive holders evicted to fit");
+        assert_eq!(
+            manager.tabs[2].viewer_full.len(),
+            10_000,
+            "active tab untouched"
+        );
+        for tab in &manager.tabs[..2] {
+            assert!(
+                tab.viewer_full.contains("memory budget"),
+                "eviction is explained"
+            );
+            assert_eq!(tab.response_truncated_bytes, Some(10_000));
+            assert!(tab.response.as_ref().unwrap().body.is_empty());
+        }
+        assert_eq!(
+            manager.enforce_memory_budget(25_000),
+            0,
+            "already within budget"
         );
     }
 

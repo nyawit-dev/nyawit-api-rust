@@ -379,19 +379,19 @@ fn closing_the_window_stores_a_rename_left_open() {
     assert_eq!(stored_name(&state, "a", "r1"), "List users");
 }
 
-/// The tree view rebuilds only when [`model::fingerprint`] changes, so every
-/// way of changing the workspace must change it, and the rebuilt rows must
-/// show the change.
+/// The tree view rebuilds only when the tree generation (or shape)
+/// changes, so every way of changing the workspace must bump it, and
+/// the rebuilt rows must show the change.
 #[test]
 fn every_workspace_mutation_reaches_the_rendered_tree() {
     let (mut state, _dir) = app();
-    let mut last = model::fingerprint(&state);
+    let mut last = state.tree_generation.get();
     let mut cache = TreeCache::default();
     let mut step = |state: &mut AppState, what: &str, msg: Message| {
         cache.sync(state);
         send(state, msg);
-        let now = model::fingerprint(state);
-        assert_ne!(now, last, "{what} left the tree fingerprint unchanged");
+        let now = state.tree_generation.get();
+        assert_ne!(now, last, "{what} left the tree generation unchanged");
         last = now;
         let cached: Vec<&str> = cache
             .sync(state)
@@ -588,13 +588,17 @@ fn bench_tree_view() {
     time("tree view, unchanged workspace", &mut || {
         std::hint::black_box(crate::ui::sidebar::collections::view(&state));
     });
-    time("tree fingerprint", &mut || {
-        std::hint::black_box(model::fingerprint(&state));
+    time("tree cache sync, unchanged", &mut || {
+        let mut cache = state.sidebar.tree_cache.borrow_mut();
+        std::hint::black_box(cache.sync(&state).len());
     });
     let mut flip = false;
     time("tree view after a rename", &mut || {
         flip = !flip;
         state.collections[0].name = if flip { "A".into() } else { "B".into() };
+        state
+            .tree_generation
+            .set(state.tree_generation.get().wrapping_add(1));
         std::hint::black_box(crate::ui::sidebar::collections::view(&state));
     });
 }
@@ -700,7 +704,7 @@ fn examples_collapse_under_their_request_and_open_in_a_tab() {
         !rows.iter().any(|r| r.id == "example:r1:0"),
         "examples start collapsed, as Bruno lists them"
     );
-    let collapsed_fingerprint = model::fingerprint(&state);
+    let collapsed_generation = state.tree_generation.get();
 
     send(&mut state, side(SidebarMsg::ExamplesToggled("r1".into())));
     let rows = model::rows(&state);
@@ -716,8 +720,8 @@ fn examples_collapse_under_their_request_and_open_in_a_tab() {
         }
     ));
     assert_ne!(
-        model::fingerprint(&state),
-        collapsed_fingerprint,
+        state.tree_generation.get(),
+        collapsed_generation,
         "the tree cache notices the expansion"
     );
 

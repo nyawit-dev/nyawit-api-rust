@@ -6,7 +6,7 @@ use iced::widget::operation::{self, AbsoluteOffset};
 use crate::app::AppState;
 use crate::domain::group::Group;
 use crate::message::{Message, PaletteMsg, RequestMsg, SidebarMsg};
-use crate::ui::command_palette::search::{self, Corpus, RequestItem, TabItem, Target};
+use crate::ui::command_palette::search::{self, OwnedCorpus, OwnedRequest, OwnedTab, Target};
 use crate::ui::command_palette::{LIST_ID, SEARCH_ID, commands::COMMANDS, list_viewport, row_span};
 
 pub(super) fn handle(state: &mut AppState, msg: PaletteMsg) -> Task<Message> {
@@ -14,9 +14,16 @@ pub(super) fn handle(state: &mut AppState, msg: PaletteMsg) -> Task<Message> {
         PaletteMsg::Open => {
             state.palette_open = true;
             state.palette_query.clear();
+            // Build the corpus once, here: per keystroke it is only
+            // searched. The palette is modal while open, so nothing it
+            // snapshots can change under it.
+            state.palette_corpus = Some(corpus(state));
             return Task::batch([refresh(state), operation::focus(SEARCH_ID)]);
         }
-        PaletteMsg::Close => state.palette_open = false,
+        PaletteMsg::Close => {
+            state.palette_open = false;
+            state.palette_corpus = None;
+        }
         PaletteMsg::QueryChanged(query) => {
             state.palette_query = query;
             return refresh(state);
@@ -39,7 +46,14 @@ pub(super) fn handle(state: &mut AppState, msg: PaletteMsg) -> Task<Message> {
 
 /// Re-runs the search for the current query and scrolls back to the top.
 fn refresh(state: &mut AppState) -> Task<Message> {
-    let mut hits = search::search(&corpus(state), &state.palette_query);
+    if state.palette_corpus.is_none() {
+        state.palette_corpus = Some(corpus(state));
+    }
+    let corpus = state.palette_corpus.as_ref().expect("just built");
+    let mut hits = search::search(
+        &corpus.as_corpus(chrono::Utc::now().timestamp_millis()),
+        &state.palette_query,
+    );
     crate::ui::command_palette::fit_rows(&mut hits);
     state.palette_results.hits = hits;
     state.palette_results.scroll_y = 0.0;
@@ -53,7 +67,7 @@ fn refresh(state: &mut AppState) -> Task<Message> {
     )
 }
 
-fn corpus(state: &AppState) -> Corpus<'_> {
+fn corpus(state: &AppState) -> OwnedCorpus {
     let folders: HashMap<&str, &Group> = state.groups.iter().map(|g| (g.id.as_str(), g)).collect();
     let collection_name = |id: &str| {
         state
@@ -76,68 +90,73 @@ fn corpus(state: &AppState) -> Corpus<'_> {
         parts.reverse();
         parts.join(" / ")
     };
-    let mut requests: Vec<RequestItem<'_>> = state
+    let mut requests: Vec<OwnedRequest> = state
         .collections
         .iter()
         .flat_map(|c| state.requests.get(&c.id).into_iter().flatten())
-        .map(|r| RequestItem {
-            id: &r.id,
-            method: r.method.as_str(),
-            name: &r.name,
-            url: &r.url,
+        .map(|r| OwnedRequest {
+            id: r.id.clone(),
+            method: r.method.as_str().to_owned(),
+            name: r.name.clone(),
+            url: r.url.clone(),
             path: path(&r.collection_id, r.group_id.as_deref()),
         })
         .collect();
     // Requests in folders never opened are searchable through the
     // background metadata index, VS Code style.
-    let in_memory: std::collections::HashSet<&str> = requests.iter().map(|r| r.id).collect();
+    let in_memory: std::collections::HashSet<&str> =
+        requests.iter().map(|r| r.id.as_str()).collect();
     for entry in &state.lazy.index {
         if !in_memory.contains(entry.request_id.as_str()) {
-            requests.push(RequestItem {
-                id: &entry.request_id,
-                method: &entry.method,
-                name: &entry.name,
-                url: &entry.url,
+            requests.push(OwnedRequest {
+                id: entry.request_id.clone(),
+                method: entry.method.clone(),
+                name: entry.name.clone(),
+                url: entry.url.clone(),
                 path: entry.path.clone(),
             });
         }
     }
-    let request_path = |id: &str| requests.iter().find(|r| r.id == id).map(|r| r.path.clone());
+    // Tab paths by request id, indexed once instead of a linear scan
+    // of every request per tab.
+    let request_paths: HashMap<&str, &str> = requests
+        .iter()
+        .map(|r| (r.id.as_str(), r.path.as_str()))
+        .collect();
     let tabs = state
         .tabs
         .tabs
         .iter()
         .enumerate()
         .filter(|&(index, _)| index != state.tabs.active)
-        .map(|(index, tab)| TabItem {
-            id: &tab.id,
+        .map(|(index, tab)| OwnedTab {
+            id: tab.id.clone(),
             index,
             method: if tab.is_websocket() {
-                "WS"
+                "WS".to_owned()
             } else {
-                tab.method.as_str()
+                tab.method.as_str().to_owned()
             },
-            title: &tab.title,
-            url: &tab.url,
+            title: tab.title.clone(),
+            url: tab.url.clone(),
             path: tab
                 .saved_as
                 .as_ref()
-                .and_then(|(_, id)| request_path(id))
-                .unwrap_or_default(),
+                .and_then(|(_, id)| request_paths.get(id.as_str()))
+                .map_or_else(String::new, |path| (*path).to_owned()),
         })
         .collect();
     let open = state
         .tabs
         .tabs
         .iter()
-        .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.as_str()))
+        .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.clone()))
         .collect();
-    Corpus {
+    OwnedCorpus {
         tabs,
         open,
         requests,
-        history: &state.history,
-        now_ms: chrono::Utc::now().timestamp_millis(),
+        history: state.history.clone(),
     }
 }
 
@@ -175,6 +194,7 @@ fn confirm(state: &mut AppState, index: usize) -> Task<Message> {
         .get(index)
         .map(|hit| hit.target.clone());
     state.palette_open = false;
+    state.palette_corpus = None;
     match target.and_then(|target| message_for(state, target)) {
         Some(message) => Task::done(message),
         None => Task::none(),
@@ -312,9 +332,10 @@ mod tests {
                 "BENCH palette view, {label}: {:?} per build",
                 start.elapsed() / 1000
             );
+            let cached = corpus(&state);
             let start = std::time::Instant::now();
             for _ in 0..1000 {
-                std::hint::black_box(search::search(&corpus(&state), query));
+                std::hint::black_box(search::search(&cached.as_corpus(0), query));
             }
             eprintln!(
                 "BENCH palette search on keystroke, {label}: {:?}",

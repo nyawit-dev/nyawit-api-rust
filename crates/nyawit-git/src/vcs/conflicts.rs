@@ -90,6 +90,9 @@ pub fn conflicts(dir: &Path) -> Result<Vec<ConflictedFile>, GitError> {
     }
 
     for (relative, full) in marker_files(dir) {
+        if !file_has_markers(&full) {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&full) else {
             continue;
         };
@@ -129,9 +132,56 @@ pub fn conflicts(dir: &Path) -> Result<Vec<ConflictedFile>, GitError> {
 }
 
 /// Whether `dir` holds any unresolved conflict. Cheap enough for the
-/// autosave guard that must never overwrite conflicted files.
+/// autosave guard that must never overwrite conflicted files: the
+/// index check first, then marker files with an early exit — and a
+/// file whose stamp is unchanged since it was last read is not read
+/// again (see [`file_has_markers`]), so repeated guards over a large
+/// workspace stat files instead of reading every YAML in it.
 pub fn has_conflicts(dir: &Path) -> bool {
-    conflicts(dir).is_ok_and(|found| !found.is_empty())
+    if let Ok(repo) = open(dir)
+        && repo.index().is_ok_and(|index| index.has_conflicts())
+    {
+        return true;
+    }
+    marker_files(dir)
+        .iter()
+        .any(|(_, full)| file_has_markers(full))
+}
+
+/// Marker verdicts by `(path, mtime-nanos, size)`. Conflict checks run
+/// on every persist and every git refresh; without this each one read
+/// and parsed every text file in the workspace. Bounded: the cache
+/// clears rather than growing past a few thousand files.
+fn file_has_markers(path: &Path) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<HashMap<PathBuf, (u64, u64, bool)>>> = Mutex::new(None);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    let stamp = (
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64),
+        meta.len(),
+    );
+    if let Ok(cache) = CACHE.lock()
+        && let Some(cache) = cache.as_ref()
+        && let Some(&(mtime, size, verdict)) = cache.get(path)
+        && (mtime, size) == stamp
+    {
+        return verdict;
+    }
+    let verdict = std::fs::read_to_string(path).is_ok_and(|text| parse_markers(&text).is_some());
+    if let Ok(mut cache) = CACHE.lock() {
+        let cache = cache.get_or_insert_with(HashMap::new);
+        if cache.len() > 8192 {
+            cache.clear();
+        }
+        cache.insert(path.to_path_buf(), (stamp.0, stamp.1, verdict));
+    }
+    verdict
 }
 
 /// Resolves the conflict at `path` (relative to `dir`) with `resolution`:
@@ -214,7 +264,7 @@ fn scan(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if path.is_dir() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             if name != ".git" && name != ".nyawit" {
                 scan(root, &path, out);
             }

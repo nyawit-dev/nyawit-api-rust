@@ -123,6 +123,23 @@ fn refresh_inner(
             (true, Some(tree)) => Some(tree.write()),
             _ => None,
         };
+        // Inactive repositories only feed the summary list (branch +
+        // change count): a full status there allocated a FileChange
+        // per changed file and resolved remote/ahead-behind for every
+        // repository on every refresh, however large they were.
+        if !is_active {
+            let health = match vcs::status_summary(&repo.path) {
+                Ok((branch, changes)) => RepoHealth::Ready { branch, changes },
+                Err(GitError::Missing(_)) => RepoHealth::Missing,
+                Err(GitError::NotARepository(_)) => RepoHealth::NotARepository,
+                Err(e) => RepoHealth::Failed(e.to_string()),
+            };
+            view.summaries.push(RepoSummary {
+                id: repo.id.clone(),
+                health,
+            });
+            continue;
+        }
         let health = match vcs::status(&repo.path) {
             Ok(status) => {
                 let health = RepoHealth::Ready {
