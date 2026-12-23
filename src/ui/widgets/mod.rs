@@ -5,6 +5,7 @@ pub mod keyed_list;
 pub mod kv_table;
 pub mod nyawit_editor;
 pub mod overlay;
+pub mod pane_divider;
 pub mod panel_splitter;
 pub mod resize_frame;
 pub mod sidebar_splitter;

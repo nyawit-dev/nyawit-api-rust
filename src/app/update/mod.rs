@@ -484,8 +484,32 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
         LayoutMsg::GitLogResized(px) => {
             state.git.log_height = Some(crate::state::git::clamp_git_log_height(px));
         }
+        LayoutMsg::GraphQLQueryResized(px) => {
+            state.window_prefs.graphql_query_height = Some(px.clamp(80.0, 4000.0));
+        }
+        LayoutMsg::ToggleRequestPane => {
+            let prefs = &mut state.window_prefs;
+            prefs.request_collapsed = !prefs.request_collapsed;
+            if prefs.request_collapsed {
+                prefs.response_collapsed = false;
+            }
+        }
+        LayoutMsg::ToggleResponsePane => {
+            let prefs = &mut state.window_prefs;
+            prefs.response_collapsed = !prefs.response_collapsed;
+            if prefs.response_collapsed {
+                prefs.request_collapsed = false;
+            }
+        }
+        LayoutMsg::CollapsePane(request) => {
+            let prefs = &mut state.window_prefs;
+            prefs.request_collapsed = request;
+            prefs.response_collapsed = !request;
+        }
         LayoutMsg::RequestPaneResized(px) => {
             let prefs = &mut state.window_prefs;
+            prefs.request_collapsed = false;
+            prefs.response_collapsed = false;
             if state.horizontal_layout {
                 prefs.request_width = Some(px);
             } else {
@@ -949,6 +973,106 @@ mod modal_focus_tests {
             }
         }
         panic!("unscoped traversal never reached the URL bar, so this test proves nothing");
+    }
+
+    #[test]
+    fn the_variable_popover_appearing_keeps_the_input_focused() {
+        // Typing {{base}} puts a variable span under the pointer; the
+        // hover card appearing must not throw the field's focus away.
+        let dir = TempDir::new("variable-popover-focus");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("{{baseUrl}}/items".to_owned());
+        state.tabs.reveal_active();
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(&state),
+            Size::new(1280.0, 800.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        apply(
+            &mut ui,
+            &renderer,
+            iced::widget::operation::focus(URL_EDITOR_ID),
+        );
+        assert_eq!(
+            outcome(
+                &mut ui,
+                &renderer,
+                focusable::is_focused(URL_EDITOR_ID.into())
+            ),
+            Some(true),
+            "the URL bar starts focused"
+        );
+        // The hover card appears, then disappears: focus stays put.
+        for hover in [true, false] {
+            let cache = ui.into_cache();
+            state.chrome.variable_hover = hover.then(|| {
+                let settings = state.variable_settings(None);
+                let resolved = settings.resolve("baseUrl");
+                crate::message::VariableHover {
+                    name: "baseUrl".to_owned(),
+                    span: iced::Rectangle {
+                        x: 420.0,
+                        y: 90.0,
+                        width: 90.0,
+                        height: 20.0,
+                    },
+                    collection_id: None,
+                    draft: String::new(),
+                    resolved,
+                    editing: false,
+                    pinned: false,
+                    seq: 1,
+                }
+            });
+            ui = UserInterface::build(
+                crate::ui::layout::view(&state),
+                Size::new(1280.0, 800.0),
+                cache,
+                &mut renderer,
+            );
+            assert_eq!(
+                outcome(
+                    &mut ui,
+                    &renderer,
+                    focusable::is_focused(URL_EDITOR_ID.into())
+                ),
+                Some(true),
+                "popover hover={hover} stole the URL bar's focus"
+            );
+        }
+    }
+
+    #[test]
+    fn pane_collapse_toggles_and_drag_to_edge() {
+        let dir = TempDir::new("pane-collapse");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let layout = |state: &mut crate::app::AppState, msg| {
+            let _ = super::update(state, Message::Layout(msg));
+        };
+        use crate::message::LayoutMsg;
+        layout(&mut state, LayoutMsg::ToggleRequestPane);
+        assert!(state.window_prefs.request_collapsed);
+        assert!(!state.window_prefs.response_collapsed);
+        layout(&mut state, LayoutMsg::ToggleResponsePane);
+        assert!(!state.window_prefs.request_collapsed);
+        assert!(state.window_prefs.response_collapsed);
+        layout(&mut state, LayoutMsg::CollapsePane(true));
+        assert!(state.window_prefs.request_collapsed);
+        assert!(!state.window_prefs.response_collapsed);
+        // Dragging the divider back open clears the collapse.
+        layout(&mut state, LayoutMsg::RequestPaneResized(520.0));
+        assert!(!state.window_prefs.request_collapsed);
+        assert!(!state.window_prefs.response_collapsed);
     }
 }
 

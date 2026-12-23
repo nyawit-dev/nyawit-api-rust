@@ -1616,6 +1616,17 @@ pub enum LayoutMsg {
     /// Drag on the bottom Git tool window's top edge: its new height
     /// in px, remembered between sessions.
     GitLogResized(f32),
+    /// Drag on the GraphQL Query/Variables divider: the Query pane's
+    /// new height in px, remembered between sessions.
+    GraphQLQueryResized(f32),
+    /// Collapse button on the request/response divider, request side:
+    /// fold the request pane fully away, or bring it back.
+    ToggleRequestPane,
+    /// Collapse button on the divider, response side.
+    ToggleResponsePane,
+    /// The divider was dragged hard to an edge: collapse that pane
+    /// (`true` = request, `false` = response) fully.
+    CollapsePane(bool),
 }
 
 /// The custom title row and window frame.

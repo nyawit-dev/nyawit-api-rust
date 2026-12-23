@@ -72,6 +72,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         request_width: state.window_prefs.request_width,
         request_height: state.window_prefs.request_height,
         git_log_height: state.git.log_height,
+        graphql_query_height: state.window_prefs.graphql_query_height,
+        request_collapsed: state.window_prefs.request_collapsed,
+        response_collapsed: state.window_prefs.response_collapsed,
         ui_scale: state.ui_scale,
         default_timeout_ms: state.default_timeout_ms,
         global_pre_request_script: state.global_pre_request_editor.text(),
@@ -212,6 +215,9 @@ fn window_prefs(sess: &AppSession) -> crate::app::WindowPrefs {
             .request_height
             .filter(|h| h.is_finite())
             .or_else(|| migrated(crate::ui::theme::REFERENCE_PANES.height)),
+        graphql_query_height: sess.graphql_query_height.filter(|h| h.is_finite()),
+        request_collapsed: sess.request_collapsed && !sess.response_collapsed,
+        response_collapsed: sess.response_collapsed,
     }
 }
 
@@ -432,11 +438,17 @@ mod round_trip_tests {
             system_title_bar: true,
             request_width: Some(640.0),
             request_height: Some(280.0),
+            graphql_query_height: Some(210.0),
+            request_collapsed: true,
+            response_collapsed: false,
         };
         let sess = AppSession {
             system_title_bar: saved.system_title_bar,
             request_width: saved.request_width,
             request_height: saved.request_height,
+            graphql_query_height: saved.graphql_query_height,
+            request_collapsed: saved.request_collapsed,
+            response_collapsed: saved.response_collapsed,
             ..AppSession::default()
         };
         let json = serde_json::to_string(&sess).unwrap();
@@ -446,7 +458,12 @@ mod round_trip_tests {
     #[test]
     fn default_window_prefs_add_nothing_to_the_saved_session() {
         let json = serde_json::to_value(AppSession::default()).unwrap();
-        for key in ["system_title_bar", "request_width", "request_height"] {
+        for key in [
+            "system_title_bar",
+            "request_width",
+            "request_height",
+            "graphql_query_height",
+        ] {
             assert!(
                 json.get(key).is_none(),
                 "{key} must be skipped at its default"

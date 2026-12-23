@@ -89,6 +89,12 @@ pub struct WindowPrefs {
     pub request_width: Option<f32>,
     /// Request pane height when stacked, in px.
     pub request_height: Option<f32>,
+    /// GraphQL Query pane height in px, once dragged; absent = default share.
+    pub graphql_query_height: Option<f32>,
+    /// Request pane folded fully away (divider collapse / drag to edge).
+    pub request_collapsed: bool,
+    /// Response pane folded fully away.
+    pub response_collapsed: bool,
 }
 
 impl WindowPrefs {
@@ -99,6 +105,9 @@ impl WindowPrefs {
             system_title_bar: false,
             request_width: Some(crate::ui::theme::REQUEST_PANE.width),
             request_height: Some(crate::ui::theme::REQUEST_PANE.height),
+            graphql_query_height: None,
+            request_collapsed: false,
+            response_collapsed: false,
         }
     }
 }

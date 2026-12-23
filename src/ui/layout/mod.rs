@@ -13,7 +13,7 @@ use crate::{
         icons, request, response, sidebar,
         styles::tip_at,
         theme::{HAIRLINE, ICON_LG, Palette, RADIUS_SM, RAIL_WIDTH, REQUEST_PANE, Tokens},
-        widgets::panel_splitter::{Orientation, pane_extent, panel_splitter},
+        widgets::panel_splitter::{Collapse, Orientation, pane_extent, panel_splitter_collapsible},
     },
 };
 
@@ -78,11 +78,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .style(canvas_style);
         return iced::widget::stack![root, loading].into();
     }
-    let popover = request::variable_popover::view(state, t);
-    let root: Element<Message> = match popover {
-        Some(popover) => iced::widget::stack![root, popover].into(),
-        None => root,
-    };
+    // Always a stack, popover or not: swapping the root widget type
+    // when the {{variable}} hover card appears rebuilds the whole
+    // widget tree and throws away the focused input's state, so
+    // typing {{ made focus run away from the field.
+    let popover: Element<Message> =
+        request::variable_popover::view(state, t).unwrap_or_else(|| Space::new().into());
+    let root: Element<Message> = iced::widget::stack![root, popover].into();
     // The branch popup floats above the status bar's branch widget,
     // bottom-left, as IntelliJ's branches popup does. Esc, the widget
     // itself, or a click anywhere outside it closes it; clicks inside
@@ -685,7 +687,15 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
                 Orientation::Stacked,
             )
         };
-        let extent = pane_extent(saved, default, total, orientation);
+        // A collapsed pane folds fully away: only the hairline and
+        // its reopen button on the divider remain.
+        let extent = if prefs.request_collapsed {
+            HAIRLINE
+        } else if prefs.response_collapsed {
+            total
+        } else {
+            pane_extent(saved, default, total, orientation)
+        };
         // Clipped to their own bounds: no pane's content (a long URL,
         // say) ever paints over its neighbour.
         let request = container(request_pane(state, t))
@@ -718,9 +728,19 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         };
         iced::widget::stack![
             split,
-            panel_splitter(t, extent, orientation, |px| Message::Layout(
-                LayoutMsg::RequestPaneResized(px)
-            )),
+            panel_splitter_collapsible(
+                t,
+                extent,
+                orientation,
+                |px| Message::Layout(LayoutMsg::RequestPaneResized(px)),
+                Collapse {
+                    request_collapsed: prefs.request_collapsed,
+                    response_collapsed: prefs.response_collapsed,
+                    on_toggle_request: || Message::Layout(LayoutMsg::ToggleRequestPane),
+                    on_toggle_response: || Message::Layout(LayoutMsg::ToggleResponsePane),
+                    on_collapse: |request| Message::Layout(LayoutMsg::CollapsePane(request)),
+                },
+            ),
         ]
         .into()
     })
@@ -739,7 +759,9 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     let content: Element<Message> = match tab.active_request_tab {
         RequestTab::Params => request::params::view(tab, &settings, t),
         RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu, t),
-        RequestTab::Body => request::body::view(tab, &settings, t),
+        RequestTab::Body => {
+            request::body::view(tab, &settings, t, state.window_prefs.graphql_query_height)
+        }
         RequestTab::Auth => request::auth::view(tab, &settings, t),
         RequestTab::Assert => request::assert::view(tab, t),
         RequestTab::Scripts => request::scripts::view(tab),

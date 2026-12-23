@@ -53,6 +53,15 @@ pub struct AppSession {
     /// absent means its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_log_height: Option<f32>,
+    /// GraphQL Query pane height in px, once dragged; absent = default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_query_height: Option<f32>,
+    /// Request pane folded fully away; absent = open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub request_collapsed: bool,
+    /// Response pane folded fully away; absent = open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub response_collapsed: bool,
     /// UI zoom (Ctrl +/-/0).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f64,
@@ -149,6 +158,9 @@ impl Default for AppSession {
             request_width: None,
             request_height: None,
             git_log_height: None,
+            graphql_query_height: None,
+            request_collapsed: false,
+            response_collapsed: false,
             ui_scale: 0.0,
             default_timeout_ms: 0,
             global_pre_request_script: String::new(),
