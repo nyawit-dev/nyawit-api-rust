@@ -551,6 +551,11 @@ pub(crate) fn load_workspace(
                     "couldn't read the Bruno workspace manifest in {}: {e}",
                     dir.display()
                 );
+                // Like an unreadable collection folder: an empty
+                // sidebar must never be saved over the real manifest.
+                storage_error = Some(format!(
+                    "Couldn't load your collections, so nothing is being saved: {e}"
+                ));
                 status_message = Some(format!("Couldn't read the workspace manifest: {e}"));
             }
         }
@@ -1627,6 +1632,19 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
     };
     if let Some(sess) = &session {
         crate::app::session::restore_settings(&mut state, sess);
+    } else if !full {
+        // Boot placeholder: paint the first frame in the saved theme
+        // (and layout/locale), not the Violet default. The session file
+        // is one small JSON read; the workspace itself still loads in
+        // the background and `apply` restores everything again. Without
+        // this a slow or failed load looked like the app had reset to
+        // a black theme with no collections.
+        let saved = std::fs::read_to_string(state_root.join(".nyawit/session.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<AppSession>(&text).ok());
+        if let Some(sess) = &saved {
+            crate::app::session::restore_settings(&mut state, sess);
+        }
     }
     state
 }
@@ -1723,6 +1741,25 @@ mod tests {
         );
         assert!(!state.boot_loading, "loading cleared");
         assert!(state.store.is_some(), "the real store is in");
+    }
+
+    #[test]
+    fn boot_placeholder_paints_the_saved_theme_not_the_default() {
+        let dir = TempDir::new("boot-placeholder-theme");
+        // First boot creates the workspace + state root layout.
+        let state = load_inner(dir.path().to_path_buf(), false);
+        let state_root = bruno_state_root(dir.path(), &state.workspace_dir.clone());
+        std::fs::create_dir_all(state_root.join(".nyawit")).unwrap();
+        std::fs::write(
+            state_root.join(".nyawit/session.json"),
+            r#"{"tabs":[],"theme_idx":3}"#,
+        )
+        .unwrap();
+        let state = load_inner(dir.path().to_path_buf(), false);
+        assert!(state.boot_loading);
+        assert_eq!(state.theme_idx, 3, "saved theme, not Violet default");
+        assert_eq!(crate::ui::theme::Palette::theme_idx(), 3);
+        crate::ui::theme::Palette::set_theme_idx(0);
     }
 
     #[test]

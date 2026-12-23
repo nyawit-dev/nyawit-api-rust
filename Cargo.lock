@@ -3199,6 +3199,7 @@ dependencies = [
  "nyawit-testkit",
  "serde",
  "serde_json",
+ "serde_yaml",
  "serde_yaml_bw",
  "thiserror 2.0.18",
  "tokio",

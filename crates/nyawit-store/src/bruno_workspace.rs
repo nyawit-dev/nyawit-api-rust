@@ -141,7 +141,7 @@ pub fn is_workspace(root: &Path) -> bool {
     let Ok(text) = fs::read_to_string(root.join(WORKSPACE_YML)) else {
         return false;
     };
-    let Ok(value) = serde_yaml_bw::from_str::<Value>(&text) else {
+    let Ok(value) = crate::yaml_from_str::<Value>(&text) else {
         return false;
     };
     text_of(field(field(&value, "info").unwrap_or(&Value::Null), "type")) == "workspace"
@@ -153,9 +153,9 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
     let path = root.join(WORKSPACE_YML);
     let text = fs::read_to_string(&path).map_err(|e| BrunoWorkspaceError::io("read", &path, e))?;
     let value: Value =
-        serde_yaml_bw::from_str(&text).map_err(|e| BrunoWorkspaceError::Unreadable {
+        crate::yaml_from_str(&text).map_err(|why| BrunoWorkspaceError::Unreadable {
             path: path.display().to_string(),
-            why: e.to_string(),
+            why,
         })?;
     if !is_workspace(root) {
         return Err(BrunoWorkspaceError::NotWorkspace(root.to_path_buf()));

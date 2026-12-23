@@ -43,7 +43,16 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     let draggable = mouse_area(bar)
         .on_press(Message::Window(WindowMsg::Drag))
         .on_double_click(Message::Window(WindowMsg::ToggleMaximize));
-    iced::widget::column![draggable, hairline(t)].into()
+    // The bar paints its own canvas: relying on the window clear color
+    // left it pure black whenever that color desynced from the theme
+    // (boot placeholder, monitor/DPI move), while the panes below
+    // already showed the theme.
+    container(iced::widget::column![draggable, hairline(t)])
+        .style(move |_| iced::widget::container::Style {
+            background: Some(Background::Color(t.canvas)),
+            ..Default::default()
+        })
+        .into()
 }
 
 fn brand<'a>(state: &'a AppState, _t: &'a Tokens) -> Element<'a, Message> {

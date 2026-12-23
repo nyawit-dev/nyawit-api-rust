@@ -300,7 +300,7 @@ fn is_app_file(path: &Path) -> bool {
 /// The app name a YAML document declares, when it is a Bruno app file
 /// (`info: {name, type: app}`); `None` for anything else.
 pub fn app_name_of(text: &str) -> Option<String> {
-    let doc: serde_json::Value = serde_yaml_bw::from_str(text).ok()?;
+    let doc: serde_json::Value = crate::yaml_from_str(text).ok()?;
     let info = doc.get("info")?;
     if info.get("type").and_then(|t| t.as_str()) != Some("app") {
         return None;
@@ -445,7 +445,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     let name = files
         .iter()
         .find(|(path, _)| path == OPENCOLLECTION_YML)
-        .and_then(|(_, text)| serde_yaml_bw::from_str::<serde_json::Value>(text).ok())
+        .and_then(|(_, text)| crate::yaml_from_str::<serde_json::Value>(text).ok())
         .and_then(|manifest| {
             manifest
                 .get("info")
@@ -495,7 +495,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     }
     let mut collection = Collection::new(name);
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
-        && let Ok(manifest) = serde_yaml_bw::from_str::<serde_json::Value>(text)
+        && let Ok(manifest) = crate::yaml_from_str::<serde_json::Value>(text)
     {
         collection.docs = match manifest.get("docs") {
             Some(serde_json::Value::Object(map)) => map
@@ -529,7 +529,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     // Collection variables from the root's request defaults, as the
     // project importer reads them for a folder with requests.
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
-        && let Ok(manifest) = serde_yaml_bw::from_str::<serde_json::Value>(text)
+        && let Ok(manifest) = crate::yaml_from_str::<serde_json::Value>(text)
         && let Some(variables) = manifest
             .get("request")
             .and_then(|request| request.get("variables"))
@@ -556,7 +556,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
         }
     }
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
-        && let Ok(manifest) = serde_yaml_bw::from_str::<serde_json::Value>(text)
+        && let Ok(manifest) = crate::yaml_from_str::<serde_json::Value>(text)
     {
         let mut defaults = bruno::defaults_of(&manifest, &mut Vec::new());
         defaults.variables.clear();
@@ -1239,7 +1239,7 @@ fn folder_meta(
     }
     for name in ["folder.yml", "folder.yaml"] {
         if let Ok(text) = fs::read_to_string(dir.join(name))
-            && let Ok(doc) = serde_yaml_bw::from_str::<serde_json::Value>(&text)
+            && let Ok(doc) = crate::yaml_from_str::<serde_json::Value>(&text)
         {
             let docs = match doc.get("docs") {
                 Some(serde_json::Value::Object(map)) => map
@@ -2598,10 +2598,10 @@ fn merge_marker_extras(root: &Path, regenerated: &str) -> String {
     if existing.is_empty() {
         return regenerated.to_owned();
     }
-    let Ok(old) = serde_yaml_bw::from_str::<serde_json::Value>(&existing) else {
+    let Ok(old) = crate::yaml_from_str::<serde_json::Value>(&existing) else {
         return regenerated.to_owned();
     };
-    let Ok(mut new) = serde_yaml_bw::from_str::<serde_json::Value>(regenerated) else {
+    let Ok(mut new) = crate::yaml_from_str::<serde_json::Value>(regenerated) else {
         return regenerated.to_owned();
     };
     let mut changed = false;

@@ -111,7 +111,7 @@ fn native_files(root: &Path) -> Vec<PathBuf> {
 fn parse_file<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-    serde_yaml_bw::from_str(&text)
+    crate::yaml_from_str(&text)
         .map_err(|e| format!("{} isn't valid Nyawit YAML: {e}", path.display()))
 }
 

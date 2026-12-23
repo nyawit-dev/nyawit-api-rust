@@ -134,8 +134,7 @@ impl WorkspaceRegistry {
         }
         let path = if path.exists() { &path } else { &legacy_path };
         let text = fs::read_to_string(path).map_err(|e| WorkspaceError::io("read", path, e))?;
-        let mut registry: Self =
-            serde_yaml_bw::from_str(&text).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
+        let mut registry: Self = crate::yaml_from_str(&text).map_err(WorkspaceError::Corrupt)?;
         registry.base_dir = base_dir.to_path_buf();
         registry.validate()?;
         Ok(registry)
@@ -520,6 +519,21 @@ mod tests {
         let data = open_app_data(&registry.active_dir()).unwrap();
         let session: Option<String> = load_session(&data.store).unwrap();
         assert_eq!(session.as_deref(), Some("kept"), "nothing moved or lost");
+    }
+
+    #[test]
+    fn a_registry_the_strict_yaml_parser_rejects_still_loads() {
+        // Anchors/aliases: serde_yaml_bw refuses, older builds accepted.
+        // Falling back to the empty Default workspace here is what made
+        // collections, environments and the saved theme "disappear".
+        let dir = TempDir::new("workspaces-duplicate-keys");
+        std::fs::write(
+            dir.path().join(REGISTRY_FILE),
+            "active_id: &a work\nworkspaces:\n- id: *a\n  name: Work\n  dir: workspaces/work\n  last_opened: 1\n",
+        )
+        .unwrap();
+        let registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
+        assert_eq!(registry.active().name, "Work");
     }
 
     #[test]

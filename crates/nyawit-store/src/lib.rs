@@ -47,6 +47,18 @@ pub use workspaces::{
     DEFAULT_WORKSPACE_NAME, REGISTRY_FILE, WorkspaceError, WorkspaceInfo, WorkspaceRegistry,
 };
 
+/// Parse YAML written by older builds (or Bruno) that the stricter
+/// `serde_yaml_bw` rejects — duplicate keys, anchors, custom tags.
+/// The maintained parser stays first; the legacy one only rescues
+/// files that would otherwise read as corrupt and silently fall back
+/// to an empty default workspace/collection list.
+pub(crate) fn yaml_from_str<T: DeserializeOwned>(text: &str) -> Result<T, String> {
+    match serde_yaml_bw::from_str(text) {
+        Ok(value) => Ok(value),
+        Err(bw_error) => serde_yaml::from_str(text).map_err(|_| bw_error.to_string()),
+    }
+}
+
 pub fn open(dir: &Path) -> Result<FileStore, nyawit_core::store::StoreError> {
     FileStore::open(dir)
 }
