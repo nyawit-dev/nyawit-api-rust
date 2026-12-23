@@ -1253,6 +1253,17 @@ fn visual_regression() {
         }
     }
 
+    // A light theme too: the top chrome once painted pure black behind
+    // the tab strip and URL row in every theme, and only a light canvas
+    // makes that class of bug impossible to miss in a baseline.
+    if let Some((idx, _)) = crate::ui::theme::THEMES
+        .iter()
+        .enumerate()
+        .find(|(_, spec)| !spec.dark)
+    {
+        cases.push((idx, "light"));
+    }
+
     let mut failures: Vec<String> = Vec::new();
     let mut compared = 0usize;
     let mut blessed = 0usize;

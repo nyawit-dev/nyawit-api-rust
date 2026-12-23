@@ -1827,6 +1827,22 @@ fn remove_confirmed(state: &mut AppState) -> Task<Message> {
     state.groups.retain(|g| !group_ids.contains(&g.id));
     state.collections.retain(|c| &c.id != id);
     state.requests.remove(id);
+    // Its open tabs close with it; leaving one behind restored the
+    // removed collection's request on the next launch.
+    state.tabs.tabs.retain(|tab| {
+        tab.saved_as.as_ref().is_none_or(|(cid, _)| cid != id)
+            && tab
+                .example
+                .as_ref()
+                .is_none_or(|example| &example.collection_id != id)
+    });
+    if state.tabs.tabs.is_empty() {
+        state
+            .tabs
+            .tabs
+            .push(crate::state::tabs::RequestTabState::new());
+    }
+    state.tabs.active = state.tabs.active.min(state.tabs.tabs.len() - 1);
     state.folder_collections.remove(id);
     state
         .folder_environments

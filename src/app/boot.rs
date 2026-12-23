@@ -458,17 +458,20 @@ pub(crate) fn load_workspace(
     if nyawit_store::bruno_workspace::is_workspace(dir) {
         match nyawit_store::bruno_workspace::read_manifest(dir) {
             Ok(manifest) => {
-                // Collection folders under `collections/` load even
+                // Legacy `.bru` folders under `collections/` load even
                 // when the manifest does not list them yet — the
                 // `.bru` dialog already counts them as part of the
-                // project, so opening must actually show them.
+                // project, so opening must actually show them. YAML
+                // folders are manifest-driven like Bruno: adopting an
+                // unlisted one resurrected a collection the user had
+                // just removed (its files stay on disk by design).
                 let mut references = manifest.collections.clone();
                 if let Ok(entries) = std::fs::read_dir(dir.join("collections")) {
                     let mut unlisted: Vec<PathBuf> = entries
                         .flatten()
                         .map(|entry| entry.path())
                         .filter(|path| {
-                            nyawit_store::collection_folder::is_collection_folder(path)
+                            nyawit_store::collection_folder::is_legacy_bru_folder(path)
                                 && !references.iter().any(|reference| {
                                     std::fs::canonicalize(&reference.path).ok()
                                         == std::fs::canonicalize(path).ok()

@@ -369,7 +369,7 @@ pub(super) fn remove_collection_dialog(state: &AppState) -> Element<'_, Message>
         paragraph(
             t,
             crate::i18n::tr_format(
-                "Are you sure you want to close the collection \"{name}\" in Bruno?",
+                "Are you sure you want to close the collection \"{name}\" in Nyawit API?",
                 &[("name", remove.name.clone())],
             ),
         ),

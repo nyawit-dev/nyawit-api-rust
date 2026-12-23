@@ -275,11 +275,9 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
                     shell.publish((self.on_resize)(extent));
                 }
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if state.dragging {
-                    state.dragging = false;
-                    shell.request_redraw();
-                }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
+                state.dragging = false;
+                shell.request_redraw();
             }
             _ => {}
         }

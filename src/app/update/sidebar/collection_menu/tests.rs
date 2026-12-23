@@ -142,7 +142,7 @@ fn new_app_and_js_files_appear_and_survive_save() {
 
 #[test]
 fn remove_keeps_files_on_disk() {
-    let (mut state, _dir) = app();
+    let (mut state, dir) = app();
     send(&mut state, SidebarMsg::NewCollection);
     let collection_id = state.collections[0].id.clone();
     let root = state.folder_collections[&collection_id].clone();
@@ -156,6 +156,13 @@ fn remove_keeps_files_on_disk() {
     assert!(
         !state.collections.iter().any(|c| c.id == collection_id),
         "collection closed"
+    );
+    // Reopening must not resurrect it from its folder under
+    // collections/: YAML collections are manifest-driven.
+    let reopened = crate::app::boot::load(dir.path().to_path_buf());
+    assert!(
+        !reopened.collections.iter().any(|c| c.id == collection_id),
+        "removed collection stays removed after reopen"
     );
 }
 

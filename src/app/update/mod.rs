@@ -1054,12 +1054,12 @@ mod modal_focus_tests {
 
     #[test]
     fn pane_collapse_toggles_and_drag_to_edge() {
+        use crate::message::LayoutMsg;
         let dir = TempDir::new("pane-collapse");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
         let layout = |state: &mut crate::app::AppState, msg| {
             let _ = super::update(state, Message::Layout(msg));
         };
-        use crate::message::LayoutMsg;
         layout(&mut state, LayoutMsg::ToggleRequestPane);
         assert!(state.window_prefs.request_collapsed);
         assert!(!state.window_prefs.response_collapsed);

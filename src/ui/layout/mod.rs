@@ -34,18 +34,21 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         state.keybinding_capture.as_deref(),
     );
     let t = state.tokens();
+    // Style closures that are not handed state read the global Palette;
+    // keep it on the state's theme so no surface can paint another
+    // theme's colors (the black top chrome was exactly that split:
+    // state tokens in the panes, a stale global behind the tab strip).
+    Palette::set_theme_idx(state.theme_idx);
     let custom_frame = !state.window_prefs.system_title_bar;
-    // A press anywhere also closes an open collection row menu; the nested
-    // control's own message is published after this one and wins.
-    let body: Element<Message> = mouse_area(
-        row![
-            crate::ui::widgets::typing_scope::typing_scope(left_panel(state)),
-            main_area(state, t)
-        ]
-        .height(Length::Fill),
-    )
-    .on_press(Message::Sidebar(SidebarMsg::ContextMenuClosed))
-    .on_right_press(Message::Sidebar(SidebarMsg::ContextMenuClosed))
+    // No root press-to-close for row menus: the menu overlay already
+    // dismisses on an outside press, and a root mouse_area also fired
+    // on presses *inside* the menu, closing it before the item button
+    // saw the release — every context-menu item was dead.
+    let body: Element<Message> = row![
+        crate::ui::widgets::typing_scope::typing_scope(left_panel(state)),
+        main_area(state, t)
+    ]
+    .height(Length::Fill)
     .into();
     let mut frame = column![];
     if custom_frame {
@@ -61,6 +64,17 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     frame = frame
         .push(hairline(t))
         .push(status_bar::status_bar(state, t));
+    // The whole frame paints the active theme's canvas itself. The tab
+    // strip and URL row have no background of their own, and relying on
+    // the window clear color left them pure black on Windows while the
+    // title bar and panes already showed the theme.
+    let frame = container(frame)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(Background::Color(t.canvas)),
+            ..Default::default()
+        });
     let root = crate::ui::widgets::resize_frame::resize_frame(
         frame,
         custom_frame && !state.chrome.maximized,

@@ -851,8 +851,8 @@ pub fn run() -> iced::Result {
         .run()
 }
 
-fn app_theme(_state: &AppState) -> iced::Theme {
-    crate::ui::theme::Palette::iced_theme()
+fn app_theme(state: &AppState) -> iced::Theme {
+    crate::ui::theme::Palette::iced_theme_for(state.theme_idx)
 }
 
 fn view(state: &AppState) -> Element<'_, Message> {

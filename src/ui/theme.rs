@@ -773,7 +773,16 @@ impl Palette {
     /// The active theme as an iced theme, for everything drawn with iced's
     /// default styles (dropdown menus, scrollbars, plain text). Built once
     /// per theme; iced asks for it every frame.
+    /// Global-theme variant for test/bench renderers; the app itself
+    /// uses `iced_theme_for(state.theme_idx)`.
+    #[allow(dead_code)]
     pub fn iced_theme() -> iced::Theme {
+        Self::iced_theme_for(Self::theme_idx())
+    }
+
+    /// The iced theme for a specific theme index, for callers that hold
+    /// the state's theme rather than the global one.
+    pub fn iced_theme_for(idx: usize) -> iced::Theme {
         static ICED_THEMES: std::sync::LazyLock<Vec<iced::Theme>> =
             std::sync::LazyLock::new(|| {
                 THEMES
@@ -797,7 +806,7 @@ impl Palette {
                     })
                     .collect()
             });
-        ICED_THEMES[Self::theme_idx()].clone()
+        ICED_THEMES[idx.min(THEMES.len() - 1)].clone()
     }
 
     pub fn is_dark() -> bool {
