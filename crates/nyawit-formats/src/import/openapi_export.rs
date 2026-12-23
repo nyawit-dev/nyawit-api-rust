@@ -48,6 +48,25 @@ pub fn export_json(
     export(collection, options)
 }
 
+/// What generating would produce, for the preview header: how many
+/// paths and operations the document carries. Requests whose URL has
+/// no path (a bare `{{baseUrl}}`) still count — they land on `/`.
+pub fn summary(
+    collection: &nyawit_core::domain::group::ImportedCollection,
+    options: ExportOptions,
+) -> (usize, usize) {
+    let doc = document(collection, options);
+    let paths = doc["paths"].as_object();
+    let operations = paths.map_or(0, |paths| {
+        paths
+            .values()
+            .filter_map(Value::as_object)
+            .map(serde_json::Map::len)
+            .sum()
+    });
+    (paths.map_or(0, serde_json::Map::len), operations)
+}
+
 fn document(
     collection: &nyawit_core::domain::group::ImportedCollection,
     options: ExportOptions,
@@ -504,6 +523,12 @@ mod tests {
         let json = export(&first, WITH_SECRETS);
         let second = swagger::import(&json).unwrap().collections.remove(0);
         assert_eq!(fingerprint(&first), fingerprint(&second), "{json}");
+    }
+
+    #[test]
+    fn summary_counts_paths_and_operations() {
+        let collection = swagger::import(SPEC).unwrap().collections.remove(0);
+        assert_eq!(summary(&collection, WITH_SECRETS), (1, 2));
     }
 
     #[test]

@@ -242,6 +242,9 @@ pub struct AppState {
     pub git_clone_url: String,
     /// Bruno's Generate Code dialog, when open.
     pub codegen_dialog: Option<CodegenDialog>,
+    /// The developer-tools dialog (JWT/Base64/timestamp/UUID/OpenAPI/
+    /// GraphQL explorer), when open.
+    pub tools_dialog: Option<crate::state::tools::ToolsDialog>,
     /// Import-command dialog: clipboard/file import that bypasses text
     /// widgets entirely (pasting megabytes into an input freezes iced's
     /// per-grapheme shaping for minutes — see `URL_GUARD_LEN`).
@@ -423,6 +426,7 @@ impl AppState {
             || self.sidebar.import_clash.is_some()
             || self.refresh.is_some()
             || self.codegen_dialog.is_some()
+            || self.tools_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
             || self.bru_migration_dialog.is_some()

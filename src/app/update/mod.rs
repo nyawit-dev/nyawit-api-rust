@@ -19,6 +19,7 @@ mod save_dialog;
 pub(crate) mod settings;
 mod sidebar;
 mod sse;
+pub(crate) mod tools;
 #[cfg(feature = "self-update")]
 mod updater;
 mod variables;
@@ -340,6 +341,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
             | Message::Grpc(_)
             | Message::Workspace(_)
             | Message::Runner(_)
+            | Message::Tools(_)
             | Message::Palette(
                 crate::message::PaletteMsg::Open
                     | crate::message::PaletteMsg::Close
@@ -410,6 +412,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Import(msg) => import::handle(state, msg),
         Message::Runner(msg) => runner::handle(state, msg),
         Message::Productivity(msg) => productivity::handle(state, msg),
+        Message::Tools(msg) => tools::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
         Message::Layout(msg) => handle_layout(state, msg),

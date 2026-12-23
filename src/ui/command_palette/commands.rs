@@ -2,7 +2,9 @@ use iced::widget::Text;
 
 use crate::message::{
     AppMsg, ImportMsg, LayoutMsg, Message, RequestMsg, SettingsMsg, SidebarMsg, SidebarPanel,
+    ToolsMsg,
 };
+use crate::state::tools::ToolsTab;
 use crate::ui::components::tooltip::shortcut;
 use crate::ui::icons;
 
@@ -45,7 +47,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 29] = [
+pub static COMMANDS: [Command; 36] = [
     suggested(command("New Tab", Some("T"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
@@ -147,6 +149,48 @@ pub static COMMANDS: [Command; 29] = [
     }),
     command("Reset Zoom", Some("0"), icons::refresh, || {
         Message::Layout(LayoutMsg::ZoomReset)
+    }),
+    suggested(command("Developer Tools", None, icons::braces, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::Jwt,
+            collection_id: None,
+        })
+    })),
+    command("JWT Decoder", None, icons::lock, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::Jwt,
+            collection_id: None,
+        })
+    }),
+    command("Base64 Encode Decode", None, icons::braces, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::Base64,
+            collection_id: None,
+        })
+    }),
+    command("Timestamp Converter", None, icons::timer, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::Timestamp,
+            collection_id: None,
+        })
+    })),
+    command("UUID Generator", None, icons::refresh, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::Uuid,
+            collection_id: None,
+        })
+    })),
+    command("Generate OpenAPI From Collection", None, icons::export, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::OpenApi,
+            collection_id: None,
+        })
+    })),
+    command("GraphQL Schema Explorer", None, icons::search, || {
+        Message::Tools(ToolsMsg::Opened {
+            tab: ToolsTab::GraphQl,
+            collection_id: None,
+        })
     }),
 ];
 

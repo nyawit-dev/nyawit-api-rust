@@ -98,6 +98,87 @@ impl GqlSchema {
     pub fn has_field(&self, type_name: &str, field: &str) -> bool {
         self.field_names(type_name).contains(&field)
     }
+
+    /// Types matching `query` (case-insensitive substring of the name or
+    /// a field name), root operation types first, introspection types
+    /// left out. An empty query lists everything in that order — the
+    /// schema explorer's list.
+    pub fn search_types(&self, query: &str) -> Vec<&GqlType> {
+        let needle = query.trim().to_lowercase();
+        let roots = [
+            self.query_type.as_deref(),
+            self.mutation_type.as_deref(),
+            self.subscription_type.as_deref(),
+        ];
+        let mut found: Vec<&GqlType> = self
+            .types
+            .iter()
+            .filter(|t| !t.name.starts_with("__"))
+            .filter(|t| {
+                needle.is_empty()
+                    || t.name.to_lowercase().contains(&needle)
+                    || t.fields
+                        .iter()
+                        .any(|f| f.name.to_lowercase().contains(&needle))
+            })
+            .collect();
+        found.sort_by_key(|t| {
+            let root_rank = roots
+                .iter()
+                .position(|r| *r == Some(t.name.as_str()))
+                .unwrap_or(usize::MAX);
+            (root_rank, t.name.clone())
+        });
+        found
+    }
+
+    /// A starter selection for `field` of `type_name`: the field with
+    /// placeholder arguments and, for object results, its scalar fields
+    /// one level deep — what the explorer inserts into the query.
+    pub fn field_snippet(&self, type_name: &str, field_name: &str) -> Option<String> {
+        let field = self
+            .type_named(type_name)?
+            .fields
+            .iter()
+            .find(|f| f.name == field_name)?;
+        let mut snippet = field.name.clone();
+        if !field.args.is_empty() {
+            let args: Vec<String> = field
+                .args
+                .iter()
+                .map(|a| format!("{}: {}", a.name, placeholder(&a.type_name)))
+                .collect();
+            snippet.push_str(&format!("({})", args.join(", ")));
+        }
+        if let Some(result) = self.type_named(named_type(&field.type_name))
+            && matches!(result.kind.as_str(), "OBJECT" | "INTERFACE")
+        {
+            let scalars: Vec<&str> = result
+                .fields
+                .iter()
+                .filter(|f| {
+                    self.type_named(named_type(&f.type_name))
+                        .is_none_or(|t| matches!(t.kind.as_str(), "SCALAR" | "ENUM"))
+                })
+                .take(8)
+                .map(|f| f.name.as_str())
+                .collect();
+            if scalars.is_empty() {
+                snippet.push_str(" {\n  \n}");
+            } else {
+                snippet.push_str(&format!(" {{\n  {}\n}}", scalars.join("\n  ")));
+            }
+        }
+        Some(snippet)
+    }
+}
+
+fn placeholder(type_name: &str) -> &'static str {
+    match named_type(type_name) {
+        "Int" | "Float" => "0",
+        "Boolean" => "true",
+        _ => "\"\"",
+    }
 }
 
 /// The byte range of the partial word ending at `cursor` (the text a
@@ -451,6 +532,32 @@ mod tests {
         let with_args = "{\n  search(term: \"x\", ";
         let in_args = completion_candidates(&schema, with_args, with_args.len());
         assert_eq!(in_args, ["me", "search"]);
+    }
+
+    #[test]
+    fn explorer_search_and_snippets() {
+        let schema = parse_introspection(&sample()).unwrap();
+        let names: Vec<&str> = schema
+            .search_types("")
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(names, ["Query", "Role", "User"]); // root first, no __Schema
+        let by_field: Vec<&str> = schema
+            .search_types("role")
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(by_field, ["Role", "User"]);
+        assert_eq!(
+            schema.field_snippet("Query", "me").unwrap(),
+            "me {\n  id\n  role\n}"
+        );
+        assert_eq!(
+            schema.field_snippet("Query", "search").unwrap(),
+            "search(term: \"\", ids: \"\") {\n  id\n  role\n}"
+        );
+        assert!(schema.field_snippet("Query", "nope").is_none());
     }
 
     #[test]
