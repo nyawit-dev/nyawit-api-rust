@@ -1,20 +1,54 @@
-//! Extensions panel actions beyond the built-in switches: tabs,
-//! stores, and the marketplace lifecycle (choose a version, approve
+//! Extensions panel actions: tabs, built-in switches, stores, and
+//! the marketplace lifecycle (choose a version, approve
 //! permissions, install, pin, update, rollback, uninstall). These
 //! run the `nyawit-extensions` core flow on the panel state
 //! (`StoreRegistry` / `CatalogCache` / `InstalledRegistry`):
 //! prepare a plan, show its exact version and permissions, and
 //! only on confirmation approve and apply it — re-preparing first
 //! so a catalog that changed under the dialog is asked about
-//! again instead of applied. Catalog fetch, download and
-//! activation are not connected yet; the notices say so instead
-//! of pretending a download happened.
+//! again instead of applied. Switching a built-in on is the same
+//! shape: the switch click asks, the confirmation grants.
+//! Catalog fetch, download and activation are not connected yet;
+//! the notices say so instead of pretending a download happened.
+//!
+//! A pending confirmation is exclusive: while one is open, every
+//! other mutating action (another ask, a version choice, a pin, a
+//! store change, a built-in switch) is refused with a notice
+//! instead of silently replacing it or changing the facts under
+//! it. Changing the selection, the tab, or closing the detail
+//! abandons it outright, and the version choice with it, so no
+//! approval or choice leaks from one extension to the next.
 
 use crate::app::AppState;
 use crate::message::SidebarMsg;
 use crate::ui::sidebar::extensions::{self as ext_ui, ApplyRefused, ExtConfirm, ExtTab};
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
+    // Confirmations are exclusive (see the module note): refuse
+    // other mutations while one is pending, rather than letting
+    // them replace it or move the facts it is asking about.
+    if state.sidebar.extension_confirm.is_some()
+        && matches!(
+            msg,
+            SidebarMsg::ExtensionVersionChosen(..)
+                | SidebarMsg::ExtensionInstallAsked(_)
+                | SidebarMsg::ExtensionUpdateAsked(_)
+                | SidebarMsg::ExtensionUninstallAsked(_)
+                | SidebarMsg::ExtensionPinToggled(_)
+                | SidebarMsg::ExtensionRollback(_)
+                | SidebarMsg::ExtensionToggled(_)
+                | SidebarMsg::ExtensionStoreAdded
+                | SidebarMsg::ExtensionStoreToggled(_)
+                | SidebarMsg::ExtensionStoreRemoveAsked(_)
+        )
+    {
+        notice(
+            state,
+            "Finish or cancel the confirmation already open first; nothing else was changed."
+                .to_owned(),
+        );
+        return;
+    }
     match msg {
         SidebarMsg::ExtensionTabChanged(tab) => {
             state.sidebar.extension_tab = tab;
@@ -22,18 +56,24 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             // it; leaving the section abandons it. The detail is
             // not shown stale in Stores (see `detail_view`).
             state.sidebar.extension_confirm = None;
+            state.sidebar.extension_notice = None;
         }
         SidebarMsg::ExtensionDetailClosed => {
             state.sidebar.extension_selected = None;
             state.sidebar.extension_confirm = None;
             state.sidebar.extension_version_choice = None;
         }
+        SidebarMsg::ExtensionSelected(id) => select(state, id),
+        SidebarMsg::ExtensionToggled(id) => toggle_builtin(state, &id),
         SidebarMsg::ExtensionVersionChosen(id, version) => {
             if state.extension_ui.market_entry(&id).is_some_and(|entry| {
                 entry
                     .version(version)
                     .is_some_and(nyawit_extensions::CatalogVersion::installable)
             }) {
+                if state.sidebar.extension_selected.as_deref() != Some(id.as_str()) {
+                    state.sidebar.extension_notice = None;
+                }
                 state.sidebar.extension_selected = Some(id.clone());
                 state.sidebar.extension_version_choice = Some((id, version));
             }
@@ -76,10 +116,22 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                     state,
                     "Built-in extensions cannot be uninstalled; switch it off instead.".to_owned(),
                 );
-            } else if let Some(record) = state.extension_ui.installed(&id) {
-                let version = record.version;
-                state.sidebar.extension_selected = Some(id.clone());
-                state.sidebar.extension_confirm = Some(ExtConfirm::Uninstall { id, version });
+            } else if let Some(record) = state.extension_ui.installed(&id).cloned() {
+                if state.sidebar.extension_selected.as_deref() != Some(id.as_str()) {
+                    state.sidebar.extension_notice = None;
+                    if state
+                        .sidebar
+                        .extension_version_choice
+                        .as_ref()
+                        .is_some_and(|(chosen_id, _)| chosen_id != &id)
+                    {
+                        state.sidebar.extension_version_choice = None;
+                    }
+                }
+                state.sidebar.extension_selected = Some(id);
+                state.sidebar.extension_confirm = Some(ExtConfirm::Uninstall {
+                    record: Box::new(record),
+                });
             }
         }
         SidebarMsg::ExtensionConfirmConfirmed => confirm(state),
@@ -138,7 +190,6 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             let (name, enabled) = (store.name.clone(), !store.enabled);
             match state.extension_ui.set_store_enabled(&id, enabled) {
                 Ok(()) => {
-                    state.sidebar.extension_confirm = None;
                     notice(
                         state,
                         if enabled {
@@ -153,14 +204,26 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 Err(error) => notice(state, error),
             }
         }
-        SidebarMsg::ExtensionStoreRemoveAsked(id) => match state.extension_ui.store(&id) {
-            Some(store) if store.is_official() => notice(
-                state,
-                "The official store ships with the app and cannot be removed; disable it instead."
-                    .to_owned(),
-            ),
-            Some(_) => {
-                state.sidebar.extension_confirm = Some(ExtConfirm::RemoveStore { id });
+        SidebarMsg::ExtensionStoreRemoveAsked(id) => match state.extension_ui.store(&id).cloned() {
+            Some(store) if store.is_official() || id == nyawit_extensions::OFFICIAL_STORE_ID => {
+                notice(
+                    state,
+                    "The official store ships with the app and cannot be removed; disable it instead."
+                        .to_owned(),
+                );
+            }
+            Some(store) => {
+                let installed_from = state
+                    .extension_ui
+                    .installed
+                    .extensions()
+                    .iter()
+                    .filter(|record| record.source.store_id() == Some(id.as_str()))
+                    .count();
+                state.sidebar.extension_confirm = Some(ExtConfirm::RemoveStore {
+                    store: Box::new(store),
+                    installed_from,
+                });
             }
             None => {}
         },
@@ -171,8 +234,71 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     }
 }
 
+/// Open an extension's detail. Selecting a different extension
+/// abandons any pending confirmation and version choice: they
+/// belonged to the previous selection and must never surface —
+/// or be confirmable — under the new one. Re-selecting the same
+/// extension (its row clicked again) keeps them.
+fn select(state: &mut AppState, id: String) {
+    let known = ext_ui::builtin(&id).is_some()
+        || state.extension_ui.market_entry(&id).is_some()
+        || state.extension_ui.installed(&id).is_some();
+    if !known {
+        return;
+    }
+    if state.sidebar.extension_selected.as_deref() != Some(id.as_str()) {
+        state.sidebar.extension_confirm = None;
+        state.sidebar.extension_version_choice = None;
+        state.sidebar.extension_notice = None;
+        state.sidebar.extension_selected = Some(id);
+    }
+}
+
+/// Switch a built-in extension on or off. Only catalog ids, only
+/// actionable ones. Switching off is immediate and revokes the
+/// grant. Switching on grants nothing by itself: it opens the
+/// approval in the detail, showing the exact permissions (and
+/// the diff against any grant already recorded), and only
+/// confirming records the choice and the grant bound to that
+/// set. A choice restating the default drops the override.
+fn toggle_builtin(state: &mut AppState, id: &str) {
+    let Some(ext) = ext_ui::builtin(id).filter(|ext| ext.actionable) else {
+        return;
+    };
+    if ext_ui::is_enabled(&state.extension_enabled, &state.extension_grants, ext) {
+        state.extension_grants.remove(id);
+        if ext.default_enabled {
+            state.extension_enabled.insert(id.to_owned(), false);
+        } else {
+            state.extension_enabled.remove(id);
+        }
+        return;
+    }
+    state.sidebar.extension_selected = Some(id.to_owned());
+    state.sidebar.extension_version_choice = None;
+    if state.sidebar.extension_tab == ExtTab::Stores {
+        state.sidebar.extension_tab = ExtTab::Installed;
+    }
+    state.sidebar.extension_confirm = Some(ExtConfirm::BuiltinGrant {
+        id: id.to_owned(),
+        name: ext.manifest.name.clone(),
+        version: ext.manifest.version.clone(),
+        permissions: ext_ui::declared_permissions(ext),
+        shown_grant: state.extension_grants.get(id).cloned().unwrap_or_default(),
+    });
+    notice(
+        state,
+        format!(
+            "Review {}'s permissions in its detail and confirm to grant them; the switch alone grants nothing.",
+            ext.manifest.name
+        ),
+    );
+}
+
 /// Prepare a plan and open its approval in the detail, or say why
-/// it cannot be prepared. Preparing changes nothing.
+/// it cannot be prepared. Preparing changes nothing. The
+/// installed record as shown is snapshotted with the plan, so
+/// confirming can tell whether anything moved under the dialog.
 fn ask_plan(
     state: &mut AppState,
     id: &str,
@@ -181,10 +307,23 @@ fn ask_plan(
 ) {
     match prepare(&state.extension_ui) {
         Ok(plan) => {
+            let shown_record = state.extension_ui.installed(id).cloned().map(Box::new);
+            if state.sidebar.extension_selected.as_deref() != Some(id) {
+                state.sidebar.extension_notice = None;
+                if state
+                    .sidebar
+                    .extension_version_choice
+                    .as_ref()
+                    .is_some_and(|(chosen_id, _)| chosen_id != id)
+                {
+                    state.sidebar.extension_version_choice = None;
+                }
+            }
             state.sidebar.extension_selected = Some(id.to_owned());
             state.sidebar.extension_confirm = Some(ExtConfirm::Plan {
                 plan: Box::new(plan),
                 rollback,
+                shown_record,
             });
         }
         Err(error) => notice(state, error),
@@ -229,20 +368,30 @@ fn notice(state: &mut AppState, text: String) {
 }
 
 /// Run the pending confirmation. This is the only path that
-/// installs, updates, rolls back, uninstalls or removes a store,
-/// and it runs only after the detail showed the exact version
-/// and permissions being granted. A plan is re-prepared from the
-/// current catalog first: if it changed since it was shown,
-/// nothing is applied and the fresh plan is asked about instead.
+/// installs, updates, rolls back, uninstalls, removes a store or
+/// grants a built-in's permissions, and it runs only after the
+/// detail showed the exact version and permissions being
+/// granted. Every fact is re-checked first: a plan is
+/// re-prepared from the current catalog and compared whole,
+/// and the record/store/grant snapshots must still match — if
+/// anything changed since it was shown, nothing is applied and
+/// the fresh facts are asked about instead.
 fn confirm(state: &mut AppState) {
     let Some(confirm) = state.sidebar.extension_confirm.take() else {
         return;
     };
     match confirm {
-        ExtConfirm::Plan { plan, rollback } => {
+        ExtConfirm::Plan {
+            plan,
+            rollback,
+            shown_record,
+        } => {
             let name = plan.name.clone();
             let action = plan.action;
-            match state.extension_ui.apply_confirmed(&plan, rollback) {
+            match state
+                .extension_ui
+                .apply_confirmed(&plan, rollback, shown_record.as_deref())
+            {
                 Ok(version) => {
                     state.sidebar.extension_version_choice = None;
                     if action == nyawit_extensions::InstallAction::Install {
@@ -270,56 +419,387 @@ fn confirm(state: &mut AppState) {
                     );
                 }
                 Err(ApplyRefused::Changed(fresh)) => {
+                    let shown_record = state
+                        .extension_ui
+                        .installed(&fresh.id)
+                        .cloned()
+                        .map(Box::new);
                     state.sidebar.extension_selected = Some(fresh.id.clone());
                     state.sidebar.extension_confirm = Some(ExtConfirm::Plan {
                         plan: fresh,
                         rollback,
+                        shown_record,
                     });
                     notice(
                         state,
                         format!(
-                            "The catalog changed since you were asked, so nothing was applied. Review {name} again: the version and permissions below are the current ones."
+                            "Something changed since you were asked, so nothing was applied. Review {name} again: the version, source and permissions below are the current ones."
                         ),
                     );
                 }
                 Err(ApplyRefused::Error(error)) => notice(state, error),
             }
         }
-        ExtConfirm::Uninstall { id, version } => {
-            // Bound to the version shown: if the record moved
-            // since the dialog opened, ask again instead of
-            // removing a different version than was approved.
-            match state.extension_ui.installed(&id) {
-                Some(record) if record.version != version => {
-                    let current = record.version;
-                    let name = record.name.clone();
+        ExtConfirm::Uninstall { record: shown } => {
+            // Bound to the whole record shown: if it moved since
+            // the dialog opened, ask again instead of removing a
+            // different version/grant/source than was approved.
+            match state.extension_ui.installed(&shown.id).cloned() {
+                Some(current) if current != *shown => {
+                    let name = current.name.clone();
+                    state.sidebar.extension_selected = Some(current.id.clone());
                     state.sidebar.extension_confirm = Some(ExtConfirm::Uninstall {
-                        id,
-                        version: current,
+                        record: Box::new(current),
                     });
                     notice(
                         state,
                         format!(
-                            "{name} is now v{current}, not v{version}, so nothing was removed. Confirm again to uninstall v{current}."
+                            "{name} changed since you were asked, so nothing was removed. Review it again and confirm to uninstall."
                         ),
                     );
                 }
-                Some(_) => match state.extension_ui.uninstall(&id) {
-                    Ok(record) => notice(state, format!("Uninstalled {}.", record.name)),
+                Some(_) => match state.extension_ui.uninstall(&shown.id) {
+                    Ok(record) => {
+                        if state
+                            .sidebar
+                            .extension_version_choice
+                            .as_ref()
+                            .is_some_and(|(chosen_id, _)| chosen_id == &record.id)
+                        {
+                            state.sidebar.extension_version_choice = None;
+                        }
+                        notice(state, format!("Uninstalled {}.", record.name));
+                    }
                     Err(error) => notice(state, error),
                 },
                 None => {}
             }
         }
-        ExtConfirm::RemoveStore { id } => match state.extension_ui.remove_store(&id) {
-            Ok(store) => notice(
+        ExtConfirm::RemoveStore {
+            store: shown,
+            installed_from,
+        } => {
+            let current = state.extension_ui.store(&shown.id).cloned();
+            let current_installed_from = state
+                .extension_ui
+                .installed
+                .extensions()
+                .iter()
+                .filter(|record| record.source.store_id() == Some(shown.id.as_str()))
+                .count();
+            match current {
+                Some(current) if current != *shown || current_installed_from != installed_from => {
+                    let name = current.name.clone();
+                    state.sidebar.extension_confirm = Some(ExtConfirm::RemoveStore {
+                        store: Box::new(current),
+                        installed_from: current_installed_from,
+                    });
+                    notice(
+                        state,
+                        format!(
+                            "Store \"{name}\" changed since you were asked, so nothing was removed. Review it again and confirm to remove."
+                        ),
+                    );
+                }
+                Some(_) => match state.extension_ui.remove_store(&shown.id) {
+                    Ok(store) => notice(
+                        state,
+                        format!(
+                            "Removed store \"{}\". Extensions installed from it stay installed.",
+                            store.name
+                        ),
+                    ),
+                    Err(error) => notice(state, error),
+                },
+                None => {}
+            }
+        }
+        ExtConfirm::BuiltinGrant {
+            id,
+            name,
+            version,
+            permissions,
+            shown_grant,
+        } => {
+            let Some(ext) = ext_ui::builtin(&id).filter(|ext| ext.actionable) else {
+                return;
+            };
+            let current_grant = state.extension_grants.get(&id).cloned().unwrap_or_default();
+            if ext.manifest.name != name
+                || ext.manifest.version != version
+                || ext_ui::declared_permissions(ext) != permissions
+                || current_grant != shown_grant
+            {
+                state.sidebar.extension_selected = Some(id.clone());
+                state.sidebar.extension_confirm = Some(ExtConfirm::BuiltinGrant {
+                    id,
+                    name: ext.manifest.name.clone(),
+                    version: ext.manifest.version.clone(),
+                    permissions: ext_ui::declared_permissions(ext),
+                    shown_grant: current_grant,
+                });
+                notice(
+                    state,
+                    format!(
+                        "Something changed since you were asked, so nothing was granted. Review {name} again: the permissions below are the current ones."
+                    ),
+                );
+                return;
+            }
+            state.extension_grants.insert(id.clone(), permissions);
+            if ext.default_enabled {
+                state.extension_enabled.remove(&id);
+            } else {
+                state.extension_enabled.insert(id, true);
+            }
+            notice(
                 state,
-                format!(
-                    "Removed store \"{}\". Extensions installed from it stay installed.",
-                    store.name
-                ),
+                format!("{name} switched on with exactly the permissions you approved."),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> (AppState, crate::test_support::TempDir) {
+        let dir = crate::test_support::TempDir::new("extensions");
+        (crate::app::boot::load(dir.path().to_path_buf()), dir)
+    }
+
+    const IMPORTER: &str = "acme.importer-postman-plus";
+    const JWT: &str = "komunitas.auth-jwt-helper";
+
+    #[test]
+    fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
+        let (mut state, _dir) = app();
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionVersionChosen(
+                IMPORTER.into(),
+                nyawit_extensions::Version::new(1, 4, 0),
             ),
-            Err(error) => notice(state, error),
-        },
+        );
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+        );
+        let pending = state.sidebar.extension_confirm.clone();
+        assert!(matches!(
+            pending,
+            Some(ExtConfirm::Plan { ref plan, .. }) if plan.id == IMPORTER
+        ));
+
+        // Every other mutation is refused while it is open: the
+        // confirmation is neither replaced nor undermined.
+        for msg in [
+            SidebarMsg::ExtensionVersionChosen(
+                JWT.into(),
+                nyawit_extensions::Version::new(1, 0, 0),
+            ),
+            SidebarMsg::ExtensionInstallAsked(JWT.into()),
+            SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
+            SidebarMsg::ExtensionPinToggled(IMPORTER.into()),
+            SidebarMsg::ExtensionRollback(IMPORTER.into()),
+            SidebarMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
+            SidebarMsg::ExtensionStoreRemoveAsked("toko-saya".into()),
+            SidebarMsg::ExtensionStoreToggled(nyawit_extensions::OFFICIAL_STORE_ID.into()),
+        ] {
+            handle(&mut state, msg);
+            assert_eq!(
+                state.sidebar.extension_confirm, pending,
+                "the pending confirmation survived"
+            );
+            assert!(state.sidebar.extension_notice.is_some());
+        }
+        assert!(
+            state.extension_ui.installed(IMPORTER).is_none(),
+            "nothing was installed under the dialog"
+        );
+        assert!(
+            state
+                .extension_ui
+                .store(nyawit_extensions::OFFICIAL_STORE_ID)
+                .expect("official store")
+                .enabled,
+            "the store was not toggled under the dialog"
+        );
+
+        // Selecting another extension abandons the confirmation
+        // and the version choice; coming back does not revive
+        // either.
+        handle(&mut state, SidebarMsg::ExtensionSelected(JWT.into()));
+        assert!(state.sidebar.extension_confirm.is_none());
+        assert!(state.sidebar.extension_version_choice.is_none());
+        handle(&mut state, SidebarMsg::ExtensionSelected(IMPORTER.into()));
+        assert!(state.sidebar.extension_confirm.is_none());
+        // And installing now uses the latest version, not the
+        // v1.4.0 choice that leaked from the earlier selection.
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+        );
+        assert!(matches!(
+            state.sidebar.extension_confirm,
+            Some(ExtConfirm::Plan { ref plan, .. })
+                if plan.version == nyawit_extensions::Version::new(2, 1, 0)
+        ));
+    }
+
+    #[test]
+    fn switching_the_example_auth_on_asks_before_it_grants() {
+        let (mut state, _dir) = app();
+        let id = nyawit_extensions::EXAMPLE_AUTH_ID;
+        let sample = ext_ui::builtin(id).expect("sample in catalog");
+
+        // One click: nothing enabled, nothing granted, an
+        // approval open in the detail instead.
+        handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+        assert!(!ext_ui::is_enabled(
+            &state.extension_enabled,
+            &state.extension_grants,
+            sample
+        ));
+        assert!(!state.extension_grants.contains_key(id));
+        assert!(matches!(
+            state.sidebar.extension_confirm,
+            Some(ExtConfirm::BuiltinGrant { ref permissions, .. })
+                if permissions == &ext_ui::declared_permissions(sample)
+        ));
+        assert_eq!(state.sidebar.extension_selected.as_deref(), Some(id));
+
+        // Cancelling grants nothing either.
+        handle(&mut state, SidebarMsg::ExtensionConfirmCancelled);
+        assert!(!ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+        assert!(state.extension_grants.is_empty());
+
+        // Ask again and confirm: now, and only now, the grant.
+        handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+        assert_eq!(
+            state.extension_grants.get(id),
+            Some(&ext_ui::declared_permissions(sample))
+        );
+
+        // Switching off stays one click and revokes.
+        handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+        assert!(!ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+        assert!(state.extension_grants.is_empty());
+        assert!(state.sidebar.extension_confirm.is_none());
+
+        // Re-approval after a changed set is the same two steps.
+        state.extension_enabled.insert(id.into(), true);
+        state
+            .extension_grants
+            .insert(id.into(), vec!["auth.sign".into()]);
+        assert!(ext_ui::needs_reapproval(
+            &state.extension_enabled,
+            &state.extension_grants,
+            sample
+        ));
+        handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+        assert_eq!(
+            state.extension_grants.get(id).map(Vec::as_slice),
+            Some(["auth.sign".to_owned()].as_slice()),
+            "the click alone did not re-grant"
+        );
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+    }
+
+    #[test]
+    fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
+        let (mut state, _dir) = app();
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+        );
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(state.extension_ui.installed(IMPORTER).is_some());
+
+        // Ask to uninstall, then the record moves (pinned behind
+        // the dialog's back): confirming re-asks, removes
+        // nothing.
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
+        );
+        state.extension_ui.toggle_pin(IMPORTER).expect("pin moves");
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(
+            state.extension_ui.installed(IMPORTER).is_some(),
+            "not removed on stale facts"
+        );
+        assert!(matches!(
+            state.sidebar.extension_confirm,
+            Some(ExtConfirm::Uninstall { .. })
+        ));
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(state.extension_ui.installed(IMPORTER).is_none());
+
+        // Same for removing a store whose installed-from count
+        // moves under the dialog.
+        let store_id = state
+            .extension_ui
+            .add_store("Toko Saya", "https://example.com/toko")
+            .expect("custom store");
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionStoreRemoveAsked(store_id.clone()),
+        );
+        let record = nyawit_extensions::InstalledExtension {
+            id: "ghost.extension".to_owned(),
+            name: "Ghost".to_owned(),
+            kind: nyawit_extensions::ExtensionKind::Component,
+            version: nyawit_extensions::Version::new(1, 0, 0),
+            source: nyawit_extensions::InstallSource::Store {
+                store_id: store_id.clone(),
+                store_kind: nyawit_extensions::StoreKind::Custom,
+            },
+            enabled: true,
+            granted_permissions: Vec::new(),
+            pinned_version: None,
+            previous_version: None,
+            checksum_sha256: None,
+            installed_at_unix: None,
+        };
+        state
+            .extension_ui
+            .installed
+            .register(record)
+            .expect("ghost record");
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(
+            state.extension_ui.store(&store_id).is_some(),
+            "store not removed on stale facts"
+        );
+        assert!(matches!(
+            state.sidebar.extension_confirm,
+            Some(ExtConfirm::RemoveStore {
+                installed_from: 1,
+                ..
+            })
+        ));
+        handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+        assert!(state.extension_ui.store(&store_id).is_none());
+        assert!(
+            state.extension_ui.installed("ghost.extension").is_some(),
+            "its installs stay installed"
+        );
     }
 }

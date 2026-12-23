@@ -385,7 +385,20 @@ mod round_trip_tests {
 
         // What a manual save / window close does.
         persist_session(&mut state);
-        let expected = session_from_state(&state);
+        let mut expected = session_from_state(&state);
+        // Restore canonicalises the legacy extension ids (asserted
+        // below), so the saved-again settings carry the manifest
+        // id and no data-pack choice — that, not the legacy
+        // spelling, is what must not drift.
+        expected.extension_enabled.clear();
+        expected
+            .extension_enabled
+            .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true);
+        expected.extension_grants.clear();
+        expected.extension_grants.insert(
+            nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
+            vec!["auth.sign".to_owned(), "variables.read".to_owned()],
+        );
         drop(state);
 
         let restored = crate::app::boot::load(dir.path().to_path_buf());

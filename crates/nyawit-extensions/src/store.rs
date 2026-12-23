@@ -109,9 +109,13 @@ impl Store {
         Ok(store)
     }
 
-    /// Whether this is the official store.
+    /// Whether this is the official store. Both facts must agree:
+    /// a hand-edited record claiming the official kind under
+    /// another id (or the official id as a custom store) is not
+    /// the official store and must never be labelled or treated
+    /// as it.
     pub fn is_official(&self) -> bool {
-        self.kind == StoreKind::Official
+        self.kind == StoreKind::Official && self.id == OFFICIAL_STORE_ID
     }
 
     /// Check every field. Called by the constructors and by
@@ -268,7 +272,14 @@ impl StoreRegistry {
             .iter()
             .position(|store| store.id == id)
             .ok_or_else(|| ExtensionError::StoreNotFound(id.to_owned()))?;
-        if self.stores[index].is_official() {
+        // Protected by id as well as by kind: a tampered record
+        // carrying the official id as "custom" (or the official
+        // kind under another id) is still not removable here —
+        // repairing it is the loader's job, not a delete.
+        if self.stores[index].is_official()
+            || self.stores[index].id == OFFICIAL_STORE_ID
+            || self.stores[index].kind == StoreKind::Official
+        {
             return Err(ExtensionError::OfficialStoreProtected);
         }
         Ok(self.stores.remove(index))
@@ -295,7 +306,8 @@ impl StoreRegistry {
             store.validate()?;
             if store.is_official() {
                 officials += 1;
-                if store.url != OFFICIAL_STORE_URL {
+                let official = Store::official();
+                if store.url != official.url || store.name != official.name {
                     return Err(ExtensionError::OfficialStoreProtected);
                 }
             }
@@ -867,6 +879,38 @@ pub(crate) mod tests {
         assert_eq!(registry.enabled_stores().count(), 0);
         assert!(Store::custom_with_id(OFFICIAL_STORE_ID, "Palsu", "https://example.com").is_err());
         assert!(registry.add_custom(Store::official()).is_err());
+    }
+
+    #[test]
+    fn a_tampered_official_record_is_not_official_and_not_removable() {
+        // Official kind under another id, and the official id as
+        // custom: neither reads as the official store, and
+        // neither can be removed through the registry.
+        let mut wrong_id = Store::official();
+        wrong_id.id = "toko-palsu".to_owned();
+        assert!(!wrong_id.is_official());
+        let mut wrong_kind = Store::official();
+        wrong_kind.kind = StoreKind::Custom;
+        assert!(!wrong_kind.is_official());
+
+        let mut registry = StoreRegistry::new();
+        registry.stores.push(wrong_kind);
+        assert!(matches!(
+            registry.remove(OFFICIAL_STORE_ID),
+            Err(ExtensionError::OfficialStoreProtected)
+        ));
+        let mut registry = StoreRegistry::new();
+        registry.stores.push(wrong_id);
+        assert!(matches!(
+            registry.remove("toko-palsu"),
+            Err(ExtensionError::OfficialStoreProtected)
+        ));
+
+        // A renamed official store is as tampered as a repointed
+        // one.
+        let mut registry = StoreRegistry::new();
+        registry.stores[0].name = "Official Palsu".to_owned();
+        assert!(registry.validate().is_err());
     }
 
     #[test]

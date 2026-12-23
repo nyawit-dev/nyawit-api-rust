@@ -142,7 +142,11 @@ pub struct AppSession {
     /// Extensions panel: on/off overrides per built-in extension
     /// id. Absent (the common case) means every extension is at its
     /// catalog default.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient_or_default",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub extension_enabled: BTreeMap<String, bool>,
     /// Extensions panel: the permission set (standard spellings)
     /// the user approved when switching each extension on. The grant
@@ -150,7 +154,11 @@ pub struct AppSession {
     /// declares different permissions, the switch reads off until
     /// the user approves the new set. Absent for sessions saved
     /// before grants were recorded, which therefore also read off.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient_or_default",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub extension_grants: BTreeMap<String, Vec<String>>,
     /// Extensions panel state: the `nyawit-extensions` core
     /// registries (stores, catalog cache, installed records with
@@ -160,6 +168,7 @@ pub struct AppSession {
     /// saved by the previous local model are migrated on load.
     #[serde(
         default,
+        deserialize_with = "lenient_or_default",
         skip_serializing_if = "crate::ui::sidebar::extensions::ExtUiState::is_default"
     )]
     pub extension_ui: crate::ui::sidebar::extensions::ExtUiState,
@@ -278,6 +287,20 @@ pub(crate) fn default_ui_scale() -> f64 {
     1.0
 }
 
+/// Read one field leniently: a value that no longer parses
+/// (a hand-edited or corrupt extension field, say) falls back to
+/// the field's default instead of failing the whole session and
+/// resetting every setting with it — the same rule `lenient_tabs`
+/// applies to tabs.
+fn lenient_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + serde::de::DeserializeOwned,
+{
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(raw).unwrap_or_default())
+}
+
 /// Read the saved tabs one by one, dropping any that no longer parse (say,
 /// a body type or auth kind a later version removed). A strict `Vec` would
 /// fail the whole session on one bad tab, and with it every setting.
@@ -313,6 +336,39 @@ mod tests {
         assert!(session.horizontal_layout);
         assert_eq!(session.default_timeout_ms, 1234);
         assert_eq!(session.sidebar_panel, "History");
+    }
+
+    #[test]
+    fn one_corrupt_extension_field_does_not_reset_the_session() {
+        // Each extension field corrupt in turn — and all at once:
+        // the rest of the session (tabs, settings) still loads,
+        // and the corrupt field falls back to its default.
+        for extension_fields in [
+            r#""extension_ui": "rusak""#,
+            r#""extension_ui": {"stores": 42, "installed": [1, 2]}"#,
+            r#""extension_enabled": {"nyawit.example-auth": "ya"}"#,
+            r#""extension_grants": {"nyawit.example-auth": "auth.sign"}"#,
+            r#""extension_ui": 42, "extension_enabled": [true],
+               "extension_grants": "rusak""#,
+        ] {
+            let json = format!(
+                r#"{{"tabs": [], "theme_idx": 3, "horizontal_layout": true,
+                     "default_timeout_ms": 1234, {extension_fields}}}"#
+            );
+            let session: AppSession = serde_json::from_str(&json).expect("session still loads");
+            assert_eq!(session.theme_idx, 3);
+            assert!(session.horizontal_layout);
+            assert_eq!(session.default_timeout_ms, 1234);
+            assert!(session.extension_enabled.is_empty());
+            assert!(session.extension_grants.is_empty());
+            assert!(
+                session
+                    .extension_ui
+                    .store(nyawit_extensions::OFFICIAL_STORE_ID)
+                    .is_some_and(|store| store.enabled),
+                "the official store is present and enabled"
+            );
+        }
     }
 
     #[test]

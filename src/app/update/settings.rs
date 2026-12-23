@@ -690,12 +690,20 @@ mod tests {
         let (mut state, _dir) = app();
         assert!(state.extension_enabled.is_empty());
 
-        // The sample is off by default; switching it on is a choice.
+        // The sample is off by default; switching it on first
+        // asks — the click alone records no choice and no grant —
+        // and confirming the approval is the choice.
         let _ = crate::app::update::update(
             &mut state,
             Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
                 nyawit_extensions::EXAMPLE_AUTH_ID.into(),
             )),
+        );
+        assert!(state.extension_enabled.is_empty());
+        assert!(state.extension_grants.is_empty());
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionConfirmConfirmed),
         );
         assert_eq!(
             state
@@ -737,7 +745,8 @@ mod tests {
         assert!(state.extension_grants.is_empty());
 
         // A grant recorded for a different permission set reads off;
-        // toggling is the re-approval, recording today's set.
+        // toggling asks and confirming is the re-approval,
+        // recording today's set.
         state
             .extension_enabled
             .insert(nyawit_extensions::EXAMPLE_AUTH_ID.into(), true);
@@ -757,6 +766,17 @@ mod tests {
             Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
                 nyawit_extensions::EXAMPLE_AUTH_ID.into(),
             )),
+        );
+        assert_ne!(
+            state
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&approved),
+            "the click alone does not re-grant"
+        );
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionConfirmConfirmed),
         );
         assert_eq!(
             state

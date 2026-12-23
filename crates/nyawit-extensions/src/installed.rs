@@ -176,6 +176,25 @@ impl InstalledExtension {
                 self.id
             )));
         }
+        // The recorded source must agree with itself: the official
+        // store id with a custom kind (or an official kind under a
+        // custom id) would let a record borrow the official
+        // store's trust label, or hide that it came from it.
+        if let InstallSource::Store {
+            store_id,
+            store_kind,
+        } = &self.source
+        {
+            let official_id = store_id == crate::store::OFFICIAL_STORE_ID;
+            if !crate::store::valid_store_id(store_id)
+                || official_id != (*store_kind == StoreKind::Official)
+            {
+                return Err(ExtensionError::InvalidCatalog(format!(
+                    "extension {:?} records a source that disagrees with itself (store {store_id:?}, kind {store_kind:?})",
+                    self.id
+                )));
+            }
+        }
         Ok(())
     }
 }
@@ -503,6 +522,17 @@ impl InstalledRegistry {
         let previous = record
             .previous_version
             .ok_or_else(|| ExtensionError::NoRollbackVersion(id.to_owned()))?;
+        // Rollback returns to a version of the same install, from
+        // the same store. Rolling back through another store's
+        // catalog would silently rewrite the record's source —
+        // a custom-store install must never come back labelled
+        // official (or the reverse).
+        if record.source.store_id() != Some(catalog.store_id.as_str()) {
+            return Err(ExtensionError::InvalidCatalog(format!(
+                "extension {id:?} was not installed from store {:?}, so it cannot roll back through that store's catalog",
+                catalog.store_id
+            )));
+        }
         if catalog
             .get(id)
             .and_then(|ext| ext.version(previous))
@@ -520,6 +550,17 @@ impl InstalledRegistry {
         extension: &CatalogExtension,
         release: &crate::store::CatalogVersion,
     ) -> Result<InstallPlan> {
+        // The kind the caller claims must agree with the catalog's
+        // store: an official kind for a custom catalog (or a
+        // custom kind for the official catalog) would write a
+        // source record that borrows or sheds the official label.
+        let official_catalog = catalog.store_id == crate::store::OFFICIAL_STORE_ID;
+        if official_catalog != (store_kind == StoreKind::Official) {
+            return Err(ExtensionError::InvalidCatalog(format!(
+                "catalog is for store {:?} but the plan was prepared as {store_kind:?}",
+                catalog.store_id
+            )));
+        }
         // Re-validate the release fields at the point of use: a
         // catalog built programmatically (not via from_json) must
         // not smuggle a bad checksum or an unsigned official
@@ -982,6 +1023,105 @@ mod tests {
             InstalledRegistry::from_json(&registry.to_json().expect("serialise")).expect("load");
         assert_eq!(restored, registry);
         assert!(InstalledRegistry::from_json("{bukan json").is_err());
+    }
+
+    #[test]
+    fn rollback_never_rewrites_the_installed_source() {
+        // Installed from a custom store, with a rollback target:
+        // rolling back through the official catalog must refuse
+        // instead of relabelling the record official.
+        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom_catalog = catalog(&custom);
+        let mut registry = InstalledRegistry::new();
+        let plan = registry
+            .prepare_install(
+                &custom_catalog,
+                StoreKind::Custom,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare custom install");
+        let approved = plan
+            .approve(&[Permission::AuthSign, Permission::VariablesRead])
+            .expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+        let plan = registry
+            .prepare_install(&custom_catalog, StoreKind::Custom, ID, None)
+            .expect("prepare custom update");
+        let approved = plan.approve(&[]).expect("approve update");
+        registry
+            .apply_install(approved, None)
+            .expect("apply update");
+        assert_eq!(
+            registry.get(ID).expect("record").previous_version,
+            Some(Version::new(1, 0, 0))
+        );
+
+        assert!(
+            registry
+                .prepare_rollback(&official_catalog(), StoreKind::Official, ID)
+                .is_err(),
+            "rollback through another store's catalog refuses"
+        );
+        let record = registry.get(ID).expect("record untouched");
+        assert_eq!(record.source.store_id(), Some("toko-saya"));
+        // The same store rolls back fine and keeps its source.
+        let rollback = registry
+            .prepare_rollback(&custom_catalog, StoreKind::Custom, ID)
+            .expect("rollback from its own store");
+        assert_eq!(rollback.source.store_id(), Some("toko-saya"));
+    }
+
+    #[test]
+    fn a_plan_cannot_borrow_or_shed_the_official_kind() {
+        let registry = InstalledRegistry::new();
+        // Custom catalog prepared as official, and the official
+        // catalog prepared as custom: both refuse.
+        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        assert!(
+            registry
+                .prepare_install(&catalog(&custom), StoreKind::Official, ID, None)
+                .is_err()
+        );
+        assert!(
+            registry
+                .prepare_install(&official_catalog(), StoreKind::Custom, ID, None)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_record_whose_source_disagrees_with_itself_is_invalid() {
+        for source in [
+            InstallSource::Store {
+                store_id: crate::store::OFFICIAL_STORE_ID.to_owned(),
+                store_kind: StoreKind::Custom,
+            },
+            InstallSource::Store {
+                store_id: "toko-saya".to_owned(),
+                store_kind: StoreKind::Official,
+            },
+            InstallSource::Store {
+                store_id: "Bukan Slug!".to_owned(),
+                store_kind: StoreKind::Custom,
+            },
+        ] {
+            let mut registry = InstalledRegistry::new();
+            let record = InstalledExtension {
+                id: ID.to_owned(),
+                name: "Contoh".to_owned(),
+                kind: ExtensionKind::Auth,
+                version: Version::new(1, 0, 0),
+                source,
+                enabled: true,
+                granted_permissions: Vec::new(),
+                pinned_version: None,
+                previous_version: None,
+                checksum_sha256: None,
+                installed_at_unix: None,
+            };
+            assert!(registry.register(record).is_err());
+        }
     }
 
     #[test]

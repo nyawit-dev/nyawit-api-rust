@@ -23,9 +23,11 @@
 //! defaults, so a default can still change in a later release for
 //! everyone who never touched the switch).
 //!
-//! Switching an extension on is also the grant of the permissions
-//! its manifest declares *at that moment*, recorded as that exact
-//! set (`AppState::extension_grants`). If a later build's manifest
+//! Switching an extension on first asks, in its detail, with the
+//! exact permissions shown (newly granted and no longer granted);
+//! only confirming that approval is the grant, recorded as that
+//! exact set (`AppState::extension_grants`) — the switch click
+//! alone grants nothing. If a later build's manifest
 //! declares a different set, the recorded grant no longer matches
 //! and the switch reads off until the user switches it on again,
 //! approving the new set — permissions never widen silently under
@@ -279,17 +281,42 @@ impl ExtTab {
 pub(crate) enum ExtConfirm {
     /// Install, update or roll back exactly as this plan says;
     /// `rollback` only picks the wording (the plan's action is a
-    /// version change either way).
+    /// version change either way). `shown_record` is the installed
+    /// record as it stood when the plan was shown (`None` for a
+    /// fresh install): confirming re-checks both, so a pin, grant,
+    /// source or rollback target that moved under the dialog is
+    /// asked about again, not silently carried along.
     Plan {
         plan: Box<InstallPlan>,
         rollback: bool,
+        shown_record: Option<Box<InstalledExtension>>,
     },
-    /// Uninstall `id` at the version that was shown (marketplace
-    /// extensions only; built-ins can only be disabled).
-    Uninstall { id: String, version: Version },
-    /// Remove the custom store `id` (the official store is built
-    /// in and cannot be removed).
-    RemoveStore { id: String },
+    /// Uninstall exactly this record (marketplace extensions
+    /// only; built-ins can only be disabled). The whole record is
+    /// the snapshot: version, source, grant, pin and rollback
+    /// target alike — any change under the dialog re-asks.
+    Uninstall { record: Box<InstalledExtension> },
+    /// Remove exactly this custom store (the official store is
+    /// built in and cannot be removed), with the number of
+    /// extensions installed from it as shown.
+    RemoveStore {
+        store: Box<Store>,
+        installed_from: usize,
+    },
+    /// Switch a built-in on, granting exactly these permissions.
+    /// The switch click only asks; this confirmation is the grant,
+    /// so no permission is ever granted by the same click that
+    /// first reveals it. Name and version are part of the facts
+    /// shown and re-checked on confirm.
+    BuiltinGrant {
+        id: String,
+        name: String,
+        version: String,
+        permissions: Vec<String>,
+        /// The grant recorded when this was asked (empty when
+        /// none), so the diff and the re-check have both sides.
+        shown_grant: Vec<String>,
+    },
 }
 
 impl ExtConfirm {
@@ -297,10 +324,32 @@ impl ExtConfirm {
     pub fn extension_id(&self) -> Option<&str> {
         match self {
             ExtConfirm::Plan { plan, .. } => Some(&plan.id),
-            ExtConfirm::Uninstall { id, .. } => Some(id),
+            ExtConfirm::Uninstall { record } => Some(&record.id),
             ExtConfirm::RemoveStore { .. } => None,
+            ExtConfirm::BuiltinGrant { id, .. } => Some(id),
         }
     }
+}
+
+/// The permission change a plan makes against the current grant:
+/// `(newly granted, no longer granted)`. A fresh install grants
+/// everything it declares and revokes nothing; an update or
+/// rollback can do both at once, and the approval shows both
+/// sides — a permission the new version drops stops being
+/// granted, which is a fact the user approves too.
+pub(crate) fn permission_diff(
+    record: Option<&InstalledExtension>,
+    plan: &InstallPlan,
+) -> (Vec<Permission>, Vec<Permission>) {
+    let removed = record.map_or_else(Vec::new, |record| {
+        record
+            .granted_permissions
+            .iter()
+            .copied()
+            .filter(|permission| !plan.permissions.contains(permission))
+            .collect()
+    });
+    (plan.added_permissions.clone(), removed)
 }
 
 // ── Stores, marketplace catalog and installed state (core model) ─
@@ -356,21 +405,45 @@ impl ExtUiState {
         self.stores.get(id)
     }
 
-    /// Display name of the store an extension came from, honest
-    /// about a store that has since been removed.
-    pub fn source_label(&self, store_id: &str) -> String {
-        self.store(store_id)
-            .map_or_else(|| "Removed store".to_owned(), |store| store.name.clone())
-    }
-
     /// Source label for an installed record, from its recorded
     /// source (the store may be gone; its kind at install time is
-    /// kept in the record).
+    /// kept in the record). The recorded kind is honoured, not
+    /// just the id: a store now registered under that id with a
+    /// different kind is a different store than the one this was
+    /// installed from, and a record whose id and kind disagree
+    /// never borrows the official store's name.
     pub fn record_source_label(&self, record: &InstalledExtension) -> String {
-        match &record.source {
+        self.install_source_label(&record.source)
+    }
+
+    /// Source label for any recorded/planned source, with its
+    /// kind spelled out so official and custom can never be
+    /// confused for one another.
+    pub fn install_source_label(&self, source: &InstallSource) -> String {
+        match source {
             InstallSource::Builtin => "Built-in".to_owned(),
             InstallSource::Local => "Local".to_owned(),
-            InstallSource::Store { store_id, .. } => self.source_label(store_id),
+            InstallSource::Store {
+                store_id,
+                store_kind,
+            } => {
+                let official_id = store_id == nyawit_extensions::OFFICIAL_STORE_ID;
+                if official_id != (*store_kind == StoreKind::Official) {
+                    return "Unknown store (recorded source disagrees with itself)".to_owned();
+                }
+                match self.store(store_id) {
+                    Some(store) if store.kind == *store_kind => match store_kind {
+                        StoreKind::Official => format!("{} (official store)", store.name),
+                        StoreKind::Custom => {
+                            format!("{} (custom store, unverified)", store.name)
+                        }
+                    },
+                    _ => match store_kind {
+                        StoreKind::Official => "Nyawit Official (official store)".to_owned(),
+                        StoreKind::Custom => "Removed store (custom, unverified)".to_owned(),
+                    },
+                }
+            }
         }
     }
 
@@ -416,33 +489,47 @@ impl ExtUiState {
     /// crate catalog) and records failing core validation drop.
     pub fn sanitized(self) -> Self {
         let mut stores = StoreRegistry::new();
-        let official_enabled = self
+        // The official store always exists. Only an intact
+        // official record (right id, kind, name and URL) that the
+        // user explicitly disabled stays disabled; a missing or
+        // tampered record is restored enabled and unmodified —
+        // "absent" must never be read as "the user turned it
+        // off", or the official store silently disappears from
+        // the marketplace.
+        let official = Store::official();
+        let explicitly_disabled = self
             .stores
             .get(nyawit_extensions::OFFICIAL_STORE_ID)
-            .is_some_and(|store| store.enabled);
-        if !official_enabled {
+            .is_some_and(|store| {
+                store.is_official()
+                    && store.name == official.name
+                    && store.url == official.url
+                    && !store.enabled
+            });
+        if explicitly_disabled {
             let _ = stores.set_enabled(nyawit_extensions::OFFICIAL_STORE_ID, false);
         }
         for store in self.stores.stores() {
-            if !store.is_official() {
+            if store.kind == StoreKind::Custom && store.id != nyawit_extensions::OFFICIAL_STORE_ID {
                 let _ = stores.add_custom(store.clone());
             }
         }
-        let mut catalogs = self
-            .catalogs
-            .to_json()
-            .ok()
-            .and_then(|json| CatalogCache::from_json(&stores, &json).ok())
-            .unwrap_or_default();
-        if catalogs.get(nyawit_extensions::OFFICIAL_STORE_ID).is_none() {
-            catalogs.put(sample_catalog());
-        }
+        // Catalogs are never restored from the session: fetching
+        // is not connected yet, so the only catalog there is is
+        // this build's sample. A persisted copy would freeze an
+        // older build's sample (or a hand-edited one) in place
+        // forever, outliving the build that wrote it.
+        let mut catalogs = CatalogCache::new();
+        catalogs.put(sample_catalog());
         let mut installed = InstalledRegistry::new();
         for record in self.installed.extensions() {
             if record.is_builtin() || builtin(&record.id).is_some() {
                 continue;
             }
             let _ = installed.register(record.clone());
+        }
+        if self.installed.safe_mode() {
+            installed.enter_safe_mode();
         }
         Self {
             stores,
@@ -497,6 +584,20 @@ impl ExtUiState {
         let catalog = self
             .catalog()
             .ok_or_else(|| "The marketplace catalog is not available.".to_owned())?;
+        // An installed copy only ever updates/changes through the
+        // store it came from. Preparing through another store's
+        // catalog would rewrite its recorded source on apply —
+        // a custom-store install coming back labelled official.
+        // Switching stores is uninstall + install, said out loud.
+        if let Some(record) = self.installed(id)
+            && record.source.store_id() != Some(catalog.store_id.as_str())
+        {
+            return Err(format!(
+                "{} was installed from {}, not from the store offering this catalog, so it cannot update or change version here. Uninstall it first if you want to install it from this store instead.",
+                record.name,
+                self.record_source_label(record)
+            ));
+        }
         self.installed
             .prepare_install(catalog, self.catalog_store_kind(), id, version)
             .map_err(|error| error.to_string())
@@ -509,6 +610,15 @@ impl ExtUiState {
         let catalog = self
             .catalog()
             .ok_or_else(|| "The marketplace catalog is not available.".to_owned())?;
+        if let Some(record) = self.installed(id)
+            && record.source.store_id() != Some(catalog.store_id.as_str())
+        {
+            return Err(format!(
+                "{} was installed from {}, not from the store offering this catalog, so it cannot roll back here — rolling back must never rewrite where an extension came from.",
+                record.name,
+                self.record_source_label(record)
+            ));
+        }
         self.installed
             .prepare_rollback(catalog, self.catalog_store_kind(), id)
             .map_err(|error| error.to_string())
@@ -516,16 +626,23 @@ impl ExtUiState {
 
     /// Approve and apply a confirmed plan, after re-preparing it
     /// from the current catalog and checking it still matches
-    /// what the user was shown (version, permission set, added
-    /// permissions, checksum, source). A mismatch applies
-    /// nothing and returns the fresh plan so the dialog can ask
-    /// again with the new facts. The download/verification half
-    /// is not connected yet, so applying records the approved
-    /// choice locally — the notices say so.
+    /// what the user was shown — the whole plan, every fact:
+    /// name, kind, action, version, current version, source,
+    /// verified label, download URL, checksum, signature, size
+    /// and both permission sets. The installed record must also
+    /// still be the one that was shown (`shown_record`), so a
+    /// pin, grant, source, enabled flag or rollback target that
+    /// moved under the dialog re-asks instead of being carried
+    /// along. A mismatch applies nothing and returns the fresh
+    /// plan so the dialog can ask again with the new facts. The
+    /// download/verification half is not connected yet, so
+    /// applying records the approved choice locally — the
+    /// notices say so.
     pub fn apply_confirmed(
         &mut self,
         shown: &InstallPlan,
         rollback: bool,
+        shown_record: Option<&InstalledExtension>,
     ) -> Result<Version, ApplyRefused> {
         let fresh = if rollback {
             self.prepare_rollback(&shown.id)
@@ -536,13 +653,7 @@ impl ExtUiState {
             Ok(fresh) => fresh,
             Err(error) => return Err(ApplyRefused::Error(error)),
         };
-        if fresh.version != shown.version
-            || fresh.permissions != shown.permissions
-            || fresh.added_permissions != shown.added_permissions
-            || fresh.checksum_sha256 != shown.checksum_sha256
-            || fresh.source != shown.source
-            || fresh.current_version != shown.current_version
-        {
+        if fresh != *shown || self.installed(&shown.id) != shown_record {
             return Err(ApplyRefused::Changed(Box::new(fresh)));
         }
         let approved = fresh
@@ -664,17 +775,27 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 }
 
 // Session persistence: the core registries serialise as
-// themselves. Sessions saved by the previous local model
+// themselves — except the catalog cache, which is never
+// persisted: fetching is not connected yet, so the catalog is
+// always this build's sample, and a saved copy would freeze an
+// older build's sample (or a hand-edited one) in the session
+// forever. Sessions saved by the previous local model
 // (`stores: [{id,name,url,builtin}]`,
 // `installed: [{id,version,pinned,enabled,store_id,permissions}]`)
 // are migrated on load so an installed record is never lost to
 // the model change either.
+//
+// Loading is lenient section by section and record by record,
+// like the session's tabs: one corrupt store, installed record
+// or whole section drops only itself, never the rest of the
+// panel state (and never, via the session, every other setting).
+// The result is sanitized, so the official store always exists
+// unmodified and no record claims to be built-in.
 impl serde::Serialize for ExtUiState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("ExtUiState", 3)?;
+        let mut state = serializer.serialize_struct("ExtUiState", 2)?;
         state.serialize_field("stores", &self.stores)?;
-        state.serialize_field("catalogs", &self.catalogs)?;
         state.serialize_field("installed", &self.installed)?;
         state.end()
     }
@@ -683,33 +804,111 @@ impl serde::Serialize for ExtUiState {
 impl<'de> serde::Deserialize<'de> for ExtUiState {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
-        if let Ok(state) = serde_json::from_value::<CurrentExtUiState>(value.clone()) {
-            return Ok(ExtUiState {
-                stores: state.stores,
-                catalogs: state.catalogs,
-                installed: state.installed,
-            });
-        }
-        let legacy: LegacyExtUiState =
-            serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-        Ok(legacy.into_current())
+        Ok(ExtUiState::from_session_value(&value))
     }
 }
 
-#[derive(serde::Deserialize)]
-struct CurrentExtUiState {
-    stores: StoreRegistry,
-    #[serde(default)]
-    catalogs: CatalogCache,
-    installed: InstalledRegistry,
+impl ExtUiState {
+    /// Restore from a saved session value, salvaging every
+    /// section and record that still parses. A value that is not
+    /// an object at all restores the default panel.
+    fn from_session_value(value: &serde_json::Value) -> Self {
+        let Some(object) = value.as_object() else {
+            return Self::default();
+        };
+        let mut state = Self {
+            stores: stores_from_session_value(object.get("stores")),
+            ..Self::default()
+        };
+        // `catalogs` in an older session is ignored on purpose:
+        // see the persistence note above.
+        match object.get("installed") {
+            Some(serde_json::Value::Object(installed)) => {
+                let mut registry = InstalledRegistry::new();
+                if let Some(records) = installed
+                    .get("extensions")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for record in records {
+                        if let Ok(record) =
+                            serde_json::from_value::<InstalledExtension>(record.clone())
+                        {
+                            let _ = registry.register(record);
+                        }
+                    }
+                }
+                if installed
+                    .get("safe_mode")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                {
+                    registry.enter_safe_mode();
+                }
+                state.installed = registry;
+            }
+            Some(serde_json::Value::Array(records)) => {
+                for record in records {
+                    if let Ok(legacy) = serde_json::from_value::<LegacyInstalled>(record.clone()) {
+                        legacy.register_into(&mut state);
+                    }
+                }
+            }
+            _ => {}
+        }
+        state.sanitized()
+    }
 }
 
-#[derive(serde::Deserialize)]
-struct LegacyExtUiState {
-    #[serde(default)]
-    stores: Vec<LegacyStore>,
-    #[serde(default)]
-    installed: Vec<LegacyInstalled>,
+/// The store registry from a saved `stores` section, current
+/// shape (`{stores: [...]}`) or legacy (`[...]`). Records that
+/// no longer parse drop individually; the official store is
+/// rebuilt unmodified, keeping only an explicit disable from an
+/// intact official record.
+fn stores_from_session_value(value: Option<&serde_json::Value>) -> StoreRegistry {
+    let mut stores = StoreRegistry::new();
+    let official = Store::official();
+    match value {
+        Some(serde_json::Value::Object(object)) => {
+            if let Some(records) = object.get("stores").and_then(serde_json::Value::as_array) {
+                for record in records {
+                    let Ok(store) = serde_json::from_value::<Store>(record.clone()) else {
+                        continue;
+                    };
+                    if store.id == nyawit_extensions::OFFICIAL_STORE_ID {
+                        if store.is_official()
+                            && store.name == official.name
+                            && store.url == official.url
+                            && !store.enabled
+                        {
+                            let _ = stores.set_enabled(nyawit_extensions::OFFICIAL_STORE_ID, false);
+                        }
+                    } else if store.kind == StoreKind::Custom {
+                        let _ = stores.add_custom(store);
+                    }
+                }
+            }
+        }
+        Some(serde_json::Value::Array(records)) => {
+            for record in records {
+                let Ok(legacy) = serde_json::from_value::<LegacyStore>(record.clone()) else {
+                    continue;
+                };
+                if legacy.builtin || legacy.id == nyawit_extensions::OFFICIAL_STORE_ID {
+                    if !legacy.enabled {
+                        let _ = stores.set_enabled(nyawit_extensions::OFFICIAL_STORE_ID, false);
+                    }
+                    continue;
+                }
+                if let Ok(mut store) = Store::custom_with_id(&legacy.id, &legacy.name, &legacy.url)
+                {
+                    store.enabled = legacy.enabled;
+                    let _ = stores.add_custom(store);
+                }
+            }
+        }
+        _ => {}
+    }
+    stores
 }
 
 #[derive(serde::Deserialize)]
@@ -719,6 +918,8 @@ struct LegacyStore {
     url: String,
     #[serde(default)]
     builtin: bool,
+    #[serde(default = "default_true")]
+    enabled: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -740,58 +941,46 @@ fn default_true() -> bool {
     true
 }
 
-impl LegacyExtUiState {
-    fn into_current(self) -> ExtUiState {
-        let mut state = ExtUiState::default();
-        for store in self.stores {
-            if store.builtin || store.id == nyawit_extensions::OFFICIAL_STORE_ID {
-                continue;
-            }
-            if let Ok(store) = Store::custom_with_id(&store.id, &store.name, &store.url) {
-                let _ = state.stores.add_custom(store);
-            }
-        }
-        for legacy in self.installed {
-            let Ok(version) = Version::parse(&legacy.version) else {
-                continue;
-            };
-            // Name/kind come from the sample catalog when it still
-            // lists the extension; a record it no longer lists is
-            // kept anyway, named by its id.
-            let listed = state.market_entry(&legacy.id).cloned();
-            let record = InstalledExtension {
-                name: listed
-                    .as_ref()
-                    .map_or_else(|| legacy.id.clone(), |entry| entry.name.clone()),
-                kind: listed.map_or(ExtensionKind::Component, |entry| entry.kind),
-                id: legacy.id,
-                version,
-                source: InstallSource::Store {
-                    store_kind: if legacy.store_id == nyawit_extensions::OFFICIAL_STORE_ID {
-                        StoreKind::Official
-                    } else {
-                        StoreKind::Custom
-                    },
-                    store_id: legacy.store_id,
+impl LegacyInstalled {
+    fn register_into(self, state: &mut ExtUiState) {
+        let Ok(version) = Version::parse(&self.version) else {
+            return;
+        };
+        // Name/kind come from the sample catalog when it still
+        // lists the extension; a record it no longer lists is
+        // kept anyway, named by its id.
+        let listed = state.market_entry(&self.id).cloned();
+        let record = InstalledExtension {
+            name: listed
+                .as_ref()
+                .map_or_else(|| self.id.clone(), |entry| entry.name.clone()),
+            kind: listed.map_or(ExtensionKind::Component, |entry| entry.kind),
+            id: self.id,
+            version,
+            source: InstallSource::Store {
+                store_kind: if self.store_id == nyawit_extensions::OFFICIAL_STORE_ID {
+                    StoreKind::Official
+                } else {
+                    StoreKind::Custom
                 },
-                enabled: legacy.enabled,
-                granted_permissions: legacy
-                    .permissions
-                    .iter()
-                    .filter_map(|spelling| spelling.parse::<Permission>().ok())
-                    .collect(),
-                pinned_version: legacy.pinned.then_some(version),
-                previous_version: legacy
-                    .previous_version
-                    .as_deref()
-                    .and_then(|version| Version::parse(version).ok())
-                    .filter(|previous| *previous != version),
-                checksum_sha256: None,
-                installed_at_unix: None,
-            };
-            let _ = state.installed.register(record);
-        }
-        state
+                store_id: self.store_id,
+            },
+            enabled: self.enabled,
+            granted_permissions: self
+                .permissions
+                .iter()
+                .filter_map(|spelling| spelling.parse::<Permission>().ok())
+                .collect(),
+            pinned_version: self.pinned.then_some(version),
+            previous_version: self
+                .previous_version
+                .as_deref()
+                .and_then(|version| Version::parse(version).ok())
+                .filter(|previous| *previous != version),
+            checksum_sha256: None,
+            installed_at_unix: None,
+        };
+        let _ = state.installed.register(record);
     }
 }
 
@@ -1428,7 +1617,7 @@ fn store_row<'a>(
 ) -> Element<'a, Message> {
     let confirming = matches!(
         &state.sidebar.extension_confirm,
-        Some(ExtConfirm::RemoveStore { id }) if id == &store.id
+        Some(ExtConfirm::RemoveStore { store: shown, .. }) if shown.id == store.id
     );
     let installed_from = state
         .extension_ui
@@ -1834,7 +2023,13 @@ fn record_detail<'a>(
     ]
     .spacing(SPACE_MD);
     if let Some(confirm) = confirm {
-        body = body.push(confirm_panel(t, &record.name, Some(record), confirm));
+        body = body.push(confirm_panel(
+            t,
+            &state.extension_ui,
+            &record.name,
+            Some(record),
+            confirm,
+        ));
     }
     body = body.push(
         row![
@@ -1920,14 +2115,30 @@ fn builtin_detail<'a>(
         manifest.author,
         manifest.license,
     );
-    let body = column![
+    let confirm = state
+        .sidebar
+        .extension_confirm
+        .as_ref()
+        .filter(|confirm| confirm.extension_id() == Some(ext.id()));
+    let mut body = column![
         row![head.width(Length::Fill), switch_for(state, t, ext)]
             .spacing(SPACE_XL)
             .align_y(Alignment::Center),
+    ];
+    if let Some(confirm) = confirm {
+        body = body.push(confirm_panel(
+            t,
+            &state.extension_ui,
+            &manifest.name,
+            None,
+            confirm,
+        ));
+    }
+    let body = body.push(column![
         permissions_row(t, &permissions),
         hint(
             t,
-            "Switching on is your grant of exactly the permissions above, bound to that set: if a later build changes the set, the switch turns itself off until you approve again. The example auth extension is live within one surface only — its sandboxed WASM guest signs requests sent from a request tab; the runner, CLI, MCP sends and other protocols are not signed, and if the guest fails the send is cancelled rather than going out unsigned.",
+            "Switching on first asks: the confirmation is your grant of exactly the permissions above, bound to that set, and nothing is granted by the switch click alone. If a later build changes the set, the switch turns itself off until you approve again. The example auth extension is live within one surface only — its sandboxed WASM guest signs requests sent from a request tab; the runner, CLI, MCP sends and other protocols are not signed, and if the guest fails the send is cancelled rather than going out unsigned.",
         ),
         hint(
             t,
@@ -1943,7 +2154,7 @@ fn builtin_detail<'a>(
                 catalog().len()
             ),
         ),
-    ];
+    ].spacing(SPACE_XL));
     detail_shell(t, body)
 }
 
@@ -1986,11 +2197,24 @@ fn market_detail<'a>(
                 t,
                 format!(
                     "Source: {}",
-                    state.extension_ui.source_label(
-                        state
+                    // An installed copy's source is where it was
+                    // installed from, never the store whose
+                    // catalog happens to list it now; only a
+                    // not-yet-installed listing shows the
+                    // catalog's store.
+                    installed.map_or_else(
+                        || state
                             .extension_ui
-                            .catalog()
-                            .map_or("", |catalog| catalog.store_id.as_str()),
+                            .install_source_label(&InstallSource::Store {
+                                store_id: state
+                                    .extension_ui
+                                    .catalog()
+                                    .map_or_else(String::new, |catalog| {
+                                        catalog.store_id.clone()
+                                    }),
+                                store_kind: state.extension_ui.catalog_store_kind(),
+                            },),
+                        |record| state.extension_ui.record_source_label(record),
                     )
                 ),
             ),
@@ -2009,7 +2233,13 @@ fn market_detail<'a>(
         ));
     }
     if let Some(confirm) = confirm {
-        body = body.push(confirm_panel(t, &entry.name, installed, confirm));
+        body = body.push(confirm_panel(
+            t,
+            &state.extension_ui,
+            &entry.name,
+            installed,
+            confirm,
+        ));
     }
 
     // Actions: install with a version choice, or the installed
@@ -2099,7 +2329,14 @@ fn market_detail<'a>(
                     .into(),
                 );
             }
-            if let Some(previous) = record.previous_version {
+            // Rollback (like update) only through the store this
+            // copy came from; through another store's catalog it
+            // would rewrite the recorded source.
+            let same_store = state
+                .extension_ui
+                .catalog()
+                .is_some_and(|catalog| record.source.store_id() == Some(catalog.store_id.as_str()));
+            if let Some(previous) = record.previous_version.filter(|_| same_store) {
                 actions.push(
                     btn::button(
                         t,
@@ -2136,6 +2373,15 @@ fn market_detail<'a>(
                 body = body.push(hint(
                     t,
                     "Pinned: automatic updates are blocked. A manual update you approve still works and moves the pin to the new version.",
+                ));
+            }
+            if record.previous_version.is_some() && !same_store {
+                body = body.push(hint(
+                    t,
+                    format!(
+                        "Installed from {}, so update and rollback through this catalog are not offered — they must never rewrite where an extension came from. Uninstall first to install it from this store instead.",
+                        state.extension_ui.record_source_label(record)
+                    ),
                 ));
             }
         }
@@ -2181,17 +2427,32 @@ fn market_detail<'a>(
 }
 
 /// The approval step: what will happen, the exact version and
-/// permission set being granted (the plan that was prepared), and
-/// Confirm / Cancel. Nothing has happened yet while this shows,
-/// and confirming re-checks the plan against the current catalog.
+/// permission set being granted (the plan that was prepared), the
+/// permission diff in both directions — newly granted and no
+/// longer granted — and Confirm / Cancel. Nothing has happened
+/// yet while this shows, and confirming re-checks every fact
+/// against the current catalog and record.
 fn confirm_panel<'a>(
     t: &'static Tokens,
+    ui: &ExtUiState,
     name: &str,
     record: Option<&InstalledExtension>,
     confirm: &ExtConfirm,
 ) -> Element<'a, Message> {
-    let (title, detail, permissions, added, confirm_label, danger) = match confirm {
-        ExtConfirm::Plan { plan, rollback } => {
+    let spellings = |permissions: &[Permission]| -> Vec<String> {
+        permissions
+            .iter()
+            .map(|permission| permission.as_str().to_owned())
+            .collect()
+    };
+    // (title, detail, permissions after, newly granted, no longer
+    // granted, confirm label, danger)
+    let (title, detail, permissions, added, removed, confirm_label, danger) = match confirm {
+        ExtConfirm::Plan {
+            plan,
+            rollback,
+            shown_record,
+        } => {
             let (title, confirm_label) = if *rollback {
                 (
                     format!("Roll back {} to v{}?", plan.name, plan.version),
@@ -2213,74 +2474,114 @@ fn confirm_panel<'a>(
                     ),
                 }
             };
+            let (added, removed) = permission_diff(shown_record.as_deref(), plan);
             let mut detail = format!(
-                "{} · {}. Confirming grants exactly the permissions below for v{}; if the catalog changes before you confirm, you will be asked again with the new facts. Download is not connected yet, so this records the choice locally.",
-                match &plan.source {
-                    InstallSource::Store { store_id, .. } => format!("From store {store_id}"),
-                    InstallSource::Builtin => "Built-in".to_owned(),
-                    InstallSource::Local => "Local".to_owned(),
-                },
+                "From {} · {} · {} extension{}. Confirming grants exactly the permissions below for v{}; if anything changes before you confirm, you will be asked again with the new facts. Download is not connected yet, so this records the choice locally.",
+                ui.install_source_label(&plan.source),
                 if plan.verified {
                     "verified publisher"
                 } else {
                     "unverified publisher"
                 },
+                plan.kind.as_str(),
+                plan.current_version.map_or_else(String::new, |current| {
+                    format!(" · currently v{current}")
+                }),
                 plan.version,
             );
             if plan.current_version.is_some() {
                 detail.push_str(" The version you leave is kept as the rollback target.");
             }
+            if let Some(record) = shown_record.as_deref()
+                && record.pinned_version.is_some()
+            {
+                detail.push_str(" It is pinned; confirming moves the pin to the new version.");
+            }
+            detail.push_str(&match &plan.signature {
+                Some(signature) => format!(" Signed (key {}).", signature.key_id),
+                None => " Not signed.".to_owned(),
+            });
+            if let Some(size) = plan.size_bytes {
+                detail.push_str(&format!(" Archive size {size} bytes."));
+            }
             (
                 title,
                 detail,
-                plan.permissions.clone(),
-                plan.added_permissions.clone(),
+                spellings(&plan.permissions),
+                spellings(&added),
+                spellings(&removed),
                 confirm_label,
                 false,
             )
         }
-        ExtConfirm::Uninstall { version, .. } => (
-            format!("Uninstall {name} v{version}?"),
-            "Its record and grant are removed. Your collections and workspaces are not touched."
-                .to_owned(),
-            record.map_or_default(|record| record.granted_permissions.clone()),
+        ExtConfirm::Uninstall { record: shown } => (
+            format!("Uninstall {} v{}?", shown.name, shown.version),
+            format!(
+                "Installed from {}. Its record and grant are removed; the permissions below stop being granted. Your collections and workspaces are not touched.",
+                ui.record_source_label(shown)
+            ),
             Vec::new(),
+            Vec::new(),
+            spellings(&shown.granted_permissions),
             "Uninstall".to_owned(),
             true,
         ),
+        ExtConfirm::BuiltinGrant {
+            name: grant_name,
+            version,
+            permissions,
+            shown_grant,
+            ..
+        } => {
+            let already: Vec<String> = shown_grant.clone();
+            let removed: Vec<String> = already
+                .iter()
+                .filter(|permission| !permissions.contains(permission))
+                .cloned()
+                .collect();
+            let added: Vec<String> = permissions
+                .iter()
+                .filter(|permission| !already.contains(permission))
+                .cloned()
+                .collect();
+            (
+                format!("Switch on {grant_name} v{version} and grant its permissions?"),
+                "Built-in extension, shipped with the app. Nothing is granted until you confirm; switching it off later revokes the grant. If the declared set changes before you confirm, you will be asked again."
+                    .to_owned(),
+                permissions.clone(),
+                added,
+                removed,
+                "Grant and switch on".to_owned(),
+                false,
+            )
+        }
         ExtConfirm::RemoveStore { .. } => return Space::new().into(),
     };
-    let chips = |permissions: &[Permission]| -> Vec<Element<'a, Message>> {
+    let _ = name;
+    let _ = record;
+    let chips = |permissions: &[String]| -> Vec<Element<'a, Message>> {
         if permissions.is_empty() {
             vec![chip(t, "none".to_owned())]
         } else {
             permissions
                 .iter()
-                .map(|permission| chip(t, permission.as_str().to_owned()))
+                .map(|permission| chip(t, permission.clone()))
                 .collect()
         }
+    };
+    let diff_row = |label: &'static str, permissions: &[String]| {
+        row![hint(t, label), row(chips(permissions)).spacing(SPACE_XS),]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center)
     };
     let mut lines = column![
         body_text(t, title).font(UI_FONT_MEDIUM),
         hint(t, detail),
-        row![
-            hint(t, "Permissions for this version:"),
-            row(chips(&permissions)).spacing(SPACE_XS)
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center),
+        diff_row("Permissions after confirming:", &permissions),
+        diff_row("Newly granted by confirming:", &added),
+        diff_row("No longer granted after confirming:", &removed),
     ]
     .spacing(SPACE_MD);
-    if !added.is_empty() && added.len() != permissions.len() {
-        lines = lines.push(
-            row![
-                hint(t, "Newly granted by confirming:"),
-                row(chips(&added)).spacing(SPACE_XS),
-            ]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center),
-        );
-    }
     lines = lines.push(
         row![
             btn::button(
@@ -2440,6 +2741,17 @@ fn chip_accent<'a>(t: &'static Tokens, label: String) -> Element<'a, Message> {
 mod tests {
     use super::*;
 
+    /// Apply as the dialog does: snapshot the record that was
+    /// shown alongside the plan, then confirm.
+    fn apply(
+        ui: &mut ExtUiState,
+        plan: &InstallPlan,
+        rollback: bool,
+    ) -> Result<Version, ApplyRefused> {
+        let shown_record = ui.installed(&plan.id).cloned();
+        ui.apply_confirmed(plan, rollback, shown_record.as_ref())
+    }
+
     #[test]
     fn stores_are_the_core_registry_and_add_store_is_strict_https() {
         let mut ui = ExtUiState::default();
@@ -2501,7 +2813,13 @@ mod tests {
         let removed = ui.remove_store(&id).expect("custom store removed");
         assert_eq!(removed.id, id);
         assert!(ui.remove_store(&id).is_err());
-        assert_eq!(ui.source_label(&id), "Removed store");
+        assert_eq!(
+            ui.install_source_label(&InstallSource::Store {
+                store_id: id.clone(),
+                store_kind: StoreKind::Custom,
+            }),
+            "Removed store (custom, unverified)"
+        );
     }
 
     #[test]
@@ -2519,7 +2837,7 @@ mod tests {
         assert_eq!(plan.permissions, [Permission::CollectionsWrite]);
         assert_eq!(plan.added_permissions, [Permission::CollectionsWrite]);
         assert!(ui.installed(id).is_none(), "preparing installs nothing");
-        assert_eq!(ui.apply_confirmed(&plan, false), Ok(Version::new(1, 4, 0)));
+        assert_eq!(apply(&mut ui, &plan, false), Ok(Version::new(1, 4, 0)));
         let record = ui.installed(id).expect("installed");
         assert_eq!(record.version, Version::new(1, 4, 0));
         assert_eq!(record.granted_permissions, [Permission::CollectionsWrite]);
@@ -2549,7 +2867,7 @@ mod tests {
             [Permission::VariablesRead],
             "v2 adds variables.read: fresh approval"
         );
-        assert_eq!(ui.apply_confirmed(&plan, false), Ok(Version::new(2, 1, 0)));
+        assert_eq!(apply(&mut ui, &plan, false), Ok(Version::new(2, 1, 0)));
         let record = ui.installed(id).expect("updated");
         assert_eq!(record.previous_version, Some(Version::new(1, 4, 0)));
         assert_eq!(
@@ -2569,7 +2887,7 @@ mod tests {
         let plan = ui.prepare_rollback(id).expect("prepare rollback");
         assert_eq!(plan.version, Version::new(1, 4, 0));
         assert_eq!(plan.action, InstallAction::ChangeVersion);
-        assert_eq!(ui.apply_confirmed(&plan, true), Ok(Version::new(1, 4, 0)));
+        assert_eq!(apply(&mut ui, &plan, true), Ok(Version::new(1, 4, 0)));
         let record = ui.installed(id).expect("rolled back");
         assert_eq!(record.granted_permissions, [Permission::CollectionsWrite]);
         assert_eq!(record.previous_version, Some(Version::new(2, 1, 0)));
@@ -2596,7 +2914,7 @@ mod tests {
             vec![Permission::AuthSign, Permission::VariablesRead];
         ui.catalogs.put(catalog);
 
-        match ui.apply_confirmed(&shown, false) {
+        match apply(&mut ui, &shown, false) {
             Err(ApplyRefused::Changed(fresh)) => {
                 assert_eq!(fresh.version, Version::new(1, 0, 0));
                 assert_eq!(
@@ -2606,7 +2924,7 @@ mod tests {
                 assert!(ui.installed(id).is_none(), "nothing was applied");
                 // Approving the fresh plan installs with exactly
                 // the permissions it showed.
-                assert_eq!(ui.apply_confirmed(&fresh, false), Ok(Version::new(1, 0, 0)));
+                assert_eq!(apply(&mut ui, &fresh, false), Ok(Version::new(1, 0, 0)));
                 assert_eq!(
                     ui.installed(id).expect("installed").granted_permissions,
                     [Permission::AuthSign, Permission::VariablesRead]
@@ -2621,7 +2939,7 @@ mod tests {
         let mut ui = ExtUiState::default();
         let id = "dev.nyawit.theme-sawit-senja";
         let plan = ui.prepare_install(id, None).expect("prepare");
-        ui.apply_confirmed(&plan, false).expect("installed");
+        apply(&mut ui, &plan, false).expect("installed");
 
         // The catalog drops the extension entirely: the record
         // stays, sanitizing keeps it, and it can still uninstall.
@@ -2676,7 +2994,10 @@ mod tests {
         assert!(restored.catalog().is_some(), "sample catalog restored");
         let record = restored.installed("ghost.extension").expect("ghost kept");
         assert_eq!(record.version, Version::new(9, 9, 9));
-        assert_eq!(restored.source_label("toko-hilang"), "Removed store");
+        assert_eq!(
+            restored.record_source_label(record),
+            "Removed store (custom, unverified)"
+        );
     }
 
     #[test]
@@ -2687,7 +3008,7 @@ mod tests {
         let plan = ui
             .prepare_install("acme.importer-postman-plus", Some(Version::new(1, 4, 0)))
             .expect("prepare");
-        ui.apply_confirmed(&plan, false).expect("installed");
+        apply(&mut ui, &plan, false).expect("installed");
         let json = serde_json::to_string(&ui).expect("serialise");
         let restored: ExtUiState = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(restored, ui);
@@ -2772,6 +3093,341 @@ mod tests {
                 .iter()
                 .all(|release| !release.permissions.contains(&Permission::Network))
         );
+    }
+
+    #[test]
+    fn the_sample_catalog_is_never_frozen_into_the_session() {
+        let mut ui = ExtUiState::default();
+        let plan = ui
+            .prepare_install("acme.importer-postman-plus", None)
+            .expect("prepare");
+        apply(&mut ui, &plan, false).expect("installed");
+        let json = serde_json::to_string(&ui).expect("serialise");
+        assert!(
+            !json.contains("catalogs") && !json.contains("theme-sawit-senja"),
+            "the sample catalog is not persisted: {json}"
+        );
+
+        // A session written by a build that did persist it — here
+        // with the catalog emptied and a listing renamed — still
+        // gets this build's sample, and keeps its install.
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        value["catalogs"] = serde_json::json!({"catalogs": [{
+            "store_id": "nyawit-official",
+            "extensions": []
+        }]});
+        let restored: ExtUiState = serde_json::from_value(value).expect("old session loads");
+        assert_eq!(
+            restored.catalog().expect("catalog offered"),
+            &sample_catalog(),
+            "the current build's sample, not the frozen copy"
+        );
+        assert!(restored.installed("acme.importer-postman-plus").is_some());
+    }
+
+    #[test]
+    fn a_missing_official_store_is_restored_enabled_not_read_as_disabled() {
+        // No official record at all: restored, enabled, offering.
+        let restored: ExtUiState =
+            serde_json::from_str(r#"{"stores": {"stores": []}, "installed": {"extensions": []}}"#)
+                .expect("loads");
+        let official = restored
+            .store(nyawit_extensions::OFFICIAL_STORE_ID)
+            .expect("official store restored");
+        assert!(official.is_official() && official.enabled);
+        assert!(restored.catalog().is_some());
+
+        // An intact official record the user disabled stays
+        // disabled.
+        let disabled = serde_json::json!({
+            "stores": {"stores": [{
+                "id": "nyawit-official", "name": "Nyawit Official",
+                "url": nyawit_extensions::OFFICIAL_STORE_URL,
+                "kind": "official", "enabled": false
+            }]},
+            "installed": {"extensions": []}
+        });
+        let restored: ExtUiState = serde_json::from_value(disabled).expect("loads");
+        assert!(
+            !restored
+                .store(nyawit_extensions::OFFICIAL_STORE_ID)
+                .expect("official present")
+                .enabled,
+            "an explicit disable is kept"
+        );
+        assert!(restored.catalog().is_none());
+
+        // A tampered official record (repointed, disabled) is
+        // restored unmodified and enabled: its disable was never
+        // the user's choice about the real official store.
+        let tampered = serde_json::json!({
+            "stores": {"stores": [{
+                "id": "nyawit-official", "name": "Official Palsu",
+                "url": "https://jahat.example.com",
+                "kind": "official", "enabled": false
+            }]},
+            "installed": {"extensions": []}
+        });
+        let restored: ExtUiState = serde_json::from_value(tampered).expect("loads");
+        let official = restored
+            .store(nyawit_extensions::OFFICIAL_STORE_ID)
+            .expect("official present");
+        assert_eq!(official.name, "Nyawit Official");
+        assert_eq!(official.url, nyawit_extensions::OFFICIAL_STORE_URL);
+        assert!(official.enabled);
+        assert!(restored.catalog().is_some());
+
+        // The legacy model could disable the built-in store too.
+        let legacy: ExtUiState = serde_json::from_str(
+            r#"{"stores": [{"id": "nyawit-official", "name": "Nyawit Official",
+                 "url": "https://github.com/nyawit-dev/nyawit-extensions",
+                 "builtin": true, "enabled": false}], "installed": []}"#,
+        )
+        .expect("legacy loads");
+        assert!(
+            !legacy
+                .store(nyawit_extensions::OFFICIAL_STORE_ID)
+                .expect("official present")
+                .enabled
+        );
+    }
+
+    #[test]
+    fn one_corrupt_section_or_record_drops_only_itself() {
+        let good_record = serde_json::json!({
+            "id": "ghost.extension", "name": "Ghost", "kind": "component",
+            "version": "1.0.0",
+            "source": {"source": "store", "store_id": "toko-saya", "store_kind": "custom"},
+            "enabled": true, "granted_permissions": ["ui.component"]
+        });
+        // One bad record beside a good one, and a custom store.
+        let value = serde_json::json!({
+            "stores": {"stores": [
+                {"id": "toko-saya", "name": "Toko Saya",
+                 "url": "https://example.com/toko", "kind": "custom", "enabled": true},
+                {"id": 42}
+            ]},
+            "installed": {"extensions": [
+                {"id": "rusak.extension", "name": "Rusak", "kind": "component",
+                 "version": "bukan-versi", "source": {"source": "local"},
+                 "enabled": true, "granted_permissions": ["izin.ngawur"]},
+                good_record.clone()
+            ], "safe_mode": true}
+        });
+        let restored: ExtUiState = serde_json::from_value(value).expect("loads");
+        assert!(restored.store("toko-saya").is_some(), "good store kept");
+        assert!(
+            restored
+                .store(nyawit_extensions::OFFICIAL_STORE_ID)
+                .is_some(),
+            "official store present"
+        );
+        assert!(
+            restored.installed("ghost.extension").is_some(),
+            "good record kept"
+        );
+        assert!(
+            restored.installed("rusak.extension").is_none(),
+            "bad record dropped"
+        );
+        assert!(restored.installed.safe_mode(), "safe mode kept");
+
+        // A wholly corrupt stores section keeps the installs; a
+        // wholly corrupt installed section keeps the stores.
+        let value = serde_json::json!({
+            "stores": "rusak",
+            "installed": {"extensions": [good_record.clone()]}
+        });
+        let restored: ExtUiState = serde_json::from_value(value).expect("loads");
+        assert!(restored.installed("ghost.extension").is_some());
+        assert!(restored.catalog().is_some(), "official store restored");
+
+        let value = serde_json::json!({
+            "stores": {"stores": [
+                {"id": "toko-saya", "name": "Toko Saya",
+                 "url": "https://example.com/toko", "kind": "custom", "enabled": true}
+            ]},
+            "installed": 42
+        });
+        let restored: ExtUiState = serde_json::from_value(value).expect("loads");
+        assert!(restored.store("toko-saya").is_some());
+
+        // Not even an object: the default panel, not an error.
+        let restored: ExtUiState = serde_json::from_str(r#""rusak""#).expect("loads");
+        assert!(restored.is_default());
+    }
+
+    #[test]
+    fn an_install_from_another_store_never_updates_or_rolls_back_here() {
+        // The official sample lists this id, but the installed
+        // copy came from a custom store, with a rollback target.
+        let mut ui = ExtUiState::default();
+        ui.add_store("Toko Saya", "https://example.com/toko")
+            .expect("custom store");
+        let record = InstalledExtension {
+            id: "acme.importer-postman-plus".to_owned(),
+            name: "Postman Importer Plus".to_owned(),
+            kind: ExtensionKind::Importer,
+            version: Version::new(2, 1, 0),
+            source: InstallSource::Store {
+                store_id: "toko-saya".to_owned(),
+                store_kind: StoreKind::Custom,
+            },
+            enabled: true,
+            granted_permissions: vec![Permission::CollectionsWrite],
+            pinned_version: None,
+            previous_version: Some(Version::new(1, 4, 0)),
+            checksum_sha256: None,
+            installed_at_unix: None,
+        };
+        ui.installed.register(record).expect("record");
+        assert_eq!(
+            ui.record_source_label(ui.installed("acme.importer-postman-plus").expect("record")),
+            "Toko Saya (custom store, unverified)",
+            "the label is the recorded source, not the listing store"
+        );
+        assert!(
+            ui.prepare_install("acme.importer-postman-plus", None)
+                .is_err()
+        );
+        assert!(ui.prepare_rollback("acme.importer-postman-plus").is_err());
+        assert!(ui.update_available("acme.importer-postman-plus").is_none());
+        assert_eq!(
+            ui.installed("acme.importer-postman-plus")
+                .expect("record")
+                .source
+                .store_id(),
+            Some("toko-saya"),
+            "the source was not rewritten to official"
+        );
+
+        // A record whose source disagrees with itself never
+        // borrows the official name in its label.
+        let mut forged = ui
+            .installed("acme.importer-postman-plus")
+            .expect("record")
+            .clone();
+        forged.source = InstallSource::Store {
+            store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+            store_kind: StoreKind::Custom,
+        };
+        assert!(
+            ui.record_source_label(&forged).contains("disagrees"),
+            "{}",
+            ui.record_source_label(&forged)
+        );
+    }
+
+    #[test]
+    fn any_changed_fact_under_the_dialog_is_asked_again() {
+        type Mutation = (&'static str, Box<dyn Fn(&mut Catalog)>);
+        let id = "komunitas.auth-jwt-helper";
+        // Each mutation changes exactly one fact of the shown
+        // plan; every one must refuse and re-ask.
+        let mutations: Vec<Mutation> = vec![
+            (
+                "name",
+                Box::new(|c: &mut Catalog| {
+                    c.extensions[3].name = "Nama Lain".to_owned();
+                }),
+            ),
+            (
+                "verified",
+                Box::new(|c: &mut Catalog| {
+                    c.extensions[3].verified = true;
+                }),
+            ),
+            (
+                "download url",
+                Box::new(|c: &mut Catalog| {
+                    c.extensions[3].versions[1].download_url =
+                        "https://example.com/lain.zip".to_owned();
+                }),
+            ),
+            (
+                "signature key",
+                Box::new(|c: &mut Catalog| {
+                    if let Some(signature) = &mut c.extensions[3].versions[1].signature {
+                        signature.key_id = "kunci-lain".to_owned();
+                    }
+                }),
+            ),
+            (
+                "size",
+                Box::new(|c: &mut Catalog| {
+                    c.extensions[3].versions[1].size_bytes = Some(1234);
+                }),
+            ),
+            (
+                "checksum",
+                Box::new(|c: &mut Catalog| {
+                    c.extensions[3].versions[1].checksum_sha256 = "f".repeat(64);
+                }),
+            ),
+        ];
+        for (fact, mutate) in mutations {
+            let mut ui = ExtUiState::default();
+            let shown = ui
+                .prepare_install(id, Some(Version::new(1, 0, 0)))
+                .expect("prepare");
+            let mut catalog = sample_catalog();
+            mutate(&mut catalog);
+            ui.catalogs.put(catalog);
+            match ui.apply_confirmed(&shown, false, None) {
+                Err(ApplyRefused::Changed(_)) => {}
+                other => panic!("changed {fact} must re-ask, got {other:?}"),
+            }
+            assert!(
+                ui.installed(id).is_none(),
+                "changed {fact}: nothing applied"
+            );
+        }
+
+        // The record moving under the dialog (here: pinned after
+        // the plan was shown) re-asks too, even when the plan
+        // itself is unchanged.
+        let mut ui = ExtUiState::default();
+        let plan = ui
+            .prepare_install(id, Some(Version::new(1, 0, 0)))
+            .expect("prepare v1");
+        apply(&mut ui, &plan, false).expect("installed v1");
+        let shown_record = ui.installed(id).cloned();
+        let shown = ui.prepare_install(id, None).expect("prepare update");
+        ui.toggle_pin(id).expect("pin under the dialog");
+        match ui.apply_confirmed(&shown, false, shown_record.as_ref()) {
+            Err(ApplyRefused::Changed(_)) => {}
+            other => panic!("a moved record must re-ask, got {other:?}"),
+        }
+        assert_eq!(
+            ui.installed(id).expect("record").version,
+            Version::new(1, 0, 0),
+            "nothing was applied"
+        );
+    }
+
+    #[test]
+    fn the_permission_diff_shows_new_and_revoked_alike() {
+        let mut ui = ExtUiState::default();
+        let id = "acme.importer-postman-plus";
+        // Fresh install: everything declared is newly granted.
+        let plan = ui.prepare_install(id, None).expect("prepare v2");
+        let (added, removed) = permission_diff(None, &plan);
+        assert_eq!(
+            added,
+            [Permission::CollectionsWrite, Permission::VariablesRead]
+        );
+        assert!(removed.is_empty());
+        apply(&mut ui, &plan, false).expect("installed v2");
+
+        // Rolling back to v1 revokes variables.read and grants
+        // nothing new: both sides of the diff say so.
+        let record = ui.installed(id).cloned();
+        let rollback = ui
+            .prepare_install(id, Some(Version::new(1, 4, 0)))
+            .expect("prepare v1");
+        let (added, removed) = permission_diff(record.as_ref(), &rollback);
+        assert!(added.is_empty(), "nothing newly granted: {added:?}");
+        assert_eq!(removed, [Permission::VariablesRead]);
     }
 
     #[test]
