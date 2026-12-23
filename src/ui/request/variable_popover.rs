@@ -182,7 +182,7 @@ fn card<'a>(state: &'a AppState, hover: &'a VariableHover, t: &'a Tokens) -> Ele
         );
     } else if dynamic {
         body = body.push(
-            text("Generates a random value on each request")
+            text(crate::i18n::tr("Generates a random value on each request"))
                 .size(TEXT_SM)
                 .color(t.on_raised.text_muted),
         );

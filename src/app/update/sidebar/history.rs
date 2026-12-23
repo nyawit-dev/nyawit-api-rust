@@ -13,7 +13,7 @@ use crate::state::tabs::RequestTabState;
 
 pub(super) fn open(state: &mut AppState, id: String) -> Task<Message> {
     let Some(store) = &state.store else {
-        state.status_message = Some("History is unavailable: the store couldn't be opened".into());
+        state.status_message = Some(crate::i18n::tr("History is unavailable: the store couldn't be opened").to_owned());
         return Task::none();
     };
     let read = store.read(move |store| storage::history_entry(store, &id).map_err(StoreError::new));
@@ -39,7 +39,7 @@ pub(super) fn loaded(state: &mut AppState, result: Result<Option<Box<HistoryEntr
                 );
             }
         }
-        Ok(None) => state.status_message = Some("That history entry no longer exists".into()),
+        Ok(None) => state.status_message = Some(crate::i18n::tr("That history entry no longer exists").to_owned()),
         Err(e) => state.status_message = Some(format!("Couldn't open the history entry: {e}")),
     }
 }

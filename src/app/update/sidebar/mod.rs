@@ -96,6 +96,17 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::SettingsDocsChanged(_)
         | SidebarMsg::SettingsSaved
         | SidebarMsg::SettingsClosed
+        | SidebarMsg::SettingsDescriptionChanged(_)
+        | SidebarMsg::SettingsTagInputChanged(_)
+        | SidebarMsg::SettingsTagAdded
+        | SidebarMsg::SettingsTagRemoved(_)
+        | SidebarMsg::SettingsFieldChanged(..)
+        | SidebarMsg::SettingsAuthTypeChanged(_)
+        | SidebarMsg::SettingsRowChanged(..)
+        | SidebarMsg::SettingsRowAdded(_)
+        | SidebarMsg::SettingsRowRemoved(..)
+        | SidebarMsg::SettingsRowToggled(..)
+        | SidebarMsg::SettingsScriptChanged(..)
         | SidebarMsg::ShareOpened(_)
         | SidebarMsg::ShareTabChanged(_)
         | SidebarMsg::ShareFormatChanged(_)

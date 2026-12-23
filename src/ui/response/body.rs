@@ -327,16 +327,26 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for FindKeys<'
         if let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
             && Self::input_focused(&tree.children[0])
         {
-            let msg = match key.as_ref() {
-                Key::Named(Named::Enter | Named::F3) if modifiers.shift() => {
-                    Some(ResponseMsg::SearchPrev)
+            let msg = if crate::ui::settings::shortcuts::active_matches(
+                "close_dialog",
+                key,
+                *modifiers,
+            ) {
+                Some(ResponseMsg::SearchClose)
+            } else if crate::ui::settings::shortcuts::active_matches(
+                "find_in_response",
+                key,
+                *modifiers,
+            ) {
+                Some(ResponseMsg::SearchOpen)
+            } else {
+                match key.as_ref() {
+                    Key::Named(Named::Enter | Named::F3) if modifiers.shift() => {
+                        Some(ResponseMsg::SearchPrev)
+                    }
+                    Key::Named(Named::Enter | Named::F3) => Some(ResponseMsg::SearchNext),
+                    _ => None,
                 }
-                Key::Named(Named::Enter | Named::F3) => Some(ResponseMsg::SearchNext),
-                Key::Named(Named::Escape) => Some(ResponseMsg::SearchClose),
-                Key::Character(c) if c.eq_ignore_ascii_case("f") && modifiers.command() => {
-                    Some(ResponseMsg::SearchOpen)
-                }
-                _ => None,
             };
             if let Some(msg) = msg {
                 shell.publish(Message::Response(msg));

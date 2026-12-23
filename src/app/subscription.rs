@@ -94,17 +94,24 @@ impl SubscriptionCache {
 }
 
 pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
+    crate::ui::settings::shortcuts::set_active_state(
+        &state.keybindings,
+        state.keybinding_capture.as_deref(),
+    );
     let keys: KeyListener = if state.modal_open() {
         window_keys
     } else {
         global_keys
     };
     let global = event::listen_with(keys);
-    let kbd = if state.palette_open {
-        Subscription::batch([global, event::listen_with(palette_keys)])
-    } else {
-        global
-    };
+    let mut kbd_parts = vec![global];
+    if state.palette_open {
+        kbd_parts.push(event::listen_with(palette_keys));
+    }
+    if state.keybinding_capture.is_some() {
+        kbd_parts.push(event::listen_with(capture_keys));
+    }
+    let kbd = Subscription::batch(kbd_parts);
 
     // Plain iced::widget::text_input has no built-in Tab-to-next-field
     // handling in this version, so it's wired here as a global listener —
@@ -204,9 +211,12 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     if let Some(store) = &state.store {
         all.push(store.failures());
     }
-    if !code_editor_focused {
-        all.push(event::listen_with(tab_key));
-    }
+    // Always subscribed: a rebound focus chord must work even while a
+    // code editor has focus; the stock Tab chords are excluded there by
+    // `tab_key` checking the editor flag mirrored below.
+    set_code_editor_focused(code_editor_focused);
+    set_context_menu_open(state.sidebar.context_menu.is_some());
+    all.push(event::listen_with(tab_key));
     // While a collections-tree row is pressed or dragged, make sure the
     // gesture ends: the row widget reports the release itself, but this also
     // catches one it can't see (the row left the tree mid-drag, an overlay
@@ -735,11 +745,12 @@ fn tree_drag_events(event: Event, _status: event::Status, _window: window::Id) -
                 pressed: true,
             }))
         }
-        Event::Keyboard(keyboard::Event::KeyPressed {
-            key: keyboard::Key::Named(keyboard::key::Named::Escape),
-            ..
-        })
-        | Event::Window(window::Event::Unfocused)
+        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+            if crate::ui::settings::shortcuts::active_matches("close_dialog", &key, modifiers) =>
+        {
+            Some(Message::Sidebar(SidebarMsg::ItemDragCancel))
+        }
+        Event::Window(window::Event::Unfocused)
         | Event::Touch(iced::touch::Event::FingerLost { .. }) => {
             Some(Message::Sidebar(SidebarMsg::ItemDragCancel))
         }
@@ -747,22 +758,55 @@ fn tree_drag_events(event: Event, _status: event::Status, _window: window::Id) -
     }
 }
 
+thread_local! {
+    static CODE_EDITOR_FOCUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CONTEXT_MENU_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn set_context_menu_open(open: bool) {
+    CONTEXT_MENU_OPEN.with(|flag| flag.set(open));
+}
+
+fn set_code_editor_focused(focused: bool) {
+    CODE_EDITOR_FOCUSED.with(|flag| flag.set(focused));
+}
+
 fn tab_key(event: Event, _status: event::Status, _window_id: window::Id) -> Option<Message> {
+    use crate::ui::settings::shortcuts;
+    if shortcuts::capture_active() {
+        return None;
+    }
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
-    if key != keyboard::Key::Named(keyboard::key::Named::Tab)
-        || modifiers.command()
-        || modifiers.alt()
-    {
+    // Stock Tab/Shift+Tab stay with a focused code editor (indent);
+    // a rebound focus chord is the user's explicit choice and runs.
+    let stock_tab = key == keyboard::Key::Named(keyboard::key::Named::Tab)
+        && !modifiers.command()
+        && !modifiers.alt();
+    if stock_tab && CODE_EDITOR_FOCUSED.with(|flag| flag.get()) {
         return None;
     }
-    let msg = if modifiers.shift() {
-        crate::message::AppMsg::FocusPreviousField
+    if shortcuts::active_matches("focus_previous_field", &key, modifiers) {
+        Some(Message::App(AppMsg::FocusPreviousField))
+    } else if shortcuts::active_matches("focus_next_field", &key, modifiers) {
+        Some(Message::App(AppMsg::FocusNextField))
     } else {
-        crate::message::AppMsg::FocusNextField
+        None
+    }
+}
+
+/// While Settings → Shortcuts captures, every key press is the chord
+/// being recorded (modifier-only presses produce no chord and are
+/// ignored). The handler decides validity, conflicts and Escape.
+fn capture_keys(event: Event, _status: event::Status, _id: window::Id) -> Option<Message> {
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        return None;
     };
-    Some(Message::App(msg))
+    let chord = crate::ui::settings::shortcuts::chord_from_key(&key, modifiers)?;
+    Some(Message::Settings(
+        crate::message::SettingsMsg::KeybindingCaptured(chord),
+    ))
 }
 
 type KeyListener = fn(Event, event::Status, window::Id) -> Option<Message>;
@@ -776,107 +820,80 @@ fn window_keys(event: Event, _status: event::Status, window_id: window::Id) -> O
 }
 
 fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Option<Message> {
+    use crate::ui::settings::shortcuts;
     if let Event::Window(window::Event::CloseRequested) = event {
         return window_keys(event, status, window_id);
     }
     // A widget took the key: a field being typed in, or the key guard.
-    if status == event::Status::Captured {
+    if status == event::Status::Captured || shortcuts::capture_active() {
         return None;
     }
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
-
-    match key.as_ref() {
-        keyboard::Key::Character("p" | "k") if modifiers.command() => {
-            Some(Message::Palette(PaletteMsg::Open))
+    let bound = |id: &str| shortcuts::active_matches(id, &key, modifiers);
+    if CONTEXT_MENU_OPEN.with(|flag| flag.get()) {
+        for action in [
+            "tree_new_request",
+            "tree_clone",
+            "tree_copy",
+            "tree_rename",
+            "tree_open_terminal",
+        ] {
+            if bound(action) {
+                return Some(Message::Sidebar(
+                    crate::message::SidebarMsg::ContextShortcut(action.to_owned()),
+                ));
+            }
         }
-        keyboard::Key::Character("t") if modifiers.command() => {
-            Some(Message::Request(RequestMsg::NewTab))
-        }
-        keyboard::Key::Character("w") if modifiers.command() => {
-            Some(Message::Request(RequestMsg::CloseCurrentTab))
-        }
-        keyboard::Key::Character("e") if modifiers.command() => {
-            Some(Message::Request(RequestMsg::ExportCurl))
-        }
-        // Import a curl/HTTPie command straight from the clipboard, bypassing
-        // text widgets entirely: pasting megabytes into an input freezes
-        // iced's shaping for minutes (see `URL_GUARD_LEN`), so huge commands
-        // go through here instead of Ctrl+V. Explicit gesture, never polled.
-        keyboard::Key::Character("i") if modifiers.command() => {
-            Some(Message::Request(RequestMsg::ImportFromClipboard))
-        }
-        keyboard::Key::Character("f") if modifiers.command() && !modifiers.shift() => {
-            Some(Message::Response(ResponseMsg::SearchOpen))
-        }
-        keyboard::Key::Character("f") if modifiers.command() && modifiers.shift() => {
-            Some(Message::Palette(PaletteMsg::Open))
-        }
-        keyboard::Key::Character("h") if modifiers.command() && modifiers.shift() => {
-            Some(Message::GlobalSearch(crate::message::GlobalSearchMsg::Open))
-        }
-        // Manual session save. Plain Ctrl+S stays "save request" (handled
-        // in the layout's key guard); this one persists open tabs +
-        // settings without touching the saved-request path.
-        keyboard::Key::Character("s") if modifiers.command() && modifiers.shift() => {
-            Some(Message::App(AppMsg::SaveSession))
-        }
-        keyboard::Key::Character("=") if modifiers.command() => {
-            Some(Message::Layout(crate::message::LayoutMsg::ZoomIn))
-        }
-        keyboard::Key::Character("-") if modifiers.command() => {
-            Some(Message::Layout(crate::message::LayoutMsg::ZoomOut))
-        }
-        keyboard::Key::Character("0") if modifiers.command() => {
-            Some(Message::Layout(crate::message::LayoutMsg::ZoomReset))
-        }
-        // Cmd+Enter is handled in key_guard.rs to prevent body editors from inserting a newline.
-        keyboard::Key::Character("1") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(0)))
-        }
-        keyboard::Key::Character("2") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(1)))
-        }
-        keyboard::Key::Character("3") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(2)))
-        }
-        keyboard::Key::Character("4") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(3)))
-        }
-        keyboard::Key::Character("5") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(4)))
-        }
-        keyboard::Key::Character("6") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(5)))
-        }
-        keyboard::Key::Character("7") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(6)))
-        }
-        keyboard::Key::Character("8") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(7)))
-        }
-        keyboard::Key::Character("9") if modifiers.alt() => {
-            Some(Message::Request(RequestMsg::SwitchTab(8)))
-        }
-        // Escape cancels an in-progress sidebar rename, restoring the name
-        // captured when the field opened, and closes an open tree-row menu
-        // (each a no-op when there is none). A tree drag in progress is
-        // cancelled by `tree_drag_events`.
-        keyboard::Key::Named(keyboard::key::Named::Escape) => {
-            Some(Message::Sidebar(crate::message::SidebarMsg::CancelRename))
-        }
-        _ => None,
+    }
+    if bound("command_palette") {
+        Some(Message::Palette(PaletteMsg::Open))
+    } else if bound("save_session") {
+        Some(Message::App(AppMsg::SaveSession))
+    } else if modifiers.command()
+        && modifiers.shift()
+        && matches!(key.as_ref(), keyboard::Key::Character("h"))
+    {
+        Some(Message::GlobalSearch(crate::message::GlobalSearchMsg::Open))
+    } else if bound("new_tab") {
+        Some(Message::Request(RequestMsg::NewTab))
+    } else if bound("close_tab") {
+        Some(Message::Request(RequestMsg::CloseCurrentTab))
+    } else if bound("copy_as_curl") {
+        Some(Message::Request(RequestMsg::ExportCurl))
+    } else if bound("import_curl") {
+        // Straight from the clipboard, bypassing text widgets: pasting
+        // megabytes into an input freezes shaping (see `URL_GUARD_LEN`).
+        Some(Message::Request(RequestMsg::ImportFromClipboard))
+    } else if bound("find_in_response") {
+        Some(Message::Response(ResponseMsg::SearchOpen))
+    } else if bound("zoom_in") {
+        Some(Message::Layout(crate::message::LayoutMsg::ZoomIn))
+    } else if bound("zoom_out") {
+        Some(Message::Layout(crate::message::LayoutMsg::ZoomOut))
+    } else if bound("zoom_reset") {
+        Some(Message::Layout(crate::message::LayoutMsg::ZoomReset))
+    } else if let Some(index) = shortcuts::switch_tab_index(&key, modifiers) {
+        Some(Message::Request(RequestMsg::SwitchTab(index)))
+    } else if bound("close_dialog") {
+        // Cancels an in-progress sidebar rename and closes an open
+        // tree-row menu (each a no-op when there is none).
+        Some(Message::Sidebar(crate::message::SidebarMsg::CancelRename))
+    } else {
+        None
     }
 }
 
 fn palette_keys(event: Event, _status: event::Status, _id: window::Id) -> Option<Message> {
     use keyboard::key::Named;
-    let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else {
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
+    if crate::ui::settings::shortcuts::active_matches("close_dialog", &key, modifiers) {
+        return Some(Message::Palette(PaletteMsg::Close));
+    }
     match key.as_ref() {
-        keyboard::Key::Named(Named::Escape) => Some(Message::Palette(PaletteMsg::Close)),
         keyboard::Key::Named(Named::ArrowDown) => Some(Message::Palette(PaletteMsg::MoveDown)),
         keyboard::Key::Named(Named::ArrowUp) => Some(Message::Palette(PaletteMsg::MoveUp)),
         keyboard::Key::Named(Named::Enter) => Some(Message::Palette(PaletteMsg::Confirm)),

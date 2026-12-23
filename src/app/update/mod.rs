@@ -960,7 +960,7 @@ mod notification_tests {
         let dir = crate::test_support::TempDir::new("notifications");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         // A progress line is not a notification.
-        state.status_message = Some("Parsing command…".to_owned());
+        state.status_message = Some(crate::i18n::tr("Parsing command…").to_owned());
         let _ = update(&mut state, Message::App(AppMsg::Noop));
         assert!(state.notifications.is_empty());
         // A real status message is, once, unread.

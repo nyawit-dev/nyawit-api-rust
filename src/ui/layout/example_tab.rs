@@ -141,7 +141,7 @@ fn header<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let open = tab.example.as_ref().expect("example tab");
     let breadcrumb = row![
         text(open.request_name.as_str()).size(TEXT_MD),
-        text(" / ").size(TEXT_MD).color(t.text_muted),
+        text(crate::i18n::tr(" / ")).size(TEXT_MD).color(t.text_muted),
         text(open.example.name.as_str())
             .size(TEXT_MD)
             .font(UI_FONT_MEDIUM),
@@ -252,7 +252,7 @@ fn request_pane<'a>(
         .into(),
     );
     let body_head = row![
-        text("Body").size(TEXT_MD).font(UI_FONT_MEDIUM),
+        text(crate::i18n::tr("Body")).size(TEXT_MD).font(UI_FONT_MEDIUM),
         Space::new().width(Length::Fill),
         text(body_type_label(&request.body_type))
             .size(TEXT_SM)
@@ -262,7 +262,7 @@ fn request_pane<'a>(
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     let body: Element<'a, Message> = if request.body.is_empty() {
-        text("No Body").size(TEXT_MD).color(t.text_muted).into()
+        text(crate::i18n::tr("No Body")).size(TEXT_MD).color(t.text_muted).into()
     } else {
         variables::nyawit_editor(
             open.request_body_editor
@@ -295,10 +295,10 @@ fn request_pane<'a>(
 /// Bruno's body-type names on the example surfaces.
 fn body_type_label(kind: &BodyType) -> &'static str {
     match kind {
-        BodyType::None => "No Body",
+        BodyType::None => crate::i18n::tr("No Body"),
         BodyType::Json => "JSON",
-        BodyType::Text => "TEXT",
-        BodyType::FormData => "Multipart Form",
+        BodyType::Text => crate::i18n::tr("TEXT"),
+        BodyType::FormData => crate::i18n::tr("Multipart Form"),
         BodyType::GraphQL => "GraphQL",
         BodyType::File => "File",
         BodyType::Binary => "Binary / File",
@@ -362,7 +362,7 @@ fn response_pane<'a>(
     let content: Element<'a, Message> = if open.show_headers {
         headers_table(t, &response.headers, settings)
     } else if response.body.is_empty() {
-        container(text("No Body").size(TEXT_MD).color(t.text_muted))
+        container(text(crate::i18n::tr("No Body")).size(TEXT_MD).color(t.text_muted))
             .padding([SPACE_MD, SPACE_LG])
             .into()
     } else {
@@ -409,7 +409,7 @@ fn headers_table<'a>(
     };
     let mut rows = column![
         container(
-            row![cell("Key", true), vhairline(t), cell("Value", true)].align_y(Alignment::Center),
+            row![cell(crate::i18n::tr("Key"), true), vhairline(t), cell(crate::i18n::tr("Value"), true)].align_y(Alignment::Center),
         )
         .style(move |_| container::Style {
             background: Some(Background::Color(t.hover)),
@@ -458,7 +458,7 @@ fn edit_view<'a>(
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let open = tab.example.as_ref().expect("example tab");
-    let name = text_input("Example Name", &edit.name)
+    let name = text_input(crate::i18n::tr("Example Name"), &edit.name)
         .on_input(|s| Message::Response(ResponseMsg::ExampleEditNameChanged(s)))
         .size(TEXT_MD)
         .padding([SPACE_MD - 2.0, SPACE_LG])
@@ -470,7 +470,7 @@ fn edit_view<'a>(
         .on_press(Message::Response(ResponseMsg::ExampleEditSaved));
     let description = text_editor(&edit.description_editor)
         .on_action(|action| Message::Response(ResponseMsg::ExampleEditDescriptionEdited(action)))
-        .placeholder("Description")
+        .placeholder(crate::i18n::tr("Description"))
         .size(TEXT_MD)
         .padding([SPACE_MD - 2.0, SPACE_LG])
         .height(72.0)
@@ -580,7 +580,7 @@ fn edit_request_pane<'a>(
         border: Border::default(),
     });
     let body: Element<'a, Message> = if edit.body_type == BodyType::None {
-        text("No Body").size(TEXT_MD).color(t.text_muted).into()
+        text(crate::i18n::tr("No Body")).size(TEXT_MD).color(t.text_muted).into()
     } else {
         container(variables::nyawit_editor(
             edit.request_body_editor
@@ -595,7 +595,7 @@ fn edit_request_pane<'a>(
     };
     let content = column![
         url,
-        section_label(t, "Query parameters"),
+        section_label(t, crate::i18n::tr("Query parameters")),
         kv_section(
             t,
             edit,
@@ -604,7 +604,7 @@ fn edit_request_pane<'a>(
             &edit.params,
             settings
         ),
-        section_label(t, "Headers"),
+        section_label(t, crate::i18n::tr("Headers")),
         kv_section(
             t,
             edit,
@@ -614,7 +614,7 @@ fn edit_request_pane<'a>(
             settings,
         ),
         row![
-            text("Body").size(TEXT_MD).font(UI_FONT_MEDIUM),
+            text(crate::i18n::tr("Body")).size(TEXT_MD).font(UI_FONT_MEDIUM),
             Space::new().width(Length::Fill),
             body_type,
         ]
@@ -798,7 +798,7 @@ fn kv_section<'a>(
             row![
                 container(head_cell(key_label)).width(Length::FillPortion(1)),
                 vhairline(t),
-                container(head_cell("Value")).width(Length::FillPortion(1)),
+                container(head_cell(crate::i18n::tr("Value"))).width(Length::FillPortion(1)),
                 Space::new().width(56.0),
             ]
             .align_y(Alignment::Center),

@@ -330,6 +330,36 @@ impl std::fmt::Debug for GrpcStreamHandle {
 /// the call.
 #[allow(clippy::too_many_arguments)]
 pub async fn start_stream(
+
+/// Services declared in collection `.proto` files, without contacting
+/// the server (for servers without reflection).
+pub fn services_from_proto(
+    files: &[String],
+    import_dirs: &[String],
+    base_dir: Option<&std::path::Path>,
+) -> Result<Vec<GrpcService>, String> {
+    let pool = crate::proto::pool_from_proto_files(files, import_dirs, base_dir)?;
+    Ok(pool
+        .services()
+        .map(|service| GrpcService {
+            name: service.full_name().to_owned(),
+            methods: service
+                .methods()
+                .map(|method| GrpcMethod {
+                    name: method.name().to_owned(),
+                    input_type: method.input().full_name().to_owned(),
+                    output_type: method.output().full_name().to_owned(),
+                    client_streaming: method.is_client_streaming(),
+                    server_streaming: method.is_server_streaming(),
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+/// [`call_unary`] with the schema from collection `.proto` files.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_unary_with_proto(
     endpoint: String,
     tls: bool,
     service: &str,
@@ -792,6 +822,32 @@ fn metadata_pairs(map: &MetadataMap) -> Vec<(String, String)> {
             ),
         })
         .collect()
+    request_json: &str,
+    metadata: Vec<(String, String)>,
+    files: &[String],
+    import_dirs: &[String],
+    base_dir: Option<std::path::PathBuf>,
+) -> Result<String, String> {
+    let pool = crate::proto::pool_from_proto_files(files, import_dirs, base_dir.as_deref())?;
+    let channel = connect_channel(&endpoint, tls).await?;
+    let service_name = service.trim().trim_start_matches('.');
+    let method_desc = find_method(&pool, service_name, method)?;
+    if method_desc.is_client_streaming() || method_desc.is_server_streaming() {
+        return Err(format!(
+            "'{}' is a streaming method — streaming calls are not supported yet",
+            method_desc.full_name()
+        ));
+    }
+    let message = json_to_dynamic(&method_desc.input(), request_json)?;
+    let mut request = Request::new(message);
+    *request.metadata_mut() = build_metadata(&metadata)?;
+    let path = format!("/{service_name}/{}", method_desc.name())
+        .parse()
+        .map_err(|_| "That service and method do not form a valid gRPC path".to_owned())?;
+    let mut grpc = tonic::client::Grpc::new(channel);
+    let codec = DynamicCodec { output: method_desc.output() };
+    let response = grpc.unary(request, path, codec).await.map_err(|e| status_error(&e))?;
+    dynamic_to_json(response.get_ref())
 }
 
 /// Connects to `endpoint`, choosing the scheme from the address or `tls`.

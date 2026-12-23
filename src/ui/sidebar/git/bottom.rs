@@ -57,7 +57,7 @@ pub fn view(state: &AppState) -> Option<Element<'_, Message>> {
 fn header<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let idle = !state.git.jobs.is_busy();
     let mut head = row![
-        text("Git").size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
+        text(crate::i18n::tr("Git")).size(TEXT_SM).font(UI_FONT_MEDIUM).color(t.text),
         tab(t, "Log", GitBottomTab::Log, state.git.bottom_tab),
         tab(
             t,
@@ -71,13 +71,13 @@ fn header<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     .align_y(Alignment::Center);
     if state.git.bottom_tab == GitBottomTab::Log {
         head = head.push(
-            text(format!("{} commits", state.git_log.len()))
+            text(crate::i18n::tr_format("{count} commits", &[("count", state.git_log.len().to_string())]))
                 .size(TEXT_CAPTION)
                 .color(t.text_subtle),
         );
     }
     if state.git.jobs.is_busy() {
-        head = head.push(text("Working…").size(TEXT_SM).color(t.text_muted));
+        head = head.push(text(crate::i18n::tr("Working…")).size(TEXT_SM).color(t.text_muted));
     }
     head = head.push(Space::new().width(Length::Fill));
     // Fetch lives with the Log, as in IntelliJ's Git window toolbar;
@@ -123,7 +123,7 @@ fn tab(
 ) -> Element<'static, Message> {
     let active = tab == open;
     iced::widget::button(
-        text(label)
+        text(crate::i18n::tr(label))
             .size(TEXT_SM)
             .font(UI_FONT_MEDIUM)
             .color(if active { t.text } else { t.text_muted }),

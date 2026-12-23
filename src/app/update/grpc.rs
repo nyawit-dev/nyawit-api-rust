@@ -11,6 +11,21 @@ use crate::state::tabs::RequestTabState;
 /// back tagged with the tab and generation they started under (see
 /// [`GrpcMsg`]), and Cancel aborts a live stream through its handle as
 /// well as staling its generation.
+
+/// Collection Protobuf settings for the active tab, if any proto files
+/// are configured: (files, import dirs, collection folder).
+fn proto_settings(state: &AppState) -> Option<(Vec<String>, Vec<String>, Option<std::path::PathBuf>)> {
+    let tab = state.tabs.active_tab();
+    let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone())?;
+    let group_id = state.tab_group_id(tab);
+    let defaults = state.defaults_for(Some(&collection_id), group_id.as_deref());
+    if defaults.proto_files.is_empty() {
+        return None;
+    }
+    let base = state.folder_collections.get(&collection_id).cloned();
+    Some((defaults.proto_files, defaults.proto_import_dirs, base))
+}
+
 pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
     match msg {
         GrpcMsg::Discover => {
@@ -41,8 +56,16 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             tab.grpc.discovering = true;
             tab.grpc.error = None;
             let tab_id = tab.id.clone();
+            let proto = proto_settings(state);
             Task::perform(
-                async move { grpc_service::discover(endpoint, tls, &options).await },
+                async move {
+                    match proto {
+                        Some((files, dirs, base)) => {
+                            grpc_service::discover_proto(&files, &dirs, base.as_deref())
+                        }
+                        None => grpc_service::discover(endpoint, tls, &options).await,
+                    }
+                },
                 move |result| {
                     Message::Grpc(GrpcMsg::Discovered {
                         tab_id,
@@ -293,6 +316,26 @@ fn call(state: &mut AppState) -> Task<Message> {
     tab.grpc.stream_messages = 0;
     tab.grpc.stream_handle = None;
     let tab_id = tab.id.clone();
+    let proto = proto_settings(state);
+    if let Some((files, dirs, base)) = proto
+        && streaming.is_none_or(|(client, server)| !client && !server)
+    {
+        return Task::perform(
+            async move {
+                grpc_service::call_proto(
+                    endpoint, tls, &service, &method, &request_json, metadata, files, dirs, base,
+                )
+                .await
+            },
+            move |result| {
+                Message::Grpc(GrpcMsg::CallFinished {
+                    tab_id,
+                    generation,
+                    result,
+                })
+            },
+        );
+    }
     let Some((client_streaming, server_streaming)) = streaming else {
         return Task::perform(
             async move {

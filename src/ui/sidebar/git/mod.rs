@@ -76,15 +76,15 @@ fn repository_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
             .collections
             .iter()
             .find(|c| c.id == id)
-            .map_or("Collection", |c| c.name.as_str())
+            .map_or(crate::i18n::tr("Collection"), |c| c.name.as_str())
     } else if state.git_active_repo == crate::services::repos::WORKSPACE_ID {
-        "Workspace"
+        crate::i18n::tr("Workspace")
     } else {
         state
             .git_repos
             .iter()
             .find(|r| r.id == state.git_active_repo)
-            .map_or("Local", |r| r.name.as_str())
+            .map_or(crate::i18n::tr("Local"), |r| r.name.as_str())
     };
     let row_el = iced::widget::button(
         row![
@@ -125,7 +125,7 @@ fn repository_row<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
 
 fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status: Element<'a, Message> = if state.git.jobs.is_busy() {
-        text("Working…").size(TEXT_SM).color(t.text_muted).into()
+        text(crate::i18n::tr("Working…")).size(TEXT_SM).color(t.text_muted).into()
     } else {
         Space::new().into()
     };
@@ -133,7 +133,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
         icon_button(t, icons::refresh(), IconSize::Small).on_press(Message::Git(GitMsg::Refresh));
     container(
         row![
-            text("Commit")
+            text(crate::i18n::tr("Commit"))
                 .size(TEXT_LG)
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
@@ -159,7 +159,7 @@ fn header<'a>(state: &AppState, t: &'static Tokens) -> Element<'a, Message> {
 fn commit_box<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let status = state.git_status.as_ref();
     let busy = state.git.jobs.is_busy();
-    let message = text_input("Commit message", &state.git_commit_message)
+    let message = text_input(crate::i18n::tr("Commit message"), &state.git_commit_message)
         .id(COMMIT_INPUT_ID)
         .on_input(|v| Message::Git(GitMsg::CommitMessageChanged(v)))
         .on_submit_maybe((!busy).then_some(Message::Git(GitMsg::Commit)))
@@ -218,10 +218,7 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     );
     match identity {
         Some(identity) => iced::widget::button(
-            text(format!(
-                "Committing as {} <{}>",
-                identity.name, identity.email
-            ))
+            text(crate::i18n::tr_format("Committing as {name} <{email}>", &[("name", identity.name.clone()), ("email", identity.email.clone())]))
             .size(TEXT_CAPTION)
             .color(t.text_subtle),
         )
@@ -243,7 +240,7 @@ fn author<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
 /// "↑2 ↓1", "Up to date" — the status bar's ahead/behind label.
 pub(crate) fn sync_counts(ahead: usize, behind: usize) -> String {
     match (ahead, behind) {
-        (0, 0) => "Up to date".to_owned(),
+        (0, 0) => crate::i18n::tr("Up to date").to_owned(),
         (a, 0) => format!("↑{a}"),
         (0, b) => format!("↓{b}"),
         (a, b) => format!("↑{a} ↓{b}"),
@@ -258,7 +255,7 @@ fn section<'a>(
     end: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let mut head = row![
-        text(title)
+        text(crate::i18n::tr(title))
             .size(TEXT_CAPTION)
             .font(UI_FONT_MEDIUM)
             .color(t.text_muted)

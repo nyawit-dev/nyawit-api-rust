@@ -31,7 +31,7 @@ pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     let mut list = column![
         container(
             row![
-                text("Branches")
+                text(crate::i18n::tr("Branches"))
                     .size(TEXT_SM)
                     .font(crate::ui::theme::UI_FONT_MEDIUM)
                     .color(t.text),
@@ -52,7 +52,7 @@ pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     if local.is_empty() && remote.is_empty() {
         list = list.push(
             container(
-                text("No branches yet — commit something first")
+                text(crate::i18n::tr("No branches yet — commit something first"))
                     .size(TEXT_SM)
                     .color(t.text_muted),
             )
@@ -65,7 +65,7 @@ pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     if !remote.is_empty() {
         list = list.push(
             container(
-                text("Remote branches")
+                text(crate::i18n::tr("Remote branches"))
                     .size(TEXT_CAPTION)
                     .font(crate::ui::theme::UI_FONT_MEDIUM)
                     .color(t.text_muted),
@@ -83,7 +83,7 @@ pub fn branch_popup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             list = list.push(branch_row(t, branch, idle));
         }
     }
-    let name = text_input("New branch name", &state.git_new_branch)
+    let name = text_input(crate::i18n::tr("New branch name"), &state.git_new_branch)
         .on_input(|v| Message::Git(GitMsg::NewBranchNameChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CreateBranch)))
         .size(TEXT_SM)
@@ -136,9 +136,9 @@ fn branch_row<'a>(
     ]
     .align_y(Alignment::Center);
     if branch.is_head {
-        content = content.push(text("current").size(TEXT_CAPTION).color(t.text_subtle));
+        content = content.push(text(crate::i18n::tr("current")).size(TEXT_CAPTION).color(t.text_subtle));
     } else if branch.is_remote {
-        content = content.push(text("remote").size(TEXT_CAPTION).color(t.text_subtle));
+        content = content.push(text(crate::i18n::tr("remote")).size(TEXT_CAPTION).color(t.text_subtle));
     }
     let switch = (idle && !branch.is_head && !branch.is_remote)
         .then(|| Message::Git(GitMsg::SwitchBranch(branch.name.clone())));
@@ -194,16 +194,16 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             }
             Some(RepoHealth::Missing) => {
                 content = content.push(
-                    text("Folder missing")
+                    text(crate::i18n::tr("Folder missing"))
                         .size(TEXT_CAPTION)
                         .color(t.status.error),
                 );
             }
             Some(RepoHealth::NotARepository) => {
-                content = content.push(text("Not a repo").size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(text(crate::i18n::tr("Not a repo")).size(TEXT_CAPTION).color(t.status.error));
             }
             Some(RepoHealth::Failed(_)) => {
-                content = content.push(text("Unreadable").size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(text(crate::i18n::tr("Unreadable")).size(TEXT_CAPTION).color(t.status.error));
             }
             None => {}
         }
@@ -267,16 +267,16 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             }
             Some(RepoHealth::Missing) => {
                 content = content.push(
-                    text("Folder missing")
+                    text(crate::i18n::tr("Folder missing"))
                         .size(TEXT_CAPTION)
                         .color(t.status.error),
                 );
             }
             Some(RepoHealth::NotARepository) => {
-                content = content.push(text("Not a repo").size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(text(crate::i18n::tr("Not a repo")).size(TEXT_CAPTION).color(t.status.error));
             }
             Some(RepoHealth::Failed(_)) => {
-                content = content.push(text("Unreadable").size(TEXT_CAPTION).color(t.status.error));
+                content = content.push(text(crate::i18n::tr("Unreadable")).size(TEXT_CAPTION).color(t.status.error));
             }
             None => {}
         }
@@ -302,7 +302,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             list = list.push(hover(row_el, actions));
         }
     }
-    let url = text_input("Clone from URL", &state.git_clone_url)
+    let url = text_input(crate::i18n::tr("Clone from URL"), &state.git_clone_url)
         .on_input(|v| Message::Git(GitMsg::CloneUrlChanged(v)))
         .on_submit_maybe(idle.then_some(Message::Git(GitMsg::CloneRepo)))
         .size(TEXT_SM)
@@ -335,7 +335,7 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     ]
     .spacing(SPACE_XS);
     if let Some(collection_id) = connect_collection {
-        let remote = text_input("Remote URL (Connect to Git)", &state.git_remote_input)
+        let remote = text_input(crate::i18n::tr("Remote URL (Connect to Git)"), &state.git_remote_input)
             .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
             .on_submit_maybe(idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(
                 collection_id.clone(),
@@ -400,7 +400,7 @@ fn remote_setup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         None if state.git_active_repo == LOCAL_ID => {
             body = body.push(
                 container(
-                    text("The local repository has no remote.")
+                    text(crate::i18n::tr("The local repository has no remote."))
                         .size(TEXT_SM)
                         .color(t.text_muted),
                 )
@@ -408,7 +408,7 @@ fn remote_setup<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
             );
         }
         None => {
-            let remote = text_input("Remote URL", &state.git_remote_input)
+            let remote = text_input(crate::i18n::tr("Remote URL"), &state.git_remote_input)
                 .on_input(|v| Message::Git(GitMsg::RemoteUrlChanged(v)))
                 .on_submit_maybe(idle.then_some(Message::Git(GitMsg::SetRemote)))
                 .size(TEXT_SM)

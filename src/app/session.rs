@@ -183,6 +183,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.keybindings = crate::ui::settings::shortcuts::normalize_keybindings(&sess.keybindings);
     state.keybinding_drafts.clear();
     state.keybinding_error = None;
+    state.keybinding_capture = None;
     // Applied here, with the other settings, so the first frame is already
     // in the saved language; sessions from before the locale normalize
     // to English, as they were shown.

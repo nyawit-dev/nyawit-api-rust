@@ -658,6 +658,38 @@ pub(crate) fn load_workspace(
         status_message = Some(format!("Environment secrets couldn't be restored: {e}"));
     }
 
+    // Collection/folder secret values likewise: folders carry names only.
+    for collection in &mut collections {
+        let owner = folder_collections.get(&collection.id)
+            .map_or_else(|| collection.id.clone(), |p| p.to_string_lossy().into_owned());
+        let _ = nyawit_store::collection_secrets::restore_into(
+            state_root, &owner, "", &mut collection.defaults.secret_variables);
+    }
+    {
+        // Group -> owning collection, by walking parents.
+        let mut owner_of: std::collections::HashMap<String, String> = Default::default();
+        for group in &groups {
+            let mut current = group;
+            let owner = loop {
+                if current.parent_is_collection {
+                    break folder_collections.get(&current.parent_id)
+                        .map_or_else(|| current.parent_id.clone(), |p| p.to_string_lossy().into_owned());
+                }
+                match groups.iter().find(|g| g.id == current.parent_id) {
+                    Some(parent) => current = parent,
+                    None => break group.id.clone(),
+                }
+            };
+            owner_of.insert(group.id.clone(), owner);
+        }
+        for group in &mut groups {
+            if let Some(owner) = owner_of.get(&group.id) {
+                let _ = nyawit_store::collection_secrets::restore_into(
+                    state_root, owner, &group.id, &mut group.defaults.secret_variables);
+            }
+        }
+    }
+
     // Environment inheritance (`extends`, Bruno-style): flatten each
     // environment against its same-scope siblings — parents first, the
     // child winning. Runtime only; the files keep their `extends` links.
@@ -1569,6 +1601,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         keybindings: std::collections::BTreeMap::new(),
         keybinding_drafts: std::collections::BTreeMap::new(),
         keybinding_error: None,
+        keybinding_capture: None,
         session_dirty: false,
         boot_loading: !full,
         watch_generation: std::cell::Cell::new(0),

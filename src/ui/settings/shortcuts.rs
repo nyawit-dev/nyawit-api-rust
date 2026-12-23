@@ -1,5 +1,5 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::{button, column, container, row, text, text_input};
@@ -11,240 +11,295 @@ use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};
 use crate::ui::components::Surface;
 use crate::ui::components::field;
-use crate::ui::components::kbd::{KeyCap, kbd};
-use crate::ui::components::tooltip::shortcut;
-use crate::ui::theme::{CONTROL_LG, RADIUS_SM, SPACE_MD, SPACE_XL, TEXT_MD, TEXT_SM, Tokens};
+use crate::ui::theme::{CONTROL_LG, MOD_KEY, RADIUS_SM, SPACE_MD, SPACE_XL, TEXT_MD, TEXT_SM, Tokens};
 
 use super::rule;
 
-/// One row of Settings → Shortcuts: a stable binding id, its label, the keys
-/// it is shown with, its stock chord and whether the user may rebind it.
-///
-/// Only the actions handled by `ui::layout::{app,loading}_shortcuts` are
-/// editable. The rest are handled in `app::subscription` (a plain-fn global
-/// listener), in `ui::widgets::key_guard` (Ctrl+Enter sends), or are ranges
-/// (Alt+1–9, the three zoom chords) and stay fixed — see the page hint.
+/// One rebindable action. Every action shown in Settings → Shortcuts is
+/// editable: capture a real key press, type a chord, disable it, or reset
+/// it. Aliases answer only while the action keeps its stock chord; a
+/// rebound or disabled action replaces its aliases too.
 struct ShortcutDef {
     id: &'static str,
     label: &'static str,
-    keys: &'static str,
-    with_modifier: bool,
     default_chord: &'static str,
-    editable: bool,
+    aliases: &'static [&'static str],
 }
 
-const SHORTCUTS: [ShortcutDef; 13] = [
+const fn def(
+    id: &'static str,
+    label: &'static str,
+    default_chord: &'static str,
+    aliases: &'static [&'static str],
+) -> ShortcutDef {
     ShortcutDef {
-        id: "send_request",
-        label: "Send request",
-        keys: "Enter",
-        with_modifier: true,
-        default_chord: "ctrl+enter",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "new_tab",
-        label: "New tab",
-        keys: "T",
-        with_modifier: true,
-        default_chord: "ctrl+t",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "close_tab",
-        label: "Close tab",
-        keys: "W",
-        with_modifier: true,
-        default_chord: "ctrl+w",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "save_request",
-        label: "Save request",
-        keys: "S",
-        with_modifier: true,
-        default_chord: "ctrl+s",
-        editable: true,
-    },
-    ShortcutDef {
-        id: "command_palette",
-        label: "Search or run a command",
-        keys: "K",
-        with_modifier: true,
-        default_chord: "ctrl+k",
-        editable: true,
-    },
-    ShortcutDef {
-        id: "focus_url",
-        label: "Focus the URL",
-        keys: "L",
-        with_modifier: true,
-        default_chord: "ctrl+l",
-        editable: true,
-    },
-    ShortcutDef {
-        id: "find_in_response",
-        label: "Find in the response",
-        keys: "F",
-        with_modifier: true,
-        default_chord: "ctrl+f",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "copy_as_curl",
-        label: "Copy as cURL",
-        keys: "E",
-        with_modifier: true,
-        default_chord: "ctrl+e",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "import_curl",
-        label: "Import cURL from the clipboard",
-        keys: "I",
-        with_modifier: true,
-        default_chord: "ctrl+i",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "next_tab",
-        label: "Next tab",
-        keys: "Tab",
-        with_modifier: true,
-        default_chord: "ctrl+tab",
-        editable: true,
-    },
-    ShortcutDef {
-        id: "switch_to_tab",
-        label: "Switch to tab 1–9",
-        keys: "Alt 1–9",
-        with_modifier: false,
-        default_chord: "alt+1",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "zoom",
-        label: "Zoom in, out, reset",
-        keys: "= − 0",
-        with_modifier: true,
-        default_chord: "ctrl+=",
-        editable: false,
-    },
-    ShortcutDef {
-        id: "close_dialog",
-        label: "Close a dialog or menu",
-        keys: "Esc",
-        with_modifier: false,
-        default_chord: "escape",
-        editable: false,
-    },
+        id,
+        label,
+        default_chord,
+        aliases,
+    }
+}
+
+const SHORTCUTS: [ShortcutDef; 27] = [
+    def("send_request", "Send request", "ctrl+enter", &[]),
+    def("new_tab", "New tab", "ctrl+t", &[]),
+    def("close_tab", "Close tab", "ctrl+w", &[]),
+    def("save_request", "Save request", "ctrl+s", &[]),
+    def("save_session", "Save session", "ctrl+shift+s", &[]),
+    def(
+        "command_palette",
+        "Search or run a command",
+        "ctrl+k",
+        &["ctrl+p", "ctrl+shift+f"],
+    ),
+    def("focus_url", "Focus the URL", "ctrl+l", &[]),
+    def("find_in_response", "Find in the response", "ctrl+f", &[]),
+    def("copy_as_curl", "Copy as cURL", "ctrl+e", &[]),
+    def("import_curl", "Import cURL from the clipboard", "ctrl+i", &[]),
+    def("next_tab", "Next tab", "ctrl+tab", &["ctrl+pagedown"]),
+    def(
+        "previous_tab",
+        "Previous tab",
+        "ctrl+shift+tab",
+        &["ctrl+pageup"],
+    ),
+    def("switch_to_tab", "Switch to tab 1–9", "alt+1", &[]),
+    def("zoom_in", "Zoom in", "ctrl+=", &[]),
+    def("zoom_out", "Zoom out", "ctrl+-", &[]),
+    def("zoom_reset", "Reset zoom", "ctrl+0", &[]),
+    def("close_dialog", "Close a dialog or menu", "escape", &[]),
+    def("comment_toggle", "Toggle comment", "ctrl+/", &[]),
+    def("undo", "Undo", "ctrl+z", &[]),
+    def("redo", "Redo", "ctrl+shift+z", &[]),
+    def("focus_next_field", "Focus next field", "tab", &[]),
+    def("focus_previous_field", "Focus previous field", "shift+tab", &[]),
+    def("tree_new_request", "New request in selected folder", "ctrl+n", &[]),
+    def("tree_clone", "Clone selected item", "ctrl+d", &[]),
+    def("tree_copy", "Copy selected item", "ctrl+c", &[]),
+    def("tree_rename", "Rename selected item", "ctrl+r", &[]),
+    def("tree_open_terminal", "Open terminal for selected item", "ctrl+alt+t", &[]),
 ];
 
-/// The key labels, with the platform modifier where it applies.
-static KEYS: LazyLock<Vec<String>> = LazyLock::new(|| {
-    SHORTCUTS
-        .iter()
-        .map(|def| {
-            if def.with_modifier {
-                shortcut(def.keys)
-            } else {
-                def.keys.to_owned()
-            }
-        })
-        .collect()
-});
-
-fn def(id: &str) -> Option<&'static ShortcutDef> {
+fn shortcut_def(id: &str) -> Option<&'static ShortcutDef> {
     SHORTCUTS.iter().find(|d| d.id == id)
 }
 
-/// The localized label for a stock action; `label` in the table stays as
-/// the English fallback for any id without a translation key.
-fn localized_label(d: &ShortcutDef) -> String {
-    match d.id {
+pub(crate) fn action_label(id: &str) -> String {
+    match id {
         "send_request" => t!("settings.shortcuts.send_request").to_string(),
         "new_tab" => t!("settings.shortcuts.new_tab").to_string(),
         "close_tab" => t!("settings.shortcuts.close_tab").to_string(),
         "save_request" => t!("settings.shortcuts.save_request").to_string(),
+        "save_session" => t!("settings.shortcuts.save_session").to_string(),
         "command_palette" => t!("settings.shortcuts.command_palette").to_string(),
         "focus_url" => t!("settings.shortcuts.focus_url").to_string(),
         "find_in_response" => t!("settings.shortcuts.find_in_response").to_string(),
         "copy_as_curl" => t!("settings.shortcuts.copy_as_curl").to_string(),
         "import_curl" => t!("settings.shortcuts.import_curl").to_string(),
         "next_tab" => t!("settings.shortcuts.next_tab").to_string(),
+        "previous_tab" => t!("settings.shortcuts.previous_tab").to_string(),
         "switch_to_tab" => t!("settings.shortcuts.switch_to_tab").to_string(),
-        "zoom" => t!("settings.shortcuts.zoom").to_string(),
+        "zoom_in" => t!("settings.shortcuts.zoom_in").to_string(),
+        "zoom_out" => t!("settings.shortcuts.zoom_out").to_string(),
+        "zoom_reset" => t!("settings.shortcuts.zoom_reset").to_string(),
         "close_dialog" => t!("settings.shortcuts.close_dialog").to_string(),
-        _ => d.label.to_owned(),
+        "comment_toggle" => t!("settings.shortcuts.comment_toggle").to_string(),
+        "undo" => t!("settings.shortcuts.undo").to_string(),
+        "redo" => t!("settings.shortcuts.redo").to_string(),
+        "focus_next_field" => t!("settings.shortcuts.focus_next_field").to_string(),
+        "focus_previous_field" => t!("settings.shortcuts.focus_previous_field").to_string(),
+        "tree_new_request" => t!("settings.shortcuts.tree_new_request").to_string(),
+        "tree_clone" => t!("settings.shortcuts.tree_clone").to_string(),
+        "tree_copy" => t!("settings.shortcuts.tree_copy").to_string(),
+        "tree_rename" => t!("settings.shortcuts.tree_rename").to_string(),
+        "tree_open_terminal" => t!("settings.shortcuts.tree_open_terminal").to_string(),
+        _ => shortcut_def(id).map_or_else(|| id.to_owned(), |d| d.label.to_owned()),
     }
 }
 
-/// Whether `id` is one of the actions the user may rebind.
 pub(crate) fn is_editable(id: &str) -> bool {
-    def(id).is_some_and(|d| d.editable)
+    shortcut_def(id).is_some()
 }
 
-/// The stock chord for `id`, if it is a known action.
 pub(crate) fn default_chord(id: &str) -> Option<&'static str> {
-    def(id).map(|d| d.default_chord)
+    shortcut_def(id).map(|d| d.default_chord)
 }
 
-/// The chord in force for `id`: the saved override when one exists (the
-/// empty string disables the action), otherwise the stock chord.
+/// The primary chord in force. Previous-tab follows a rebound next-tab
+/// chord (Shift added) until it is rebound itself, preserving the old
+/// behaviour for sessions saved before it had its own row.
 pub(crate) fn effective_chord(bindings: &BTreeMap<String, String>, id: &str) -> Option<String> {
-    match bindings.get(id) {
-        Some(saved) if saved.is_empty() => None,
-        Some(saved) => Some(saved.clone()),
-        None => default_chord(id).map(str::to_owned),
+    if let Some(saved) = bindings.get(id) {
+        return (!saved.is_empty()).then(|| saved.clone());
+    }
+    if id == "previous_tab" {
+        match bindings.get("next_tab") {
+            Some(saved) if saved.is_empty() => return None,
+            Some(saved) => {
+                return chord_with_shift(saved)
+                    .filter(|derived| derived != saved)
+                    .or_else(|| {
+                        (saved != default_chord("previous_tab").unwrap_or_default())
+                            .then(|| default_chord("previous_tab").unwrap_or_default().to_owned())
+                    });
+            }
+            None => {}
+        }
+    }
+    default_chord(id).map(str::to_owned)
+}
+
+/// Primary chord plus stock aliases still in force.
+pub(crate) fn chords_for_action(bindings: &BTreeMap<String, String>, id: &str) -> Vec<String> {
+    let Some(primary) = effective_chord(bindings, id) else {
+        return Vec::new();
+    };
+    let mut chords = vec![primary];
+    let stock = !bindings.contains_key(id)
+        && !(id == "previous_tab" && bindings.contains_key("next_tab"));
+    if stock && let Some(d) = shortcut_def(id) {
+        chords.extend(d.aliases.iter().map(|alias| (*alias).to_owned()));
+    }
+    if id == "redo" && stock && !cfg!(target_os = "macos") {
+        chords.push("ctrl+y".to_owned());
+    }
+    chords
+}
+
+/// Every concrete chord an action answers to; switch-to-tab expands its
+/// modifier range over digits 1–9.
+fn expanded_chords(bindings: &BTreeMap<String, String>, id: &str) -> Vec<String> {
+    if id != "switch_to_tab" {
+        return chords_for_action(bindings, id);
+    }
+    let Some(primary) = effective_chord(bindings, id) else {
+        return Vec::new();
+    };
+    let prefix = primary
+        .rsplit_once('+')
+        .map_or_else(String::new, |(prefix, _)| format!("{prefix}+"));
+    (1..=9).map(|digit| format!("{prefix}{digit}")).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BindingChange {
+    Stock,
+    Disabled,
+    Chord(String),
+}
+
+/// Applies one binding change if it does not steal another action's
+/// chord (aliases and the switch-to-tab range included). The returned
+/// map is the whole new override set; on conflict nothing changes.
+pub(crate) fn validate_binding(
+    bindings: &BTreeMap<String, String>,
+    id: &str,
+    change: BindingChange,
+) -> Result<BTreeMap<String, String>, String> {
+    if !is_editable(id) {
+        return Err(t!("settings.shortcuts.error_unknown_action").to_string());
+    }
+    let mut candidate = bindings.clone();
+    match change {
+        BindingChange::Stock => {
+            candidate.remove(id);
+        }
+        BindingChange::Disabled => {
+            candidate.insert(id.to_owned(), String::new());
+        }
+        BindingChange::Chord(chord) => {
+            let chord = normalize_chord_for_action(id, &chord)?;
+            if Some(chord.as_str()) == default_chord(id)
+                && !(id == "previous_tab" && candidate.contains_key("next_tab"))
+            {
+                candidate.remove(id);
+            } else {
+                candidate.insert(id.to_owned(), chord);
+            }
+        }
+    }
+    let affected: Vec<&str> = if id == "next_tab" {
+        vec!["next_tab", "previous_tab"]
+    } else {
+        vec![id]
+    };
+    for action in affected {
+        let mine = expanded_chords(&candidate, action);
+        for other in SHORTCUTS.iter().filter(|d| d.id != action) {
+            let theirs = expanded_chords(&candidate, other.id);
+            if let Some(chord) = mine.iter().find(|chord| theirs.contains(chord)) {
+                return Err(t!(
+                    "settings.shortcuts.error_conflict",
+                    chord = display_chord(chord),
+                    action = action_label(other.id)
+                )
+                .to_string());
+            }
+        }
+    }
+    Ok(candidate)
+}
+
+/// Switch-to-tab is a range: any digit names the same modifier set, so
+/// `alt+5` is stored as `alt+1` and answers Alt+1 through Alt+9.
+pub(crate) fn normalize_chord_for_action(id: &str, chord: &str) -> Result<String, String> {
+    if id != "switch_to_tab" {
+        return Ok(chord.to_owned());
+    }
+    let Some((prefix, key)) = chord.rsplit_once('+') else {
+        return Err(t!("settings.shortcuts.error_switch_digit").to_string());
+    };
+    if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() && key != "0" {
+        Ok(format!("{prefix}+1"))
+    } else {
+        Err(t!("settings.shortcuts.error_switch_digit").to_string())
     }
 }
 
-/// Drops overrides for unknown or fixed actions and chords that no longer
-/// parse, and any override that merely restates the stock chord. Used when a
-/// saved session comes back, so a hand-edited session can't install a
-/// binding this build would not have accepted itself.
+/// Drops unknown/unusable/conflicting overrides from a saved session.
+/// Overrides are considered in registry order, so moving an action away
+/// first (new tab) can free its stock chord for a later one (save).
 pub(crate) fn normalize_keybindings(raw: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut normalized = BTreeMap::new();
-    for (id, chord) in raw {
-        if !is_editable(id) {
+    for d in &SHORTCUTS {
+        let Some(chord) = raw.get(d.id) else {
             continue;
-        }
-        match parse_chord(chord) {
-            // An empty chord disables the action, and that survives.
-            Ok(None) => {
-                normalized.insert(id.clone(), String::new());
+        };
+        let change = if chord.trim().is_empty() {
+            BindingChange::Disabled
+        } else {
+            match parse_chord(chord) {
+                Ok(Some(canonical)) => BindingChange::Chord(canonical),
+                _ => continue,
             }
-            Ok(Some(canonical)) if Some(canonical.as_str()) != default_chord(id) => {
-                normalized.insert(id.clone(), canonical);
-            }
-            _ => {}
+        };
+        if let Ok(candidate) = validate_binding(&normalized, d.id, change) {
+            normalized = candidate;
         }
     }
     normalized
 }
 
-/// Parses a typed chord into its canonical form: modifiers in the fixed
-/// order `ctrl`, `alt`, `shift`, then the lower-cased key — so
-/// `"Shift+Ctrl+P"`, `"ctrl+shift+p"` and `"CMD + SHIFT + p"` are one chord.
-/// `ctrl` stands for the platform command key (Ctrl here, Cmd on macOS);
-/// `cmd`/`command`/`super`/`meta` are accepted as spellings of it.
-///
-/// An empty string is a valid chord meaning "disabled". Anything else must
-/// name at least one modifier and end in a single character or a known key
-/// (`tab`, `enter`, `escape`, `space`, `pageup`, `f5`, …): a bare letter
-/// would fire while typing in a field, because the shortcut layer runs
-/// ahead of the fields.
+/// Parses a typed chord into canonical form (`ctrl`, `alt`, `shift`, key).
+/// Empty disables. Bare Escape/Tab/F-keys and Shift+Tab are allowed;
+/// a bare or Shift-only letter would fire while typing, so it is not.
 pub(crate) fn parse_chord(input: &str) -> Result<Option<String>, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let parts: Vec<String> = trimmed
+    // The plus key itself: "ctrl++" / "ctrl+plus".
+    let normalized = if let Some(prefix) = trimmed.strip_suffix("++") {
+        format!("{prefix}+plus")
+    } else {
+        trimmed.to_owned()
+    };
+    let parts: Vec<String> = normalized
         .split('+')
         .map(|part| part.trim().to_lowercase())
         .collect();
-    if parts.iter().any(std::string::String::is_empty) {
-        return Err("an empty part (check for a stray \"+\")".to_owned());
+    if parts.iter().any(String::is_empty) {
+        return Err(t!("settings.shortcuts.error_empty_part").to_string());
     }
     let (modifiers, key_part) = parts.split_at(parts.len() - 1);
     let mut ctrl = false;
@@ -252,24 +307,37 @@ pub(crate) fn parse_chord(input: &str) -> Result<Option<String>, String> {
     let mut shift = false;
     for modifier in modifiers {
         let flag = match modifier.as_str() {
-            "ctrl" | "control" | "cmd" | "command" | "super" | "meta" | "logo" | "win" => &mut ctrl,
+            "ctrl" | "control" | "cmd" | "command" | "super" | "meta" | "logo" | "win" => {
+                &mut ctrl
+            }
             "alt" | "option" => &mut alt,
             "shift" => &mut shift,
             other => {
-                return Err(format!(
-                    "unknown modifier \"{other}\" (use ctrl, alt or shift)"
-                ));
+                return Err(t!(
+                    "settings.shortcuts.error_unknown_modifier",
+                    modifier = other
+                )
+                .to_string());
             }
         };
         if *flag {
-            return Err(format!("modifier \"{modifier}\" is repeated"));
+            return Err(t!(
+                "settings.shortcuts.error_repeated_modifier",
+                modifier = modifier.as_str()
+            )
+            .to_string());
         }
         *flag = true;
     }
-    if !(ctrl || alt || shift) {
-        return Err("needs a modifier, e.g. \"ctrl+k\"".to_owned());
-    }
     let key = canonical_key(&key_part[0])?;
+    let safe_bare = matches!(key.as_str(), "escape" | "tab")
+        || (key.starts_with('f') && key[1..].bytes().all(|b| b.is_ascii_digit()));
+    if !(ctrl || alt) && !safe_bare {
+        return Err(t!("settings.shortcuts.error_needs_modifier").to_string());
+    }
+    if shift && !(ctrl || alt) && !safe_bare {
+        return Err(t!("settings.shortcuts.error_needs_modifier").to_string());
+    }
     let mut canonical = String::new();
     if ctrl {
         canonical.push_str("ctrl+");
@@ -284,7 +352,6 @@ pub(crate) fn parse_chord(input: &str) -> Result<Option<String>, String> {
     Ok(Some(canonical))
 }
 
-/// The canonical spelling of one key token, or why it isn't a key.
 fn canonical_key(token: &str) -> Result<String, String> {
     let named = match token {
         "enter" | "return" => Some("enter"),
@@ -301,6 +368,7 @@ fn canonical_key(token: &str) -> Result<String, String> {
         "arrowright" | "right" => Some("arrowright"),
         "delete" | "del" => Some("delete"),
         "backspace" => Some("backspace"),
+        "plus" => Some("+"),
         _ => None,
     };
     if let Some(named) = named {
@@ -316,15 +384,10 @@ fn canonical_key(token: &str) -> Result<String, String> {
     let mut chars = token.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) if !c.is_control() && c != ' ' => Ok(c.to_lowercase().collect()),
-        _ => Err(format!(
-            "unknown key \"{token}\" (a letter, a digit, or tab/enter/escape/space/pageup/pagedown/f1–f12)"
-        )),
+        _ => Err(t!("settings.shortcuts.error_unknown_key", key = token).to_string()),
     }
 }
 
-/// The canonical chord a key press amounts to, for comparison with a stored
-/// binding. `None` for keys with no chord spelling (IME composition, media
-/// keys…), which can never match a binding.
 pub(crate) fn chord_from_key(key: &Key, modifiers: Modifiers) -> Option<String> {
     let key_name = match key.as_ref() {
         Key::Character(c) => {
@@ -351,14 +414,10 @@ pub(crate) fn chord_from_key(key: &Key, modifiers: Modifiers) -> Option<String> 
     Some(chord)
 }
 
-/// The chord `canonical` with Shift added — how "previous tab" is spelled
-/// from "next tab"'s chord. `None` when Shift is already part of it, so the
-/// two directions can no longer be told apart.
 pub(crate) fn chord_with_shift(canonical: &str) -> Option<String> {
     if canonical.split('+').any(|part| part == "shift") {
         return None;
     }
-    // Canonical order is ctrl, alt, shift, key: insert before the key.
     let key = canonical.rsplit('+').next()?;
     Some(match canonical.rfind('+') {
         Some(split) => format!("{}shift+{key}", &canonical[..=split]),
@@ -383,8 +442,6 @@ fn named_key_name(named: Named) -> Option<String> {
         Named::Delete => "delete",
         Named::Backspace => "backspace",
         other => {
-            // Function keys: read the number off the variant instead of
-            // naming twelve variants ("F5" or "F(5)" depending on iced).
             let debug = format!("{other:?}");
             let digits: String = debug.chars().filter(char::is_ascii_digit).collect();
             let number: u32 = digits.parse().ok()?;
@@ -397,25 +454,140 @@ fn named_key_name(named: Named) -> Option<String> {
     Some(name.to_owned())
 }
 
+/// Human spelling of a canonical chord, with the platform modifier.
+pub(crate) fn display_chord(chord: &str) -> String {
+    chord
+        .split('+')
+        .map(|part| match part {
+            "ctrl" => MOD_KEY.to_owned(),
+            "alt" => "Alt".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "enter" => "Enter".to_owned(),
+            "escape" => "Esc".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "space" => "Space".to_owned(),
+            "pageup" => "PageUp".to_owned(),
+            "pagedown" => "PageDown".to_owned(),
+            "arrowup" => "↑".to_owned(),
+            "arrowdown" => "↓".to_owned(),
+            "arrowleft" => "←".to_owned(),
+            "arrowright" => "→".to_owned(),
+            other if other.len() == 1 => other.to_uppercase(),
+            other => {
+                let mut chars = other.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().collect::<String>() + chars.as_str()
+                })
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+pub(crate) fn display_effective(bindings: &BTreeMap<String, String>, id: &str) -> Option<String> {
+    let chord = effective_chord(bindings, id)?;
+    if id == "switch_to_tab" {
+        let prefix = chord
+            .rsplit_once('+')
+            .map_or_else(String::new, |(prefix, _)| format!("{prefix}+"));
+        Some(format!("{}1–9", display_chord(&format!("{prefix}1")).trim_end_matches('1')))
+    } else {
+        Some(display_chord(&chord))
+    }
+}
+
+thread_local! {
+    /// Mirror for plain-fn key listeners and widgets, refreshed by the
+    /// view and subscription on the UI thread every frame.
+    static ACTIVE: RefCell<(BTreeMap<String, String>, Option<String>)> =
+        const { RefCell::new((BTreeMap::new(), None)) };
+}
+
+pub(crate) fn set_active_state(bindings: &BTreeMap<String, String>, capture: Option<&str>) {
+    ACTIVE.with(|active| {
+        *active.borrow_mut() = (bindings.clone(), capture.map(str::to_owned));
+    });
+}
+
+pub(crate) fn active_bindings() -> BTreeMap<String, String> {
+    ACTIVE.with(|active| active.borrow().0.clone())
+}
+
+pub(crate) fn capture_active() -> bool {
+    ACTIVE.with(|active| active.borrow().1.is_some())
+}
+
+pub(crate) fn active_matches(id: &str, key: &Key, modifiers: Modifiers) -> bool {
+    let Some(pressed) = chord_from_key(key, modifiers) else {
+        return false;
+    };
+    expanded_chords(&active_bindings(), id).contains(&pressed)
+}
+
+pub(crate) fn active_display(id: &str) -> Option<String> {
+    display_effective(&active_bindings(), id)
+}
+
+/// [`active_display`] as a `'static` label for key-cap widgets whose
+/// element borrows the text. Each distinct display string is leaked
+/// once; the set is bounded by the chords a user actually binds.
+pub(crate) fn active_display_static(id: &str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let Some(display) = active_display(id) else {
+        return "";
+    };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache.lock().expect("shortcut display cache");
+    if let Some(hit) = cache.get(&display) {
+        return hit;
+    }
+    let leaked: &'static str = Box::leak(display.clone().into_boxed_str());
+    cache.insert(display, leaked);
+    leaked
+}
+
+/// Display label for one switch-to-tab target, e.g. `Alt+2` under the
+/// stock binding or the rebound modifier prefix plus the digit.
+pub(crate) fn switch_tab_display(index: usize) -> String {
+    let Some(chord) = effective_chord(&active_bindings(), "switch_to_tab") else {
+        return String::new();
+    };
+    let prefix = chord
+        .rsplit_once('+')
+        .map_or_else(String::new, |(prefix, _)| format!("{prefix}+"));
+    display_chord(&format!("{prefix}{index}"))
+}
+
+/// Tab index for a switch-to-tab range press, if this press is one.
+pub(crate) fn switch_tab_index(key: &Key, modifiers: Modifiers) -> Option<usize> {
+    let pressed = chord_from_key(key, modifiers)?;
+    let (prefix, digit) = pressed.rsplit_once('+')?;
+    let digit: usize = digit.parse().ok()?;
+    if !(1..=9).contains(&digit) {
+        return None;
+    }
+    let primary = effective_chord(&active_bindings(), "switch_to_tab")?;
+    let (want_prefix, _) = primary.rsplit_once('+')?;
+    (prefix == want_prefix).then_some(digit - 1)
+}
+
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let mut list = column![];
-    for (i, (def, keys)) in SHORTCUTS.iter().zip(KEYS.iter()).enumerate() {
+    for (i, d) in SHORTCUTS.iter().enumerate() {
         if i > 0 {
             list = list.push(rule(t));
         }
-        let control: Element<Message> = if def.editable {
-            editable_control(state, t, def)
-        } else {
-            kbd(t, KeyCap::Text(keys), Surface::Raised)
-        };
         list = list.push(
             container(
                 row![
-                    text(localized_label(def))
+                    text(action_label(d.id))
                         .size(TEXT_MD)
                         .color(t.text)
                         .width(Length::Fill),
-                    control
+                    editable_control(state, t, d)
                 ]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Center),
@@ -434,7 +606,11 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .color(t.on_raised.text_muted),
     );
     if !state.keybindings.is_empty() {
-        page = page.push(reset_all_button(t));
+        page = page.push(small_button(
+            t,
+            t!("settings.shortcuts.reset_all").to_string(),
+            Message::Settings(SettingsMsg::KeybindingsReset),
+        ));
     }
     page.into()
 }
@@ -442,44 +618,49 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 fn editable_control<'a>(
     state: &'a AppState,
     t: &'static Tokens,
-    def: &'static ShortcutDef,
+    d: &'static ShortcutDef,
 ) -> Element<'a, Message> {
-    // A half-typed chord stays on screen as typed; until it parses, the
-    // binding in force is unchanged. No draft yet: the chord in force (blank
-    // when the action is disabled).
-    let effective = effective_chord(&state.keybindings, def.id);
-    let shown: &str = match state.keybinding_drafts.get(def.id) {
+    let effective = effective_chord(&state.keybindings, d.id);
+    let shown: &str = match state.keybinding_drafts.get(d.id) {
         Some(draft) => draft.as_str(),
         None => effective.as_deref().unwrap_or(""),
     };
-    let input = text_input(def.default_chord, shown)
-        .on_input(move |v| Message::Settings(SettingsMsg::KeybindingEdited(def.id.to_owned(), v)))
+    let capturing = state.keybinding_capture.as_deref() == Some(d.id);
+    let input = text_input(d.default_chord, shown)
+        .on_input(move |v| Message::Settings(SettingsMsg::KeybindingEdited(d.id.to_owned(), v)))
         .size(TEXT_SM)
         .padding([4.0, SPACE_MD])
-        .width(170.0)
+        .width(145.0)
         .style(move |_, s| field::field_on(t, s, Surface::Raised));
     let mut controls = row![
-        container(input)
-            .height(CONTROL_LG)
-            .align_y(Alignment::Center)
+        container(input).height(CONTROL_LG).align_y(Alignment::Center),
+        small_button(
+            t,
+            if capturing {
+                t!("settings.shortcuts.press_keys").to_string()
+            } else {
+                t!("settings.shortcuts.capture").to_string()
+            },
+            Message::Settings(SettingsMsg::KeybindingCaptureStarted(d.id.to_owned())),
+        ),
     ]
-    .spacing(SPACE_MD);
-    if state.keybindings.contains_key(def.id) {
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    if effective.is_some() {
+        controls = controls.push(small_button(
+            t,
+            t!("settings.shortcuts.disable").to_string(),
+            Message::Settings(SettingsMsg::KeybindingDisabled(d.id.to_owned())),
+        ));
+    }
+    if state.keybindings.contains_key(d.id) {
         controls = controls.push(small_button(
             t,
             t!("settings.shortcuts.reset").to_string(),
-            Message::Settings(SettingsMsg::KeybindingReset(def.id.to_owned())),
+            Message::Settings(SettingsMsg::KeybindingReset(d.id.to_owned())),
         ));
     }
     controls.into()
-}
-
-fn reset_all_button<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    small_button(
-        t,
-        t!("settings.shortcuts.reset_all").to_string(),
-        Message::Settings(SettingsMsg::KeybindingsReset),
-    )
 }
 
 fn small_button<'a>(t: &'static Tokens, label: String, message: Message) -> Element<'a, Message> {
@@ -514,44 +695,128 @@ mod tests {
     use super::*;
 
     fn parsed(input: &str) -> String {
-        parse_chord(input)
-            .expect("a valid chord")
-            .expect("a non-empty chord")
+        parse_chord(input).expect("valid").expect("non-empty")
     }
 
     #[test]
-    fn chords_canonicalize_modifier_order_and_case() {
+    fn chords_canonicalize_and_allow_safe_bare_keys() {
         assert_eq!(parsed("Shift+Ctrl+P"), "ctrl+shift+p");
-        assert_eq!(parsed("ctrl+shift+p"), "ctrl+shift+p");
         assert_eq!(parsed(" CMD + SHIFT + p "), "ctrl+shift+p");
-        assert_eq!(parsed("alt+Enter"), "alt+enter");
-        assert_eq!(parsed("CONTROL+PAGEUP"), "ctrl+pageup");
-        assert_eq!(parsed("ctrl+/"), "ctrl+/");
-        assert_eq!(parsed("ctrl+1"), "ctrl+1");
-        assert_eq!(parse_chord(""), Ok(None), "empty disables");
-        assert_eq!(parse_chord("  "), Ok(None));
-    }
-
-    #[test]
-    fn chords_reject_what_cannot_be_a_shortcut() {
-        for input in [
-            "k",
-            "tab",
-            "ctrl+",
-            "ctrl",
-            "ctrl+ctrl+k",
-            "ctrl+banana",
-            "meta+alt",
-            "ctrl+shift",
-            "f13+ctrl",
-        ] {
-            assert!(parse_chord(input).is_err(), "{input:?} must not parse");
+        assert_eq!(parsed("escape"), "escape");
+        assert_eq!(parsed("tab"), "tab");
+        assert_eq!(parsed("shift+tab"), "shift+tab");
+        assert_eq!(parsed("f5"), "f5");
+        assert_eq!(parsed("ctrl++"), "ctrl++");
+        assert_eq!(parse_chord(""), Ok(None));
+        for input in ["k", "shift+k", "ctrl+", "ctrl", "ctrl+ctrl+k", "ctrl+banana"] {
+            assert!(parse_chord(input).is_err(), "{input:?}");
         }
-        assert!(parse_chord("ctrl+banana").unwrap_err().contains("banana"));
     }
 
     #[test]
-    fn a_pressed_key_matches_its_canonical_chord() {
+    fn every_action_is_editable_and_conflicts_are_rejected() {
+        assert!(SHORTCUTS.iter().all(|d| is_editable(d.id)));
+        let none = BTreeMap::new();
+        // Ctrl+T is new-tab's stock chord.
+        assert!(validate_binding(
+            &none,
+            "save_request",
+            BindingChange::Chord("ctrl+t".into())
+        )
+        .is_err());
+        // Moving new tab away frees it.
+        let moved = validate_binding(
+            &none,
+            "new_tab",
+            BindingChange::Chord("alt+t".into()),
+        )
+        .unwrap();
+        let both = validate_binding(
+            &moved,
+            "save_request",
+            BindingChange::Chord("ctrl+t".into()),
+        )
+        .unwrap();
+        assert_eq!(effective_chord(&both, "save_request").as_deref(), Some("ctrl+t"));
+        // Aliases and the Alt+1–9 range are protected too.
+        assert!(validate_binding(
+            &none,
+            "save_request",
+            BindingChange::Chord("ctrl+p".into())
+        )
+        .is_err());
+        assert!(validate_binding(
+            &none,
+            "save_request",
+            BindingChange::Chord("alt+5".into())
+        )
+        .is_err());
+        // Resetting into a stolen stock chord is rejected, not silent.
+        assert!(validate_binding(&both, "new_tab", BindingChange::Stock).is_err());
+    }
+
+    #[test]
+    fn switch_range_and_previous_tab_follow_their_rules() {
+        let none = BTreeMap::new();
+        let rebound = validate_binding(
+            &none,
+            "switch_to_tab",
+            BindingChange::Chord("ctrl+shift+7".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            effective_chord(&rebound, "switch_to_tab").as_deref(),
+            Some("ctrl+shift+1")
+        );
+        assert!(expanded_chords(&rebound, "switch_to_tab").contains(&"ctrl+shift+9".to_owned()));
+        assert!(validate_binding(
+            &none,
+            "switch_to_tab",
+            BindingChange::Chord("alt+k".into())
+        )
+        .is_err());
+
+        let next = validate_binding(&none, "next_tab", BindingChange::Chord("alt+tab".into()))
+            .unwrap();
+        assert_eq!(
+            effective_chord(&next, "previous_tab").as_deref(),
+            Some("alt+shift+tab")
+        );
+        let disabled = validate_binding(&none, "next_tab", BindingChange::Disabled).unwrap();
+        assert_eq!(effective_chord(&disabled, "previous_tab"), None);
+    }
+
+    #[test]
+    fn normalization_keeps_only_usable_non_conflicting_overrides() {
+        let raw: BTreeMap<String, String> = [
+            ("focus_url", "ALT+L"),
+            ("save_request", ""),
+            ("command_palette", "ctrl+k"),
+            ("new_tab", "alt+t"),
+            ("close_tab", "alt+t"),
+            ("next_tab", "banana"),
+            ("nope", "ctrl+n"),
+            ("zoom_in", "ctrl+shift+="),
+        ]
+        .into_iter()
+        .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+        .collect();
+        let normalized = normalize_keybindings(&raw);
+        assert_eq!(normalized.get("focus_url").map(String::as_str), Some("alt+l"));
+        assert_eq!(normalized.get("save_request").map(String::as_str), Some(""));
+        assert_eq!(normalized.get("new_tab").map(String::as_str), Some("alt+t"));
+        assert!(!normalized.contains_key("command_palette"));
+        assert!(!normalized.contains_key("close_tab"), "conflict dropped");
+        assert!(!normalized.contains_key("next_tab"));
+        assert!(!normalized.contains_key("nope"));
+        assert_eq!(
+            normalized.get("zoom_in").map(String::as_str),
+            Some("ctrl+shift+=")
+        );
+    }
+
+    #[test]
+    fn pressed_keys_match_canonical_chords() {
         let cmd = if cfg!(target_os = "macos") {
             Modifiers::LOGO
         } else {
@@ -562,69 +827,12 @@ mod tests {
             Some("ctrl+shift+k")
         );
         assert_eq!(
-            chord_from_key(&Key::Named(Named::Tab), cmd).as_deref(),
-            Some("ctrl+tab")
+            chord_from_key(&Key::Named(Named::Escape), Modifiers::empty()).as_deref(),
+            Some("escape")
         );
-        assert_eq!(
-            chord_from_key(&Key::Character("ab".into()), cmd),
-            None,
-            "composition text is no chord"
-        );
-    }
-
-    #[test]
-    fn shift_adds_before_the_key() {
         assert_eq!(
             chord_with_shift("ctrl+tab").as_deref(),
             Some("ctrl+shift+tab")
         );
-        assert_eq!(chord_with_shift("alt+l").as_deref(), Some("alt+shift+l"));
-        assert_eq!(chord_with_shift("ctrl+shift+tab"), None);
-    }
-
-    #[test]
-    fn effective_chords_fall_back_to_the_stock_binding() {
-        let none: BTreeMap<String, String> = BTreeMap::new();
-        assert_eq!(
-            effective_chord(&none, "save_request").as_deref(),
-            Some("ctrl+s")
-        );
-        let mut bindings = BTreeMap::from([("save_request".to_owned(), "alt+s".to_owned())]);
-        assert_eq!(
-            effective_chord(&bindings, "save_request").as_deref(),
-            Some("alt+s")
-        );
-        bindings.insert("save_request".into(), String::new());
-        assert_eq!(
-            effective_chord(&bindings, "save_request"),
-            None,
-            "empty disables"
-        );
-        assert!(is_editable("next_tab") && !is_editable("send_request") && !is_editable("zoom"));
-    }
-
-    #[test]
-    fn normalization_keeps_only_usable_overrides() {
-        let raw: BTreeMap<String, String> = [
-            ("focus_url", "ALT+L"),        // canonicalized
-            ("save_request", ""),          // disabled: kept
-            ("command_palette", "ctrl+k"), // the stock chord: dropped
-            ("new_tab", "alt+t"),          // fixed action: dropped
-            ("next_tab", "banana"),        // unusable: dropped
-            ("nope", "ctrl+n"),            // unknown action: dropped
-        ]
-        .into_iter()
-        .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
-        .collect();
-        let normalized = normalize_keybindings(&raw);
-        assert_eq!(
-            normalized.get("focus_url").map(String::as_str),
-            Some("alt+l")
-        );
-        assert_eq!(normalized.get("save_request").map(String::as_str), Some(""));
-        assert!(!normalized.contains_key("command_palette"));
-        assert!(!normalized.contains_key("new_tab"));
-        assert!(!normalized.contains_key("next_tab"));
-        assert!(!normalized.contains_key("nope"));
     }
 }

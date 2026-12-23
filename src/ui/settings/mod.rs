@@ -193,7 +193,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
             t,
             close,
             t!("settings.close").to_string(),
-            Some("Esc".to_owned())
+            crate::ui::settings::shortcuts::active_display("close_dialog")
         ),
     ]
     .align_y(Alignment::Center);
@@ -240,8 +240,8 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
 /// A titled section: a 13 px title, a muted description and its content.
 fn section<'a>(
     t: &'static Tokens,
-    title: impl iced::widget::text::IntoFragment<'a>,
-    description: impl iced::widget::text::IntoFragment<'a>,
+    title: impl Into<String>,
+    description: impl Into<String>,
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     column![
@@ -254,22 +254,16 @@ fn section<'a>(
 }
 
 /// 13/20 body text.
-fn body_text<'a>(
-    t: &'static Tokens,
-    s: impl iced::widget::text::IntoFragment<'a>,
-) -> iced::widget::Text<'a> {
-    text(s)
+fn body_text<'a>(t: &'static Tokens, s: impl Into<String>) -> iced::widget::Text<'a> {
+    text(crate::i18n::tr_owned(&s.into()))
         .size(TEXT_MD)
         .line_height(line(LINE_MD))
         .color(t.text)
 }
 
 /// 12/18 muted text under a label.
-fn hint<'a>(
-    t: &'static Tokens,
-    s: impl iced::widget::text::IntoFragment<'a>,
-) -> iced::widget::Text<'a> {
-    text(s)
+fn hint<'a>(t: &'static Tokens, s: impl Into<String>) -> iced::widget::Text<'a> {
+    text(crate::i18n::tr_owned(&s.into()))
         .size(TEXT_SM)
         .line_height(line(LINE_SM))
         .color(t.on_raised.text_muted)
@@ -278,8 +272,8 @@ fn hint<'a>(
 /// A setting with its label and hint on the left and its control on the right.
 pub(crate) fn setting_row<'a>(
     t: &'static Tokens,
-    label: impl iced::widget::text::IntoFragment<'a>,
-    description: impl iced::widget::text::IntoFragment<'a>,
+    label: impl Into<String>,
+    description: impl Into<String>,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     row![

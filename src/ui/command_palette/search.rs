@@ -237,7 +237,7 @@ fn tabs(corpus: &Corpus<'_>, query: &str) -> Vec<Hit> {
             sub: tab.path.to_owned(),
             host: None,
             end: if tab.index < 9 {
-                End::Shortcut(format!("Alt {}", tab.index + 1))
+                End::Shortcut(crate::ui::settings::shortcuts::switch_tab_display(tab.index + 1))
             } else {
                 End::None
             },
@@ -299,7 +299,7 @@ fn commands(query: &str, browsing: bool) -> Vec<Hit> {
             group: Group::Commands,
             target: Target::Command(index),
             method: None,
-            label: command.label.to_owned(),
+            label: command.label_text().to_owned(),
             sub: String::new(),
             host: None,
             end: command.shortcut().map_or(End::None, End::Shortcut),
@@ -314,7 +314,7 @@ fn commands(query: &str, browsing: bool) -> Vec<Hit> {
     let ranked = COMMANDS
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| Some((rank(c.label, &[], query)?, i)))
+        .filter_map(|(i, c)| Some((rank(c.label_text(), &[], query)?, i)))
         .collect();
     best(ranked, Group::Commands.cap(false)).map(hit).collect()
 }
@@ -323,10 +323,10 @@ fn commands(query: &str, browsing: bool) -> Vec<Hit> {
 pub fn ago(elapsed_ms: i64) -> String {
     let minutes = elapsed_ms.max(0) / 60_000;
     match minutes {
-        0 => "just now".to_owned(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!("{} d ago", minutes / 1440),
+        0 => crate::i18n::tr("just now").to_owned(),
+        1..=59 => crate::i18n::tr_format("{count} min ago", &[("count", minutes.to_string())]),
+        60..=1439 => crate::i18n::tr_format("{count} h ago", &[("count", (minutes / 60).to_string())]),
+        _ => crate::i18n::tr_format("{count} d ago", &[("count", (minutes / 1440).to_string())]),
     }
 }
 

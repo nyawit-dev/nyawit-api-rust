@@ -71,7 +71,7 @@ impl<'a> Dialog<'a> {
                     t,
                     close,
                     t!("dialog.close").to_string(),
-                    Some("Esc".to_owned())
+                    crate::ui::settings::shortcuts::active_display("close_dialog")
                 )
             ]
             .align_y(Alignment::Center)
@@ -118,8 +118,8 @@ impl<'a> Dialog<'a> {
     }
 }
 
-fn title<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(s)
+fn title<'a>(t: &'a Tokens, s: impl Into<String>) -> Element<'a, Message> {
+    text(crate::i18n::tr_owned(&s.into()))
         .size(TEXT_XL)
         .line_height(line(LINE_LG))
         .font(UI_FONT_MEDIUM)
@@ -127,8 +127,8 @@ fn title<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Messa
         .into()
 }
 
-fn paragraph<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(s)
+fn paragraph<'a>(t: &'a Tokens, s: impl Into<String>) -> Element<'a, Message> {
+    text(crate::i18n::tr_owned(&s.into()))
         .size(TEXT_MD)
         .line_height(line(LINE_MD))
         .color(t.on_raised.text_muted)
@@ -139,9 +139,9 @@ fn paragraph<'a>(t: &'a Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, M
 // the localized `translated_label` in `locations.rs`.)
 
 /// A line of small text under a field: a hint, or what went wrong.
-fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
+fn note<'a>(s: impl Into<String>, color: Color) -> Element<'a, Message> {
     container(
-        text(s)
+        text(crate::i18n::tr_owned(&s.into()))
             .size(TEXT_SM)
             .line_height(line(LINE_SM))
             .color(color),
@@ -155,7 +155,7 @@ fn note<'a>(s: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message
 
 fn cancel<'a>(
     t: &'a Tokens,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     message: Message,
 ) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Secondary, Size::Large)
@@ -166,7 +166,7 @@ fn cancel<'a>(
 /// The primary action; disabled while `message` is `None`.
 fn confirm<'a>(
     t: &'a Tokens,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     message: impl Into<Option<Message>>,
 ) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Primary, Size::Large)
@@ -177,7 +177,7 @@ fn confirm<'a>(
 /// The confirming action of a destructive dialog.
 fn danger<'a>(
     t: &'a Tokens,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     message: Message,
 ) -> Element<'a, Message> {
     button_on(t, Surface::Raised, label, Variant::Danger, Size::Large)
@@ -612,7 +612,7 @@ pub(super) fn codegen_modal(state: &AppState) -> Element<'_, Message> {
         }
     }
     let interpolate = checkbox(!state.chrome.curl_keep_variables)
-        .label("Interpolate Variables")
+        .label(crate::i18n::tr("Interpolate Variables"))
         .on_toggle(|_| Message::Request(RequestMsg::CurlKeepVariablesToggled))
         .size(14)
         .spacing(SPACE_MD)
@@ -712,13 +712,14 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
         let fetch = (!form.url.trim().is_empty() && !form.fetching)
             .then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
         footer.push(confirm(t, t!("dialog.import_url").to_string(), fetch));
+        let import_key = crate::ui::settings::shortcuts::active_display("import_curl");
         column![
             option(
                 t,
                 icons::clipboard_paste(),
                 t!("dialog.import_paste_title").to_string(),
                 t!("dialog.import_paste_desc").to_string(),
-                Some(&IMPORT_KEY),
+                import_key.as_deref(),
                 Message::Request(RequestMsg::ImportFromClipboard),
             ),
             option(
@@ -761,8 +762,6 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
     .view(t)
 }
 
-static IMPORT_KEY: std::sync::LazyLock<String> =
-    std::sync::LazyLock::new(|| crate::ui::components::tooltip::shortcut("I"));
 
 /// Bruno's example dialogs: Save Response as Example (name and
 /// description, Create Example), Rename Example, and the Delete

@@ -196,7 +196,7 @@ fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         row![
             icons::search().size(ICON_LG).color(muted),
             field,
-            kbd(t, KeyCap::Text("Esc"), Surface::Raised)
+            kbd(t, KeyCap::Text(crate::ui::settings::shortcuts::active_display_static("close_dialog")), Surface::Raised)
         ]
         .spacing(SPACE_LG)
         .align_y(Alignment::Center),

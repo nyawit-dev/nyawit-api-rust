@@ -9,6 +9,7 @@ pub mod graphql_ws;
 pub mod grpc;
 pub mod large;
 pub mod oauth;
+pub mod proto;
 mod redirect;
 mod request;
 mod response;

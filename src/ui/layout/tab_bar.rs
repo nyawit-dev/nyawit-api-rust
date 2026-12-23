@@ -413,7 +413,7 @@ fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
             style.border.radius = RADIUS_XS.into();
             style
         });
-    tooltip(t, x, t!("layout.close").to_string(), Some(shortcut("W")))
+    tooltip(t, x, t!("layout.close").to_string(), crate::ui::settings::shortcuts::active_display("close_tab"))
 }
 
 /// The active tab is a canvas-colored card with side borders whose bottom
@@ -460,7 +460,7 @@ fn new_tab_button<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
             icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium)
                 .on_press(Message::Request(RequestMsg::NewTab)),
             t!("layout.new_request").to_string(),
-            Some(shortcut("T")),
+            crate::ui::settings::shortcuts::active_display("new_tab"),
         ),
         tooltip(
             t,
@@ -590,7 +590,7 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
             t,
             icon_button(t, icons::search(), IconSize::Medium).on_press(open),
             t!("layout.search_command").to_string(),
-            Some(shortcut("K")),
+            crate::ui::settings::shortcuts::active_display("command_palette"),
         );
     }
     let field = button(
@@ -598,7 +598,7 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
             container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
-            kbd(t, KeyCap::Text(PALETTE_KEYS), Surface::Canvas),
+            kbd(t, KeyCap::Text(crate::ui::settings::shortcuts::active_display_static("command_palette")), Surface::Canvas),
         ]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
@@ -621,10 +621,6 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
         .into()
 }
 
-#[cfg(target_os = "macos")]
-const PALETTE_KEYS: &str = "Cmd K";
-#[cfg(not(target_os = "macos"))]
-const PALETTE_KEYS: &str = "Ctrl K";
 
 #[cfg(test)]
 mod tests {

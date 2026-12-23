@@ -29,7 +29,8 @@ use serde_json::{Value, json};
 
 use nyawit_core::domain::{
     collection::{
-        Assertion, Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest,
+        Assertion, AuthDefaults, Collection, CollectionDefaults, ExampleRequest, ExampleResponse,
+        RequestExample, SavedRequest,
     },
     environment::AppEnvironment,
     group::{ImportedCollection, ImportedGroup},
@@ -1023,6 +1024,11 @@ pub fn import_yaml(text: &str) -> Result<ImportOutcome, String> {
         collection.docs = docs_text(field(&root, "docs"));
         collection.tags = info_tags(&info);
         collection.description = info_description(&info);
+        let mut root_defaults = defaults_of(&root, &mut warnings);
+        // Root variables live on the collection itself (existing layer).
+        root_defaults.variables.clear();
+        root_defaults.variable_descriptions.clear();
+        collection.defaults = root_defaults;
     }
 
     let environments = yaml_environments(&root);
@@ -1166,10 +1172,8 @@ impl YamlImporter {
         let id = uuid::Uuid::new_v4().to_string();
         let name = text_of(field(info, "name"));
         let defaults = field(item, "request").cloned().unwrap_or(Value::Null);
-        for (key, value) in variables(field(&defaults, "variables")) {
-            self.folder_variables.entry(key).or_insert(value);
-        }
         let inside = self.defaults(&defaults, item, inherited);
+        let folder_defaults = defaults_of(item, &mut self.warnings);
         let docs = docs_text(field(item, "docs"));
         let tags = info_tags(info);
         let description = info_description(info);
@@ -1186,6 +1190,7 @@ impl YamlImporter {
             docs,
             description,
             tags,
+            defaults: folder_defaults,
             requests,
             groups,
             id,
@@ -2188,26 +2193,25 @@ pub fn export_yaml_with_environments(
     if let Some(docs) = docs_object(&collection.collection.docs) {
         root["docs"] = docs;
     }
-    if !collection.collection.variables.is_empty() {
-        let variables: Vec<Value> = collection
-            .collection
-            .variables
-            .iter()
-            .map(|(name, value)| {
-                let secret =
-                    !options.include_secrets && is_credential_name(name) && is_secret_value(value);
-                let mut variable = if secret {
-                    json!({ "name": name, "secret": true })
-                } else {
-                    json!({ "name": name, "value": value })
-                };
-                if let Some(description) = collection.collection.variable_descriptions.get(name) {
-                    variable["description"] = json!(description);
+    {
+        // Credential-named collection variables blank like env secrets.
+        let mut variables = collection.collection.variables.clone();
+        if !options.include_secrets {
+            for (name, value) in &mut variables {
+                if is_credential_name(name) && is_secret_value(value) { value.clear(); }
+            }
+        }
+        let mut defaults = collection.collection.defaults.clone();
+        if !options.include_secrets {
+            for name in variables.iter().filter(|(_, v)| v.is_empty()).map(|(n, _)| n.clone()).collect::<Vec<_>>() {
+                if collection.collection.variables.get(&name).is_some_and(|v| !v.is_empty()) {
+                    defaults.secret_variables.entry(name).or_default();
                 }
-                variable
-            })
-            .collect();
-        root["request"] = json!({ "variables": variables });
+            }
+            variables.retain(|name, _| !defaults.secret_variables.contains_key(name)
+                || collection.collection.variables.get(name).is_none_or(|v| v.is_empty()));
+        }
+        defaults_into(&mut root, &defaults, &variables, &collection.collection.variable_descriptions);
     }
     if !environments.is_empty() {
         root["config"] = json!({
@@ -2250,6 +2254,123 @@ pub fn export_yaml_with_environments(
     serde_yaml_bw::to_string(&root).expect("plain data always serializes")
 }
 
+
+/// Collection/folder Settings defaults as Bruno YAML: headers/auth/vars in
+/// `request`, scripts/assertions in `runtime`, and the settings Bruno has
+/// no home for (presets, proxy, certificates, protobuf, secret names) in
+/// `extensions.nyawit`, which Bruno ignores. Secret values never write.
+pub fn defaults_into(owner: &mut Value, defaults: &CollectionDefaults, variables: &std::collections::BTreeMap<String, String>, descriptions: &std::collections::BTreeMap<String, String>) {
+    let mut request = json!({});
+    if !defaults.headers.is_empty() { request["headers"] = json!(yaml_rows(&defaults.headers)); }
+    if !defaults.auth.is_empty() {
+        let mut probe = SavedRequest::new_in(String::new(), String::new());
+        defaults.auth.apply_to(&mut probe);
+        request["auth"] = yaml_auth_value(&probe);
+    }
+    let mut vars: Vec<Value> = variables.iter().map(|(name, value)| {
+        let mut row = json!({ "name": name, "value": value });
+        if let Some(d) = descriptions.get(name) { row["description"] = json!(d); }
+        row
+    }).collect();
+    for name in defaults.secret_variables.keys() {
+        if !variables.contains_key(name) { vars.push(json!({ "name": name, "secret": true })); }
+    }
+    if !vars.is_empty() { request["variables"] = json!(vars); }
+    if request.as_object().is_some_and(|o| !o.is_empty()) { owner["request"] = request; }
+    let mut scripts = Vec::new();
+    if !defaults.pre_request_script.is_empty() { scripts.push(json!({ "type": "before-request", "code": defaults.pre_request_script })); }
+    if !defaults.test_script.is_empty() { scripts.push(json!({ "type": "tests", "code": defaults.test_script })); }
+    let assertions: Vec<Value> = defaults.assertions.iter().map(|a| {
+        let mut row = json!({ "expression": a.expression, "operator": a.operator });
+        if !a.value.is_empty() { row["value"] = json!(a.value); }
+        if !a.enabled { row["disabled"] = json!(true); }
+        row
+    }).collect();
+    if !scripts.is_empty() || !assertions.is_empty() {
+        let mut runtime = json!({});
+        if !scripts.is_empty() { runtime["scripts"] = json!(scripts); }
+        if !assertions.is_empty() { runtime["assertions"] = json!(assertions); }
+        owner["runtime"] = runtime;
+    }
+    let mut ext = json!({});
+    for (key, value) in [("presetMethod", &defaults.preset_method), ("presetUrl", &defaults.preset_url),
+        ("presetBodyType", &defaults.preset_body_type), ("proxyMode", &defaults.proxy_mode),
+        ("proxyUrl", &defaults.proxy_url), ("proxyNoProxy", &defaults.proxy_no_proxy),
+        ("clientCertPath", &defaults.client_cert_path), ("clientKeyPath", &defaults.client_key_path),
+        ("caCertPath", &defaults.ca_cert_path)] {
+        if !value.is_empty() { ext[key] = json!(value); }
+    }
+    if !defaults.proto_files.is_empty() { ext["protoFiles"] = json!(defaults.proto_files); }
+    if !defaults.proto_import_dirs.is_empty() { ext["protoImportDirs"] = json!(defaults.proto_import_dirs); }
+    if ext.as_object().is_some_and(|o| !o.is_empty()) {
+        if owner.get("extensions").is_none() { owner["extensions"] = json!({}); }
+        owner["extensions"]["nyawit"] = ext;
+    }
+}
+
+/// The inverse of [`defaults_into`] for one owner (collection root or
+/// folder). Variables are returned inside the defaults; the collection
+/// root's caller moves them to `Collection::variables`.
+pub fn defaults_of(owner: &Value, warnings: &mut Vec<String>) -> CollectionDefaults {
+    let request = field(owner, "request").cloned().unwrap_or(Value::Null);
+    let mut defaults = CollectionDefaults::default();
+    defaults.headers = rows(field(&request, "headers")).iter()
+        .map(|(k, v, e)| key_value(k, v, *e)).collect();
+    if let Some(auth) = field(&request, "auth") {
+        let name = text_of(field(owner, "info").and_then(|i| field(i, "name")));
+        if let Some(AuthSetting::Set(auth)) = yaml_auth(auth, &name, warnings) {
+            let mut probe = SavedRequest::new_in(String::new(), String::new());
+            auth.apply_to(&mut probe);
+            defaults.auth = AuthDefaults::from_request(&probe);
+        }
+    }
+    if let Some(Value::Array(vars)) = field(&request, "variables") {
+        for row in vars {
+            let name = text_of(field(row, "name").or_else(|| field(row, "key")));
+            if name.is_empty() { continue; }
+            if row.get("secret").and_then(Value::as_bool) == Some(true) {
+                defaults.secret_variables.entry(name).or_default();
+            } else {
+                defaults.variables.insert(name.clone(), text_of(field(row, "value")));
+                let desc = text_of(field(row, "description"));
+                if !desc.is_empty() { defaults.variable_descriptions.insert(name, desc); }
+            }
+        }
+    }
+    // Scripts beside the defaults (`runtime.scripts`) or inside them.
+    let mut importer = YamlImporter { collection_id: String::new(), warnings: Vec::new(), folder_variables: HashMap::new() };
+    for source in [owner, &request] {
+        let (pre, post) = importer.scripts(source, "");
+        if !pre.is_empty() && !defaults.pre_request_script.contains(&pre) {
+            defaults.pre_request_script = join_scripts(&[defaults.pre_request_script.clone()], &pre);
+        }
+        if !post.is_empty() && !defaults.test_script.contains(&post) {
+            defaults.test_script = join_scripts(&[defaults.test_script.clone()], &post);
+        }
+    }
+    warnings.append(&mut importer.warnings);
+    defaults.assertions = yaml_assertions(owner);
+    if let Some(ext) = field(owner, "extensions").and_then(|e| field(e, "nyawit")) {
+        let get = |k: &str| text_of(field(ext, k));
+        defaults.preset_method = get("presetMethod");
+        defaults.preset_url = get("presetUrl");
+        defaults.preset_body_type = get("presetBodyType");
+        defaults.proxy_mode = get("proxyMode");
+        defaults.proxy_url = get("proxyUrl");
+        defaults.proxy_no_proxy = get("proxyNoProxy");
+        defaults.client_cert_path = get("clientCertPath");
+        defaults.client_key_path = get("clientKeyPath");
+        defaults.ca_cert_path = get("caCertPath");
+        let list = |k: &str| field(ext, k).and_then(Value::as_array)
+            .map(|a| a.iter().map(|v| text_of(Some(v))).filter(|v| !v.is_empty()).collect())
+            .unwrap_or_default();
+        defaults.proto_files = list("protoFiles");
+        defaults.proto_import_dirs = list("protoImportDirs");
+    }
+    defaults.normalize();
+    defaults
+}
+
 fn yaml_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value> {
     ordered(groups, requests)
         .into_iter()
@@ -2267,6 +2388,10 @@ fn yaml_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value>
                 });
                 if let Some(docs) = docs_object(&group.docs) {
                     item["docs"] = docs;
+                }
+                defaults_into(&mut item, &group.defaults, &group.defaults.variables, &group.defaults.variable_descriptions);
+                if group.defaults.auth.is_empty() && item.get("request").is_none() {
+                    item["request"] = json!({ "auth": "inherit" });
                 }
                 item
             }

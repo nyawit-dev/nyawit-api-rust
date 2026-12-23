@@ -258,6 +258,14 @@ impl Importer<'_> {
             Some(&id),
             &auth,
         );
+        let defaults = {
+            let mut probe = SavedRequest::new_in(String::new(), String::new());
+            auth.clone().apply_to(&mut probe);
+            nyawit_core::domain::collection::CollectionDefaults {
+                auth: nyawit_core::domain::collection::AuthDefaults::from_request(&probe),
+                ..Default::default()
+            }
+        };
         ImportedGroup {
             parent_id: parent_id.to_owned(),
             parent_is_collection: false,
@@ -266,6 +274,7 @@ impl Importer<'_> {
             docs: split_description(text_field(resource, "description").as_deref()).1,
             description: split_description(text_field(resource, "description").as_deref()).0,
             tags: Vec::new(),
+            defaults,
             requests,
             groups,
             id,

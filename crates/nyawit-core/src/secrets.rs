@@ -460,6 +460,7 @@ pub fn strip_collection_secrets(collection: &mut ImportedCollection) {
             value.clear();
         }
     }
+    strip_defaults_secrets(&mut collection.collection.defaults);
     collection
         .requests
         .iter_mut()
@@ -467,7 +468,33 @@ pub fn strip_collection_secrets(collection: &mut ImportedCollection) {
     collection.groups.iter_mut().for_each(strip_group_secrets);
 }
 
+/// Collection/folder Settings defaults follow the request rule: auth
+/// credentials, credential header values and secret-variable values are
+/// blanked (names stay), `{{variable}}` references are kept.
+pub fn strip_defaults_secrets(defaults: &mut crate::domain::collection::CollectionDefaults) {
+    let mut probe = crate::domain::collection::SavedRequest::new_in(String::new(), String::new());
+    defaults.auth.apply_to(&mut probe);
+    strip_secrets(&mut probe);
+    defaults.auth = crate::domain::collection::AuthDefaults::from_request(&probe);
+    for row in &mut defaults.headers {
+        if is_credential_name(&row.key) && is_secret_value(&row.value) {
+            row.value.clear();
+        }
+    }
+    for value in defaults.secret_variables.values_mut() {
+        if is_secret_value(value) {
+            value.clear();
+        }
+    }
+    for (name, value) in &mut defaults.variables {
+        if is_credential_name(name) && is_secret_value(value) {
+            value.clear();
+        }
+    }
+}
+
 fn strip_group_secrets(group: &mut ImportedGroup) {
+    strip_defaults_secrets(&mut group.defaults);
     group
         .requests
         .iter_mut()

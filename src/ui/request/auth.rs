@@ -29,7 +29,7 @@ struct Choice {
 
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label)
+        f.write_str(crate::i18n::tr(self.label))
     }
 }
 
@@ -214,9 +214,9 @@ pub fn view<'a>(
 
         AuthType::Basic => {
             let (eye_icon, eye_tip) = if tab.show_basic_pass {
-                (eye_closed(), "Hide password")
+                (eye_closed(), crate::i18n::tr("Hide password"))
             } else {
-                (eye(), "Show password")
+                (eye(), crate::i18n::tr("Show password"))
             };
 
             column![
@@ -924,10 +924,10 @@ fn no_auth() -> Element<'static, Message> {
         column![
             icons::lock().size(20).color(Palette::text_subtle()),
             Space::new().height(crate::ui::theme::SPACE_XS),
-            text("This request does not use authorization")
+            text(crate::i18n::tr("This request does not use authorization"))
                 .size(TEXT_MD)
                 .color(Palette::text_muted()),
-            text("Pick a type above to add a bearer token, basic or digest auth, an API key, OAuth, AWS SigV4, NTLM, a signed JWT or a cookie.")
+            text(crate::i18n::tr("Pick a type above to add a bearer token, basic or digest auth, an API key, OAuth, AWS SigV4, NTLM, a signed JWT or a cookie."))
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle())
                 .align_x(Alignment::Center),
@@ -942,7 +942,7 @@ fn no_auth() -> Element<'static, Message> {
 }
 
 fn field_label(label: &'static str) -> Element<'static, Message> {
-    text(label)
+    text(crate::i18n::tr(label))
         .size(TEXT_SM)
         .color(Palette::text_muted())
         .width(LABEL_WIDTH)
@@ -952,7 +952,7 @@ fn field_label(label: &'static str) -> Element<'static, Message> {
 fn hint(message: &'static str) -> Element<'static, Message> {
     row![
         Space::new().width(LABEL_WIDTH),
-        text(message)
+        text(crate::i18n::tr(message))
             .size(TEXT_CAPTION)
             .color(Palette::text_subtle()),
     ]
@@ -978,7 +978,7 @@ fn labeled_input_secure<'a>(
     secure: bool,
     on_input: impl Fn(String) -> Message + Copy + 'a,
 ) -> Element<'a, Message> {
-    let input = text_input(placeholder, value)
+    let input = text_input(crate::i18n::tr(placeholder), value)
         .on_input(on_input)
         .on_paste(move |s| on_input(s).pasted())
         .secure(secure)

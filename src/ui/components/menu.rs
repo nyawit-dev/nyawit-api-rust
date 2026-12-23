@@ -51,7 +51,7 @@ pub struct Item<'a, M> {
 impl<'a, M> Item<'a, M> {
     pub fn new(label: impl Into<String>, on_select: M) -> Self {
         Item {
-            label: label.into(),
+            label: crate::i18n::tr_owned(&label.into()),
             on_select,
             icon: None,
             shortcut: None,
@@ -568,10 +568,14 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if over_panel => {
                 shell.publish(self.on_dismiss.clone());
             }
-            Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                ..
-            }) => {
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
+                if !crate::ui::settings::shortcuts::capture_active()
+                    && crate::ui::settings::shortcuts::active_matches(
+                        "close_dialog",
+                        key,
+                        *modifiers,
+                    ) =>
+            {
                 shell.publish(self.on_dismiss.clone());
                 shell.capture_event();
             }

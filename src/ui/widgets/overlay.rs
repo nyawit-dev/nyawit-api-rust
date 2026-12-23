@@ -106,8 +106,9 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for EscapeCatc
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event
-            && *key == keyboard::Key::Named(keyboard::key::Named::Escape)
+        if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
+            && !crate::ui::settings::shortcuts::capture_active()
+            && crate::ui::settings::shortcuts::active_matches("close_dialog", key, *modifiers)
         {
             shell.publish(self.on_escape.clone());
         }

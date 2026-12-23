@@ -162,6 +162,7 @@ pub fn load(root: &Path) -> Result<LegacyWorkspaceData, String> {
                 docs: String::new(),
                 description: String::new(),
                 tags: Vec::new(),
+                defaults: Default::default(),
             });
         } else {
             let file: RequestFile = parse_file(&full)?;

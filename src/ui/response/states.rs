@@ -67,7 +67,7 @@ pub fn loading<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
             t,
             waiting,
             t!("response.states.press").to_string(),
-            "Esc",
+            crate::ui::settings::shortcuts::active_display_static("close_dialog"),
             t!("response.states.to_cancel").to_string(),
         )),
     };
@@ -81,7 +81,7 @@ pub fn empty(t: &Tokens) -> Element<'_, Message> {
             t,
             t!("response.states.empty_title").to_string(),
             t!("response.states.press").to_string(),
-            SEND_KEYS,
+            crate::ui::settings::shortcuts::active_display_static("send_request"),
             t!("response.states.to_send").to_string()
         )),
     ]
@@ -89,10 +89,6 @@ pub fn empty(t: &Tokens) -> Element<'_, Message> {
     .into()
 }
 
-#[cfg(target_os = "macos")]
-const SEND_KEYS: &str = "Cmd Enter";
-#[cfg(not(target_os = "macos"))]
-const SEND_KEYS: &str = "Ctrl Enter";
 
 pub fn failed<'a>(
     tab: &'a RequestTabState,

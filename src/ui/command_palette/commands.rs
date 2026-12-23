@@ -11,7 +11,7 @@ use crate::ui::icons;
 /// One action the palette can run.
 pub struct Command {
     pub label: &'static str,
-    /// The key that goes with the platform modifier ("T" for Ctrl T).
+    /// Rebindable shortcut action id, shown with its chord in force.
     pub key: Option<&'static str>,
     pub icon: fn() -> Text<'static>,
     pub action: fn() -> Message,
@@ -21,7 +21,8 @@ pub struct Command {
 
 impl Command {
     pub fn shortcut(&self) -> Option<String> {
-        self.key.map(shortcut)
+        self.key
+            .and_then(crate::ui::settings::shortcuts::active_display)
     }
 }
 
@@ -48,7 +49,7 @@ const fn suggested(command: Command) -> Command {
 }
 
 pub static COMMANDS: [Command; 36] = [
-    suggested(command("New Tab", Some("T"), icons::plus, || {
+    suggested(command("New Tab", Some("new_tab"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
     command("New WebSocket Request", None, icons::plus, || {
@@ -60,24 +61,22 @@ pub static COMMANDS: [Command; 36] = [
     command("New gRPC Request", None, icons::plus, || {
         Message::Request(RequestMsg::NewTabOf(crate::message::RequestKind::Grpc))
     }),
-    command("Send Request", Some("Enter"), icons::send, || {
+    command("Send Request", Some("send_request"), icons::send, || {
         Message::Request(RequestMsg::Send)
     }),
-    command("Save Request", Some("S"), icons::check, || {
+    command("Save Request", Some("save_request"), icons::check, || {
         Message::Request(RequestMsg::SaveRequest)
     }),
-    // No key hint: the chord is Ctrl+Shift+S, and the single-letter hints
-    // here render as Ctrl+<letter> — "S" would claim the Save Request chord.
-    command("Save Session", None, icons::check, || {
+    command("Save Session", Some("save_session"), icons::check, || {
         Message::App(AppMsg::SaveSession)
     }),
-    command("Close Tab", Some("W"), icons::close, || {
+    command("Close Tab", Some("close_tab"), icons::close, || {
         Message::Request(RequestMsg::CloseCurrentTab)
     }),
-    command("Focus URL Bar", Some("L"), icons::globe, || {
+    command("Focus URL Bar", Some("focus_url"), icons::globe, || {
         Message::App(AppMsg::FocusUrlBar)
     }),
-    command("Export Request as cURL", Some("E"), icons::curl, || {
+    command("Export Request as cURL", Some("copy_as_curl"), icons::curl, || {
         Message::Request(RequestMsg::ExportCurl)
     }),
     command("Import cURL / HTTPie Command", None, icons::import, || {
@@ -85,7 +84,7 @@ pub static COMMANDS: [Command; 36] = [
     }),
     suggested(command(
         "Import cURL From Clipboard",
-        Some("I"),
+        Some("import_curl"),
         icons::clipboard_paste,
         || Message::Request(RequestMsg::ImportFromClipboard),
     )),
@@ -141,13 +140,13 @@ pub static COMMANDS: [Command; 36] = [
     command("Toggle Split Direction", None, icons::braces, || {
         Message::Settings(SettingsMsg::LayoutDirectionToggled)
     }),
-    command("Zoom In", Some("="), icons::plus, || {
+    command("Zoom In", Some("zoom_in"), icons::plus, || {
         Message::Layout(LayoutMsg::ZoomIn)
     }),
-    command("Zoom Out", Some("-"), icons::arrow_down, || {
+    command("Zoom Out", Some("zoom_out"), icons::arrow_down, || {
         Message::Layout(LayoutMsg::ZoomOut)
     }),
-    command("Reset Zoom", Some("0"), icons::refresh, || {
+    command("Reset Zoom", Some("zoom_reset"), icons::refresh, || {
         Message::Layout(LayoutMsg::ZoomReset)
     }),
     suggested(command("Developer Tools", None, icons::braces, || {

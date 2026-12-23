@@ -317,18 +317,38 @@ pub async fn run_collection(
                     scoped.variables.insert(name.clone(), value_text(value));
                 }
             }
-            let requests = collection.all_requests();
+            let requests = collection.requests_with_defaults();
             let mut cursor = FlowCursor::new(
-                requests.iter().map(|saved| saved.name.clone()).collect(),
+                requests.iter().map(|(saved, _)| saved.name.clone()).collect(),
             );
             let mut at = (!requests.is_empty()).then_some(0usize);
             while let Some(index) = at {
-                let saved = requests[index];
+                let (saved, defaults) = &requests[index];
                 if cancel.is_cancelled() {
                     cancelled = true;
                     break 'outer;
                 }
-                let request = Request::from(saved.clone());
+                let mut request = Request::from(saved.clone());
+                defaults.apply_to_model(&mut request);
+                // Folder/secret variable layers for this request.
+                let mut scoped = {
+                    let mut variables = collection.collection.variables.clone();
+                    variables.extend(defaults.variables.iter().map(|(k, v)| (k.clone(), v.clone())));
+                    variables.extend(defaults.secret_variables.iter()
+                        .filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.clone())));
+                    let mut merged = merged_variables(&variables, global_env.as_ref(), env.as_ref());
+                    if !row.vars.is_empty() {
+                        let target = merged.get_or_insert_with(|| AppEnvironment {
+                            id: "runner-data".to_owned(), name: "runner-data".to_owned(),
+                            variables: Default::default(), is_active: true,
+                            var_meta: Default::default(), extends: None,
+                        });
+                        for (name, value) in &row.vars {
+                            target.variables.insert(name.clone(), value_text(value));
+                        }
+                    }
+                    merged
+                };
                 let per_request = request
                     .timeout_ms
                     .filter(|ms| *ms > 0)

@@ -447,7 +447,7 @@ fn export_report(state: &AppState, kind: ReportKind) -> Task<Message> {
                     },
                     &[kind.extension()],
                 )
-                .set_title("Save run report")
+                .set_title(crate::i18n::tr("Save run report"))
                 .save_file()
                 .await?;
             let path = file.path().to_path_buf();

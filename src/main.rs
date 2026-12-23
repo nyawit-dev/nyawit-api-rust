@@ -4,6 +4,10 @@
 //! `crate::i18n`. Coverage is deliberately partial: only the surfaces
 //! that call `t!` are localized. Everything else still shows the
 //! hardcoded English strings in `src/ui/**`.
+//! Semantic keys cover the main surfaces; literal English messages
+//! (see `i18n::tr`) cover menu/tab/field labels whose helpers take
+//! plain `&str`s. Protocol names, file formats, header names and
+//! other technical identifiers stay untranslated by design.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 // The binary's modules are private by construction, so `pub` items are
@@ -36,8 +40,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod app;
 mod consts;
-mod i18n;
 mod domain;
+mod i18n;
 mod jobs;
 mod logger;
 mod message;

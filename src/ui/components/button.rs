@@ -82,7 +82,7 @@ impl Size {
 /// A text button. Add `.on_press(..)`; without it the button renders disabled.
 pub fn button<'a, M: 'a>(
     t: &'a Tokens,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     variant: Variant,
     size: Size,
 ) -> Button<'a, M> {
@@ -93,7 +93,7 @@ pub fn button<'a, M: 'a>(
 pub fn button_on<'a, M: 'a>(
     t: &'a Tokens,
     surface: Surface,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     variant: Variant,
     size: Size,
 ) -> Button<'a, M> {
@@ -104,7 +104,7 @@ pub fn button_on<'a, M: 'a>(
 pub fn button_with_icon<'a, M: 'a>(
     t: &'a Tokens,
     icon: Text<'a>,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     variant: Variant,
     size: Size,
 ) -> Button<'a, M> {
@@ -114,7 +114,7 @@ pub fn button_with_icon<'a, M: 'a>(
 /// A text button with a trailing icon (a disclosure chevron).
 pub fn button_with_trailing_icon<'a, M: 'a>(
     t: &'a Tokens,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     icon: Text<'a>,
     variant: Variant,
     size: Size,
@@ -126,7 +126,7 @@ fn build<'a, M: 'a>(
     t: &'a Tokens,
     surface: Surface,
     leading: Option<Text<'a>>,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     trailing: Option<Text<'a>>,
     variant: Variant,
     size: Size,
@@ -140,7 +140,7 @@ fn build<'a, M: 'a>(
     if let Some(icon) = leading {
         content = content.push(icon.size(TEXT_SM));
     }
-    content = content.push(text(label).size(size.text_size()).font(font));
+    content = content.push(text(crate::i18n::tr_owned(&label.into())).size(size.text_size()).font(font));
     if let Some(icon) = trailing {
         content = content.push(icon.size(TEXT_SM));
     }
@@ -158,7 +158,7 @@ fn build<'a, M: 'a>(
 /// place without moving the row).
 pub fn fixed<'a, M: 'a>(
     t: &'a Tokens,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<String>,
     variant: Variant,
     size: Size,
     width: f32,
@@ -169,7 +169,7 @@ pub fn fixed<'a, M: 'a>(
         UI_FONT_MEDIUM
     };
     iced::widget::button(
-        container(text(label).size(size.text_size()).font(font)).center(Length::Fill),
+        container(text(crate::i18n::tr_owned(&label.into())).size(size.text_size()).font(font)).center(Length::Fill),
     )
     .width(width)
     .height(size.height())

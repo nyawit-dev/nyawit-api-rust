@@ -304,6 +304,9 @@ pub struct AppState {
     pub keybinding_drafts: std::collections::BTreeMap<String, String>,
     /// Why the last chord text did not parse, shown under the list.
     pub keybinding_error: Option<String>,
+    /// Action id currently capturing the next key press in
+    /// Settings → Shortcuts, if any. Not persisted.
+    pub keybinding_capture: Option<String>,
 
     /// The session has changes not yet handed to the store. Saves are
     /// manual (Ctrl+Shift+S / palette); this flag says a manual save —
@@ -491,6 +494,59 @@ impl AppState {
             .collect()
     }
 
+
+    /// Collection Settings defaults in force for a request: collection,
+    /// then each ancestor folder root-first, then its own folder.
+    pub(crate) fn defaults_for(
+        &self,
+        collection_id: Option<&str>,
+        group_id: Option<&str>,
+    ) -> nyawit_core::domain::collection::CollectionDefaults {
+        let mut out = collection_id
+            .and_then(|id| self.collections.iter().find(|c| c.id == id))
+            .map_or_else(Default::default, |c| c.defaults.clone());
+        // Chain from the group up to the collection, then apply reversed.
+        let mut chain = Vec::new();
+        let mut current = group_id.map(str::to_owned);
+        while let Some(id) = current {
+            let Some(group) = self.groups.iter().find(|g| g.id == id) else { break };
+            chain.push(group.defaults.clone());
+            current = (!group.parent_is_collection).then(|| group.parent_id.clone());
+            if chain.len() > 64 { break; }
+        }
+        for defaults in chain.iter().rev() {
+            out = defaults.merged_over(&out);
+        }
+        out
+    }
+
+    /// The folder a tab's saved request lives in, if it is saved.
+    pub(crate) fn tab_group_id(&self, tab: &crate::state::tabs::RequestTabState) -> Option<String> {
+        let (collection_id, request_id) = tab.saved_as.as_ref()?;
+        self.requests.get(collection_id)?.iter()
+            .find(|r| &r.id == request_id)
+            .and_then(|r| r.group_id.clone())
+    }
+
+    /// [`Self::scoped_env_for`] plus folder/secret variable layers.
+    pub(crate) fn scoped_env_for_group(
+        &self,
+        collection_id: Option<&str>,
+        group_id: Option<&str>,
+    ) -> Option<crate::domain::environment::AppEnvironment> {
+        use crate::domain::environment::{global_environment, merged_variables_scoped};
+        let global = global_environment(&self.environments).cloned();
+        let mut variables = collection_id
+            .and_then(|id| self.collections.iter().find(|c| c.id == id))
+            .map_or_else(Default::default, |c| c.variables.clone());
+        let defaults = self.defaults_for(collection_id, group_id);
+        variables.extend(defaults.variables);
+        variables.extend(defaults.secret_variables.into_iter().filter(|(_, v)| !v.is_empty()));
+        let scoped = self.collection_folder_envs(collection_id);
+        merged_variables_scoped(&variables, global.as_ref(), &scoped, self.active_env())
+            .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
+    }
+
     /// Resolution view for a request of `collection_id`: workspace
     /// global scope (this workspace's, loaded with it — never another
     /// workspace's), under the collection's variables, under its
@@ -500,19 +556,7 @@ impl AppState {
         &self,
         collection_id: Option<&str>,
     ) -> Option<crate::domain::environment::AppEnvironment> {
-        use crate::domain::environment::{global_environment, merged_variables_scoped};
-        let global = global_environment(&self.environments).cloned();
-        let collection_variables = collection_id
-            .and_then(|id| self.collections.iter().find(|c| c.id == id))
-            .map_or_else(Default::default, |c| c.variables.clone());
-        let scoped = self.collection_folder_envs(collection_id);
-        merged_variables_scoped(
-            &collection_variables,
-            global.as_ref(),
-            &scoped,
-            self.active_env(),
-        )
-        .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
+        self.scoped_env_for_group(collection_id, None)
     }
 
     /// Variable colouring/hover settings for a request of
@@ -525,6 +569,23 @@ impl AppState {
         use crate::domain::environment::global_environment;
         let collection = collection_id.and_then(|id| self.collections.iter().find(|c| c.id == id));
         let scoped = self.collection_folder_envs(collection_id);
+        // Folder/secret layers for the active tab when it belongs here.
+        let mut merged_collection;
+        let collection = match collection {
+            Some(collection) => {
+                let tab = self.tabs.active_tab();
+                let group_id = if tab.saved_as.as_ref().map(|(c, _)| c.as_str()) == collection_id {
+                    self.tab_group_id(tab)
+                } else { None };
+                let defaults = self.defaults_for(collection_id, group_id.as_deref());
+                merged_collection = collection.clone();
+                merged_collection.variables.extend(defaults.variables);
+                merged_collection.variables.extend(
+                    defaults.secret_variables.into_iter().filter(|(_, v)| !v.is_empty()));
+                Some(&merged_collection)
+            }
+            None => None,
+        };
         crate::ui::request::variables::settings_from_layers(
             global_environment(&self.environments),
             collection,

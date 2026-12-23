@@ -95,7 +95,7 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
             icons::search(),
             Some(ResponseMsg::SearchOpen),
             t!("response.header.search").to_string(),
-            Some(shortcut("F"))
+            crate::ui::settings::shortcuts::active_display("find_in_response")
         ),
         action(
             icons::import(),

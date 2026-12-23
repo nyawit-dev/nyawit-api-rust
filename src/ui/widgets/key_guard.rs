@@ -7,6 +7,10 @@ use super::typing_scope::focused_in;
 
 /// Maps a key press to an app-level shortcut message, if it is one.
 pub type ShortcutMap<Message> = fn(&keyboard::Key, keyboard::Modifiers) -> Option<Message>;
+/// Whether a press is the (rebindable) send chord.
+pub type SendMap = fn(&keyboard::Key, keyboard::Modifiers) -> bool;
+/// Whether a press is undo/redo under the bindings in force.
+pub type HistoryMap = fn(&keyboard::Key, Physical, keyboard::Modifiers) -> Option<bool>;
 
 pub struct KeyGuard<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
@@ -16,6 +20,8 @@ pub struct KeyGuard<'a, Message, Theme, Renderer> {
     on_idle_undo: Option<Message>,
     untracked: &'a [Id],
     on_send: Option<Message>,
+    send_map: Option<SendMap>,
+    history_map: Option<HistoryMap>,
     shortcuts: Option<ShortcutMap<Message>>,
 }
 
@@ -35,6 +41,8 @@ pub fn key_guard<'a, Message, Theme, Renderer>(
         on_idle_undo: None,
         untracked: &[],
         on_send: Some(on_send),
+        send_map: None,
+        history_map: None,
         shortcuts: None,
     }
 }
@@ -90,6 +98,18 @@ impl<'a, Message, Theme, Renderer> KeyGuard<'a, Message, Theme, Renderer> {
     /// Extra app shortcuts, checked before any child sees the key and
     /// captured when matched — so e.g. Ctrl+L never also lands in an editor.
     /// Pass `None` to disable them (while a modal owns the keyboard).
+    /// The send chord in force; without one, Cmd/Ctrl+Enter sends.
+    pub fn send_map(mut self, map: SendMap) -> Self {
+        self.send_map = Some(map);
+        self
+    }
+
+    /// Undo/redo chords in force; without one, the stock history keys.
+    pub fn history_map(mut self, map: HistoryMap) -> Self {
+        self.history_map = Some(map);
+        self
+    }
+
     pub fn shortcuts(mut self, map: Option<ShortcutMap<Message>>) -> Self {
         self.shortcuts = map;
         self
@@ -159,11 +179,14 @@ where
             }) = event
         {
             use keyboard::key::Named;
-            // Always intercept Cmd+Enter so body editors don't also insert a newline.
-            if *key == keyboard::Key::Named(Named::Enter)
-                && modifiers.command()
-                && let Some(on_send) = &self.on_send
-            {
+            // Intercept the send chord so body editors don't also act on it.
+            let is_send = match self.send_map {
+                Some(map) => map(key, *modifiers),
+                None => {
+                    *key == keyboard::Key::Named(Named::Enter) && modifiers.command()
+                }
+            };
+            if is_send && let Some(on_send) = &self.on_send {
                 shell.publish(on_send.clone());
                 shell.capture_event();
                 return;
@@ -175,7 +198,11 @@ where
                 shell.capture_event();
                 return;
             }
-            if let Some(redo) = history_key(key, *physical_key, *modifiers)
+            let history = match self.history_map {
+                Some(map) => map(key, *physical_key, *modifiers),
+                None => history_key(key, *physical_key, *modifiers),
+            };
+            if let Some(redo) = history
                 && let Some(message) = if redo { &self.on_redo } else { &self.on_undo }
             {
                 let message =

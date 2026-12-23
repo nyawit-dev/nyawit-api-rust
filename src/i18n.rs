@@ -153,10 +153,40 @@ fn parse_table(text: &'static str) -> Table {
         if line.is_empty() || line.starts_with('#') || line.starts_with(char::is_whitespace) {
             continue;
         }
-        let Some((key, value)) = line.split_once(':') else {
+        // Literal keys are quoted and may contain `: ` themselves; the
+        // separator is the first `: ` outside quotes.
+        let split = {
+            let bytes = line.as_bytes();
+            let mut quoted = false;
+            let mut escaped = false;
+            let mut found = None;
+            for (index, byte) in bytes.iter().enumerate() {
+                if escaped {
+                    escaped = false;
+                } else if quoted && *byte == b'\\' {
+                    escaped = true;
+                } else if *byte == b'"' {
+                    quoted = !quoted;
+                } else if !quoted && *byte == b':' {
+                    found = Some(index);
+                    break;
+                }
+            }
+            found
+        };
+        let Some(split) = split else {
             continue;
         };
-        let key = key.trim();
+        let (key, value) = (&line[..split], &line[split + 1..]);
+        let key_owned;
+        let key = if key.trim().starts_with('"') {
+            key_owned = parse_value(key.trim());
+            // Leaked once per distinct key at first parse; the locale
+            // files are compiled in and bounded.
+            Box::leak(key_owned.into_boxed_str()) as &str
+        } else {
+            key.trim()
+        };
         if key.is_empty() || key == "_version" {
             continue;
         }
@@ -195,6 +225,44 @@ fn parse_value(value: &str) -> String {
     } else {
         value.to_owned()
     }
+
+/// The localized rendering of an English UI literal: the English text is
+/// itself a locale key (see `locales/id.yml`), so a missing translation
+/// renders as the English. Results are leaked once per (locale, key) so
+/// callers keep the `&'static str` shape their widget helpers take; the
+/// set of keys is bounded by the source.
+pub fn tr(english: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static CACHE: OnceLock<Mutex<HashMap<(&'static str, &'static str), &'static str>>> =
+        OnceLock::new();
+    let locale = locale();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache.lock().expect("i18n cache");
+    if let Some(hit) = cache.get(&(locale, english)) {
+        return hit;
+    }
+    let translated: &'static str = Box::leak(translate(english).into_owned().into_boxed_str());
+    cache.insert((locale, english), translated);
+    translated
+}
+
+/// [`tr`] for an owned label: translates when the text is a known
+/// English UI literal, otherwise returns it unchanged (dynamic names,
+/// already-localized strings).
+pub fn tr_owned(text: &str) -> String {
+    translate(text).into_owned()
+}
+
+/// [`tr`] for a message with `{name}` placeholders, filled from `args`.
+/// Placeholder names and order are part of the locale entry, so a
+/// translation may reorder them.
+pub fn tr_format(english: &'static str, args: &[(&str, String)]) -> String {
+    let mut out = tr(english).to_owned();
+    for (name, value) in args {
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -303,5 +371,97 @@ mod tests {
         assert_eq!(parse_value(r#""a \"b\" c\nd""#), "a \"b\" c\nd");
         assert_eq!(parse_value("'it''s'"), "it's");
         assert_eq!(parse_value("plain"), "plain");
+    }
+
+    #[test]
+    fn literal_messages_localize_and_keep_placeholders() {
+        set_locale("en");
+        assert_eq!(tr("New Request"), "New Request");
+        assert_eq!(
+            tr_format(
+                "Move \"{name}\" into the \"{workspace}\" workspace?",
+                &[("name", "A".into()), ("workspace", "B".into())]
+            ),
+            "Move \"A\" into the \"B\" workspace?"
+        );
+        set_locale("id");
+        assert_eq!(tr("New Request"), "Request baru");
+        set_locale("en");
+    }
+
+    #[test]
+    fn locale_files_have_the_same_keys_and_placeholders() {
+        fn entries(text: &str) -> std::collections::BTreeMap<String, String> {
+            fn unquote(raw: &str) -> String {
+                let raw = raw.trim();
+                if raw.starts_with('"') {
+                    serde_json::from_str(raw).unwrap_or_else(|_| raw.to_owned())
+                } else {
+                    raw.to_owned()
+                }
+            }
+            text.lines()
+                .filter_map(|line| {
+                    // The separator is the first `: ` outside a quoted
+                    // key; literal keys may themselves contain `: `.
+                    let bytes = line.as_bytes();
+                    let mut quoted = false;
+                    let mut escaped = false;
+                    let mut split = None;
+                    for (index, byte) in bytes.iter().enumerate() {
+                        if escaped {
+                            escaped = false;
+                        } else if quoted && *byte == b'\\' {
+                            escaped = true;
+                        } else if *byte == b'"' {
+                            quoted = !quoted;
+                        } else if !quoted
+                            && *byte == b':'
+                            && bytes.get(index + 1) == Some(&b' ')
+                        {
+                            split = Some(index);
+                            break;
+                        }
+                    }
+                    let split = split?;
+                    Some((unquote(&line[..split]), unquote(&line[split + 2..])))
+                })
+                .collect()
+        }
+        let en = entries(include_str!("../locales/en.yml"));
+        let id = entries(include_str!("../locales/id.yml"));
+        assert_eq!(
+            en.keys().collect::<Vec<_>>(),
+            id.keys().collect::<Vec<_>>(),
+            "every locale key exists in both files"
+        );
+        for (key, value) in &en {
+            let placeholders = |s: &str| {
+                let mut found: Vec<String> = Vec::new();
+                let mut rest = s;
+                while let Some(start) = rest.find('{') {
+                    let name_start = start + 1;
+                    let Some(end) = rest[name_start..].find('}') else {
+                        break;
+                    };
+                    let name = &rest[name_start..name_start + end];
+                    if !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        found.push(name.to_owned());
+                    }
+                    rest = &rest[name_start + end + 1..];
+                }
+                found.sort();
+                found
+            };
+            assert_eq!(
+                placeholders(value),
+                placeholders(&id[key]),
+                "placeholder parity for {key}"
+            );
+        }
     }
 }

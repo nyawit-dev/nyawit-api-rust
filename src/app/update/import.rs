@@ -95,7 +95,7 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
                 .map(|c| crate::app::tree::collection_from_state(state, c))
                 .collect();
             if all.is_empty() {
-                state.status_message = Some("Nothing to export — no collections yet".to_owned());
+                state.status_message = Some(crate::i18n::tr("Nothing to export — no collections yet").to_owned());
                 return Task::none();
             }
             let yaml = crate::services::import::native_export_all(
@@ -531,7 +531,7 @@ fn pick_collection_file() -> Task<Message> {
         async {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter("Bruno | JSON | YAML", &COLLECTION_FILE_EXTENSIONS)
-                .set_title("Import a collection (Bruno, Postman, OpenAPI, HTTPie or Nyawit API)")
+                .set_title(crate::i18n::tr("Import a collection (Bruno, Postman, OpenAPI, HTTPie or Nyawit API)"))
                 .pick_file()
                 .await?;
             let limit = crate::consts::IMPORT_FILE_LIMIT;
@@ -572,7 +572,7 @@ fn pick_project_folder() -> Task<Message> {
     Task::perform(
         async {
             rfd::AsyncFileDialog::new()
-                .set_title("Open Nyawit Project folder")
+                .set_title(crate::i18n::tr("Open Nyawit Project folder"))
                 .pick_folder()
                 .await
                 .map(|folder| folder.path().to_path_buf())

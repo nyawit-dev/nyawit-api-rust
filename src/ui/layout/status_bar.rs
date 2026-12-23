@@ -108,7 +108,7 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
     .spacing(SPACE_XS + 2.0)
     .align_y(Alignment::Center);
     if multi_line {
-        line = line.push(text("…").size(TEXT_SM).color(color));
+        line = line.push(text(crate::i18n::tr("…")).size(TEXT_SM).color(color));
     }
     if multi_line || msg.len() > LONG_MESSAGE {
         tooltip_at(
@@ -270,7 +270,7 @@ fn log_toggle<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
         iced::widget::button(
             row![
                 icons::history().size(TEXT_SM).color(t.text_muted),
-                text("Log").size(TEXT_SM).color(t.text),
+                text(crate::i18n::tr("Log")).size(TEXT_SM).color(t.text),
             ]
             .spacing(SPACE_XS)
             .align_y(Alignment::Center),
@@ -441,7 +441,7 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
     // Header: name and running version.
     let mut body = column![
         row![
-            text("Nyawit API")
+            text(crate::i18n::tr("Nyawit API"))
                 .size(TEXT_MD)
                 .font(crate::ui::theme::UI_FONT_MEDIUM)
                 .color(t.text),
@@ -466,17 +466,17 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
         use crate::ui::components::button::{Size, Variant, button_on};
         let (line, action): (String, Option<(&str, UpdateMsg)>) = match &state.update {
             UpdateState::Idle => (
-                "Check for a newer release.".to_owned(),
+                crate::i18n::tr("Check for a newer release.").to_owned(),
                 Some(("Check for updates", UpdateMsg::Check)),
             ),
-            UpdateState::Checking => ("Checking for updates…".to_owned(), None),
+            UpdateState::Checking => (crate::i18n::tr("Checking for updates…").to_owned(), None),
             UpdateState::Available(info) => (
-                format!("Nyawit API {} is available.", info.version),
+                crate::i18n::tr_format("Nyawit API {version} is available.", &[("version", info.version.clone())]),
                 Some(("Download and install", UpdateMsg::Install)),
             ),
-            UpdateState::Installing => ("Downloading update…".to_owned(), None),
+            UpdateState::Installing => (crate::i18n::tr("Downloading update…").to_owned(), None),
             UpdateState::Ready(version) => (
-                format!("Nyawit API {version} is installed."),
+                crate::i18n::tr_format("Nyawit API {version} is installed.", &[("version", version.clone())]),
                 Some(("Restart to update", UpdateMsg::Restart)),
             ),
             UpdateState::RolledBack => (
@@ -484,11 +484,11 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
                 Some(("Restart to roll back", UpdateMsg::Restart)),
             ),
             UpdateState::UpToDate => (
-                "You are on the latest version.".to_owned(),
+                crate::i18n::tr("You are on the latest version.").to_owned(),
                 Some(("Check again", UpdateMsg::Check)),
             ),
             UpdateState::Failed(err) => (
-                format!("Update failed: {err}"),
+                crate::i18n::tr_format("Update failed: {error}", &[("error", err.clone())]),
                 Some(("Check for updates", UpdateMsg::Check)),
             ),
         };
@@ -527,9 +527,9 @@ pub(super) fn notifications_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Ele
 
     let mut header = row![
         text(if state.notifications.is_empty() {
-            "Notifications".to_owned()
+            crate::i18n::tr("Notifications").to_owned()
         } else {
-            format!("Notifications ({})", state.notifications.len())
+            crate::i18n::tr_format("Notifications ({count})", &[("count", state.notifications.len().to_string())])
         })
         .size(TEXT_MD)
         .font(crate::ui::theme::UI_FONT_MEDIUM)
@@ -551,7 +551,7 @@ pub(super) fn notifications_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Ele
     let mut body = column![header].spacing(SPACE_MD);
     if state.notifications.is_empty() {
         body = body.push(
-            text("No notifications yet.")
+            text(crate::i18n::tr("No notifications yet."))
                 .size(TEXT_SM)
                 .color(t.text_muted),
         );

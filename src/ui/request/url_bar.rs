@@ -370,7 +370,7 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
             t,
             hero(cancel.clone(), Variant::Secondary).on_press(Message::Request(RequestMsg::Abort)),
             cancel,
-            Some("Esc".to_owned()),
+            crate::ui::settings::shortcuts::active_display("close_dialog"),
         );
     }
     let ready = !tab.url.trim().is_empty();
@@ -380,7 +380,7 @@ fn send_or_cancel<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Me
         hero(send.clone(), Variant::Primary)
             .on_press_maybe(ready.then_some(Message::Request(RequestMsg::Send))),
         send,
-        Some(shortcut("Enter")),
+        crate::ui::settings::shortcuts::active_display("send_request"),
     )
 }
 
@@ -452,14 +452,14 @@ fn actions_menu(open: bool, t: &Tokens) -> Element<'_, Message> {
                     Message::Request(RequestMsg::OpenImportDialog),
                 )
                 .icon(icons::import())
-                .shortcut(shortcut("I"))
+                .shortcut(crate::ui::settings::shortcuts::active_display("import_curl").unwrap_or_default())
                 .into(),
                 Item::new(
                     t!("dialog.copy_as_curl").to_string(),
                     Message::Request(RequestMsg::ExportCurl),
                 )
                 .icon(icons::curl())
-                .shortcut(shortcut("E"))
+                .shortcut(crate::ui::settings::shortcuts::active_display("copy_as_curl").unwrap_or_default())
                 .into(),
             ],
             MENU_WIDTH,
