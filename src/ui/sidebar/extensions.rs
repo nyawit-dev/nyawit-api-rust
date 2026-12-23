@@ -63,7 +63,8 @@ use nyawit_extensions::{
 use crate::app::AppState;
 use crate::message::{Message, SidebarMsg};
 use crate::ui::components::button as btn;
-use crate::ui::components::{field, hairline, scroll};
+use crate::ui::components::{field, hairline, scroll, tooltip};
+use crate::ui::icons;
 use crate::ui::theme::{
     HAIRLINE, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
     SPACE_XS, TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT,
@@ -1467,7 +1468,7 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         );
     }
     rows.extend(builtins.iter().map(|ext| list_row(state, t, ext)));
-    scroll::visible(t, column(rows).spacing(SPACE_XS).padding(SPACE_MD))
+    scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
@@ -1494,7 +1495,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         container(hint(
             t,
             format!(
-                "Sample catalog ({} extensions): fetching a store's registry and downloading extensions are not connected yet — installing records your choice locally, with the permissions you approve.",
+                "Sample catalog · {} extensions · download not connected yet",
                 catalog.extensions.len()
             ),
         ))
@@ -1530,7 +1531,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         );
     }
     rows.extend(shown.iter().map(|entry| marketplace_row(state, t, entry)));
-    scroll::visible(t, column(rows).spacing(SPACE_XS).padding(SPACE_MD))
+    scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
@@ -1605,7 +1606,7 @@ fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
         .padding(SPACE_LG)
         .into(),
     );
-    scroll::visible(t, column(rows).spacing(SPACE_XS).padding(SPACE_MD))
+    scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
@@ -1631,7 +1632,7 @@ fn store_row<'a>(
         if store.is_official() {
             chip_accent(t, "Official · built-in".to_owned())
         } else {
-            chip(t, "Custom · unverified".to_owned())
+            row![verified_chip(t, false), chip(t, "Custom".to_owned())].spacing(SPACE_XS).align_y(Alignment::Center).into()
         },
         hint(t, store.url.clone()),
         hint(
@@ -1733,12 +1734,26 @@ fn select_area<'a>(
         .into()
 }
 
+/// Verification is an icon only (Tuan's call): a check in an accent
+/// disc when verified, a muted alert when not. The word lives in
+/// the tooltip, so the row stays compact without losing meaning.
 fn verified_chip<'a>(t: &'static Tokens, verified: bool) -> Element<'a, Message> {
-    if verified {
-        chip_accent(t, "Verified".to_owned())
+    let (glyph, label, bg, fg) = if verified {
+        (icons::check(), "Verified", t.accent_soft, t.accent_text)
     } else {
-        chip(t, "Unverified".to_owned())
-    }
+        (icons::alert(), "Unverified", t.on_raised.hover, t.on_raised.text_muted)
+    };
+    let disc = container(glyph.size(TEXT_SM).color(fg))
+        .width(18)
+        .height(18)
+        .center_x(18)
+        .center_y(18)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border { radius: 9.0.into(), ..Default::default() },
+            ..Default::default()
+        });
+    tooltip(t, disc, label, None)
 }
 
 fn marketplace_row<'a>(
@@ -1753,21 +1768,21 @@ fn marketplace_row<'a>(
     // to a long name in this narrow sidebar it was clipped by the
     // row's action button ("Unverified" cut in half).
     let lines = column![
-        body_text(t, entry.name.clone()).font(UI_FONT_MEDIUM),
         row![
+            body_text(t, entry.name.clone()).font(UI_FONT_MEDIUM),
             verified_chip(t, entry.verified),
-            hint(
-                t,
-                format!(
-                    "{} · {}{}",
-                    entry.publisher,
-                    entry.kind.as_str(),
-                    latest.map_or_else(String::new, |release| format!(" · v{}", release.version)),
-                ),
-            ),
         ]
-        .spacing(SPACE_MD)
+        .spacing(SPACE_XS)
         .align_y(Alignment::Center),
+        hint(
+            t,
+            format!(
+                "{} · {}{}",
+                entry.publisher,
+                entry.kind.as_str(),
+                latest.map_or_else(String::new, |release| format!(" · v{}", release.version)),
+            ),
+        ),
         hint(t, entry.description.clone()),
     ]
     .spacing(SPACE_XS)
@@ -1794,10 +1809,14 @@ fn marketplace_row<'a>(
             )))
             .into(),
     };
-    row![select_area(t, selected, &entry.id, lines.into()), action]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .into()
+    column![
+        select_area(t, selected, &entry.id, lines.into()),
+        row![Space::new().width(Length::Fill), action].padding(Padding {
+            top: 0.0, right: SPACE_MD, bottom: SPACE_MD, left: SPACE_MD,
+        }),
+    ]
+    .spacing(0)
+    .into()
 }
 
 fn installed_row<'a>(
@@ -1807,7 +1826,8 @@ fn installed_row<'a>(
 ) -> Element<'a, Message> {
     let entry = state.extension_ui.market_entry(&record.id);
     let selected = state.sidebar.extension_selected.as_deref() == Some(record.id.as_str());
-    let mut badges: Vec<Element<'a, Message>> = Vec::new();
+    let mut badges: Vec<Element<'a, Message>> =
+        vec![body_text(t, record.name.clone()).font(UI_FONT_MEDIUM).into()];
     if let Some(entry) = entry {
         badges.push(verified_chip(t, entry.verified));
     } else {
@@ -1820,8 +1840,7 @@ fn installed_row<'a>(
         badges.push(chip_accent(t, format!("Update v{}", release.version)));
     }
     let lines = column![
-        body_text(t, record.name.clone()).font(UI_FONT_MEDIUM),
-        row(badges).spacing(SPACE_XS),
+        row(badges).spacing(SPACE_XS).align_y(Alignment::Center),
         hint(
             t,
             format!(
@@ -1860,12 +1879,12 @@ fn list_row<'a>(
     let manifest = &ext.manifest;
     let selected = state.sidebar.extension_selected.as_deref() == Some(ext.id());
     let lines = column![
-        body_text(t, manifest.name.clone()).font(UI_FONT_MEDIUM),
-        chip_accent(t, "Verified · Built-in".to_owned()),
+        row![body_text(t, manifest.name.clone()).font(UI_FONT_MEDIUM), verified_chip(t, true)]
+            .spacing(SPACE_XS).align_y(Alignment::Center),
         hint(
             t,
             format!(
-                "{} · v{} · {}",
+                "Built-in · {} · v{} · {}",
                 manifest.kind.as_str(),
                 manifest.version,
                 crate::i18n::tr(status_of(state, ext)),
@@ -2060,7 +2079,7 @@ fn builtin_detail<'a>(
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         row![
-            chip_accent(t, "Verified".to_owned()),
+            verified_chip(t, true),
             chip(t, "Source: Built-in".to_owned()),
             chip(t, format!("v{}", manifest.version)),
         ]
