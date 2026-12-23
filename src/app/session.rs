@@ -607,14 +607,28 @@ mod manual_save_tests {
             "the last state, written by the press"
         );
         assert!(!state.session_dirty);
-        assert_eq!(state.status_message.as_deref(), Some("Session saved"));
+        assert!(
+            matches!(
+                state.status_message.as_deref(),
+                Some("Session saved" | "Sesi tersimpan")
+            ),
+            "status: {:?}",
+            state.status_message
+        );
 
         // A second press on a clean session writes nothing and says so.
         state.status_message = None;
         manual_save(&mut state);
         assert_eq!(saved_timeout(&state), Some(3500));
         assert!(!state.session_dirty);
-        assert_eq!(state.status_message.as_deref(), Some("Nothing to save"));
+        assert!(
+            matches!(
+                state.status_message.as_deref(),
+                Some("Nothing to save" | "Tidak ada yang perlu disimpan")
+            ),
+            "status: {:?}",
+            state.status_message
+        );
     }
 
     #[test]
