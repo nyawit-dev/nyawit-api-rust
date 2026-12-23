@@ -636,12 +636,133 @@ fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
     iced::widget::operation::focus(rename_input_id())
 }
 
+/// Why `name` cannot be an item's name at all, whatever it renames:
+/// empty, a path (`a/b`, `../../x` — a group name is a directory),
+/// or hidden (`.hidden` folders and files are skipped by every
+/// scan, so the item would vanish on reload).
+pub(in crate::app) fn invalid_item_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Some("Name cannot be empty".to_owned());
+    }
+    if trimmed.contains(['/', '\\']) {
+        return Some(format!("'{trimmed}' cannot contain path separators"));
+    }
+    if trimmed.starts_with('.') {
+        return Some(format!(
+            "'{trimmed}' starts with a dot, which would hide it from the collection"
+        ));
+    }
+    None
+}
+
+/// Why renaming `target` to `name` is refused, if it is: the
+/// general name rules plus the reserved root folders and a
+/// duplicate sibling name (same place, same name — the files and
+/// the derived ids would collide).
+fn invalid_rename_reason(state: &AppState, target: &RenameTarget, name: &str) -> Option<String> {
+    if let Some(why) = invalid_item_name(name) {
+        return Some(why);
+    }
+    let trimmed = name.trim();
+    let duplicate = |what: &str| {
+        Some(format!(
+            "A {what} named '{trimmed}' already exists here"
+        ))
+    };
+    match target {
+        RenameTarget::Collection { id } => state
+            .collections
+            .iter()
+            .any(|c| &c.id != id && c.name.trim().eq_ignore_ascii_case(trimmed))
+            .then(|| duplicate("collection"))
+            .flatten(),
+        RenameTarget::Group { id } => {
+            let group = state.groups.iter().find(|g| &g.id == id)?;
+            if group.parent_is_collection
+                && (trimmed.eq_ignore_ascii_case("environments")
+                    || trimmed.eq_ignore_ascii_case("node_modules"))
+            {
+                return Some(format!(
+                    "'{trimmed}' is reserved at the collection root"
+                ));
+            }
+            state
+                .groups
+                .iter()
+                .any(|g| {
+                    &g.id != id
+                        && g.parent_id == group.parent_id
+                        && g.parent_is_collection == group.parent_is_collection
+                        && g.name.trim().eq_ignore_ascii_case(trimmed)
+                })
+                .then(|| duplicate("folder"))
+                .flatten()
+        }
+        RenameTarget::Request { id, collection_id } => {
+            let request = state
+                .requests
+                .get(collection_id)
+                .and_then(|bucket| bucket.iter().find(|r| &r.id == id))?;
+            state
+                .requests
+                .get(collection_id)
+                .is_some_and(|bucket| {
+                    bucket.iter().any(|r| {
+                        &r.id != id
+                            && r.group_id == request.group_id
+                            && r.name.trim().eq_ignore_ascii_case(trimmed)
+                    })
+                })
+                .then(|| duplicate("request"))
+                .flatten()
+        }
+        RenameTarget::Environment { id } => state
+            .environments
+            .iter()
+            .any(|e| &e.id != id && e.name.trim().eq_ignore_ascii_case(trimmed))
+            .then(|| duplicate("environment"))
+            .flatten(),
+        RenameTarget::File { id } => {
+            let file = state.sidebar.collection_files.iter().find(|f| &f.id == id)?;
+            state
+                .sidebar
+                .collection_files
+                .iter()
+                .any(|f| {
+                    &f.id != id
+                        && f.collection_id == file.collection_id
+                        && f.parent_id == file.parent_id
+                        && f.name.trim().eq_ignore_ascii_case(trimmed)
+                })
+                .then(|| duplicate("file"))
+                .flatten()
+        }
+    }
+}
+
 /// Stores the name the rename ended on. Keystrokes only change it in
 /// memory, so a request's row is written once, not once per letter.
 pub(in crate::app) fn finish_rename(state: &mut AppState) {
     let Some(Rename { target, original }) = state.sidebar.renaming.take() else {
         return;
     };
+    // A name the folder cannot hold (empty, a path, a hidden or
+    // reserved folder, a sibling's name) is refused and the row
+    // goes back to its old name: identity is the file's place, so
+    // accepting it would move, hide or merge files on the next save.
+    if let Some(name) = current_name(state, &target).map(str::to_owned)
+        && name != original
+    {
+        if let Some(why) = invalid_rename_reason(state, &target, &name) {
+            apply_name(state, &target, original);
+            state.status_message = Some(why);
+            return;
+        }
+        if name.trim() != name {
+            apply_name(state, &target, name.trim().to_owned());
+        }
+    }
     let change = match &target {
         RenameTarget::Collection { id } => {
             state
@@ -856,6 +977,10 @@ fn rename_collection_file(state: &mut AppState, id: &str, _original: &str) {
     else {
         return;
     };
+    if crate::app::boot::bru_file_op_blocked(state, &file.collection_id) {
+        super::collection_menu::refresh_collection_files(state);
+        return;
+    }
     let Some(root) = state.folder_collections.get(&file.collection_id).cloned() else {
         return;
     };
@@ -890,11 +1015,34 @@ fn rename_collection_file(state: &mut AppState, id: &str, _original: &str) {
         return;
     }
     if file.kind == nyawit_store::collection_folder::CollectionFileKind::App {
-        let text = std::fs::read_to_string(&target).unwrap_or_default();
-        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
-        doc["info"]["name"] = serde_json::Value::String(stem);
-        if let Ok(text) = serde_yaml_bw::to_string(&doc) {
-            let _ = std::fs::write(&target, text);
+        // The file already moved; only its `info.name` follows, and
+        // only when the document parses — rewriting an unparseable
+        // app from an empty document would erase its code.
+        match std::fs::read_to_string(&target)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                serde_yaml_bw::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
+            }) {
+            Ok(mut doc) if doc.is_object() => {
+                doc["info"]["name"] = serde_json::Value::String(stem);
+                if let Ok(text) = serde_yaml_bw::to_string(&doc)
+                    && let Err(e) = std::fs::write(&target, text)
+                {
+                    state.status_message =
+                        Some(format!("Renamed the file, but couldn't update its name: {e}"));
+                }
+            }
+            Ok(_) => {
+                state.status_message = Some(
+                    "Renamed the file, but its contents aren't a YAML mapping, so its name inside was left alone"
+                        .to_owned(),
+                );
+            }
+            Err(e) => {
+                state.status_message = Some(format!(
+                    "Renamed the file, but couldn't update its name inside: {e}"
+                ));
+            }
         }
     }
     if let Some(editor) = &mut state.sidebar.file_editor

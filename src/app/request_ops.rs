@@ -821,6 +821,19 @@ pub(crate) fn save_request(
     model.group_id = placement.group_id.clone().map(Into::into);
     model.sort_order = placement.sort_order;
     let req = SavedRequest::from(model);
+    // Snapshot what this save replaces: if the write fails, all of
+    // it goes back. The bucket must not keep the unsaved edit —
+    // `refresh_modified_flags` compares the tab against the bucket,
+    // so a bucket holding the edit makes a failed save look clean
+    // and quit would drop the edit without asking.
+    let previous_saved_as = tab.saved_as.clone();
+    let previous_last_edit = tab.last_edit.clone();
+    let previous_request = state
+        .requests
+        .get(&placement.collection_id)
+        .and_then(|bucket| bucket.iter().find(|r| r.id == request_id).cloned());
+    let previous_stub = state.lazy.stub_requests.contains(&request_id);
+    let previous_stub_path = state.lazy.stub_paths.get(&request_id).cloned();
     tab.saved_as = Some((placement.collection_id.clone(), request_id.clone()));
     tab.last_edit = None;
     let queued = req.clone();
@@ -843,18 +856,41 @@ pub(crate) fn save_request(
     {
         let root = state.folder_collections[&placement.collection_id].clone();
         if crate::services::vcs::has_conflicts(&root) {
+            rollback_failed_save(
+                state,
+                tab_id,
+                &placement,
+                &request_id,
+                previous_saved_as,
+                previous_last_edit,
+                previous_request,
+                previous_stub,
+                previous_stub_path,
+            );
             state.status_message = Some(
                 "Couldn't save the request: the collection folder has merge conflicts".to_owned(),
             );
         } else {
             match super::boot::write_folder_collection(state, &placement.collection_id) {
                 Ok(()) => {
+                    state.save_failed_tabs.remove(tab_id);
                     if let Some(tab) = state.tabs.get_mut(tab_id) {
                         tab.modified = false;
                     }
                     state.status_message = Some(crate::i18n::tr("Saved!").to_owned());
                 }
                 Err(e) => {
+                    rollback_failed_save(
+                        state,
+                        tab_id,
+                        &placement,
+                        &request_id,
+                        previous_saved_as,
+                        previous_last_edit,
+                        previous_request,
+                        previous_stub,
+                        previous_stub_path,
+                    );
                     state.status_message = Some(format!("Couldn't save the request: {e}"));
                 }
             }
@@ -864,7 +900,7 @@ pub(crate) fn save_request(
     }
     // Saved once the write is queued; one that fails marks the tab unsaved
     // again (`AppMsg::RequestSaveFailed`).
-    match &state.store {
+    let queued_ok = match &state.store {
         Some(store) if store.writable() => {
             tab.modified = false;
             state.status_message = Some(crate::i18n::tr("Saved!").to_owned());
@@ -873,18 +909,77 @@ pub(crate) fn save_request(
                 move |store| store.apply(&[Change::PutRequest(request)]),
                 move |error| Message::App(AppMsg::RequestSaveFailed { tab_id, error }),
             );
+            true
         }
         Some(_) => {
             state.status_message =
                 Some("Couldn't save the request: this window is read-only".to_owned());
+            false
         }
         None => {
             state.status_message =
                 Some("Couldn't save the request: the store isn't open".to_owned());
+            false
         }
+    };
+    if queued_ok {
+        state.save_failed_tabs.remove(tab_id);
+    } else {
+        rollback_failed_save(
+            state,
+            tab_id,
+            &placement,
+            &request_id,
+            previous_saved_as,
+            previous_last_edit,
+            previous_request,
+            previous_stub,
+            previous_stub_path,
+        );
     }
     reveal(state, &placement);
     Task::none()
+}
+
+/// Undoes a save whose write never landed: the bucket request, the
+/// tab's link and the lazy-stub markers go back to what they were,
+/// and the tab is dirty again, so close/quit asks instead of
+/// silently dropping the edit.
+#[allow(clippy::too_many_arguments)]
+fn rollback_failed_save(
+    state: &mut AppState,
+    tab_id: &str,
+    placement: &Placement,
+    request_id: &str,
+    previous_saved_as: Option<(String, String)>,
+    previous_last_edit: Option<crate::state::tabs::EditKind>,
+    previous_request: Option<SavedRequest>,
+    previous_stub: bool,
+    previous_stub_path: Option<String>,
+) {
+    if let Some(bucket) = state.requests.get_mut(&placement.collection_id) {
+        match previous_request {
+            Some(previous) => {
+                if let Some(existing) = bucket.iter_mut().find(|r| r.id == request_id) {
+                    *existing = previous;
+                } else {
+                    bucket.push(previous);
+                }
+            }
+            None => bucket.retain(|r| r.id != request_id),
+        }
+    }
+    if previous_stub {
+        state.lazy.stub_requests.insert(request_id.to_owned());
+    }
+    if let Some(path) = previous_stub_path {
+        state.lazy.stub_paths.insert(request_id.to_owned(), path);
+    }
+    if let Some(tab) = state.tabs.get_mut(tab_id) {
+        tab.saved_as = previous_saved_as;
+        tab.last_edit = previous_last_edit;
+        tab.modified = true;
+    }
 }
 
 fn reveal(state: &mut AppState, placement: &Placement) {
@@ -1585,4 +1680,45 @@ mod tests {
 
         assert!(state.sidebar.expanded.contains("a") && state.sidebar.expanded.contains("b"));
     }
+
+    #[test]
+    fn a_save_that_cannot_write_rolls_back_and_stays_dirty() {
+        let dir = TempDir::new("save-rollback");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut old = SavedRequest::new_in_group("col".to_owned(), None, "Health".to_owned(), 0);
+        old.id = "req".to_owned();
+        old.url = "https://x.io/old".to_owned();
+        state.requests.insert("col".to_owned(), vec![old]);
+        let tab_id = state.tabs.active_tab().id.clone();
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.title = "Health".to_owned();
+            tab.url = "https://x.io/new".to_owned();
+            tab.saved_as = Some(("col".to_owned(), "req".to_owned()));
+            tab.modified = true;
+        }
+        state.store = None;
+        let _ = save_request(
+            &mut state,
+            &tab_id,
+            "req".to_owned(),
+            Placement {
+                collection_id: "col".to_owned(),
+                group_id: None,
+                sort_order: 0,
+            },
+        );
+        assert_eq!(
+            state.requests["col"][0].url, "https://x.io/old",
+            "the bucket keeps the saved request, not the unsaved edit"
+        );
+        let tab = state.tabs.active_tab();
+        assert!(tab.modified, "the tab stays dirty after a failed save");
+        assert_eq!(
+            tab.saved_as,
+            Some(("col".to_owned(), "req".to_owned())),
+            "the tab keeps its link"
+        );
+    }
+
 }

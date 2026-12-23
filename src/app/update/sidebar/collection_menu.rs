@@ -571,7 +571,11 @@ fn rename_marker(root: &Path, name: &str) -> Result<(), String> {
     let yml = root.join(nyawit_store::collection_folder::OPENCOLLECTION_YML);
     if yml.is_file() {
         let text = std::fs::read_to_string(&yml).map_err(|e| e.to_string())?;
-        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
+        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text)
+            .map_err(|e| format!("couldn't parse {}: {e}", yml.display()))?;
+        if !doc.is_object() {
+            return Err(format!("{} is not a YAML mapping", yml.display()));
+        }
         doc["info"]["name"] = serde_json::Value::String(name.to_owned());
         let text = serde_yaml_bw::to_string(&doc).map_err(|e| e.to_string())?;
         return std::fs::write(&yml, text).map_err(|e| e.to_string());
@@ -579,7 +583,11 @@ fn rename_marker(root: &Path, name: &str) -> Result<(), String> {
     let json = root.join(nyawit_store::collection_folder::BRUNO_JSON);
     if json.is_file() {
         let text = std::fs::read_to_string(&json).map_err(|e| e.to_string())?;
-        let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let mut doc: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("couldn't parse {}: {e}", json.display()))?;
+        if !doc.is_object() {
+            return Err(format!("{} is not a JSON object", json.display()));
+        }
         doc["name"] = serde_json::Value::String(name.to_owned());
         let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
         return std::fs::write(&json, text).map_err(|e| e.to_string());
@@ -642,11 +650,23 @@ fn parent_dir(state: &AppState, parent_id: &str, parent_is_collection: bool) -> 
     if parent_is_collection {
         Some(root)
     } else {
-        let mut dir = root;
-        for segment in crate::app::boot::group_chain(state, Some(parent_id)) {
+        // A group name is one directory name, never a path: a chain
+        // segment like `../../x` (a rename or import that slipped
+        // one in) must not point New File outside the collection.
+        let chain = crate::app::boot::group_chain(state, Some(parent_id));
+        if chain.iter().any(|segment| {
+            segment.is_empty()
+                || segment == "."
+                || segment == ".."
+                || segment.contains(['/', '\\'])
+        }) {
+            return None;
+        }
+        let mut dir = root.clone();
+        for segment in chain {
             dir.push(segment);
         }
-        Some(dir)
+        dir.starts_with(&root).then_some(dir)
     }
 }
 
@@ -672,8 +692,27 @@ fn confirm_new_file(state: &mut AppState) -> Task<Message> {
             .to_owned(),
         );
     }
-    if name.contains(['/', '\\']) {
-        return refuse(state, "Name cannot contain path separators".to_owned());
+    if let Some(why) = super::tree::invalid_item_name(&name) {
+        return refuse(state, why);
+    }
+    if dialog.parent_is_collection
+        && matches!(dialog.kind, NewFileKind::Folder)
+        && (name.eq_ignore_ascii_case("environments")
+            || name.eq_ignore_ascii_case("node_modules"))
+    {
+        return refuse(state, format!("'{name}' is reserved at the collection root"));
+    }
+    let parent_collection = if dialog.parent_is_collection {
+        dialog.parent_id.clone()
+    } else {
+        workspace::root_collection_of(&state.groups, &dialog.parent_id).unwrap_or_default()
+    };
+    if crate::app::boot::bru_file_op_blocked(state, &parent_collection) {
+        return refuse(
+            state,
+            "This collection is still .bru; file changes wait for the migration choice"
+                .to_owned(),
+        );
     }
     match dialog.kind {
         NewFileKind::Folder => {
@@ -759,11 +798,20 @@ fn open_file(state: &mut AppState, id: &str) -> Task<Message> {
     let content = match file.kind {
         CollectionFileKind::Js => text,
         CollectionFileKind::App => {
-            let doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
-            doc.get("code")
-                .and_then(|code| code.as_str())
-                .unwrap_or_default()
-                .to_owned()
+            match serde_yaml_bw::from_str::<serde_json::Value>(&text) {
+                Ok(doc) => doc
+                    .get("code")
+                    .and_then(|code| code.as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                Err(e) => {
+                    state.status_message = Some(format!(
+                        "Couldn't open {}: it doesn't parse as YAML ({e})",
+                        path.display()
+                    ));
+                    return Task::none();
+                }
+            }
         }
     };
     state.sidebar.file_editor = Some(FileEditor {
@@ -785,11 +833,38 @@ fn save_file(state: &mut AppState) -> Task<Message> {
     let Some(editor) = state.sidebar.file_editor.clone() else {
         return Task::none();
     };
+    if crate::app::boot::bru_file_op_blocked(state, &editor.collection_id) {
+        return Task::none();
+    }
     let written = match editor.kind {
         CollectionFileKind::Js => std::fs::write(&editor.path, &editor.content),
         CollectionFileKind::App => {
-            let text = std::fs::read_to_string(&editor.path).unwrap_or_default();
-            let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
+            // Re-read and re-parse the file being saved: if it no
+            // longer parses, refuse instead of writing the edited
+            // code into an empty document over the original.
+            let parsed = std::fs::read_to_string(&editor.path).and_then(|text| {
+                serde_yaml_bw::from_str::<serde_json::Value>(&text)
+                    .map_err(|e| std::io::Error::other(format!("couldn't parse the app file: {e}")))
+            });
+            let mut doc = match parsed {
+                Ok(doc) if doc.is_object() => doc,
+                Ok(_) => {
+                    return {
+                        state.status_message = Some(format!(
+                            "Couldn't save {}: it isn't a YAML mapping",
+                            editor.path.display()
+                        ));
+                        Task::none()
+                    };
+                }
+                Err(e) => {
+                    return {
+                        state.status_message =
+                            Some(format!("Couldn't save {}: {e}", editor.path.display()));
+                        Task::none()
+                    };
+                }
+            };
             if editor.content.trim().is_empty() {
                 if let Some(map) = doc.as_object_mut() {
                     map.remove("code");
@@ -871,6 +946,9 @@ fn clone_item(state: &mut AppState, id: &str) -> Task<Message> {
 }
 
 fn clone_file(state: &mut AppState, file: &CollectionFile) -> Task<Message> {
+    if crate::app::boot::bru_file_op_blocked(state, &file.collection_id) {
+        return Task::none();
+    }
     let Some(root) = state.folder_collections.get(&file.collection_id).cloned() else {
         return Task::none();
     };
@@ -893,15 +971,32 @@ fn clone_file(state: &mut AppState, file: &CollectionFile) -> Task<Message> {
     match std::fs::copy(&source, &candidate) {
         Ok(_) => {
             if file.kind == CollectionFileKind::App {
-                // The copy's info.name follows its file, as Bruno's does.
-                let text = std::fs::read_to_string(&candidate).unwrap_or_default();
-                let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
-                let copy_name = candidate
-                    .file_stem()
-                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-                doc["info"]["name"] = serde_json::Value::String(copy_name);
-                if let Ok(text) = serde_yaml_bw::to_string(&doc) {
-                    let _ = std::fs::write(&candidate, text);
+                // The copy's info.name follows its file, as Bruno's
+                // does — when the copy parses. An unparseable app is
+                // cloned byte for byte, never rewritten from an
+                // empty document.
+                let parsed = std::fs::read_to_string(&candidate).and_then(|text| {
+                    serde_yaml_bw::from_str::<serde_json::Value>(&text)
+                        .map_err(|e| std::io::Error::other(e.to_string()))
+                });
+                match parsed {
+                    Ok(mut doc) if doc.is_object() => {
+                        let copy_name = candidate
+                            .file_stem()
+                            .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+                        doc["info"]["name"] = serde_json::Value::String(copy_name);
+                        if let Ok(text) = serde_yaml_bw::to_string(&doc) {
+                            let _ = std::fs::write(&candidate, text);
+                        }
+                    }
+                    _ => {
+                        state.status_message = Some(format!(
+                            "Cloned to {}, but its contents don't parse, so its name inside was left alone",
+                            candidate.display()
+                        ));
+                        refresh_collection_files(state);
+                        return Task::none();
+                    }
                 }
             }
             refresh_collection_files(state);
@@ -1197,6 +1292,9 @@ fn ignore_folder(state: &mut AppState, id: &str) -> Task<Message> {
             Some(crate::i18n::tr("Ignore needs a collection folder on disk").to_owned());
         return Task::none();
     };
+    if crate::app::boot::bru_file_op_blocked(state, &collection_id) {
+        return Task::none();
+    }
     let relative = crate::app::boot::group_chain(state, Some(id)).join("/");
     match nyawit_store::collection_folder::ignore_path(&root, &relative) {
         Ok(()) => {
@@ -1810,11 +1908,50 @@ fn remove_confirmed(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let id = &pending.collection_id;
-    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir) {
-        let _ =
-            nyawit_store::bruno_workspace::remove_collection(&state.workspace_dir, &pending.path);
+    // Unsaved tabs of this collection ask first, as on quit:
+    // removing closes its tabs, and a dirty one would lose its
+    // edits without a prompt.
+    super::super::app_msg::refresh_modified_flags(state);
+    if state.tabs.tabs.iter().any(|tab| {
+        tab.modified
+            && (tab.saved_as.as_ref().is_some_and(|(cid, _)| cid == id)
+                || tab
+                    .example
+                    .as_ref()
+                    .is_some_and(|example| &example.collection_id == id))
+    }) {
+        state.status_message = Some(format!(
+            "'{}' has unsaved tabs — save or discard them before removing it",
+            pending.name
+        ));
+        return Task::none();
     }
-    let _ = state.collection_folders.remove(&pending.path);
+    // The manifest/registry entries go first, and a failure there
+    // stops the removal: closing the collection here while its
+    // entry survives would resurrect it on the next load, with no
+    // sign anything went wrong.
+    if nyawit_store::bruno_workspace::is_workspace(&state.workspace_dir)
+        && let Err(e) =
+            nyawit_store::bruno_workspace::remove_collection(&state.workspace_dir, &pending.path)
+    {
+        state.status_message = Some(format!(
+            "Couldn't remove '{}' from the workspace: {e}",
+            pending.name
+        ));
+        return Task::none();
+    }
+    match state.collection_folders.remove(&pending.path) {
+        // Not registered is the ordinary case for a workspace
+        // collection; anything else is a real failure.
+        Ok(()) | Err(nyawit_store::CollectionRegistryError::NotFound) => {}
+        Err(e) => {
+            state.status_message = Some(format!(
+                "Couldn't unregister '{}': {e}",
+                pending.name
+            ));
+            return Task::none();
+        }
+    }
     let group_ids = workspace::groups_under(state, id);
     let request_ids: Vec<String> = state
         .requests
@@ -1844,6 +1981,31 @@ fn remove_confirmed(state: &mut AppState) -> Task<Message> {
     }
     state.tabs.active = state.tabs.active.min(state.tabs.tabs.len() - 1);
     state.folder_collections.remove(id);
+    // Its folder environments close with it. Dropping only the
+    // ownership map left them in `environments`, where the scope
+    // filter reads an ownerless environment as a workspace global —
+    // another collection's variables (secrets included) offered
+    // everywhere. The workspace's own globals (owner = workspace
+    // dir) are not this collection's and stay.
+    if pending.path != state.workspace_dir {
+        let orphaned: Vec<String> = state
+            .folder_environments
+            .iter()
+            .filter(|(_, owner)| *owner == &pending.path)
+            .map(|(env_id, _)| env_id.clone())
+            .collect();
+        state
+            .environments
+            .retain(|env| !orphaned.contains(&env.id));
+        if state
+            .sidebar
+            .env_editing
+            .as_ref()
+            .is_some_and(|editing| orphaned.contains(editing))
+        {
+            state.sidebar.close_environment_editor();
+        }
+    }
     state
         .folder_environments
         .retain(|_, owner| owner != &pending.path);

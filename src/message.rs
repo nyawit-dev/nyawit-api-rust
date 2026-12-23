@@ -456,6 +456,9 @@ pub struct BruMigrationSummary {
     pub yaml_files: usize,
     pub bru_files_removed: usize,
     pub environments: Vec<crate::domain::environment::AppEnvironment>,
+    /// Importer warnings from the migrated folders (files that
+    /// could not be read and stayed on disk untouched).
+    pub warnings: Vec<String>,
 }
 
 impl std::fmt::Debug for BruMigrationSummary {

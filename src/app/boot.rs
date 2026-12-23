@@ -1190,6 +1190,54 @@ pub(crate) fn remap_ids(state: &mut AppState, map: &HashMap<String, String>) {
     *state.sidebar.tree_cache.borrow_mut() = Default::default();
 }
 
+/// Whether writing into the collection folder at `root` must wait
+/// for the `.bru` migration choice, asking through the dialog when
+/// it has not been declined this session. Every write path into a
+/// collection folder goes through here — the folder save and the
+/// direct file operations (new/clone/rename/delete/ignore/save a
+/// file) alike — so none of them changes a `.bru` folder the user
+/// opened without migrating.
+pub(crate) fn bru_write_blocked(
+    state: &mut AppState,
+    collection_id: &str,
+    root: &std::path::Path,
+) -> bool {
+    if !nyawit_store::collection_folder::is_legacy_bru_folder(root) {
+        return false;
+    }
+    let declined = state.bru_save_declined.iter().any(|known| {
+        known == root || std::fs::canonicalize(known).ok() == std::fs::canonicalize(root).ok()
+    });
+    if !declined
+        && state.bru_migration_dialog.is_none()
+        && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(root)
+    {
+        state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
+            folders: vec![crate::state::workspaces::BruFolderSummary::of(info)],
+            pending: crate::state::workspaces::BruOpenAction::SaveCollection(
+                collection_id.to_owned(),
+            ),
+        });
+    }
+    true
+}
+
+/// [`bru_write_blocked`] for a direct file operation on
+/// `collection_id`, with the status line explaining the refusal.
+pub(crate) fn bru_file_op_blocked(state: &mut AppState, collection_id: &str) -> bool {
+    let Some(root) = state.folder_collections.get(collection_id).cloned() else {
+        return false;
+    };
+    if bru_write_blocked(state, collection_id, &root) {
+        state.status_message = Some(
+            "This collection is still .bru; file changes wait for the migration choice"
+                .to_owned(),
+        );
+        return true;
+    }
+    false
+}
+
 /// Writes one Bruno-style collection folder from current state, with its
 /// own environments — the write a Save makes, immediately, exactly as
 /// Bruno writes the request's file when its tab is saved. Auth values go
@@ -1214,21 +1262,7 @@ pub(crate) fn write_folder_collection(
     // Judged from the folder itself, not the lazy marker: an import,
     // refresh or git sync that replaced the collection in memory
     // dropped that marker, and its write must still ask first.
-    if nyawit_store::collection_folder::is_legacy_bru_folder(&root) {
-        let declined = state.bru_save_declined.iter().any(|known| {
-            known == &root || std::fs::canonicalize(known).ok() == std::fs::canonicalize(&root).ok()
-        });
-        if !declined
-            && state.bru_migration_dialog.is_none()
-            && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(&root)
-        {
-            state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
-                folders: vec![crate::state::workspaces::BruFolderSummary::of(info)],
-                pending: crate::state::workspaces::BruOpenAction::SaveCollection(
-                    collection_id.to_owned(),
-                ),
-            });
-        }
+    if bru_write_blocked(state, collection_id, &root) {
         return Err("the folder is still .bru; saving waits for the migration choice".to_owned());
     }
     if state.lazy.legacy.contains(collection_id) {
@@ -1559,6 +1593,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         notifications_panel_open: false,
         storage_error,
         close_confirm_tab: None,
+        save_failed_tabs: std::collections::HashSet::new(),
         git_restore_confirm: None,
         spinner_frame: 0,
         cookie_jar,

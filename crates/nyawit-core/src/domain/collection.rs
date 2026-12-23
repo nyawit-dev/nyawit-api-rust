@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -359,6 +359,12 @@ pub struct CollectionDefaults {
     pub headers: Vec<KeyValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variables: BTreeMap<String, String>,
+    /// Names in `variables` (or the collection's own variables, at
+    /// the root) that are disabled: kept with their values, written
+    /// back as `enabled: false`, but never resolved. Without this a
+    /// disabled variable read from Bruno YAML came back enabled.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub disabled_variables: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variable_descriptions: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "AuthDefaults::is_empty")]
@@ -408,6 +414,7 @@ impl CollectionDefaults {
             h.key = h.key.trim().to_owned();
         }
         self.variables.retain(|k, _| !k.trim().is_empty());
+        self.disabled_variables.retain(|k| !k.trim().is_empty());
         self.secret_variables.retain(|k, _| !k.trim().is_empty());
         self.assertions.retain(|a| !a.expression.trim().is_empty());
         for v in [
@@ -458,6 +465,16 @@ impl CollectionDefaults {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone())),
         );
+        // The nearer layer decides each variable it defines: one it
+        // enables clears an ancestor's disable, one it disables
+        // stays disabled over an ancestor's value.
+        for name in self.variables.keys().chain(self.secret_variables.keys()) {
+            if !self.disabled_variables.contains(name) {
+                out.disabled_variables.remove(name);
+            }
+        }
+        out.disabled_variables
+            .extend(self.disabled_variables.iter().cloned());
         if !self.auth.is_empty() {
             out.auth.clone_from(&self.auth);
         }

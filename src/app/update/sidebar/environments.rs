@@ -4,22 +4,29 @@ use nyawit_core::store::Change;
 
 use crate::app::AppState;
 use crate::domain::environment::EnvVarMeta;
-use crate::domain::environment::{AppEnvironment, is_global_environment};
+use crate::domain::environment::AppEnvironment;
 use crate::message::{SidebarMsg, SidebarPanel};
 use crate::state::sidebar::{VarRow, variable_rows};
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     match msg {
         SidebarMsg::EnvironmentCreated => {
-            let name = format!(
-                "Environment {}",
-                state
-                    .environments
-                    .iter()
-                    .filter(|e| !is_global_environment(e))
-                    .count()
-                    + 1
-            );
+            // The first free number, not count+1: after deleting
+            // "Environment 1" of two, count+1 mints a second
+            // "Environment 2" — same name, same derived id.
+            let name = (1..)
+                .map(|n| format!("Environment {n}"))
+                .find(|candidate| {
+                    !state.environments.iter().any(|e| {
+                        e.name.eq_ignore_ascii_case(candidate)
+                            || e.id
+                                == nyawit_store::collection_folder::environment_id(
+                                    &state.workspace_dir,
+                                    candidate,
+                                )
+                    })
+                })
+                .expect("an unbounded range always yields a free name");
             let env = AppEnvironment {
                 // A workspace environment is a file in `environments/`;
                 // its id is the one that file reads back with.
@@ -1179,4 +1186,35 @@ mod tests {
         send(&mut state, SidebarMsg::EnvironmentOpened(second));
         assert_eq!(state.sidebar.env_compare, None);
     }
+
+    #[test]
+    fn creating_after_a_delete_never_mints_a_duplicate_name_or_id() {
+        let dir = crate::test_support::TempDir::new("env-create-unique");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let first = created_id(&state);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let second = created_id(&state);
+        // Delete the first, then create again: count+1 would mint a
+        // second copy of the second environment (same name, same id).
+        state.environments.retain(|e| e.id != first);
+        state.folder_environments.remove(&first);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let names: Vec<&str> = state
+            .environments
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(names.len(), unique.len(), "names stay unique: {names:?}");
+        let ids: Vec<&str> = state.environments.iter().map(|e| e.id.as_str()).collect();
+        let mut unique_ids = ids.clone();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+        assert_eq!(ids.len(), unique_ids.len(), "ids stay unique: {ids:?}");
+        assert!(state.environments.iter().any(|e| e.id == second));
+    }
+
 }

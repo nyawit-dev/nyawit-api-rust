@@ -215,6 +215,9 @@ fn delete_file(state: &mut AppState, id: &str) {
     else {
         return;
     };
+    if crate::app::boot::bru_file_op_blocked(state, &file.collection_id) {
+        return;
+    }
     if let Some(root) = state.folder_collections.get(&file.collection_id) {
         let path = root.join(&file.relative);
         if let Err(e) = std::fs::remove_file(&path) {

@@ -512,6 +512,29 @@ fn slug(name: &str) -> String {
     }
 }
 
+/// Whether the file at `path` parses as an environment document:
+/// YAML naming itself or listing variables, or a `.bru` file with a
+/// `vars` block.
+fn is_environment_file(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    if path.extension().and_then(|ext| ext.to_str()) == Some("bru") {
+        return nyawit_formats::import::bru::parse_blocks(&text)
+            .iter()
+            .any(|block| block.name == "vars" || block.name.starts_with("vars:"));
+    }
+    crate::yaml_from_str::<Value>(&text).is_ok_and(|doc| {
+        doc.get("name").is_some_and(|n| n.is_string())
+            || doc.get("variables").is_some_and(|v| v.is_array())
+            || doc
+                .get("info")
+                .and_then(|info| info.get("type"))
+                .and_then(|t| t.as_str())
+                == Some("environment")
+    })
+}
+
 /// Writes the workspace's global environments under
 /// `<root>/environments/`, one file per environment; managed files the
 /// set no longer contains are removed. Credential-named variables go
@@ -556,7 +579,17 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
             document["extends"] = json!(parent);
         }
         let text = serde_yaml_bw::to_string(&document).expect("plain data always serializes");
-        let relative = format!("{}.yml", slug(&env.name));
+        // Two names can slug alike ("Dev!" / "Dev?"): the second
+        // takes a numbered file instead of overwriting the first.
+        // The document carries the real name, so reading back is
+        // unaffected by which numbered file an environment sits in.
+        let base = slug(&env.name);
+        let mut relative = format!("{base}.yml");
+        let mut suffix = 2;
+        while written.contains(&relative) {
+            relative = format!("{base}-{suffix}.yml");
+            suffix += 1;
+        }
         atomic_write(&dir.join(&relative), &text)?;
         written.insert(relative);
     }
@@ -569,10 +602,14 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
                 .is_some_and(|ext| {
                     // A legacy `.bru` environment is stale once its YAML
                     // twin is written: that removal is the migration.
+                    // Only a file that parses as an environment is
+                    // stale, though: a broken or foreign file here was
+                    // never loaded, so this write must not delete it.
                     matches!(ext, "yml" | "yaml" | "bru")
                         && path
                             .file_name()
                             .is_none_or(|n| !written.contains(&n.to_string_lossy().into_owned()))
+                        && is_environment_file(&path)
                 });
             if stale {
                 fs::remove_file(&path).map_err(|e| BrunoWorkspaceError::io("remove", &path, e))?;
@@ -1047,6 +1084,45 @@ mod tests {
         assert_eq!(
             global_environments(&root)[0].variables["baseUrl"],
             "https://staging.example"
+        );
+    }
+
+    #[test]
+    fn global_environments_with_colliding_slugs_do_not_overwrite_each_other() {
+        let dir = TempDir::new("bruno-workspace-env-slugs");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        let env = |name: &str, host: &str| AppEnvironment {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            variables: [("baseUrl".to_owned(), host.to_owned())]
+                .into_iter()
+                .collect(),
+            is_active: false,
+            var_meta: Default::default(),
+            extends: None,
+        };
+        // Both slug to "dev"; a broken neighbour file rides along.
+        fs::write(root.join("environments/broken.yml"), "name: [unclosed\n").unwrap();
+        write_global_environments(
+            &root,
+            &[
+                env("Dev!", "https://one.example"),
+                env("Dev?", "https://two.example"),
+            ],
+        )
+        .unwrap();
+        let back = global_environments(&root);
+        assert_eq!(back.len(), 2, "both environments survive: {back:?}");
+        let hosts: Vec<&str> = back
+            .iter()
+            .map(|e| e.variables["baseUrl"].as_str())
+            .collect();
+        assert!(hosts.contains(&"https://one.example"), "{hosts:?}");
+        assert!(hosts.contains(&"https://two.example"), "{hosts:?}");
+        assert!(
+            root.join("environments/broken.yml").is_file(),
+            "a file that never loaded is not deleted by the write"
         );
     }
 }

@@ -112,7 +112,11 @@ pub(super) fn refresh_modified_flags(state: &mut AppState) {
         .collect();
     for (tab_id, request) in saved {
         if let Some(tab) = state.tabs.get_mut(&tab_id) {
-            tab.modified = !tab.matches_saved(Some(&request));
+            // A tab whose save failed matches its bucket (the edit
+            // is already in memory) but not the disk: it stays
+            // dirty until a save lands.
+            tab.modified =
+                state.save_failed_tabs.contains(&tab_id) || !tab.matches_saved(Some(&request));
         }
     }
 }
@@ -510,6 +514,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             state.session_dirty = true;
         }
         AppMsg::RequestSaveFailed { tab_id, error } => {
+            state.save_failed_tabs.insert(tab_id.clone());
             if let Some(tab) = state.tabs.get_mut(&tab_id) {
                 tab.modified = true;
             }
@@ -1485,4 +1490,22 @@ mod exit_tests {
         );
         assert!(state.tabs.active_tab().modified);
     }
+
+    #[test]
+    fn closing_after_a_failed_save_still_asks() {
+        let (mut state, _dir) = state_with_open_request("close-save-failed");
+        // The queued store write failed: the bucket already holds
+        // the edit, so the tab matches it — but disk does not, and
+        // quit must not treat the tab as clean.
+        let tab_id = state.tabs.active_tab().id.clone();
+        state.save_failed_tabs.insert(tab_id);
+        close_window(&mut state);
+        assert_eq!(
+            state.close_confirm_tab.as_deref(),
+            Some(state.tabs.active_tab().id.as_str()),
+            "a failed save keeps the close prompt"
+        );
+        assert!(state.tabs.active_tab().modified);
+    }
+
 }
