@@ -37,11 +37,21 @@ pub fn pane<'a>(
     {
         return states::failed(tab, failure, &view.status, t);
     }
-    let bar = tabs::bar(tab, t);
-    let bar = match header::trailing(tab, t) {
-        Some(header) => bar.trailing(header),
-        None => bar,
-    };
+    // On a narrow pane the header drops its timing/size meta so the
+    // tabs, status, and actions all stay reachable.
+    let bar: Element<'a, Message> = iced::widget::responsive(move |size| {
+        let bar = tabs::bar(tab, t);
+        let header = if size.width < 560.0 {
+            header::trailing_compact(tab, t)
+        } else {
+            header::trailing(tab, t)
+        };
+        match header {
+            Some(header) => bar.trailing(header).into(),
+            None => bar.into(),
+        }
+    })
+    .into();
     let content = match tab.active_response_tab {
         ResponseTab::Body => {
             // The advanced views (table / JSONPath / diff) sit over the

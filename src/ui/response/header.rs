@@ -26,19 +26,35 @@ const DOT: &str = "·";
 
 /// `None` until there is a response to describe.
 pub fn trailing<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Option<Element<'a, Message>> {
+    trailing_inner(tab, t, false)
+}
+
+/// Narrow-pane form: status and actions only, so the tabs keep room to
+/// scroll beside them instead of being squeezed out entirely.
+pub fn trailing_compact<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+) -> Option<Element<'a, Message>> {
+    trailing_inner(tab, t, true)
+}
+
+fn trailing_inner<'a>(
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+    compact: bool,
+) -> Option<Element<'a, Message>> {
     let resp = tab.response.as_ref().filter(|r| r.error.is_none())?;
     let view = tab.response_view.as_ref()?;
-    Some(
-        row![
-            status_dot::status_text(view.status.as_str(), t.status_color(resp.status)),
-            meta(view, t),
-            vsep(t, INLINE_SEPARATOR),
-            actions(resp, t),
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .into(),
-    )
+    let mut line = row![status_dot::status_text(
+        view.status.as_str(),
+        t.status_color(resp.status)
+    )]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    if !compact {
+        line = line.push(meta(view, t)).push(vsep(t, INLINE_SEPARATOR));
+    }
+    Some(line.push(actions(resp, t)).into())
 }
 
 /// "2 ms · 1.4 KB · ↪ 2 redirects", muted. Only the size and the redirects

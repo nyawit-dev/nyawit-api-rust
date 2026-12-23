@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use iced::widget::{Space, button, container, row, stack, text};
+use iced::widget::{Space, button, container, row, scrollable, stack, text};
 use iced::{Alignment, Background, Color, Element, Length, Padding};
 
 use crate::ui::components::{hairline, progress, status_dot};
@@ -104,7 +104,12 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
 
     fn view(self) -> Element<'a, M> {
         let t = self.tokens;
-        let mut items = row![]
+        // The tabs scroll sideways inside the space left of the trailing
+        // area, so on a narrow pane no tab is cut off and unreachable and
+        // the trailing status/actions keep their natural width instead of
+        // being squeezed over the tabs. Same hidden-bar strip as the main
+        // tab strip; the wheel turns sideways over it.
+        let mut tabs = row![]
             .spacing(SPACE_XL)
             .align_y(Alignment::Center)
             .height(TAB_BAR_HEIGHT)
@@ -114,11 +119,24 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                 ..Padding::ZERO
             });
         for tab in self.tabs {
-            items = items.push(tab_view(t, tab, self.indicator));
+            tabs = tabs.push(tab_view(t, tab, self.indicator));
         }
-        items = items.push(Space::new().width(Length::Fill));
+        let scroller = scrollable(tabs)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(0).scroller_width(0),
+            ))
+            .width(Length::Fill)
+            .height(TAB_BAR_HEIGHT);
+        let mut items = row![crate::ui::widgets::wheel_horizontal::wheel_horizontal(
+            scroller
+        )]
+        .align_y(Alignment::Center)
+        .height(TAB_BAR_HEIGHT);
         if let Some(trailing) = self.trailing {
-            items = items.push(trailing);
+            items = items.push(container(trailing).padding(Padding {
+                right: SPACE_MD,
+                ..Padding::ZERO
+            }));
         }
         let bottom = |content: Element<'a, M>| {
             container(content)
