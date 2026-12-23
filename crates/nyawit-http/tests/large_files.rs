@@ -595,23 +595,27 @@ async fn a_huge_sparse_file_streams_with_flat_memory() {
     let dir = temp_dir("sparse");
     let payload = dir.join("huge.bin");
     let file = std::fs::File::create(&payload).unwrap();
-    file.set_len(100_000_000_000).unwrap();
-    drop(file);
-    assert_eq!(std::fs::metadata(&payload).unwrap().len(), 100_000_000_000);
-
-    let before = rss_kb();
-    let (body, size, _state) = large::file_body(&payload, None, TransferCancel::default())
-        .await
-        .unwrap();
-    assert_eq!(size, 100_000_000_000);
-    drop(body);
-    let after = rss_kb();
-    if before > 0 && after > 0 {
-        assert!(
-            after.saturating_sub(before) < 64 * 1024,
-            "RSS grew {} KB for a 100 GB file body",
-            after.saturating_sub(before)
-        );
+    // Windows does not make set_len sparse by default, so a 100 GB
+    // length can fail with StorageFull on a smaller runner disk.
+    // That platform limit says nothing about buffer discipline;
+    // the 128 MB upload below still proves flat memory there.
+    if file.set_len(100_000_000_000).is_ok() {
+        drop(file);
+        assert_eq!(std::fs::metadata(&payload).unwrap().len(), 100_000_000_000);
+        let before = rss_kb();
+        let (body, size, _state) = large::file_body(&payload, None, TransferCancel::default())
+            .await
+            .unwrap();
+        assert_eq!(size, 100_000_000_000);
+        drop(body);
+        let after = rss_kb();
+        if before > 0 && after > 0 {
+            assert!(
+                after.saturating_sub(before) < 64 * 1024,
+                "RSS grew {} KB for a 100 GB file body",
+                after.saturating_sub(before)
+            );
+        }
     }
 
     // And a real 128 MB upload keeps RSS flat too.
