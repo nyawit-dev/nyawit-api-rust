@@ -452,3 +452,107 @@ Bagian ini mengikat dan memperbarui bagian sebelumnya bila berbeda.
   (§9.5), tanda tangan/label/laporan bug (§9.6), serta offline/update/
   rollback/pin/mode aman/statistik (§9.7) adalah syarat marketplace
   publik, bukan tambahan belakangan.
+
+## 10. Store, pilih versi, dan siklus hidup lengkap
+
+Bagian ini memperluas §9.3/§9.7 dan mengikat bila berbeda. Contoh
+formatnya ada di `examples/extension-store/` (katalog schema v1
+JSON+TOML, shard per aplikasi, standar per aplikasi, README Markdown
+dengan preview SVG, dan `validate.py`); contoh itu bukan store live —
+paket dan tanda tangannya placeholder. Aturan normatifnya di
+`EXTENSION-STANDARD.md` §21.
+
+### 10.1 Add Store
+
+- Store resmi `nyawit-extensions` adalah bawaan aplikasi dengan kunci
+  penandatangan terpaku (pinned) di aplikasi.
+- User bisa **Add Store** lain dari URL HTTPS atau file/folder lokal:
+  deskriptor store (id, nama, publisher, index-url, aplikasi yang
+  dilayani, kunci publik Ed25519 + fingerprint) diambil, ditampilkan,
+  dan user mengonfirmasi kepercayaan secara eksplisit. Store tidak
+  pernah ditambah diam-diam oleh ekstensi, collection, workspace,
+  atau tautan.
+- Store kustom belum terverifikasi secara default walau tanda
+  tangannya valid kriptografis. Label terverifikasi/resmi hanya untuk
+  store resmi dan publisher terverifikasi di dalamnya, atau
+  fingerprint yang user cocokkan sendiri di luar aplikasi.
+- Menghapus store menghentikan update dari store itu; ekstensi
+  terpasang tidak ikut terhapus dan asal store-nya tetap tercatat.
+
+### 10.2 Katalog schema v1 dan sekat per aplikasi
+
+- Index akar (`index.json` kanonis, `index.toml` cermin identik)
+  menyatakan store, waktu terbit/kedaluwarsa, dan shard per aplikasi
+  beserta checksum shard. Aplikasi hanya mengunduh shard aplikasinya
+  (`nyawit-api`, `editor`, `launcher`, dst.) dan arsip ekstensi yang
+  dipilih — bukan repo registry, bukan ekstensi lain.
+- Tiap ekstensi memuat publisher + status verified/official, kategori,
+  `target-apps`, README/preview, jumlah pasang agregat, dan
+  `versions[]` multi-versi: SemVer, channel stable/beta, yanked +
+  alasan, changelog, `api-version`, standar per aplikasi,
+  `min-app-versions`, izin, dan download (URL, SHA-256, ukuran,
+  tanda tangan Ed25519).
+- Ekstensi multi-aplikasi muncul di tiap shard tujuannya dengan id,
+  versi, dan checksum sama persis.
+
+### 10.3 Pilih versi dan Install v1
+
+- Halaman detail punya pemilih versi; default `latest-stable` yang
+  kompatibel. Beta dan versi lama dipilih eksplisit. Versi tidak
+  kompatibel ditampilkan nonaktif dengan alasan; versi yanked tidak
+  bisa dipasang baru.
+- Sebelum install ditampilkan versi terpilih, changelog, izin dan
+  selisihnya terhadap versi terpasang, kompatibilitas, ukuran,
+  checksum, status tanda tangan, publisher, dan store asal.
+- Install versi bukan terbaru berarti terpin ke versi itu, dan itu
+  diberitahukan sebelum konfirmasi.
+- Urutan install v1: unduh ke sementara → periksa ukuran + SHA-256 →
+  verifikasi tanda tangan → cocokkan manifest paket dengan katalog
+  (id, versi, izin, target-apps, standar) → persetujuan izin →
+  ekstrak staging → pindah atomik. Gagal berarti dibuang utuh, versi
+  lama tidak tersentuh, tidak ada instalasi sebagian.
+
+### 10.4 Pin, update, rollback, uninstall
+
+- Pin ke versi persis menghentikan update otomatis sampai dilepas;
+  update manual tetap bisa dengan konfirmasi.
+- Update otomatis hanya bila store/publisher sama, izin tidak
+  bertambah, channel sama, tidak terpin, checksum + tanda tangan
+  lulus. Selain itu manual, selisih izin ditampilkan, persetujuan
+  ulang bila izin berubah.
+- Versi sebelumnya disimpan sampai versi baru terbukti jalan;
+  rollback dari halaman detail tanpa jaringan, dan hasil rollback
+  terpin. Downgrade lewat pemilih versi sama perlakuannya, dengan
+  peringatan data key-value mungkin tidak kompatibel mundur.
+- Uninstall menghapus arsip, aset, cache, dan data key-value
+  ekstensi itu saja (collection/workspace user aman), konfirmasi
+  menyebut nama dan data yang hilang, tema/ikon/komponen aktif
+  kembali ke bawaan dulu. Bawaan aplikasi hanya bisa dinonaktifkan.
+  Schema v1 tanpa dependensi antar-ekstensi, jadi tidak berjenjang.
+
+### 10.5 Verified, checksum, signature
+
+Checksum membuktikan file sama dengan katalog; tanda tangan
+membuktikan pemegang kunci yang dinyatakan; label terverifikasi
+adalah keputusan kepercayaan. Ketiganya ditampilkan terpisah dan
+tidak boleh dicampur. Rotasi kunci lewat `key-id` baru di index;
+kunci tercabut masuk daftar pencabutan dan paketnya ditolak. Index
+kedaluwarsa ditandai basi.
+
+### 10.6 Offline dan mode aman
+
+Offline: ekstensi terpasang tetap jalan, katalog cache terakhir
+terlihat dengan penanda waktu/basi, install hanya dari cache/file
+manual, kegagalan cek update jadi status bukan penghalang. Mode aman:
+satu perintah (termasuk pilihan saat aplikasi dibuka) menonaktifkan
+semua ekstensi pihak ketiga dan store kustom, bawaan tetap jalan,
+banner selalu terlihat, keluar mengembalikan keadaan sebelumnya
+persis.
+
+### 10.7 Tahapan
+
+Contoh format `examples/extension-store/` mendahului implementasi.
+Add Store, pemilih versi, dan siklus hidup §10.3–§10.6 adalah syarat
+marketplace publik bersama §9.8, bukan tambahan belakangan. Standar
+editor/launcher di contoh masih draf dan baru mengikat sesudah
+ditetapkan aplikasi masing-masing.

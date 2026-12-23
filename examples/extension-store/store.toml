@@ -1,0 +1,26 @@
+# Deskriptor store contoh (schema v1) — berkas inilah yang ditunjuk user
+# saat Add Store, lewat URL HTTPS atau file/folder lokal.
+# Ini contoh format, bukan store live: kunci dan fingerprint placeholder,
+# status belum terverifikasi, dan paket katalognya tidak bisa dipasang.
+
+schema-version = 1
+id = "contoh.nyawit-store"
+name = "Contoh Store Nyawit (bukan store live)"
+description = "Contoh format katalog/store ekstensi Nyawit. Paket dan tanda tangan placeholder; jangan dipercaya untuk instalasi sungguhan."
+homepage = "https://example.invalid/nyawit-store"
+index-url = "index.json"
+index-toml-url = "index.toml"
+apps = ["nyawit-api", "editor", "launcher"]
+trust = "unverified-example"
+
+[publisher]
+id = "nyawit"
+name = "Nyawit Dev"
+verified = false
+official = false
+
+[signing-key]
+algorithm = "ed25519"
+key-id = "example-store-key-2026"
+public-key = "PLACEHOLDER-PUBLIC-KEY-NOT-A-REAL-KEY"
+fingerprint = "PLACEHOLDER-FINGERPRINT-VERIFY-OUT-OF-BAND"

@@ -1,0 +1,6 @@
+PLACEHOLDER PACKAGE - BUKAN PAKET EKSTENSI YANG BISA DIPASANG
+extension: nyawit.hutan-theme
+version: 1.0.0
+File teks ini hanya supaya checksum SHA-256 dan ukuran di katalog contoh
+bisa diverifikasi. Paket sungguhan berisi manifest.json, extension.wasm
+(bila berkode), aset, README.md, dan LICENSE.

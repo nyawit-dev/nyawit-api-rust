@@ -473,3 +473,137 @@ Bagian ini mengikat sejak standar v0.1 lanjutan (keputusan Tuan
   pasang agregat dari registry. Aplikasi dan ekstensi dilarang mengirim
   data pribadi, isi collection, atau telemetri pemakaian tanpa izin
   eksplisit user yang dinyatakan di manifest dan README (§15.7).
+
+## 21. Store, pilih versi, install, dan siklus hidup
+
+Bagian ini mengikat dan memperbarui §12/§16–§20 bila berbeda. Contoh
+format katalognya ada di `examples/extension-store/` (schema v1);
+contoh itu bukan store live dan paket/tanda tangannya placeholder.
+
+### 21.1 Add Store
+
+- Store resmi adalah bawaan aplikasi; kunci penandatanganannya
+  terpaku (pinned) di aplikasi. User boleh **Add Store** dari URL
+  HTTPS atau file/folder lokal yang menunjuk deskriptor store: id,
+  nama, publisher, `index-url`, aplikasi yang dilayani, kunci publik
+  Ed25519, dan fingerprint kunci.
+- Aplikasi wajib menampilkan nama store, publisher, aplikasi yang
+  dilayani, dan fingerprint, lalu meminta konfirmasi kepercayaan
+  eksplisit sebelum store aktif. Store dilarang ditambah diam-diam
+  oleh ekstensi, collection, workspace, file project, atau tautan.
+- Store kustom wajib ditandai **belum terverifikasi** secara default,
+  walau tanda tangannya valid secara kriptografis. Label
+  terverifikasi/resmi hanya boleh untuk store resmi berkunci terpaku,
+  publisher terverifikasi di store resmi, atau fingerprint yang user
+  cocokkan sendiri di luar aplikasi.
+- Menghapus store wajib menghentikan update dari store itu dan
+  dilarang menghapus ekstensi terpasang. Asal store tiap ekstensi
+  wajib tetap tercatat dan ditampilkan di halaman detail.
+
+### 21.2 Katalog schema v1 dan sekat per aplikasi
+
+- Index akar menyatakan schema-version, store, waktu terbit dan
+  kedaluwarsa, serta shard katalog per aplikasi beserta SHA-256
+  shard. `index.json` kanonis; `index.toml` cermin yang wajib
+  identik isinya bila diterbitkan.
+- Aplikasi hanya boleh mengunduh shard aplikasinya sendiri dan arsip
+  ekstensi yang dipilih user. Mengunduh repo registry atau ekstensi
+  lain dilarang.
+- Tiap ekstensi wajib memuat id, nama, kategori, `target-apps`,
+  publisher dan status verified/official, lisensi, README, preview,
+  dan `versions[]` multi-versi. Tiap versi wajib memuat SemVer,
+  channel (`stable`/`beta`), status yanked + alasan bila yanked,
+  changelog, `api-version`, standar dan versi standar per aplikasi
+  tujuan, `min-app-versions`, izin, serta download berisi URL,
+  SHA-256, ukuran, dan tanda tangan Ed25519 (`key-id`, nilai, payload
+  yang ditandatangani mencakup store-id, extension-id, version,
+  sha256, dan target-apps).
+- Ekstensi multi-aplikasi wajib muncul di shard tiap aplikasi
+  tujuannya dengan id, versi, dan checksum yang sama persis, dan
+  menyatakan standar tiap aplikasi. Aplikasi dilarang menampilkan
+  atau memasang ekstensi yang tidak menyatakan dirinya di
+  `target-apps`.
+- `latest-stable` adalah versi stable tertinggi yang tidak yanked;
+  versi beta dan yanked dilarang menjadi default install.
+
+### 21.3 Pilih versi dan Install v1
+
+- Halaman detail wajib menyediakan pemilih versi dengan default
+  `latest-stable` yang kompatibel. Versi beta dan versi lama hanya
+  dipilih eksplisit oleh user.
+- Versi tidak kompatibel (`api-version`, standar, atau
+  `min-app-versions` tidak terpenuhi) wajib ditampilkan nonaktif
+  dengan alasan jelas, dilarang disembunyikan diam-diam. Versi yanked
+  dilarang dipasang baru; ekstensi yanked yang sudah terpasang tidak
+  dihapus paksa dan user diarahkan update/rollback.
+- Sebelum install, aplikasi wajib menampilkan versi terpilih,
+  changelog, izin dan selisih izin terhadap versi terpasang,
+  kompatibilitas, ukuran, checksum, status tanda tangan, publisher,
+  dan store asal. Install versi bukan terbaru wajib diberitahukan
+  berarti ekstensi terpin ke versi itu.
+- Urutan Install v1 wajib: unduh ke folder sementara → periksa
+  ukuran dan SHA-256 → verifikasi tanda tangan Ed25519 terhadap
+  kunci store/publisher yang dinyatakan → cocokkan manifest di dalam
+  paket dengan katalog (id, versi, izin, `target-apps`, standar) →
+  persetujuan izin user → ekstrak ke staging → pindah atomik ke
+  folder ekstensi. Gagal di langkah mana pun wajib membuang file
+  sementara, dilarang memasang sebagian, dan versi lama wajib tidak
+  tersentuh.
+
+### 21.4 Pin, update, rollback
+
+- User boleh memin ekstensi ke versi persis. Ekstensi terpin dilarang
+  di-update otomatis sampai pin dilepas; update manual tetap boleh
+  dengan konfirmasi eksplisit.
+- Update otomatis hanya boleh bila store dan publisher sama, izin
+  tidak bertambah, channel sama, ekstensi tidak terpin, dan checksum
+  serta tanda tangan lulus. Di luar syarat itu update wajib manual
+  dengan selisih izin ditampilkan; izin yang berubah wajib
+  persetujuan ulang sebelum aktif (§5, §15.1).
+- Versi sebelumnya wajib disimpan sampai versi baru terbukti jalan.
+  User wajib bisa rollback ke versi sebelumnya dari halaman detail
+  tanpa jaringan; sesudah rollback ekstensi terpin ke versi hasil
+  rollback. Downgrade lewat pemilih versi diperlakukan sama dan wajib
+  memperingatkan data key-value ekstensi mungkin tidak kompatibel
+  mundur.
+
+### 21.5 Uninstall
+
+- Uninstall menghapus arsip, aset, cache, dan data key-value
+  ekstensi itu saja; data collection/workspace user dilarang ikut
+  terhapus. Konfirmasi wajib menyebut nama ekstensi dan data
+  ekstensi yang hilang.
+- Bila tema/ikon/komponen ekstensi sedang aktif, aplikasi wajib
+  kembali ke bawaan sebelum menghapus. Ekstensi bawaan aplikasi
+  dilarang dihapus, hanya boleh dinonaktifkan (§16.2).
+- Schema v1 tidak mengenal dependensi antar-ekstensi; uninstall
+  dilarang berjenjang menghapus ekstensi lain. Menghapus store bukan
+  uninstall (§21.1).
+
+### 21.6 Verified, checksum, signature
+
+- Checksum, tanda tangan, dan label terverifikasi adalah tiga hal
+  berbeda dan wajib ditampilkan terpisah: SHA-256 membuktikan file
+  sama dengan katalog; tanda tangan Ed25519 membuktikan pemegang
+  kunci yang dinyatakan; label terverifikasi/resmi adalah keputusan
+  kepercayaan (§21.1). Tanda tangan valid dilarang ditampilkan
+  seolah berarti terverifikasi.
+- Rotasi kunci dinyatakan di index dengan `key-id` baru. Kunci yang
+  dicabut wajib masuk daftar pencabutan index dan paket bertanda
+  tangan kunci itu wajib ditolak.
+- Index yang melewati waktu kedaluwarsanya wajib ditandai katalog
+  basi, dilarang diam-diam dianggap segar.
+
+### 21.7 Offline dan mode aman
+
+- **Offline**: ekstensi terpasang wajib tetap jalan tanpa jaringan;
+  katalog terakhir yang terunduh tetap bisa dilihat dengan penanda
+  waktu unduh dan status basi; install offline hanya dari paket yang
+  sudah ter-cache atau file manual; kegagalan cek update wajib
+  ditampilkan sebagai status, dilarang menghalangi pemakaian.
+- **Mode aman**: aplikasi wajib menyediakan satu perintah
+  menonaktifkan semua ekstensi pihak ketiga dan dari store kustom
+  sekaligus, termasuk pilihan saat aplikasi dibuka untuk pemulihan
+  crash; ekstensi bawaan tetap jalan, banner mode aman selalu
+  terlihat selama aktif, dan keluar mode aman wajib mengembalikan
+  keadaan aktif/nonaktif sebelumnya persis (§20).
