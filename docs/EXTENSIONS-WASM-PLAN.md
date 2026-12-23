@@ -327,3 +327,128 @@ sebelum dinyatakan selesai — standar yang sama dengan pekerjaan lain.
 - Ekstensi dengan izin jaringan + tulis collection tetap bisa menyalahgunakan
   izin yang user berikan; mitigasinya izin terlihat, audit log, dan secret
   tidak pernah keluar.
+
+## 9. Keputusan lanjutan Tuan (2026-12-23 malam)
+
+Bagian ini mengikat dan memperbarui bagian sebelumnya bila berbeda.
+
+### 9.1 Menu Extensions sendiri mode VS Code
+
+- Extensions **bukan** halaman Settings. Ada ikon Extensions di rail
+  sidebar, panel sendiri, kotak cari, daftar ekstensi, dan halaman detail
+  di area utama — meniru pembagian VS Code. Command palette
+  "Open Extensions" membuka panel yang sama.
+- Panel punya tiga bagian: **Installed** (terpasang), **Marketplace**
+  (katalog registry), dan **pasang manual** dari file/folder lokal untuk
+  pengembangan. Pasang manual ditandai jelas "lokal".
+- Halaman detail menampilkan: nama, id, publisher, versi, kategori,
+  aplikasi tujuan, standar yang dipakai, izin, status aktif/nonaktif,
+  label terverifikasi/resmi bila ada, dokumentasi Markdown (§9.4),
+  tombol aktif/nonaktif, hapus, perbarui, pin versi, dan laporan bug.
+
+### 9.2 Siklus hidup: tambah, aktif/nonaktif, hapus
+
+- Ekstensi tidak hanya bisa dinonaktifkan: user bisa **menambah**
+  (marketplace atau manual), **mengaktifkan/menonaktifkan**, dan
+  **menghapus** ekstensi pihak ketiga.
+- Ekstensi bawaan aplikasi tidak bisa dihapus, hanya dinonaktifkan.
+- Menghapus ekstensi menghapus arsip, aset, dan data key-value ekstensi
+  itu; data collection/workspace user tidak ikut terhapus. Konfirmasi
+  hapus menyebut nama ekstensi dan data ekstensi yang ikut hilang.
+- Tema/ikon identik dari publisher berbeda dibedakan id dan publisher;
+  yang aktif hanya satu, sisanya tersimpan tidak dipakai.
+
+### 9.3 Repo registry terpisah `nyawit-extensions`
+
+- Registry adalah repo tersendiri, `nyawit-dev/nyawit-extensions`
+  (menggantikan nama rencana lama `nyawit-dev/extensions` di §2).
+  Repo ini menampung **daftar, metadata, dan CI validasi**, bukan kode
+  semua ekstensi: kode tiap ekstensi tetap di repo pembuatnya.
+- CI registry memvalidasi manifest, izin, standar per aplikasi (§9.5),
+  dokumentasi, lalu membangun arsip `.wasm`/data + `manifest.json` +
+  checksum + tanda tangan (§9.6) dan menerbitkan katalog statis yang
+  dibaca aplikasi. Tanpa server berbayar.
+- **Download hanya ekstensi yang dipilih.** User yang memasang satu
+  ekstensi hanya mengunduh arsip ekstensi itu (`.wasm` bila ada,
+  manifest, aset, dokumentasi) — repo registry dan ekstensi lain tidak
+  ikut tertarik. Katalog yang dibaca aplikasi hanya daftar dan metadata
+  ringan.
+
+### 9.4 Dokumentasi Markdown dengan gambar dan preview
+
+- Dokumentasi tiap ekstensi adalah file **Markdown** (`README.md`)
+  yang boleh memuat gambar dan preview tampilan, supaya bisa tampil
+  kaya di halaman detail Extensions mode VS Code.
+- Gambar dokumentasi adalah aset paket/registry yang terverifikasi
+  checksum; aplikasi tidak memuat gambar/tautan pelacak dari luar saat
+  menampilkan dokumentasi. Tautan luar dibuka hanya atas klik user.
+- README wajib memuat: fungsi, kategori, aplikasi tujuan, izin dan
+  alasannya, contoh pakai, batasan, lisensi, dan cara laporan bug.
+- Preview tema/ikon/komponen ditampilkan dari data ekstensi itu sendiri
+  bila memungkinkan, bukan hanya screenshot, supaya preview jujur.
+
+### 9.5 Sekat per aplikasi dan standar per aplikasi
+
+- Registry **disekat per aplikasi tujuan**: Nyawit API, editor,
+  launcher, dan aplikasi Nyawit lain masing-masing punya sekat katalog
+  sendiri. Ekstensi menyatakan aplikasi tujuan di manifest; aplikasi
+  hanya menampilkan dan memasang ekstensi untuk dirinya (ekstensi
+  multi-aplikasi menyatakan daftar aplikasi tujuan secara eksplisit).
+- Standar dibuat **per aplikasi**, karena tiap aplikasi beda kebutuhan:
+  satu **standar inti bersama** (manifest, izin, sandbox, secret tidak
+  keluar, tanda tangan/checksum, siklus hidup, dokumentasi) ditambah
+  **standar khusus tiap aplikasi** (mis. Nyawit API: auth/import/
+  transform; editor: tema/bahasa; launcher: widget). Standar dokumen
+  ini (`EXTENSION-STANDARD.md`) adalah standar khusus Nyawit API di atas
+  inti bersama.
+- Manifest menyatakan standar dan versi standar yang dipakai; versi
+  standar harus jelas supaya ekstensi lama tidak rusak saat aplikasi
+  berubah. Katalog registry menyimpan standar mana yang dipakai tiap
+  ekstensi dan CI memvalidasi terhadap standar itu.
+
+### 9.6 Keamanan distribusi dan kepercayaan
+
+- **Tanda tangan dan checksum**: arsip ekstensi ditandatangani registry/
+  publisher dan diverifikasi checksum SHA-256 sebelum ekstrak; arsip
+  yang gagal verifikasi ditolak, tidak dipasang sebagian.
+- **Izin sebelum pasang**: daftar izin ditampilkan dan disetujui user
+  sebelum instalasi selesai; izin baru pada update wajib persetujuan
+  ulang sebelum aktif (sudah di §1.4, ditegaskan di sini).
+- **Label terverifikasi**: ekstensi resmi Nyawit dan publisher
+  terverifikasi diberi label jelas; ekstensi lokal/manual dan belum
+  terverifikasi ditandai apa adanya, tidak menyamar.
+- **Laporan bug ke pembuat**: halaman detail menyediakan jalur laporan
+  bug ke repo pembuat ekstensi, dengan versi ekstensi, versi aplikasi,
+  dan standar yang dipakai terisi otomatis — tanpa mengirim data
+  pribadi atau secret.
+
+### 9.7 Offline, update, rollback, pin, mode aman, statistik
+
+- **Mode offline**: ekstensi terpasang tetap jalan tanpa jaringan;
+  katalog marketplace terakhir yang terunduh tetap bisa dilihat dengan
+  penanda waktu; pasang manual dari file tetap bisa.
+- **Update otomatis dengan rollback**: update boleh otomatis hanya bila
+  izin tidak bertambah dan verifikasi tanda tangan/checksum lulus;
+  versi sebelumnya disimpan sampai versi baru terbukti jalan, dan user
+  bisa rollback ke versi sebelumnya dari halaman detail.
+- **Pin versi**: user bisa memin ekstensi ke versi tertentu; ekstensi
+  terpin tidak di-update otomatis sampai pin dilepas.
+- **Mode aman**: satu perintah menonaktifkan semua ekstensi pihak
+  ketiga sekaligus (ekstensi bawaan tetap), untuk memastikan masalah
+  berasal dari ekstensi atau bukan; keluar mode aman mengembalikan
+  keadaan aktif/nonaktif sebelumnya.
+- **Statistik tanpa data pribadi**: katalog boleh menampilkan jumlah
+  pasang agregat dari registry; aplikasi tidak mengirim data pribadi,
+  isi collection, atau telemetri pemakaian tanpa izin eksplisit user.
+
+### 9.8 Tahapan tambahan
+
+- Tahap fondasi (§6 Tahap 0) mencakup menu Extensions sendiri (§9.1)
+  dan siklus hidup tambah/aktif/nonaktif/hapus (§9.2) untuk ekstensi
+  bawaan dan lokal.
+- Marketplace dan repo `nyawit-extensions` (§9.3) dibuka sesudah
+  ekstensi contoh resmi terbukti dan keputusan lisensi diambil;
+  dokumentasi Markdown/preview (§9.4), sekat dan standar per aplikasi
+  (§9.5), tanda tangan/label/laporan bug (§9.6), serta offline/update/
+  rollback/pin/mode aman/statistik (§9.7) adalah syarat marketplace
+  publik, bukan tambahan belakangan.

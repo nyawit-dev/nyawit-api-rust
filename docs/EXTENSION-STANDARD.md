@@ -73,6 +73,9 @@ kind = "auth"
 description = "Tanda tangan request contoh untuk perusahaan."
 author = "Nyawit Dev"
 license = "MIT"
+target-apps = ["nyawit-api"]
+standard = "nyawit-api"
+standard-version = "0.1"
 permissions = ["auth.sign", "variables.read"]
 ```
 
@@ -371,3 +374,102 @@ ditolak registry dan dinonaktifkan aplikasi.
   yang dinyatakan di manifest dan README.
 - Mengganti perilaku aplikasi inti (kirim request, simpan, Git, MCP)
   di luar hook kategori yang dinyatakan.
+
+## 16. Menu, marketplace, dan siklus hidup
+
+Bagian ini mengikat sejak standar v0.1 lanjutan (keputusan Tuan
+2026-12-23 malam) dan memperbarui §12 bila berbeda.
+
+### 16.1 Menu Extensions sendiri
+
+- Extensions wajib tampil di **menu/panel sendiri mode VS Code** (ikon
+  rail sidebar, panel, pencarian, halaman detail di area utama), bukan
+  halaman Settings.
+- Panel wajib punya bagian **Installed**, **Marketplace**, dan pasang
+  manual dari file/folder lokal. Ekstensi manual ditandai "lokal".
+- Halaman detail wajib menampilkan id, publisher, versi, kategori,
+  aplikasi tujuan, standar dan versi standar, izin, status, label
+  terverifikasi/resmi bila ada, dokumentasi Markdown (§17), serta aksi
+  aktif/nonaktif, hapus, perbarui, pin versi, dan laporan bug.
+
+### 16.2 Tambah, aktif/nonaktif, hapus
+
+- User wajib bisa menambah, mengaktifkan/menonaktifkan, dan menghapus
+  ekstensi pihak ketiga. Ekstensi bawaan aplikasi dilarang dihapus,
+  hanya boleh dinonaktifkan.
+- Hapus ekstensi menghapus arsip, aset, dan data key-value ekstensi itu
+  saja; data collection/workspace user dilarang ikut terhapus.
+  Konfirmasi hapus wajib menyebut nama ekstensi dan data yang hilang.
+
+### 16.3 Registry `nyawit-extensions` dan download seperlunya
+
+- Registry resmi adalah repo terpisah `nyawit-dev/nyawit-extensions`:
+  daftar, metadata, dan CI validasi. Kode ekstensi tetap di repo
+  pembuatnya; registry dilarang menumpuk kode semua ekstensi.
+- Memasang ekstensi **hanya mengunduh arsip ekstensi yang dipilih**
+  (`.wasm` bila ada, `manifest.json`, aset, dokumentasi). Repo registry
+  dan ekstensi lain dilarang ikut tertarik ke mesin user. Katalog yang
+  dibaca aplikasi hanya daftar dan metadata ringan.
+
+## 17. Dokumentasi Markdown dan preview
+
+- Dokumentasi ekstensi wajib **Markdown** (`README.md`) dan boleh memuat
+  gambar serta preview; dokumentasi ditampilkan di halaman detail.
+- README wajib memuat fungsi, kategori, aplikasi tujuan, izin dan
+  alasannya, contoh pakai yang benar-benar jalan, batasan, lisensi, dan
+  jalur laporan bug.
+- Gambar dokumentasi wajib aset paket/registry terverifikasi checksum.
+  Aplikasi dilarang memuat gambar/tautan pelacak luar saat menampilkan
+  dokumentasi; tautan luar hanya dibuka atas klik user.
+- Preview tema/ikon/komponen sebaiknya digambar dari data ekstensi itu
+  sendiri, bukan hanya screenshot, supaya preview jujur.
+
+## 18. Sekat per aplikasi dan standar per aplikasi
+
+- Ekstensi wajib menyatakan **aplikasi tujuan** di manifest
+  (`target-apps`, mis. `["nyawit-api"]`). Registry disekat per aplikasi
+  (Nyawit API, editor, launcher, aplikasi Nyawit lain); aplikasi hanya
+  menampilkan/memasang ekstensi untuk dirinya, kecuali ekstensi
+  menyatakan multi-aplikasi secara eksplisit.
+- Standar dibuat **per aplikasi**: standar inti bersama (manifest, izin,
+  sandbox, secret tidak keluar, tanda tangan/checksum, siklus hidup,
+  dokumentasi) ditambah standar khusus tiap aplikasi. Dokumen ini adalah
+  standar khusus Nyawit API.
+- Manifest wajib menyatakan standar dan versi standar yang dipakai
+  (`standard`, `standard-version`). Versi standar wajib jelas; CI
+  registry memvalidasi ekstensi terhadap standar yang dinyatakan, dan
+  ekstensi lama tidak boleh rusak diam-diam saat standar berubah —
+  perubahan mematahkan berarti versi standar/API baru (§6, §14).
+
+## 19. Tanda tangan, izin sebelum pasang, label, laporan bug
+
+- Arsip ekstensi wajib **ditandatangani** registry/publisher dan
+  diverifikasi **checksum SHA-256** sebelum ekstrak. Verifikasi gagal
+  berarti ditolak; dilarang memasang sebagian.
+- Daftar izin wajib ditampilkan dan disetujui user **sebelum** instalasi
+  selesai. Update yang menambah izin wajib persetujuan ulang (§5, §15.1).
+- Ekstensi resmi Nyawit dan publisher terverifikasi wajib diberi
+  **label terverifikasi** yang jelas; ekstensi lokal/belum terverifikasi
+  wajib ditandai apa adanya dan dilarang menyamar sebagai resmi.
+- Halaman detail wajib menyediakan **laporan bug ke pembuat** (repo
+  pembuat), terisi versi ekstensi, versi aplikasi, dan standar yang
+  dipakai — tanpa data pribadi dan tanpa secret.
+
+## 20. Offline, update, rollback, pin, mode aman, statistik
+
+- **Offline**: ekstensi terpasang wajib tetap jalan tanpa jaringan;
+  katalog terakhir tetap bisa dilihat dengan penanda waktu; pasang
+  manual dari file tetap bisa.
+- **Update dan rollback**: update otomatis hanya boleh bila izin tidak
+  bertambah dan tanda tangan/checksum lulus. Versi sebelumnya wajib
+  disimpan sampai versi baru terbukti jalan, dan user wajib bisa
+  rollback dari halaman detail.
+- **Pin versi**: user boleh memin ekstensi ke versi tertentu; ekstensi
+  terpin dilarang di-update otomatis sampai pin dilepas.
+- **Mode aman**: aplikasi wajib menyediakan satu perintah menonaktifkan
+  semua ekstensi pihak ketiga sekaligus (bawaan tetap jalan); keluar
+  mode aman mengembalikan keadaan aktif/nonaktif sebelumnya.
+- **Statistik tanpa data pribadi**: katalog boleh menampilkan jumlah
+  pasang agregat dari registry. Aplikasi dan ekstensi dilarang mengirim
+  data pribadi, isi collection, atau telemetri pemakaian tanpa izin
+  eksplisit user yang dinyatakan di manifest dan README (§15.7).
