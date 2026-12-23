@@ -10,21 +10,43 @@
 //! global environments) + environment name + variable name — the same
 //! path-and-name identity the environment files themselves use.
 //!
-//! Honest limit: the values are plain JSON, protected by file
-//! permissions (0600, directory 0700 on Unix), not encryption. Bruno
-//! encrypts with OS-level encryption when available and falls back to
-//! AES-256; a key stored beside the file would only be obfuscation, so
-//! this store does not pretend otherwise.
+//! At rest the values are encrypted with AES-256-GCM under a random
+//! 256-bit key kept in a separate owner-only file
+//! (`env-secrets.key`, beside the store, directory 0700 / files 0600
+//! on Unix). A leaked or accidentally committed `env-secrets.json`
+//! alone therefore reveals nothing, and a tampered file fails to
+//! decrypt instead of being silently trusted or overwritten.
+//!
+//! Honest limit: this is not OS-keyring encryption (Bruno uses the
+//! OS store when available). Anyone who can read both files as the
+//! same OS user can decrypt; the encryption protects the secrets
+//! file on its own — in a backup, a sync folder, or a stray commit
+//! — not against a compromised account. The key source is isolated
+//! in [`load_or_create_key`]/[`load_key`] so it can move to a
+//! keyring later without changing the file format.
+//!
+//! Files written before encryption (version 1, plain JSON) still
+//! load; the next save rewrites them encrypted. A version-2 file
+//! whose key is missing or wrong is an error, and no save ever
+//! overwrites a store it could not read.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use base64::Engine as _;
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::secrets::{is_credential_name, is_secret_value};
 use serde::{Deserialize, Serialize};
 
 const LOCAL_DIR: &str = ".nyawit";
 const SECRETS_FILE: &str = "env-secrets.json";
+const KEY_FILE: &str = "env-secrets.key";
+const LOCK_FILE: &str = "env-secrets.lock";
+/// Binds the ciphertext to this store, so an envelope copied from
+/// somewhere else never decrypts here.
+const AAD: &[u8] = b"nyawit env-secrets v2";
 
 /// One stored secret value and the identity it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +61,8 @@ pub struct EnvSecret {
     pub value: String,
 }
 
+/// The plain payload, version 1 on disk and the plaintext inside
+/// the version-2 envelope.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SecretsFile {
     #[serde(default = "version_one")]
@@ -49,6 +73,16 @@ struct SecretsFile {
 
 fn version_one() -> u32 {
     1
+}
+
+/// The encrypted store as written since version 2: the payload
+/// above, AES-256-GCM under the local key, base64 for JSON.
+#[derive(Debug, Serialize, Deserialize)]
+struct SecretsEnvelope {
+    version: u32,
+    cipher: String,
+    nonce: String,
+    ciphertext: String,
 }
 
 /// Whether `name` in `env` is a secret whose value must stay out of the
@@ -70,9 +104,15 @@ fn secrets_path(state_root: &Path) -> PathBuf {
     state_root.join(LOCAL_DIR).join(SECRETS_FILE)
 }
 
-/// Every stored secret. A missing file is an empty store; a file that
-/// cannot be parsed is an error, so a sync never silently overwrites
-/// values it could not read.
+fn key_path(state_root: &Path) -> PathBuf {
+    state_root.join(LOCAL_DIR).join(KEY_FILE)
+}
+
+/// Every stored secret. A missing file is an empty store; a file
+/// that cannot be parsed or decrypted (tampered, or its key gone)
+/// is an error, so a sync never silently overwrites values it
+/// could not read. Version-1 plain files still load; the next
+/// save rewrites them encrypted.
 pub fn load(state_root: &Path) -> Result<Vec<EnvSecret>, String> {
     let path = secrets_path(state_root);
     let text = match std::fs::read_to_string(&path) {
@@ -80,27 +120,168 @@ pub fn load(state_root: &Path) -> Result<Vec<EnvSecret>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    let file: SecretsFile =
+    let probe: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+    match probe.get("version").and_then(serde_json::Value::as_u64) {
+        Some(2) => {
+            let envelope: SecretsEnvelope = serde_json::from_value(probe)
+                .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+            decrypt(state_root, &envelope)
+        }
+        Some(1) | None => {
+            let file: SecretsFile = serde_json::from_value(probe)
+                .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+            Ok(file.secrets)
+        }
+        Some(other) => Err(format!(
+            "{} has unsupported secrets version {other}; refusing to touch it",
+            path.display()
+        )),
+    }
+}
+
+fn decrypt(state_root: &Path, envelope: &SecretsEnvelope) -> Result<Vec<EnvSecret>, String> {
+    if envelope.cipher != "aes-256-gcm" {
+        return Err(format!(
+            "unsupported secrets cipher '{}'; refusing to touch the store",
+            envelope.cipher
+        ));
+    }
+    let key = load_key(state_root)?;
+    let decode = |what: &str, text: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .map_err(|e| format!("secrets {what} is not valid base64: {e}"))
+    };
+    let nonce_bytes = decode("nonce", &envelope.nonce)?;
+    let nonce: [u8; 12] = nonce_bytes
+        .try_into()
+        .map_err(|_| "secrets nonce has the wrong length".to_owned())?;
+    let ciphertext = decode("ciphertext", &envelope.ciphertext)?;
+    let cipher = Aes256Gcm::new(&key);
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: &ciphertext,
+                aad: AAD,
+            },
+        )
+        .map_err(|_| {
+            "cannot decrypt the environment secrets store (wrong key or tampered file); refusing to overwrite it"
+                .to_owned()
+        })?;
+    let file: SecretsFile = serde_json::from_slice(&plaintext)
+        .map_err(|e| format!("cannot parse decrypted secrets: {e}"))?;
     Ok(file.secrets)
+}
+
+/// The local key, read only: a version-2 store without its key is
+/// an error, never a reason to mint a new key over it.
+fn load_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
+    let path = key_path(state_root);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "cannot read the environment secrets key {}: {e}; the encrypted store cannot be opened without it",
+            path.display()
+        )
+    })?;
+    parse_key(&text).ok_or_else(|| {
+        format!(
+            "the environment secrets key {} is damaged; refusing to overwrite the store",
+            path.display()
+        )
+    })
+}
+
+fn parse_key(text: &str) -> Option<Key<Aes256Gcm>> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .ok()?;
+    let bytes: [u8; 32] = bytes.try_into().ok()?;
+    Some(*Key::<Aes256Gcm>::from_slice(&bytes))
+}
+
+/// The local key, created on first save. Creation is
+/// create-new-only: two processes racing their first save keep the
+/// winner's key and both encrypt under it.
+fn load_or_create_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
+    if key_path(state_root).exists() {
+        return load_key(state_root);
+    }
+    let key = Aes256Gcm::generate_key(OsRng);
+    let text = base64::engine::general_purpose::STANDARD.encode(key.as_slice());
+    match write_private_new(&key_path(state_root), &format!("{text}\n")) {
+        Ok(()) => Ok(key),
+        // Lost the race (or the file appeared): use the key on disk.
+        Err(_) if key_path(state_root).exists() => load_key(state_root),
+        Err(e) => Err(e),
+    }
+}
+
+/// Serializes one load-modify-save against other processes (the
+/// GUI and a headless MCP session can sync at the same moment).
+/// Best-effort: a filesystem without locking still saves, as
+/// before, rather than dropping the secret.
+struct StoreLock(#[allow(dead_code)] Option<std::fs::File>);
+
+fn lock_store(state_root: &Path) -> StoreLock {
+    let dir = state_root.join(LOCAL_DIR);
+    if crate::data_dir::create_private_dir(&dir).is_err() {
+        return StoreLock(None);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let Ok(file) = options.open(dir.join(LOCK_FILE)) else {
+        return StoreLock(None);
+    };
+    // Blocking: the holder only does one small file rewrite.
+    let _ = file.lock();
+    StoreLock(Some(file))
 }
 
 fn save(state_root: &Path, secrets: &[EnvSecret]) -> Result<(), String> {
     let path = secrets_path(state_root);
-    let dir = path.parent().expect("secrets path has a parent");
+    let Some(dir) = path.parent() else {
+        return Err(format!("cannot write {}", path.display()));
+    };
     crate::data_dir::create_private_dir(dir)
         .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     // The directory may already exist (the file store made it with
     // default permissions): tighten it now that it holds secrets.
     let _ = crate::data_dir::restrict(dir, 0o700);
-    let file = SecretsFile {
+    let payload = SecretsFile {
         version: 1,
         secrets: secrets.to_vec(),
     };
-    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    let plaintext = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    let key = load_or_create_key(state_root)?;
+    let cipher = Aes256Gcm::new(&key);
+    // A fresh nonce per save: nonce reuse under one key would
+    // break GCM, so it is never derived from the content.
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let ciphertext = cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: &plaintext,
+                aad: AAD,
+            },
+        )
+        .map_err(|_| "cannot encrypt the environment secrets store".to_owned())?;
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let envelope = SecretsEnvelope {
+        version: 2,
+        cipher: "aes-256-gcm".to_owned(),
+        nonce: encode(&nonce),
+        ciphertext: encode(&ciphertext),
+    };
+    let text = serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string())?;
     // Belt and braces for the default workspace, whose folder is the
     // app-data directory itself: a repository rooted above this
-    // directory must never stage the secrets file.
+    // directory must never stage the secrets file or its key.
     let _ = std::fs::write(dir.join(".gitignore"), "*\n");
     write_private(&path, &text)
 }
@@ -109,7 +290,14 @@ fn save(state_root: &Path, secrets: &[EnvSecret]) -> Result<(), String> {
 /// file exists, so the values are never briefly world-readable.
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    // Unique per call, not just per process: two threads saving at
+    // once must not share (and truncate) one temp file.
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let mut options = std::fs::OpenOptions::new();
     options.create(true).truncate(true).write(true);
     #[cfg(unix)]
@@ -127,6 +315,23 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
     Ok(())
+}
+
+/// Creates `path` owner-only, failing if it already exists: the
+/// key file must never be overwritten by a racing first save.
+fn write_private_new(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    file.sync_all()
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// The secret entries `environments` currently hold, keyed by their
@@ -168,6 +373,7 @@ pub fn sync(
     owners: &HashMap<String, PathBuf>,
     default_owner: &Path,
 ) -> Result<(), String> {
+    let _lock = lock_store(state_root);
     let workspace_key = normalize(workspace);
     let scopes: Vec<(String, String)> = environments
         .iter()
@@ -210,6 +416,7 @@ pub fn forget_environment(
     owner: &Path,
     environment: &str,
 ) -> Result<(), String> {
+    let _lock = lock_store(state_root);
     let (workspace, owner) = (normalize(workspace), normalize(owner));
     let kept: Vec<EnvSecret> = load(state_root)?
         .into_iter()
@@ -230,6 +437,7 @@ pub fn rename_environment(
     old: &str,
     new: &str,
 ) -> Result<(), String> {
+    let _lock = lock_store(state_root);
     let (workspace, owner) = (normalize(workspace), normalize(owner));
     let mut secrets = load(state_root)?;
     for secret in &mut secrets {
@@ -435,10 +643,140 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+        let key_mode = std::fs::metadata(key_path(&state))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(key_mode & 0o777, 0o600, "the key file is owner-only too");
         let dir_mode = std::fs::metadata(state.join(LOCAL_DIR))
             .unwrap()
             .permissions()
             .mode();
         assert_eq!(dir_mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn the_store_is_encrypted_at_rest_and_a_plain_v1_file_migrates() {
+        let dir = TempDir::new("env-secrets-encrypted");
+        let state = dir.path().join("state");
+        let workspace = dir.path().join("ws");
+        // A pre-encryption version-1 file, as older builds wrote it.
+        std::fs::create_dir_all(state.join(LOCAL_DIR)).unwrap();
+        let plain = serde_json::json!({
+            "version": 1,
+            "secrets": [{
+                "workspace": normalize(&workspace),
+                "owner": normalize(&workspace),
+                "environment": "dev",
+                "variable": "apiKey",
+                "value": "s3cret-value",
+            }],
+        });
+        std::fs::write(secrets_path(&state), plain.to_string()).unwrap();
+        assert_eq!(load(&state).unwrap()[0].value, "s3cret-value");
+
+        // The next save rewrites it encrypted: no value, no
+        // variable name, nothing but the envelope on disk.
+        let dev = env("dev", &[("apiKey", "s3cret-value")], &["apiKey"]);
+        sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).unwrap();
+        let on_disk = std::fs::read_to_string(secrets_path(&state)).unwrap();
+        assert!(on_disk.contains("\"version\": 2"), "{on_disk}");
+        assert!(on_disk.contains("aes-256-gcm"), "{on_disk}");
+        assert!(!on_disk.contains("s3cret-value"), "value in plain text");
+        assert!(!on_disk.contains("apiKey"), "variable name in plain text");
+        assert_eq!(load(&state).unwrap()[0].value, "s3cret-value");
+
+        // Two saves of the same values differ (fresh nonce), and
+        // the key is stable across saves.
+        let key_before = std::fs::read_to_string(key_path(&state)).unwrap();
+        let dev = env("dev", &[("apiKey", "s3cret-value")], &["apiKey"]);
+        sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).unwrap();
+        assert_ne!(
+            std::fs::read_to_string(secrets_path(&state)).unwrap(),
+            on_disk
+        );
+        assert_eq!(
+            std::fs::read_to_string(key_path(&state)).unwrap(),
+            key_before
+        );
+    }
+
+    #[test]
+    fn a_tampered_store_or_a_missing_key_is_never_overwritten() {
+        let dir = TempDir::new("env-secrets-tamper");
+        let state = dir.path().join("state");
+        let workspace = dir.path().join("ws");
+        let dev = env("dev", &[("apiKey", "s3cret-value")], &["apiKey"]);
+        sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).unwrap();
+
+        // Flip one ciphertext character: GCM must refuse it, and a
+        // sync must leave the file exactly as it found it.
+        let mut envelope: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(secrets_path(&state)).unwrap()).unwrap();
+        let ciphertext = envelope["ciphertext"].as_str().unwrap().to_owned();
+        let flipped = format!(
+            "{}{}",
+            if ciphertext.starts_with('A') {
+                "B"
+            } else {
+                "A"
+            },
+            &ciphertext[1..]
+        );
+        envelope["ciphertext"] = serde_json::Value::String(flipped);
+        let tampered = envelope.to_string();
+        std::fs::write(secrets_path(&state), &tampered).unwrap();
+        assert!(load(&state).is_err(), "tampered ciphertext decrypted");
+        let dev = env("dev", &[("apiKey", "other")], &["apiKey"]);
+        assert!(sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).is_err());
+        assert_eq!(
+            std::fs::read_to_string(secrets_path(&state)).unwrap(),
+            tampered
+        );
+
+        // A missing key is the same refusal, not a fresh key
+        // minted over the store.
+        let dir = TempDir::new("env-secrets-missing-key");
+        let state = dir.path().join("state");
+        let dev = env("dev", &[("apiKey", "s3cret-value")], &["apiKey"]);
+        sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).unwrap();
+        let on_disk = std::fs::read_to_string(secrets_path(&state)).unwrap();
+        std::fs::remove_file(key_path(&state)).unwrap();
+        assert!(load(&state).is_err());
+        let dev = env("dev", &[("apiKey", "other")], &["apiKey"]);
+        assert!(sync(&state, &workspace, &[dev], &HashMap::new(), &workspace).is_err());
+        assert_eq!(
+            std::fs::read_to_string(secrets_path(&state)).unwrap(),
+            on_disk
+        );
+        assert!(!key_path(&state).exists(), "no key minted over the store");
+    }
+
+    #[test]
+    fn concurrent_syncs_of_different_environments_keep_every_secret() {
+        // The GUI and a headless MCP session can sync at the same
+        // moment; the store lock serializes load-modify-save so no
+        // environment's secret is lost to a racing rewrite.
+        let dir = TempDir::new("env-secrets-race");
+        let state = dir.path().join("state");
+        let workspace = dir.path().join("ws");
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let state = &state;
+                let workspace = &workspace;
+                scope.spawn(move || {
+                    let name = format!("env{index}");
+                    let value = format!("value-{index}");
+                    let environment = env(&name, &[("apiKey", &value)], &["apiKey"]);
+                    sync(state, workspace, &[environment], &HashMap::new(), workspace).unwrap();
+                });
+            }
+        });
+        let stored = load(&state).unwrap();
+        assert_eq!(
+            stored.len(),
+            8,
+            "a racing sync dropped a secret: {stored:?}"
+        );
     }
 }

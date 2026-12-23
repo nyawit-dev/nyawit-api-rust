@@ -11,6 +11,8 @@ publish.workspace = true
 nyawit-core.workspace = true
 nyawit-formats.workspace = true
 
+aes-gcm.workspace = true
+base64.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

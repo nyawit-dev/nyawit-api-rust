@@ -14,10 +14,13 @@ use nyawit_core::domain::group::{Group, ImportedCollection, ImportedGroup};
 use nyawit_core::domain::request::{
     ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValue,
 };
-use nyawit_core::secrets::{is_credential_name, strip_secrets};
+use nyawit_core::secrets::{is_credential_name, mask_secret_text, redact_url, strip_secrets};
 use serde_json::{Value, json};
 
-use crate::{AllowedCollection, Executor, confined, mask_secrets, send};
+use crate::{
+    AllowedCollection, Executor, confined, ensure_no_escaping_symlinks, mask_secrets, send,
+    write_confined,
+};
 
 pub(crate) struct Loaded {
     pub root: PathBuf,
@@ -33,6 +36,9 @@ pub(crate) fn load(allowed: &AllowedCollection) -> Result<Loaded, String> {
                 .to_owned(),
         );
     }
+    // A cloned collection can carry a symlink out of the folder;
+    // the agent must never read or write through it.
+    ensure_no_escaping_symlinks(&root)?;
     let outcome = nyawit_store::collection_folder::read(&root).map_err(|e| e.to_string())?;
     let imported = outcome
         .collections
@@ -284,7 +290,7 @@ fn request_summary(request: &SavedRequest, prefix: &str) -> Value {
         "name": request.name,
         "path": if prefix.is_empty() { request.name.clone() } else { format!("{prefix}/{}", request.name) },
         "method": request.method.as_str(),
-        "url": request.url,
+        "url": redact_url(&request.url),
         "tags": request.tags,
         "examples": request.examples.iter().map(|e| e.name.clone()).collect::<Vec<_>>(),
     })
@@ -343,10 +349,18 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
         "params": kv(&clean.params),
         "headers": kv(&clean.headers),
         "body_type": body_type_name(&clean.body_type),
-        "body": clean.body,
-        "graphql_variables": clean.graphql_variables,
+        // Free text can carry a literal credential (`{"password":
+        // …}` in a login body); mask by shape like the audit log.
+        "body": mask_secret_text(&clean.body),
+        "graphql_variables": mask_secret_text(&clean.graphql_variables),
         "form_fields": clean.form_data_fields.iter().map(|f| json!({
-            "key": f.key, "value": f.value, "enabled": f.enabled,
+            "key": f.key,
+            "value": if is_credential_name(&f.key) && !f.value.starts_with("{{") {
+                "••••••".to_owned()
+            } else {
+                f.value.clone()
+            },
+            "enabled": f.enabled,
         })).collect::<Vec<_>>(),
         "auth_type": clean.auth_type.as_str(),
         "bearer_token": clean.bearer_token,
@@ -354,16 +368,16 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
         "basic_pass": clean.basic_pass,
         "api_key_name": clean.api_key_name,
         "api_key_value": clean.api_key_value,
-        "pre_request_script": clean.pre_request_script,
-        "test_script": clean.test_script,
+        "pre_request_script": mask_secret_text(&clean.pre_request_script),
+        "test_script": mask_secret_text(&clean.test_script),
         "assertions": clean.assertions.iter().map(|a| json!({
             "expression": a.expression, "operator": a.operator,
             "value": a.value, "enabled": a.enabled,
         })).collect::<Vec<_>>(),
         "examples": clean.examples.iter().map(example_json).collect::<Vec<_>>(),
         "tags": clean.tags,
-        "docs": clean.docs,
-        "description": clean.description,
+        "docs": mask_secret_text(&clean.docs),
+        "description": mask_secret_text(&clean.description),
     })
 }
 
@@ -383,22 +397,25 @@ fn example_json(example: &RequestExample) -> Value {
         "description": example.description,
         "request": {
             "method": example.request.method.as_str(),
-            "url": example.request.url,
+            "url": redact_url(&example.request.url),
             "headers": example.request.headers.iter().map(|h| json!({
                 "key": h.key, "value": if is_credential_name(&h.key) && !h.value.starts_with("{{") { "••••••".to_owned() } else { h.value.clone() },
                 "enabled": h.enabled,
             })).collect::<Vec<_>>(),
             "body_type": body_type_name(&example.request.body_type),
-            "body": example.request.body,
+            "body": mask_secret_text(&example.request.body),
         },
         "response": {
             "status": example.response.status,
             "status_text": example.response.status_text,
+            // A saved example's response can carry Set-Cookie and
+            // friends; they mask like any credential header.
             "headers": example.response.headers.iter().map(|h| json!({
-                "key": h.key, "value": h.value, "enabled": h.enabled,
+                "key": h.key, "value": if is_credential_name(&h.key) && !h.value.starts_with("{{") { "••••••".to_owned() } else { h.value.clone() },
+                "enabled": h.enabled,
             })).collect::<Vec<_>>(),
             "body_type": example.response.body_type,
-            "body": example.response.body,
+            "body": mask_secret_text(&example.response.body),
         },
     })
 }
@@ -629,8 +646,8 @@ pub(crate) fn run(
         "collection.info" => Ok(json!({
             "handle": allowed.handle,
             "name": imported.collection.name,
-            "description": imported.collection.description,
-            "docs": imported.collection.docs,
+            "description": mask_secret_text(&imported.collection.description),
+            "docs": mask_secret_text(&imported.collection.docs),
             "tags": imported.collection.tags,
             "folders": imported.all_groups().len(),
             "requests": imported.all_requests().len(),
@@ -1067,14 +1084,14 @@ pub(crate) fn run(
             let name = req_s(args, "name")?.trim().to_owned();
             check_name(&name)?;
             let request = find_request_mut(imported, &path)?;
-            let existing = request.examples.iter_mut().find(|e| e.name == name);
+            let existing = request.examples.iter().position(|e| e.name == name);
             if tool == "example.create" && existing.is_some() {
                 return Err(format!(
                     "example '{name}' already exists; use example.update"
                 ));
             }
-            let example = match existing {
-                Some(example) => example,
+            let index = match existing {
+                Some(index) => index,
                 None => {
                     request.examples.push(RequestExample {
                         name: name.clone(),
@@ -1095,9 +1112,10 @@ pub(crate) fn run(
                             body: String::new(),
                         },
                     });
-                    request.examples.last_mut().expect("just pushed")
+                    request.examples.len() - 1
                 }
             };
+            let example = &mut request.examples[index];
             if let Some(description) = s(args, "description") {
                 example.description.clone_from(&description.to_owned());
             }
@@ -1192,7 +1210,7 @@ pub(crate) fn run(
         }
         "docs.generate" => {
             let output = req_s(args, "output")?;
-            let target = confined(&loaded.root, output)?;
+            confined(&loaded.root, output)?;
             let environments: Vec<AppEnvironment> = match s(args, "environment") {
                 Some(name) => loaded
                     .environments
@@ -1206,11 +1224,7 @@ pub(crate) fn run(
                 std::slice::from_ref(&loaded.imported),
                 &environments,
             );
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("cannot create docs folder: {e}"))?;
-            }
-            std::fs::write(&target, page).map_err(|e| format!("cannot write docs: {e}"))?;
+            write_confined(&loaded.root, output, &page)?;
             Ok(json!({"output": output, "written": true}))
         }
         other => Err(format!("unknown tool '{other}'")),
@@ -1230,23 +1244,11 @@ fn variable_names(text: &str) -> Vec<String> {
 }
 
 fn mask_curl(curl: &str) -> String {
-    // The exporter already resolved variables; mask anything that looks
-    // like a credential header value.
-    curl.lines()
-        .map(|line| {
-            let lowered = line.to_ascii_lowercase();
-            if ["authorization:", "x-api-key:", "cookie:"]
-                .iter()
-                .any(|word| lowered.contains(word))
-            {
-                let cut = line.find(':').map_or(line.len(), |i| i + 1);
-                format!("{} ••••••'", &line[..cut])
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    // The exporter already resolved variables, so the command can
+    // carry real values in headers, cookies, basic auth, the query
+    // string and the body: mask every credential shape, not just
+    // three header names.
+    mask_secret_text(curl)
 }
 
 /// Repo root containing `root`, walking up like git itself; the agent

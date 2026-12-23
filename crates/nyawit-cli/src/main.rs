@@ -29,6 +29,9 @@ use crate::args::{Command, DocsOptions, ReportFormat, RunOptions, USAGE};
 use crate::report::Outcome;
 
 fn main() -> ExitCode {
+    // A local crash record (version + location + masked message)
+    // even under `panic = "abort"`; see `nyawit_store::panic_log`.
+    nyawit_store::install_panic_hook(&nyawit_commands::state_dir());
     if log::set_logger(&StderrLog).is_ok() {
         log::set_max_level(log::LevelFilter::Warn);
     }

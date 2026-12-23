@@ -403,10 +403,14 @@ fn unique_scheme_name(name: &str, schemes: &Map<String, Value>) -> String {
     if !schemes.contains_key(&base) {
         return base;
     }
-    (1..)
-        .map(|i| format!("{base}_{i}"))
-        .find(|n| !schemes.contains_key(n))
-        .unwrap()
+    let mut suffix = 1_u64;
+    loop {
+        let candidate = format!("{base}_{suffix}");
+        if !schemes.contains_key(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
 }
 
 #[cfg(test)]

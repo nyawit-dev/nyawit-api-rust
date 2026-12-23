@@ -4,6 +4,7 @@ pub mod collection_registry;
 pub mod env_secrets;
 pub mod file_store;
 pub mod legacy_workspace;
+pub mod panic_log;
 pub mod templates;
 
 mod data_dir;
@@ -35,6 +36,7 @@ pub use data_dir::{
 };
 pub use file_store::FileStore;
 pub use file_store::{back_up_session, history_entry, history_summaries, session_array_len};
+pub use panic_log::install_panic_hook;
 pub use thread::StoreThread;
 pub use workspaces::{
     DEFAULT_WORKSPACE_NAME, REGISTRY_FILE, WorkspaceError, WorkspaceInfo, WorkspaceRegistry,

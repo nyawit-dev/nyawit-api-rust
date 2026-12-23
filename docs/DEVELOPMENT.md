@@ -159,7 +159,7 @@ Streaming the rest of an oversized body to disk and viewing it in windows is not
 
 ### Release profile
 
-The release profile uses `opt-level = 3`, `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. With `panic = "abort"` there is no per-task isolation: a panic kills the whole process. So a fallible path returns an error instead of calling `.unwrap()`, and the parsers are fuzzed for panics.
+The release profile uses `opt-level = 3`, `lto = true`, `codegen-units = 1`, `strip = true` and `panic = "abort"`. With `panic = "abort"` there is no per-task isolation: a panic kills the whole process. So a fallible path returns an error instead of calling `.unwrap()`, and the parsers are fuzzed for panics. Both binaries install a panic hook first thing in `main` (`nyawit_store::panic_log`) that appends one line — version, thread, location, masked and truncated message, never request data — to `panic.log` in app data before the abort, rotating at 256 KiB; a crash therefore leaves a local record even where there is no console.
 
 ### Not leaking the URL in errors
 

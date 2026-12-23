@@ -74,8 +74,10 @@ pub struct ExportOptions {
     /// `user:password@` loses its password.
     /// `"basic_pass": "hunter2"` goes out as `""`, while a value that is only
     /// placeholders, like `"bearer_token": "{{token}}"`, is kept: it names
-    /// where the secret is, not the secret. Params are never touched, so a
-    /// key typed into one stays in the file.
+    /// where the secret is, not the secret. Credential-named params and
+    /// query pairs are blanked the same way, and free-text fields (body,
+    /// scripts, docs, examples) are masked by shape, so a login body's
+    /// literal password does not ride along either.
     pub include_secrets: bool,
 }
 

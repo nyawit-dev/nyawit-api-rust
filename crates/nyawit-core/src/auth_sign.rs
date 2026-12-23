@@ -277,7 +277,8 @@ pub struct SigV4Request<'a> {
 /// The headers `SigV4` adds: `Authorization`, `X-Amz-Date`, and
 /// `X-Amz-Security-Token` when a session token is given.
 pub fn sigv4_headers(request: &SigV4Request<'_>) -> Vec<(String, String)> {
-    let date = &request.datetime[..8.min(request.datetime.len())];
+    let date: String = request.datetime.chars().take(8).collect();
+    let date = date.as_str();
     let mut signed: Vec<(String, String)> = vec![
         ("host".to_owned(), request.host.to_owned()),
         ("x-amz-date".to_owned(), request.datetime.to_owned()),
