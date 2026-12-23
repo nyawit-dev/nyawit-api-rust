@@ -9,6 +9,16 @@ use crate::domain::environment::AppEnvironment;
 /// a placeholder met while expanding a value at this depth stays literal.
 const MAX_RESOLUTION_DEPTH: usize = 10;
 
+/// Most bytes one [`substitute`] call may grow its input by through
+/// expansion. Depth alone does not bound the output: a value holding
+/// the next variable twice (`a` = `{{b}}{{b}}`, `b` = `{{c}}{{c}}`, …)
+/// doubles at every level, so ten levels of a wide fan-out is an
+/// exponential allocation from a few small variables. Past this
+/// budget a placeholder stays literal, exactly as past the depth
+/// limit; the input's own literal text always passes through whole,
+/// however large the body it came from.
+const MAX_EXPANSION_BYTES: usize = 4 * 1024 * 1024;
+
 /// `text` with every `{{name}}` replaced by its value.
 ///
 /// Whitespace inside the braces is ignored; unknown names and unclosed
@@ -43,33 +53,50 @@ const MAX_RESOLUTION_DEPTH: usize = 10;
 /// Dynamic names expand even with `env` `None`; every other name stays
 /// literal then, as an undefined variable does with an environment.
 pub fn substitute(text: &str, env: Option<&AppEnvironment>) -> String {
-    expand(text, env, 0, &mut Vec::new())
+    let limit = text.len().saturating_add(MAX_EXPANSION_BYTES);
+    expand(text, env, 0, &mut Vec::new(), limit)
 }
 
 /// One expansion pass over `text` at nesting `depth`, where `active` holds
-/// the variable names being expanded on the current branch.
+/// the variable names being expanded on the current branch. No pass
+/// returns more than about `limit` bytes: once the output reaches it,
+/// further placeholders stay literal instead of expanding, which is
+/// what stops a fan-out value from allocating exponentially — the
+/// check runs before recursing, so the work is bounded too, not
+/// just the result.
 fn expand(
     text: &str,
     env: Option<&AppEnvironment>,
     depth: usize,
     active: &mut Vec<String>,
+    limit: usize,
 ) -> String {
-    let mut out = String::with_capacity(text.len());
+    let mut out = String::with_capacity(text.len().min(limit));
     let mut rest = text;
     while let Some((span, name)) = next_placeholder(rest) {
         out.push_str(&rest[..span.start]);
-        if let Some(dynamic) = dynamic_value(name) {
-            out.push_str(&dynamic);
+        let expanded = if out.len() >= limit {
+            None
+        } else if let Some(dynamic) = dynamic_value(name) {
+            Some(dynamic)
         } else if depth < MAX_RESOLUTION_DEPTH
             && !active.iter().any(|seen| seen.as_str() == name)
             && let Some(value) = env.and_then(|env| env.variables.get(name))
         {
             active.push(name.to_owned());
-            let expanded = expand(value, env, depth + 1, active);
+            let expanded = expand(value, env, depth + 1, active, limit);
             active.pop();
-            out.push_str(&expanded);
+            Some(expanded)
         } else {
-            out.push_str(&rest[span.clone()]);
+            None
+        };
+        match expanded {
+            // An expansion that would carry the output past the
+            // limit stays literal instead of landing half in.
+            Some(expanded) if out.len() + expanded.len() <= limit => {
+                out.push_str(&expanded);
+            }
+            _ => out.push_str(&rest[span.clone()]),
         }
         rest = &rest[span.end..];
     }
@@ -695,6 +722,37 @@ mod tests {
         };
         // v0..v9 expand (10 nested expansions); v10 is past the limit.
         assert_eq!(substitute("{{v0}}", Some(&deep)), "{{v10}}");
+    }
+
+    #[test]
+    fn a_fan_out_value_cannot_expand_without_bound() {
+        // Each variable holds the next many times: depth alone
+        // would let this allocate astronomically.
+        let mut variables = std::collections::HashMap::new();
+        for i in 0..10 {
+            variables.insert(format!("v{i}"), format!("{{{{v{}}}}}", i + 1).repeat(64));
+        }
+        variables.insert("v10".to_owned(), "x".repeat(64));
+        let e = AppEnvironment {
+            id: "test".to_owned(),
+            name: "test".to_owned(),
+            variables,
+            is_active: true,
+            var_meta: Default::default(),
+            extends: None,
+        };
+        let out = substitute("{{v0}}", Some(&e));
+        assert!(
+            out.len() <= MAX_EXPANSION_BYTES + "{{v0}}".len(),
+            "expansion grew to {} bytes",
+            out.len()
+        );
+        assert!(out.contains("{{"), "past the budget stays literal");
+        // Ordinary expansion is untouched, and a large literal
+        // input passes through whole.
+        let big = "y".repeat(MAX_EXPANSION_BYTES + 1);
+        assert_eq!(substitute(&big, Some(&e)).len(), big.len());
+        assert_eq!(substitute("{{v10}}", Some(&e)), "x".repeat(64));
     }
 
     #[test]

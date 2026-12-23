@@ -587,10 +587,11 @@ pub fn file_at_commit(
     commit_id: &str,
     path: &str,
 ) -> Result<Option<String>, GitError> {
+    let relative = safe_relative_path(path)?;
     let repo = open(data_dir)?;
     let oid = git2::Oid::from_str(commit_id)?;
     let commit = repo.find_commit(oid)?;
-    let Some(entry) = commit.tree()?.get_path(Path::new(path)).ok() else {
+    let Some(entry) = commit.tree()?.get_path(&relative).ok() else {
         return Ok(None);
     };
     let blob = repo.find_blob(entry.id())?;
@@ -615,22 +616,38 @@ pub fn checkout_commit(data_dir: &Path, commit_id: &str) -> Result<(), GitError>
 /// shows up as an ordinary edit the user reviews and commits. Returns
 /// whether the file exists afterwards.
 pub fn restore_file(data_dir: &Path, commit_id: &str, path: &str) -> Result<bool, GitError> {
-    if Path::new(path).components().any(|c| {
-        matches!(
-            c,
-            std::path::Component::ParentDir | std::path::Component::RootDir
-        )
-    }) {
-        return Err(GitError::Command(format!(
-            "{path} points outside the workspace"
-        )));
-    }
+    // The same gate every other write-by-path uses: no absolute
+    // path, no `..`, and nothing under `.git` — restoring
+    // `.git/hooks/pre-commit` or `.git/config` from a crafted
+    // commit path would plant a hook or rewrite the remote.
+    let relative = safe_relative_path(path)?;
     let content = file_at_commit(data_dir, commit_id, path)?;
-    let full = data_dir.join(path);
+    let full = data_dir.join(&relative);
+    // A symlink parent must not redirect the write (or the
+    // delete) outside the working tree or into `.git`.
+    let check_parent = |parent: &Path| -> Result<(), GitError> {
+        let canonical_root = std::fs::canonicalize(data_dir)?;
+        let canonical_parent = std::fs::canonicalize(parent)?;
+        let inside = canonical_parent
+            .strip_prefix(&canonical_root)
+            .is_ok_and(|inside| {
+                !inside.components().any(|c| {
+                    matches!(c, std::path::Component::Normal(part) if part == ".git")
+                })
+            });
+        if inside {
+            Ok(())
+        } else {
+            Err(GitError::Command(format!(
+                "{path} points outside the workspace"
+            )))
+        }
+    };
     match content {
         Some(text) => {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)?;
+                check_parent(parent)?;
             }
             let tmp = full.with_extension(format!("tmp-{}", std::process::id()));
             std::fs::write(&tmp, text)?;
@@ -639,6 +656,9 @@ pub fn restore_file(data_dir: &Path, commit_id: &str, path: &str) -> Result<bool
         }
         None => {
             if full.exists() {
+                if let Some(parent) = full.parent() {
+                    check_parent(parent)?;
+                }
                 std::fs::remove_file(&full)?;
             }
             Ok(false)

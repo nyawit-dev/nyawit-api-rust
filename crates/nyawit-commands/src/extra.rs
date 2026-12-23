@@ -12,14 +12,14 @@ use std::collections::BTreeSet;
 
 use nyawit_core::domain::collection::SavedRequest;
 use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
-use nyawit_core::secrets::{is_credential_name, strip_secrets};
+use nyawit_core::secrets::{is_credential_name, mask_secret_text, strip_secrets};
 use serde_json::{Value, json};
 
 use crate::ops::{
     all_paths, apply_request_fields, chain_of, check_name, ensure_folder, find_group, find_request,
     load, req_s, requests_at, requests_at_mut, s, save, split_path, str_list,
 };
-use crate::{AllowedCollection, Executor, confined, send};
+use crate::{AllowedCollection, Executor, confined, send, write_confined};
 
 /// Import content cap: a collection file, not a data dump.
 const MAX_IMPORT_BYTES: usize = 5_000_000;
@@ -44,9 +44,14 @@ pub(crate) fn run(
     }
 }
 
-/// The request with every literal credential removed, as search and
-/// codegen may see it. `{{variable}}` references stay.
-fn sanitized(request: &SavedRequest) -> SavedRequest {
+/// The request with every literal credential removed, as search,
+/// codegen and `request.to_curl` may see it. `{{variable}}`
+/// references stay. Free-text fields (body, scripts, docs,
+/// examples) are masked by shape: a login body's literal
+/// `"password": "…"` or a script's `token: …` is a credential
+/// even though no field name on the request says so, and a search
+/// snippet quoting it raw would hand it to the agent.
+pub(crate) fn sanitized(request: &SavedRequest) -> SavedRequest {
     let mut clean = request.clone();
     strip_secrets(&mut clean);
     for header in &mut clean.headers {
@@ -55,6 +60,43 @@ fn sanitized(request: &SavedRequest) -> SavedRequest {
             && !header.value.starts_with("{{")
         {
             "••••••".clone_into(&mut header.value);
+        }
+    }
+    for text in [
+        &mut clean.body,
+        &mut clean.graphql_variables,
+        &mut clean.pre_request_script,
+        &mut clean.test_script,
+        &mut clean.docs,
+        &mut clean.description,
+    ] {
+        *text = mask_secret_text(text);
+    }
+    for field in &mut clean.form_data_fields {
+        if is_credential_name(&field.key)
+            && !field.value.is_empty()
+            && !field.value.starts_with("{{")
+        {
+            "••••••".clone_into(&mut field.value);
+        }
+    }
+    for example in &mut clean.examples {
+        example.description = mask_secret_text(&example.description);
+        example.request.body = mask_secret_text(&example.request.body);
+        example.response.body = mask_secret_text(&example.response.body);
+        for row in example
+            .request
+            .headers
+            .iter_mut()
+            .chain(example.request.params.iter_mut())
+            .chain(example.response.headers.iter_mut())
+        {
+            if is_credential_name(&row.key)
+                && !row.value.is_empty()
+                && !row.value.starts_with("{{")
+            {
+                "••••••".clone_into(&mut row.value);
+            }
         }
     }
     clean
@@ -128,7 +170,10 @@ fn search(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
                     "name": clean.name,
                     "method": clean.method.as_str(),
                     "field": field,
-                    "snippet": snippet,
+                    // Belt over the sanitized fields: a snippet is
+                    // raw text around a match, so it is masked by
+                    // shape again before it leaves.
+                    "snippet": mask_secret_text(&snippet),
                 }));
             }
         }
@@ -157,18 +202,7 @@ fn codegen(
     let clean = sanitized(find_request(&loaded.imported, path)?);
     let mut env = send::resolve_env(&loaded, args, executor.state_dir())?;
     if let Some(env) = &mut env {
-        let secret_names: BTreeSet<String> = env
-            .var_meta
-            .iter()
-            .filter(|(_, meta)| meta.secret)
-            .map(|(name, _)| name.clone())
-            .collect();
-        for (name, value) in &mut env.variables {
-            if secret_names.contains(name) || (is_credential_name(name) && !value.starts_with("{{"))
-            {
-                "••••••".clone_into(value);
-            }
-        }
+        send::mask_secret_env_values(env);
     }
     let model = nyawit_core::domain::model::Request::from(clean);
     let resolved = model.resolve(env.as_ref());
@@ -191,19 +225,11 @@ fn export(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
     let format = req_s(args, "format")?;
     let output = req_s(args, "output")?;
     let loaded = load(allowed)?;
-    let target = confined(&loaded.root, output)?;
-    // Never overwrite the collection's own structure: the manifest,
-    // environments, or any existing YAML (a request/folder file).
-    let lowered = output.to_ascii_lowercase();
-    if lowered == "opencollection.yml"
-        || lowered == "bruno.json"
-        || lowered.starts_with("environments/")
-        || (target.is_file() && (lowered.ends_with(".yml") || lowered.ends_with(".yaml")))
-    {
-        return Err(format!(
-            "'{output}' is part of the collection itself; export to a new file instead"
-        ));
-    }
+    // Never overwrite the collection's own structure (manifest,
+    // environments, YAML/BRU request files) or enter `.git`:
+    // `write_confined` below enforces both, this early check just
+    // fails before the export text is built.
+    confined(&loaded.root, output)?;
     let options = nyawit_formats::import::ExportOptions {
         include_secrets: false,
     };
@@ -228,10 +254,7 @@ fn export(allowed: &AllowedCollection, args: &Value) -> Result<Value, String> {
             ));
         }
     };
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create export folder: {e}"))?;
-    }
-    std::fs::write(&target, &text).map_err(|e| format!("cannot write export: {e}"))?;
+    write_confined(&loaded.root, output, &text)?;
     Ok(json!({
         "output": output,
         "format": format,

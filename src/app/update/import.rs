@@ -210,6 +210,7 @@ fn fetch_source(
     let transport = state.transport(client);
     let env = state.active_env_for_resolve();
     let options = SendOptions {
+        host_guard: None,
         timeout: state.request_timeout(),
         body_limit: crate::consts::IMPORT_FILE_LIMIT,
         retry: nyawit_core::retry::RetryPolicy::default(),

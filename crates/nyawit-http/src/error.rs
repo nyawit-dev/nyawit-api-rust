@@ -38,6 +38,11 @@ pub(crate) enum SendError {
         "Refused a redirect from HTTPS to plain HTTP, which would expose the request's headers, auth or body"
     )]
     InsecureRedirect,
+    /// The send's host guard refused this URL (the MCP allowed-host
+    /// list): the initial URL, a redirect hop, or an OAuth token
+    /// endpoint. Holds the guard's own wording.
+    #[error("{0}")]
+    Refused(String),
 }
 
 impl SendError {

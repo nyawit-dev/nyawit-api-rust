@@ -222,6 +222,19 @@ pub struct ScriptsOutcome {
     /// Collection variables set or deleted (`None`), in order, for the
     /// caller to keep: the collection itself is the caller's to save.
     pub collection_var_changes: Vec<(String, Option<String>)>,
+    /// Runtime variables set or deleted (`None`) by `bru.setVar` /
+    /// `deleteVar`, in order. They ride the environment for
+    /// `{{variable}}` resolution during the run, but they are not
+    /// environment variables: a caller persisting the environment
+    /// must leave these names out (restoring
+    /// [`Self::runtime_vars_before`]), or a runtime value leaks into
+    /// the saved environment file.
+    pub runtime_var_changes: Vec<(String, Option<String>)>,
+    /// What each runtime-touched name held in the environment before
+    /// the first `setVar`/`deleteVar` of this phase (`None`: it held
+    /// nothing), so persisting callers can put the environment back
+    /// exactly as it was for those names.
+    pub runtime_vars_before: Vec<(String, Option<String>)>,
     pub tests: Vec<TestResult>,
     /// The declarative assertions' results (test phase only).
     pub assertions: Vec<AssertionResult>,
@@ -238,6 +251,24 @@ pub struct ScriptsOutcome {
 }
 
 impl ScriptsOutcome {
+    /// Puts the runtime-touched names in `env` back to what they
+    /// held before this phase, for a copy of the environment that
+    /// is about to be persisted: `bru.setVar` values are runtime
+    /// state, never saved environment variables. The live
+    /// environment keeps them, so `{{variable}}` still resolves.
+    pub fn restore_runtime_vars(&self, env: &mut AppEnvironment) {
+        for (name, before) in &self.runtime_vars_before {
+            match before {
+                Some(value) => {
+                    env.variables.insert(name.clone(), value.clone());
+                }
+                None => {
+                    env.variables.remove(name);
+                }
+            }
+        }
+    }
+
     /// Sets the headers the scripts set on `request`, and makes the body
     /// they set the one it sends.
     fn apply_to(&self, request: &mut Request) {
@@ -539,15 +570,25 @@ fn run_scripts(
                 }
                 Effect::SetVar { name, value } => {
                     if let Some(env) = env.as_deref_mut() {
-                        match value {
+                        if !outcome
+                            .runtime_vars_before
+                            .iter()
+                            .any(|(seen, _)| seen == &name)
+                        {
+                            outcome
+                                .runtime_vars_before
+                                .push((name.clone(), env.variables.get(&name).cloned()));
+                        }
+                        match &value {
                             Some(value) => {
-                                env.variables.insert(name, value);
+                                env.variables.insert(name.clone(), value.clone());
                             }
                             None => {
                                 env.variables.remove(&name);
                             }
                         }
                     }
+                    outcome.runtime_var_changes.push((name, value));
                 }
                 Effect::SetCollectionVar { name, value } => {
                     outcome.collection_var_changes.push((name, value));
@@ -1055,6 +1096,49 @@ pub(crate) mod tests {
             (request.headers[0].key.as_str(), request.headers[0].enabled),
             ("X-A", true)
         );
+    }
+
+    #[test]
+    fn runtime_vars_are_recorded_and_restorable_not_environment_changes() {
+        let host = FakeHost {
+            effects: vec![(
+                "own",
+                vec![
+                    Effect::SetVar {
+                        name: "token".into(),
+                        value: Some("runtime".into()),
+                    },
+                    Effect::SetVar {
+                        name: "fresh".into(),
+                        value: Some("1".into()),
+                    },
+                    Effect::SetVar {
+                        name: "fresh".into(),
+                        value: None,
+                    },
+                ],
+            )],
+            ..FakeHost::default()
+        };
+        let mut env = env();
+        let outcome = run_pre_request(
+            &host,
+            "",
+            &request("own", ""),
+            Some(&mut env),
+            &VarScopes::default(),
+        );
+        // Resolution sees the runtime value, but it is not an
+        // environment change to save.
+        assert_eq!(env.variables["token"], "runtime");
+        assert!(!env.variables.contains_key("fresh"));
+        assert!(!outcome.env_changed);
+        assert_eq!(outcome.runtime_var_changes.len(), 3);
+        // A copy about to persist goes back to the pre-script state.
+        let mut saved = env.clone();
+        outcome.restore_runtime_vars(&mut saved);
+        assert_eq!(saved.variables["token"], "old");
+        assert!(!saved.variables.contains_key("fresh"));
     }
 
     /// Assertions read the environment as the test scripts left it, not an

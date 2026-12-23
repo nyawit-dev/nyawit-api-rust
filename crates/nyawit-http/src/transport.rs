@@ -187,6 +187,9 @@ async fn exchange_once(
     options: &SendOptions,
     deadline: Instant,
 ) -> Result<Response, SendError> {
+    // The host guard (MCP allowed hosts) judges the URL actually
+    // being sent, before a tus upload or anything else leaves.
+    check_host_guard(options, &request.full_url())?;
     let network = request.network.clone();
     // A raw-file body marked tus tries the resumable protocol first;
     // an endpoint that does not speak it falls back to the plain
@@ -266,7 +269,7 @@ async fn exchange_once(
             next.headers_mut().insert(name.clone(), value.clone());
         }
     }
-    fetch_grant_token(client, &mut next, &auth).await?;
+    fetch_grant_token(client, &mut next, &auth, options).await?;
     apply_signing(&mut next, &auth)?;
     let origin = next.url().origin();
     let mut redirects = Vec::new();
@@ -281,6 +284,11 @@ async fn exchange_once(
         } else {
             Some(deadline.saturating_duration_since(Instant::now()))
         };
+        // Every hop is judged, not just the first: a redirect
+        // from an approved host to an unapproved one is refused
+        // before the request (and whatever body it resends)
+        // travels there.
+        check_host_guard(options, next.url().as_str())?;
         let response = send_with_challenge(client, next, &auth, deadline).await?;
         let followed = if network.follow_redirects {
             again.zip(redirect::target(&response))
@@ -318,10 +326,19 @@ async fn exchange_once(
 /// trade the grant at the token URL and send the fresh token as the
 /// bearer header, as Bruno does. The fetched token is not written back
 /// to the request file; the next send fetches again once it expires.
+/// The send's host guard on one URL about to be requested.
+fn check_host_guard(options: &SendOptions, url: &str) -> Result<(), SendError> {
+    match &options.host_guard {
+        Some(guard) => guard(url).map_err(SendError::Refused),
+        None => Ok(()),
+    }
+}
+
 async fn fetch_grant_token(
     client: &Client,
     request: &mut reqwest::Request,
     auth: &Auth<String>,
+    options: &SendOptions,
 ) -> Result<(), SendError> {
     let Auth::OAuth2 {
         access_token,
@@ -346,6 +363,9 @@ async fn fetch_grant_token(
     if !access_token.is_empty() && !expired {
         return Ok(());
     }
+    // The token endpoint receives the client secret: it is a
+    // send like any other and the host guard judges it too.
+    check_host_guard(options, token_url)?;
     let token = oauth::fetch_grant_token(
         client,
         grant,

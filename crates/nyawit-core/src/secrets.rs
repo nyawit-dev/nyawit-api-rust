@@ -150,7 +150,16 @@ pub fn redact_url(url: &str) -> String {
             out.push_str(MASK);
             out.push_str(&base[password.end..]);
         }
-        _ => out.push_str(base),
+        _ => match single_token_userinfo(base) {
+            // `https://ghp_…@github.com/…`: the lone userinfo is
+            // the credential (a Git remote's token).
+            Some(userinfo) => {
+                out.push_str(&base[..userinfo.start]);
+                out.push_str(MASK);
+                out.push_str(&base[userinfo.end..]);
+            }
+            None => out.push_str(base),
+        },
     }
     if let Some(query) = query {
         let pairs: Vec<String> = query
@@ -172,8 +181,46 @@ pub fn redact_url(url: &str) -> String {
     out
 }
 
+/// Where a lone, token-length userinfo (`https://ghp_…@host`) sits
+/// in `url`, when it has one: no colon, long enough to be a token
+/// rather than a plain user name, and no `{{variable}}` reference.
+fn single_token_userinfo(url: &str) -> Option<std::ops::Range<usize>> {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let rest = &url[start..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let userinfo = &authority[..authority.rfind('@')?];
+    (!userinfo.contains(':') && userinfo.len() >= 8 && !userinfo.starts_with("{{"))
+        .then_some(start..start + userinfo.len())
+}
+
 /// The mask every text surface shows instead of a credential value.
 pub const SECRET_MASK: &str = "••••••";
+
+/// `text` with every exact occurrence of a known secret `values`
+/// entry masked, wherever it appears — a response body echoing the
+/// token it was sent, a script error quoting the environment, a
+/// test name built from a secret. Shape-based masking
+/// ([`mask_secret_text`]) cannot see a value under an innocuous
+/// name; this can, because the caller knows the values. Values
+/// shorter than four characters are left alone (masking `1` or
+/// `id` would shred ordinary text), as are `{{variable}}`
+/// references. Longest first, so a secret containing another is
+/// masked whole.
+pub fn mask_secret_values<'a>(text: &str, values: impl IntoIterator<Item = &'a str>) -> String {
+    let mut secrets: Vec<&str> = values
+        .into_iter()
+        .filter(|value| value.len() >= 4 && !is_only_placeholders(value))
+        .collect();
+    secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    secrets.dedup();
+    let mut out = text.to_owned();
+    for secret in secrets {
+        if out.contains(secret) {
+            out = out.replace(secret, SECRET_MASK);
+        }
+    }
+    out
+}
 
 /// `text` with credential values masked, for surfaces that carry free
 /// text rather than structured fields: a Git diff, a curl command, an
@@ -260,21 +307,37 @@ fn mask_secret_line(line: &str, pending_row: &mut bool) -> String {
                 continue;
             }
         }
-        // URL userinfo password: `://user:pass@`.
+        // URL userinfo: `://user:pass@`, and the single-token form
+        // `://token@` a Git remote URL carries
+        // (`https://ghp_…@github.com/…` — the whole userinfo is
+        // the credential, no colon to split on).
         if line[i..].starts_with("://") {
             let authority = &line[i + 3..];
             let authority_len = authority
                 .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
                 .unwrap_or(authority.len());
-            if let Some(at) = authority[..authority_len].rfind('@')
-                && let Some(colon) = authority[..at].find(':')
-            {
-                let pass = &authority[colon + 1..at];
-                if !pass.is_empty() && !pass.starts_with("{{") {
-                    out.push_str(&line[i..i + 3 + colon + 1]);
-                    out.push_str(SECRET_MASK);
-                    i += 3 + at;
-                    continue;
+            if let Some(at) = authority[..authority_len].rfind('@') {
+                let userinfo = &authority[..at];
+                match userinfo.find(':') {
+                    Some(colon) => {
+                        let pass = &userinfo[colon + 1..];
+                        if !pass.is_empty() && !pass.starts_with("{{") {
+                            out.push_str(&line[i..i + 3 + colon + 1]);
+                            out.push_str(SECRET_MASK);
+                            i += 3 + at;
+                            continue;
+                        }
+                    }
+                    // A lone userinfo of any length a token would
+                    // have is masked whole; a short one is a plain
+                    // user name (`https://git@…`) and stays.
+                    None if userinfo.len() >= 8 && !userinfo.starts_with("{{") => {
+                        out.push_str(&line[i..i + 3]);
+                        out.push_str(SECRET_MASK);
+                        i += 3 + at;
+                        continue;
+                    }
+                    None => {}
                 }
             }
         }
@@ -926,5 +989,34 @@ curl 'https://x.io/a?access_token=tok-live&page=1' \\
         let masked = mask_secret_text("café ☕ épassword: hunter2 token=abc12345");
         assert!(!masked.contains("hunter2"), "{masked}");
         assert!(!masked.contains("abc12345"), "{masked}");
+    }
+
+    #[test]
+    fn a_single_token_userinfo_is_masked_in_text_and_urls() {
+        // A Git remote URL: the lone userinfo is the token, with
+        // no colon for the password rule to split on.
+        let diff = "+  url = https://ghp_liveToken123@github.com/nyawit/api.git";
+        let masked = mask_secret_text(diff);
+        assert!(!masked.contains("ghp_liveToken123"), "{masked}");
+        assert!(masked.contains("github.com/nyawit/api.git"), "{masked}");
+        assert_eq!(
+            redact_url("https://ghp_liveToken123@github.com/nyawit/api.git"),
+            "https://***@github.com/nyawit/api.git"
+        );
+        // A short plain user name and a reference stay.
+        assert_eq!(redact_url("https://git@github.com/x"), "https://git@github.com/x");
+        assert_eq!(
+            redact_url("https://{{token}}@github.com/x"),
+            "https://{{token}}@github.com/x"
+        );
+    }
+
+    #[test]
+    fn known_secret_values_are_masked_wherever_they_appear() {
+        let body = "{\"echo\": \"s3cr3t-value\", \"note\": \"s3cr3t\", \"id\": 42}";
+        let masked = mask_secret_values(body, ["s3cr3t-value", "s3cr3t", "42", "{{token}}"]);
+        assert!(!masked.contains("s3cr3t"), "{masked}");
+        assert!(masked.contains("\"id\": 42"), "short values stay: {masked}");
+        assert_eq!(mask_secret_values("plain", [] as [&str; 0]), "plain");
     }
 }

@@ -996,8 +996,18 @@ pub(crate) fn run(
         }
         "request.to_curl" => {
             let path = req_s(args, "path")?;
-            let request = find_request(imported, path)?.clone();
-            let env = send::resolve_env(&loaded, args, executor.state_dir())?;
+            // Like codegen, and for the same reason: this is a
+            // Read tool, so the request is stripped and secret or
+            // credential-named environment values are masked
+            // *before* resolving — resolving first and masking by
+            // shape afterwards would carry a real secret out
+            // under any innocuous header or body field that
+            // referenced it.
+            let request = crate::extra::sanitized(find_request(imported, path)?);
+            let mut env = send::resolve_env(&loaded, args, executor.state_dir())?;
+            if let Some(env) = &mut env {
+                send::mask_secret_env_values(env);
+            }
             let model = nyawit_core::domain::model::Request::from(request);
             let resolved = model.resolve(env.as_ref());
             let curl = nyawit_formats::curl::export(&resolved)?;
@@ -1340,6 +1350,11 @@ fn git_diff(root: &Path, file: Option<&str>) -> Result<Value, String> {
         .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
     let diff = match file {
         Some(file) => {
+            // `.git/config` carries the remote URL and its token;
+            // repository internals are never the agent's to read.
+            // `confined` refuses a `.git` component (and a symlink
+            // into one) — named here so the refusal is deliberate,
+            // not incidental.
             confined(root, file)?;
             let repo_path = if prefix.is_empty() {
                 file.to_owned()
