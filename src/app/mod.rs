@@ -111,6 +111,7 @@ pub struct AppState {
     pub chrome: Chrome,
     pub window_prefs: WindowPrefs,
     pub sidebar: SidebarState,
+    pub productivity: crate::state::productivity::ProductivityState,
     pub collections: Vec<Collection>,
     /// Folder nodes under collections — `Collection → Backend → Resource`
     /// (issue #53). Flat list; tree shape comes from each group's parent.
@@ -383,6 +384,7 @@ impl AppState {
             || self.sidebar.info_dialog.is_some()
             || self.sidebar.openapi_dialog.is_some()
             || self.sidebar.collection_settings.is_some()
+            || self.productivity.open
     }
 
     /// The timeout requests are sent with: the typed one, or the stock one

@@ -1363,6 +1363,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         chrome: crate::app::Chrome::default(),
         window_prefs: crate::app::WindowPrefs::fresh(),
         sidebar: SidebarState::default(),
+        productivity: Default::default(),
         collections,
         groups,
         requests,

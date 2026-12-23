@@ -9,6 +9,7 @@ mod git;
 mod grpc;
 mod import;
 mod palette;
+pub(crate) mod productivity;
 mod request;
 mod response;
 pub(crate) mod runner;
@@ -325,6 +326,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Git(msg) => git::handle(state, msg),
         Message::Import(msg) => import::handle(state, msg),
         Message::Runner(msg) => runner::handle(state, msg),
+        Message::Productivity(msg) => productivity::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),
         Message::Settings(msg) => settings::handle(state, msg),
         Message::Layout(msg) => handle_layout(state, msg),

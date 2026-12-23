@@ -96,6 +96,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         // No `AppState` field: the global rust-i18n locale is the live
         // value (see `AppSession::locale`).
         locale: crate::state::session::normalize_locale(&rust_i18n::locale()),
+        favorite_requests: sorted_keys(&state.productivity.favorites),
+        pinned_requests: sorted_keys(&state.productivity.pinned),
+        request_chain: state.productivity.chain.clone(),
     }
 }
 
@@ -103,7 +106,16 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
 /// active environment are restored by `boot`). Values are clamped to the
 /// ranges their controls allow, so a hand-edited or corrupt session can't
 /// boot into an unusable layout.
+fn sorted_keys(keys: &std::collections::HashSet<String>) -> Vec<String> {
+    let mut keys: Vec<String> = keys.iter().cloned().collect();
+    keys.sort();
+    keys
+}
+
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
+    state.productivity.favorites = sess.favorite_requests.iter().cloned().collect();
+    state.productivity.pinned = sess.pinned_requests.iter().cloned().collect();
+    state.productivity.chain.clone_from(&sess.request_chain);
     state.theme_idx = sess.theme_idx;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);

@@ -36,6 +36,9 @@ const MAX_RESOLUTION_DEPTH: usize = 10;
 /// - `$randomInt`: a random integer in `0..=1_000_000` (inclusive), drawn
 ///   from `UUID` bytes modulo `1_000_001`.
 /// - `$randomString`: 16 random `[A-Za-z0-9]` characters, from UUID bytes.
+/// - Faker tokens (`$randomFirstName`, `$randomEmail`, `$randomCity`, …,
+///   plus `$faker.*` aliases): plausible Indonesian-flavoured sample data,
+///   generated fresh at every reference. See [`DYNAMIC_TOKENS`].
 ///
 /// Dynamic names expand even with `env` `None`; every other name stays
 /// literal then, as an undefined variable does with an environment.
@@ -76,23 +79,236 @@ fn expand(
 
 /// The value of a dynamic token such as `$guid`, generated per reference,
 /// or `None` when `name` is not one of them.
+/// Every dynamic/faker token with a one-line description, for the UI
+/// catalog. `$faker.*` spellings are aliases of the `$random*` names.
+pub const DYNAMIC_TOKENS: &[(&str, &str)] = &[
+    ("$guid", "UUID v4 baru"),
+    ("$uuid", "UUID v4 baru"),
+    ("$timestamp", "Epoch detik"),
+    ("$timestampMs", "Epoch milidetik"),
+    ("$isoTimestamp", "Waktu ISO-8601 UTC"),
+    ("$randomInt", "Angka 0–1.000.000"),
+    ("$randomString", "16 karakter acak"),
+    ("$randomBoolean", "true / false"),
+    ("$randomFirstName", "Nama depan"),
+    ("$randomLastName", "Nama belakang"),
+    ("$randomFullName", "Nama lengkap"),
+    ("$randomEmail", "Email contoh"),
+    ("$randomUserName", "Username"),
+    ("$randomPhoneNumber", "Nomor HP Indonesia"),
+    ("$randomCity", "Kota Indonesia"),
+    ("$randomCountry", "Negara"),
+    ("$randomCompanyName", "Nama perusahaan"),
+    ("$randomJobTitle", "Jabatan"),
+    ("$randomWord", "Satu kata"),
+    ("$randomLoremSentence", "Satu kalimat contoh"),
+    ("$randomIP", "Alamat IPv4"),
+    ("$randomUrl", "URL contoh"),
+    ("$randomColor", "Warna hex"),
+    ("$randomPrice", "Harga desimal"),
+    ("$randomDate", "Tanggal ISO (setahun terakhir)"),
+    ("$randomHex", "16 digit hex"),
+    ("$faker.name", "Alias nama lengkap"),
+    ("$faker.email", "Alias email contoh"),
+    ("$faker.phone", "Alias nomor HP"),
+    ("$faker.city", "Alias kota"),
+    ("$faker.company", "Alias perusahaan"),
+    ("$faker.word", "Alias satu kata"),
+    ("$faker.sentence", "Alias satu kalimat"),
+];
+
+/// Whether `name` is a dynamic token [`dynamic_value`] generates.
+pub fn is_dynamic_token(name: &str) -> bool {
+    DYNAMIC_TOKENS.iter().any(|(token, _)| *token == name)
+}
+
+const FIRST_NAMES: &[&str] = &[
+    "Ringga", "Sari", "Budi", "Dewi", "Agus", "Rina", "Joko", "Maya", "Andi", "Putri", "Bambang",
+    "Sri", "Dedi", "Lestari", "Rudi", "Fitri", "Hendra", "Nur", "Eko", "Wulan",
+];
+const LAST_NAMES: &[&str] = &[
+    "Saputra",
+    "Wijaya",
+    "Pratama",
+    "Nugroho",
+    "Sari",
+    "Hidayat",
+    "Kusuma",
+    "Rahmawati",
+    "Firmansyah",
+    "Anggraini",
+    "Setiawan",
+    "Puspita",
+    "Hakim",
+    "Maharani",
+    "Utama",
+    "Nugraha",
+];
+const CITIES: &[&str] = &[
+    "Jakarta",
+    "Bandung",
+    "Surabaya",
+    "Medan",
+    "Semarang",
+    "Makassar",
+    "Palembang",
+    "Yogyakarta",
+    "Padang",
+    "Denpasar",
+    "Pontianak",
+    "Manado",
+    "Balikpapan",
+    "Banjarmasin",
+];
+const COUNTRIES: &[&str] = &[
+    "Indonesia",
+    "Malaysia",
+    "Singapura",
+    "Thailand",
+    "Vietnam",
+    "Filipina",
+    "Jepang",
+    "Korea Selatan",
+    "Australia",
+    "Belanda",
+];
+const COMPANIES: &[&str] = &[
+    "Nyawit Dev",
+    "Sawit Emas Hijau",
+    "Nusantara Digital",
+    "Arunika Labs",
+    "Bumi Data",
+    "Cakra Teknologi",
+    "Samudra Cloud",
+    "Rimba Software",
+    "Tunas Fintech",
+    "Kala Studio",
+];
+const JOBS: &[&str] = &[
+    "Software Engineer",
+    "Product Manager",
+    "QA Engineer",
+    "Data Analyst",
+    "DevOps Engineer",
+    "UI Designer",
+    "Backend Developer",
+    "Mobile Developer",
+    "System Analyst",
+    "Support Engineer",
+];
+const WORDS: &[&str] = &[
+    "hutan", "sungai", "api", "data", "awan", "daun", "batu", "laut", "gunung", "kota", "cahaya",
+    "angin", "tanah", "bintang", "pohon", "jalan", "rumah", "buku", "kopi", "senja",
+];
+
+fn pick<'a>(items: &[&'a str]) -> &'a str {
+    items[(random_u64() % items.len() as u64) as usize]
+}
+
+fn digits(count: usize) -> String {
+    (0..count)
+        .map(|_| char::from(b'0' + (random_u64() % 10) as u8))
+        .collect()
+}
+
+fn faker_email() -> String {
+    format!(
+        "{}.{}{}@example.com",
+        pick(FIRST_NAMES).to_ascii_lowercase(),
+        pick(LAST_NAMES).to_ascii_lowercase(),
+        random_u64() % 1000
+    )
+}
+
+fn faker_sentence() -> String {
+    let mut words: Vec<&str> = (0..8).map(|_| pick(WORDS)).collect();
+    let first = words[0];
+    let mut sentence = format!("{}{}", first[..1].to_ascii_uppercase(), &first[1..]);
+    for word in words.drain(1..) {
+        sentence.push(' ');
+        sentence.push_str(word);
+    }
+    sentence.push('.');
+    sentence
+}
+
+/// Civil date (Howard Hinnant's algorithm) for a day count since the epoch.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn iso_timestamp() -> String {
+    let millis = crate::time::now_millis();
+    let days = millis.div_euclid(86_400_000);
+    let secs = millis.rem_euclid(86_400_000) / 1000;
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
 fn dynamic_value(name: &str) -> Option<String> {
     Some(match name {
         "$guid" | "$uuid" => uuid::Uuid::new_v4().to_string(),
         "$timestamp" => (crate::time::now_millis() / 1_000).to_string(),
         "$timestampMs" => crate::time::now_millis().to_string(),
+        "$isoTimestamp" => iso_timestamp(),
         "$randomInt" => (random_u64() % 1_000_001).to_string(),
         "$randomString" => random_string(),
+        "$randomBoolean" => (random_u64() % 2 == 0).to_string(),
+        "$randomFirstName" => pick(FIRST_NAMES).to_owned(),
+        "$randomLastName" => pick(LAST_NAMES).to_owned(),
+        "$randomFullName" | "$faker.name" => {
+            format!("{} {}", pick(FIRST_NAMES), pick(LAST_NAMES))
+        }
+        "$randomEmail" | "$faker.email" => faker_email(),
+        "$randomUserName" => format!(
+            "{}{}",
+            pick(FIRST_NAMES).to_ascii_lowercase(),
+            random_u64() % 1000
+        ),
+        "$randomPhoneNumber" | "$faker.phone" => format!("+628{}", digits(9)),
+        "$randomCity" | "$faker.city" => pick(CITIES).to_owned(),
+        "$randomCountry" => pick(COUNTRIES).to_owned(),
+        "$randomCompanyName" | "$faker.company" => pick(COMPANIES).to_owned(),
+        "$randomJobTitle" => pick(JOBS).to_owned(),
+        "$randomWord" | "$faker.word" => pick(WORDS).to_owned(),
+        "$randomLoremSentence" | "$faker.sentence" => faker_sentence(),
+        "$randomIP" => format!(
+            "{}.{}.{}.{}",
+            1 + random_u64() % 254,
+            random_u64() % 256,
+            random_u64() % 256,
+            1 + random_u64() % 254
+        ),
+        "$randomUrl" => format!(
+            "https://example.com/{}/{}",
+            pick(WORDS),
+            random_u64() % 100_000
+        ),
+        "$randomColor" => format!("#{:06x}", random_u64() % 0x1_000_000),
+        "$randomPrice" => format!("{}.{:02}", 1 + random_u64() % 100_000, random_u64() % 100),
+        "$randomDate" => {
+            let days =
+                crate::time::now_millis().div_euclid(86_400_000) - (random_u64() % 365) as i64;
+            let (y, m, d) = civil_from_days(days);
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+        "$randomHex" => format!("{:016x}", random_u64()),
         _ => return None,
     })
-}
-
-/// Whether `name` is a dynamic token [`dynamic_value`] generates.
-fn is_dynamic_token(name: &str) -> bool {
-    matches!(
-        name,
-        "$guid" | "$uuid" | "$timestamp" | "$timestampMs" | "$randomInt" | "$randomString"
-    )
 }
 
 /// Randomness from the `uuid` crate's v4 generator (OS entropy), the same
@@ -239,6 +455,26 @@ fn is_local(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_catalog_token_generates_a_value() {
+        for (token, _) in DYNAMIC_TOKENS {
+            let out = substitute(&format!("{{{{{token}}}}}"), None);
+            assert!(!out.contains("{{"), "{token} stayed literal: {out}");
+            assert!(!out.is_empty(), "{token} generated nothing");
+            assert!(is_dynamic_token(token));
+            assert!(unresolved_tokens(&[&format!("{{{{{token}}}}}")], None).is_empty());
+        }
+        assert!(substitute("{{$randomEmail}}", None).ends_with("@example.com"));
+        assert!(substitute("{{$randomPhoneNumber}}", None).starts_with("+628"));
+        assert_eq!(substitute("{{$randomHex}}", None).len(), 16);
+        assert_eq!(substitute("{{$randomDate}}", None).len(), 10);
+        assert!(substitute("{{$isoTimestamp}}", None).ends_with('Z'));
+        assert!(matches!(
+            substitute("{{$randomBoolean}}", None).as_str(),
+            "true" | "false"
+        ));
+    }
 
     fn env(vars: &[(&str, &str)]) -> AppEnvironment {
         AppEnvironment {

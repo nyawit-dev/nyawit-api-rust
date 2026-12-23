@@ -42,18 +42,10 @@ use crate::ui::theme::Tokens;
 
 /// Dynamic tokens, generated fresh at every reference (mirrors
 /// `nyawit_core::template`).
-pub const DYNAMIC_TOKENS: [&str; 6] = [
-    "$guid",
-    "$uuid",
-    "$timestamp",
-    "$timestampMs",
-    "$randomInt",
-    "$randomString",
-];
-
-/// Whether `name` is a dynamic token.
+/// Whether `name` is a dynamic/faker token (the core catalog is the
+/// single source of truth, so highlighting never lags generation).
 pub fn is_dynamic_token(name: &str) -> bool {
-    DYNAMIC_TOKENS.contains(&name)
+    nyawit_core::template::is_dynamic_token(name)
 }
 
 /// Which names resolve to what, and the two colours a `{{variable}}`

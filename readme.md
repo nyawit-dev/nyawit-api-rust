@@ -25,6 +25,7 @@ Nothing you do in it leaves your machine.
 - **Notifications and version, separated.** The bell opens notifications only; the version opens version/update detail only. Long notification text wraps inside the panel instead of being cut off, and the window buttons wear macOS colours (yellow, blue, red).
 - **`.bru` folders open from everywhere.** Open Collection… now goes through the same optional-migration dialog as every other path: migrate to YAML with detailed progress, open without migrating and fully working, or cancel.
 - **Moving between monitors no longer shakes the window.** A DPI change mid-drag no longer relayouts and redraws the window on every rescale flip.
+- **Chain, favorites, bulk edit, faker.** The Chain button in the Collections header opens one panel: filter requests by text/tag/favorite/pin (pinned and favorites sort first), build a visual request chain that extracts values (`$.data.token`, `header:X-Id`, `$status`) into `{{variables}}` for later steps, bulk-edit tags/headers/URL/method across checked requests, and insert dynamic/faker tokens (`$randomEmail`, `$randomCity`, `$faker.name`, …) with a live preview. Favorites, pins and the chain are local session data — collection files stay pure Bruno. See `docs/PRODUCTIVITY.md`.
 - **Settings you can actually scroll.** The scrollbar is visible with its own gutter, so switches and text are never covered, and the MCP collection list sits right under the main switch instead of below the fold.
 
 ## What's new in 0.7.0

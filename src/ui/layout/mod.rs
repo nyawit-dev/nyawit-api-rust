@@ -158,7 +158,9 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     } else {
         root
     };
-    let modal = if state.bru_migration_dialog.is_some() {
+    let modal = if state.productivity.open {
+        crate::ui::productivity::view(state)
+    } else if state.bru_migration_dialog.is_some() {
         dialogs::bru_migration_dialog(state)
     } else if let Some(modal) = dialogs::collection::collection_modal(state) {
         modal
