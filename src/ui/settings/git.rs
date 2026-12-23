@@ -1,7 +1,7 @@
 use iced::Element;
 use iced::widget::text_input;
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg};

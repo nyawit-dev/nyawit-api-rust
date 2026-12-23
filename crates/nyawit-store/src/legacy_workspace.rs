@@ -111,7 +111,7 @@ fn native_files(root: &Path) -> Vec<PathBuf> {
 fn parse_file<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
-    serde_yaml::from_str(&text)
+    serde_yaml_bw::from_str(&text)
         .map_err(|e| format!("{} isn't valid Nyawit YAML: {e}", path.display()))
 }
 
@@ -309,8 +309,8 @@ fn write_bruno_layout(root: &Path, data: &LegacyWorkspaceData) -> Result<(), Str
         &bruno_workspace::WorkspaceManifest {
             name,
             collections: listed,
-            extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-            info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
+            info_extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
         },
     )
     .map_err(|e| e.to_string())

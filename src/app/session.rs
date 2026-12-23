@@ -93,9 +93,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         #[cfg(not(feature = "self-update"))]
         auto_check_updates: false,
         keybindings: crate::ui::settings::shortcuts::normalize_keybindings(&state.keybindings),
-        // No `AppState` field: the global rust-i18n locale is the live
+        // No `AppState` field: the global `crate::i18n` locale is the live
         // value (see `AppSession::locale`).
-        locale: crate::state::session::normalize_locale(&rust_i18n::locale()),
+        locale: crate::state::session::normalize_locale(&crate::i18n::locale()),
     }
 }
 
@@ -174,7 +174,7 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // Applied here, with the other settings, so the first frame is already
     // in the saved language; sessions from before the locale normalize
     // to English, as they were shown.
-    rust_i18n::set_locale(&crate::state::session::normalize_locale(&sess.locale));
+    crate::i18n::set_locale(&crate::state::session::normalize_locale(&sess.locale));
 }
 
 fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
@@ -394,7 +394,7 @@ mod round_trip_tests {
         assert_eq!(restored.sidebar.panel, SidebarPanel::History);
         assert!(restored.sidebar.collapsed);
         assert_eq!(
-            &*rust_i18n::locale(),
+            &*crate::i18n::locale(),
             "id",
             "the saved locale is live again after the restart (restore_settings)"
         );
@@ -410,7 +410,7 @@ mod round_trip_tests {
         assert_eq!(settings(&again), settings(&expected));
         // The locale is process-global: leave it as the tests found it, so
         // a view rendered by a later test still shows English.
-        rust_i18n::set_locale("en");
+        crate::i18n::set_locale("en");
     }
 
     fn restored(sess: &AppSession) -> crate::app::WindowPrefs {

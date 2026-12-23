@@ -87,7 +87,7 @@ fn read_registry(path: &Path) -> Option<Vec<GitRepo>> {
             return None;
         }
     };
-    match serde_yaml::from_slice::<Registry>(&yaml) {
+    match serde_yaml_bw::from_slice::<Registry>(&yaml) {
         Ok(registry) => Some(registry.repos),
         Err(e) => {
             log::warn!("ignoring unreadable {}: {e}", path.display());
@@ -101,7 +101,7 @@ fn read_registry(path: &Path) -> Option<Vec<GitRepo>> {
 /// place.
 pub fn save(data_dir: &Path, repos: &[GitRepo]) -> std::io::Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
-    let yaml = serde_yaml::to_string(&RegistryRef { repos })
+    let yaml = serde_yaml_bw::to_string(&RegistryRef { repos })
         .expect("the registry is plain data and always serializes")
         .into_bytes();
     let saved = keep_backup(data_dir).and_then(|()| crate::atomic::write(&path, &yaml));
@@ -114,7 +114,7 @@ pub fn save(data_dir: &Path, repos: &[GitRepo]) -> std::io::Result<()> {
 fn keep_backup(data_dir: &Path) -> std::io::Result<()> {
     let path = data_dir.join(REGISTRY_FILE);
     match std::fs::read(&path) {
-        Ok(current) if serde_yaml::from_slice::<Registry>(&current).is_ok() => {
+        Ok(current) if serde_yaml_bw::from_slice::<Registry>(&current).is_ok() => {
             crate::atomic::write(&data_dir.join(BACKUP_FILE), &current)
         }
         Ok(_) => Ok(()),
@@ -143,7 +143,7 @@ pub fn load_local_only(data_dir: &Path) -> Vec<String> {
             return Vec::new();
         }
     };
-    serde_yaml::from_slice::<LocalOnly>(&bytes).map_or_else(
+    serde_yaml_bw::from_slice::<LocalOnly>(&bytes).map_or_else(
         |e| {
             log::warn!("ignoring unreadable {}: {e}", path.display());
             Vec::new()
@@ -159,7 +159,7 @@ pub fn save_local_only(data_dir: &Path, collection_ids: &[String]) {
     let file = LocalOnly {
         collection_ids: collection_ids.to_vec(),
     };
-    let yaml = serde_yaml::to_string(&file)
+    let yaml = serde_yaml_bw::to_string(&file)
         .expect("plain data always serializes")
         .into_bytes();
     if let Err(e) = crate::atomic::write(&path, &yaml) {

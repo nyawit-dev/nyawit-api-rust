@@ -54,13 +54,16 @@ hmac = "0.13"
 md-5 = "0.11"
 sha1 = "0.11"
 log = "0.4"
+# Global allocator for both binaries (see src/main.rs): measured faster
+# than the system allocator on the app's allocation-heavy work and
+# supported on every release platform, unlike jemalloc (no Windows).
+mimalloc = { version = "0.1", default-features = false }
 # gRPC client (reflection + dynamic unary calls; see nyawit-http::grpc).
 # The 0.13 line keeps the prost codec inside tonic itself; 0.14 splits it
 # into a separate tonic-prost crate.
 prost = "0.13"
 prost-reflect = { version = "0.15", features = ["serde"] }
 prost-types = "0.13"
-rust-i18n = "3"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "query",
@@ -76,7 +79,7 @@ rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs
 self-replace = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-serde_yaml = "0.9"
+serde_yaml_bw = "2"
 sha2 = "0.11"
 tar = "0.4"
 thiserror = "2"
@@ -175,10 +178,9 @@ nyawit-http.workspace = true
 nyawit-store.workspace = true
 
 # Serialisation
-rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
+serde_yaml_bw.workspace = true
 
 # Inline file data in form fields
 base64.workspace = true
@@ -188,6 +190,7 @@ base64.workspace = true
 nyawit-update = { workspace = true, optional = true }
 
 # Misc
+mimalloc.workspace = true
 uuid.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
 log.workspace = true

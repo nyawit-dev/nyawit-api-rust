@@ -225,7 +225,7 @@ fn validate(path: &str, content: &str) -> Result<(), String> {
         )
     };
     if lower.ends_with(".yml") || lower.ends_with(".yaml") {
-        serde_yaml::from_str::<serde_yaml::Value>(content)
+        serde_yaml_bw::from_str::<serde_yaml_bw::Value>(content)
             .map(drop)
             .map_err(|e| refused("YAML", e.to_string()))
     } else if lower.ends_with(".json") {

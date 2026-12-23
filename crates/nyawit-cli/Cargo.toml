@@ -17,6 +17,7 @@ nyawit-script.workspace = true
 nyawit-store.workspace = true
 
 dirs.workspace = true
+mimalloc.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

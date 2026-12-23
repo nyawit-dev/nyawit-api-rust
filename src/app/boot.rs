@@ -248,8 +248,8 @@ pub(crate) fn ensure_bruno_workspace(dir: &std::path::Path, name: &str) -> Resul
         &nyawit_store::WorkspaceManifest {
             name: name.to_owned(),
             collections,
-            extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-            info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
+            info_extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
         },
     )
     .map_err(|e| e.to_string())

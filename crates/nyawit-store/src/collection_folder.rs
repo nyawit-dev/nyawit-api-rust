@@ -135,7 +135,7 @@ pub fn create_with_format(root: &Path, name: &str, format: CollectionFileFormat)
             });
             atomic_write(
                 &root.join(OPENCOLLECTION_YML),
-                &serde_yaml::to_string(&manifest).expect("plain data always serializes"),
+                &serde_yaml_bw::to_string(&manifest).expect("plain data always serializes"),
             )?;
         }
         CollectionFileFormat::Bru => {
@@ -298,7 +298,7 @@ fn is_app_file(path: &Path) -> bool {
 /// The app name a YAML document declares, when it is a Bruno app file
 /// (`info: {name, type: app}`); `None` for anything else.
 pub fn app_name_of(text: &str) -> Option<String> {
-    let doc: serde_json::Value = serde_yaml::from_str(text).ok()?;
+    let doc: serde_json::Value = serde_yaml_bw::from_str(text).ok()?;
     let info = doc.get("info")?;
     if info.get("type").and_then(|t| t.as_str()) != Some("app") {
         return None;
@@ -397,7 +397,7 @@ pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
     if yml.is_file() {
         let text =
             fs::read_to_string(&yml).map_err(|e| CollectionFolderError::io("read", &yml, e))?;
-        let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
         let ignore = doc
             .pointer_mut("/extensions/bruno/ignore")
             .and_then(|v| v.as_array_mut());
@@ -413,7 +413,7 @@ pub fn ignore_path(root: &Path, relative: &str) -> Result<()> {
                 });
             }
         }
-        let text = serde_yaml::to_string(&doc).expect("plain data always serializes");
+        let text = serde_yaml_bw::to_string(&doc).expect("plain data always serializes");
         return atomic_write(&yml, &text);
     }
     let json = root.join(BRUNO_JSON);
@@ -443,7 +443,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     let name = files
         .iter()
         .find(|(path, _)| path == OPENCOLLECTION_YML)
-        .and_then(|(_, text)| serde_yaml::from_str::<serde_json::Value>(text).ok())
+        .and_then(|(_, text)| serde_yaml_bw::from_str::<serde_json::Value>(text).ok())
         .and_then(|manifest| {
             manifest
                 .get("info")
@@ -493,7 +493,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     }
     let mut collection = Collection::new(name);
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
-        && let Ok(manifest) = serde_yaml::from_str::<serde_json::Value>(text)
+        && let Ok(manifest) = serde_yaml_bw::from_str::<serde_json::Value>(text)
     {
         collection.docs = match manifest.get("docs") {
             Some(serde_json::Value::Object(map)) => map
@@ -527,7 +527,7 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
     // Collection variables from the root's request defaults, as the
     // project importer reads them for a folder with requests.
     if let Some((_, text)) = files.iter().find(|(path, _)| path == OPENCOLLECTION_YML)
-        && let Ok(manifest) = serde_yaml::from_str::<serde_json::Value>(text)
+        && let Ok(manifest) = serde_yaml_bw::from_str::<serde_json::Value>(text)
         && let Some(variables) = manifest
             .get("request")
             .and_then(|request| request.get("variables"))
@@ -1176,7 +1176,7 @@ fn folder_meta(dir: &Path, legacy_bru: bool) -> (String, String, Vec<String>) {
     }
     for name in ["folder.yml", "folder.yaml"] {
         if let Ok(text) = fs::read_to_string(dir.join(name))
-            && let Ok(doc) = serde_yaml::from_str::<serde_json::Value>(&text)
+            && let Ok(doc) = serde_yaml_bw::from_str::<serde_json::Value>(&text)
         {
             let docs = match doc.get("docs") {
                 Some(serde_json::Value::Object(map)) => map
@@ -1307,7 +1307,7 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
             // for one, and a lazy listing must not silently hide it
             // where a later save could delete it as stale. Valid YAML
             // that simply is not a request stays skipped, as in read.
-            if let Err(e) = serde_yaml::from_str::<serde_yaml::Value>(&text) {
+            if let Err(e) = serde_yaml_bw::from_str::<serde_yaml_bw::Value>(&text) {
                 return Some(Err(CollectionFolderError::Unreadable {
                     path: path.display().to_string(),
                     why: e.to_string(),
@@ -2529,10 +2529,10 @@ fn merge_marker_extras(root: &Path, regenerated: &str) -> String {
     if existing.is_empty() {
         return regenerated.to_owned();
     }
-    let Ok(old) = serde_yaml::from_str::<serde_json::Value>(&existing) else {
+    let Ok(old) = serde_yaml_bw::from_str::<serde_json::Value>(&existing) else {
         return regenerated.to_owned();
     };
-    let Ok(mut new) = serde_yaml::from_str::<serde_json::Value>(regenerated) else {
+    let Ok(mut new) = serde_yaml_bw::from_str::<serde_json::Value>(regenerated) else {
         return regenerated.to_owned();
     };
     let mut changed = false;
@@ -2555,7 +2555,7 @@ fn merge_marker_extras(root: &Path, regenerated: &str) -> String {
         }
     }
     if changed {
-        serde_yaml::to_string(&new).unwrap_or_else(|_| regenerated.to_owned())
+        serde_yaml_bw::to_string(&new).unwrap_or_else(|_| regenerated.to_owned())
     } else {
         regenerated.to_owned()
     }

@@ -5,7 +5,7 @@
 use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use super::{Dialog, MEDIUM, WIDE, cancel, confirm, panel, paragraph, title};
 use crate::app::AppState;

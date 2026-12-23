@@ -37,7 +37,7 @@ pub fn export_yaml(
     collection: &nyawit_core::domain::group::ImportedCollection,
     options: ExportOptions,
 ) -> String {
-    serde_yaml::to_string(&document(collection, options)).expect("plain data always serializes")
+    serde_yaml_bw::to_string(&document(collection, options)).expect("plain data always serializes")
 }
 
 /// The same document as [`export`], named for callers that also use YAML.

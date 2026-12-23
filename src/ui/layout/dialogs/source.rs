@@ -4,7 +4,7 @@
 use iced::widget::{Space, column, container, row, text};
 use iced::{Element, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{ImportMsg, Message, RefreshMsg, UrlMsg};

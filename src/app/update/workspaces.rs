@@ -2730,8 +2730,8 @@ mod tests {
                     path: legacy.clone(),
                     remote: None,
                 }],
-                extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-                info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+                extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
+                info_extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
             },
         )
         .unwrap();
@@ -2786,8 +2786,8 @@ mod tests {
                     path: legacy.clone(),
                     remote: None,
                 }],
-                extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-                info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+                extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
+                info_extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
             },
         )
         .unwrap();
@@ -2821,8 +2821,8 @@ mod tests {
             &nyawit_store::WorkspaceManifest {
                 name: "Default".to_owned(),
                 collections: Vec::new(),
-                extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-                info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+                extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
+                info_extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
             },
         )
         .unwrap();

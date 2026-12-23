@@ -1,7 +1,7 @@
 use iced::widget::{column, container, row, text, text_editor, text_input};
 use iced::{Background, Border, Element, Length};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg, WindowMsg};
@@ -84,10 +84,10 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 
 /// English / Indonesia, the current one filled. Two buttons rather than
 /// a menu: there is no menu id to spare for this, and with two choices a
-/// menu would only hide the alternative. The live locale is rust-i18n's
+/// menu would only hide the alternative. The live locale is `crate::i18n`'s
 /// global one (see `AppSession::locale`).
 fn language<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    let current = crate::state::session::normalize_locale(&rust_i18n::locale());
+    let current = crate::state::session::normalize_locale(&crate::i18n::locale());
     row![
         language_button(
             t,

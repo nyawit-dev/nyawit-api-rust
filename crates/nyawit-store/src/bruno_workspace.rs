@@ -55,13 +55,13 @@ pub struct WorkspaceManifest {
     /// Top-level keys this build does not model (API specifications,
     /// future Bruno fields), carried through verbatim so rewriting the
     /// manifest for a remote change never drops them.
-    pub extra: serde_yaml::Value,
+    pub extra: serde_yaml_bw::Value,
     /// Unknown keys inside `info`, likewise preserved.
-    pub info_extra: serde_yaml::Value,
+    pub info_extra: serde_yaml_bw::Value,
 }
 
-fn empty_mapping() -> serde_yaml::Value {
-    serde_yaml::Value::Mapping(serde_yaml::Mapping::default())
+fn empty_mapping() -> serde_yaml_bw::Value {
+    serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -141,7 +141,7 @@ pub fn is_workspace(root: &Path) -> bool {
     let Ok(text) = fs::read_to_string(root.join(WORKSPACE_YML)) else {
         return false;
     };
-    let Ok(value) = serde_yaml::from_str::<Value>(&text) else {
+    let Ok(value) = serde_yaml_bw::from_str::<Value>(&text) else {
         return false;
     };
     text_of(field(field(&value, "info").unwrap_or(&Value::Null), "type")) == "workspace"
@@ -153,7 +153,7 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
     let path = root.join(WORKSPACE_YML);
     let text = fs::read_to_string(&path).map_err(|e| BrunoWorkspaceError::io("read", &path, e))?;
     let value: Value =
-        serde_yaml::from_str(&text).map_err(|e| BrunoWorkspaceError::Unreadable {
+        serde_yaml_bw::from_str(&text).map_err(|e| BrunoWorkspaceError::Unreadable {
             path: path.display().to_string(),
             why: e.to_string(),
         })?;
@@ -189,11 +189,11 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
     // Unknown keys survive the round trip: a manifest Bruno grows new
     // fields in must not lose them the first time Nyawit rewrites it
     // (e.g. to record a collection's remote).
-    let yaml_value: serde_yaml::Value =
-        serde_yaml::from_str(&text).unwrap_or(serde_yaml::Value::Null);
-    let extras_of = |value: &serde_yaml::Value, known: &[&str]| {
-        let mut extra = serde_yaml::Mapping::new();
-        if let serde_yaml::Value::Mapping(map) = value {
+    let yaml_value: serde_yaml_bw::Value =
+        serde_yaml_bw::from_str(&text).unwrap_or_default();
+    let extras_of = |value: &serde_yaml_bw::Value, known: &[&str]| {
+        let mut extra = serde_yaml_bw::Mapping::new();
+        if let serde_yaml_bw::Value::Mapping(map) = value {
             for (key, item) in map {
                 if let Some(key_text) = key.as_str()
                     && !known.contains(&key_text)
@@ -202,7 +202,7 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
                 }
             }
         }
-        serde_yaml::Value::Mapping(extra)
+        serde_yaml_bw::Value::Mapping(extra)
     };
     let extra = extras_of(&yaml_value, &["opencollection", "info", "collections"]);
     let info_extra = match yaml_value.get("info") {
@@ -246,7 +246,7 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
     // unknown keys keep their values without disturbing that order:
     // specs/docs take their Bruno slots, anything else follows.
     let extra_value = |key: &str| -> Option<Value> {
-        if let serde_yaml::Value::Mapping(extra) = &manifest.extra {
+        if let serde_yaml_bw::Value::Mapping(extra) = &manifest.extra {
             for (candidate, value) in extra {
                 if candidate.as_str() == Some(key) {
                     return Some(serde_json::to_value(value).unwrap_or(Value::Null));
@@ -258,7 +258,7 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
     let mut info = serde_json::Map::new();
     info.insert("name".to_owned(), json!(manifest.name));
     info.insert("type".to_owned(), json!("workspace"));
-    if let serde_yaml::Value::Mapping(extra) = &manifest.info_extra {
+    if let serde_yaml_bw::Value::Mapping(extra) = &manifest.info_extra {
         for (key, value) in extra {
             if let Some(key) = key.as_str() {
                 info.insert(
@@ -281,7 +281,7 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
         "docs".to_owned(),
         extra_value("docs").unwrap_or_else(|| json!("")),
     );
-    if let serde_yaml::Value::Mapping(extra) = &manifest.extra {
+    if let serde_yaml_bw::Value::Mapping(extra) = &manifest.extra {
         for (key, value) in extra {
             if let Some(key) = key.as_str()
                 && key != "specs"
@@ -295,7 +295,7 @@ pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
         }
     }
     let document = Value::Object(root_map);
-    let text = serde_yaml::to_string(&document).expect("plain data always serializes");
+    let text = serde_yaml_bw::to_string(&document).expect("plain data always serializes");
     atomic_write(&root.join(WORKSPACE_YML), &text)
 }
 
@@ -556,7 +556,7 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
         if let Some(parent) = &env.extends {
             document["extends"] = json!(parent);
         }
-        let text = serde_yaml::to_string(&document).expect("plain data always serializes");
+        let text = serde_yaml_bw::to_string(&document).expect("plain data always serializes");
         let relative = format!("{}.yml", slug(&env.name));
         atomic_write(&dir.join(&relative), &text)?;
         written.insert(relative);
@@ -1018,7 +1018,7 @@ mod tests {
         // Still Bruno's structure and keys; the unknown `specs` Bruno
         // wrote survives, and nothing Nyawit-only appeared.
         let text = fs::read_to_string(root.join("workspace.yml")).unwrap();
-        let value: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+        let value: serde_yaml_bw::Value = serde_yaml_bw::from_str(&text).unwrap();
         let keys: Vec<&str> = value
             .as_mapping()
             .unwrap()

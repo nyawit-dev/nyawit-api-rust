@@ -125,7 +125,7 @@ pub fn export_opencollection_tree(
     insert_file(
         &mut files,
         "opencollection.yml".to_owned(),
-        serde_yaml::to_string(&root).expect("plain data always serializes"),
+        serde_yaml_bw::to_string(&root).expect("plain data always serializes"),
     );
     opencollection_files(&mut files, &collection.groups, &collection.requests, "");
     for env in environments {
@@ -231,7 +231,7 @@ pub fn export_project(
     insert_file(
         &mut files,
         "opencollection.yml".to_owned(),
-        serde_yaml::to_string(&root).expect("plain data always serializes"),
+        serde_yaml_bw::to_string(&root).expect("plain data always serializes"),
     );
     opencollection_files(&mut files, &collection.groups, &collection.requests, "");
 
@@ -1521,7 +1521,7 @@ fn first_text(value: &Value, keys: &[&str]) -> String {
 // ── Export helpers ────────────────────────────────────────────────────────────
 
 fn yaml_text(value: &Value) -> String {
-    serde_yaml::to_string(value).expect("plain data always serializes")
+    serde_yaml_bw::to_string(value).expect("plain data always serializes")
 }
 
 fn insert_file(files: &mut BTreeMap<String, String>, path: String, content: String) {
@@ -1802,7 +1802,7 @@ fn opencollection_files(
             insert_file(
                 files,
                 format!("{dir}folder.yml"),
-                serde_yaml::to_string(&folder).expect("plain data always serializes"),
+                serde_yaml_bw::to_string(&folder).expect("plain data always serializes"),
             );
             opencollection_files(files, &group.groups, &group.requests, &dir);
         } else if let Some(request) = request {
@@ -1810,7 +1810,7 @@ fn opencollection_files(
             insert_file(
                 files,
                 format!("{prefix}{}.yml", bruno::slug(&request.name)),
-                serde_yaml::to_string(&value).expect("plain data always serializes"),
+                serde_yaml_bw::to_string(&value).expect("plain data always serializes"),
             );
         }
     }
@@ -1871,7 +1871,7 @@ fn environment_yaml(env: &AppEnvironment, options: ExportOptions) -> String {
     if let Some(parent) = &env.extends {
         value["extends"] = json!(parent);
     }
-    serde_yaml::to_string(&value).expect("plain data always serializes")
+    serde_yaml_bw::to_string(&value).expect("plain data always serializes")
 }
 
 fn environment_toml(env: &AppEnvironment, options: ExportOptions) -> String {
@@ -2855,9 +2855,9 @@ nope = \"x\"
             "response",
             "examples",
         ];
-        fn check_keys(value: &serde_yaml::Value, path: &str) {
+        fn check_keys(value: &serde_yaml_bw::Value, path: &str) {
             match value {
-                serde_yaml::Value::Mapping(map) => {
+                serde_yaml_bw::Value::Mapping(map) => {
                     for (key, item) in map {
                         let key = key.as_str().expect("string keys");
                         assert!(
@@ -2867,8 +2867,8 @@ nope = \"x\"
                         check_keys(item, path);
                     }
                 }
-                serde_yaml::Value::Sequence(items) => {
-                    for item in items {
+                serde_yaml_bw::Value::Sequence(items) => {
+                    for item in &items.elements {
                         check_keys(item, path);
                     }
                 }
@@ -2876,7 +2876,7 @@ nope = \"x\"
             }
         }
         for (path, text) in &files {
-            let value: serde_yaml::Value = serde_yaml::from_str(text).expect("valid YAML");
+            let value: serde_yaml_bw::Value = serde_yaml_bw::from_str(text).expect("valid YAML");
             check_keys(&value, path);
             assert!(!text.contains("nyawit"), "{path} mentions Nyawit: {text}");
         }

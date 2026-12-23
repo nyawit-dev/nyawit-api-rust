@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, SettingsMsg, TlsOption};

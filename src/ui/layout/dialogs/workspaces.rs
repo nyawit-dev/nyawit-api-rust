@@ -5,7 +5,7 @@ use iced::Element;
 use iced::widget::{Space, button, column, row, text};
 use iced::{Background, Border, Length};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, WorkspaceMsg};

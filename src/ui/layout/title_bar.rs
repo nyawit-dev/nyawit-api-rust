@@ -5,7 +5,7 @@
 use iced::widget::{Space, button, container, image, mouse_area, row, text};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{Message, PaletteMsg, SettingsMsg, SidebarMsg, WindowMsg};

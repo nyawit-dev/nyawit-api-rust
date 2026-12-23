@@ -5,7 +5,7 @@
 use iced::widget::{Space, column, container, row, text, text_editor, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::domain::environment::AppEnvironment;
 use crate::domain::request::HttpMethod;

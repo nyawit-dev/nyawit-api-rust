@@ -763,11 +763,16 @@ fn mcp_server_stream(server: &McpServerDir) -> impl iced::futures::Stream<Item =
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+            // Bounded: an agent calling tools in a tight loop must not
+            // queue activity messages without limit while the UI is busy.
+            // Activity is a status/notification feed, so a full queue
+            // drops (coalesces) the newest activity; a UI request instead
+            // fails back to its caller, which can retry.
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<Message>(MCP_QUEUE_CAPACITY);
             let activity_tx = tx.clone();
             let on_activity: nyawit_commands::ActivityHandler =
                 std::sync::Arc::new(move |activity| {
-                    let _ = activity_tx.send(Message::App(AppMsg::McpAgentActivity {
+                    let _ = activity_tx.try_send(Message::App(AppMsg::McpAgentActivity {
                         tool: activity.tool,
                         ok: activity.ok,
                         mutating: activity.mutating,
@@ -779,12 +784,19 @@ fn mcp_server_stream(server: &McpServerDir) -> impl iced::futures::Stream<Item =
             let ui: nyawit_commands::UiHandler = std::sync::Arc::new(move |request| {
                 let (reply, rx) = nyawit_commands::UiReply::new();
                 ui_tx
-                    .send(Message::App(AppMsg::McpUiRequest {
+                    .try_send(Message::App(AppMsg::McpUiRequest {
                         method: request.method,
                         collection: request.collection,
                         reply,
                     }))
-                    .map_err(|_| "the Nyawit API window is closing".to_owned())?;
+                    .map_err(|e| match e {
+                        tokio::sync::mpsc::error::TrySendError::Full(_) => {
+                            "the Nyawit API window is busy; retry the UI request".to_owned()
+                        }
+                        tokio::sync::mpsc::error::TrySendError::Closed(_) => {
+                            "the Nyawit API window is closing".to_owned()
+                        }
+                    })?;
                 rx.recv_timeout(std::time::Duration::from_secs(60))
                     .map_err(|_| "the window did not answer in time".to_owned())?
             });
@@ -834,7 +846,21 @@ fn mcp_server_stream(server: &McpServerDir) -> impl iced::futures::Stream<Item =
                 tokio::select! {
                     message = rx.recv() => {
                         let Some(message) = message else { break };
-                        if output.send(message).await.is_err() {
+                        // Drain whatever else is already pending and
+                        // coalesce consecutive identical activity, so a
+                        // burst of the same tool call reaches the UI once.
+                        let mut batch = vec![message];
+                        while let Ok(message) = rx.try_recv() {
+                            batch.push(message);
+                        }
+                        let mut closed = false;
+                        for message in coalesce_mcp_activity(batch) {
+                            if output.send(message).await.is_err() {
+                                closed = true;
+                                break;
+                            }
+                        }
+                        if closed {
                             break;
                         }
                     }
@@ -846,4 +872,69 @@ fn mcp_server_stream(server: &McpServerDir) -> impl iced::futures::Stream<Item =
             }
         },
     )
+}
+
+/// Pending MCP messages (agent activity + UI requests) kept for the UI.
+const MCP_QUEUE_CAPACITY: usize = 256;
+
+/// Collapses consecutive identical agent-activity messages into one.
+/// UI requests are never dropped here: each carries a reply channel a
+/// caller is blocked on.
+fn coalesce_mcp_activity(batch: Vec<Message>) -> Vec<Message> {
+    let mut coalesced: Vec<Message> = Vec::with_capacity(batch.len());
+    for message in batch {
+        let duplicate = matches!(
+            (coalesced.last(), &message),
+            (
+                Some(Message::App(AppMsg::McpAgentActivity {
+                    tool: tool_a,
+                    ok: ok_a,
+                    mutating: mutating_a,
+                    agent: agent_a,
+                    collection: collection_a,
+                })),
+                Message::App(AppMsg::McpAgentActivity {
+                    tool: tool_b,
+                    ok: ok_b,
+                    mutating: mutating_b,
+                    agent: agent_b,
+                    collection: collection_b,
+                }),
+            ) if tool_a == tool_b
+                && ok_a == ok_b
+                && mutating_a == mutating_b
+                && agent_a == agent_b
+                && collection_a == collection_b
+        );
+        if !duplicate {
+            coalesced.push(message);
+        }
+    }
+    coalesced
+}
+
+#[cfg(test)]
+mod mcp_queue_tests {
+    use super::*;
+
+    fn activity(tool: &str) -> Message {
+        Message::App(AppMsg::McpAgentActivity {
+            tool: tool.to_owned(),
+            ok: true,
+            mutating: false,
+            agent: Some("agent".to_owned()),
+            collection: None,
+        })
+    }
+
+    #[test]
+    fn consecutive_identical_activity_coalesces() {
+        let batch = vec![
+            activity("request.list"),
+            activity("request.list"),
+            activity("request.get"),
+            activity("request.list"),
+        ];
+        assert_eq!(coalesce_mcp_activity(batch).len(), 3);
+    }
 }

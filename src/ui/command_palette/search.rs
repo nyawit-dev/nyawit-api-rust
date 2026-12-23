@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::domain::history::HistorySummary;
 use crate::ui::sidebar::history::split_url;

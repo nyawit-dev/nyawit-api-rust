@@ -9,6 +9,12 @@ use crate::file_store::FileStore;
 
 type Job = Box<dyn FnOnce(&mut FileStore) + Send>;
 
+/// Jobs waiting for the storage thread. Writes are small and land in
+/// milliseconds, so this bound is only reached when the disk is stuck;
+/// then senders block (backpressure) instead of queueing writes — each
+/// holding a whole collection or session — without limit.
+const JOB_QUEUE_CAPACITY: usize = 1024;
+
 /// A thread that owns a store and runs jobs on it one at a time, in the
 /// order they were sent, so callers never wait on the store.
 ///
@@ -16,12 +22,12 @@ type Job = Box<dyn FnOnce(&mut FileStore) + Send>;
 /// it early; every job after that fails with an error rather than vanishing.
 #[derive(Debug, Clone)]
 pub struct StoreThread {
-    jobs: mpsc::Sender<Job>,
+    jobs: mpsc::SyncSender<Job>,
 }
 
 impl StoreThread {
     pub fn spawn(store: FileStore) -> io::Result<Self> {
-        let (jobs, queue) = mpsc::channel::<Job>();
+        let (jobs, queue) = mpsc::sync_channel::<Job>(JOB_QUEUE_CAPACITY);
         thread::Builder::new()
             .name("nyawit-store".to_owned())
             .spawn(move || {

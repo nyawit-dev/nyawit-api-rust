@@ -1541,8 +1541,8 @@ fn a_cloned_bru_workspace_asks_about_migration_instead_of_an_empty_repo() {
                 path: legacy.clone(),
                 remote: None,
             }],
-            extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
-            info_extra: serde_yaml::Value::Mapping(serde_yaml::Mapping::default()),
+            extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
+            info_extra: serde_yaml_bw::Value::Mapping(serde_yaml_bw::Mapping::default()),
         },
     )
     .unwrap();

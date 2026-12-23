@@ -2,7 +2,7 @@ use iced::border::Radius;
 use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, SettingsMsg};

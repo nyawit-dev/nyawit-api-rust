@@ -130,7 +130,7 @@ enum Content<T> {
 
 /// `bytes` as the collection `id`, the only content `{id}.yml` may own.
 fn as_collection(id: &str, bytes: &[u8]) -> Content<CollectionFile> {
-    match serde_yaml::from_slice::<CollectionFile>(bytes) {
+    match serde_yaml_bw::from_slice::<CollectionFile>(bytes) {
         Ok(file) if file.collection.id == id => Content::Readable(file),
         Ok(file) => Content::Unreadable(FileProblem::OtherCollection(file.collection.id)),
         Err(e) => Content::Unreadable(problem(bytes, "collection", &e.to_string())),
@@ -138,7 +138,7 @@ fn as_collection(id: &str, bytes: &[u8]) -> Content<CollectionFile> {
 }
 
 fn as_global_scripts(bytes: &[u8]) -> Content<GlobalScriptFile<String>> {
-    match serde_yaml::from_slice(bytes) {
+    match serde_yaml_bw::from_slice(bytes) {
         Ok(file) => Content::Readable(file),
         Err(e) => Content::Unreadable(problem(bytes, "pre_request_script", &e.to_string())),
     }
@@ -147,10 +147,10 @@ fn as_global_scripts(bytes: &[u8]) -> Content<GlobalScriptFile<String>> {
 /// Why `bytes` failed to deserialize. Nyawit API's files are YAML mappings
 /// with `marker` as a key.
 fn problem(bytes: &[u8], marker: &str, error: &str) -> FileProblem {
-    match serde_yaml::from_slice::<serde_yaml::Value>(bytes) {
+    match serde_yaml_bw::from_slice::<serde_yaml_bw::Value>(bytes) {
         Err(e) => FileProblem::Malformed(e.to_string()),
-        Ok(serde_yaml::Value::Mapping(map))
-            if map.contains_key(serde_yaml::Value::String(marker.to_owned())) =>
+        Ok(serde_yaml_bw::Value::Mapping(map))
+            if map.contains_key(marker) =>
         {
             FileProblem::Unsupported(error.to_owned())
         }
@@ -325,7 +325,7 @@ pub fn write_working_tree(
             requests: &stripped.requests,
             groups: &stripped.groups,
         };
-        let bytes = serde_yaml::to_string(&file)?.into_bytes();
+        let bytes = serde_yaml_bw::to_string(&file)?.into_bytes();
         replace(&path, &bytes, |old| as_collection(id, old), &mut skipped)?;
         // The `.yml` now holds this collection, so a readable legacy
         // `.json` is spent: remove it rather than leave two files for one
@@ -376,7 +376,7 @@ fn write_global_scripts(
             pre_request_script,
             test_script,
         };
-        let bytes = serde_yaml::to_string(&file)?.into_bytes();
+        let bytes = serde_yaml_bw::to_string(&file)?.into_bytes();
         replace(&path, &bytes, as_global_scripts, skipped)?;
         let legacy = workdir.join(LEGACY_GLOBAL_SCRIPT_FILE);
         if matches!(

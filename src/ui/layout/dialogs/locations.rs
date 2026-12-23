@@ -5,7 +5,7 @@
 use iced::widget::{Space, column, container, row, stack, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::domain::group::Group;

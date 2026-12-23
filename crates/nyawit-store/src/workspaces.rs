@@ -135,7 +135,7 @@ impl WorkspaceRegistry {
         let path = if path.exists() { &path } else { &legacy_path };
         let text = fs::read_to_string(path).map_err(|e| WorkspaceError::io("read", path, e))?;
         let mut registry: Self =
-            serde_yaml::from_str(&text).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
+            serde_yaml_bw::from_str(&text).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
         registry.base_dir = base_dir.to_path_buf();
         registry.validate()?;
         Ok(registry)
@@ -200,7 +200,7 @@ impl WorkspaceRegistry {
     pub fn save(&self) -> Result<(), WorkspaceError> {
         let path = self.base_dir.join(REGISTRY_FILE);
         let text =
-            serde_yaml::to_string(self).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
+            serde_yaml_bw::to_string(self).map_err(|e| WorkspaceError::Corrupt(e.to_string()))?;
         let tmp = self
             .base_dir
             .join(format!("{REGISTRY_FILE}.tmp-{}", std::process::id()));
