@@ -13,6 +13,8 @@ nyawit-engine.workspace = true
 rquickjs.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
+# Provider TLS aws-lc untuk ureq (satu stack crypto dengan reqwest/tonic).
+rustls.workspace = true
 
 [lints]
 workspace = true

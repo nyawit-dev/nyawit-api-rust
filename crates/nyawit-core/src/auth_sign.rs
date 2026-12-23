@@ -6,7 +6,7 @@
 //! the RFCs' own vectors.
 
 use base64::{Engine as _, engine::general_purpose};
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::{Hmac, Mac};
 use md5::{Digest as _, Md5};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};

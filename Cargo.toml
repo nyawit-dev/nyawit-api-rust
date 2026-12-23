@@ -39,22 +39,26 @@ nyawit-engine = { git = "https://github.com/nyawit-dev/nyawit-engine", tag = "v0
 # own sandbox runs, through its Rust bindings. MIT, like QuickJS itself.
 rquickjs = "0.15"
 # The blocking HTTP client behind `bru.sendRequest` in scripts.
-ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# rustls-no-provider: provider-nya aws-lc yang sama dengan reqwest/tonic,
+# dipasang eksplisit di nyawit-script; feature "rustls" menarik ring.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 
 # nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.
 # Environment secrets at rest (AES-256-GCM; already in the tree transitively).
 aes-gcm = "0.10"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
-base64 = "0.23"
+base64 = "0.23" # nyawit-engine juga 0.23; reqwest/tonic masih 0.22
 bytes = "1"
 dirs = "6"
 flate2 = "1"
 futures-util = "0.3"
-git2 = { version = "0.21", features = ["vendored-libgit2", "vendored-openssl"] }
-hmac = "0.13"
-md-5 = "0.11"
-sha1 = "0.11"
+# Remote Git lewat CLI git (clone/fetch/push), libgit2 hanya operasi lokal:
+# tanpa https/ssh/vendored-openssl, stack OpenSSL tidak ikut ter-build.
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+hmac = "0.12" # keluarga digest 0.10, sama dengan nyawit-engine
+md-5 = "0.10"
+sha1 = "0.10" # sama dengan tungstenite
 log = "0.4"
 # gRPC client (reflection + dynamic unary calls; see nyawit-http::grpc).
 # The 0.13 line keeps the prost codec inside tonic itself; 0.14 splits it
@@ -79,7 +83,7 @@ self-replace = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
-sha2 = "0.11"
+sha2 = "0.10" # sama dengan nyawit-engine
 tar = "0.4"
 thiserror = "2"
 # Members pick the runtime features they use.
@@ -145,7 +149,11 @@ self-update = ["dep:nyawit-update"]
 
 [dependencies]
 # GUI
-iced = { version = "0.14", features = ["tokio", "advanced", "image", "svg"] }
+# image-without-codecs, not "image": the latter enables image/default (every
+# format, avif included) while the only picture shown is the PNG logo, whose
+# decoder comes from the png-only image dependency below. No svg widget is
+# used either (icons are the lucide font), so resvg/usvg stay out.
+iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codecs"] }
 iced_core = "0.14"
 # Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"

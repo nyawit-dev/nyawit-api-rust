@@ -1,7 +1,7 @@
 //! HS256 JSON Web Tokens, the one kind Nyawit API signs.
 
 use base64::{Engine as _, engine::general_purpose};
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::{Hmac, Mac};
 use serde::Serialize;
 use sha2::Sha256;
 
