@@ -40,9 +40,19 @@ pub fn view<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     ]
     .align_y(Alignment::Center)
     .height(HEIGHT);
-    let draggable = mouse_area(bar)
-        .on_press(Message::Window(WindowMsg::Drag))
-        .on_double_click(Message::Window(WindowMsg::ToggleMaximize));
+    // The drag area sits *behind* the bar, never around it: wrapping
+    // the whole row made every button press also start a window drag,
+    // whose OS move loop could swallow the release — clicks on the
+    // sidebar/split toggles then sometimes moved the window or left
+    // a divider drag stuck, which folded a pane shut. Buttons above
+    // capture their press; only empty space reaches the drag area,
+    // like Bruno/Postman chrome.
+    let draggable = iced::widget::stack![
+        mouse_area(Space::new().width(Length::Fill).height(HEIGHT))
+            .on_press(Message::Window(WindowMsg::Drag))
+            .on_double_click(Message::Window(WindowMsg::ToggleMaximize)),
+        bar,
+    ];
     // The bar paints its own canvas: relying on the window clear color
     // left it pure black whenever that color desynced from the theme
     // (boot placeholder, monitor/DPI move), while the panes below

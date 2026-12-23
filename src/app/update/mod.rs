@@ -1097,6 +1097,25 @@ mod modal_focus_tests {
         layout(&mut state, LayoutMsg::RequestPaneResized(520.0));
         assert!(!state.window_prefs.request_collapsed);
         assert!(!state.window_prefs.response_collapsed);
+        // The title-bar toggles never close a pane or tab: switching
+        // split orientation reopens a folded pane, and toggling the
+        // sidebar touches neither pane nor the open tabs.
+        layout(&mut state, LayoutMsg::CollapsePane(true));
+        let tabs_before = state.tabs.tabs.len();
+        let _ = super::update(
+            &mut state,
+            Message::Settings(crate::message::SettingsMsg::LayoutDirectionToggled),
+        );
+        assert!(!state.window_prefs.request_collapsed);
+        assert!(!state.window_prefs.response_collapsed);
+        assert_eq!(state.tabs.tabs.len(), tabs_before);
+        let _ = super::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ToggleCollapsed),
+        );
+        assert!(!state.window_prefs.request_collapsed);
+        assert!(!state.window_prefs.response_collapsed);
+        assert_eq!(state.tabs.tabs.len(), tabs_before);
     }
 }
 

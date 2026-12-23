@@ -305,6 +305,16 @@ impl<M: Clone, Theme, Renderer: renderer::Renderer> Widget<M, Theme, Renderer>
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
+                // A drag whose release was swallowed (window drag,
+                // focus loss) must not stay armed: moving up to the
+                // title-bar toggles then read as dragging the line
+                // into an edge and folded a pane shut. Leaving the
+                // pane area cancels the drag instead.
+                if !area.contains(*position) {
+                    state.dragging = false;
+                    shell.request_redraw();
+                    return;
+                }
                 let along = self.along(area, *position);
                 let (request_collapsed, response_collapsed) =
                     self.collapse.as_ref().map_or((false, false), |c| {

@@ -34,7 +34,15 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 }
             }
         }
-        SettingsMsg::LayoutDirectionToggled => state.horizontal_layout = !state.horizontal_layout,
+        SettingsMsg::LayoutDirectionToggled => {
+            state.horizontal_layout = !state.horizontal_layout;
+            // Switching orientation only re-arranges the panes
+            // (Bruno/Postman): a pane folded by dragging its divider
+            // to the edge in the old orientation must not stay
+            // hidden and look like the toggle closed the tab.
+            state.window_prefs.request_collapsed = false;
+            state.window_prefs.response_collapsed = false;
+        }
         SettingsMsg::AlwaysOpenNewTabToggled => {
             state.always_open_new_tab = !state.always_open_new_tab;
         }
