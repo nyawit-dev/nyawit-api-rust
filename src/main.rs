@@ -1,10 +1,9 @@
 //! Nyawit API binary crate.
 //!
 //! Translations (`locales/en.yml`, `locales/id.yml`) are compiled in by
-//! rust-i18n. Coverage is deliberately partial: only the surfaces that
-//! call `rust_i18n::t!` are localized (Settings navigation + General page,
-//! the main sidebar panel titles, and the Send button). Everything else
-//! still shows the hardcoded English strings in `src/ui/**`.
+//! `crate::i18n`. Coverage is deliberately partial: only the surfaces
+//! that call `t!` are localized. Everything else still shows the
+//! hardcoded English strings in `src/ui/**`.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 // The binary's modules are private by construction, so `pub` items are
@@ -22,10 +21,22 @@
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_possible_truncation)]
 
-rust_i18n::i18n!("locales", fallback = "en");
+// mimalloc as the global allocator, measured against the system
+// allocator and jemalloc on allocation-heavy work shaped like this
+// app's (YAML/JSON parse-serialize of collection files, string/map churn
+// across threads): median 31.2 s vs 37.1 s system and 27.9 s jemalloc
+// over five interleaved runs on the build VM (peak RSS in that churn
+// bench: 78 MB mimalloc vs 33 MB system and 44 MB jemalloc — mimalloc
+// keeps arenas for reuse). jemalloc was faster on Linux but
+// tikv-jemallocator does not support Windows (a release platform here,
+// x64 and arm64) and adds ~3x the binary size, so mimalloc is the one
+// allocator on every platform.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod app;
 mod consts;
+mod i18n;
 mod domain;
 mod jobs;
 mod logger;
@@ -46,7 +57,7 @@ fn main() -> iced::Result {
     // crash trace there is.
     nyawit_store::install_panic_hook(&app::data_dir());
     // English until `restore_settings` applies a saved locale at boot.
-    rust_i18n::set_locale("en");
+    crate::i18n::set_locale("en");
     prefer_integrated_gpu_on_linux();
     logger::init(&app::data_dir());
     app::run()

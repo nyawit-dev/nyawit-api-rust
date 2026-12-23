@@ -15,7 +15,7 @@ use std::ops::Range;
 use iced::widget::{Space, column, container, responsive, row as hrow, text};
 use iced::{Alignment, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{AppMsg, ImportMsg, MenuId, Message, SidebarMsg};

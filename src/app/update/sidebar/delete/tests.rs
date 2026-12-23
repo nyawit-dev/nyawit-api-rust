@@ -307,8 +307,8 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
             path: root.clone(),
             remote: None,
         }],
-        extra: serde_yaml::Value::Mapping(Default::default()),
-        info_extra: serde_yaml::Value::Mapping(Default::default()),
+        extra: serde_yaml_bw::Value::Mapping(Default::default()),
+        info_extra: serde_yaml_bw::Value::Mapping(Default::default()),
     };
     nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest).unwrap();
     state.collections.push(Collection {

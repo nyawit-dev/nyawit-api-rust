@@ -119,7 +119,7 @@ fn copy_collection_location(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let path = loc.path.to_string_lossy().into_owned();
-    state.status_message = Some(rust_i18n::t!("dialog.location_copied").to_string());
+    state.status_message = Some(crate::i18n::t!("dialog.location_copied").to_string());
     iced::clipboard::write(path)
 }
 
@@ -812,9 +812,9 @@ fn rename_collection_file(state: &mut AppState, id: &str, _original: &str) {
     }
     if file.kind == nyawit_store::collection_folder::CollectionFileKind::App {
         let text = std::fs::read_to_string(&target).unwrap_or_default();
-        let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
         doc["info"]["name"] = serde_json::Value::String(stem);
-        if let Ok(text) = serde_yaml::to_string(&doc) {
+        if let Ok(text) = serde_yaml_bw::to_string(&doc) {
             let _ = std::fs::write(&target, text);
         }
     }

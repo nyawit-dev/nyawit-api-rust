@@ -523,9 +523,9 @@ fn rename_marker(root: &Path, name: &str) -> Result<(), String> {
     let yml = root.join(nyawit_store::collection_folder::OPENCOLLECTION_YML);
     if yml.is_file() {
         let text = std::fs::read_to_string(&yml).map_err(|e| e.to_string())?;
-        let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+        let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
         doc["info"]["name"] = serde_json::Value::String(name.to_owned());
-        let text = serde_yaml::to_string(&doc).map_err(|e| e.to_string())?;
+        let text = serde_yaml_bw::to_string(&doc).map_err(|e| e.to_string())?;
         return std::fs::write(&yml, text).map_err(|e| e.to_string());
     }
     let json = root.join(nyawit_store::collection_folder::BRUNO_JSON);
@@ -711,7 +711,7 @@ fn open_file(state: &mut AppState, id: &str) -> Task<Message> {
     let content = match file.kind {
         CollectionFileKind::Js => text,
         CollectionFileKind::App => {
-            let doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+            let doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
             doc.get("code")
                 .and_then(|code| code.as_str())
                 .unwrap_or_default()
@@ -741,7 +741,7 @@ fn save_file(state: &mut AppState) -> Task<Message> {
         CollectionFileKind::Js => std::fs::write(&editor.path, &editor.content),
         CollectionFileKind::App => {
             let text = std::fs::read_to_string(&editor.path).unwrap_or_default();
-            let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+            let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
             if editor.content.trim().is_empty() {
                 if let Some(map) = doc.as_object_mut() {
                     map.remove("code");
@@ -749,7 +749,7 @@ fn save_file(state: &mut AppState) -> Task<Message> {
             } else {
                 doc["code"] = serde_json::Value::String(editor.content.clone());
             }
-            match serde_yaml::to_string(&doc) {
+            match serde_yaml_bw::to_string(&doc) {
                 Ok(text) => std::fs::write(&editor.path, text),
                 Err(e) => Err(std::io::Error::other(e.to_string())),
             }
@@ -847,12 +847,12 @@ fn clone_file(state: &mut AppState, file: &CollectionFile) -> Task<Message> {
             if file.kind == CollectionFileKind::App {
                 // The copy's info.name follows its file, as Bruno's does.
                 let text = std::fs::read_to_string(&candidate).unwrap_or_default();
-                let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap_or_default();
+                let mut doc: serde_json::Value = serde_yaml_bw::from_str(&text).unwrap_or_default();
                 let copy_name = candidate
                     .file_stem()
                     .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
                 doc["info"]["name"] = serde_json::Value::String(copy_name);
-                if let Ok(text) = serde_yaml::to_string(&doc) {
+                if let Ok(text) = serde_yaml_bw::to_string(&doc) {
                     let _ = std::fs::write(&candidate, text);
                 }
             }

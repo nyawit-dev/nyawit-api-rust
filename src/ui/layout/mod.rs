@@ -3,7 +3,7 @@ use iced::{
     widget::{Space, Text, button, column, container, mouse_area, row},
 };
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::{
     app::AppState,

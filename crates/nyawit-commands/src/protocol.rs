@@ -52,7 +52,7 @@ impl std::fmt::Debug for UiReply {
 
 impl UiReply {
     pub fn new() -> (Self, std::sync::mpsc::Receiver<Result<Value, String>>) {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         (
             Self(std::sync::Arc::new(std::sync::Mutex::new(Some(tx)))),
             rx,

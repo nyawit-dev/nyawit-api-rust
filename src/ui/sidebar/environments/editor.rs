@@ -10,7 +10,7 @@
 use iced::widget::{Space, column, container, hover, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use super::{badge, scope_label};
 use crate::app::AppState;

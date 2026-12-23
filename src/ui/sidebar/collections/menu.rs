@@ -1,7 +1,7 @@
 use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{

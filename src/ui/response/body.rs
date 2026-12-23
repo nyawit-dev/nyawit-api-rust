@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use iced::{
     Alignment, Background, Border, Element, Length,

@@ -2132,7 +2132,7 @@ pub fn export_yaml_with_environments(
             }).collect::<Vec<_>>(),
         });
     }
-    serde_yaml::to_string(&root).expect("plain data always serializes")
+    serde_yaml_bw::to_string(&root).expect("plain data always serializes")
 }
 
 fn yaml_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value> {

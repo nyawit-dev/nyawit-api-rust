@@ -14,7 +14,7 @@ git2.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
+serde_yaml_bw.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use iced::widget::{row, text};
 use iced::{Alignment, Element};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::domain::request::BodyType;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
@@ -67,7 +67,7 @@ fn tab_label(kind: &RequestTab) -> &'static str {
         RequestTab::Settings => return "Settings",
         RequestTab::WebSocket => return "WebSocket",
     };
-    let indonesian = crate::state::session::normalize_locale(&rust_i18n::locale()) == "id";
+    let indonesian = crate::state::session::normalize_locale(&crate::i18n::locale()) == "id";
     let cells = if indonesian {
         &TAB_LABELS_ID
     } else {

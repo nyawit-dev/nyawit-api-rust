@@ -108,11 +108,11 @@ pub struct AppSession {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keybindings: BTreeMap<String, String>,
     /// Interface locale (Settings → General): `"en"` (the default) or
-    /// `"id"`. The live value is the global rust-i18n locale — there is
+    /// `"id"`. The live value is the global `crate::i18n` locale — there is
     /// no `AppState` field yet (that needs `app/mod.rs` + `app/boot.rs`,
     /// outside this change's ownership) — so `session_from_state` reads
-    /// `rust_i18n::locale()` and `restore_settings` calls
-    /// `rust_i18n::set_locale`. Skipped while `"en"`, so existing
+    /// `crate::i18n::locale()` and `restore_settings` calls
+    /// `crate::i18n::set_locale`. Skipped while `"en"`, so existing
     /// sessions are unchanged byte for byte.
     #[serde(default = "default_locale", skip_serializing_if = "is_default_locale")]
     pub locale: String,

@@ -4,7 +4,7 @@
 use iced::widget::{Space, Text, checkbox, column, container, pick_list, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::app::AppState;
 use crate::message::{

@@ -123,7 +123,7 @@ impl<'a> From<&'a ImportedCollection> for NativeCollectionRef<'a> {
 /// One collection in Nyawit API's native format (YAML, `*.nyawit.yml`).
 pub fn native_export(collection: &ImportedCollection, options: ExportOptions) -> String {
     let collection = options.apply(collection);
-    serde_yaml::to_string(&NativeCollectionRef::from(&*collection))
+    serde_yaml_bw::to_string(&NativeCollectionRef::from(&*collection))
         .expect("plain data always serializes")
 }
 
@@ -131,7 +131,7 @@ pub fn native_export(collection: &ImportedCollection, options: ExportOptions) ->
 pub fn native_export_all(collections: &[ImportedCollection], options: ExportOptions) -> String {
     let collections: Vec<_> = collections.iter().map(|c| options.apply(c)).collect();
     let files: Vec<NativeCollectionRef<'_>> = collections.iter().map(|c| (&**c).into()).collect();
-    serde_yaml::to_string(&files).expect("plain data always serializes")
+    serde_yaml_bw::to_string(&files).expect("plain data always serializes")
 }
 
 /// A native collection file: one collection, or a sequence of them. YAML is

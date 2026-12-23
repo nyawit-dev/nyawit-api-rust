@@ -64,7 +64,7 @@ pub fn golden_json(name: &str) -> Value {
     if let Ok(value) = serde_json::from_str(&text) {
         return value;
     }
-    let yaml: serde_yaml::Value = serde_yaml::from_str(&text)
+    let yaml: serde_yaml_bw::Value = serde_yaml_bw::from_str(&text)
         .unwrap_or_else(|e| panic!("golden file {name} is not valid JSON or YAML: {e}"));
     serde_json::to_value(yaml).expect("a YAML value converts to JSON")
 }

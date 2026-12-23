@@ -37,8 +37,8 @@ fn read_json(name: &str) -> Value {
 /// An exporter output that is YAML (the native formats migrated), as a
 /// JSON value for comparison against the JSON fixtures.
 fn yaml_json(text: &str) -> Value {
-    let yaml: serde_yaml::Value =
-        serde_yaml::from_str(text).unwrap_or_else(|e| panic!("not valid YAML ({e}): {text}"));
+    let yaml: serde_yaml_bw::Value =
+        serde_yaml_bw::from_str(text).unwrap_or_else(|e| panic!("not valid YAML ({e}): {text}"));
     serde_json::to_value(yaml).expect("a YAML value converts to JSON")
 }
 

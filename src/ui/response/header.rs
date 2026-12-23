@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use iced::widget::{Text, row, text};
 use iced::{Alignment, Element};
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::domain::response::HttpResponse;
 use crate::message::{Message, ResponseMsg};

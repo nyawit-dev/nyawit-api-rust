@@ -2,6 +2,11 @@
 //! command line, for scripts and CI, and runs the git actions of a
 //! workspace or collection folder.
 
+// Same global allocator as the GUI binary (see the workspace
+// Cargo.toml note): collection runs are allocation-heavy too.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod args;
 mod git;
 mod mcp;

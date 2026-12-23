@@ -15,7 +15,7 @@ const VALUES_PER_BYTE: usize = 16;
 const MAX_VALUES: usize = 1 << 22;
 
 /// The YAML scanner does work for every open `[` or `{` on each token, which
-/// makes deep flow nesting quadratic. `serde_yaml` refuses anything nested
+/// makes deep flow nesting quadratic. `serde_yaml_bw` refuses anything nested
 /// deeper than this anyway, but only after scanning all of it.
 const MAX_FLOW_DEPTH: usize = 128;
 
@@ -25,7 +25,7 @@ pub(super) fn to_json(text: &str) -> Result<Value, String> {
     }
     let budget = Cell::new(text.len().saturating_mul(VALUES_PER_BYTE).min(MAX_VALUES));
     Budgeted(&budget)
-        .deserialize(serde_yaml::Deserializer::from_str(text))
+        .deserialize(serde_yaml_bw::Deserializer::from_str(text))
         .map_err(|e| e.to_string())
 }
 
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn reads_yaml_as_serde_json_would() {
         let text = "a: [1, -2, 3.5, .inf, true, null, x]\n200: {b: ~}\nc: &c [y]\nd: *c\n";
-        let expected: Value = serde_yaml::from_str(text).unwrap();
+        let expected: Value = serde_yaml_bw::from_str(text).unwrap();
         assert_eq!(to_json(text).unwrap(), expected);
         assert_eq!(expected["d"], json!(["y"]));
     }

@@ -512,7 +512,7 @@ fn import_everything(text: &str) {
 
 fn as_text(rng: &mut Rng, value: &Value) -> String {
     match rng.below(4) {
-        0 => serde_yaml::to_string(value).expect("JSON values serialize as YAML"),
+        0 => serde_yaml_bw::to_string(value).expect("JSON values serialize as YAML"),
         1 => serde_json::to_string_pretty(value).expect("a JSON value serializes"),
         _ => serde_json::to_string(value).expect("a JSON value serializes"),
     }
@@ -576,7 +576,7 @@ fn mutated_fixtures_never_panic() {
         .iter()
         .map(|name| serde_json::from_str(&fixture(name)).expect("fixtures are JSON"))
         .chain([serde_json::to_value(
-            serde_yaml::from_str::<serde_yaml::Value>(&native_export_all(
+            serde_yaml_bw::from_str::<serde_yaml_bw::Value>(&native_export_all(
                 &[
                     nyawit_testkit::sample_collection(),
                     nyawit_testkit::second_collection(),
@@ -798,7 +798,7 @@ fn huge_collections_import_in_reasonable_time() {
 }
 
 /// A YAML alias expands to a full copy of its anchor every time it is used,
-/// and `serde_yaml` only caps the *number* of alias jumps (100 per event), not
+/// and `serde_yaml_bw` only caps the *number* of alias jumps (100 per event), not
 /// their size. An anchor of `n` items aliased `n` times becomes `n * n`
 /// values from roughly `5n` bytes of text.
 fn alias_bomb(n: usize) -> String {

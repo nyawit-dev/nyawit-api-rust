@@ -3,7 +3,7 @@ use iced::{
     widget::{column, container, row, text},
 };
 
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::{
     message::Message,

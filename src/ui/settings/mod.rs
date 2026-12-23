@@ -1,7 +1,7 @@
 //! The Settings dialog: a left nav of pages and the selected page.
 //!
 //! Localization here is partial (see `main.rs`): the dialog heading, the
-//! page titles and the General page go through rust-i18n; the other
+//! page titles and the General page go through `crate::i18n`; the other
 //! pages still show hardcoded English.
 
 mod about;
@@ -21,7 +21,7 @@ use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::menu::panel_style;
 use crate::ui::components::{scroll, tooltip};
 use crate::ui::icons;
-use rust_i18n::t;
+use crate::i18n::t;
 
 use crate::ui::theme::{
     CONTROL_LG, HAIRLINE, ICON_LG, ICON_MD, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL,
