@@ -815,6 +815,8 @@ fn apply_native_auth(
             req.oauth_auth_url =
                 first_text(auth, &["auth_url", "authorization_url", "authorize_url"]);
             req.oauth_token_url = text("token_url");
+            req.oauth_device_url = first_text(auth, &["device_url", "device_authorization_url"]);
+            req.oauth_revoke_url = first_text(auth, &["revoke_url", "revocation_url"]);
             req.oauth_client_id = text("client_id");
             req.oauth_client_secret = text("client_secret");
             req.oauth_scopes = scopes_text(auth.get("scopes"));
@@ -1731,6 +1733,8 @@ fn native_auth_value(request: &SavedRequest) -> Value {
         AuthType::OAuth2 => json!({
             "kind": "oauth2",
             "auth_url": request.oauth_auth_url,
+            "device_url": request.oauth_device_url,
+            "revoke_url": request.oauth_revoke_url,
             "token_url": request.oauth_token_url,
             "client_id": request.oauth_client_id,
             "client_secret": request.oauth_client_secret,
@@ -2378,6 +2382,9 @@ mod tests {
         oauth.url = "https://example.com/oauth".to_owned();
         oauth.auth_type = AuthType::OAuth2;
         oauth.oauth_auth_url = "https://example.com/authorize".to_owned();
+        oauth.oauth_device_url = "https://example.com/device_authorization".to_owned();
+        oauth.oauth_revoke_url = "https://example.com/revoke".to_owned();
+        oauth.oauth_grant = "device_code".to_owned();
         oauth.oauth_token_url = "https://example.com/token".to_owned();
         oauth.oauth_client_id = "client".to_owned();
         oauth.oauth_client_secret = "oauth-secret".to_owned();
@@ -2547,6 +2554,12 @@ mod tests {
         let oauth = find(ic, "OAuth Call");
         assert_eq!(oauth.auth_type, AuthType::OAuth2);
         assert_eq!(oauth.oauth_auth_url, "https://example.com/authorize");
+        assert_eq!(
+            oauth.oauth_device_url,
+            "https://example.com/device_authorization"
+        );
+        assert_eq!(oauth.oauth_revoke_url, "https://example.com/revoke");
+        assert_eq!(oauth.oauth_grant, "device_code");
         assert_eq!(oauth.oauth_token_url, "https://example.com/token");
         assert_eq!(oauth.oauth_client_id, "client");
         assert_eq!(oauth.oauth_client_secret, "oauth-secret");

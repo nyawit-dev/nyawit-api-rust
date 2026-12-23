@@ -5,6 +5,7 @@ pub mod env_secrets;
 pub mod file_store;
 pub mod legacy_workspace;
 pub mod panic_log;
+pub mod oauth_tokens;
 pub mod templates;
 
 mod data_dir;

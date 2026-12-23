@@ -1570,3 +1570,68 @@ fn graphql_subscription_screenshots() {
         "03-graphql-subscription-reconnecting.png",
     );
 }
+/// Screenshot the OAuth2 auth panel (authorization-code and device-code
+/// grants, the latter with its user-code prompt up) into
+/// `$NYAWIT_OAUTH_SHOT_DIR`, for reviewing the panel without a display:
+///
+/// `NYAWIT_OAUTH_SHOT_DIR=<dir> cargo test --bin nyawit app::boot::bench::oauth_screenshot -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "oauth screenshot: opt-in, writes PNGs to NYAWIT_OAUTH_SHOT_DIR"]
+fn oauth_screenshot() {
+    let Some(dir) = std::env::var_os("NYAWIT_OAUTH_SHOT_DIR").map(PathBuf::from) else {
+        eprintln!("OAUTH SHOT SKIP NYAWIT_OAUTH_SHOT_DIR not set");
+        return;
+    };
+    load_fonts();
+    let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        UI_FONT,
+        Pixels(16.0),
+        Some("tiny-skia"),
+    )) else {
+        eprintln!("OAUTH SHOT SKIP no software renderer");
+        return;
+    };
+    let mut frames = Frames {
+        renderer,
+        cache: None,
+        render: false,
+    };
+    let scratch = Scratch::fresh("oauth-shot");
+    let mut state = super::load(scratch.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, grant, prompt) in [
+        ("oauth-authorization-code.png", "", false),
+        ("oauth-device-code.png", "device_code", true),
+    ] {
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.revealed = true;
+            tab.active_request_tab = RequestTab::Auth;
+            tab.auth_type = crate::domain::request::AuthType::OAuth2;
+            tab.oauth_grant = grant.to_owned();
+            tab.oauth_auth_url = "https://provider.example/authorize".to_owned();
+            tab.oauth_device_url = "https://provider.example/device_authorization".to_owned();
+            tab.oauth_token_url = "https://provider.example/token".to_owned();
+            tab.oauth_revoke_url = "https://provider.example/revoke".to_owned();
+            tab.oauth_client_id = "nyawit-client".to_owned();
+            tab.oauth_scopes = "read write".to_owned();
+            tab.oauth_access_token = "access-token-example".to_owned();
+            tab.oauth_refresh_token = "refresh-token-example".to_owned();
+            tab.oauth_expires_at = Some(nyawit_core::time::now_epoch_seconds() + 3600);
+            tab.oauth_in_flight = prompt;
+            tab.oauth_device_prompt = prompt.then(|| crate::state::tabs::OAuthDevicePrompt {
+                user_code: "WDJB-MJHT".to_owned(),
+                verification_uri: "https://provider.example/device".to_owned(),
+                verification_uri_complete: Some(
+                    "https://provider.example/device?user_code=WDJB-MJHT".to_owned(),
+                ),
+            });
+        }
+        let _ = frames.screenshot_frame(&state);
+        let pixels = frames.screenshot_frame(&state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize);
+        let path = dir.join(name);
+        image::save_buffer(&path, &pixels, VIS_W, VIS_H, image::ColorType::Rgba8).unwrap();
+        eprintln!("OAUTH SHOT {} -> {}", name, path.display());
+    }
+}

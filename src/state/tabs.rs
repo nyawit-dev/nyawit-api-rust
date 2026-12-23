@@ -693,6 +693,16 @@ pub fn example_display(example: &crate::domain::collection::RequestExample) -> (
     (body.clone(), example.response.body_type == "json")
 }
 
+/// What the device flow shows the person while it polls (RFC 8628
+/// §3.3): the code to type and where. The `device_code` credential
+/// itself never lands here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthDevicePrompt {
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+}
+
 pub struct RequestTabState {
     pub id: String,
     pub title: String,
@@ -749,6 +759,8 @@ pub struct RequestTabState {
     pub jwt_algo: String,
     pub oauth_token_url: String,
     pub oauth_auth_url: String,
+    pub oauth_device_url: String,
+    pub oauth_revoke_url: String,
     pub oauth_client_id: String,
     pub oauth_client_secret: String,
     pub oauth_scopes: String,
@@ -821,13 +833,20 @@ pub struct RequestTabState {
     /// shows. One such tab at a time; clicking another changed file
     /// retitles it instead of piling up diff tabs.
     pub git_diff_path: Option<String>,
-    /// A browser `OAuth2` flow started from this tab is still running.
-    /// Runtime-only (never persisted): clicks while it runs are ignored.
+    /// An interactive `OAuth2` flow (browser or device) started from
+    /// this tab is still running. Runtime-only (never persisted):
+    /// clicks while it runs are ignored, Cancel sets `oauth_cancel`.
     pub oauth_in_flight: bool,
     /// Revocation endpoint for the OAuth2 tokens; empty derives it
     /// from the token URL (`/token` → `/revoke`). Runtime-only: Bruno's
     /// format has no field for it, so it is not persisted.
     pub oauth_revocation_url: String,
+    /// Set by Cancel to stop the running flow's wait/poll loop.
+    /// Runtime-only; reset when a flow starts.
+    pub oauth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The device code prompt to show while polling: user code and
+    /// verification URI (never the device code itself). Runtime-only.
+    pub oauth_device_prompt: Option<OAuthDevicePrompt>,
     /// Editor script buatan Nyawit Dev (adapter iced di atas library
     /// `nyawit-editor`), bukan widget `iced-code-editor` lama.
     pub pre_request_editor: NyawitEditor,
@@ -1018,6 +1037,8 @@ pub struct EditSnapshot {
     jwt_algo: String,
     oauth_token_url: String,
     oauth_auth_url: String,
+    oauth_device_url: String,
+    oauth_revoke_url: String,
     oauth_client_id: String,
     oauth_client_secret: String,
     oauth_scopes: String,
@@ -1176,6 +1197,8 @@ impl RequestTabState {
             F::Oauth1Version => &self.oauth1_version,
             F::Oauth1Realm => &self.oauth1_realm,
             F::Oauth1Placement => &self.oauth1_placement,
+            F::OauthDeviceUrl => &self.oauth_device_url,
+            F::OauthRevokeUrl => &self.oauth_revoke_url,
             F::OauthGrant => &self.oauth_grant,
             F::OauthCredentialsPlacement => &self.oauth_credentials_placement,
             F::OauthUsername => &self.oauth_username,
@@ -1219,6 +1242,8 @@ impl RequestTabState {
             F::Oauth1Version => self.oauth1_version = value,
             F::Oauth1Realm => self.oauth1_realm = value,
             F::Oauth1Placement => self.oauth1_placement = value,
+            F::OauthDeviceUrl => self.oauth_device_url = value,
+            F::OauthRevokeUrl => self.oauth_revoke_url = value,
             F::OauthGrant => self.oauth_grant = value,
             F::OauthCredentialsPlacement => self.oauth_credentials_placement = value,
             F::OauthUsername => self.oauth_username = value,
@@ -1278,6 +1303,8 @@ impl RequestTabState {
                 oauth2: OAuth2Auth {
                     token_url: self.oauth_token_url.clone(),
                     auth_url: self.oauth_auth_url.clone(),
+                    device_url: self.oauth_device_url.clone(),
+                    revoke_url: self.oauth_revoke_url.clone(),
                     client_id: self.oauth_client_id.clone(),
                     client_secret: self.oauth_client_secret.clone(),
                     scopes: self.oauth_scopes.clone(),
@@ -1487,6 +1514,8 @@ impl RequestTabState {
             jwt_algo: "HS256".to_owned(),
             oauth_token_url: String::new(),
             oauth_auth_url: String::new(),
+            oauth_device_url: String::new(),
+            oauth_revoke_url: String::new(),
             oauth_client_id: String::new(),
             oauth_client_secret: String::new(),
             oauth_scopes: String::new(),
@@ -1538,6 +1567,8 @@ impl RequestTabState {
             git_diff_path: None,
             oauth_in_flight: false,
             oauth_revocation_url: String::new(),
+            oauth_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            oauth_device_prompt: None,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
             test_editor: NyawitEditor::new(text.test_script, "js", false),
             active_request_tab: crate::message::RequestTab::Params,
@@ -1666,6 +1697,8 @@ impl RequestTabState {
             jwt_algo: self.jwt_algo.clone(),
             oauth_token_url: self.oauth_token_url.clone(),
             oauth_auth_url: self.oauth_auth_url.clone(),
+            oauth_device_url: self.oauth_device_url.clone(),
+            oauth_revoke_url: self.oauth_revoke_url.clone(),
             oauth_client_id: self.oauth_client_id.clone(),
             oauth_client_secret: self.oauth_client_secret.clone(),
             oauth_scopes: self.oauth_scopes.clone(),
@@ -1760,6 +1793,8 @@ impl RequestTabState {
             jwt_algo: replace(&mut self.jwt_algo, s.jwt_algo),
             oauth_token_url: replace(&mut self.oauth_token_url, s.oauth_token_url),
             oauth_auth_url: replace(&mut self.oauth_auth_url, s.oauth_auth_url),
+            oauth_device_url: replace(&mut self.oauth_device_url, s.oauth_device_url),
+            oauth_revoke_url: replace(&mut self.oauth_revoke_url, s.oauth_revoke_url),
             oauth_client_id: replace(&mut self.oauth_client_id, s.oauth_client_id),
             oauth_client_secret: replace(&mut self.oauth_client_secret, s.oauth_client_secret),
             oauth_scopes: replace(&mut self.oauth_scopes, s.oauth_scopes),
@@ -2232,6 +2267,8 @@ impl RequestTabState {
             jwt_algo: req.jwt_algo.clone(),
             oauth_token_url: req.oauth_token_url.clone(),
             oauth_auth_url: req.oauth_auth_url.clone(),
+            oauth_device_url: req.oauth_device_url.clone(),
+            oauth_revoke_url: req.oauth_revoke_url.clone(),
             oauth_client_id: req.oauth_client_id.clone(),
             oauth_client_secret: req.oauth_client_secret.clone(),
             oauth_scopes: req.oauth_scopes.clone(),
@@ -2419,6 +2456,8 @@ impl RequestTabState {
             jwt_algo,
             oauth_token_url,
             oauth_auth_url,
+            oauth_device_url,
+            oauth_revoke_url,
             oauth_client_id,
             oauth_client_secret,
             oauth_scopes,
@@ -2535,6 +2574,8 @@ impl RequestTabState {
             jwt_algo,
             oauth_token_url,
             oauth_auth_url,
+            oauth_device_url,
+            oauth_revoke_url,
             oauth_client_id,
             oauth_client_secret,
             oauth_scopes,
@@ -3391,6 +3432,10 @@ pub struct TabSnapshot {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_auth_url: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_device_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub oauth_revoke_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_client_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub oauth_client_secret: String,
@@ -3567,6 +3612,8 @@ impl From<&RequestTabState> for TabSnapshot {
             jwt_algo,
             oauth_token_url,
             oauth_auth_url,
+            oauth_device_url,
+            oauth_revoke_url,
             oauth_client_id,
             oauth_client_secret,
             oauth_scopes,
@@ -3618,6 +3665,8 @@ impl From<&RequestTabState> for TabSnapshot {
             git_diff_path,
             oauth_in_flight: _,
             oauth_revocation_url: _,
+            oauth_cancel: _,
+            oauth_device_prompt: _,
             pre_request_editor,
             test_editor,
             active_request_tab,
@@ -3700,6 +3749,8 @@ impl From<&RequestTabState> for TabSnapshot {
             jwt_algo: jwt_algo.clone(),
             oauth_token_url: oauth_token_url.clone(),
             oauth_auth_url: oauth_auth_url.clone(),
+            oauth_device_url: oauth_device_url.clone(),
+            oauth_revoke_url: oauth_revoke_url.clone(),
             oauth_client_id: oauth_client_id.clone(),
             oauth_client_secret: oauth_client_secret.clone(),
             oauth_scopes: oauth_scopes.clone(),

@@ -12,7 +12,7 @@ mod grpc;
 mod import;
 mod palette;
 pub(crate) mod productivity;
-mod request;
+pub(crate) mod request;
 mod response;
 pub(crate) mod runner;
 mod save_dialog;

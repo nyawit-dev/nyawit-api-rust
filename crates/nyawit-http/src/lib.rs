@@ -23,7 +23,8 @@ pub use client::{
 };
 pub use nyawit_core::jwt::{make_jwt, make_jwt_at};
 pub use oauth::{
-    OAuthError, OAuthErrorKind, TokenResponse, derive_revocation_url, exchange_code, refresh,
-    refresh_classified, refresh_with_retry, revoke, run_browser_flow,
+    OAuthError, OAuthErrorKind, TokenResponse, derive_revocation_url, exchange_code,
+    poll_device_token, refresh, refresh_classified, refresh_with_retry, request_device_code,
+    revoke, revoke_token, run_browser_flow,
 };
 pub use transport::ReqwestTransport;

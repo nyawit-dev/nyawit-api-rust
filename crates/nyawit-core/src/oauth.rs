@@ -1,7 +1,9 @@
-//! `OAuth2` helpers that need no I/O: `PKCE` pairs, the authorization URL,
-//! the token-endpoint response shape and an in-memory token store. The
-//! HTTP side (exchanging codes, the loopback browser flow) lives in
-//! `nyawit-http`'s `oauth` module.
+//! `OAuth2` helpers that need no I/O: `PKCE` pairs (RFC 7636), the
+//! authorization URL, the token-endpoint response shape, the device
+//! authorization response (RFC 8628), the structured error shape
+//! (RFC 6749 §5.2) and an in-memory token store. The HTTP side
+//! (exchanging codes, the loopback browser flow, device polling,
+//! refresh and revocation) lives in `nyawit-http`'s `oauth` module.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -184,6 +186,118 @@ pub fn refresh_due(
     now_epoch_seconds: u64,
 ) -> bool {
     access_token_is_empty || expires_at.is_some_and(|expires_at| now_epoch_seconds >= expires_at)
+}
+
+/// What a device authorization endpoint answers (RFC 8628 §3.2): the
+/// `device_code` the client polls with (a credential — never shown or
+/// persisted), the short `user_code` the person types, where they type
+/// it, and how long / how often the client may poll. `interval` is in
+/// seconds; RFC 8628 defaults it to 5 when the endpoint omits it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAuthorization {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: u64,
+    #[serde(default = "default_device_interval")]
+    pub interval: u64,
+}
+
+fn default_device_interval() -> u64 {
+    5
+}
+
+impl DeviceAuthorization {
+    /// The polling interval to start with: the endpoint's, but never
+    /// zero (a zero would busy-loop the token endpoint) and never so
+    /// large the code expires before the first poll.
+    pub fn poll_interval(&self) -> Duration {
+        Duration::from_secs(self.interval.clamp(1, 60))
+    }
+
+    /// The link to show the person: the complete URI (user code already
+    /// filled in) when the endpoint gave one, else the plain URI.
+    pub fn verification_link(&self) -> &str {
+        self.verification_uri_complete
+            .as_deref()
+            .filter(|uri| !uri.is_empty())
+            .unwrap_or(&self.verification_uri)
+    }
+}
+
+/// A structured `OAuth2` error (RFC 6749 §5.2, RFC 8628 §3.5): the
+/// machine-readable `error` code plus the provider's human-readable
+/// `error_description` when it sent one. Parsing this — instead of
+/// echoing the raw response body — keeps provider internals (and any
+/// credential a broken endpoint reflects back) out of status lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthError {
+    pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_description: Option<String>,
+}
+
+impl OAuthError {
+    /// Parses `body` as an `OAuth2` error object; `None` when it is not
+    /// one (plain text, HTML, an empty body, …).
+    pub fn parse(body: &str) -> Option<Self> {
+        let parsed: Self = serde_json::from_str(body).ok()?;
+        (!parsed.error.trim().is_empty()).then_some(parsed)
+    }
+
+    /// Whether this is `code` (compared exactly; codes are lowercase
+    /// snake-case by specification).
+    pub fn is(&self, code: &str) -> bool {
+        self.error == code
+    }
+}
+
+impl std::fmt::Display for OAuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.error_description {
+            Some(description) if !description.trim().is_empty() => {
+                write!(f, "{}: {}", self.error, description.trim())
+            }
+            _ => f.write_str(&self.error),
+        }
+    }
+}
+
+/// What one device-flow poll answered, classified from the token
+/// endpoint's error code (RFC 8628 §3.5) so the polling loop is a pure
+/// decision: keep waiting, back off, or stop with this error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevicePoll {
+    /// `authorization_pending`: the person has not approved yet.
+    Pending,
+    /// `slow_down`: poll less often (RFC 8628 adds 5 seconds).
+    SlowDown,
+    /// `expired_token`, `access_denied`, or any other error: stop.
+    Failed(OAuthError),
+}
+
+/// Classifies a token-endpoint error from a device poll.
+pub fn classify_device_poll(error: OAuthError) -> DevicePoll {
+    match error.error.as_str() {
+        "authorization_pending" => DevicePoll::Pending,
+        "slow_down" => DevicePoll::SlowDown,
+        _ => DevicePoll::Failed(error),
+    }
+}
+
+/// The interval after a `slow_down`: the current one plus the 5 seconds
+/// RFC 8628 §3.5 prescribes, capped so a hostile endpoint cannot park
+/// the flow forever (the code's own expiry still bounds the loop).
+pub fn slowed_interval(current: Duration) -> Duration {
+    (current + Duration::from_secs(5)).min(Duration::from_secs(120))
+}
+
+/// The grant names the app can run interactively or fetch at send time.
+/// Empty is the historical spelling of `authorization_code`.
+pub fn is_interactive_grant(grant: &str) -> bool {
+    matches!(grant, "" | "authorization_code" | "device_code")
 }
 
 /// Where token sets are kept, keyed by token endpoint and client.
@@ -421,5 +535,80 @@ mod tests {
         assert_eq!(store.get("https://other/token", "cid"), None);
         assert!(store.remove("https://idp/token", "cid").is_some());
         assert_eq!(store.get("https://idp/token", "cid"), None);
+    }
+
+    #[test]
+    fn device_authorization_parses_with_rfc_defaults() {
+        let full: DeviceAuthorization = serde_json::from_str(
+            r#"{"device_code":"dc","user_code":"WDJB-MJHT","verification_uri":"https://idp/device","verification_uri_complete":"https://idp/device?user_code=WDJB-MJHT","expires_in":1800,"interval":5}"#,
+        )
+        .unwrap();
+        assert_eq!(full.user_code, "WDJB-MJHT");
+        assert_eq!(
+            full.verification_link(),
+            "https://idp/device?user_code=WDJB-MJHT"
+        );
+        assert_eq!(full.poll_interval(), Duration::from_secs(5));
+
+        let bare: DeviceAuthorization = serde_json::from_str(
+            r#"{"device_code":"dc","user_code":"ABCD","verification_uri":"https://idp/device","expires_in":600}"#,
+        )
+        .unwrap();
+        assert_eq!(bare.interval, 5, "RFC 8628 default interval");
+        assert_eq!(bare.verification_link(), "https://idp/device");
+
+        let mut zero = bare.clone();
+        zero.interval = 0;
+        assert_eq!(zero.poll_interval(), Duration::from_secs(1));
+        zero.interval = 3600;
+        assert_eq!(zero.poll_interval(), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn oauth_errors_parse_and_format_without_the_raw_body() {
+        let err = OAuthError::parse(
+            r#"{"error":"invalid_grant","error_description":"refresh token revoked"}"#,
+        )
+        .unwrap();
+        assert!(err.is("invalid_grant"));
+        assert_eq!(err.to_string(), "invalid_grant: refresh token revoked");
+
+        let bare = OAuthError::parse(r#"{"error":"access_denied"}"#).unwrap();
+        assert_eq!(bare.to_string(), "access_denied");
+        assert_eq!(OAuthError::parse("<html>nope</html>"), None);
+        assert_eq!(OAuthError::parse(r#"{"error":""}"#), None);
+        assert_eq!(OAuthError::parse(""), None);
+    }
+
+    #[test]
+    fn device_poll_classification_and_slow_down() {
+        let err = |code: &str| OAuthError {
+            error: code.to_owned(),
+            error_description: None,
+        };
+        assert_eq!(
+            classify_device_poll(err("authorization_pending")),
+            DevicePoll::Pending
+        );
+        assert_eq!(classify_device_poll(err("slow_down")), DevicePoll::SlowDown);
+        assert!(matches!(
+            classify_device_poll(err("expired_token")),
+            DevicePoll::Failed(_)
+        ));
+        assert!(matches!(
+            classify_device_poll(err("access_denied")),
+            DevicePoll::Failed(_)
+        ));
+        assert_eq!(
+            slowed_interval(Duration::from_secs(5)),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            slowed_interval(Duration::from_secs(119)),
+            Duration::from_secs(120)
+        );
+        assert!(is_interactive_grant(""));
+        assert!(is_interactive_grant("device_code"));
+        assert!(!is_interactive_grant("client_credentials"));
     }
 }
