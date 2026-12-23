@@ -1901,6 +1901,9 @@ pub enum SettingsMsg {
     McpRegenerateToken,
     /// Disconnect every AI session and uncheck every collection.
     McpDisconnectAll,
+    /// Settings → Extensions: switch a built-in extension (by id) on
+    /// or off. The choice is recorded in the session.
+    ExtensionToggled(String),
     /// Settings → Cookies: delete the cookie at this row.
     CookieRemoved(usize),
     /// Settings → Cookies: delete every cookie.

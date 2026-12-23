@@ -23,6 +23,7 @@ publish = false
 [workspace.dependencies]
 nyawit-commands = { path = "crates/nyawit-commands" }
 nyawit-core = { path = "crates/nyawit-core" }
+nyawit-extensions = { path = "crates/nyawit-extensions" }
 nyawit-formats = { path = "crates/nyawit-formats" }
 nyawit-git = { path = "crates/nyawit-git" }
 nyawit-http = { path = "crates/nyawit-http" }
@@ -186,6 +187,7 @@ futures-util.workspace = true
 # collections, the HTTP/WebSocket transport and SQLite storage
 nyawit-commands.workspace = true
 nyawit-core.workspace = true
+nyawit-extensions.workspace = true
 nyawit-formats.workspace = true
 nyawit-git.workspace = true
 nyawit-http.workspace = true

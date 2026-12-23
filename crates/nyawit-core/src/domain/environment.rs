@@ -174,12 +174,48 @@ pub fn global_environment(environments: &[AppEnvironment]) -> Option<&AppEnviron
 /// only when no layer defines anything, so callers can pass the result
 /// straight to `resolve`-style APIs that take an optional environment.
 ///
-/// Extends `variables` with one environment's variables, skipping the
-/// ones its metadata disables.
-fn extend_env(variables: &mut HashMap<String, String>, env: &AppEnvironment) {
+/// Extends `variables`/`var_meta` with one environment layer, value
+/// and metadata together: the metadata that survives a merge always
+/// describes the value that won it. A variable this layer disables
+/// does not enter, so a lower layer's value shows through *with the
+/// lower layer's metadata* — a disabled non-secret entry above a
+/// secret value must not unmark the secret that still resolves, and
+/// a disabled entry above a plain value must not leave the merged
+/// view claiming a resolvable variable is disabled. A metadata-only
+/// entry (a secret slot whose value lives in local app data) is
+/// kept while no value has won the name, and a secret slot above a
+/// plain value marks that value secret: when in doubt, the merged
+/// view over-marks, never under-marks.
+fn extend_env(
+    variables: &mut HashMap<String, String>,
+    var_meta: &mut BTreeMap<String, EnvVarMeta>,
+    env: &AppEnvironment,
+) {
     for (name, value) in &env.variables {
-        if env.var_enabled(name) {
-            variables.insert(name.clone(), value.clone());
+        if !env.var_enabled(name) {
+            continue;
+        }
+        variables.insert(name.clone(), value.clone());
+        match env.var_meta.get(name) {
+            Some(meta) => {
+                var_meta.insert(name.clone(), meta.clone());
+            }
+            None => {
+                var_meta.remove(name);
+            }
+        }
+    }
+    for (name, meta) in &env.var_meta {
+        if env.variables.contains_key(name) {
+            continue;
+        }
+        match var_meta.get_mut(name) {
+            // A secret slot over a winning value (or an earlier slot)
+            // only ever adds the secret mark.
+            Some(existing) => existing.secret |= meta.secret,
+            None => {
+                var_meta.insert(name.clone(), meta.clone());
+            }
         }
     }
 }
@@ -213,25 +249,32 @@ pub fn flattened(env: &AppEnvironment, candidates: &[AppEnvironment]) -> AppEnvi
     out.var_meta = BTreeMap::new();
     out.extends = None;
     for layer in chain {
-        extend_env(&mut out.variables, layer);
-        out.var_meta.extend(
-            layer
-                .var_meta
-                .iter()
-                .map(|(name, meta)| (name.clone(), meta.clone())),
-        );
+        extend_env(&mut out.variables, &mut out.var_meta, layer);
     }
     out
 }
 
 /// `env` with `process.env.*` entries injected from a parsed `.env`
 /// file, so `{{process.env.API_KEY}}` resolves like any variable —
-/// Bruno's way of keeping secrets out of the committed files.
+/// Bruno's way of keeping secrets out of the committed files. Every
+/// injected entry is marked secret here, at the source: a `.env`
+/// file is where credentials live, so no consumer of the merged
+/// view (the extension host above all) may treat `process.env.*`
+/// as an ordinary readable variable.
 pub fn with_process_env(env: &AppEnvironment, process: &HashMap<String, String>) -> AppEnvironment {
     let mut out = env.clone();
     for (key, value) in process {
-        out.variables
-            .insert(format!("process.env.{key}"), value.clone());
+        let name = format!("process.env.{key}");
+        out.variables.insert(name.clone(), value.clone());
+        out.var_meta.insert(
+            name,
+            EnvVarMeta {
+                enabled: true,
+                secret: true,
+                var_type: None,
+                description: None,
+            },
+        );
     }
     out
 }
@@ -284,6 +327,33 @@ pub fn merged_variables_scoped(
     scoped: &[&AppEnvironment],
     active: Option<&AppEnvironment>,
 ) -> Option<AppEnvironment> {
+    merged_variables_scoped_with_secrets(
+        collection_variables,
+        &std::collections::BTreeSet::new(),
+        global,
+        scoped,
+        active,
+    )
+}
+
+/// [`merged_variables_scoped`] where the collection layer carries
+/// secret variables (collection/folder `secret_variables`, already
+/// folded into `collection_variables` by the caller): the names in
+/// `collection_secret_names` are marked secret in the merged view
+/// here, at the merge source, so the flag travels with the winning
+/// value exactly like an environment's own secret mark. A plain
+/// collection variable overriding a secret global one unmarks it
+/// (the plain value is what resolves); a secret collection variable
+/// overriding a plain global one marks it. Callers that fold secret
+/// values into the collection layer must use this form — the plain
+/// form would present those values as ordinary variables.
+pub fn merged_variables_scoped_with_secrets(
+    collection_variables: &BTreeMap<String, String>,
+    collection_secret_names: &std::collections::BTreeSet<String>,
+    global: Option<&AppEnvironment>,
+    scoped: &[&AppEnvironment],
+    active: Option<&AppEnvironment>,
+) -> Option<AppEnvironment> {
     if global.is_none() && active.is_none() && collection_variables.is_empty() && scoped.is_empty()
     {
         return None;
@@ -292,34 +362,39 @@ pub fn merged_variables_scoped(
     let mut variables: HashMap<String, String> = HashMap::new();
     let mut var_meta: BTreeMap<String, EnvVarMeta> = BTreeMap::new();
     match global {
-        Some(global) => {
-            extend_env(&mut variables, global);
-            var_meta.extend(global.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
+        Some(global) => extend_env(&mut variables, &mut var_meta, global),
         // The active environment is the global scope and no global was
         // handed over separately: it still forms the bottom layer.
         None if active_is_global => {
             let active = active.expect("checked above");
-            extend_env(&mut variables, active);
-            var_meta.extend(active.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+            extend_env(&mut variables, &mut var_meta, active);
         }
         None => {}
     }
-    variables.extend(
-        collection_variables
-            .iter()
-            .map(|(name, value)| (name.clone(), value.clone())),
-    );
+    for (name, value) in collection_variables {
+        variables.insert(name.clone(), value.clone());
+        if collection_secret_names.contains(name) {
+            var_meta.insert(
+                name.clone(),
+                EnvVarMeta {
+                    enabled: true,
+                    secret: true,
+                    var_type: None,
+                    description: None,
+                },
+            );
+        } else {
+            var_meta.remove(name);
+        }
+    }
     for env in scoped {
         if is_global_environment(env) {
             continue;
         }
-        extend_env(&mut variables, env);
-        var_meta.extend(env.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+        extend_env(&mut variables, &mut var_meta, env);
     }
     if let Some(active) = active.filter(|active| !is_global_environment(active)) {
-        extend_env(&mut variables, active);
-        var_meta.extend(active.var_meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+        extend_env(&mut variables, &mut var_meta, active);
     }
     let (id, name, is_active) = match active {
         Some(active) => (active.id.clone(), active.name.clone(), active.is_active),
@@ -347,6 +422,23 @@ pub fn merged_variables(
     active: Option<&AppEnvironment>,
 ) -> Option<AppEnvironment> {
     merged_variables_scoped(collection_variables, global, &[], active)
+}
+
+/// [`merged_variables`] with collection/folder secret names, as in
+/// [`merged_variables_scoped_with_secrets`].
+pub fn merged_variables_with_secrets(
+    collection_variables: &BTreeMap<String, String>,
+    collection_secret_names: &std::collections::BTreeSet<String>,
+    global: Option<&AppEnvironment>,
+    active: Option<&AppEnvironment>,
+) -> Option<AppEnvironment> {
+    merged_variables_scoped_with_secrets(
+        collection_variables,
+        collection_secret_names,
+        global,
+        &[],
+        active,
+    )
 }
 
 #[cfg(test)]
@@ -657,6 +749,116 @@ mod tests {
     }
 
     #[test]
+    fn collection_and_folder_secrets_stay_secret_through_the_merge() {
+        // The collection layer folds plain and secret variables into
+        // one map; the secret names must mark the merged view, or a
+        // consumer (the extension host) reads them as ordinary
+        // variables and never scrubs them.
+        let mut global = env(
+            GLOBAL_ENVIRONMENT_ID,
+            GLOBAL_ENVIRONMENT_NAME,
+            &[("shared", "global-secret"), ("plain", "global")],
+            false,
+        );
+        global.var_meta.insert(
+            "shared".into(),
+            EnvVarMeta {
+                secret: true,
+                ..EnvVarMeta::default()
+            },
+        );
+        let collection = collection_vars(&[
+            ("shared", "collection-plain"),
+            ("folder_token", "folder-secret"),
+            ("host", "example.com"),
+        ]);
+        let secret_names: std::collections::BTreeSet<String> =
+            ["folder_token".to_owned()].into_iter().collect();
+        let merged = merged_variables_with_secrets(&collection, &secret_names, Some(&global), None)
+            .expect("layers apply");
+        assert!(merged.var_secret("folder_token"), "folder secret marked");
+        assert_eq!(merged.variables["folder_token"], "folder-secret");
+        assert!(
+            !merged.var_secret("shared"),
+            "the plain collection value that won is not the global secret"
+        );
+        assert!(!merged.var_secret("host"));
+        assert!(!merged.var_secret("plain"));
+
+        // An active environment overriding the folder secret with a
+        // plain value unmarks it; overriding with a secret keeps it.
+        let active = env("env-1", "Staging", &[("folder_token", "staging")], true);
+        let merged =
+            merged_variables_with_secrets(&collection, &secret_names, Some(&global), Some(&active))
+                .unwrap();
+        assert!(!merged.var_secret("folder_token"));
+        let mut active = env("env-1", "Staging", &[("host", "staging-secret")], true);
+        active.var_meta.insert(
+            "host".into(),
+            EnvVarMeta {
+                secret: true,
+                ..EnvVarMeta::default()
+            },
+        );
+        let merged =
+            merged_variables_with_secrets(&collection, &secret_names, Some(&global), Some(&active))
+                .unwrap();
+        assert!(merged.var_secret("host"), "active secret over plain");
+        assert!(merged.var_secret("folder_token"));
+    }
+
+    #[test]
+    fn a_disabled_entry_above_a_secret_does_not_unmark_it() {
+        // The disabled active entry does not enter the merge, so the
+        // global secret still resolves — with its secret mark, not
+        // the disabled entry's plain metadata.
+        let mut global = env(
+            GLOBAL_ENVIRONMENT_ID,
+            GLOBAL_ENVIRONMENT_NAME,
+            &[("token", "global-secret")],
+            false,
+        );
+        global.var_meta.insert(
+            "token".into(),
+            EnvVarMeta {
+                secret: true,
+                ..EnvVarMeta::default()
+            },
+        );
+        let mut active = env("env-1", "Staging", &[("token", "staging")], true);
+        active.var_meta.insert(
+            "token".into(),
+            EnvVarMeta {
+                enabled: false,
+                secret: false,
+                ..EnvVarMeta::default()
+            },
+        );
+        let merged = merged_variables(&BTreeMap::new(), Some(&global), Some(&active)).unwrap();
+        assert_eq!(merged.variables["token"], "global-secret");
+        assert!(merged.var_secret("token"), "still secret");
+        assert!(merged.var_enabled("token"), "the winning value resolves");
+    }
+
+    #[test]
+    fn process_env_entries_are_secret_at_the_source() {
+        let base = env("env-1", "Staging", &[("host", "h")], true);
+        let process: HashMap<String, String> = [
+            ("API_KEY".to_owned(), "s3cret".to_owned()),
+            ("PLAIN".to_owned(), "visible".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        let injected = with_process_env(&base, &process);
+        assert!(injected.var_secret("process.env.API_KEY"));
+        assert!(
+            injected.var_secret("process.env.PLAIN"),
+            "every .env entry is secret, credential-named or not"
+        );
+        assert!(!injected.var_secret("host"));
+    }
+
+    #[test]
     fn dotenv_parses_and_process_env_substitutes() {
         let parsed = parse_dotenv(
             "# comment\nexport API_KEY=\"s3cret\"\nPLAIN=hello\nQUOTED='a b'\nNO_EQUALS\nEMPTY=\n",
@@ -673,5 +875,6 @@ mod tests {
             substitute("{{host}}/{{process.env.API_KEY}}", Some(&injected)),
             "h/s3cret"
         );
+        assert!(injected.var_secret("process.env.API_KEY"));
     }
 }

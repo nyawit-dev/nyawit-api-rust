@@ -89,7 +89,14 @@ pub fn settings_from_layers(
             entries.insert(
                 name.clone(),
                 ResolvedVariable {
-                    secret: is_secret(name, value, false),
+                    // Collection/folder secrets are folded into
+                    // `variables` by the caller, names kept in
+                    // `defaults.secret_variables`.
+                    secret: is_secret(
+                        name,
+                        value,
+                        collection.defaults.secret_variables.contains_key(name),
+                    ),
                     value: Some(value.clone()),
                     source: VariableSource::Collection {
                         id: collection.id.clone(),

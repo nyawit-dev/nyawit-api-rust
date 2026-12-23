@@ -103,6 +103,8 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         favorite_requests: sorted_keys(&state.productivity.favorites),
         pinned_requests: sorted_keys(&state.productivity.pinned),
         request_chain: state.productivity.chain.clone(),
+        extension_enabled: state.extension_enabled.clone(),
+        extension_grants: state.extension_grants.clone(),
     }
 }
 
@@ -120,6 +122,34 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.productivity.favorites = sess.favorite_requests.iter().cloned().collect();
     state.productivity.pinned = sess.pinned_requests.iter().cloned().collect();
     state.productivity.chain.clone_from(&sess.request_chain);
+    // Only ids the catalog knows, under their current manifest ids: a
+    // hand-edited session (or one from a build with other built-ins)
+    // must not resurrect switches for extensions this build does not
+    // list, a legacy pre-catalog id keeps the user's choice under its
+    // manifest id, and a not-yet-connected data pack records nothing
+    // because its switch cannot be flipped.
+    state.extension_enabled = sess
+        .extension_enabled
+        .iter()
+        .filter_map(|(id, on)| {
+            let current = crate::ui::settings::extensions::canonical_id(id)?;
+            let ext = crate::ui::settings::extensions::builtin(&current)?;
+            ext.actionable.then_some((current, *on))
+        })
+        .collect();
+    // Grants restore under the same rules. A grant whose set no
+    // longer matches the manifest is kept as recorded — `is_enabled`
+    // reads the switch off and the card asks for re-approval —
+    // rather than silently rewritten to today's set.
+    state.extension_grants = sess
+        .extension_grants
+        .iter()
+        .filter_map(|(id, granted)| {
+            let current = crate::ui::settings::extensions::canonical_id(id)?;
+            let ext = crate::ui::settings::extensions::builtin(&current)?;
+            ext.actionable.then_some((current, granted.clone()))
+        })
+        .collect();
     state.theme_idx = sess.theme_idx;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
@@ -312,6 +342,19 @@ mod round_trip_tests {
             &mut state,
             Message::Settings(SettingsMsg::LocaleChanged("id".into())),
         );
+        // As a session saved by the pre-catalog build left them: the
+        // sample on (with its approved permission set) and a theme
+        // off, under the legacy ids. Restore must carry the sample's
+        // choice and grant to its manifest id and drop the
+        // not-yet-connected theme's.
+        state.extension_enabled.insert("example-auth".into(), true);
+        state.extension_grants.insert(
+            "example-auth".into(),
+            vec!["auth.sign".into(), "variables.read".into()],
+        );
+        state
+            .extension_enabled
+            .insert("hutan-malam-theme".into(), false);
         state.global_pre_request_editor =
             iced::widget::text_editor::Content::with_text("set(\"a\", 1)");
         state.global_test_editor = iced::widget::text_editor::Content::with_text("assert(true)");
@@ -416,6 +459,26 @@ mod round_trip_tests {
             "the saved locale is live again after the restart (restore_settings)"
         );
         assert_eq!(session_from_state(&restored).locale, "id");
+        assert_eq!(
+            restored
+                .extension_enabled
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&true),
+            "the sample auth extension, switched on under its legacy id, \
+             survives a restart under its manifest id"
+        );
+        assert_eq!(
+            restored
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&vec!["auth.sign".to_owned(), "variables.read".to_owned()]),
+            "and its approved permission set survives with it"
+        );
+        assert_eq!(
+            restored.extension_enabled.get("dev.nyawit.theme-hutan"),
+            None,
+            "a not-yet-connected data pack records no switch choice"
+        );
 
         // And nothing else drifts: a restored state saves the same settings.
         let again = session_from_state(&restored);

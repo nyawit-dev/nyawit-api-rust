@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use nyawit_core::contract::OpenApiContract;
 use nyawit_core::data_file::{DataRow, value_text};
-use nyawit_core::domain::environment::{AppEnvironment, merged_variables};
+use nyawit_core::domain::environment::{AppEnvironment, merged_variables_with_secrets};
 use nyawit_core::domain::group::ImportedCollection;
 use nyawit_core::domain::model::{Request, Scripts};
 use nyawit_core::run::{FlowCursor, Run, Runner, SendOptions};
@@ -358,6 +358,14 @@ pub async fn run_collection(
                             .iter()
                             .map(|(k, v)| (k.clone(), v.clone())),
                     );
+                    let secret_names: std::collections::BTreeSet<String> = defaults
+                        .secret_variables
+                        .iter()
+                        .filter(|(name, value)| {
+                            !value.is_empty() && !defaults.disabled_variables.contains(*name)
+                        })
+                        .map(|(name, _)| name.clone())
+                        .collect();
                     variables.extend(
                         defaults
                             .secret_variables
@@ -365,8 +373,15 @@ pub async fn run_collection(
                             .filter(|(_, v)| !v.is_empty())
                             .map(|(k, v)| (k.clone(), v.clone())),
                     );
-                    let mut merged =
-                        merged_variables(&variables, global_env.as_ref(), env.as_ref());
+                    for name in &defaults.disabled_variables {
+                        variables.remove(name);
+                    }
+                    let mut merged = merged_variables_with_secrets(
+                        &variables,
+                        &secret_names,
+                        global_env.as_ref(),
+                        env.as_ref(),
+                    );
                     if !row.vars.is_empty() {
                         let target = merged.get_or_insert_with(|| AppEnvironment {
                             id: "runner-data".to_owned(),
@@ -378,6 +393,7 @@ pub async fn run_collection(
                         });
                         for (name, value) in &row.vars {
                             target.variables.insert(name.clone(), value_text(value));
+                            target.var_meta.remove(name);
                         }
                     }
                     // Runtime variables from earlier requests

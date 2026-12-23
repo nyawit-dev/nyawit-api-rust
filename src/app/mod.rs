@@ -240,6 +240,15 @@ pub struct AppState {
     pub mcp_server_url: Option<String>,
     /// Last agent seen through the MCP server (name, last tool).
     pub mcp_agent: Option<(String, String)>,
+    /// Settings → Extensions: the user's on/off choice per built-in
+    /// extension id. Only overrides of the catalog defaults are kept
+    /// (see `ui::settings::extensions`), and they persist in the
+    /// session like the other settings.
+    pub extension_enabled: std::collections::BTreeMap<String, bool>,
+    /// Settings → Extensions: the permission spellings approved for
+    /// each switched-on extension, bound to the manifest set at
+    /// approval time (see `ui::settings::extensions::grant_matches`).
+    pub extension_grants: std::collections::BTreeMap<String, Vec<String>>,
     pub export_dialog_collection: Option<String>,
     /// The open runner dialog (collection or flow run), if any. Its
     /// rendering rides `export_dialog_collection`'s modal slot, but the
@@ -562,13 +571,28 @@ impl AppState {
         collection_id: Option<&str>,
         group_id: Option<&str>,
     ) -> Option<crate::domain::environment::AppEnvironment> {
-        use crate::domain::environment::{global_environment, merged_variables_scoped};
+        use crate::domain::environment::{
+            global_environment, merged_variables_scoped_with_secrets,
+        };
         let global = global_environment(&self.environments).cloned();
         let mut variables = collection_id
             .and_then(|id| self.collections.iter().find(|c| c.id == id))
             .map_or_else(Default::default, |c| c.variables.clone());
         let defaults = self.defaults_for(collection_id, group_id);
         variables.extend(defaults.variables);
+        // Collection/folder secrets fold into the same layer, but
+        // their names go to the merge too, so the merged view marks
+        // them secret at the source (see
+        // `merged_variables_scoped_with_secrets`) instead of
+        // presenting them as ordinary variables.
+        let secret_names: std::collections::BTreeSet<String> = defaults
+            .secret_variables
+            .iter()
+            .filter(|(name, value)| {
+                !value.is_empty() && !defaults.disabled_variables.contains(*name)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
         variables.extend(
             defaults
                 .secret_variables
@@ -579,8 +603,30 @@ impl AppState {
             variables.remove(name);
         }
         let scoped = self.collection_folder_envs(collection_id);
-        merged_variables_scoped(&variables, global.as_ref(), &scoped, self.active_env())
-            .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
+        let merged = merged_variables_scoped_with_secrets(
+            &variables,
+            &secret_names,
+            global.as_ref(),
+            &scoped,
+            self.active_env(),
+        );
+        // `process.env.*` resolves (and is marked secret) even when
+        // no other layer defines anything.
+        let merged = match merged {
+            Some(env) => Some(env),
+            None if !self.process_env.is_empty() => {
+                Some(crate::domain::environment::AppEnvironment {
+                    id: String::new(),
+                    name: "Merged".to_owned(),
+                    variables: Default::default(),
+                    is_active: false,
+                    var_meta: Default::default(),
+                    extends: None,
+                })
+            }
+            None => None,
+        };
+        merged.map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
     }
 
     /// Resolution view for a request of `collection_id`: workspace
@@ -618,12 +664,20 @@ impl AppState {
                 let defaults = self.defaults_for(collection_id, group_id.as_deref());
                 merged_collection = collection.clone();
                 merged_collection.variables.extend(defaults.variables);
-                merged_collection.variables.extend(
-                    defaults
-                        .secret_variables
-                        .into_iter()
-                        .filter(|(_, v)| !v.is_empty()),
-                );
+                // Keep the secret names beside the folded values so
+                // `settings_from_layers` marks them secret, exactly
+                // as the send merge does.
+                merged_collection.defaults.secret_variables = defaults
+                    .secret_variables
+                    .iter()
+                    .filter(|(name, value)| {
+                        !value.is_empty() && !defaults.disabled_variables.contains(*name)
+                    })
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect();
+                merged_collection
+                    .variables
+                    .extend(merged_collection.defaults.secret_variables.clone());
                 for name in &defaults.disabled_variables {
                     merged_collection.variables.remove(name);
                 }
