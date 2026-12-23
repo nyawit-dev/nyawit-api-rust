@@ -828,7 +828,7 @@ pub async fn tus_upload(
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         offset = validate_tus_offset(offset, patch_len, size, reported)?;
-        reporter.report(offset, offset >= size);
+        reporter.report(offset, true);
     }
     if offset != size {
         return Err(TransferError::Http(format!(
