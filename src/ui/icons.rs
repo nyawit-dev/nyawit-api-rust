@@ -38,6 +38,9 @@ pub fn environments<'a>() -> Text<'a> {
 pub fn settings<'a>() -> Text<'a> {
     glyph('\u{e154}')
 } // settings
+pub fn extensions<'a>() -> Text<'a> {
+    glyph('\u{e093}')
+} // code (Extensions rail, VS Code style)
 
 // ── Actions ─────────────────────────────────────────────────────────────────────
 pub fn close<'a>() -> Text<'a> {

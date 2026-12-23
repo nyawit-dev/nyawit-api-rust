@@ -584,6 +584,10 @@ pub struct SidebarState {
     pub env_compare: Option<String>,
     /// The History panel's search text (method, URL or status).
     pub history_query: String,
+    /// The Extensions panel's search text.
+    pub extension_query: String,
+    /// The extension whose detail fills the main area, if any.
+    pub extension_selected: Option<String>,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
@@ -777,6 +781,8 @@ impl Default for SidebarState {
             env_edit_rows: Vec::new(),
             env_compare: None,
             history_query: String::new(),
+            extension_query: String::new(),
+            extension_selected: None,
             coll_editing: None,
             coll_edit_rows: Vec::new(),
             collapsed: false,

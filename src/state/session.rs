@@ -139,12 +139,12 @@ pub struct AppSession {
     /// The visual request chain, local app data like the marks above.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub request_chain: Vec<nyawit_core::productivity::ChainStep>,
-    /// Settings → Extensions: on/off overrides per built-in extension
+    /// Extensions panel: on/off overrides per built-in extension
     /// id. Absent (the common case) means every extension is at its
     /// catalog default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extension_enabled: BTreeMap<String, bool>,
-    /// Settings → Extensions: the permission set (standard spellings)
+    /// Extensions panel: the permission set (standard spellings)
     /// the user approved when switching each extension on. The grant
     /// is bound to that exact set: if a later build's manifest
     /// declares different permissions, the switch reads off until

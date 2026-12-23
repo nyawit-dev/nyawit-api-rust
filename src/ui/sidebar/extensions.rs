@@ -1,4 +1,7 @@
-//! Settings → Extensions: the catalog and its on/off switches.
+//! The Extensions panel (its own rail menu, VS Code style): the
+//! catalog list with search, a detail page in the main area, and
+//! the on/off switches. It used to live in Settings; Tuan moved it
+//! out so extensions have a home of their own.
 //!
 //! The catalog has exactly one source: `nyawit_extensions::
 //! catalog_extensions()` — the crate's built-in data extensions
@@ -31,17 +34,17 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 use nyawit_extensions::{ExtensionKind, Manifest};
 
 use crate::app::AppState;
-use crate::message::{Message, SettingsMsg};
+use crate::message::{Message, SidebarMsg};
+use crate::ui::components::{field, hairline, scroll};
 use crate::ui::theme::{
-    LINE_SM, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
+    HAIRLINE, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
+    SPACE_XS, TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT_MEDIUM, line,
 };
-
-use super::{body_text, hint, rows, section, switch_maybe};
 
 /// One catalog entry: the crate manifest plus how this build treats
 /// it. Derived from the crate catalog on every call — cheap (a few
@@ -201,76 +204,198 @@ pub(crate) fn example_auth_enabled(
         .is_some_and(|ext| is_enabled(overrides, grants, &ext))
 }
 
-pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    let entries = catalog();
-    let cards: Vec<Element<'a, Message>> = entries
+/// Whether `ext` matches the panel search text (name, id, author,
+/// kind, description; case-insensitive, empty matches all).
+pub(crate) fn matches_query(ext: &CatalogEntry, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || [
+            ext.manifest.name.as_str(),
+            ext.manifest.id.as_str(),
+            ext.manifest.author.as_str(),
+            ext.manifest.kind.as_str(),
+            ext.manifest.description.as_str(),
+        ]
         .iter()
-        .map(|ext| extension_card(state, t, ext))
-        .collect();
-    rows(
+        .any(|field| field.to_lowercase().contains(&query))
+}
+
+fn status_of(state: &AppState, ext: &CatalogEntry) -> &'static str {
+    if !ext.actionable {
+        "Not connected yet"
+    } else if needs_reapproval(&state.extension_enabled, &state.extension_grants, ext) {
+        "Permissions changed — approval needed"
+    } else if is_enabled(&state.extension_enabled, &state.extension_grants, ext) {
+        "Enabled"
+    } else {
+        "Disabled"
+    }
+}
+
+fn switch_for<'a>(
+    state: &AppState,
+    t: &'static Tokens,
+    ext: &CatalogEntry,
+) -> Element<'a, Message> {
+    let enabled = is_enabled(&state.extension_enabled, &state.extension_grants, ext);
+    crate::ui::settings::switch_maybe(
         t,
-        vec![
-            section(
-                t,
-                "Built-in extensions",
-                "Extensions that ship with the app, listed from their real manifests. The example auth extension is live, within one surface only: switch it on and its sandboxed WASM guest adds a signature header to requests sent from a request tab. The collection runner, the CLI, MCP sends and the other protocols (GraphQL subscriptions, gRPC, SSE, WebSocket) are not signed in this build. That switch is also your grant of the permissions its chips declare, bound to that exact set: if a later build changes the set, the switch turns itself off until you approve the new permissions. If the guest fails, the send is cancelled rather than going out unsigned. Theme, icon and snippet packs are listed honestly as not connected yet — no surface consumes them in this build, so their switches are disabled rather than decorative.",
-                column(cards).spacing(SPACE_MD),
-            ),
-            section(
-                t,
-                "Sandbox",
-                "Extensions run sandboxed and never receive secret values. The request an auth guest signs is redacted first: credential headers (including a custom API-key header), token-like query and fragment parameters, URL userinfo, and any secret value in the URL or headers — percent-encoded forms included — reach the guest only as {{redacted}}. Secret variables of every layer (environment, collection/folder, and process.env.* from .env) stay inside the app, and a header an extension returns containing that placeholder is dropped, never sent.",
-                hint(
-                    t,
-                    &format!(
-                        "WASM host API {} · {} catalog extensions from the host crate.",
-                        nyawit_extensions::HOST_API_VERSION,
-                        entries.len()
-                    ),
-                ),
-            ),
-        ],
+        enabled && ext.actionable,
+        ext.actionable
+            .then(|| Message::Sidebar(SidebarMsg::ExtensionToggled(ext.id().to_owned()))),
     )
 }
 
-fn extension_card<'a>(
-    state: &'a AppState,
+/// The Extensions sidebar panel, VS Code style: a title, a search
+/// box, and the catalog list. Picking a row opens its detail in the
+/// main area ([`detail_view`]); the switch on the row is the same
+/// grant-bound toggle the detail shows.
+pub fn view(state: &AppState) -> Element<'_, Message> {
+    let t = state.tokens();
+    let query = &state.sidebar.extension_query;
+    let shown: Vec<&CatalogEntry> = catalog()
+        .iter()
+        .filter(|ext| matches_query(ext, query))
+        .collect();
+    let header = container(
+        row![
+            text(crate::i18n::t!("sidebar.extensions").to_string())
+                .size(TEXT_LG)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            Space::new().width(Length::Fill),
+            hint(t, format!("{} built-in", catalog().len())),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .height(TAB_STRIP_HEIGHT - HAIRLINE)
+    .padding(Padding {
+        left: SPACE_LG,
+        right: SPACE_LG,
+        ..Padding::ZERO
+    });
+    let search = container(
+        text_input("Search extensions", query)
+            .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionQueryChanged(value)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_, status| field::field(t, status)),
+    )
+    .padding([SPACE_MD, SPACE_LG]);
+    let list: Element<'_, Message> = if shown.is_empty() {
+        container(hint(
+            t,
+            "No extension matches. Clear the search to see the whole catalog.",
+        ))
+        .padding(SPACE_LG)
+        .into()
+    } else {
+        let rows: Vec<Element<'_, Message>> =
+            shown.iter().map(|ext| list_row(state, t, ext)).collect();
+        scroll::visible(t, column(rows).spacing(SPACE_XS).padding(SPACE_MD))
+            .height(Length::Fill)
+            .into()
+    };
+    column![header, hairline(t), search, hairline(t), list]
+        .height(Length::Fill)
+        .into()
+}
+
+fn list_row<'a>(
+    state: &AppState,
     t: &'static Tokens,
     ext: &'a CatalogEntry,
 ) -> Element<'a, Message> {
     let manifest = &ext.manifest;
-    let enabled = is_enabled(&state.extension_enabled, &state.extension_grants, ext);
-    let reapproval = needs_reapproval(&state.extension_enabled, &state.extension_grants, ext);
-    let status = if !ext.actionable {
-        "Not connected yet"
-    } else if reapproval {
-        "Permissions changed — approval needed"
-    } else if enabled {
-        "Enabled"
-    } else {
-        "Disabled"
-    };
-    let meta = format!(
-        "{} · v{} · {} · {}",
-        manifest.kind.as_str(),
-        manifest.version,
-        manifest.author,
-        crate::i18n::tr(status),
-    );
-    let mut lines = column![
+    let selected = state.sidebar.extension_selected.as_deref() == Some(ext.id());
+    let lines = column![
         body_text(t, manifest.name.clone()).font(UI_FONT_MEDIUM),
-        hint(t, meta),
+        hint(
+            t,
+            format!(
+                "{} · v{} · {}",
+                manifest.kind.as_str(),
+                manifest.version,
+                crate::i18n::tr(status_of(state, ext)),
+            ),
+        ),
         hint(t, manifest.description.clone()),
     ]
-    .spacing(SPACE_XS);
-    if !ext.actionable {
-        lines = lines.push(hint(
+    .spacing(SPACE_XS)
+    .width(Length::Fill);
+    let content = row![lines, switch_for(state, t, ext)]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center);
+    button(container(content).width(Length::Fill))
+        .on_press(Message::Sidebar(SidebarMsg::ExtensionSelected(
+            ext.id().to_owned(),
+        )))
+        .width(Length::Fill)
+        .padding(SPACE_MD)
+        .style(move |_, status| {
+            use iced::widget::button::Status;
+            let hovered = matches!(status, Status::Hovered | Status::Pressed);
+            iced::widget::button::Style {
+                background: if selected {
+                    Some(Background::Color(t.on_raised.selected))
+                } else {
+                    hovered.then_some(Background::Color(t.on_raised.hover))
+                },
+                text_color: t.text,
+                border: Border {
+                    radius: RADIUS_SM.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+/// The selected extension's detail, filling the main area like a
+/// VS Code extension page: identity, status, the grant-bound switch,
+/// declared permissions, and the sandbox rules that bound it.
+pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let Some(ext) = state
+        .sidebar
+        .extension_selected
+        .as_deref()
+        .and_then(builtin)
+    else {
+        return container(hint(t, "Select an extension in the list."))
+            .padding(SPACE_2XL)
+            .into();
+    };
+    let manifest = &ext.manifest;
+    let reapproval = needs_reapproval(&state.extension_enabled, &state.extension_grants, ext);
+    let mut head = column![
+        text(manifest.name.clone())
+            .size(TEXT_XL)
+            .line_height(line(LINE_LG))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
+        hint(
             t,
-            "Listed from its manifest; this build does not apply it yet, so the switch is disabled.",
+            format!(
+                "{} · {} · v{} · by {} · {}",
+                manifest.id,
+                manifest.kind.as_str(),
+                manifest.version,
+                manifest.author,
+                crate::i18n::tr(status_of(state, ext)),
+            ),
+        ),
+        body_text(t, manifest.description.clone()),
+    ]
+    .spacing(SPACE_MD);
+    if !ext.actionable {
+        head = head.push(hint(
+            t,
+            "Listed from its manifest; this build does not apply it yet, so the switch is disabled rather than decorative.",
         ));
     }
     if reapproval {
-        lines = lines.push(hint(
+        head = head.push(hint(
             t,
             "You approved a different permission set than this build declares, so the switch is off. Switch it on again to approve the permissions shown below.",
         ));
@@ -284,41 +409,52 @@ fn extension_card<'a>(
             .map(|permission| chip(t, permission.as_str().to_owned()))
             .collect()
     };
-    let block = column![
+    let body = column![
         row![
-            lines.width(Length::Fill),
-            switch_maybe(
-                t,
-                enabled && ext.actionable,
-                ext.actionable.then(|| {
-                    Message::Settings(SettingsMsg::ExtensionToggled(ext.id().to_owned()))
-                }),
-            ),
+            head.width(Length::Fill),
+            switch_for(state, t, ext),
         ]
-        .spacing(SPACE_MD)
+        .spacing(SPACE_XL)
         .align_y(Alignment::Center),
-        row![hint(t, "Permissions:"), row(chips).spacing(SPACE_XS),]
+        row![hint(t, "Permissions:"), row(chips).spacing(SPACE_XS)]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
+        hint(
+            t,
+            "Switching on is your grant of exactly the permissions above, bound to that set: if a later build changes the set, the switch turns itself off until you approve again. The example auth extension is live within one surface only — its sandboxed WASM guest signs requests sent from a request tab; the runner, CLI, MCP sends and other protocols are not signed, and if the guest fails the send is cancelled rather than going out unsigned.",
+        ),
+        hint(
+            t,
+            "Sandbox: extensions never receive secret values. The request an auth guest signs is redacted first — credential headers, token-like parameters, URL userinfo and secret values reach the guest only as {{redacted}}, and a returned header containing that placeholder is dropped, never sent.",
+        ),
+        hint(
+            t,
+            &format!(
+                "WASM host API {} · {} catalog extensions from the host crate.",
+                nyawit_extensions::HOST_API_VERSION,
+                catalog().len()
+            ),
+        ),
     ]
-    .spacing(SPACE_MD);
-    container(block)
-        .padding(Padding {
-            top: SPACE_MD,
-            right: SPACE_LG,
-            bottom: SPACE_MD,
-            left: SPACE_LG,
-        })
-        .width(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(t.on_raised.selected)),
-            border: Border {
-                radius: RADIUS_SM.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .into()
+    .spacing(SPACE_XL)
+    .padding(SPACE_2XL)
+    .width(Length::Fill)
+    .max_width(880.0);
+    scroll::visible(t, body).height(Length::Fill).into()
+}
+
+fn body_text<'a>(t: &'static Tokens, s: impl Into<String>) -> iced::widget::Text<'a> {
+    text(crate::i18n::tr_owned(&s.into()))
+        .size(TEXT_MD)
+        .line_height(line(LINE_MD))
+        .color(t.text)
+}
+
+fn hint<'a>(t: &'static Tokens, s: impl Into<String>) -> iced::widget::Text<'a> {
+    text(crate::i18n::tr_owned(&s.into()))
+        .size(TEXT_SM)
+        .line_height(line(LINE_SM))
+        .color(t.on_raised.text_muted)
 }
 
 /// A declared permission, shown muted with its standard spelling: it
@@ -446,6 +582,15 @@ mod tests {
             assert!(!is_enabled(&overrides, &grants, sample));
             assert!(needs_reapproval(&overrides, &grants, sample));
         }
+    }
+
+    #[test]
+    fn panel_search_matches_name_id_kind_and_author() {
+        let sample = builtin(nyawit_extensions::EXAMPLE_AUTH_ID).expect("sample in catalog");
+        assert!(matches_query(sample, ""));
+        assert!(matches_query(sample, "AUTH"));
+        assert!(matches_query(sample, "example-auth"));
+        assert!(!matches_query(sample, "no-such-thing"));
     }
 
     #[test]

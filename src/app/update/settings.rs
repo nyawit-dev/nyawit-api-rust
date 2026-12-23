@@ -171,39 +171,6 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.status_message =
                 Some("All AI access disconnected and every collection unchecked".to_owned());
         }
-        SettingsMsg::ExtensionToggled(id) => {
-            // Only catalog ids can be switched, and only actionable
-            // ones: a data pack whose switch renders disabled changes
-            // nothing even if a stale message names it. A choice that
-            // restates the default drops the override, so the session
-            // stays empty until the user really differs. Switching
-            // on records the grant bound to the permission set the
-            // manifest declares right now (including re-approving
-            // after a changed set turned the switch off); switching
-            // off revokes the recorded grant with the choice.
-            if let Some(ext) =
-                crate::ui::settings::extensions::builtin(&id).filter(|ext| ext.actionable)
-            {
-                let on = !crate::ui::settings::extensions::is_enabled(
-                    &state.extension_enabled,
-                    &state.extension_grants,
-                    ext,
-                );
-                if on {
-                    state.extension_grants.insert(
-                        id.clone(),
-                        crate::ui::settings::extensions::declared_permissions(ext),
-                    );
-                } else {
-                    state.extension_grants.remove(&id);
-                }
-                if on == ext.default_enabled {
-                    state.extension_enabled.remove(&id);
-                } else {
-                    state.extension_enabled.insert(id, on);
-                }
-            }
-        }
         SettingsMsg::CookieRemoved(index) => {
             let mut jar = state.cookie_jar.snapshot();
             if jar.remove_at(index) {
@@ -724,9 +691,11 @@ mod tests {
         assert!(state.extension_enabled.is_empty());
 
         // The sample is off by default; switching it on is a choice.
-        let _ = send(
+        let _ = crate::app::update::update(
             &mut state,
-            SettingsMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
         );
         assert_eq!(
             state
@@ -758,9 +727,11 @@ mod tests {
         );
 
         // Back to the default drops the override and revokes the grant.
-        let _ = send(
+        let _ = crate::app::update::update(
             &mut state,
-            SettingsMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
         );
         assert!(state.extension_enabled.is_empty());
         assert!(state.extension_grants.is_empty());
@@ -774,16 +745,18 @@ mod tests {
             nyawit_extensions::EXAMPLE_AUTH_ID.into(),
             vec!["auth.sign".into()],
         );
-        let sample = crate::ui::settings::extensions::builtin(nyawit_extensions::EXAMPLE_AUTH_ID)
+        let sample = crate::ui::sidebar::extensions::builtin(nyawit_extensions::EXAMPLE_AUTH_ID)
             .expect("sample in catalog");
-        assert!(!crate::ui::settings::extensions::is_enabled(
+        assert!(!crate::ui::sidebar::extensions::is_enabled(
             &state.extension_enabled,
             &state.extension_grants,
             sample
         ));
-        let _ = send(
+        let _ = crate::app::update::update(
             &mut state,
-            SettingsMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
         );
         assert_eq!(
             state
@@ -792,28 +765,35 @@ mod tests {
             Some(&approved),
             "re-approval binds the grant to the current set"
         );
-        assert!(crate::ui::settings::extensions::is_enabled(
+        assert!(crate::ui::sidebar::extensions::is_enabled(
             &state.extension_enabled,
             &state.extension_grants,
             sample
         ));
-        let _ = send(
+        let _ = crate::app::update::update(
             &mut state,
-            SettingsMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
         );
         assert!(state.extension_enabled.is_empty());
         assert!(state.extension_grants.is_empty());
 
         // An id the catalog does not list switches nothing.
-        let _ = send(&mut state, SettingsMsg::ExtensionToggled("nope".into()));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled("nope".into())),
+        );
         assert!(state.extension_enabled.is_empty());
         assert!(state.extension_grants.is_empty());
 
         // A listed but not-yet-connected data pack switches nothing
         // either: its switch is disabled, not decorative.
-        let _ = send(
+        let _ = crate::app::update::update(
             &mut state,
-            SettingsMsg::ExtensionToggled("dev.nyawit.theme-hutan".into()),
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                "dev.nyawit.theme-hutan".into(),
+            )),
         );
         assert!(state.extension_enabled.is_empty());
     }

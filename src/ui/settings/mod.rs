@@ -7,7 +7,6 @@
 mod about;
 mod appearance;
 mod cookies;
-pub(crate) mod extensions;
 mod general;
 mod git;
 mod mcp;
@@ -44,20 +43,18 @@ pub enum Page {
     Cookies,
     Git,
     Mcp,
-    Extensions,
     Shortcuts,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 8] = [
         Page::General,
         Page::Appearance,
         Page::Network,
         Page::Cookies,
         Page::Git,
         Page::Mcp,
-        Page::Extensions,
         Page::Shortcuts,
         Page::About,
     ];
@@ -70,7 +67,6 @@ impl Page {
             Page::Cookies => t!("settings.page.cookies").to_string(),
             Page::Git => t!("settings.page.git").to_string(),
             Page::Mcp => t!("settings.page.mcp").to_string(),
-            Page::Extensions => t!("settings.page.extensions").to_string(),
             Page::Shortcuts => t!("settings.page.shortcuts").to_string(),
             Page::About => t!("settings.page.about").to_string(),
         }
@@ -84,7 +80,6 @@ impl Page {
             Page::Cookies => icons::globe(),
             Page::Git => icons::git_branch(),
             Page::Mcp => icons::braces(),
-            Page::Extensions => icons::code(),
             Page::Shortcuts => icons::keyboard(),
             Page::About => icons::info(),
         }
@@ -209,7 +204,6 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
         Page::Cookies => cookies::view(state, t),
         Page::Git => git::view(state, t),
         Page::Mcp => mcp::view(state, t),
-        Page::Extensions => extensions::view(state, t),
         Page::Shortcuts => shortcuts::view(state, t),
         Page::About => about::view(state, t),
     };

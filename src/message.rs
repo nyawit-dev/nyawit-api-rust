@@ -322,6 +322,12 @@ pub enum SidebarMsg {
     ClearHistory,
     /// The History panel's search text.
     HistoryQueryChanged(String),
+    /// The Extensions panel's search text.
+    ExtensionQueryChanged(String),
+    /// Open this extension's detail in the main area (VS Code style).
+    ExtensionSelected(String),
+    /// Switch a built-in extension (by id) on or off; recorded in the session.
+    ExtensionToggled(String),
     /// Delete the one history entry with this id.
     HistoryEntryDeleted(String),
     /// Delete history entries older than this many days.
@@ -496,6 +502,7 @@ pub enum SidebarPanel {
     History,
     Environments,
     Git,
+    Extensions,
 }
 
 // ── Request ───────────────────────────────────────────────────────────────────
@@ -1901,9 +1908,6 @@ pub enum SettingsMsg {
     McpRegenerateToken,
     /// Disconnect every AI session and uncheck every collection.
     McpDisconnectAll,
-    /// Settings → Extensions: switch a built-in extension (by id) on
-    /// or off. The choice is recorded in the session.
-    ExtensionToggled(String),
     /// Settings → Cookies: delete the cookie at this row.
     CookieRemoved(usize),
     /// Settings → Cookies: delete every cookie.

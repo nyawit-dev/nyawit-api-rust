@@ -315,13 +315,13 @@ fn apply_oauth_refresh(
 }
 
 /// Sign `model` with the example auth extension when the user switched
-/// it on in Settings → Extensions. This is the one surface the guest
+/// it on in Extensions panel. This is the one surface the guest
 /// signs: requests sent from a request tab. The runner, CLI, MCP and
 /// the other protocols never pass through here.
 ///
 /// The switch is the grant of the permission set recorded when it
 /// was switched on — if the manifest's set has changed since, the
-/// extension reads off (see `ui::settings::extensions`) and this is
+/// extension reads off (see `ui::sidebar::extensions`) and this is
 /// a no-op. The guest is the cached compiled module, running in the
 /// `nyawit-extensions` sandbox over the *redacted* resolved request:
 /// credential headers (a custom API-key header included, by name),
@@ -342,7 +342,7 @@ fn apply_example_auth(
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
 ) -> Result<(), String> {
-    use crate::ui::settings::extensions as ext_ui;
+    use crate::ui::sidebar::extensions as ext_ui;
     if !ext_ui::example_auth_enabled(extension_enabled, extension_grants) {
         return Ok(());
     }
@@ -350,7 +350,7 @@ fn apply_example_auth(
         ext_ui::builtin(nyawit_extensions::EXAMPLE_AUTH_ID).expect("enabled implies listed");
     let granted = ext_ui::granted_permissions(extension_grants, entry).ok_or_else(|| {
         "Example Auth extension: the recorded grant no longer matches its \
-         permissions; nothing was sent. Approve it again in Settings → Extensions."
+         permissions; nothing was sent. Approve it again in Extensions panel."
             .to_owned()
     })?;
     let extension = nyawit_extensions::example_auth_extension(&granted).map_err(|error| {

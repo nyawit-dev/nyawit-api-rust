@@ -132,8 +132,8 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         .extension_enabled
         .iter()
         .filter_map(|(id, on)| {
-            let current = crate::ui::settings::extensions::canonical_id(id)?;
-            let ext = crate::ui::settings::extensions::builtin(&current)?;
+            let current = crate::ui::sidebar::extensions::canonical_id(id)?;
+            let ext = crate::ui::sidebar::extensions::builtin(&current)?;
             ext.actionable.then_some((current, *on))
         })
         .collect();
@@ -145,8 +145,8 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         .extension_grants
         .iter()
         .filter_map(|(id, granted)| {
-            let current = crate::ui::settings::extensions::canonical_id(id)?;
-            let ext = crate::ui::settings::extensions::builtin(&current)?;
+            let current = crate::ui::sidebar::extensions::canonical_id(id)?;
+            let ext = crate::ui::sidebar::extensions::builtin(&current)?;
             ext.actionable.then_some((current, granted.clone()))
         })
         .collect();
@@ -227,6 +227,7 @@ fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
         "History" => SidebarPanel::History,
         "Environments" => SidebarPanel::Environments,
         "Git" => SidebarPanel::Git,
+        "Extensions" => SidebarPanel::Extensions,
         _ => SidebarPanel::Collections,
     }
 }

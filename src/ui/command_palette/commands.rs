@@ -143,10 +143,8 @@ pub static COMMANDS: [Command; 38] = [
     command("Open AI / MCP Settings", None, icons::braces, || {
         Message::Settings(SettingsMsg::PageSelected(crate::ui::settings::Page::Mcp))
     }),
-    command("Open Extensions Settings", None, icons::code, || {
-        Message::Settings(SettingsMsg::PageSelected(
-            crate::ui::settings::Page::Extensions,
-        ))
+    command("Open Extensions", None, icons::extensions, || {
+        Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Extensions))
     }),
     command("Toggle Sidebar", None, icons::arrow_left, || {
         Message::Sidebar(SidebarMsg::ToggleCollapsed)

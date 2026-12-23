@@ -240,14 +240,14 @@ pub struct AppState {
     pub mcp_server_url: Option<String>,
     /// Last agent seen through the MCP server (name, last tool).
     pub mcp_agent: Option<(String, String)>,
-    /// Settings → Extensions: the user's on/off choice per built-in
+    /// Extensions panel: the user's on/off choice per built-in
     /// extension id. Only overrides of the catalog defaults are kept
-    /// (see `ui::settings::extensions`), and they persist in the
+    /// (see `ui::sidebar::extensions`), and they persist in the
     /// session like the other settings.
     pub extension_enabled: std::collections::BTreeMap<String, bool>,
-    /// Settings → Extensions: the permission spellings approved for
+    /// Extensions panel: the permission spellings approved for
     /// each switched-on extension, bound to the manifest set at
-    /// approval time (see `ui::settings::extensions::grant_matches`).
+    /// approval time (see `ui::sidebar::extensions::grant_matches`).
     pub extension_grants: std::collections::BTreeMap<String, Vec<String>>,
     pub export_dialog_collection: Option<String>,
     /// The open runner dialog (collection or flow run), if any. Its

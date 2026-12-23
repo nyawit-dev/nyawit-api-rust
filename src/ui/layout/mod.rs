@@ -251,6 +251,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         SidebarPanel::History => sidebar::history::view(state),
         SidebarPanel::Environments => sidebar::environments::view(state),
         SidebarPanel::Git => sidebar::git::view(state),
+        SidebarPanel::Extensions => sidebar::extensions::view(state),
     };
     let content_width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
     let panel = column![panel_content].height(Length::Fill);
@@ -281,7 +282,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
 type RailIcon = (SidebarPanel, fn() -> Text<'static>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
-    let top_icons: [RailIcon; 4] = [
+    let top_icons: [RailIcon; 5] = [
         (
             SidebarPanel::Collections,
             icons::collections,
@@ -301,6 +302,11 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             SidebarPanel::Git,
             icons::git_branch,
             t!("sidebar.source_control").to_string(),
+        ),
+        (
+            SidebarPanel::Extensions,
+            icons::extensions,
+            t!("sidebar.extensions").to_string(),
         ),
     ];
 
@@ -458,7 +464,14 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
     let modal_open = state.modal_open();
 
     let file_editor = state.sidebar.file_editor.is_some();
-    let content = if file_editor {
+    let extension_detail = state.sidebar.panel == SidebarPanel::Extensions
+        && state.sidebar.extension_selected.is_some();
+    let content = if extension_detail {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            sidebar::extensions::detail_view(state, t)
+        ]
+    } else if file_editor {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
             crate::ui::widgets::typing_scope::typing_scope(dialogs::collection::file_editor_view(

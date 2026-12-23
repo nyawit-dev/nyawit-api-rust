@@ -34,6 +34,13 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             }
         }
         SidebarMsg::HistoryQueryChanged(query) => state.sidebar.history_query = query,
+        SidebarMsg::ExtensionQueryChanged(query) => state.sidebar.extension_query = query,
+        SidebarMsg::ExtensionSelected(id) => {
+            if crate::ui::sidebar::extensions::builtin(&id).is_some() {
+                state.sidebar.extension_selected = Some(id);
+            }
+        }
+        SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
         SidebarMsg::HistoryPruned(days) => history::prune(state, days),
         SidebarMsg::DeleteAsked(_)
@@ -158,3 +165,27 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
 
 #[cfg(test)]
 mod open_bench;
+
+/// Switch a built-in extension on/off from the Extensions panel.
+/// Only catalog ids, only actionable ones. Switching on records the
+/// grant bound to the permission set declared right now (re-approval
+/// after a changed set included); off revokes it. A choice restating
+/// the default drops the override.
+fn toggle_extension(state: &mut AppState, id: &str) {
+    use crate::ui::sidebar::extensions as ext_ui;
+    if let Some(ext) = ext_ui::builtin(id).filter(|ext| ext.actionable) {
+        let on = !ext_ui::is_enabled(&state.extension_enabled, &state.extension_grants, ext);
+        if on {
+            state
+                .extension_grants
+                .insert(id.to_owned(), ext_ui::declared_permissions(ext));
+        } else {
+            state.extension_grants.remove(id);
+        }
+        if on == ext.default_enabled {
+            state.extension_enabled.remove(id);
+        } else {
+            state.extension_enabled.insert(id.to_owned(), on);
+        }
+    }
+}
