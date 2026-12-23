@@ -53,8 +53,8 @@ const MAX_EXPANSION_BYTES: usize = 4 * 1024 * 1024;
 /// Dynamic names expand even with `env` `None`; every other name stays
 /// literal then, as an undefined variable does with an environment.
 pub fn substitute(text: &str, env: Option<&AppEnvironment>) -> String {
-    let limit = text.len().saturating_add(MAX_EXPANSION_BYTES);
-    expand(text, env, 0, &mut Vec::new(), limit)
+    let mut budget = MAX_EXPANSION_BYTES;
+    expand(text, env, 0, &mut Vec::new(), &mut budget)
 }
 
 /// One expansion pass over `text` at nesting `depth`, where `active` holds
@@ -69,13 +69,13 @@ fn expand(
     env: Option<&AppEnvironment>,
     depth: usize,
     active: &mut Vec<String>,
-    limit: usize,
+    budget: &mut usize,
 ) -> String {
-    let mut out = String::with_capacity(text.len().min(limit));
+    let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((span, name)) = next_placeholder(rest) {
         out.push_str(&rest[..span.start]);
-        let expanded = if out.len() >= limit {
+        let expanded = if *budget == 0 {
             None
         } else if let Some(dynamic) = dynamic_value(name) {
             Some(dynamic)
@@ -84,19 +84,29 @@ fn expand(
             && let Some(value) = env.and_then(|env| env.variables.get(name))
         {
             active.push(name.to_owned());
-            let expanded = expand(value, env, depth + 1, active, limit);
+            let expanded = expand(value, env, depth + 1, active, budget);
             active.pop();
             Some(expanded)
         } else {
             None
         };
         match expanded {
-            // An expansion that would carry the output past the
-            // limit stays literal instead of landing half in.
-            Some(expanded) if out.len() + expanded.len() <= limit => {
-                out.push_str(&expanded);
+            Some(expanded) => {
+                // The shared budget is spent by every expansion in
+                // the whole call, siblings included, so a fan-out
+                // cannot redo exponential work once it is gone:
+                // past it placeholders stay literal.
+                let mut take = expanded.len().min(*budget);
+                while take > 0 && !expanded.is_char_boundary(take) {
+                    take -= 1;
+                }
+                *budget -= take;
+                out.push_str(&expanded[..take]);
+                if take < expanded.len() {
+                    out.push_str(&rest[span.clone()]);
+                }
             }
-            _ => out.push_str(&rest[span.clone()]),
+            None => out.push_str(&rest[span.clone()]),
         }
         rest = &rest[span.end..];
     }

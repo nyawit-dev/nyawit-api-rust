@@ -53,8 +53,29 @@ pub fn relink_tab(
     // (the folder moved, so the collection id changed) is allowed
     // only when the linked collection is gone entirely and exactly
     // one request elsewhere matches the tab's content exactly.
-    let own_collection_gone = !requests.contains_key(&link.0);
-    candidates.retain(|r| r.collection_id == link.0 || own_collection_gone);
+    // A legacy link may name a collection that no longer exists.
+    // When every same-named candidate lives in one collection, that
+    // is unambiguously the tab's own; spread across collections, an
+    // edited tab reattaches nowhere by resemblance.
+    let sole_candidate_collection = {
+        let mut found: Option<&str> = None;
+        let mut sole = true;
+        for r in &candidates {
+            match found {
+                None => found = Some(r.collection_id.as_str()),
+                Some(c) if c != r.collection_id => sole = false,
+                _ => {}
+            }
+        }
+        if sole { found.map(str::to_owned) } else { None }
+    };
+    let own_collection = if requests.contains_key(&link.0) {
+        link.0.clone()
+    } else {
+        sole_candidate_collection.unwrap_or_else(|| link.0.clone())
+    };
+    let own_collection_gone = !requests.contains_key(&own_collection);
+    candidates.retain(|r| r.collection_id == own_collection || own_collection_gone);
     // An edited tab matches nothing exactly; score the same-named
     // candidates by how much of the tab they already hold, so the edit
     // lands back in the file it came from even among duplicates that
@@ -84,12 +105,21 @@ pub fn relink_tab(
         [only] => Some(*only),
         // Several exact matches in the tab's own collection are
         // interchangeable; across collections they are not proof.
-        [first, ..] if first.collection_id == link.0 => Some(*first),
+        [first, ..] if first.collection_id == own_collection => Some(*first),
         _ => None,
     };
     let closest = candidates
         .iter()
-        .filter(|r| r.collection_id == link.0 && r.method == tab.method && r.url == tab.url)
+        .filter(|r| {
+            r.collection_id == own_collection
+                && r.method == tab.method
+                // With the linked collection gone, resemblance alone
+                // never attaches to a lone request elsewhere; the
+                // legacy duplicates case (several identical files in
+                // the one collection) is interchangeable, so the
+                // closest of them is the tab's file.
+                && (requests.contains_key(&link.0) || candidates.len() > 1)
+        })
         .fold(None::<(&&SavedRequest, usize)>, |best, r| {
             let score = score(r);
             match best {
@@ -99,7 +129,9 @@ pub fn relink_tab(
         })
         .map(|(r, _)| *r);
     let unique = match candidates.as_slice() {
-        [only] if only.collection_id == link.0 => Some(*only),
+        [only] if requests.contains_key(&link.0) && only.collection_id == own_collection => {
+            Some(*only)
+        }
         _ => None,
     };
     let found = exact.or(closest).or(unique);

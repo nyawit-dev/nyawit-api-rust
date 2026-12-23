@@ -3156,7 +3156,7 @@ http:
 
         let login = request(ic, "Login");
         assert_eq!(login.auth_type, AuthType::None);
-        assert_eq!(login.body_type, BodyType::FormData);
+        assert_eq!(login.body_type, BodyType::UrlEncoded);
         assert_eq!(login.form_data_fields[0].value, "ada@example.com");
 
         let dev = outcome
@@ -3420,7 +3420,7 @@ http:
         let outcome = import_yaml(&fixture("bruno-fidelity.yml")).expect("imports");
         let ic = &outcome.collections[0];
         let warnings = outcome.warnings.join("\n");
-        for expected in ["multipart form with no file field", "OAuth 2.0"] {
+        for expected in ["OAuth 2.0"] {
             assert!(warnings.contains(expected), "{expected}:\n{warnings}");
         }
         // Default settings on First pass silently.
@@ -3472,10 +3472,13 @@ http:
         let nested = request(ic, "Nested Basic");
         assert_eq!(nested.auth_type, AuthType::Basic);
         assert_eq!(nested.basic_user, "admin2");
-        assert_eq!(nested.body_type, BodyType::Raw(RawBodyType::Text));
+        assert_eq!(nested.body_type, BodyType::Raw(RawBodyType::Xml));
         assert_eq!(nested.body, "<note>hi</note>");
+        // The Content-Type is the raw type now, not a header row.
         assert!(
-            rows(&nested.headers).contains(&("Content-Type", "application/xml", true)),
+            !rows(&nested.headers)
+                .iter()
+                .any(|(k, _, _)| *k == "Content-Type"),
             "{:?}",
             nested.headers
         );

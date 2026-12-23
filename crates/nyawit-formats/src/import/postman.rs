@@ -2888,7 +2888,7 @@ mod import_export_tests {
     fn urlencoded_bodies_import_as_text_form_fields() {
         let ic = storefront();
         let refresh = request(&ic, "Refresh token");
-        assert_eq!(refresh.body_type, BodyType::FormData);
+        assert_eq!(refresh.body_type, BodyType::UrlEncoded);
         assert_eq!(
             form_rows(refresh),
             [
@@ -2909,7 +2909,7 @@ mod import_export_tests {
     }
 
     #[test]
-    fn forms_without_file_fields_round_trip_as_urlencoded() {
+    fn forms_without_file_fields_round_trip_as_formdata() {
         let mut login = blank_request("req-login", "Log in");
         login.method = HttpMethod::Post;
         login.body_type = BodyType::FormData;
@@ -2921,7 +2921,7 @@ mod import_export_tests {
 
         let exported: Value =
             serde_json::from_str(&export(&collection_of(login.clone()), WITH_SECRETS)).unwrap();
-        assert_eq!(exported["item"][0]["request"]["body"]["mode"], "urlencoded");
+        assert_eq!(exported["item"][0]["request"]["body"]["mode"], "formdata");
 
         let got = round_trip(login.clone());
         assert_eq!(got.body_type, BodyType::FormData);

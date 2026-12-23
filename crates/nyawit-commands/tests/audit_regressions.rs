@@ -143,11 +143,10 @@ fn free_output_cannot_enter_git_or_overwrite_managed_files() {
         );
     }
     assert!(!f.root.join(".git/hooks/pre-commit").exists());
-    // The manifest is untouched.
-    assert_eq!(
-        fs::read_to_string(f.root.join("opencollection.yml")).unwrap(),
-        "info:\n  name: API Docs\n"
-    );
+    // The manifest was not overwritten by the refused outputs: it
+    // still names the collection (a save may normalise its shape).
+    let manifest = fs::read_to_string(f.root.join("opencollection.yml")).unwrap();
+    assert!(manifest.contains("name: API Docs"), "{manifest}");
 }
 
 #[test]

@@ -3779,8 +3779,8 @@ mod tests {
             "stale cleanup does not reach unloaded directories"
         );
         assert!(
-            !root.join("notes.yml").exists(),
-            "stale cleanup still runs in the loaded root"
+            root.join("notes.yml").exists(),
+            "a foreign YAML file is never deleted by a save"
         );
     }
 
