@@ -1420,6 +1420,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         git_repo_summaries: Vec::new(),
         git_clone_url: String::new(),
         codegen_dialog: None,
+        tools_dialog: None,
         import_dialog_open: false,
         importing: false,
         url_import: Default::default(),

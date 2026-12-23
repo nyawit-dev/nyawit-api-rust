@@ -197,6 +197,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::workspace_dialog(state)
     } else if state.collab_dialog.is_some() {
         dialogs::collab_dialog(state)
+    } else if state.tools_dialog.is_some() {
+        dialogs::tools_dialog(state)
     } else if state.codegen_dialog.is_some() {
         dialogs::codegen_modal(state)
     } else if state.import_dialog_open {

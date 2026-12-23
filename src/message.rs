@@ -27,6 +27,8 @@ pub enum Message {
     ModifiersChanged(iced::keyboard::Modifiers),
     /// The collection runner dialog and its run.
     Runner(RunnerMsg),
+    /// The developer-tools dialog (JWT/Base64/timestamp/UUID/OpenAPI/GraphQL).
+    Tools(ToolsMsg),
 }
 
 // ── Variable hover ────────────────────────────────────────────────────────────
@@ -1708,4 +1710,53 @@ pub enum RunnerMsg {
     ReportSaved(Result<String, String>),
     /// Close the dialog, stopping any run still going.
     Closed,
+}
+
+// ── Developer tools ───────────────────────────────────────────────────────────
+
+/// Messages for the tools dialog: JWT decode/verify, Base64, Unix
+/// timestamps, UUIDs, OpenAPI generation from a collection, and the
+/// GraphQL schema explorer.
+#[derive(Debug, Clone)]
+pub enum ToolsMsg {
+    /// Open the dialog on this tab. `collection_id` preselects the
+    /// OpenAPI tab's collection (the collection menu passes its own).
+    Opened {
+        tab: crate::state::tools::ToolsTab,
+        collection_id: Option<String>,
+    },
+    Closed,
+    TabSelected(crate::state::tools::ToolsTab),
+    JwtInputChanged(String),
+    JwtSecretChanged(String),
+    Base64InputChanged(String),
+    Base64ModeChanged(crate::state::tools::Base64Mode),
+    Base64UrlSafeToggled(bool),
+    /// Swap input and output (and flip the mode), the usual converter move.
+    Base64Swapped,
+    TimestampInputChanged(String),
+    /// Fill the timestamp input with the current time.
+    TimestampNow,
+    UuidGenerate,
+    UuidInputChanged(String),
+    /// Copy this text to the clipboard.
+    Copy(String),
+    OpenApiCollectionSelected(String),
+    OpenApiFormatChanged(bool),
+    OpenApiSecretsToggled(bool),
+    OpenApiSave,
+    OpenApiSaved(Result<String, String>),
+    GqlSearchChanged(String),
+    GqlTypeSelected(String),
+    /// Read an introspection JSON document from the clipboard and
+    /// parse it into the explorer (pasting megabytes into an input
+    /// would freeze shaping; the clipboard bypasses the widget).
+    GqlPasteFromClipboard,
+    GqlClipboardRead(Option<String>),
+    /// Fetch the schema from the active GraphQL tab's endpoint.
+    GqlFetchFromTab,
+    /// Build the starter snippet for this field of the selected type.
+    GqlFieldSelected(String),
+    /// Insert the snippet into the active tab's query and close.
+    GqlInsertSnippet,
 }

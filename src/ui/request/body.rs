@@ -5,7 +5,7 @@ use iced::{
 
 use crate::{
     domain::request::{BodyType, FormField, FormFieldType},
-    message::{Message, RequestMsg},
+    message::{Message, RequestMsg, ToolsMsg},
     state::tabs::RequestTabState,
     ui::{
         icons,
@@ -84,8 +84,20 @@ pub fn view<'a>(
                 )
                 .padding([2, 8]);
 
+            let explorer = button(text("Schema explorer").size(11).color(Palette::text_muted()))
+                .on_press(Message::Tools(ToolsMsg::Opened {
+                    tab: crate::state::tools::ToolsTab::GraphQl,
+                    collection_id: None,
+                }))
+                .padding([2, 8]);
+
             column![
-                row![pane_label("Query"), Space::new().width(Length::Fill), fetch,],
+                row![
+                    pane_label("Query"),
+                    Space::new().width(Length::Fill),
+                    explorer,
+                    fetch,
+                ],
                 container(query)
                     .height(Length::FillPortion(3))
                     .width(Length::Fill),

@@ -6,7 +6,7 @@ use rust_i18n::t;
 use crate::app::AppState;
 use crate::message::{
     FolderDialogMsg, ImportMsg, Message, RefreshMsg, RequestMsg, ResponseMsg, RunnerMsg,
-    SidebarMsg, WorkspaceMsg,
+    SidebarMsg, ToolsMsg, WorkspaceMsg,
 };
 use crate::state::sidebar::{DeleteTarget, NewFileKind, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
@@ -63,6 +63,13 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 side(SidebarMsg::CloneCollectionOpened(id.clone())),
             ));
             entries.push(item("OpenAPI", side(SidebarMsg::OpenApiOpened(id.clone()))));
+            entries.push(item(
+                "Generate OpenAPI",
+                Message::Tools(ToolsMsg::Opened {
+                    tab: crate::state::tools::ToolsTab::OpenApi,
+                    collection_id: Some(id.clone()),
+                }),
+            ));
             entries.push(shortcut_item(
                 "Rename",
                 "Ctrl+R",

@@ -5,4 +5,5 @@ pub mod session;
 pub mod sidebar;
 pub mod source;
 pub mod tabs;
+pub mod tools;
 pub mod workspaces;

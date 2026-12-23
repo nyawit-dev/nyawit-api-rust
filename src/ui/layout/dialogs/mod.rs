@@ -29,12 +29,14 @@ pub(crate) mod collection;
 mod locations;
 mod runner;
 mod source;
+mod tools;
 mod workspaces;
 
 pub(super) use bru_migration::bru_migration_dialog;
 pub(super) use collab::collab_dialog;
 pub(super) use locations::{folder_dialog, save_dialog};
 pub(super) use source::refresh_dialog;
+pub(super) use tools::tools_dialog;
 pub(super) use workspaces::workspace_dialog;
 
 const NARROW: f32 = 420.0;

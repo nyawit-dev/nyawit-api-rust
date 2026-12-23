@@ -15,4 +15,5 @@ pub mod store;
 pub mod template;
 pub mod text;
 pub mod time;
+pub mod tools;
 pub mod url;
