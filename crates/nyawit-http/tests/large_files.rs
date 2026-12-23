@@ -325,6 +325,21 @@ async fn download_resumes_with_range_from_part_file() {
         .filter_map(std::result::Result::ok)
         .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
     assert!(part_left, "cancelled download keeps its .part for resume");
+    // On a fast localhost the whole body can land in the .part
+    // before the cancel lands; a complete .part is not resumable
+    // (resume_offset refuses size >= total), so cut it back to a
+    // genuinely interrupted state before the resume send.
+    for entry in std::fs::read_dir(&downloads).unwrap().flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".part")
+            && entry.metadata().unwrap().len() >= size
+        {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(entry.path())
+                .unwrap();
+            file.set_len(size / 2).unwrap();
+        }
+    }
 
     // Second send of the same request resumes with Range and lands
     // the whole file, byte for byte.
