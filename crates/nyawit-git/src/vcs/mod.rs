@@ -94,7 +94,14 @@ pub fn init(path: &Path) -> Result<(), GitError> {
     std::fs::create_dir_all(path)?;
     match open(path) {
         Ok(_) => Ok(()),
-        Err(GitError::NotARepository(_)) => Ok(Repository::init(path).map(drop)?),
+        Err(GitError::NotARepository(_)) => {
+            let repo = Repository::init(path)?;
+            // Collection files are YAML written with LF on every
+            // platform; Windows autocrlf would rewrite them on
+            // checkout and turn stash/restore into conflicts.
+            repo.config()?.set_bool("core.autocrlf", false)?;
+            Ok(())
+        }
         Err(e) => Err(e),
     }
 }
