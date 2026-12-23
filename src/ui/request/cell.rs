@@ -101,7 +101,7 @@ pub fn preview<'a, M: 'a>(
     value: &str,
     t: &'a crate::ui::theme::Tokens,
     settings: &VariableSettings,
-    on_hover: impl Fn(Option<VariableHoverHit>) -> M + 'a,
+    on_hover: impl Fn(Option<VariableHoverHit>, Option<VariableHoverHit>) -> M + 'a,
 ) -> Element<'a, M> {
     let mut head: String = value.chars().take(PREVIEW_CHARS).collect();
     if let Some(nl) = head.find(['\n', '\r']) {

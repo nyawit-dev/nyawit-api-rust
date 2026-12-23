@@ -178,15 +178,55 @@ fn sync_url_to_params(tab: &mut RequestTabState) {
     tab.modified = true;
 }
 
-/// What Close Others / Close to the Right report: tabs with unsaved
-/// edits stay open and are named, never silently dropped.
-fn kept_message(closed: usize, kept: usize) -> Option<String> {
-    match (closed, kept) {
-        (_, 0) => None,
-        (0, kept) => Some(format!("Kept {kept} tab(s) with unsaved changes open")),
-        (closed, kept) => Some(format!(
-            "Closed {closed} tab(s); kept {kept} with unsaved changes open"
-        )),
+/// A batch close (Others / Left / Right / All / Saved): the clean
+/// tabs are already closed by the manager; the dirty ones queue up
+/// behind the close prompt, one at a time, exactly like closing each
+/// by hand. Nothing is auto-saved and nothing is dropped silently —
+/// Bruno auto-saves here, Postman prompts; Nyawit prompts, because
+/// writing a file the user did not ask to write is the worse surprise.
+fn batch_close(state: &mut AppState, closed: usize, dirty: Vec<String>) {
+    if dirty.is_empty() {
+        if closed > 0 {
+            state.status_message = Some(format!("Closed {closed} tab(s)"));
+        }
+        return;
+    }
+    state.status_message = Some(format!(
+        "{} tab(s) with unsaved changes — review each one",
+        dirty.len()
+    ));
+    state.close_confirm_queue.extend(dirty);
+    advance_close_queue(state);
+}
+
+/// Shows the close prompt for the next queued dirty tab. Queued tabs
+/// that were closed or saved meanwhile are skipped (a saved one
+/// closes, as the batch intended); the queue ends when it drains.
+pub(super) fn advance_close_queue(state: &mut AppState) {
+    if state.close_confirm_tab.is_some() {
+        return;
+    }
+    while !state.close_confirm_queue.is_empty() {
+        let id = state.close_confirm_queue.remove(0);
+        let found = state
+            .tabs
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| (t.modified, t.is_git_diff()));
+        match found {
+            Some((true, _)) => {
+                state.close_confirm_tab = Some(id);
+                return;
+            }
+            Some((false, was_diff)) => {
+                state.tabs.close(&id);
+                if was_diff {
+                    state.git_diff = None;
+                }
+            }
+            None => {}
+        }
     }
 }
 
@@ -1075,11 +1115,20 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::BinaryClear => {
-            if !tab.binary_body.is_empty() || !tab.body_file_path.is_empty() {
+            if !tab.binary_body.is_empty()
+                || !tab.body_file_path.is_empty()
+                || !tab.body_file_mime.is_empty()
+                || tab.body_file_tus
+            {
                 tab.binary_body = Default::default();
                 tab.body_file_path.clear();
                 tab.body_file_name.clear();
                 tab.body_file_size = None;
+                // The MIME type and tus flag describe the removed
+                // file; leaving them would resurrect on the next pick
+                // (and in the saved request).
+                tab.body_file_mime.clear();
+                tab.body_file_tus = false;
                 tab.modified = true;
             }
         }
@@ -1375,17 +1424,27 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     state.git_diff = None;
                 }
             }
+            advance_close_queue(state);
             return Task::none();
         }
         RequestMsg::CancelCloseTab => {
+            // Cancel answers the whole batch, not just this tab: the
+            // remaining queued tabs stay open untouched.
             state.close_confirm_tab = None;
+            state.close_confirm_queue.clear();
             return Task::none();
         }
         RequestMsg::SaveAndCloseTab => {
             let Some(id) = state.close_confirm_tab.take() else {
                 return Task::none();
             };
-            return super::save_dialog::save_and_close(state, &id);
+            let task = super::save_dialog::save_and_close(state, &id);
+            // Saved and closed in place: walk to the next queued tab.
+            // A save dialog now open advances the queue when it lands.
+            if state.save_dialog.is_none() {
+                advance_close_queue(state);
+            }
+            return task;
         }
         RequestMsg::SwitchTab(i) => {
             state.tabs.switch_to(i);
@@ -1403,14 +1462,32 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::CloseOtherTabs(id) => {
             super::app_msg::refresh_modified_flags(state);
-            let (closed, kept) = state.tabs.close_others(&id);
-            state.status_message = kept_message(closed, kept);
+            let (closed, dirty) = state.tabs.close_others(&id);
+            batch_close(state, closed, dirty);
             return Task::none();
         }
         RequestMsg::CloseTabsToRight(id) => {
             super::app_msg::refresh_modified_flags(state);
-            let (closed, kept) = state.tabs.close_to_right(&id);
-            state.status_message = kept_message(closed, kept);
+            let (closed, dirty) = state.tabs.close_to_right(&id);
+            batch_close(state, closed, dirty);
+            return Task::none();
+        }
+        RequestMsg::CloseTabsToLeft(id) => {
+            super::app_msg::refresh_modified_flags(state);
+            let (closed, dirty) = state.tabs.close_to_left(&id);
+            batch_close(state, closed, dirty);
+            return Task::none();
+        }
+        RequestMsg::CloseAllTabs => {
+            super::app_msg::refresh_modified_flags(state);
+            let (closed, dirty) = state.tabs.close_all();
+            batch_close(state, closed, dirty);
+            return Task::none();
+        }
+        RequestMsg::CloseSavedTabs => {
+            super::app_msg::refresh_modified_flags(state);
+            let (closed, dirty) = state.tabs.close_saved();
+            batch_close(state, closed, dirty);
             return Task::none();
         }
         RequestMsg::MoveTab(id, delta) => {
@@ -1419,6 +1496,12 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::ReopenClosedTab => {
             if !state.tabs.reopen_closed() {
+                state.status_message = Some("No closed tab to reopen".to_owned());
+            }
+            return Task::none();
+        }
+        RequestMsg::ReopenClosedTabAt(index) => {
+            if !state.tabs.reopen_closed_at(index) {
                 state.status_message = Some("No closed tab to reopen".to_owned());
             }
             return Task::none();
@@ -1954,11 +2037,26 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::BodyTypeChanged(b) => {
             if tab.body_type != b {
+                // urlencoded cannot carry files. The fields stay
+                // (switching back to form-data restores them) and the
+                // row shows as File, but the user is told now, not
+                // left to wonder where the upload went.
+                let file_fields_dropped = b == BodyType::UrlEncoded
+                    && tab.form_fields.iter().any(|f| {
+                        f.enabled
+                            && f.field_type == crate::domain::request::FormFieldType::File
+                    });
                 tab.body_type = b;
                 // The editor's syntax is fixed at construction; re-language it
                 // so switching to JSON highlights an existing buffer.
                 tab.body_editor.set_syntax(body_syntax(tab.body_type));
                 tab.modified = true;
+                if file_fields_dropped {
+                    state.status_message = Some(
+                        "File fields are not sent with x-www-form-urlencoded; switch back to form-data to upload them"
+                            .to_owned(),
+                    );
+                }
             }
         }
         RequestMsg::FormFieldAdded => {
@@ -4274,6 +4372,50 @@ mod close_tab_tests {
             before[..2],
             "a second confirm has nothing to close"
         );
+    }
+
+    #[test]
+    fn batch_close_prompts_each_dirty_tab_in_turn() {
+        // Postman's prompt, walked over every dirty tab a batch
+        // close (Bruno's Close All) picks: clean tabs close at once,
+        // dirty ones ask one by one, Cancel stops the batch.
+        let dir = TempDir::new("batch-close");
+        let (mut state, before) = three_tabs(&dir);
+        state.tabs.tabs[1].modified = true;
+        let _ = handle(&mut state, RequestMsg::CloseAllTabs);
+        assert_eq!(
+            ids(&state),
+            before[1..],
+            "the clean tab closed, both dirty tabs wait"
+        );
+        assert_eq!(state.close_confirm_tab.as_deref(), Some(before[1].as_str()));
+        let _ = handle(&mut state, RequestMsg::ConfirmCloseTab);
+        assert_eq!(ids(&state), before[2..]);
+        assert_eq!(
+            state.close_confirm_tab.as_deref(),
+            Some(before[2].as_str()),
+            "the prompt walks to the next dirty tab"
+        );
+        let _ = handle(&mut state, RequestMsg::CancelCloseTab);
+        assert_eq!(ids(&state), before[2..], "cancel keeps the rest open");
+        assert!(state.close_confirm_tab.is_none());
+        assert!(state.close_confirm_queue.is_empty());
+    }
+
+    #[test]
+    fn binary_clear_removes_mime_and_tus_with_the_file() {
+        let dir = TempDir::new("binary-clear");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.body_file_path = "/tmp/a.bin".into();
+        tab.body_file_name = "a.bin".into();
+        tab.body_file_mime = "application/octet-stream".into();
+        tab.body_file_tus = true;
+        let _ = handle(&mut state, RequestMsg::BinaryClear);
+        let tab = state.tabs.active_tab();
+        assert!(tab.body_file_path.is_empty());
+        assert!(tab.body_file_mime.is_empty(), "mime describes the removed file");
+        assert!(!tab.body_file_tus, "tus describes the removed file");
     }
 
     #[test]

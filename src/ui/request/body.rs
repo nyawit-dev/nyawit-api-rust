@@ -33,36 +33,54 @@ pub fn view<'a>(
                 settings,
                 variables::hover_message,
             );
-            let mut chips = row![
-                icons::code().size(12).color(Palette::accent()),
-                text("raw").size(11).color(Palette::text()),
-                text(kind.content_type())
-                    .size(10)
-                    .color(Palette::text_subtle()),
-            ]
-            .spacing(5)
-            .align_y(iced::Alignment::Center);
-            for raw in RawBodyType::ALL {
-                chips = chips.push(chip(
-                    match raw {
-                        RawBodyType::Json => "JSON",
-                        RawBodyType::Xml => "XML",
-                        RawBodyType::Text => "Text",
-                        RawBodyType::Html => "HTML",
-                        RawBodyType::JavaScript => "JavaScript",
-                    },
-                    raw == kind,
-                    Message::Request(RequestMsg::BodyTypeChanged(BodyType::Raw(raw))),
-                ));
-            }
-            chips = chips.push(Space::new().width(Length::Fill));
-            if kind == RawBodyType::Json {
-                chips = chips.push(chip(
-                    "Format",
-                    false,
-                    Message::Request(RequestMsg::FormatBody),
-                ));
-            }
+            // The chip row adapts to a narrow pane (320px split):
+            // labels drop before chips clip, as Bruno's body bar
+            // wraps instead of cutting controls off.
+            let chips = iced::widget::responsive(move |size| {
+                let narrow = size.width < 560.0;
+                let mut chips = row![icons::code().size(12).color(Palette::accent())]
+                    .spacing(5)
+                    .align_y(iced::Alignment::Center);
+                if !narrow {
+                    chips = chips
+                        .push(text("raw").size(11).color(Palette::text()))
+                        .push(
+                            text(kind.content_type())
+                                .size(10)
+                                .color(Palette::text_subtle()),
+                        );
+                }
+                for raw in RawBodyType::ALL {
+                    chips = chips.push(chip(
+                        match raw {
+                            RawBodyType::Json => "JSON",
+                            RawBodyType::Xml => "XML",
+                            RawBodyType::Text => "Text",
+                            RawBodyType::Html => "HTML",
+                            RawBodyType::JavaScript => {
+                                if narrow {
+                                    "JS"
+                                } else {
+                                    "JavaScript"
+                                }
+                            }
+                        },
+                        raw == kind,
+                        Message::Request(RequestMsg::BodyTypeChanged(BodyType::Raw(raw))),
+                    ));
+                }
+                chips = chips.push(Space::new().width(Length::Fill));
+                if kind == RawBodyType::Json {
+                    chips = chips.push(chip(
+                        "Format",
+                        false,
+                        Message::Request(RequestMsg::FormatBody),
+                    ));
+                }
+                chips.into()
+            })
+            .width(Length::Fill)
+            .height(Length::Shrink);
             let mut pane = column![
                 container(chips)
                     .padding([6, 8])
@@ -312,10 +330,12 @@ fn graphql_view<'a>(
             settings,
             variables::hover_message,
         );
-        let query: Element<Message> = match completion_popup(tab, t) {
-            Some(popup) => stack![query_editor, popup].into(),
-            None => query_editor,
-        };
+        // Always a stack: swapping editor ↔ stack when the
+        // completion menu opens would rebuild the editor's widget
+        // state and drop its focus mid-typing.
+        let popup: Element<Message> = completion_popup(tab, t)
+            .unwrap_or_else(|| Space::new().width(0).height(0).into());
+        let query: Element<Message> = stack![query_editor, popup].into();
         let variables_editor: Element<Message> = variables::nyawit_editor(
             tab.graphql_variables_editor
                 .view_with_variables(settings)
@@ -324,10 +344,13 @@ fn graphql_view<'a>(
             settings,
             variables::hover_message,
         );
+        let narrow = size.width < 560.0;
         let fetch_label = if tab.gql_fetching {
-            "Fetching schema…"
+            if narrow { "Fetching…" } else { "Fetching schema…" }
         } else if tab.gql_schema.is_some() {
-            "Refetch schema"
+            if narrow { "Refetch" } else { "Refetch schema" }
+        } else if narrow {
+            "Fetch"
         } else {
             "Fetch schema"
         };
@@ -367,12 +390,12 @@ fn graphql_view<'a>(
             container(
                 row![
                     text("GraphQL").size(11).color(Palette::text()),
-                    text("application/json")
+                    text(if narrow { "" } else { "application/json" })
                         .size(10)
                         .color(Palette::text_subtle()),
                     Space::new().width(Length::Fill),
                     chip(
-                        "Schema explorer",
+                        if narrow { "Schema" } else { "Schema explorer" },
                         false,
                         Message::Tools(ToolsMsg::Opened {
                             tab: crate::state::tools::ToolsTab::GraphQl,
@@ -780,6 +803,14 @@ fn subscription_feed(tab: &RequestTabState) -> Element<'_, Message> {
     .into()
 }
 
+/// Stable key for one form row's widget state.
+fn field_key(id: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// form-data (`multipart`: text and file fields mixed) and
 /// x-www-form-urlencoded (text only): one table, a checkbox per row for
 /// whether it is sent, the field type, key, value and delete.
@@ -874,9 +905,13 @@ fn form_view<'a>(
             .width(Length::Fill),
         );
     }
+    // Keyed by field id: removing a row above must not move the
+    // focused cell's widget state to its neighbour.
+    let mut keyed: Vec<(u64, Element<'a, Message>)> = Vec::new();
     for (i, field) in fields.iter().enumerate() {
         let id = field.id.as_str();
-        let is_file = multipart && field.field_type == FormFieldType::File;
+        let is_file_field = field.field_type == FormFieldType::File;
+        let is_file = multipart && is_file_field;
         let accent = Palette::accent();
         let muted = Palette::text_muted();
 
@@ -920,6 +955,14 @@ fn form_view<'a>(
             .padding([2, 6])
             .width(52)
             .into()
+        } else if is_file_field {
+            // A file field under x-www-form-urlencoded (Bruno/Postman
+            // keep the row's type): shown as File with a warning, not
+            // disguised as an empty Text row that silently drops.
+            container(text("File").size(10).color(Palette::warning()))
+                .width(52)
+                .padding([2, 6])
+                .into()
         } else {
             container(text("Text").size(10).color(muted))
                 .width(52)
@@ -927,7 +970,17 @@ fn form_view<'a>(
                 .into()
         };
 
-        let value_widget: Element<Message> = if is_file {
+        let value_widget: Element<Message> = if is_file_field && !multipart {
+            let name = field.file_name.as_deref().unwrap_or("file");
+            container(
+                text(format!("{name} — not sent with urlencoded"))
+                    .size(11)
+                    .color(Palette::warning()),
+            )
+            .width(Length::FillPortion(3))
+            .padding([4, 6])
+            .into()
+        } else if is_file {
             let label = match (&field.file_name, field.file_size) {
                 (Some(name), Some(size)) => {
                     format!(
@@ -1015,11 +1068,12 @@ fn form_view<'a>(
             left: 8.0,
         })
         .width(Length::Fill);
-        col = col.push(row_el);
+        keyed.push((field_key(id), row_el.into()));
         if let Some(expanded) = form_value_viewer(tab, field, settings) {
-            col = col.push(expanded);
+            keyed.push((field_key(&format!("{id}:viewer")), expanded));
         }
     }
+    col = col.push(keyed_list(keyed));
     crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), col)
         .height(Length::Fill)
         .into()
@@ -1246,7 +1300,7 @@ fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
                         .on_input(|v| Message::Request(RequestMsg::BinaryMimeChanged(v)))
                         .size(12)
                         .padding([5, 8])
-                        .width(Length::Fixed(300.0))
+                        .width(Length::Fill)
                         .style(crate::ui::styles::field_input),
                 ]
                 .spacing(8)

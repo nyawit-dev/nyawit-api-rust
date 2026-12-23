@@ -97,9 +97,15 @@ pub struct VariableHover {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VariableMsg {
-    /// The pointer entered a span (`Some`) or left the last span of a
-    /// field (`None`).
-    Hovered(Option<VariableHoverHit>),
+    /// The pointer entered a span (`hit`) or left the span a field was
+    /// showing (`left`). Carrying the left span is what keeps fields
+    /// from racing: every field sees the same cursor move, so a field
+    /// the pointer just left must not clear the popover of the field
+    /// it just entered, whichever order they publish in.
+    Hovered {
+        hit: Option<VariableHoverHit>,
+        left: Option<VariableHoverHit>,
+    },
     CardEntered,
     CardLeft,
     EditOpened,
@@ -131,6 +137,9 @@ pub enum SidebarMsg {
     PanelSelected(SidebarPanel),
     /// Open the saved request with this id in a tab.
     RequestOpened(String),
+    /// Open the request in a second tab even when one is already open
+    /// (Postman's Open in New Tab / Ctrl+Shift+click).
+    RequestOpenedInNewTab(String),
     /// Show or hide the saved examples nested under the request with
     /// this id (its chevron in the tree).
     ExamplesToggled(String),
@@ -743,10 +752,20 @@ pub enum RequestMsg {
     CloseOtherTabs(String),
     /// Close the unpinned tabs after this one.
     CloseTabsToRight(String),
+    /// Close the unpinned tabs before this one (Bruno).
+    CloseTabsToLeft(String),
+    /// Close every tab, pinned included (Bruno/Postman); dirty tabs
+    /// still prompt, one after another.
+    CloseAllTabs,
+    /// Close every tab with no unsaved edits (Bruno's Close Saved).
+    CloseSavedTabs,
     /// Move the tab with this id one place left (-1) or right (+1).
     MoveTab(String, i8),
     /// Reopen the most recently closed tab.
     ReopenClosedTab,
+    /// Reopen the closed tab at this index of the recently-closed
+    /// stack (newest last), from the overflow menu's list.
+    ReopenClosedTabAt(usize),
     // Actions
     Send,
     Abort,
@@ -1046,7 +1065,7 @@ pub enum KvField {
 }
 
 /// The dropdown menus of the main panes. At most one is open at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuId {
     BodyType,
     Method,
@@ -1064,6 +1083,8 @@ pub enum MenuId {
     SettingsZoom,
     /// The response Diff view's source picker.
     DiffSource,
+    /// A tab's right-click context menu, by tab id.
+    TabContext(String),
     /// Request pane tabs that do not fit, in the overflow menu.
     RequestTabsOverflow,
     /// Response pane tabs that do not fit, in the overflow menu.
@@ -1626,11 +1647,6 @@ pub enum LayoutMsg {
     /// Drag on the GraphQL Query/Variables divider: the Query pane's
     /// new height in px, remembered between sessions.
     GraphQLQueryResized(f32),
-    /// Collapse button on the request/response divider, request side:
-    /// fold the request pane fully away, or bring it back.
-    ToggleRequestPane,
-    /// Collapse button on the divider, response side.
-    ToggleResponsePane,
     /// The divider was dragged hard to an edge: collapse that pane
     /// (`true` = request, `false` = response) fully.
     CollapsePane(bool),
@@ -1822,6 +1838,9 @@ pub enum SettingsMsg {
     Closed,
     ThemeChanged(usize),
     LayoutDirectionToggled,
+    /// Postman's "always open request in new tab": a sidebar click
+    /// opens a second tab instead of focusing the open one.
+    AlwaysOpenNewTabToggled,
     ZoomSelected(f64),
     DefaultTimeoutChanged(String),
     GitNameChanged(String),

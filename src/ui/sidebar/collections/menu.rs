@@ -172,6 +172,15 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             ));
         }
         RowKind::Request { collection_id, .. } => {
+            // Postman's sidebar menu leads with the open actions:
+            // Open focuses (Bruno) or opens, Open in New Tab always
+            // makes a second tab.
+            entries.push(item("Open", side(SidebarMsg::RequestOpened(id.clone()))));
+            entries.push(item(
+                "Open in New Tab",
+                side(SidebarMsg::RequestOpenedInNewTab(id.clone())),
+            ));
+            entries.push(Entry::Separator);
             entries.push(shortcut_item(
                 "Clone",
                 "tree_clone",

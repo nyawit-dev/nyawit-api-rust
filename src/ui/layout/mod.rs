@@ -558,7 +558,7 @@ fn url_bar<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
         state.environments.iter().find(|e| e.is_active),
         &settings,
         &scoped_environments,
-        state.chrome.open_menu,
+        state.chrome.open_menu.clone(),
         t,
     )
 }
@@ -718,7 +718,7 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         let response = container(response::pane(
             tab,
             &state.history,
-            state.chrome.open_menu,
+            state.chrome.open_menu.clone(),
             t,
         ))
         .style(canvas_style)
@@ -770,7 +770,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     let settings = state.variable_settings(saved_in);
     let content: Element<Message> = match tab.active_request_tab {
         RequestTab::Params => request::params::view(tab, &settings, t),
-        RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu, t),
+        RequestTab::Headers => request::headers::view(tab, &settings, state.chrome.open_menu.clone(), t),
         RequestTab::Body => {
             request::body::view(tab, &settings, t, state.window_prefs.graphql_query_height)
         }
@@ -785,7 +785,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     if state.git.changed_upstream.contains(&tab.id) {
         pane = pane.push(request::upstream::view(&tab.id, t));
     }
-    pane.push(request::tabs::view(tab, t, state.chrome.open_menu))
+    pane.push(request::tabs::view(tab, t, state.chrome.open_menu.clone()))
         .push(content)
         .height(Length::Fill)
         .into()

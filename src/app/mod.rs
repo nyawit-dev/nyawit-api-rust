@@ -206,6 +206,14 @@ pub struct AppState {
     /// while disk still holds the old request. They stay dirty —
     /// and quit keeps asking — until a save lands.
     pub save_failed_tabs: HashSet<String>,
+    /// Dirty tabs still waiting on their close prompt after a batch
+    /// close (Close Others / All / …): the prompt walks this queue
+    /// one tab at a time, so no edit is ever dropped silently.
+    pub close_confirm_queue: Vec<String>,
+    /// Postman's "always open request in new tab" (Settings →
+    /// General): a sidebar click opens a second tab instead of
+    /// focusing the open one. Off = Bruno's focus behaviour.
+    pub always_open_new_tab: bool,
     pub collab_dialog: Option<crate::state::workspaces::CollabDialog>,
     pub git_restore_confirm: Option<String>,
     pub spinner_frame: u32,

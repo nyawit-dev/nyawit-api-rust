@@ -42,10 +42,11 @@ const fn def(
     }
 }
 
-const SHORTCUTS: [ShortcutDef; 27] = [
+const SHORTCUTS: [ShortcutDef; 28] = [
     def("send_request", "Send request", "ctrl+enter", &[]),
     def("new_tab", "New tab", "ctrl+t", &[]),
     def("close_tab", "Close tab", "ctrl+w", &[]),
+    def("reopen_closed_tab", "Reopen closed tab", "ctrl+shift+t", &[]),
     def("save_request", "Save request", "ctrl+s", &[]),
     def("save_session", "Save session", "ctrl+shift+s", &[]),
     def(

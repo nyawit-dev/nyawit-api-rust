@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use iced::widget::{Space, container, hover, row, stack, text, text_input};
+use iced::widget::{Space, container, hover, row, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::i18n::t;
@@ -104,15 +104,15 @@ pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Mes
         );
     let base = draggable(cx, index, line, selected);
     let actions = actions_button(cx.t, row, menu_open);
-    if cx.drag.is_some() {
-        return base;
-    }
-    if !(selected || menu_open) {
-        return hover(base, actions);
-    }
-    let anchored = stack![base, actions];
+    // One shape in every state — selected, menu open, dragging, or
+    // plain. iced diffs by widget type per slot, so swapping
+    // hover/stack/popover as the selection moved threw away the
+    // DragRow's press state: a release could vanish and the click
+    // never reach the handler (the "closed tab won't reopen" bug).
+    // The actions show on hover, as in Bruno; the popover panel is
+    // simply absent while no menu is open.
     menu::popover(
-        anchored,
+        hover(base, actions),
         panel,
         Align::End,
         Message::Sidebar(SidebarMsg::ContextMenuClosed),
@@ -151,18 +151,15 @@ fn draggable(
                 ..Padding::ZERO
             })
     };
-    let inner: Element<'static, Message> = if selected {
-        let bar =
-            container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| {
-                container::Style {
-                    background: Some(Background::Color(t.accent)),
-                    ..Default::default()
-                }
-            });
-        row![bar, padded(indent - TAB_INDICATOR)].into()
-    } else {
-        padded(indent).into()
-    };
+    // The selection bar is always in the tree (transparent when not
+    // selected) so selecting a row never changes the widget shape.
+    let bar = container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| {
+        container::Style {
+            background: selected.then_some(Background::Color(t.accent)),
+            ..Default::default()
+        }
+    });
+    let inner: Element<'static, Message> = row![bar, padded(indent - TAB_INDICATOR)].into();
     let content = container(inner)
         .width(Length::Fill)
         .height(ROW_HEIGHT)

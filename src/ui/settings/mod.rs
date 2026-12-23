@@ -287,17 +287,36 @@ pub(crate) fn setting_row<'a>(
 
 /// An on/off switch.
 pub(crate) fn switch<'a>(t: &'static Tokens, on: bool, message: Message) -> Element<'a, Message> {
+    switch_maybe(t, on, Some(message))
+}
+
+/// A switch that may be disabled: `None` renders it muted with no
+/// toggle, so a control that cannot act never looks alive.
+pub(crate) fn switch_maybe<'a>(
+    t: &'static Tokens,
+    on: bool,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    let enabled = message.is_some();
     toggler(on)
-        .on_toggle(move |_| message.clone())
+        .on_toggle_maybe(message.map(|message| move |_| message.clone()))
         .size(TOGGLE_SIZE)
         .style(move |_, status| {
             use iced::widget::toggler::Status;
             let hovered = matches!(status, Status::Hovered { .. });
             toggler::Style {
-                background: Background::Color(if on { t.accent_fill } else { t.border_strong }),
+                background: Background::Color(if !enabled {
+                    t.on_raised.selected
+                } else if on {
+                    t.accent_fill
+                } else {
+                    t.border_strong
+                }),
                 background_border_width: 0.0,
                 background_border_color: t.border,
-                foreground: Background::Color(if on {
+                foreground: Background::Color(if !enabled {
+                    t.on_raised.text_muted
+                } else if on {
                     t.on_accent
                 } else if hovered {
                     t.text

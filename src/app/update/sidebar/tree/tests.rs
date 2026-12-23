@@ -801,4 +801,93 @@ fn a_rename_the_folder_cannot_hold_is_refused_and_reverted() {
         state.groups.iter().find(|g| g.id == group_id).unwrap().name,
         "users"
     );
+/// The reported bug, at message level: open a request from the
+/// sidebar, close its tab, click the same request again — it must
+/// reopen, every time (Bruno's addTab/focusTab rule).
+#[test]
+fn a_closed_tab_reopens_from_the_sidebar() {
+    let (mut state, _dir) = app();
+    let click = |state: &mut AppState| {
+        send(state, side(SidebarMsg::ItemPressed("r1".into())));
+        send(state, side(SidebarMsg::ItemDragEnd));
+    };
+    click(&mut state);
+    assert_eq!(active_request(&state), Some("r1"));
+    let tab_id = state.tabs.active_tab().id.clone();
+    send(&mut state, Message::Request(RequestMsg::CloseTab(tab_id)));
+    assert_ne!(active_request(&state), Some("r1"), "tab closed");
+    // The double-click window must not eat this click: reset it the
+    // way time passing would, then also prove a fast click reopens.
+    state.sidebar.last_click = None;
+    click(&mut state);
+    assert_eq!(active_request(&state), Some("r1"), "reopened after close");
+    // Clicking the already-open request focuses, never duplicates.
+    state.sidebar.last_click = None;
+    let count = state.tabs.tabs.len();
+    click(&mut state);
+    assert_eq!(state.tabs.tabs.len(), count);
+    assert_eq!(active_request(&state), Some("r1"));
+}
+
+/// Postman's double-click opens a new tab; it never renames. And a
+/// rename started from the menu commits when the tab is closed, so
+/// the row is a clickable request again afterwards.
+#[test]
+fn double_click_opens_a_new_tab_and_rename_commits_on_close() {
+    let (mut state, _dir) = app();
+    let click = |state: &mut AppState| {
+        send(state, side(SidebarMsg::ItemPressed("r1".into())));
+        send(state, side(SidebarMsg::ItemDragEnd));
+    };
+    click(&mut state);
+    click(&mut state);
+    assert_eq!(
+        state.tabs.tabs.len(),
+        2,
+        "second fast click is Postman's double-click: a new tab"
+    );
+    assert!(state.sidebar.renaming.is_none(), "never a rename");
+    assert_eq!(active_request(&state), Some("r1"));
+
+    // Rename from the menu, then close the tab without pressing
+    // Enter: the rename commits and the row opens again on click.
+    send(
+        &mut state,
+        side(SidebarMsg::RenameStarted(RenameTarget::Request {
+            id: "r1".into(),
+            collection_id: "a".into(),
+        })),
+    );
+    assert!(state.sidebar.renaming.is_some());
+    let tab_id = state.tabs.active_tab().id.clone();
+    send(&mut state, Message::Request(RequestMsg::CloseTab(tab_id)));
+    assert!(
+        state.sidebar.renaming.is_none(),
+        "closing the tab commits the rename (Bruno blur)"
+    );
+    state.sidebar.last_click = None;
+    click(&mut state);
+    assert_eq!(active_request(&state), Some("r1"), "row opens again");
+}
+
+/// Postman's "always open in new tab" and Ctrl+Shift+click.
+#[test]
+fn always_open_and_ctrl_shift_click_open_new_tabs() {
+    let (mut state, _dir) = app();
+    state.always_open_new_tab = true;
+    for _ in 0..2 {
+        state.sidebar.last_click = None;
+        send(&mut state, side(SidebarMsg::ItemPressed("r2".into())));
+        send(&mut state, side(SidebarMsg::ItemDragEnd));
+    }
+    assert_eq!(state.tabs.tabs.len(), 2, "every click a new tab");
+
+    state.always_open_new_tab = false;
+    state.sidebar.last_click = None;
+    state.keyboard_modifiers =
+        iced::keyboard::Modifiers::COMMAND | iced::keyboard::Modifiers::SHIFT;
+    send(&mut state, side(SidebarMsg::ItemPressed("r2".into())));
+    state.keyboard_modifiers = iced::keyboard::Modifiers::empty();
+    send(&mut state, side(SidebarMsg::ItemDragEnd));
+    assert_eq!(state.tabs.tabs.len(), 3, "Ctrl+Shift+click: new tab");
 }

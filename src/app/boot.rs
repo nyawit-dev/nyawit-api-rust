@@ -1594,6 +1594,8 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         storage_error,
         close_confirm_tab: None,
         save_failed_tabs: std::collections::HashSet::new(),
+        close_confirm_queue: Vec::new(),
+        always_open_new_tab: false,
         git_restore_confirm: None,
         spinner_frame: 0,
         cookie_jar,
