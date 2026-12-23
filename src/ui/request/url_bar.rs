@@ -2,7 +2,7 @@
 //! Send (or Cancel), the "…" menu for import and cURL export, and the
 //! environment chip.
 
-use iced::widget::{Space, column, container, row, text, text_editor, text_input};
+use iced::widget::{Space, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::i18n::t;
@@ -120,32 +120,52 @@ fn url_field<'a>(
     settings: &VariableSettings,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
-    let editor = variables::highlight(
-        text_editor(&tab.url_editor)
-            .id(URL_EDITOR_ID)
-            .placeholder(t!("request.url_placeholder").to_string())
-            .on_action(|action| Message::Request(RequestMsg::UrlEdited(action)))
-            .font(MONO)
-            .size(TEXT_MD)
-            .height(Length::Shrink)
-            .padding([0.0, SPACE_LG])
-            .wrapping(iced_core::text::Wrapping::None),
-        settings,
-    )
-    .style(move |_, _| editor_style(t));
-    let editor = variables::text_editor(
-        editor,
+    // A single-line `text_input`, like Bruno/Postman: it scrolls sideways
+    // following the caret, so End/Home, selection and copy reach the far
+    // end of a long URL. The old `text_editor` (wrapping off) never
+    // scrolled horizontally and the tail was unreachable. Pastes still
+    // route through `UrlEdited` first, so curl/HTTPie commands and huge
+    // pastes go to import instead of landing in the field.
+    let padding = Padding {
+        left: SPACE_LG,
+        right: SPACE_LG,
+        ..Padding::ZERO
+    };
+    let mut input = text_input(
+        t!("request.url_placeholder").as_ref(),
         &tab.url,
-        variables::TextEditorGeometry {
-            font: MONO,
-            size: TEXT_MD,
-            padding: Padding {
-                left: SPACE_LG,
-                right: SPACE_LG,
-                ..Padding::ZERO
-            },
-            wrapping: false,
-        },
+    )
+    .id(URL_EDITOR_ID)
+    .on_input(|v: String| Message::Request(RequestMsg::UrlChanged(v)))
+    .on_paste(|v: String| {
+        Message::Request(RequestMsg::UrlEdited(
+            iced::widget::text_editor::Action::Edit(
+                iced::widget::text_editor::Edit::Paste(std::sync::Arc::new(v)),
+            ),
+        ))
+    })
+    .font(MONO)
+    .size(TEXT_MD)
+    .padding(padding)
+    .width(Length::Fill)
+    .style(move |_, status| text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: t.text_muted,
+        placeholder: t.text_subtle,
+        value: t.text,
+        selection: field::selection(t),
+        ..field::cell(t, status)
+    });
+    if !tab.is_websocket() && !tab.is_sse() && !tab.is_grpc() && !tab.url.trim().is_empty() {
+        input = input.on_submit(Message::Request(RequestMsg::Send));
+    }
+    let editor = variables::input(
+        input,
+        &tab.url,
+        MONO,
+        TEXT_MD,
+        padding,
         settings,
         variables::hover_message,
     );
@@ -168,16 +188,6 @@ fn url_field<'a>(
         },
         ..Default::default()
     })
-}
-
-fn editor_style(t: &Tokens) -> text_editor::Style {
-    text_editor::Style {
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
-        placeholder: t.text_subtle,
-        value: t.text,
-        selection: field::selection(t),
-    }
 }
 
 fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Element<'a, Message> {

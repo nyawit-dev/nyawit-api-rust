@@ -993,9 +993,14 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::Redo => walk_history(state, true),
         RequestMsg::Pasted(edit) => return handle(state, *edit),
         RequestMsg::UrlChanged(v) => {
-            // The bar editor already holds this text; rebuilding it here
-            // would reset the cursor on every keystroke.
             tab.url = v;
+            // Keep the paste-routing editor in sync; the visible field is
+            // a single-line input and does not read it, so this cannot
+            // reset its cursor.
+            tab.url_editor = iced::widget::text_editor::Content::with_text(&tab.url);
+            tab.url_editor.perform(iced::widget::text_editor::Action::Move(
+                iced::widget::text_editor::Motion::DocumentEnd,
+            ));
             tab.params = sync_params_from_url(&tab.url, &tab.params);
             tab.modified = true;
             show_rows_in_bulk_editors(tab);
@@ -3476,6 +3481,25 @@ mod undo_tests {
         let tab = state.tabs.active_tab();
         assert_eq!(tab.url, "xyzw");
         assert_eq!(tab.undo.len(), 6, "the URL bar paste is one step too");
+    }
+
+    #[test]
+    fn typing_a_long_url_then_pasting_appends_at_the_end() {
+        use iced::widget::text_editor::{Action, Edit};
+        let (_dir, mut state) = app();
+        let long = format!("https://example.com/{}", "segment/".repeat(40));
+        send(&mut state, RequestMsg::UrlChanged(long.clone()));
+        send(
+            &mut state,
+            RequestMsg::UrlEdited(Action::Edit(Edit::Paste(Arc::new(
+                "?CompanyId=6&Page=2".into(),
+            )))),
+        );
+        assert_eq!(
+            state.tabs.active_tab().url,
+            format!("{long}?CompanyId=6&Page=2"),
+            "the tail stays reachable and paste lands at the end"
+        );
     }
 
     #[test]
