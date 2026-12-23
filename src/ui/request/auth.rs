@@ -189,15 +189,18 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let type_picker = row![
         field_label("Type"),
-        pick_list(
-            AUTH_TYPES,
-            choice(AUTH_TYPES, tab.auth_type.as_str()),
-            |c: Choice| Message::Request(RequestMsg::AuthTypeChanged(c.id.to_owned()))
+        container(
+            pick_list(
+                AUTH_TYPES,
+                choice(AUTH_TYPES, tab.auth_type.as_str()),
+                |c: Choice| Message::Request(RequestMsg::AuthTypeChanged(c.id.to_owned()))
+            )
+            .text_size(TEXT_SM)
+            .padding([5, 10])
+            .style(styles::pick_list)
+            .width(180),
         )
-        .text_size(TEXT_SM)
-        .padding([5, 10])
-        .style(styles::pick_list)
-        .width(180),
+        .width(Length::Fill),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -265,17 +268,20 @@ pub fn view<'a>(
             ),
             row![
                 field_label("Add to"),
-                pick_list(
-                    KEY_LOCATIONS,
-                    choice(KEY_LOCATIONS, tab.api_key_location.as_str()),
-                    |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
-                        c.id.to_owned()
-                    ))
+                container(
+                    pick_list(
+                        KEY_LOCATIONS,
+                        choice(KEY_LOCATIONS, tab.api_key_location.as_str()),
+                        |c: Choice| Message::Request(RequestMsg::ApiKeyLocationChanged(
+                            c.id.to_owned()
+                        ))
+                    )
+                    .text_size(TEXT_SM)
+                    .padding([5, 10])
+                    .style(styles::pick_list)
+                    .width(180),
                 )
-                .text_size(TEXT_SM)
-                .padding([5, 10])
-                .style(styles::pick_list)
-                .width(180),
+                .width(Length::Fill),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -313,13 +319,16 @@ pub fn view<'a>(
             ),
             row![
                 field_label("Algorithm"),
-                pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
-                    Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
-                })
-                .text_size(TEXT_SM)
-                .padding([5, 10])
-                .style(styles::pick_list)
-                .width(120),
+                container(
+                    pick_list(&["HS256"][..], Some(tab.jwt_algo.as_str()), |s| {
+                        Message::Request(RequestMsg::JwtAlgoChanged(s.to_owned()))
+                    })
+                    .text_size(TEXT_SM)
+                    .padding([5, 10])
+                    .style(styles::pick_list)
+                    .width(120),
+                )
+                .width(Length::Fill),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -349,9 +358,11 @@ pub fn view<'a>(
                 && has_client_id
                 && !tab.oauth_refresh_token.is_empty()
                 && !tab.oauth_in_flight;
-            let can_revoke = !tab.oauth_revoke_url.trim().is_empty()
-                && has_client_id
-                && (!tab.oauth_refresh_token.is_empty() || !tab.oauth_access_token.is_empty())
+            // The revoke handler derives the endpoint from the Access
+            // Token URL when the Revocation URL field is empty (and
+            // says so when it cannot), so a held token is enough here.
+            let can_revoke = (!tab.oauth_refresh_token.is_empty()
+                || !tab.oauth_access_token.is_empty())
                 && !tab.oauth_in_flight;
             let can_load_saved = has_token_url && has_client_id && !tab.oauth_in_flight;
             let mut fields = column![picker_row(
@@ -387,16 +398,17 @@ pub fn view<'a>(
                 &tab.oauth_token_url,
                 |s| Message::Request(RequestMsg::OAuthTokenUrlChanged(s)),
             ));
-            if is_interactive {
-                fields = fields.push(auth_field_input(
-                    settings,
-                    "Revocation URL",
-                    "https://provider.example/revoke (optional)",
-                    tab,
-                    F::OauthRevokeUrl,
-                    false,
-                ));
-            }
+            // The one Revocation URL field, for every grant: bound to
+            // the persisted `oauth_revoke_url` the revoke handler reads
+            // (empty derives `/token` -> `/revoke` from the token URL).
+            fields = fields.push(auth_field_input(
+                settings,
+                "Revocation URL",
+                "https://provider.example/revoke (optional)",
+                tab,
+                F::OauthRevokeUrl,
+                false,
+            ));
             fields = fields
                 .push(labeled_input(
                     settings,
@@ -463,97 +475,52 @@ pub fn view<'a>(
             if let Some(prompt) = &tab.oauth_device_prompt {
                 fields = fields.push(device_prompt(prompt));
             }
+            // One revoke action for every grant, in the same
+            // responsive button rows as the interactive actions.
+            let revoke_action = (
+                "Revoke tokens",
+                can_revoke.then_some(Message::Request(RequestMsg::OAuthRevoke)),
+            );
             if is_interactive {
-                let mut actions = row![Space::new().width(LABEL_WIDTH)].spacing(8);
-                actions = actions.push(
-                    button(
-                        text(if is_device {
-                            "Get device code"
-                        } else {
-                            "Get token in browser"
-                        })
-                        .size(TEXT_SM),
-                    )
-                    .on_press_maybe(
-                        can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken)),
-                    )
-                    .style(styles::ghost_button)
-                    .padding([5, 10]),
-                );
+                let mut actions = vec![(
+                    if is_device {
+                        "Get device code"
+                    } else {
+                        "Get token in browser"
+                    },
+                    can_get_token.then_some(Message::Request(RequestMsg::OAuthGetToken)),
+                )];
                 if tab.oauth_in_flight {
-                    actions = actions.push(
-                        button(text("Cancel").size(TEXT_SM))
-                            .on_press(Message::Request(RequestMsg::OAuthCancelFlow))
-                            .style(styles::ghost_button)
-                            .padding([5, 10]),
-                    );
+                    actions.push((
+                        "Cancel",
+                        Some(Message::Request(RequestMsg::OAuthCancelFlow)),
+                    ));
                 }
-                actions = actions
-                    .push(
-                        button(text("Refresh token").size(TEXT_SM))
-                            .on_press_maybe(
-                                can_refresh
-                                    .then_some(Message::Request(RequestMsg::OAuthRefreshToken)),
-                            )
-                            .style(styles::ghost_button)
-                            .padding([5, 10]),
-                    )
-                    .push(
-                        button(text("Load saved token").size(TEXT_SM))
-                            .on_press_maybe(
-                                can_load_saved
-                                    .then_some(Message::Request(RequestMsg::OAuthLoadSavedToken)),
-                            )
-                            .style(styles::ghost_button)
-                            .padding([5, 10]),
-                    )
-                    .push(
-                        button(text("Revoke token").size(TEXT_SM))
-                            .on_press_maybe(
-                                can_revoke
-                                    .then_some(Message::Request(RequestMsg::OAuthRevokeToken)),
-                            )
-                            .style(styles::ghost_button)
-                            .padding([5, 10]),
-                    );
-                fields = fields.push(actions.align_y(Alignment::Center));
+                actions.push((
+                    "Refresh token",
+                    can_refresh.then_some(Message::Request(RequestMsg::OAuthRefreshToken)),
+                ));
+                actions.push((
+                    "Load saved token",
+                    can_load_saved.then_some(Message::Request(RequestMsg::OAuthLoadSavedToken)),
+                ));
+                actions.push(revoke_action);
+                fields = fields.push(action_rows(actions));
                 fields = fields.push(hint(if is_device {
                     "Approve the code on another device; the token is saved to this request and the local token store"
                 } else {
                     "Authorization code + PKCE (S256) in your browser; the token is saved to this request and the local token store"
                 }));
             } else {
+                fields = fields.push(action_rows(vec![revoke_action]));
                 fields = fields.push(hint(
                     "A token is fetched from the Access Token URL when sent, unless a saved Access Token is still valid",
                 ));
             }
-            fields = fields
-                .push(labeled_input(
-                    settings,
-                    "Revocation URL",
-                    "Optional: derived from Access Token URL (/token → /revoke)",
-                    &tab.oauth_revocation_url,
-                    |s| Message::Request(RequestMsg::OAuthRevocationUrlChanged(s)),
-                ))
-                .push(
-                    row![
-                        Space::new().width(LABEL_WIDTH),
-                        button(text("Revoke tokens").size(TEXT_SM))
-                            .on_press_maybe(
-                                (!tab.oauth_in_flight
-                                    && (!tab.oauth_access_token.is_empty()
-                                        || !tab.oauth_refresh_token.is_empty()))
-                                .then_some(Message::Request(RequestMsg::OAuthRevoke)),
-                            )
-                            .style(styles::ghost_button)
-                            .padding([5, 10]),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                );
             fields
                 .push(hint(
-                    "Sent as  Authorization: Bearer <access token> when one is set. \
+                    "Revocation URL may stay empty: it is derived from the Access Token URL (/token → /revoke). \
+                     Sent as  Authorization: Bearer <access token> when one is set. \
                      A refresh token is traded automatically when the access token expires; \
                      if the provider rejects it, it is cleared and you sign in again.",
                 ))
@@ -799,6 +766,52 @@ pub fn view<'a>(
     container(col).padding([12, 14]).width(Length::Fill).into()
 }
 
+/// How the OAuth2 action buttons lay out at `width` (the auth
+/// column's inner width): `(buttons per row, keep the label-column
+/// indent)`. One row only when all four fit beside the indent; two
+/// per row in a normal pane; the indent drops before the buttons
+/// would clip in the narrowest pane, and a single column below that.
+fn action_layout(width: f32, count: usize) -> (usize, bool) {
+    if count <= 4 && width >= 680.0 {
+        (count.max(1), true)
+    } else if width >= 430.0 {
+        (2, true)
+    } else if width >= 270.0 {
+        (2, false)
+    } else {
+        (1, false)
+    }
+}
+
+/// The OAuth2 action buttons, wrapped into rows that fit the pane:
+/// a plain `row!` never wraps, so four buttons beside the label
+/// indent overflowed a normal pane and clipped the last one.
+fn action_rows(actions: Vec<(&'static str, Option<Message>)>) -> Element<'static, Message> {
+    iced::widget::responsive(move |size| {
+        let (per_row, indent) = action_layout(size.width, actions.len());
+        let mut rows = column![].spacing(6);
+        for chunk in actions.chunks(per_row) {
+            let mut row = row![].spacing(8).align_y(Alignment::Center);
+            if indent {
+                row = row.push(Space::new().width(LABEL_WIDTH));
+            }
+            for (label, message) in chunk {
+                row = row.push(
+                    button(text(*label).size(TEXT_SM))
+                        .on_press_maybe(message.clone())
+                        .style(styles::ghost_button)
+                        .padding([5, 10]),
+                );
+            }
+            rows = rows.push(row);
+        }
+        rows.into()
+    })
+    .width(Length::Fill)
+    .height(Length::Shrink)
+    .into()
+}
+
 /// One line under the Access Token field: whether a token is held,
 /// whether a refresh token backs it, and when it expires.
 fn token_status(tab: &RequestTabState) -> Element<'static, Message> {
@@ -905,13 +918,16 @@ fn picker_row(
 ) -> Element<'static, Message> {
     row![
         field_label(label),
-        pick_list(list, choice(list, current), move |c: Choice| {
-            Message::Request(RequestMsg::AuthFieldChanged(field, c.id.to_owned()))
-        })
-        .text_size(TEXT_SM)
-        .padding([5, 10])
-        .style(styles::pick_list)
-        .width(220),
+        container(
+            pick_list(list, choice(list, current), move |c: Choice| {
+                Message::Request(RequestMsg::AuthFieldChanged(field, c.id.to_owned()))
+            })
+            .text_size(TEXT_SM)
+            .padding([5, 10])
+            .style(styles::pick_list)
+            .width(220),
+        )
+        .width(Length::Fill),
     ]
     .spacing(8)
     .align_y(Alignment::Center)
@@ -1024,7 +1040,7 @@ fn labeled_input_secure<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{AUTH_TYPES, KEY_LOCATIONS, OAUTH2_GRANTS};
+    use super::{AUTH_TYPES, KEY_LOCATIONS, OAUTH2_GRANTS, action_layout};
 
     /// The pick list hands `Choice::id` to the parsers; every id must round-
     /// trip, or picking an entry would silently select something else.
@@ -1038,6 +1054,13 @@ mod tests {
             OAUTH2_GRANTS.iter().any(|c| c.id == "device_code"),
             "the device grant is offered"
         );
+        // Default pane (520 - padding), narrowest pane (320 -
+        // padding), and a wide pane: buttons wrap, never clip.
+        assert_eq!(action_layout(492.0, 4), (2, true));
+        assert_eq!(action_layout(292.0, 4), (2, false));
+        assert_eq!(action_layout(772.0, 4), (4, true));
+        assert_eq!(action_layout(772.0, 5), (2, true));
+        assert_eq!(action_layout(200.0, 4), (1, false));
         for c in KEY_LOCATIONS {
             let parsed: crate::domain::request::ApiKeyLocation = c.id.parse().unwrap();
             assert_eq!(parsed.as_str(), c.id, "{}", c.label);

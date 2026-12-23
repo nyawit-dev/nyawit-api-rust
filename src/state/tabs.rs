@@ -846,10 +846,6 @@ pub struct RequestTabState {
     /// this tab is still running. Runtime-only (never persisted):
     /// clicks while it runs are ignored, Cancel sets `oauth_cancel`.
     pub oauth_in_flight: bool,
-    /// Revocation endpoint for the OAuth2 tokens; empty derives it
-    /// from the token URL (`/token` → `/revoke`). Runtime-only: Bruno's
-    /// format has no field for it, so it is not persisted.
-    pub oauth_revocation_url: String,
     /// Set by Cancel to stop the running flow's wait/poll loop.
     /// Runtime-only; reset when a flow starts.
     pub oauth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1595,7 +1591,6 @@ impl RequestTabState {
             example: None,
             git_diff_path: None,
             oauth_in_flight: false,
-            oauth_revocation_url: String::new(),
             oauth_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             oauth_device_prompt: None,
             pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
@@ -3729,7 +3724,6 @@ impl From<&RequestTabState> for TabSnapshot {
             example,
             git_diff_path,
             oauth_in_flight: _,
-            oauth_revocation_url: _,
             oauth_cancel: _,
             oauth_device_prompt: _,
             pre_request_editor,

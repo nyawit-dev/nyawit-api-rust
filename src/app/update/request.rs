@@ -443,12 +443,10 @@ struct OAuthAction {
     grant: String,
     auth_url: String,
     device_url: String,
-    revoke_url: String,
     token_url: String,
     client_id: String,
     client_secret: Option<String>,
     scopes: String,
-    access_token: String,
     refresh_token: String,
     tab_id: String,
     in_flight: bool,
@@ -462,13 +460,11 @@ fn oauth_action_fields(state: &mut AppState) -> OAuthAction {
         grant: tab.oauth_grant.trim().to_owned(),
         auth_url: tab.oauth_auth_url.trim().to_owned(),
         device_url: tab.oauth_device_url.trim().to_owned(),
-        revoke_url: tab.oauth_revoke_url.trim().to_owned(),
         token_url: tab.oauth_token_url.trim().to_owned(),
         client_id: tab.oauth_client_id.trim().to_owned(),
         client_secret: (!tab.oauth_client_secret.is_empty())
             .then(|| tab.oauth_client_secret.clone()),
         scopes: tab.oauth_scopes.trim().to_owned(),
-        access_token: tab.oauth_access_token.clone(),
         refresh_token: tab.oauth_refresh_token.clone(),
         tab_id: tab.id.clone(),
         in_flight: tab.oauth_in_flight,
@@ -708,7 +704,7 @@ fn oauth_revoke(state: &mut AppState) -> Task<Message> {
             Some("An OAuth2 operation is already running for this tab.".to_owned());
         return Task::none();
     }
-    let revocation_url = if tab.oauth_revocation_url.trim().is_empty() {
+    let revocation_url = if tab.oauth_revoke_url.trim().is_empty() {
         match nyawit_http::oauth::derive_revocation_url(&tab.oauth_token_url) {
             Some(url) => url,
             None => {
@@ -720,7 +716,7 @@ fn oauth_revoke(state: &mut AppState) -> Task<Message> {
             }
         }
     } else {
-        tab.oauth_revocation_url.trim().to_owned()
+        tab.oauth_revoke_url.trim().to_owned()
     };
     let refresh_token = tab.oauth_refresh_token.clone();
     let access_token = tab.oauth_access_token.clone();
@@ -838,60 +834,6 @@ fn oauth_refresh_token(state: &mut AppState) -> Task<Message> {
     )
 }
 
-/// Revoke: tell the provider the token is dead (the refresh token when
-/// held, so the access tokens minted from it die too), then clear the
-/// local copy when the endpoint confirms.
-fn oauth_revoke_token(state: &mut AppState) -> Task<Message> {
-    let action = oauth_action_fields(state);
-    let (token, hint) = if !action.refresh_token.is_empty() {
-        (action.refresh_token.clone(), "refresh_token")
-    } else {
-        (action.access_token.clone(), "access_token")
-    };
-    if let Some(refusal) = oauth_guard(
-        &action,
-        &[
-            ("Revocation URL", &action.revoke_url),
-            ("Client ID", &action.client_id),
-            ("Token (sign in first)", &token),
-        ],
-    ) {
-        state.status_message = Some(refusal);
-        return Task::none();
-    }
-    let client = match oauth_http_client(state) {
-        Ok(client) => client,
-        Err(err) => {
-            state.status_message = Some(err);
-            return Task::none();
-        }
-    };
-    let _ = oauth_begin(state);
-    state.status_message = Some("Revoking OAuth2 token…".to_owned());
-    let tab_id = action.tab_id;
-    let (revoke_url, client_id, client_secret) =
-        (action.revoke_url, action.client_id, action.client_secret);
-    Task::perform(
-        async move {
-            nyawit_http::oauth::revoke_token(
-                &client,
-                &revoke_url,
-                &token,
-                hint,
-                &client_id,
-                client_secret.as_deref(),
-            )
-            .await
-        },
-        move |result| {
-            Message::Request(RequestMsg::ForTab(
-                tab_id.clone(),
-                Box::new(RequestMsg::OAuthRevoked(result)),
-            ))
-        },
-    )
-}
-
 /// The revocation endpoint answered: on success the local token set
 /// (tab fields and the local store) is cleared with it; on failure the
 /// local copy stays, because the token may still be live.
@@ -978,7 +920,6 @@ fn apply(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::OAuthGetToken => return oauth_get_token(state),
         RequestMsg::OAuthCancelFlow => return oauth_cancel_flow(state),
         RequestMsg::OAuthRefreshToken => return oauth_refresh_token(state),
-        RequestMsg::OAuthRevokeToken => return oauth_revoke_token(state),
         RequestMsg::OAuthRevoke => return oauth_revoke(state),
         RequestMsg::OAuthLoadSavedToken => return oauth_load_saved(state),
         RequestMsg::ForTab(tab_id, inner) => match *inner {
@@ -1734,9 +1675,6 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 }
             }
         }
-        RequestMsg::OAuthRevocationUrlChanged(v) => {
-            tab.oauth_revocation_url = v;
-        }
         RequestMsg::OAuthRevoke => {
             // Handled before the tab borrow in `apply` (see
             // `oauth_revoke`); reaching here means it arrived
@@ -1762,7 +1700,6 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         RequestMsg::OAuthDeviceCodeReceived(_)
         | RequestMsg::OAuthCancelFlow
         | RequestMsg::OAuthRefreshToken
-        | RequestMsg::OAuthRevokeToken
         | RequestMsg::OAuthLoadSavedToken => {
             // Handled before the tab borrow in `apply`; reaching here
             // means one arrived in a shape the UI never sends.
