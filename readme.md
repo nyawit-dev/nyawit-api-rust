@@ -16,6 +16,21 @@ Nothing you do in it leaves your machine.
 
 ---
 
+## What's new in 0.9.0
+
+0.9.0 is the big plan release: protocols completed, giant files streamed, secrets encrypted, and the whole UI made responsive.
+
+- **Giant files and responses, streamed.** Uploads stream from disk and downloads stream to disk in small reused chunks, so a 100 GB file or response needs only a small buffer of RAM, with progress, cancel, an incremental checksum, disk-full warnings, Range resume for downloads and tus resume for uploads where the server supports it. Only a capped preview lives in memory.
+- **Protocols completed.** gRPC streaming (server, client and bidirectional) plus local `.proto`/descriptor loading, reflection v1alpha, binary `-bin` metadata and custom CA; SSE and WebSocket reconnect with backpressure; OAuth2 refresh-token failure handling and revoke, PKCE and device code; a measurable retry policy for HTTP and the collection runner; GraphQL subscriptions over WebSocket and a schema explorer.
+- **Secrets encrypted.** Environment secret values are stored encrypted (AES-256-GCM) in local app data, with an end-to-end secret suite covering MCP, export, Git, cookies, headers, environments and query parameters, MCP audit-log retention, and a panic log instead of silent aborts.
+- **Search, cookies, network.** Global full-text search and replace across collections, a persistent cookie jar with its own UI, per-request network settings (redirects, TLS, proxy) and per-environment manual HTTP/HTTPS/SOCKS5 proxy with bypass plus DNS/hosts overrides, connection diagnostics (DNS/TCP/TLS/TTFB, remote IP, certificate expiry), and higher-fidelity Postman/Insomnia import.
+- **Response tools.** Diff against examples, history and previous runs, JSONPath query, array-of-objects table view, custom HTTP methods, and raw/binary file bodies.
+- **Runner and scripting.** `setNextRequest`/`skipRequest` flow control and a `pm.*` shim, JSON Schema/OpenAPI contract validation, visual request chaining, dynamic variables and faker tokens, favorites/pinned/tag filtering and bulk edit (open the chain panel from Ctrl+K, "Open Request Chain").
+- **Tools and codegen.** JWT/base64/timestamp/UUID tools, OpenAPI generation from a collection, CLI parity (ad-hoc request, import/export, codegen, validate, parallel runner), extra MCP tools inside the same guardrails, and codegen for Rust, Kotlin, C#, Swift and Node.
+- **Faster and lighter.** The editor draws only the visible viewport, workspace saving tracks dirty collections, the watcher is incremental, one crypto/TLS stack instead of three, and the dependency tree shrank from 755 to 674 packages.
+- **Responsive everywhere.** Request and response tab bars scroll horizontally with a visible overflow chevron instead of cutting tabs off on small windows, the response pane fills from the top with no empty gap, the OAuth2 form shows only the main fields with the rest folded into Advanced, the sidebar has a 224px minimum so Collections and New are never truncated, and the app boots straight into your saved theme, collections and environment instead of a black default frame.
+- **Distribution.** CI/CD is a strict gate on master only, and releases are drafted until every platform artefact plus SHA256SUMS is verified present, then published complete.
+
 ## What's new in 0.8.0
 
 0.8.0 makes the app AI-friendly on your terms, and polishes the Git Log.
@@ -25,7 +40,7 @@ Nothing you do in it leaves your machine.
 - **Notifications and version, separated.** The bell opens notifications only; the version opens version/update detail only. Long notification text wraps inside the panel instead of being cut off, and the window buttons wear macOS colours (yellow, blue, red).
 - **`.bru` folders open from everywhere.** Open Collection… now goes through the same optional-migration dialog as every other path: migrate to YAML with detailed progress, open without migrating and fully working, or cancel.
 - **Moving between monitors no longer shakes the window.** A DPI change mid-drag no longer relayouts and redraws the window on every rescale flip.
-- **Chain, favorites, bulk edit, faker.** The Chain button in the Collections header opens one panel: filter requests by text/tag/favorite/pin (pinned and favorites sort first), build a visual request chain that extracts values (`$.data.token`, `header:X-Id`, `$status`) into `{{variables}}` for later steps, bulk-edit tags/headers/URL/method across checked requests, and insert dynamic/faker tokens (`$randomEmail`, `$randomCity`, `$faker.name`, …) with a live preview. Favorites, pins and the chain are local session data — collection files stay pure Bruno. See `docs/PRODUCTIVITY.md`.
+- **Chain, favorites, bulk edit, faker.** One panel (Ctrl+K, "Open Request Chain"): filter requests by text/tag/favorite/pin (pinned and favorites sort first), build a visual request chain that extracts values (`$.data.token`, `header:X-Id`, `$status`) into `{{variables}}` for later steps, bulk-edit tags/headers/URL/method across checked requests, and insert dynamic/faker tokens (`$randomEmail`, `$randomCity`, `$faker.name`, …) with a live preview. Favorites, pins and the chain are local session data — collection files stay pure Bruno. See `docs/PRODUCTIVITY.md`.
 - **Settings you can actually scroll.** The scrollbar is visible with its own gutter, so switches and text are never covered, and the MCP collection list sits right under the main switch instead of below the fold.
 
 ## What's new in 0.7.0
