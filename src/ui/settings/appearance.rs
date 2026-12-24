@@ -36,6 +36,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     // and picking one switches the extension off.
     let active_ext_theme = state.extension_ui.active_theme.as_ref();
     let extension_theme = crate::ui::theme::Palette::extension_theme_id();
+    let safe_mode = state.extension_ui.installed.safe_mode();
     let theme_desc = match &extension_theme {
         Some(id) => format!(
             "Using extension theme {}. Pick any built-in or extension theme below.",
@@ -44,6 +45,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 .installed(id)
                 .map_or(id.as_str(), |record| record.name.as_str())
         ),
+        None if !state.extension_ui.available_themes.is_empty() => {
+            "Built-in themes plus variants from enabled theme extensions.".to_owned()
+        }
         None => t!("settings.appearance.theme_desc").to_string(),
     };
     let mut theme_cards: Vec<Element<'a, Message>> = THEMES
@@ -128,6 +132,27 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             themes
         ),
     ];
+    if safe_mode {
+        page = page.push(Space::new().height(SPACE_MD)).push(
+            row![
+                text("Safe mode is on — extension themes and icon packs are hidden until you turn it off.")
+                    .size(TEXT_SM)
+                    .color(t.on_raised.text_muted)
+                    .width(Length::Fill),
+                crate::ui::components::button::button(
+                    t,
+                    "Turn off safe mode",
+                    crate::ui::components::button::Variant::Secondary,
+                    crate::ui::components::button::Size::Compact,
+                )
+                .on_press(Message::Sidebar(
+                    crate::message::SidebarMsg::ExtensionSafeModeToggled
+                )),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        );
+    }
     if !state.extension_ui.available_icons.is_empty() {
         page = page.push(Space::new().height(SPACE_2XL)).push(section(
             t,

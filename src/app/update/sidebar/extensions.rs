@@ -1372,14 +1372,22 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                         let _ = apply_data_extensions(state, None);
                         notice(state, problem);
                     }
-                    None => notice(
-                        state,
-                        format!(
-                            "{} {}.",
-                            record.name,
-                            if enabled { "enabled" } else { "disabled" }
-                        ),
-                    ),
+                    None => {
+                        let safe_mode = state.extension_ui.installed.safe_mode();
+                        let text = if enabled && safe_mode {
+                            format!(
+                                "{} enabled (still off while Safe mode is on — click Turn off to apply).",
+                                record.name
+                            )
+                        } else {
+                            format!(
+                                "{} {}.",
+                                record.name,
+                                if enabled { "enabled" } else { "disabled" }
+                            )
+                        };
+                        notice(state, text);
+                    }
                 }
             }
             Err(error) => notice(state, error),

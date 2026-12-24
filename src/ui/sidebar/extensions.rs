@@ -2601,6 +2601,14 @@ fn installed_row<'a>(
     // chips used to share the name line: "Update v2.1.0" plus
     // "Corrupt" took the whole width, the name was squeezed to
     // nothing, and the chips painted over the switch.
+    let safe_mode = state.extension_ui.installed.safe_mode();
+    let status_suffix = if !record.enabled {
+        " · Off"
+    } else if safe_mode && !record.is_builtin() {
+        " · Safe mode: off"
+    } else {
+        ""
+    };
     let mut lines = column![
         row(name_row).spacing(SPACE_XS).align_y(Alignment::Center),
         meta_line(
@@ -2612,7 +2620,7 @@ fn installed_row<'a>(
                 "v{} · {}{}",
                 record.version,
                 short_source(&record.source),
-                if record.enabled { "" } else { " · Off" },
+                status_suffix,
             ),
         ),
     ]
