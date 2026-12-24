@@ -490,6 +490,8 @@ impl AppState {
             || self.sidebar.info_dialog.is_some()
             || self.sidebar.openapi_dialog.is_some()
             || self.sidebar.collection_settings.is_some()
+            || self.sidebar.extension_confirm.is_some()
+            || self.sidebar.extension_notice.is_some()
             || self.productivity.open
     }
 

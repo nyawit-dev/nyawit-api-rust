@@ -200,8 +200,6 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialog
     } else if let Some(dialog) = sidebar::git::conflict_dialog(state, t) {
         dialog
-    } else if let Some(dialog) = sidebar::extensions::dialog(state, t) {
-        dialog
     } else if state.export_dialog_collection.is_some() {
         dialogs::export_dialog(state)
     } else if state.sidebar.import_clash.is_some() {
@@ -230,6 +228,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::import_dialog(state)
     } else if state.settings_page.is_some() {
         crate::ui::settings::view(state)
+    } else if let Some(dialog) = sidebar::extensions::dialog(state, t) {
+        dialog
     } else {
         return root;
     };

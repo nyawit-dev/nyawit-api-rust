@@ -410,7 +410,7 @@ fn catalog_ready(
                     ),
                 );
             } else {
-                notice(
+                notify_outside(
                     state,
                     format!("Could not load the extension registry catalog: {error}"),
                 );
@@ -486,39 +486,32 @@ fn defaults_ready(
             notify_corrupt(state, newly_corrupt);
             if let Some(catalog) = catalog {
                 let _ = catalog_ready(state, Ok(Box::new(catalog)));
-                notice(
+                notify_outside(
                     state,
                     "Default extensions downloaded from the nyawit-extensions registry.".to_owned(),
                 );
             } else if registered > 0 {
-                notice(
+                notify_outside(
                     state,
                     "Default extensions restored from disk and enabled.".to_owned(),
                 );
             }
         }
-        Err(error) => notice(
+        Err(error) => notify_outside(
             state,
             format!("Could not download default extensions from the registry: {error}"),
         ),
     }
 }
 
-/// Apply the enabled theme/icon extensions to the real surfaces:
-/// the theme payload becomes the active UI theme (every token
-/// reader, the iced theme and the editors), the icon pack
-/// replaces the folder glyphs. One theme and one icon pack are
-/// active at a time, VS Code style: `prefer` (the extension the
-/// user just switched on or installed) wins, otherwise the
-/// defaults' order decides — Hutan before Siang, so a fresh
-/// install with both defaults enabled paints Hutan — and the
-/// other enabled records of that kind are switched off in the
-/// registry, so a switch never reads Enabled while another pack
-/// is the one painting. A pack whose payload is missing or
-/// invalid is skipped for the next candidate; when `prefer`
-/// itself cannot load, the problem is returned for the caller to
-/// report (and revert the switch). Safe mode counts as off,
-/// through `effective_enabled`.
+/// Apply enabled theme/icon/component extensions to the real surfaces.
+/// Every healthy enabled theme and icon pack stays enabled so all of its
+/// variants remain selectable side-by-side in Settings → Appearance; only
+/// one variant paints at a time (`prefer` wins, then the current active
+/// variant, otherwise defaults order — Hutan before Siang). When `prefer`
+/// itself cannot load, the problem is returned for the caller to report
+/// (and revert the switch). Safe mode counts as off, through
+/// `effective_enabled`.
 /// Why `id`'s payload is corrupt right now, checked against
 /// its record on disk (not the panel's cached map, which may
 /// not have been refreshed since boot).
