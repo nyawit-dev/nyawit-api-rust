@@ -304,6 +304,11 @@ fn run(state: &mut AppState) -> Task<Message> {
             return Task::none();
         }
     };
+    let active_auth = state.active_auth_extensions();
+    let auth_extensions = (!active_auth.is_empty()).then(|| runner::AuthExtensions {
+        extensions_dir: state.data_dir.join("extensions"),
+        active: active_auth,
+    });
     Task::perform(
         async move {
             runner::run_collection(
@@ -316,6 +321,7 @@ fn run(state: &mut AppState) -> Task<Message> {
                 cancel,
                 data_rows,
                 contract,
+                auth_extensions,
             )
             .await
         },

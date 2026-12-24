@@ -355,40 +355,37 @@ impl LoadedAuth {
     }
 }
 
-fn apply_example_auth(
-    extension_enabled: &std::collections::BTreeMap<String, bool>,
-    extension_grants: &std::collections::BTreeMap<String, Vec<String>>,
+/// Sign `model` with every active, enabled, healthy, granted `auth`-capable
+/// extension installed on disk (both `0.1.x` core-WASM and `0.2.x` Component
+/// Model via `load_versioned_auth_from_dir`). Fail-closed: if any extension
+/// fails to load or sign, returns `Err` so the caller cancels the send.
+pub(crate) fn apply_auth_extensions_to_request(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    disk_source: Option<(&std::path::Path, &str)>,
 ) -> Result<(), String> {
-    use crate::ui::sidebar::extensions as ext_ui;
-    if !ext_ui::example_auth_enabled(extension_enabled, extension_grants) {
-        return Ok(());
+    for (id, granted) in active {
+        let extension =
+            nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, granted).map_err(
+                |error| format!("Auth extension {id} failed to load ({error}); nothing was sent"),
+            )?;
+        sign_model_with_loaded_auth(
+            id,
+            &LoadedAuth::Disk(extension),
+            model,
+            scoped_env,
+        )?;
     }
-    let entry =
-        ext_ui::builtin(nyawit_extensions::EXAMPLE_AUTH_ID).expect("enabled implies listed");
-    let granted = ext_ui::granted_permissions(extension_grants, entry).ok_or_else(|| {
-        "Example Auth extension: the recorded grant no longer matches its \
-         permissions; nothing was sent. Approve it again in Extensions panel."
-            .to_owned()
-    })?;
-    let extension = match disk_source {
-        Some((extensions_dir, id)) => {
-            nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, &granted)
-                .map(LoadedAuth::Disk)
-        }
-        None => nyawit_extensions::example_auth_extension(&granted).map(LoadedAuth::Embedded),
-    }
-    .map_err(|error| {
-        format!("Example Auth extension failed to load ({error}); nothing was sent")
-    })?;
-    // Snapshot the resolved form, then drop the borrow: the merge
-    // below mutates the model the resolution borrowed from. The
-    // resolved auth contributes its credential values to the scrub
-    // list and its API-key name to the credential names, so a custom
-    // API-key header/query parameter is redacted whatever it is
-    // called and however its value was supplied.
+    Ok(())
+}
+
+fn sign_model_with_loaded_auth(
+    label: &str,
+    extension: &LoadedAuth,
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+) -> Result<(), String> {
     let (sign_request, resolved_headers, mut secret_values) = {
         let resolved = model.resolve(scoped_env);
         let headers: std::collections::BTreeMap<String, String> = resolved
@@ -473,15 +470,6 @@ fn apply_example_auth(
         };
         (sign_request, headers, secret_values)
     };
-    // Non-secret variables are readable by the guest; secret ones are
-    // marked by name only and their values are handed to the host
-    // solely so it can scrub them out of the request above. The
-    // merged environment already marks every layer's secrets
-    // (environment, collection/folder, `process.env.*`). On top of
-    // that, a credential-named variable the user did not mark, a
-    // disabled-but-present one (substitution still resolves it), and
-    // a plain variable whose value embeds a secret are all treated
-    // as secret here rather than handed to the guest.
     let mut variables = nyawit_extensions::Variables::new();
     if let Some(env) = scoped_env {
         for (name, value) in &env.variables {
@@ -515,8 +503,39 @@ fn apply_example_auth(
     let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
     let response = extension
         .sign_request(&sign_request, &variables, &secret_refs)
-        .map_err(|error| format!("Example Auth extension failed ({error}); nothing was sent"))?;
+        .map_err(|error| format!("Auth extension {label} failed ({error}); nothing was sent"))?;
     merge_guest_headers(model, &resolved_headers, response.headers)
+}
+
+fn apply_example_auth(
+    extension_enabled: &std::collections::BTreeMap<String, bool>,
+    extension_grants: &std::collections::BTreeMap<String, Vec<String>>,
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+    disk_source: Option<(&std::path::Path, &str)>,
+) -> Result<(), String> {
+    use crate::ui::sidebar::extensions as ext_ui;
+    if !ext_ui::example_auth_enabled(extension_enabled, extension_grants) {
+        return Ok(());
+    }
+    let entry =
+        ext_ui::builtin(nyawit_extensions::EXAMPLE_AUTH_ID).expect("enabled implies listed");
+    let granted = ext_ui::granted_permissions(extension_grants, entry).ok_or_else(|| {
+        "Example Auth extension: the recorded grant no longer matches its \
+         permissions; nothing was sent. Approve it again in Extensions panel."
+            .to_owned()
+    })?;
+    let extension = match disk_source {
+        Some((extensions_dir, id)) => {
+            nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, &granted)
+                .map(LoadedAuth::Disk)
+        }
+        None => nyawit_extensions::example_auth_extension(&granted).map(LoadedAuth::Embedded),
+    }
+    .map_err(|error| {
+        format!("Example Auth extension failed to load ({error}); nothing was sent")
+    })?;
+    sign_model_with_loaded_auth(nyawit_extensions::EXAMPLE_AUTH_ID, &extension, model, scoped_env)
 }
 
 /// Merge what the guest set into the model. Echoes of headers that
@@ -877,9 +896,10 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // The example auth extension, when switched on, signs the model
     // that is about to go out (see `apply_example_auth`). Fail-closed:
     // a guest failure cancels the send instead of sending unsigned.
-    // The installed record is authoritative once present, so sync
-    // the switch/grant maps from it right before signing (honouring
-    // safe mode and payload health).
+    // Sign the outgoing request with every active, healthy, granted
+    // `auth`-capable extension (both 0.1.x core-WASM and 0.2.x Component
+    // Model, honouring Safe Mode). When no installed `nyawit.example-auth`
+    // record exists yet, keep the legacy embedded opt-in flow intact.
     let extensions_dir = state.data_dir.join("extensions");
     let auth_record = state
         .extension_ui
@@ -897,16 +917,26 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             healthy,
         );
     }
-    let disk_source = auth_record
-        .as_ref()
-        .map(|record| (extensions_dir.as_path(), record.id.as_str()));
-    if let Err(error) = apply_example_auth(
-        &state.extension_enabled,
-        &state.extension_grants,
-        &mut model,
-        scoped_env.as_ref(),
-        disk_source,
-    ) {
+    let active_auth = state.active_auth_extensions();
+    let sign_result = if !active_auth.is_empty() {
+        apply_auth_extensions_to_request(
+            &extensions_dir,
+            &active_auth,
+            &mut model,
+            scoped_env.as_ref(),
+        )
+    } else if auth_record.is_none() {
+        apply_example_auth(
+            &state.extension_enabled,
+            &state.extension_grants,
+            &mut model,
+            scoped_env.as_ref(),
+            None,
+        )
+    } else {
+        Ok(())
+    };
+    if let Err(error) = sign_result {
         fail_before_sending(state, error);
         return Task::none();
     }

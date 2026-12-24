@@ -16,7 +16,7 @@ use crate::{
 
 mod boot;
 pub(crate) mod lazy;
-mod request_ops;
+pub(crate) mod request_ops;
 mod scripting;
 mod session;
 mod store;
@@ -564,6 +564,45 @@ impl AppState {
             out = defaults.merged_over(&out);
         }
         out
+    }
+
+    /// All installed, enabled (respecting Safe Mode), healthy extensions that
+    /// carry the `auth` capability (either primary `kind` or `capabilities`)
+    /// and whose recorded grant covers every declared permission in their
+    /// manifest on disk. Sorted by id for deterministic signing order.
+    pub(crate) fn active_auth_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        let dir = self.data_dir.join("extensions");
+        let mut active: Vec<(String, Vec<nyawit_extensions::Permission>)> = self
+            .extension_ui
+            .installed
+            .extensions()
+            .iter()
+            .filter(|record| self.extension_ui.installed.effective_enabled(&record.id))
+            .filter_map(|record| {
+                if !nyawit_extensions::check_installed_payload(&dir, record).is_healthy() {
+                    return None;
+                }
+                let manifest = nyawit_extensions::Manifest::from_path(
+                    &dir.join(&record.id).join("extension.toml"),
+                )
+                .ok()?;
+                if !manifest.has_capability(nyawit_extensions::ExtensionKind::Auth) {
+                    return None;
+                }
+                let mut declared = manifest.permissions.clone();
+                let mut granted = record.granted_permissions.clone();
+                declared.sort();
+                granted.sort();
+                if granted != declared {
+                    return None;
+                }
+                Some((record.id.clone(), granted))
+            })
+            .collect();
+        active.sort_by(|a, b| a.0.cmp(&b.0));
+        active
     }
 
     /// The folder a tab's saved request lives in, if it is saved.

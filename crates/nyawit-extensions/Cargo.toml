@@ -34,9 +34,11 @@ wasmtime = { version = "52", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-# Tests build guest modules from WAT text; this never reaches the
-# shipped binary.
+# Tests build guest modules and real Component Model binaries from WAT + WIT;
+# none of these reach the shipped binary.
 wat = "1"
+wit-component = "0.264"
+wit-parser = "0.264"
 
 [lints]
 workspace = true

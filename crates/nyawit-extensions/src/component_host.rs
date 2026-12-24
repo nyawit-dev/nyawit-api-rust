@@ -187,8 +187,10 @@ impl ComponentAuthExtension {
             variables_allowed: self.manifest.has_permission(Permission::VariablesRead),
             limits: StoreLimitsBuilder::new()
                 .memory_size(MAX_COMPONENT_MEMORY_BYTES)
-                .instances(1)
-                .memories(1)
+                // A Component Model binary instantiates shim/fixup core
+                // instances alongside the guest module itself.
+                .instances(8)
+                .memories(2)
                 .build(),
             logs: Vec::new(),
         };

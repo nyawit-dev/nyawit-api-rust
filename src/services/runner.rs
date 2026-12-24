@@ -272,6 +272,13 @@ pub struct CollectionRun {
 /// the run returns), never the global or collection layers, so persisting
 /// the result cannot leak another scope's variables into the active
 /// environment.
+/// Active `auth`-capable extensions passed into the Collection Runner.
+#[derive(Debug, Clone)]
+pub struct AuthExtensions {
+    pub extensions_dir: std::path::PathBuf,
+    pub active: Vec<(String, Vec<nyawit_extensions::Permission>)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_collection(
     transport: ReqwestTransport,
@@ -283,6 +290,7 @@ pub async fn run_collection(
     cancel: CancellationToken,
     data_rows: Vec<DataRow>,
     contract: Option<OpenApiContract>,
+    auth_extensions: Option<AuthExtensions>,
 ) -> CollectionRun {
     let mut env = env;
     let mut outcomes = Vec::new();
@@ -442,6 +450,35 @@ pub async fn run_collection(
                         .collect(),
                     ..Default::default()
                 };
+                let mut request = request;
+                if let Some(auth) = &auth_extensions
+                    && let Err(error) = crate::app::request_ops::apply_auth_extensions_to_request(
+                        &auth.extensions_dir,
+                        &auth.active,
+                        &mut request,
+                        scoped.as_ref(),
+                    )
+                {
+                    outcomes.push(RunOutcome {
+                        iteration,
+                        name: request.name.clone(),
+                        method: request.method.as_str().to_owned(),
+                        url: redact_url(&request.url),
+                        status: 0,
+                        duration_ms: 0,
+                        attempts: 1,
+                        passed: false,
+                        error: Some(error),
+                        tests: Vec::new(),
+                        assertions: Vec::new(),
+                        skipped: false,
+                        contract_violations: Vec::new(),
+                    });
+                    at = cursor
+                        .advance(index, &Default::default())
+                        .unwrap_or(None);
+                    continue;
+                }
                 let run = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => None,
@@ -1295,6 +1332,7 @@ mod tests {
             CancellationToken::new(),
             rows,
             None,
+            None,
         )
         .await;
 
@@ -1388,6 +1426,7 @@ mod tests {
             Duration::from_secs(5),
             CancellationToken::new(),
             Vec::new(),
+            None,
             None,
         )
         .await;
@@ -1527,6 +1566,7 @@ mod tests {
             CancellationToken::new(),
             Vec::new(),
             Some(contract),
+            None,
         )
         .await;
 
@@ -1551,5 +1591,103 @@ mod tests {
         assert_eq!(report[0]["results"][1]["status"], "skipped");
         assert!(write_junit_report(&run.outcomes).contains("<skipped/>"));
         assert!(write_html_report(&run.outcomes).contains("SKIP"));
+    }
+
+    #[tokio::test]
+    async fn run_collection_signs_requests_with_disk_auth_extension_and_fails_closed() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let dir = crate::test_support::TempDir::new("runner-auth-ext");
+        let ext_id = nyawit_extensions::EXAMPLE_AUTH_ID;
+        let ext_dir = dir.path().join(ext_id);
+        std::fs::create_dir_all(&ext_dir).expect("ext dir");
+        std::fs::write(
+            ext_dir.join("extension.toml"),
+            include_str!("../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"),
+        )
+        .expect("manifest");
+        std::fs::write(
+            ext_dir.join("example_auth.wasm"),
+            nyawit_extensions::example_auth_wasm(),
+        )
+        .expect("wasm");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                tx.send(String::from_utf8_lossy(&buf[..n]).into_owned()).ok();
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            }
+        });
+
+        let collection = nyawit_core::domain::collection::Collection::new("Demo".into());
+        let mut request = nyawit_core::domain::collection::SavedRequest::new_in(
+            collection.id.clone(),
+            "Signed".into(),
+        );
+        request.url = format!("http://{addr}/hello");
+        let imported = ImportedCollection {
+            collection,
+            groups: Vec::new(),
+            requests: vec![request],
+        };
+        let auth = AuthExtensions {
+            extensions_dir: dir.path().to_path_buf(),
+            active: vec![(
+                ext_id.to_owned(),
+                vec![
+                    nyawit_extensions::Permission::AuthSign,
+                    nyawit_extensions::Permission::VariablesRead,
+                ],
+            )],
+        };
+
+        let run = run_collection(
+            ReqwestTransport::new(reqwest::Client::new()),
+            vec![imported.clone()],
+            &Scripts::default(),
+            None,
+            None,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+            Vec::new(),
+            None,
+            Some(auth.clone()),
+        )
+        .await;
+        server.join().expect("server thread");
+        assert!(run.outcomes[0].passed, "{:?}", run.outcomes);
+        let raw = rx.recv().expect("received request").to_ascii_lowercase();
+        assert!(raw.contains("x-nyawit-signature:"), "unsigned request: {raw}");
+
+        // Corrupting the WASM file must fail closed (no unsigned send).
+        std::fs::write(ext_dir.join("example_auth.wasm"), b"broken").expect("corrupt wasm");
+        let failed = run_collection(
+            ReqwestTransport::new(reqwest::Client::new()),
+            vec![imported],
+            &Scripts::default(),
+            None,
+            None,
+            Duration::from_secs(5),
+            CancellationToken::new(),
+            Vec::new(),
+            None,
+            Some(auth),
+        )
+        .await;
+        assert!(!failed.outcomes[0].passed);
+        assert!(
+            failed.outcomes[0]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("failed to load")),
+            "{:?}",
+            failed.outcomes[0]
+        );
     }
 }

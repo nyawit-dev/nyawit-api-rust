@@ -1,10 +1,15 @@
 # Standar Ekstensi Nyawit API / Nyawit API Extension Standard
 
-Status: standar resmi v0.1, branch `feature-experimental`. Dokumen ini
-pedoman wajib pengembang ekstensi Nyawit API. Kata **wajib**, **dilarang**,
-dan **sebaiknya** dipakai dalam arti normatif. Rencana pengembangan ada di
-[EXTENSIONS-WASM-PLAN.md](EXTENSIONS-WASM-PLAN.md); bila keduanya berbeda,
-dokumen ini yang berlaku untuk pembuat ekstensi.
+Status: standar resmi v0.2 (mendukung dual-versi `0.1.x` core-WASM dan
+`0.2.x` WebAssembly Component Model), branch `feature-experimental`.
+Dokumen ini pedoman wajib pengembang ekstensi Nyawit API. Kata **wajib**,
+**dilarang**, dan **sebaiknya** dipakai dalam arti normatif. Rencana
+pengembangan ada di [EXTENSIONS-WASM-PLAN.md](EXTENSIONS-WASM-PLAN.md),
+audit kesetaraan Zed di
+[EXTENSIONS-ZED-CASE-AUDIT.md](EXTENSIONS-ZED-CASE-AUDIT.md), dan peta
+kesenjangan VS Code di
+[EXTENSIONS-VSCODE-GAP-ANALYSIS.md](EXTENSIONS-VSCODE-GAP-ANALYSIS.md);
+bila keduanya berbeda, dokumen ini yang berlaku untuk pembuat ekstensi.
 
 ## 1. Prinsip
 
@@ -25,8 +30,9 @@ dokumen ini yang berlaku untuk pembuat ekstensi.
 
 ## 2. Kategori ekstensi
 
-Satu ekstensi menyatakan satu kategori utama di manifest (`kind`), boleh
-menyumbang kategori data tambahan.
+Satu ekstensi menyatakan kategori utama di manifest (`kind`) dan, ala Zed,
+boleh menambahkan kapabilitas tambahan di `capabilities = [...]` dalam satu
+paket yang sama (mis. `kind = "theme"`, `capabilities = ["icons", "snippets", "auth"]`).
 
 | `kind` | Isi | Kode WASM | Izin khas |
 | --- | --- | --- | --- |
@@ -64,20 +70,45 @@ Aplikasi memeriksa checksum sebelum ekstrak.
 
 ## 4. Manifest `extension.toml`
 
+Contoh valid (lolos `#[serde(deny_unknown_fields)]` pada `Manifest::from_toml`):
+
 ```toml
 id = "nyawit.example-auth"
 name = "Example Auth"
 version = "0.1.0"
-api-version = "0.1.0"
+api-version = "0.2.0"
 kind = "auth"
 description = "Tanda tangan request contoh untuk perusahaan."
 author = "Nyawit Dev"
 license = "MIT"
-target-apps = ["nyawit-api"]
-standard = "nyawit-api"
-standard-version = "0.1"
 permissions = ["auth.sign", "variables.read"]
+entry = "example_auth.wasm"
 ```
+
+Contoh paket multi-kapabilitas ala Zed:
+
+```toml
+id = "dev.contoh.bundle"
+name = "Contoh Bundle"
+version = "0.1.0"
+api-version = "0.2.0"
+kind = "theme"
+capabilities = ["icons", "snippets", "auth"]
+description = "Satu paket berisi tema, ikon, snippet, dan signer auth."
+author = "Contoh Dev"
+license = "MIT"
+permissions = ["auth.sign", "variables.read"]
+entry = "bundle.wasm"
+themes = ["themes/dark.json"]
+icon-themes = ["icons/pack.json"]
+snippets = "snippets/api.json"
+```
+
+> *Catatan implementasi:* `target-apps`, `standard`, dan `standard-version`
+> saat ini hidup di metadata katalog registry (`index.json`), **belum** di
+> `extension.toml` (`Manifest` memakai `deny_unknown_fields`). Jangan
+> tambahkan ketiga field tersebut ke `extension.toml` sebelum versi manifest
+> berikutnya membukanya.
 
 Aturan:
 
@@ -87,25 +118,33 @@ Aturan:
 - `version` wajib SemVer. Naik mayor untuk perubahan perilaku yang
   mematahkan, minor untuk fitur, patch untuk perbaikan.
 - `api-version` wajib menyatakan versi kontrak WIT yang dipakai (§6).
-  Ejaan lama `api_version` diterima host sebagai alias; penulisan baru
-  wajib `api-version`.
+  Host saat ini mendukung **`0.1.x`** (legacy core-WASM) dan **`0.2.x`**
+  (WebAssembly Component Model). Ejaan lama `api_version` diterima host
+  sebagai alias; penulisan baru wajib `api-version`.
 - `author` dan `description` wajib terisi; `license` wajib identifier
   SPDX yang jelas (ekspresi `AND`/`OR` diterima) dan file `LICENSE`
   wajib disertakan dalam paket.
-- `entry` wajib dinyatakan untuk kategori berkode (semua kecuali
+- `capabilities` (opsional) menambahkan kategori ekstra di luar `kind`.
+  Path payload data opsional dapat dinyatakan lewat `themes` (default
+  `["theme.json"]`), `icon-themes` (default `["icons.json"]`), dan
+  `snippets` (default `"snippets.json"`). Semua path wajib relatif di dalam
+  folder ekstensi tanpa `..` atau root absolut.
+- `entry` wajib dinyatakan bila **salah satu** kapabilitas (`kind` atau
+  `capabilities`) adalah kategori berkode (semua kecuali
   `theme`/`icons`/`snippets`, dan `component` yang boleh data): path
   relatif di dalam folder ekstensi menunjuk file `.wasm`.
 - `permissions` wajib menyatakan **semua** izin yang dipakai, tidak lebih.
   Minta izin sekecil mungkin; review registry menolak izin berlebihan.
-  Izin duplikat ditolak, dan izin di luar baris kategori pada matriks
-  kind–izin ditolak host: `theme`/`icons`/`snippets`/`codegen` tanpa
-  izin; `dynamic-variable` hanya `variables.read`; `auth` wajib
-  `auth.sign` plus boleh `variables.read`; `transform`/`exporter`
-  `collections.read` (+`variables.read`); `importer`
-  `collections.write` (+`variables.read`); `integration` wajib
-  `network` (+`collections.read`/`variables.read`); `ui` wajib
-  `ui.panel` (+`variables.read`); `protocol` wajib `network`
-  (+`variables.read`); `component` wajib `ui.component`.
+  Izin duplikat ditolak, dan izin harus berada di **union** baris kategori
+  dari `kind` + `capabilities` pada matriks kind–izin, sementara setiap
+  izin wajib dari setiap kapabilitas yang dideklarasikan harus tercantum:
+  `theme`/`icons`/`snippets`/`codegen` tanpa izin; `dynamic-variable` hanya
+  `variables.read`; `auth` wajib `auth.sign` plus boleh `variables.read`;
+  `transform`/`exporter` `collections.read` (+`variables.read`); `importer`
+  `collections.write` (+`variables.read`); `integration` wajib `network`
+  (+`collections.read`/`variables.read`); `ui` wajib `ui.panel`
+  (+`variables.read`); `protocol` wajib `network` (+`variables.read`);
+  `component` wajib `ui.component`.
 - Nama dan deskripsi tidak boleh meniru ekstensi/aplikasi lain secara
   menyesatkan, dan tidak boleh memakai nama "Nyawit" kecuali ekstensi
   resmi Nyawit Dev.
@@ -174,39 +213,53 @@ Aturan sandbox, tanpa kecuali:
 
 ## 6. Kontrak WIT dan versi API
 
-- Kontrak host–guest adalah **WIT (WebAssembly Interface Types)**,
-  definisi di `crates/nyawit-extensions/wit/since_v0.1.0/`, satu folder
-  per versi API, meniru Zed.
-- Target kompilasi ekstensi kode: `wasm32-unknown-unknown` untuk ABI inti
-  v0.1 (export `memory`, `alloc`, dan hook kategori), bergerak ke
-  `wasm32-wasip2` Component Model pada versi API berikutnya. Pembuat
-  ekstensi mengikuti target yang dinyatakan versi API-nya.
+- Kontrak host–guest adalah **WIT (WebAssembly Interface Types)**, satu
+  folder per versi API di `crates/nyawit-extensions/wit/`, meniru Zed:
+  - `wit/since_v0.1.0/nyawit.wit` — kontrak **ABI inti (legacy)**, dijalankan
+    oleh `src/host.rs` (`AuthExtension`).
+  - `wit/since_v0.2.0/nyawit.wit` — kontrak **WebAssembly Component Model**,
+    dijalankan oleh `src/component_host.rs` (`ComponentAuthExtension`).
+- Dispatcher `VersionedAuthExtension` (`load_versioned_auth_from_dir`)
+  memilih host/linker secara otomatis berdasarkan `api-version` manifest;
+  modul `0.1.x` dimuat sebagai core module (`\0asm\x01\0\0\0`), modul
+  `0.2.x` dimuat sebagai Component (`\0asm\x0d\0\x01\0`). Versi di luar
+  `0.1.x` / `0.2.x` ditolak (`UnsupportedApiVersion`).
+- Target kompilasi ekstensi kode:
+  - `api-version = "0.1.x"`: `wasm32-unknown-unknown` (export `memory`,
+    `alloc`, dan `sign_request` JSON).
+  - `api-version = "0.2.x"`: `wasm32-wasip2` / Component Model (disusun
+    dengan SDK `crates/nyawit-extension-api`, trait `Extension`, dan macro
+    `register_extension!`, **tanpa import WASI**).
 - Menambah hook/tipe baru boleh di versi minor API. Mengubah atau
   menghapus yang sudah terbit dilarang; buat versi API baru dan dukung
   versi lama minimal dua rilis aplikasi.
 - Hook yang tidak diisi memakai perilaku default kosong; ekstensi hanya
   mengisi hook kategorinya.
 - Input/output hook adalah data terstruktur (JSON pada ABI inti v0.1,
-  tipe WIT pada Component Model). Ekstensi dilarang mengandalkan format
-  internal aplikasi di luar kontrak.
+  tipe WIT bertipe kuat pada Component Model v0.2). Ekstensi dilarang
+  mengandalkan format internal aplikasi di luar kontrak.
 
-Hook v0.1:
+Hook yang direncanakan / aktif:
 
-| Hook | Kategori | Kontrak |
-| --- | --- | --- |
-| `sign-request` | `auth` | `{method,url,headers}` → `{headers}` |
-| `dynamic-variable` | `dynamic-variable` | `{name,args}` → `{value}` |
-| `transform-request` | `transform` | request → request |
-| `transform-response` | `transform` | response → response |
-| `validate` | `transform` | response → daftar hasil assertion |
-| `import` / `export` | `importer`/`exporter` | bytes ↔ collection |
-| `generate` | `codegen` | request → kode |
-| `on-run-finished` | `integration` | hasil runner → — |
-| `render-panel` / `on-ui-event` | `ui` | pohon komponen deklaratif ↔ event |
+| Hook | Kategori | Status Host | Kontrak |
+| --- | --- | --- | --- |
+| `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`) | `{method,url,headers}` → `{headers}` |
+| `dynamic-variable` | `dynamic-variable` | Rencana | `{name,args}` → `{value}` |
+| `transform-request` | `transform` | Rencana | request → request |
+| `transform-response` | `transform` | Rencana | response → response |
+| `validate` | `transform` | Rencana | response → daftar hasil assertion |
+| `import` / `export` | `importer`/`exporter` | Rencana | bytes ↔ collection |
+| `generate` | `codegen` | Rencana | request → kode |
+| `on-run-finished` | `integration` | Rencana | hasil runner → — |
+| `render-panel` / `on-ui-event` | `ui` | Rencana | pohon komponen deklaratif ↔ event |
 
-Host API v0.1: `get-variable` (non-secret saja), `log`. Host API jaringan,
-key-value store per ekstensi, dan HTTP berdaftar host masuk versi API
-berikutnya sesuai rencana tahap.
+Host API yang aktif:
+- `v0.1.0`: `env.get_variable` (non-secret saja, dibatasi `variables.read`).
+- `v0.2.0`: `host.get-variable` (non-secret saja, dibatasi `variables.read`)
+  dan `host.log(level, message)`.
+
+Host API jaringan berdaftar host, key-value store per ekstensi, dan
+collections scoped masuk versi API berikutnya sesuai rencana tahap.
 
 ## 7. Tema, ikon, snippet (data saja)
 
@@ -284,14 +337,22 @@ Meniru Zed:
 6. Update yang menambah izin, mengganti publisher, atau menurunkan versi
    API ditolak sampai user menyetujui ulang.
 
-## 13. Contoh minimal
+## 13. Contoh minimal dan SDK
 
-Ekstensi auth resmi contoh ada di `examples/extensions/example-auth/`:
-manifest `nyawit.example-auth`, izin `auth.sign` + `variables.read`,
-hook `sign-request` menambah header tanda tangan dari method dan URL,
-membaca variabel non-secret lewat host API, dan tidak pernah melihat
-secret. Ekstensi bawaan tema/ikon/snippet ada di crate
-`nyawit-extensions` sebagai contoh kategori data.
+- Guest SDK resmi: `crates/nyawit-extension-api` (trait `Extension` dengan
+  default impl, macro `register_extension!`, dan salinan WIT `since_v0.2.0`).
+- Ekstensi auth contoh v0.1 (core-WASM):
+  `crates/nyawit-extensions/examples/extensions/example-auth/`
+  (manifest `nyawit.example-auth`, izin `auth.sign` + `variables.read`,
+  hook `sign-request` menambah header tanda tangan dari method dan URL,
+  membaca variabel non-secret lewat host API, dan tidak pernah melihat
+  secret).
+- Ekstensi default tema, ikon, snippet, dan auth diunduh dari repo
+  registry resmi `nyawit-dev/nyawit-extensions` (tidak lagi dibundel di
+  dalam crate aplikasi).
+- Saat Safe Mode aktif (toggle UI atau flag CLI `--safe-mode`) atau payload
+  terdeteksi corrupt oleh health check, eksekusi `auth` (dan seluruh
+  ekstensi pihak ketiga) wajib berhenti.
 
 ## 14. Perubahan standar ini
 
@@ -360,7 +421,7 @@ ditolak registry dan dinonaktifkan aplikasi.
 - Kontrak terbit tidak diubah/dihapus; perubahan mematahkan berarti versi
   API baru, versi lama didukung minimal dua rilis aplikasi.
 - Target kompilasi mengikuti versi API (`wasm32-unknown-unknown` ABI inti
-  v0.1, `wasm32-wasip2` Component Model berikutnya).
+  `0.1.x`, `wasm32-wasip2` Component Model `0.2.x` tanpa import WASI).
 
 ### 15.7 Yang dilarang
 
@@ -476,9 +537,19 @@ Bagian ini mengikat sejak standar v0.1 lanjutan (keputusan Tuan
 
 ## 21. Store, pilih versi, install, dan siklus hidup
 
-Bagian ini mengikat dan memperbarui §12/§16–§20 bila berbeda. Contoh
-format katalognya ada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`);
-contoh itu bukan store live dan paket/tanda tangannya placeholder.
+Bagian ini mengikat dan memperbarui §12/§16–§20 bila berbeda. Format
+katalog live berada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`).
+
+> *Status implementasi §21:* Store resmi dengan kunci Ed25519 terpaku
+> (`nyawit-dev-2026`), verifikasi SHA-256 + Ed25519 sebelum download,
+> tar hardening, offline `CatalogCache`, fetch katalog store kustom
+> (unverified, checksum saja), health check + Repair, auto-update resmi
+> 6 jam, dev/local extension, Safe Mode UI + CLI `--safe-mode`, dan
+> pembersihan staging yatim **sudah aktif**. Item berikut masih **target
+> standar berikutnya**: deskriptor `Add Store` + Ed25519 key pinning untuk
+> store kustom, `schema-version`/expiry/key revocation pada index, channel
+> `beta`, `min-app-versions`, rollback offline tanpa download ulang, serta
+> laporan bug otomatis terisi di halaman detail.
 
 ### 21.1 Add Store
 
