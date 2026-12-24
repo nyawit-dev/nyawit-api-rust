@@ -20,28 +20,14 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);
-            // Picking a built-in theme is the explicit choice
-            // over a theme extension: its switch goes off, so
-            // the panel and the window never disagree.
-            let theme_extensions: Vec<String> = state
-                .extension_ui
-                .installed
-                .extensions()
-                .iter()
-                .filter(|record| {
-                    record.kind == nyawit_extensions::ExtensionKind::Theme && record.enabled
-                })
-                .map(|record| record.id.clone())
-                .collect();
-            for id in theme_extensions {
-                let _ = state.extension_ui.set_installed_enabled(&id, false);
-            }
+            // Picking a built-in theme only clears the active theme variant;
+            // theme extension packages stay enabled so all of their variants
+            // remain selectable right here in Settings -> Appearance.
+            state.extension_ui.active_theme = None;
             crate::ui::theme::Palette::clear_extension_theme();
             for tab in &mut state.tabs.tabs {
                 tab.sync_editor_themes();
             }
-            // The Git diff editors live outside the tabs; they follow
-            // the theme too (Docs is inside sync_editor_themes).
             if let Some(diff) = &mut state.git_diff {
                 if let Some(editor) = &mut diff.before {
                     editor.sync_theme();
@@ -51,6 +37,47 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 }
             }
         }
+        SettingsMsg::ExtensionThemeSelected { extension_id, path } => {
+            if let Some((_, _, name, payload)) = state
+                .extension_ui
+                .available_themes
+                .iter()
+                .find(|(id, p, _, _)| id == &extension_id && p == &path)
+                .cloned()
+            {
+                state.extension_ui.active_theme = Some((extension_id.clone(), path));
+                crate::ui::theme::Palette::set_extension_theme(&extension_id, &name, &payload);
+                for tab in &mut state.tabs.tabs {
+                    tab.sync_editor_themes();
+                }
+                if let Some(diff) = &mut state.git_diff {
+                    if let Some(editor) = &mut diff.before {
+                        editor.sync_theme();
+                    }
+                    if let Some(editor) = &mut diff.after {
+                        editor.sync_theme();
+                    }
+                }
+            }
+        }
+        SettingsMsg::ExtensionIconsSelected(selection) => match selection {
+            Some((extension_id, path)) => {
+                if let Some((_, _, _, pack)) = state
+                    .extension_ui
+                    .available_icons
+                    .iter()
+                    .find(|(id, p, _, _)| id == &extension_id && p == &path)
+                    .cloned()
+                {
+                    state.extension_ui.active_icons = Some((extension_id.clone(), path));
+                    crate::ui::icons::set_extension_icons(&extension_id, pack);
+                }
+            }
+            None => {
+                state.extension_ui.active_icons = None;
+                crate::ui::icons::clear_extension_icons();
+            }
+        },
         SettingsMsg::LayoutDirectionToggled => {
             state.horizontal_layout = !state.horizontal_layout;
             // Switching orientation only re-arranges the panes

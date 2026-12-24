@@ -789,7 +789,20 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         RequestTab::Body => {
             request::body::view(tab, &settings, t, state.window_prefs.graphql_query_height)
         }
-        RequestTab::Auth => request::auth::view(tab, &settings, t),
+        RequestTab::Auth => {
+            let active_auth: Vec<String> = state
+                .extension_ui
+                .installed
+                .extensions()
+                .iter()
+                .filter(|r| {
+                    r.kind == nyawit_extensions::ExtensionKind::Auth
+                        && state.extension_ui.installed.effective_enabled(&r.id)
+                })
+                .map(|r| r.name.clone())
+                .collect();
+            request::auth::view(tab, &settings, &active_auth, t)
+        }
         RequestTab::Assert => request::assert::view(tab, t),
         RequestTab::Scripts => request::scripts::view(
             tab,

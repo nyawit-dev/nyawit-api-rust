@@ -534,14 +534,13 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
     let dir = state.data_dir.join("extensions");
     let mut problem = None;
 
-    // Theme.
+    // Theme: collect EVERY variant from EVERY enabled healthy `theme` pack
+    // so Settings -> Appearance -> Theme displays them all side-by-side
+    // without disabling other theme packs.
     let before = crate::ui::theme::Palette::extension_theme_id();
-    let mut applied_theme = None;
+    let mut available_themes: Vec<(String, String, String, nyawit_extensions::ThemePayload)> =
+        Vec::new();
     for id in active_candidates(state, ExtensionKind::Theme, prefer) {
-        // A corrupt pack stays off its surface until repaired,
-        // even when its payload would still parse (a version or
-        // permission mismatch, a symlinked payload): painting
-        // it would make the Corrupt chip a lie.
         if let Some(reason) = corrupt_reason(state, &dir, &id) {
             if prefer == Some(id.as_str()) {
                 problem = Some(format!(
@@ -550,11 +549,23 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             }
             continue;
         }
-        match nyawit_extensions::load_theme(&dir, &id) {
-            Ok((manifest, payload)) => {
-                crate::ui::theme::Palette::set_extension_theme(&id, &manifest.name, &payload);
-                applied_theme = Some(id);
-                break;
+        match nyawit_extensions::load_all_themes(&dir, &id) {
+            Ok(variants) => {
+                let multi = variants.len() > 1;
+                for (manifest, rel_path, payload) in variants {
+                    let display = payload.name.clone().unwrap_or_else(|| {
+                        if multi {
+                            let stem = std::path::Path::new(&rel_path)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(&rel_path);
+                            format!("{} — {stem}", manifest.name)
+                        } else {
+                            manifest.name.clone()
+                        }
+                    });
+                    available_themes.push((id.clone(), rel_path, display, payload));
+                }
             }
             Err(error) => {
                 if prefer == Some(id.as_str()) {
@@ -563,15 +574,41 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             }
         }
     }
-    if applied_theme.is_none() {
+    let chosen_theme = if let Some(pref_id) = prefer {
+        available_themes
+            .iter()
+            .find(|(id, _, _, _)| id == pref_id)
+            .cloned()
+            .or_else(|| {
+                state
+                    .extension_ui
+                    .active_theme
+                    .as_ref()
+                    .and_then(|(eid, epath)| {
+                        available_themes
+                            .iter()
+                            .find(|(id, p, _, _)| id == eid && p == epath)
+                            .cloned()
+                    })
+            })
+    } else if let Some((eid, epath)) = state.extension_ui.active_theme.as_ref() {
+        available_themes
+            .iter()
+            .find(|(id, p, _, _)| id == eid && p == epath)
+            .cloned()
+            .or_else(|| available_themes.first().cloned())
+    } else {
+        available_themes.first().cloned()
+    };
+    state.extension_ui.available_themes = available_themes;
+    if let Some((id, path, name, payload)) = chosen_theme {
+        state.extension_ui.active_theme = Some((id.clone(), path));
+        crate::ui::theme::Palette::set_extension_theme(&id, &name, &payload);
+    } else {
+        state.extension_ui.active_theme = None;
         crate::ui::theme::Palette::clear_extension_theme();
     }
-    if applied_theme.is_some() {
-        disable_others(state, ExtensionKind::Theme, applied_theme.as_deref());
-    }
     if crate::ui::theme::Palette::extension_theme_id() != before {
-        // Editors take their colours at construction/sync, like a
-        // built-in theme change in Settings.
         for tab in &mut state.tabs.tabs {
             tab.sync_editor_themes();
         }
@@ -585,8 +622,9 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
         }
     }
 
-    // Icons.
-    let mut applied_icons = None;
+    // Icons: collect EVERY variant from EVERY enabled healthy `icons` pack.
+    let mut available_icons: Vec<(String, String, String, nyawit_extensions::IconPack)> =
+        Vec::new();
     for id in active_candidates(state, ExtensionKind::Icons, prefer) {
         if let Some(reason) = corrupt_reason(state, &dir, &id) {
             if prefer == Some(id.as_str()) {
@@ -596,11 +634,23 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             }
             continue;
         }
-        match nyawit_extensions::load_icons(&dir, &id) {
-            Ok((_manifest, pack)) => {
-                crate::ui::icons::set_extension_icons(&id, pack);
-                applied_icons = Some(id);
-                break;
+        match nyawit_extensions::load_all_icon_packs(&dir, &id) {
+            Ok(variants) => {
+                let multi = variants.len() > 1;
+                for (manifest, rel_path, pack) in variants {
+                    let display = pack.name.clone().unwrap_or_else(|| {
+                        if multi {
+                            let stem = std::path::Path::new(&rel_path)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(&rel_path);
+                            format!("{} — {stem}", manifest.name)
+                        } else {
+                            manifest.name.clone()
+                        }
+                    });
+                    available_icons.push((id.clone(), rel_path, display, pack));
+                }
             }
             Err(error) => {
                 if prefer == Some(id.as_str()) {
@@ -609,11 +659,39 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             }
         }
     }
-    if applied_icons.is_none() {
+    let chosen_icons = if let Some(pref_id) = prefer {
+        available_icons
+            .iter()
+            .find(|(id, _, _, _)| id == pref_id)
+            .cloned()
+            .or_else(|| {
+                state
+                    .extension_ui
+                    .active_icons
+                    .as_ref()
+                    .and_then(|(eid, epath)| {
+                        available_icons
+                            .iter()
+                            .find(|(id, p, _, _)| id == eid && p == epath)
+                            .cloned()
+                    })
+            })
+    } else if let Some((eid, epath)) = state.extension_ui.active_icons.as_ref() {
+        available_icons
+            .iter()
+            .find(|(id, p, _, _)| id == eid && p == epath)
+            .cloned()
+            .or_else(|| available_icons.first().cloned())
+    } else {
+        available_icons.first().cloned()
+    };
+    state.extension_ui.available_icons = available_icons;
+    if let Some((id, path, _name, pack)) = chosen_icons {
+        state.extension_ui.active_icons = Some((id.clone(), path));
+        crate::ui::icons::set_extension_icons(&id, pack);
+    } else {
+        state.extension_ui.active_icons = None;
         crate::ui::icons::clear_extension_icons();
-    }
-    if applied_icons.is_some() {
-        disable_others(state, ExtensionKind::Icons, applied_icons.as_deref());
     }
 
     problem
@@ -660,26 +738,6 @@ fn candidate_rank(id: &str, prefer: Option<&str>) -> (usize, String) {
         3
     };
     (rank, id.to_owned())
-}
-
-/// Switch off every enabled record of `kind` except `keep`, so
-/// the panel's switches match the pack actually applied.
-fn disable_others(
-    state: &mut AppState,
-    kind: nyawit_extensions::ExtensionKind,
-    keep: Option<&str>,
-) {
-    let others: Vec<String> = state
-        .extension_ui
-        .installed
-        .extensions()
-        .iter()
-        .filter(|record| record.kind == kind && record.enabled && Some(record.id.as_str()) != keep)
-        .map(|record| record.id.clone())
-        .collect();
-    for id in others {
-        let _ = state.extension_ui.set_installed_enabled(&id, false);
-    }
 }
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Message> {

@@ -2003,6 +2003,13 @@ pub enum SettingsMsg {
     PageSelected(crate::ui::settings::Page),
     Closed,
     ThemeChanged(usize),
+    /// Select a specific theme variant contributed by an enabled `theme` extension.
+    ExtensionThemeSelected {
+        extension_id: String,
+        path: String,
+    },
+    /// Select an icon theme variant contributed by an enabled `icons` extension (`None` = built-in).
+    ExtensionIconsSelected(Option<(String, String)>),
     LayoutDirectionToggled,
     /// Postman's "always open request in new tab": a sidebar click
     /// opens a second tab instead of focusing the open one.

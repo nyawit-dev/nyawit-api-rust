@@ -540,6 +540,22 @@ pub(crate) struct ExtUiState {
     /// User-configured values for extension-contributed `[[settings]]`,
     /// keyed by `extension_id -> setting_key -> value`. Persisted in session.
     pub settings_values: BTreeMap<String, BTreeMap<String, String>>,
+    /// Active theme variant chosen in Settings -> Appearance:
+    /// `(extension_id, relative_theme_path)`. `None` means the built-in theme
+    /// (`AppState::theme_idx`) is active. Persisted in session.
+    pub active_theme: Option<(String, String)>,
+    /// Active icon pack variant chosen in Settings -> Appearance:
+    /// `(extension_id, relative_icons_path)`. `None` means built-in icons.
+    /// Persisted in session.
+    pub active_icons: Option<(String, String)>,
+    /// All theme variants contributed by enabled, healthy `theme` extensions
+    /// (populated by `apply_data_extensions`, never persisted):
+    /// `(extension_id, rel_path, display_name, payload)`.
+    pub available_themes: Vec<(String, String, String, nyawit_extensions::ThemePayload)>,
+    /// All icon pack variants contributed by enabled, healthy `icons`
+    /// extensions (populated by `apply_data_extensions`, never persisted):
+    /// `(extension_id, rel_path, display_name, pack)`.
+    pub available_icons: Vec<(String, String, String, nyawit_extensions::IconPack)>,
 }
 
 /// Whether store catalogs have been fetched this session.
@@ -573,6 +589,10 @@ impl Default for ExtUiState {
             maintenance_plans: BTreeMap::new(),
             downloads_in_flight: BTreeSet::new(),
             settings_values: BTreeMap::new(),
+            active_theme: None,
+            active_icons: None,
+            available_themes: Vec::new(),
+            available_icons: Vec::new(),
         }
     }
 }
@@ -588,6 +608,8 @@ impl ExtUiState {
             && self.auto_update_last_check_unix.is_none()
             && self.notified_updates.is_empty()
             && self.settings_values.is_empty()
+            && self.active_theme.is_none()
+            && self.active_icons.is_none()
     }
 
     pub fn store(&self, id: &str) -> Option<&Store> {
@@ -884,6 +906,10 @@ impl ExtUiState {
             maintenance_plans: BTreeMap::new(),
             downloads_in_flight: BTreeSet::new(),
             settings_values: self.settings_values,
+            active_theme: self.active_theme,
+            active_icons: self.active_icons,
+            available_themes: Vec::new(),
+            available_icons: Vec::new(),
         }
     }
 
@@ -1248,7 +1274,7 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 impl serde::Serialize for ExtUiState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("ExtUiState", 6)?;
+        let mut state = serializer.serialize_struct("ExtUiState", 8)?;
         state.serialize_field("stores", &self.stores)?;
         state.serialize_field("catalogs", &self.catalogs)?;
         state.serialize_field("installed", &self.installed)?;
@@ -1263,6 +1289,8 @@ impl serde::Serialize for ExtUiState {
             .collect();
         state.serialize_field("notified_updates", &notified)?;
         state.serialize_field("settings_values", &self.settings_values)?;
+        state.serialize_field("active_theme", &self.active_theme)?;
+        state.serialize_field("active_icons", &self.active_icons)?;
         state.end()
     }
 }
@@ -1374,6 +1402,14 @@ impl ExtUiState {
                 }
             }
         }
+        state.active_theme = object
+            .get("active_theme")
+            .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
+            .flatten();
+        state.active_icons = object
+            .get("active_icons")
+            .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
+            .flatten();
         state.sanitized()
     }
 }

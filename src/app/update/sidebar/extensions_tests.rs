@@ -456,8 +456,8 @@ fn theme_and_icon_defaults_apply_and_toggle() {
         r#"{"view_box":"0 0 24 24","icons":[{"name":"folder","path":"M3 5a2 2 0 0 1 2-2h4l2 2h8z"}]}"#,
     );
 
-    // Defaults enabled: Hutan paints (Siang's switch goes off
-    // — one theme at a time), the icon pack is active.
+    // Defaults enabled: both Hutan AND Siang stay enabled so all variants
+    // appear in Settings -> Appearance -> Theme; Hutan wins initially.
     assert!(apply_data_extensions(&mut state, None).is_none());
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
@@ -465,19 +465,24 @@ fn theme_and_icon_defaults_apply_and_toggle() {
     );
     assert!(state.tokens().dark);
     assert!(
-        !state
+        state
             .extension_ui
             .installed(nyawit_extensions::THEME_SIANG_ID)
             .expect("siang record")
             .enabled,
-        "one active theme: the other default reads Disabled"
+        "theme packs stay enabled simultaneously so Settings -> Appearance lists every variant"
     );
+    assert_eq!(state.extension_ui.available_themes.len(), 2);
     assert_eq!(
         crate::ui::icons::extension_icons_id().as_deref(),
         Some(nyawit_extensions::ICONS_DASAR_ID)
     );
 
-    // Switching Siang on replaces Hutan everywhere.
+    // Switching Siang off then on selects Siang without disabling Hutan.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+    );
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
@@ -488,18 +493,27 @@ fn theme_and_icon_defaults_apply_and_toggle() {
     );
     assert!(!state.tokens().dark);
     assert!(
-        !state
+        state
             .extension_ui
             .installed(nyawit_extensions::THEME_HUTAN_ID)
             .expect("hutan record")
-            .enabled
+            .enabled,
+        "enabling Siang must not disable Hutan"
     );
 
-    // Switching it off returns to the built-in theme; the
-    // icon pack toggles the same way.
+    // Switching Siang off falls back to Hutan (still enabled); switching Hutan
+    // off returns to the built-in theme. The icon pack toggles the same way.
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+    );
+    assert_eq!(
+        crate::ui::theme::Palette::extension_theme_id().as_deref(),
+        Some(nyawit_extensions::THEME_HUTAN_ID)
+    );
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_HUTAN_ID.into()),
     );
     assert_eq!(crate::ui::theme::Palette::extension_theme_id(), None);
     let _ = handle(

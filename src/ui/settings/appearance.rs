@@ -34,10 +34,11 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     // A switched-on theme extension paints over the built-in
     // index: no built-in card reads selected while it is active,
     // and picking one switches the extension off.
+    let active_ext_theme = state.extension_ui.active_theme.as_ref();
     let extension_theme = crate::ui::theme::Palette::extension_theme_id();
     let theme_desc = match &extension_theme {
         Some(id) => format!(
-            "Theme extension {} is active. Pick a built-in theme to switch it off.",
+            "Using extension theme {}. Pick any built-in or extension theme below.",
             state
                 .extension_ui
                 .installed(id)
@@ -45,20 +46,66 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ),
         None => t!("settings.appearance.theme_desc").to_string(),
     };
-    let themes = grid(
-        THEMES
-            .iter()
-            .enumerate()
-            .map(|(i, spec)| {
-                theme_card(
-                    t,
-                    i,
-                    spec.name.to_owned(),
-                    extension_theme.is_none() && i == state.theme_idx,
-                )
-            })
-            .collect(),
-    );
+    let mut theme_cards: Vec<Element<'a, Message>> = THEMES
+        .iter()
+        .enumerate()
+        .map(|(i, spec)| {
+            theme_card(
+                t,
+                i,
+                spec.name.to_owned(),
+                extension_theme.is_none() && i == state.theme_idx,
+            )
+        })
+        .collect();
+    for (ext_id, rel_path, name, payload) in &state.extension_ui.available_themes {
+        let is_active = extension_theme.as_deref() == Some(ext_id.as_str())
+            && active_ext_theme
+                .is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+        theme_cards.push(extension_theme_card(
+            t,
+            ext_id.clone(),
+            rel_path.clone(),
+            name.clone(),
+            payload,
+            is_active,
+        ));
+    }
+    let themes = grid(theme_cards);
+    let active_icons = state.extension_ui.active_icons.as_ref();
+    let mut icon_choices: Vec<Element<'a, Message>> = vec![
+        crate::ui::components::button::button(
+            t,
+            "Default (Built-in)",
+            if active_icons.is_none() {
+                crate::ui::components::button::Variant::Secondary
+            } else {
+                crate::ui::components::button::Variant::Ghost
+            },
+            crate::ui::components::button::Size::Compact,
+        )
+        .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(None)))
+        .into(),
+    ];
+    for (ext_id, rel_path, name, _pack) in &state.extension_ui.available_icons {
+        let selected = active_icons.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+        icon_choices.push(
+            crate::ui::components::button::button(
+                t,
+                name.clone(),
+                if selected {
+                    crate::ui::components::button::Variant::Secondary
+                } else {
+                    crate::ui::components::button::Variant::Ghost
+                },
+                crate::ui::components::button::Size::Compact,
+            )
+            .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(
+                Some((ext_id.clone(), rel_path.clone())),
+            )))
+            .into(),
+        );
+    }
     let layouts = grid(vec![
         layout_card(
             t,
@@ -73,31 +120,40 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             !state.horizontal_layout,
         ),
     ]);
-    column![
+    let mut page = column![
         section(
             t,
             t!("settings.appearance.theme").to_string(),
             theme_desc,
             themes
         ),
-        Space::new().height(SPACE_2XL),
-        section(
+    ];
+    if !state.extension_ui.available_icons.is_empty() {
+        page = page.push(Space::new().height(SPACE_2XL)).push(section(
+            t,
+            "Icon Theme".to_owned(),
+            "Choose built-in icons or any icon pack variant contributed by enabled extensions."
+                .to_owned(),
+            row(icon_choices).spacing(SPACE_XS),
+        ));
+    }
+    page.push(Space::new().height(SPACE_2XL))
+        .push(section(
             t,
             t!("settings.appearance.layout").to_string(),
             t!("settings.appearance.layout_desc").to_string(),
             layouts
-        ),
-        Space::new().height(SPACE_2XL),
-        rule(t),
-        Space::new().height(SPACE_XL),
-        setting_row(
+        ))
+        .push(Space::new().height(SPACE_2XL))
+        .push(rule(t))
+        .push(Space::new().height(SPACE_XL))
+        .push(setting_row(
             t,
             t!("settings.appearance.zoom").to_string(),
             t!("settings.appearance.zoom_desc").to_string(),
-            zoom(state, t)
-        ),
-    ]
-    .into()
+            zoom(state, t),
+        ))
+        .into()
 }
 
 /// Cards in rows of [`COLUMNS`] equal columns; a short last row keeps the
@@ -293,6 +349,98 @@ fn theme_card<'a>(
         name,
         on,
         Message::Settings(SettingsMsg::ThemeChanged(index)),
+    )
+}
+
+fn extension_theme_card<'a>(
+    t: &'static Tokens,
+    ext_id: String,
+    rel_path: String,
+    name: String,
+    payload: &nyawit_extensions::ThemePayload,
+    on: bool,
+) -> Element<'a, Message> {
+    let rgb = |role: &str, fallback: Color| -> Color {
+        payload
+            .color(role)
+            .map_or(fallback, |(r, g, b)| Color::from_rgb8(r, g, b))
+    };
+    let canvas = rgb("background", t.canvas);
+    let surface = rgb("surface", t.surface);
+    let primary = rgb("primary", t.accent_fill);
+    let fg = rgb("text", t.text);
+    let muted = rgb("text_muted", t.text_muted);
+    let bar = |width: f32, color: Color| -> Element<'a, Message> {
+        container(Space::new().width(width).height(BAR))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(color)),
+                border: Border {
+                    radius: BAR_RADIUS.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .into()
+    };
+    let side = column![
+        bar(18.0, primary),
+        bar(14.0, muted),
+        bar(20.0, fg),
+        bar(12.0, primary),
+    ]
+    .spacing(SPACE_XS + 2.0)
+    .padding([SPACE_MD, 5.0]);
+    let url = container(row![
+        Space::new().width(Length::Fill),
+        container(Space::new().width(PREVIEW_SEND).height(Length::Fill)).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(primary)),
+                ..Default::default()
+            }
+        })
+    ])
+    .height(PREVIEW_URL)
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(surface)),
+        border: Border {
+            color: muted,
+            width: HAIRLINE,
+            radius: SMALL_RADIUS.into(),
+        },
+        ..Default::default()
+    })
+    .clip(true);
+    let main = column![
+        url,
+        bar(34.0, fg),
+        bar(24.0, muted),
+        bar(28.0, primary),
+    ]
+    .spacing(SPACE_XS + 2.0)
+    .padding(SPACE_MD)
+    .width(Length::Fill);
+    let preview = column![
+        preview_frame(
+            canvas,
+            t.on_raised.border,
+            row![
+                Space::new().width(PREVIEW_RAIL).height(Length::Fill),
+                side.width(PREVIEW_SIDEBAR),
+                main,
+            ],
+        ),
+        hline(t.on_raised.border),
+    ];
+    card(
+        t,
+        preview.into(),
+        name,
+        on,
+        Message::Settings(SettingsMsg::ExtensionThemeSelected {
+            extension_id: ext_id,
+            path: rel_path,
+        }),
     )
 }
 

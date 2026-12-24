@@ -185,6 +185,7 @@ fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
 pub fn view<'a>(
     tab: &'a RequestTabState,
     settings: &VariableSettings,
+    active_auth_extensions: &[String],
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let type_picker = row![
@@ -781,7 +782,17 @@ pub fn view<'a>(
         AuthType::None => no_auth(),
     };
 
-    let col = column![type_picker, fields].spacing(10);
+    let mut col = column![type_picker, fields].spacing(10);
+    if !active_auth_extensions.is_empty() {
+        col = col.push(
+            text(format!(
+                "Active auth extensions (applied automatically on send): {}",
+                active_auth_extensions.join(", ")
+            ))
+            .size(TEXT_SM)
+            .color(t.text_muted),
+        );
+    }
 
     // OAuth1/OAuth2/AWS field lists are taller than the pane: the
     // whole auth form scrolls, as in Bruno/Postman, instead of

@@ -45,6 +45,9 @@ const MAX_ICON_PATH_CHARS: usize = 8192;
 /// but every value must be a valid hex colour.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ThemePayload {
+    /// Optional human-readable theme variant name (useful for multi-theme packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Whether this is a dark theme.
     #[serde(default = "default_dark")]
     pub dark: bool,
@@ -76,6 +79,9 @@ pub struct PackIcon {
 /// A parsed `icons.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct IconPack {
+    /// Optional human-readable icon pack variant name (useful for multi-pack extensions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// SVG view box the paths are drawn in.
     #[serde(default = "default_view_box")]
     pub view_box: String,
@@ -203,6 +209,46 @@ fn valid_view_box(view_box: &str) -> bool {
 /// the `theme` capability (id and capability). Supports both single-kind
 /// themes (`theme.json`) and Zed-style multi-capability manifests
 /// declaring `themes = [...]`.
+/// Load every theme variant declared by the extension installed at
+/// `extensions_dir/<id>/` (supports single `theme.json` and multi-theme
+/// `themes = [...]` packs). Returns `(manifest, rel_path, payload)`.
+pub fn load_all_themes(
+    extensions_dir: &Path,
+    id: &str,
+) -> Result<Vec<(Manifest, String, ThemePayload)>> {
+    let manifest = load_manifest(extensions_dir, id, ExtensionKind::Theme)?;
+    let paths = manifest.theme_paths();
+    if paths.is_empty() {
+        return Err(invalid("theme extension declares no theme file"));
+    }
+    let mut out = Vec::with_capacity(paths.len());
+    for file in paths {
+        let bytes = read_payload(extensions_dir, id, file)?;
+        out.push((manifest.clone(), file.to_owned(), parse_theme(&bytes)?));
+    }
+    Ok(out)
+}
+
+/// Load every icon pack variant declared by the extension installed at
+/// `extensions_dir/<id>/` (supports single `icons.json` and multi-pack
+/// `icon-themes = [...]`). Returns `(manifest, rel_path, pack)`.
+pub fn load_all_icon_packs(
+    extensions_dir: &Path,
+    id: &str,
+) -> Result<Vec<(Manifest, String, IconPack)>> {
+    let manifest = load_manifest(extensions_dir, id, ExtensionKind::Icons)?;
+    let paths = manifest.icon_theme_paths();
+    if paths.is_empty() {
+        return Err(invalid("icon extension declares no icon file"));
+    }
+    let mut out = Vec::with_capacity(paths.len());
+    for file in paths {
+        let bytes = read_payload(extensions_dir, id, file)?;
+        out.push((manifest.clone(), file.to_owned(), parse_icons(&bytes)?));
+    }
+    Ok(out)
+}
+
 pub fn load_theme(extensions_dir: &Path, id: &str) -> Result<(Manifest, ThemePayload)> {
     let manifest = load_manifest(extensions_dir, id, ExtensionKind::Theme)?;
     let file = manifest
