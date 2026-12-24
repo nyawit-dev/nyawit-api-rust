@@ -467,6 +467,15 @@ pub enum SidebarMsg {
         extension_id: String,
         view_id: String,
     },
+    /// Open a declarative `ui` extension view as a standalone panel in the
+    /// main workspace area.
+    ExtensionWorkspaceViewOpen {
+        extension_id: String,
+        view_id: String,
+        title: String,
+    },
+    /// Close the standalone workspace UI extension panel.
+    ExtensionWorkspaceViewClosed,
     /// Button action emitted by a rendered declarative `UiTree` (`on-ui-event`).
     ExtensionUiEvent {
         extension_id: String,

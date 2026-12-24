@@ -76,6 +76,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionRepairAsked(_)
         | SidebarMsg::ExtensionAutoUpdateTick
         | SidebarMsg::ExtensionUiOpen { .. }
+        | SidebarMsg::ExtensionWorkspaceViewOpen { .. }
+        | SidebarMsg::ExtensionWorkspaceViewClosed
         | SidebarMsg::ExtensionUiEvent { .. }
         | SidebarMsg::ExtensionUiLoaded(_)
         | SidebarMsg::ExtensionReportBug(_)

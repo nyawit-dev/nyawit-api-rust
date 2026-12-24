@@ -2822,6 +2822,77 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
     .into()
 }
 
+/// Standalone workspace view rendered in the main area when a user opens a
+/// contributed `[[views]]` panel from an active `ui` extension.
+pub(crate) fn workspace_ui_view<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Element<'a, Message> {
+    let Some((ext_id, view_id, title)) = &state.sidebar.extension_workspace_view else {
+        return Space::new().into();
+    };
+    let ext_label = state
+        .extension_ui
+        .installed(ext_id)
+        .map_or_else(|| ext_id.as_str(), |r| r.name.as_str());
+    let header = row![
+        column![
+            text(title.clone())
+                .size(TEXT_LG)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            text(format!("{ext_label} · view: {view_id}"))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        ]
+        .spacing(2.0),
+        Space::new().width(Length::Fill),
+        btn::button(t, "Refresh", btn::Variant::Secondary, btn::Size::Compact).on_press(
+            Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                extension_id: ext_id.clone(),
+                view_id: view_id.clone(),
+            }),
+        ),
+        btn::button(t, "Close", btn::Variant::Ghost, btn::Size::Compact)
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionWorkspaceViewClosed)),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+
+    let content: Element<'a, Message> = match &state.sidebar.extension_ui_panel {
+        Some((panel_ext, panel_view, tree))
+            if panel_ext == ext_id && panel_view == view_id =>
+        {
+            let on_action = move |action_id: String| {
+                Message::Sidebar(SidebarMsg::ExtensionUiEvent {
+                    extension_id: panel_ext.clone(),
+                    view_id: panel_view.clone(),
+                    action_id,
+                })
+            };
+            crate::ui::sidebar::ext_ui_renderer::render_ui_tree(t, tree, &on_action)
+        }
+        _ => {
+            let notice = state
+                .sidebar
+                .extension_notice
+                .as_deref()
+                .unwrap_or("Loading extension view…");
+            body_text(t, notice.to_owned()).into()
+        }
+    };
+
+    scroll::visible(
+        t,
+        column![header, hairline(t), content]
+            .spacing(SPACE_XL)
+            .padding(SPACE_2XL)
+            .width(Length::Fill),
+    )
+    .height(Length::Fill)
+    .into()
+}
+
 fn detail_shell<'a>(
     t: &'static Tokens,
     body: iced::widget::Column<'a, Message>,
@@ -2854,7 +2925,7 @@ fn push_ui_panel_and_logs<'a>(
         .iter()
         .any(|(id, _)| id == ext_id);
     if is_ui_active {
-        body = body.push(
+        let mut actions = row![
             btn::button(
                 t,
                 "Open / Refresh UI Panel",
@@ -2865,7 +2936,50 @@ fn push_ui_panel_and_logs<'a>(
                 extension_id: ext_id.to_owned(),
                 view_id: "default".to_owned(),
             })),
-        );
+        ]
+        .spacing(SPACE_XS);
+        if let Some(views) = state.sidebar.extension_views_schema.get(ext_id)
+            && !views.is_empty()
+        {
+            for view in views {
+                actions = actions.push(
+                    btn::button(
+                        t,
+                        format!("Open '{}' in workspace", view.title),
+                        btn::Variant::Ghost,
+                        btn::Size::Compact,
+                    )
+                    .on_press(Message::Sidebar(
+                        SidebarMsg::ExtensionWorkspaceViewOpen {
+                            extension_id: ext_id.to_owned(),
+                            view_id: view.id.clone(),
+                            title: view.title.clone(),
+                        },
+                    )),
+                );
+            }
+        } else {
+            let ext_name = state
+                .extension_ui
+                .installed(ext_id)
+                .map_or_else(|| ext_id.to_owned(), |r| r.name.clone());
+            actions = actions.push(
+                btn::button(
+                    t,
+                    "Open in workspace",
+                    btn::Variant::Ghost,
+                    btn::Size::Compact,
+                )
+                .on_press(Message::Sidebar(
+                    SidebarMsg::ExtensionWorkspaceViewOpen {
+                        extension_id: ext_id.to_owned(),
+                        view_id: "default".to_owned(),
+                        title: ext_name,
+                    },
+                )),
+            );
+        }
+        body = body.push(actions.wrap());
     }
     if let Some((panel_ext, view_id, tree)) = &state.sidebar.extension_ui_panel
         && panel_ext == ext_id

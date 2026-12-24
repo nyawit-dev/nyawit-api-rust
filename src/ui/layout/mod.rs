@@ -484,10 +484,16 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
     let file_editor = state.sidebar.file_editor.is_some();
     let extension_detail = state.sidebar.panel == SidebarPanel::Extensions
         && state.sidebar.extension_selected.is_some();
+    let extension_workspace_view = state.sidebar.extension_workspace_view.is_some();
     let content = if extension_detail {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
             sidebar::extensions::detail_view(state, t)
+        ]
+    } else if extension_workspace_view {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            sidebar::extensions::workspace_ui_view(state, t)
         ]
     } else if file_editor {
         column![

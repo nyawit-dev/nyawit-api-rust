@@ -607,6 +607,10 @@ pub struct SidebarState {
     /// so `view()` never hits the disk per frame.
     pub extension_settings_schema:
         std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedSetting>>,
+    /// Cached `[[views]]` schema for installed extensions, loaded on select
+    /// so `view()` never hits the disk per frame.
+    pub extension_views_schema:
+        std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedView>>,
     /// Cached parsed `README.md` blocks for installed extensions, loaded once
     /// on select so `view()` never hits the disk per frame.
     pub extension_readmes:
@@ -620,6 +624,9 @@ pub struct SidebarState {
     /// Live declarative UI panel rendered by an active `ui` extension:
     /// `(extension_id, view_id, tree)`.
     pub extension_ui_panel: Option<(String, String, nyawit_extensions::UiTree)>,
+    /// Standalone `ui` extension view open in the main workspace area:
+    /// `(extension_id, view_id, title)`.
+    pub extension_workspace_view: Option<(String, String, String)>,
     /// Live declarative `component` overrides keyed by approved slot name
     /// (`sidebar.footer`, `request.banner`, `response.header`, `status.badge`).
     pub extension_component_slots:
@@ -828,11 +835,13 @@ impl Default for SidebarState {
             extension_store_error: None,
             extension_channel: nyawit_extensions::ReleaseChannel::Stable,
             extension_settings_schema: std::collections::BTreeMap::new(),
+            extension_views_schema: std::collections::BTreeMap::new(),
             extension_readmes: std::collections::BTreeMap::new(),
             extension_dev_watcher: None,
             extension_local_path: String::new(),
             extension_notice: None,
             extension_ui_panel: None,
+            extension_workspace_view: None,
             extension_component_slots: std::collections::BTreeMap::new(),
             coll_editing: None,
             coll_edit_rows: Vec::new(),

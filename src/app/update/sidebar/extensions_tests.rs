@@ -1109,3 +1109,48 @@ fn failed_store_fetch_keeps_the_cached_catalog_offline() {
         ext_ui::CatalogStatus::Loaded
     );
 }
+
+#[test]
+fn workspace_ui_view_opens_renders_and_closes() {
+    let (mut state, _dir) = app();
+    state.sidebar.extension_selected = Some("dev.nyawit.ui-dashboard".into());
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionWorkspaceViewOpen {
+            extension_id: "dev.nyawit.ui-dashboard".into(),
+            view_id: "dashboard".into(),
+            title: "API Health Dashboard".into(),
+        },
+    );
+    assert!(state.sidebar.extension_selected.is_none());
+    assert_eq!(
+        state.sidebar.extension_workspace_view,
+        Some((
+            "dev.nyawit.ui-dashboard".into(),
+            "dashboard".into(),
+            "API Health Dashboard".into(),
+        ))
+    );
+    state.sidebar.extension_ui_panel = Some((
+        "dev.nyawit.ui-dashboard".into(),
+        "dashboard".into(),
+        nyawit_extensions::UiTree {
+            root: 0,
+            nodes: vec![nyawit_extensions::UiNode {
+                kind: "heading".into(),
+                text: Some("Dashboard".into()),
+                action_id: None,
+                direction: nyawit_extensions::UiDirection::Row,
+                children: vec![],
+            }],
+        },
+    ));
+    let t = crate::ui::theme::Tokens::for_theme(0);
+    {
+        let _view = crate::ui::sidebar::extensions::workspace_ui_view(&state, t);
+    }
+
+    let _ = handle(&mut state, SidebarMsg::ExtensionWorkspaceViewClosed);
+    assert!(state.sidebar.extension_workspace_view.is_none());
+    assert!(state.sidebar.extension_ui_panel.is_none());
+}

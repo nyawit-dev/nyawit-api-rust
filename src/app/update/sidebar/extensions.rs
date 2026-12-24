@@ -961,6 +961,31 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             state.sidebar.extension_version_choice = None;
             state.sidebar.extension_ui_panel = None;
         }
+        SidebarMsg::ExtensionWorkspaceViewOpen {
+            extension_id,
+            view_id,
+            title,
+        } => {
+            state.sidebar.extension_selected = None;
+            state.sidebar.extension_workspace_view =
+                Some((extension_id.clone(), view_id.clone(), title));
+            return handle(
+                state,
+                SidebarMsg::ExtensionUiOpen {
+                    extension_id,
+                    view_id,
+                },
+            );
+        }
+        SidebarMsg::ExtensionWorkspaceViewClosed => {
+            if let Some((ext_id, view_id, _)) = state.sidebar.extension_workspace_view.take()
+                && let Some((panel_ext, panel_view, _)) = &state.sidebar.extension_ui_panel
+                && panel_ext == &ext_id
+                && panel_view == &view_id
+            {
+                state.sidebar.extension_ui_panel = None;
+            }
+        }
         SidebarMsg::ExtensionUiOpen {
             extension_id,
             view_id,
@@ -1024,10 +1049,14 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                         let ext =
                             nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
                                 .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
+                        let (event_action, event_payload) = match action_id.split_once(':') {
+                            Some((act, val)) => (act.to_owned(), Some(val.to_owned())),
+                            None => (action_id, None),
+                        };
                         let event = nyawit_extensions::UiEvent {
                             view_id: view_id.clone(),
-                            action_id,
-                            payload: None,
+                            action_id: event_action,
+                            payload: event_payload,
                         };
                         match ext.on_ui_event(&event, &vars) {
                             Ok(Some(tree)) => Ok((extension_id, view_id, tree)),
@@ -1497,6 +1526,14 @@ fn select(state: &mut AppState, id: String) {
                 .sidebar
                 .extension_settings_schema
                 .insert(id.clone(), manifest.settings);
+        }
+        if manifest.views.is_empty() {
+            state.sidebar.extension_views_schema.remove(&id);
+        } else {
+            state
+                .sidebar
+                .extension_views_schema
+                .insert(id.clone(), manifest.views);
         }
     }
     let readme_path = ext_dir.join("README.md");
