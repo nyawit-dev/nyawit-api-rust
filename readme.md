@@ -16,6 +16,15 @@ Nothing you do in it leaves your machine.
 
 ---
 
+## What's new in 0.10.0
+
+0.10.0 is the extension release: Nyawit API gains a VS Code-style Extensions panel, a registry-backed Marketplace and custom stores, and sandboxed WASM extensions.
+
+- **Extensions, Marketplace and stores.** Installed, Marketplace and Stores live in their own panel. The five default extensions are downloaded from the separate `nyawit-extensions` registry on first run instead of being bundled in the main repository; only the package you choose is downloaded. You can add your own store, install a chosen version, pin, update, roll back, enable, disable and uninstall extensions, and read each extension's Markdown documentation before installing.
+- **WASM extension platform.** Extensions run sandboxed in Wasmtime through a versioned Component Model contract, with a manifest, declared permissions and an extension standard for other developers. Themes and icon packs can offer several variants with one active choice; snippets, dynamic variables, custom auth/signing, transforms, validation, importers, exporters, code generators, integrations, declarative UI panels, protocols and component slots are wired into the application and runner where their contribution points apply.
+- **Safer extension management.** Packages are checksum-verified before unpacking, unpacking rejects traversal and symlink entries, Safe Mode and per-extension error quarantine are available, dev/local extensions can be loaded from a folder, and extension settings, commands, views and slots refresh when extensions are disabled or removed.
+- **Environment UI for large workspaces.** The environment menu scrolls with a pinned Manage footer, Compare uses a searchable picker dialog, and boot notices no longer block Settings or application modals.
+
 ## What's new in 0.9.0
 
 0.9.0 is the big plan release: protocols completed, giant files streamed, secrets encrypted, and the whole UI made responsive.
