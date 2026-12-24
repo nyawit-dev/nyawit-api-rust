@@ -367,9 +367,16 @@ fn extension_theme_card<'a>(
     };
     let canvas = rgb("background", t.canvas);
     let surface = rgb("surface", t.surface);
+    let surface_var = rgb("surface_variant", surface);
     let primary = rgb("primary", t.accent_fill);
+    let secondary = rgb("secondary", primary);
     let fg = rgb("text", t.text);
     let muted = rgb("text_muted", t.text_muted);
+    let line = if payload.dark {
+        Color::from_rgba(1.0, 1.0, 1.0, 0.12)
+    } else {
+        Color::from_rgba(0.0, 0.0, 0.0, 0.12)
+    };
     let bar = |width: f32, color: Color| -> Element<'a, Message> {
         container(Space::new().width(width).height(BAR))
             .style(move |_| container::Style {
@@ -382,10 +389,13 @@ fn extension_theme_card<'a>(
             })
             .into()
     };
+    let divided = |content: Element<'a, Message>, width: f32| -> Element<'a, Message> {
+        row![content, vline(line)].width(width + HAIRLINE).into()
+    };
     let side = column![
         bar(18.0, primary),
-        bar(14.0, muted),
-        bar(20.0, fg),
+        bar(14.0, secondary),
+        bar(20.0, muted),
         bar(12.0, primary),
     ]
     .spacing(SPACE_XS + 2.0)
@@ -404,7 +414,7 @@ fn extension_theme_card<'a>(
     .style(move |_| container::Style {
         background: Some(Background::Color(surface)),
         border: Border {
-            color: muted,
+            color: line,
             width: HAIRLINE,
             radius: SMALL_RADIUS.into(),
         },
@@ -413,9 +423,9 @@ fn extension_theme_card<'a>(
     .clip(true);
     let main = column![
         url,
-        bar(34.0, fg),
-        bar(24.0, muted),
-        bar(28.0, primary),
+        row![bar(20.0, fg), bar(28.0, primary)].spacing(SPACE_XS),
+        row![bar(14.0, muted), bar(18.0, secondary)].spacing(SPACE_XS),
+        bar(26.0, surface_var),
     ]
     .spacing(SPACE_XS + 2.0)
     .padding(SPACE_MD)
@@ -425,8 +435,11 @@ fn extension_theme_card<'a>(
             canvas,
             t.on_raised.border,
             row![
-                Space::new().width(PREVIEW_RAIL).height(Length::Fill),
-                side.width(PREVIEW_SIDEBAR),
+                divided(
+                    Space::new().width(PREVIEW_RAIL).height(Length::Fill).into(),
+                    PREVIEW_RAIL,
+                ),
+                divided(side.width(PREVIEW_SIDEBAR).into(), PREVIEW_SIDEBAR),
                 main,
             ],
         ),

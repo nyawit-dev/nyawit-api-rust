@@ -1153,7 +1153,23 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             healthy,
         );
     }
-    let active_auth = state.active_auth_extensions();
+    let request_key = state
+        .tabs
+        .active_tab()
+        .saved_as
+        .as_ref()
+        .map(|(_, req_id)| req_id.clone())
+        .unwrap_or_else(|| state.tabs.active_tab().id.clone());
+    let auth_override = state.extension_ui.request_auth_override.get(&request_key);
+    let active_auth: Vec<_> = match auth_override.map(String::as_str) {
+        Some("none") => Vec::new(),
+        Some(only_id) => state
+            .active_auth_extensions()
+            .into_iter()
+            .filter(|(id, _)| id == only_id)
+            .collect(),
+        None => state.active_auth_extensions(),
+    };
     let sign_result = if !active_auth.is_empty() {
         apply_auth_extensions_to_request(
             &extensions_dir,
@@ -1161,7 +1177,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             &mut model,
             scoped_env.as_ref(),
         )
-    } else if auth_record.is_none() {
+    } else if auth_override.is_none() && auth_record.is_none() {
         apply_example_auth(
             &state.extension_enabled,
             &state.extension_grants,

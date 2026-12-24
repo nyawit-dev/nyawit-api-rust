@@ -548,6 +548,11 @@ pub(crate) struct ExtUiState {
     /// `(extension_id, relative_icons_path)`. `None` means built-in icons.
     /// Persisted in session.
     pub active_icons: Option<(String, String)>,
+    /// Per-request `auth` extension selector, keyed by saved `request_id`
+    /// (or `tab.id` for unsaved tabs). `None`/absent = apply all active
+    /// `auth` extensions; `"none"` = skip extension signing; otherwise the
+    /// exact extension id to apply. Persisted in session.
+    pub request_auth_override: BTreeMap<String, String>,
     /// All theme variants contributed by enabled, healthy `theme` extensions
     /// (populated by `apply_data_extensions`, never persisted):
     /// `(extension_id, rel_path, display_name, payload)`.
@@ -591,6 +596,7 @@ impl Default for ExtUiState {
             settings_values: BTreeMap::new(),
             active_theme: None,
             active_icons: None,
+            request_auth_override: BTreeMap::new(),
             available_themes: Vec::new(),
             available_icons: Vec::new(),
         }
@@ -610,6 +616,7 @@ impl ExtUiState {
             && self.settings_values.is_empty()
             && self.active_theme.is_none()
             && self.active_icons.is_none()
+            && self.request_auth_override.is_empty()
     }
 
     pub fn store(&self, id: &str) -> Option<&Store> {
@@ -908,6 +915,7 @@ impl ExtUiState {
             settings_values: self.settings_values,
             active_theme: self.active_theme,
             active_icons: self.active_icons,
+            request_auth_override: self.request_auth_override,
             available_themes: Vec::new(),
             available_icons: Vec::new(),
         }
@@ -1274,7 +1282,7 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 impl serde::Serialize for ExtUiState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("ExtUiState", 8)?;
+        let mut state = serializer.serialize_struct("ExtUiState", 9)?;
         state.serialize_field("stores", &self.stores)?;
         state.serialize_field("catalogs", &self.catalogs)?;
         state.serialize_field("installed", &self.installed)?;
@@ -1291,6 +1299,7 @@ impl serde::Serialize for ExtUiState {
         state.serialize_field("settings_values", &self.settings_values)?;
         state.serialize_field("active_theme", &self.active_theme)?;
         state.serialize_field("active_icons", &self.active_icons)?;
+        state.serialize_field("request_auth_override", &self.request_auth_override)?;
         state.end()
     }
 }
@@ -1410,6 +1419,16 @@ impl ExtUiState {
             .get("active_icons")
             .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
             .flatten();
+        if let Some(overrides) = object
+            .get("request_auth_override")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (k, v) in overrides {
+                if let Some(s) = v.as_str() {
+                    state.request_auth_override.insert(k.clone(), s.to_owned());
+                }
+            }
+        }
         state.sanitized()
     }
 }

@@ -1127,6 +1127,20 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 .or_default()
                 .insert(key, value);
         }
+        SidebarMsg::ExtensionRequestAuthChanged {
+            request_key,
+            selection,
+        } => match selection {
+            Some(value) => {
+                state
+                    .extension_ui
+                    .request_auth_override
+                    .insert(request_key, value);
+            }
+            None => {
+                state.extension_ui.request_auth_override.remove(&request_key);
+            }
+        },
         SidebarMsg::ExtensionLocalPollTick => {
             if let Some((ext_id, watcher)) = state.sidebar.extension_dev_watcher.as_mut()
                 && watcher.poll_changed()

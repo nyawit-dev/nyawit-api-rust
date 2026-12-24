@@ -56,6 +56,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionStorePinnedKeyChanged(_)
         | SidebarMsg::ExtensionChannelChanged(_)
         | SidebarMsg::ExtensionSettingChanged { .. }
+        | SidebarMsg::ExtensionRequestAuthChanged { .. }
         | SidebarMsg::ExtensionLocalPollTick
         | SidebarMsg::ExtensionStoreAdded
         | SidebarMsg::ExtensionStoreRemoveAsked(_)

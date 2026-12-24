@@ -400,6 +400,12 @@ pub enum SidebarMsg {
         key: String,
         value: String,
     },
+    /// Choose which active `auth` extension signs a request (`None` = all active,
+    /// `Some("none")` = skip extension signing, `Some(ext_id)` = only that one).
+    ExtensionRequestAuthChanged {
+        request_key: String,
+        selection: Option<String>,
+    },
     /// Poll a watched local dev extension folder for changes (`DevWatcher`).
     ExtensionLocalPollTick,
     /// Add the custom store from the form.

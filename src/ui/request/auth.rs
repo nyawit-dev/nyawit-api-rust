@@ -185,7 +185,9 @@ fn choice(list: &'static [Choice], id: &str) -> Option<Choice> {
 pub fn view<'a>(
     tab: &'a RequestTabState,
     settings: &VariableSettings,
-    active_auth_extensions: &[String],
+    request_key: &str,
+    active_auth_extensions: &[(String, String)],
+    selected_auth_extension: Option<&str>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
     let type_picker = row![
@@ -784,13 +786,67 @@ pub fn view<'a>(
 
     let mut col = column![type_picker, fields].spacing(10);
     if !active_auth_extensions.is_empty() {
+        use crate::message::SidebarMsg;
+        use crate::ui::components::button as btn;
+        let req_key = request_key.to_owned();
+        let mut choices = row![
+            btn::button(
+                t,
+                "All active",
+                if selected_auth_extension.is_none() {
+                    btn::Variant::Secondary
+                } else {
+                    btn::Variant::Ghost
+                },
+                btn::Size::Compact,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionRequestAuthChanged {
+                request_key: req_key.clone(),
+                selection: None,
+            })),
+            btn::button(
+                t,
+                "None (skip)",
+                if selected_auth_extension == Some("none") {
+                    btn::Variant::Secondary
+                } else {
+                    btn::Variant::Ghost
+                },
+                btn::Size::Compact,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionRequestAuthChanged {
+                request_key: req_key.clone(),
+                selection: Some("none".to_owned()),
+            })),
+        ]
+        .spacing(6);
+        for (ext_id, ext_name) in active_auth_extensions {
+            let active = selected_auth_extension == Some(ext_id.as_str());
+            choices = choices.push(
+                btn::button(
+                    t,
+                    ext_name.clone(),
+                    if active {
+                        btn::Variant::Secondary
+                    } else {
+                        btn::Variant::Ghost
+                    },
+                    btn::Size::Compact,
+                )
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionRequestAuthChanged {
+                    request_key: req_key.clone(),
+                    selection: Some(ext_id.clone()),
+                })),
+            );
+        }
         col = col.push(
-            text(format!(
-                "Active auth extensions (applied automatically on send): {}",
-                active_auth_extensions.join(", ")
-            ))
-            .size(TEXT_SM)
-            .color(t.text_muted),
+            column![
+                text("Signing Extensions")
+                    .size(TEXT_SM)
+                    .color(t.text_muted),
+                choices,
+            ]
+            .spacing(4),
         );
     }
 
