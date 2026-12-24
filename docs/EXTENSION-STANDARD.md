@@ -245,10 +245,10 @@ Hook yang direncanakan / aktif:
 | --- | --- | --- | --- |
 | `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`, E2E verified) | `{method,url,headers}` → `{headers}` |
 | `dynamic-variable` | `dynamic-variable` | **Aktif di host** (`0.2.x`, E2E verified) | `{name,args}` → `{value}` |
-| `transform-request` | `transform` | Rencana | request → request |
-| `transform-response` | `transform` | Rencana | response → response |
-| `validate` | `transform` | Rencana | response → daftar hasil assertion |
-| `import` / `export` | `importer`/`exporter` | Rencana | bytes ↔ collection |
+| `transform-request` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | request (redacted) → request |
+| `transform-response` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | response → response |
+| `validate` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | response → daftar hasil assertion |
+| `import` / `export` | `importer`/`exporter` | **Aktif di host** (`0.2.x`, E2E verified) | bytes ↔ collection JSON |
 | `generate` | `codegen` | **Aktif di host** (`0.2.x`, E2E verified) | request (redacted) → kode |
 | `on-run-finished` | `integration` | Rencana | hasil runner → — |
 | `render-panel` / `on-ui-event` | `ui` | Rencana | pohon komponen deklaratif ↔ event |

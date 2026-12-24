@@ -4,12 +4,8 @@
 /// the host selects the matching linker/binding from the extension manifest's
 /// `api-version` field.
 ///
-/// - `api-version = "0.1.x"` runs on the legacy core-WASM host (`src/host.rs`).
-/// - `api-version = "0.2.x"` runs on the Component Model host
-///   (`src/component_host.rs`) compiled for `wasm32-wasip2`.
-///
 /// Adding separate `world`s in this package is backwards-compatible with
-/// existing `world extension` auth components.
+/// existing components targeting earlier worlds.
 package nyawit:extensions@0.2.0;
 
 /// Host capabilities and shared types available to a Component Model guest.
@@ -44,23 +40,30 @@ interface host {
 
     /// Headers returned by a signing extension.
     record sign-result {
-        /// Headers to set on the outgoing request. Validated strictly by the host
-        /// (count cap, RFC 9110 names, no CR/LF/controls, no forbidden framing or
-        /// hop-by-hop headers, no `{{redacted}}` or `{{variable}}` placeholders).
+        /// Headers to set on the outgoing request. Validated strictly by the host.
         headers: list<header>,
     }
 
-    /// The request handed to a `codegen` extension, already redacted by the
-    /// host before crossing the sandbox boundary.
+    /// Redacted HTTP request handed to `codegen` or `transform` extensions.
     record codegen-request {
-        /// HTTP method, e.g. "POST".
         method: string,
-        /// Resolved request URL with credentials redacted.
         url: string,
-        /// Request headers with credential values redacted.
         headers: list<header>,
-        /// Optional request body text.
         body: option<string>,
+    }
+
+    /// HTTP response handed to `transform` / validator extensions.
+    record http-response {
+        status: u16,
+        headers: list<header>,
+        body: string,
+    }
+
+    /// One custom validation/assertion outcome returned by `transform.validate`.
+    record assertion-result {
+        name: string,
+        passed: bool,
+        message: option<string>,
     }
 
     /// Look up a non-secret environment variable by name.
@@ -76,16 +79,12 @@ world extension {
     use host.{header, sign-request, sign-result};
 
     import host;
-
-    /// Sign one outgoing request. Execution is fuel- and memory-bounded.
     export sign-request: func(request: sign-request) -> result<sign-result, string>;
 }
 
 /// The `dynamic-variable` Component Model world (`api-version = "0.2.x"`).
 world dynamic-variable-extension {
     import host;
-
-    /// Resolve a custom `{{name}}` dynamic variable with optional arguments.
     export resolve-variable: func(name: string, args: list<string>) -> result<string, string>;
 }
 
@@ -94,7 +93,27 @@ world codegen-extension {
     use host.{codegen-request, header};
 
     import host;
-
-    /// Generate a code snippet for a redacted HTTP request.
     export generate-code: func(request: codegen-request) -> result<string, string>;
+}
+
+/// The `transform` (request/response transform + validator) world (`api-version = "0.2.x"`).
+world transform-extension {
+    use host.{assertion-result, codegen-request, http-response};
+
+    import host;
+    export transform-request: func(request: codegen-request) -> result<codegen-request, string>;
+    export transform-response: func(response: http-response) -> result<http-response, string>;
+    export validate: func(response: http-response) -> result<list<assertion-result>, string>;
+}
+
+/// The `importer` world: converts raw imported file bytes into Nyawit collection JSON.
+world importer-extension {
+    import host;
+    export import-collection: func(bytes: list<u8>, filename: string) -> result<string, string>;
+}
+
+/// The `exporter` world: converts Nyawit collection JSON into exported file bytes.
+world exporter-extension {
+    import host;
+    export export-collection: func(collection-json: string) -> result<list<u8>, string>;
 }

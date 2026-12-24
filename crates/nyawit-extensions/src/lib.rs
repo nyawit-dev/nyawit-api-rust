@@ -61,10 +61,12 @@ pub use local::{
     inspect_local_extension, install_local_extension, install_local_extension_checked,
 };
 pub use component_host::{
-    CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
-    ComponentDynamicVarExtension, MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, VersionedAuthExtension,
-    is_core_wasm_module, is_wasm_component, load_codegen_from_dir, load_dynamic_var_from_dir,
-    load_versioned_auth_from_dir,
+    AssertionResult, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
+    ComponentDynamicVarExtension, ComponentExporterExtension, ComponentImporterExtension,
+    ComponentTransformExtension, HttpResponse, MAX_ASSERTIONS, MAX_CODEGEN_BYTES,
+    MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, VersionedAuthExtension, is_core_wasm_module,
+    is_wasm_component, load_codegen_from_dir, load_dynamic_var_from_dir, load_exporter_from_dir,
+    load_importer_from_dir, load_transform_from_dir, load_versioned_auth_from_dir,
 };
 pub use manifest::{
     ApiContract, ExtensionKind, HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2,

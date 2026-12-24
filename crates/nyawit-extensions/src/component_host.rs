@@ -38,6 +38,10 @@ const MAX_LOG_MESSAGE_BYTES: usize = 4 * 1024;
 pub const MAX_DYNAMIC_VAR_BYTES: usize = 16 * 1024;
 /// Maximum generated snippet returned by a `codegen` extension.
 pub const MAX_CODEGEN_BYTES: usize = 1024 * 1024;
+/// Maximum input/output size for `importer` / `exporter` extensions.
+pub const MAX_IMPORT_EXPORT_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum assertions returned by a `transform.validate` call.
+pub const MAX_ASSERTIONS: usize = 256;
 /// WASM component binary preamble (`\0asm` + layer/version `0d 00 01 00`).
 const COMPONENT_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x0d, 0x00, 0x01, 0x00];
 /// Core WASM module binary preamble (`\0asm` + version `01 00 00 00`).
@@ -73,6 +77,64 @@ mod codegen_bindings {
         world: "codegen-extension",
     });
 }
+
+mod transform_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "transform-extension",
+    });
+}
+
+mod importer_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "importer-extension",
+    });
+}
+
+mod exporter_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "exporter-extension",
+    });
+}
+
+macro_rules! impl_wit_host {
+    ($mod_name:ident) => {
+        impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
+            fn get_variable(&mut self, name: String) -> Option<String> {
+                if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+                    return None;
+                }
+                self.variables.get_non_secret(&name).map(str::to_owned)
+            }
+
+            fn log(
+                &mut self,
+                level: $mod_name::nyawit::extensions::host::LogLevel,
+                message: String,
+            ) {
+                use $mod_name::nyawit::extensions::host::LogLevel;
+                let label = match level {
+                    LogLevel::Trace => "trace",
+                    LogLevel::Debug => "debug",
+                    LogLevel::Info => "info",
+                    LogLevel::Warn => "warn",
+                    LogLevel::Error => "error",
+                };
+                if self.logs.len() < 64 {
+                    let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
+                    self.logs
+                        .push((format!("{}:{label}", self.extension_id), truncated));
+                }
+            }
+        }
+    };
+}
+
+impl_wit_host!(transform_bindings);
+impl_wit_host!(importer_bindings);
+impl_wit_host!(exporter_bindings);
 
 struct ComponentHostState {
     extension_id: String,
@@ -690,6 +752,378 @@ pub fn load_versioned_auth_from_dir(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.insert(id.to_owned(), (key, Arc::clone(&extension)));
     Ok(extension)
+}
+
+/// HTTP response passed to `transform` / validator extensions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: String,
+}
+
+/// One custom validation/assertion outcome from `transform.validate`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssertionResult {
+    pub name: String,
+    pub passed: bool,
+    pub message: Option<String>,
+}
+
+/// A compiled WebAssembly Component Model `transform` extension (`0.2.x`).
+pub struct ComponentTransformExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentTransformExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Transform)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn instantiate(
+        &self,
+        variables: &Variables,
+    ) -> Result<(Store<ComponentHostState>, transform_bindings::TransformExtension)> {
+        let state = new_host_state(
+            &self.manifest,
+            variables.clone(),
+            self.manifest.has_permission(Permission::VariablesRead),
+        );
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        transform_bindings::TransformExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = transform_bindings::TransformExtension::instantiate(
+            &mut store,
+            &self.component,
+            &linker,
+        )
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        Ok((store, instance))
+    }
+
+    pub fn transform_request(
+        &self,
+        request: &CodegenRequest,
+        variables: &Variables,
+        secret_values: &[&str],
+    ) -> Result<CodegenRequest> {
+        let redacted = redact_sign_request(
+            &SignRequest {
+                method: request.method.clone(),
+                url: request.url.clone(),
+                headers: request.headers.clone(),
+                credential_names: Vec::new(),
+            },
+            secret_values,
+        );
+        let body = request.body.as_deref().map(|text| {
+            let mut out = text.to_owned();
+            for secret in secret_values {
+                out = crate::host::scrub_secret(&out, secret);
+            }
+            out
+        });
+        let (mut store, instance) = self.instantiate(variables)?;
+        let wit_req = transform_bindings::nyawit::extensions::host::CodegenRequest {
+            method: redacted.method,
+            url: redacted.url,
+            headers: redacted
+                .headers
+                .into_iter()
+                .map(|(name, value)| transform_bindings::nyawit::extensions::host::Header {
+                    name,
+                    value,
+                })
+                .collect(),
+            body,
+        };
+        let out = instance
+            .call_transform_request(&mut store, &wit_req)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        let mut headers = BTreeMap::new();
+        for header in out.headers {
+            if !header.value.contains(REDACTED) {
+                headers.insert(header.name, header.value);
+            }
+        }
+        validate_sign_response(&SignResponse {
+            headers: headers.clone(),
+        })?;
+        Ok(CodegenRequest {
+            method: out.method,
+            url: out.url,
+            headers,
+            body: out.body,
+        })
+    }
+
+    pub fn transform_response(
+        &self,
+        response: &HttpResponse,
+        variables: &Variables,
+    ) -> Result<HttpResponse> {
+        let (mut store, instance) = self.instantiate(variables)?;
+        let wit_res = transform_bindings::nyawit::extensions::host::HttpResponse {
+            status: response.status,
+            headers: response
+                .headers
+                .iter()
+                .map(|(name, value)| transform_bindings::nyawit::extensions::host::Header {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            body: response.body.clone(),
+        };
+        let out = instance
+            .call_transform_response(&mut store, &wit_res)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        let mut headers = BTreeMap::new();
+        for header in out.headers {
+            headers.insert(header.name, header.value);
+        }
+        Ok(HttpResponse {
+            status: out.status,
+            headers,
+            body: out.body,
+        })
+    }
+
+    pub fn validate(
+        &self,
+        response: &HttpResponse,
+        variables: &Variables,
+    ) -> Result<Vec<AssertionResult>> {
+        let (mut store, instance) = self.instantiate(variables)?;
+        let wit_res = transform_bindings::nyawit::extensions::host::HttpResponse {
+            status: response.status,
+            headers: response
+                .headers
+                .iter()
+                .map(|(name, value)| transform_bindings::nyawit::extensions::host::Header {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            body: response.body.clone(),
+        };
+        let out = instance
+            .call_validate(&mut store, &wit_res)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        if out.len() > MAX_ASSERTIONS {
+            return Err(ExtensionError::Guest(format!(
+                "validator returned {} assertions, over the {MAX_ASSERTIONS} limit",
+                out.len()
+            )));
+        }
+        Ok(out
+            .into_iter()
+            .map(|a| AssertionResult {
+                name: a.name,
+                passed: a.passed,
+                message: a.message,
+            })
+            .collect())
+    }
+}
+
+/// A compiled WebAssembly Component Model `importer` extension (`0.2.x`).
+pub struct ComponentImporterExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentImporterExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Importer)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn import_collection(&self, bytes: &[u8], filename: &str) -> Result<String> {
+        if bytes.len() > MAX_IMPORT_EXPORT_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "import input is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
+                bytes.len()
+            )));
+        }
+        let state = new_host_state(&self.manifest, Variables::new(), false);
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        importer_bindings::ImporterExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = importer_bindings::ImporterExtension::instantiate(
+            &mut store,
+            &self.component,
+            &linker,
+        )
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let json = instance
+            .call_import_collection(&mut store, bytes, filename)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        if json.len() > MAX_IMPORT_EXPORT_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "import output is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
+                json.len()
+            )));
+        }
+        Ok(json)
+    }
+}
+
+/// A compiled WebAssembly Component Model `exporter` extension (`0.2.x`).
+pub struct ComponentExporterExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentExporterExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Exporter)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn export_collection(&self, collection_json: &str) -> Result<Vec<u8>> {
+        if collection_json.len() > MAX_IMPORT_EXPORT_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "export input is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
+                collection_json.len()
+            )));
+        }
+        let state = new_host_state(&self.manifest, Variables::new(), false);
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        exporter_bindings::ExporterExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = exporter_bindings::ExporterExtension::instantiate(
+            &mut store,
+            &self.component,
+            &linker,
+        )
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let bytes = instance
+            .call_export_collection(&mut store, collection_json)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        if bytes.len() > MAX_IMPORT_EXPORT_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "export output is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
+                bytes.len()
+            )));
+        }
+        Ok(bytes)
+    }
+}
+
+/// Load a validated `0.2.x` `transform` component from disk.
+pub fn load_transform_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentTransformExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Transform)?;
+    Ok(Arc::new(
+        ComponentTransformExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
+}
+
+/// Load a validated `0.2.x` `importer` component from disk.
+pub fn load_importer_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentImporterExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Importer)?;
+    Ok(Arc::new(
+        ComponentImporterExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
+}
+
+/// Load a validated `0.2.x` `exporter` component from disk.
+pub fn load_exporter_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentExporterExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Exporter)?;
+    Ok(Arc::new(
+        ComponentExporterExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
 }
 
 /// Load a validated `0.2.x` `dynamic-variable` component from disk.

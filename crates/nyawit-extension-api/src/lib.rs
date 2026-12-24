@@ -81,6 +81,22 @@ pub struct CodegenRequest {
     pub body: Option<String>,
 }
 
+/// HTTP response passed to `transform` / validator extensions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<Header>,
+    pub body: String,
+}
+
+/// One custom assertion outcome returned by `Extension::validate`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssertionResult {
+    pub name: String,
+    pub passed: bool,
+    pub message: Option<String>,
+}
+
 /// Trait implemented by Nyawit API extensions. Every hook has a default
 /// implementation so an extension only overrides the capabilities it provides.
 pub trait Extension: Send + Sync {
@@ -102,6 +118,31 @@ pub trait Extension: Send + Sync {
     /// Generate a code snippet for a redacted HTTP request.
     fn generate_code(&self, _request: CodegenRequest) -> Result<String, String> {
         Err("this extension does not implement generate_code".to_owned())
+    }
+
+    /// Transform an outgoing request before sending.
+    fn transform_request(&self, _request: CodegenRequest) -> Result<CodegenRequest, String> {
+        Err("this extension does not implement transform_request".to_owned())
+    }
+
+    /// Transform a received HTTP response before display.
+    fn transform_response(&self, _response: HttpResponse) -> Result<HttpResponse, String> {
+        Err("this extension does not implement transform_response".to_owned())
+    }
+
+    /// Run custom contract/assertion validations against a response.
+    fn validate(&self, _response: HttpResponse) -> Result<Vec<AssertionResult>, String> {
+        Err("this extension does not implement validate".to_owned())
+    }
+
+    /// Convert raw imported file bytes into Nyawit collection JSON.
+    fn import_collection(&self, _bytes: &[u8], _filename: &str) -> Result<String, String> {
+        Err("this extension does not implement import_collection".to_owned())
+    }
+
+    /// Convert Nyawit collection JSON into exported file bytes.
+    fn export_collection(&self, _collection_json: &str) -> Result<Vec<u8>, String> {
+        Err("this extension does not implement export_collection".to_owned())
     }
 }
 

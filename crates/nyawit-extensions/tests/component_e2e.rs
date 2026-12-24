@@ -18,8 +18,9 @@ use std::path::Path;
 
 use nyawit_extensions::{
     ApiContract, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
-    ComponentDynamicVarExtension, Manifest, Permission, REDACTED, SignRequest, Variables,
-    VersionedAuthExtension, is_wasm_component,
+    ComponentDynamicVarExtension, ComponentExporterExtension, ComponentImporterExtension,
+    ComponentTransformExtension, HttpResponse, Manifest, Permission, REDACTED, SignRequest,
+    Variables, VersionedAuthExtension, is_wasm_component,
 };
 
 fn build_component(core_wat: &str) -> Vec<u8> {
@@ -428,4 +429,285 @@ entry = "codegen.wasm"
     assert!(code.starts_with("GET https://api.example.com/items?"), "{code}");
     assert!(!code.contains("real-secret"), "{code}");
     assert!(code.contains(REDACTED), "{code}");
+}
+
+/// Real `transform-extension` component:
+/// - `transform-request`: echoes back the redacted request unchanged
+/// - `transform-response`: echoes back the response unchanged
+/// - `validate`: returns one passing assertion `status_200` when status == 200
+fn transform_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "status_200")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "transform-request")
+            (param $m_ptr i32) (param $m_len i32)
+            (param $u_ptr i32) (param $u_len i32)
+            (param $h_ptr i32) (param $h_len i32)
+            (param $b_has i32) (param $b_ptr i32) (param $b_len i32)
+            (result i32)
+            (local $ret i32)
+            ;; result<codegen-request, string> layout:
+            ;; 0: disc (u8)
+            ;; 4: method ptr, 8: method len
+            ;; 12: url ptr, 16: url len
+            ;; 20: headers ptr, 24: headers len
+            ;; 28: body option disc (u8), 32: body ptr, 36: body len
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $m_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $m_len))
+            (i32.store (i32.add (local.get $ret) (i32.const 12)) (local.get $u_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 16)) (local.get $u_len))
+            (i32.store (i32.add (local.get $ret) (i32.const 20)) (local.get $h_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 24)) (local.get $h_len))
+            (i32.store8 (i32.add (local.get $ret) (i32.const 28)) (local.get $b_has))
+            (i32.store (i32.add (local.get $ret) (i32.const 32)) (local.get $b_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 36)) (local.get $b_len))
+            (local.get $ret))
+
+        (func (export "transform-response")
+            (param $status i32)
+            (param $h_ptr i32) (param $h_len i32)
+            (param $b_ptr i32) (param $b_len i32)
+            (result i32)
+            (local $ret i32)
+            ;; result<http-response, string>:
+            ;; 0: disc (u8), 4: status (u16), 8: headers ptr, 12: headers len, 16: body ptr, 20: body len
+            (local.set $ret (i32.const 2560))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store16 (i32.add (local.get $ret) (i32.const 4)) (local.get $status))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $h_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 12)) (local.get $h_len))
+            (i32.store (i32.add (local.get $ret) (i32.const 16)) (local.get $b_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 20)) (local.get $b_len))
+            (local.get $ret))
+
+        (func (export "validate")
+            (param $status i32)
+            (param $h_ptr i32) (param $h_len i32)
+            (param $b_ptr i32) (param $b_len i32)
+            (result i32)
+            (local $item i32)
+            (local $ret i32)
+            ;; assertion-result layout (24 bytes):
+            ;; 0: name ptr, 4: name len, 8: passed (u8), 12: msg disc (u8), 16: msg ptr, 20: msg len
+            (local.set $item (i32.const 3072))
+            (i32.store (local.get $item) (i32.const 16))
+            (i32.store (i32.add (local.get $item) (i32.const 4)) (i32.const 10))
+            (i32.store8
+                (i32.add (local.get $item) (i32.const 8))
+                (i32.eq (local.get $status) (i32.const 200)))
+            (i32.store8 (i32.add (local.get $item) (i32.const 12)) (i32.const 0))
+
+            (local.set $ret (i32.const 3200))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $item))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (i32.const 1))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn transform_and_validate_component_v0_2_end_to_end() {
+    let component_bytes =
+        build_component_for_world(transform_component_wat(), "transform-extension");
+    let manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.transform-mini"
+name = "Mini Transform"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "transform"
+description = "Transform and validate component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["collections.read"]
+entry = "transform.wasm"
+"#,
+    )
+    .expect("valid transform manifest");
+    let ext = ComponentTransformExtension::from_manifest_and_component(
+        manifest,
+        &component_bytes,
+        &[Permission::CollectionsRead],
+    )
+    .expect("loads transform component");
+
+    let req = CodegenRequest {
+        method: "POST".to_owned(),
+        url: "https://api.example.com/v1?token=secret-1".to_owned(),
+        headers: BTreeMap::from([("Authorization".to_owned(), "Bearer top-secret".to_owned())]),
+        body: Some("{\"k\":\"secret-1\"}".to_owned()),
+    };
+    let transformed = ext
+        .transform_request(&req, &Variables::new(), &["secret-1", "top-secret"])
+        .expect("transform_request succeeds");
+    assert_eq!(transformed.method, "POST");
+    assert!(!transformed.url.contains("secret-1"));
+    assert!(transformed.body.as_deref().is_some_and(|b| !b.contains("secret-1")));
+
+    let res = HttpResponse {
+        status: 200,
+        headers: BTreeMap::new(),
+        body: "{\"ok\":true}".to_owned(),
+    };
+    let out_res = ext
+        .transform_response(&res, &Variables::new())
+        .expect("transform_response succeeds");
+    assert_eq!(out_res.status, 200);
+    assert_eq!(out_res.body, "{\"ok\":true}");
+
+    let assertions = ext
+        .validate(&res, &Variables::new())
+        .expect("validate succeeds");
+    assert_eq!(assertions.len(), 1);
+    assert_eq!(assertions[0].name, "status_200");
+    assert!(assertions[0].passed);
+
+    let bad = HttpResponse {
+        status: 500,
+        ..res
+    };
+    let bad_assertions = ext
+        .validate(&bad, &Variables::new())
+        .expect("validate 500 succeeds");
+    assert!(!bad_assertions[0].passed);
+}
+
+fn importer_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "{\"name\":\"imported\"}")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "import-collection")
+            (param $b_ptr i32) (param $b_len i32)
+            (param $f_ptr i32) (param $f_len i32)
+            (result i32)
+            (local $ret i32)
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (i32.const 16))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (i32.const 19))
+            (local.get $ret))
+    )"#
+}
+
+fn exporter_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "export-collection")
+            (param $j_ptr i32) (param $j_len i32)
+            (result i32)
+            (local $ret i32)
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $j_ptr))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $j_len))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn importer_and_exporter_component_v0_2_end_to_end() {
+    let imp_bytes = build_component_for_world(importer_component_wat(), "importer-extension");
+    let imp_manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.importer-mini"
+name = "Mini Importer"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "importer"
+description = "Minimal importer component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["collections.write"]
+entry = "importer.wasm"
+"#,
+    )
+    .expect("valid importer manifest");
+    let importer = ComponentImporterExtension::from_manifest_and_component(
+        imp_manifest,
+        &imp_bytes,
+        &[Permission::CollectionsWrite],
+    )
+    .expect("loads importer");
+    assert_eq!(
+        importer
+            .import_collection(b"raw-file", "demo.custom")
+            .expect("import succeeds"),
+        "{\"name\":\"imported\"}"
+    );
+
+    let exp_bytes = build_component_for_world(exporter_component_wat(), "exporter-extension");
+    let exp_manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.exporter-mini"
+name = "Mini Exporter"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "exporter"
+description = "Minimal exporter component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["collections.read"]
+entry = "exporter.wasm"
+"#,
+    )
+    .expect("valid exporter manifest");
+    let exporter = ComponentExporterExtension::from_manifest_and_component(
+        exp_manifest,
+        &exp_bytes,
+        &[Permission::CollectionsRead],
+    )
+    .expect("loads exporter");
+    assert_eq!(
+        exporter
+            .export_collection("{\"name\":\"exported\"}")
+            .expect("export succeeds"),
+        b"{\"name\":\"exported\"}"
+    );
 }

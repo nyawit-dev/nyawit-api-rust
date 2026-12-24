@@ -34,6 +34,18 @@ interface host {
         body: option<string>,
     }
 
+    record http-response {
+        status: u16,
+        headers: list<header>,
+        body: string,
+    }
+
+    record assertion-result {
+        name: string,
+        passed: bool,
+        message: option<string>,
+    }
+
     get-variable: func(name: string) -> option<string>;
     log: func(level: log-level, message: string);
 }
@@ -55,4 +67,23 @@ world codegen-extension {
 
     import host;
     export generate-code: func(request: codegen-request) -> result<string, string>;
+}
+
+world transform-extension {
+    use host.{assertion-result, codegen-request, http-response};
+
+    import host;
+    export transform-request: func(request: codegen-request) -> result<codegen-request, string>;
+    export transform-response: func(response: http-response) -> result<http-response, string>;
+    export validate: func(response: http-response) -> result<list<assertion-result>, string>;
+}
+
+world importer-extension {
+    import host;
+    export import-collection: func(bytes: list<u8>, filename: string) -> result<string, string>;
+}
+
+world exporter-extension {
+    import host;
+    export export-collection: func(collection-json: string) -> result<list<u8>, string>;
 }
