@@ -607,6 +607,10 @@ pub struct SidebarState {
     /// so `view()` never hits the disk per frame.
     pub extension_settings_schema:
         std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedSetting>>,
+    /// Cached parsed `README.md` blocks for installed extensions, loaded once
+    /// on select so `view()` never hits the disk per frame.
+    pub extension_readmes:
+        std::collections::BTreeMap<String, Vec<crate::ui::sidebar::extensions::MdBlock>>,
     /// Active dev extension folder watched for live hot-reload polling.
     pub extension_dev_watcher: Option<(String, nyawit_extensions::DevWatcher)>,
     /// Dev/local extension folder path draft (Installed tab).
@@ -824,6 +828,7 @@ impl Default for SidebarState {
             extension_store_error: None,
             extension_channel: nyawit_extensions::ReleaseChannel::Stable,
             extension_settings_schema: std::collections::BTreeMap::new(),
+            extension_readmes: std::collections::BTreeMap::new(),
             extension_dev_watcher: None,
             extension_local_path: String::new(),
             extension_notice: None,

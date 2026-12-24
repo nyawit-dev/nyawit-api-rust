@@ -1765,7 +1765,6 @@ pub(crate) fn market_matches(entry: &CatalogExtension, query: &str) -> bool {
 /// their text only — the preview never loads anything external
 /// (docs/EXTENSION-STANDARD.md §17).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // README preview parser; catalog carries no README yet
 pub(crate) enum MdBlock {
     Heading(u8, String),
     Paragraph(String),
@@ -1778,7 +1777,6 @@ pub(crate) enum MdBlock {
 /// headings, `-`/`*` bullets, `>` quotes, fenced code, and
 /// paragraphs; inline `**bold**`, `` `code` `` and `[text](url)`
 /// flatten to their text.
-#[allow(dead_code)]
 pub(crate) fn markdown_blocks(source: &str) -> Vec<MdBlock> {
     let mut blocks = Vec::new();
     let mut code: Option<Vec<String>> = None;
@@ -1820,7 +1818,6 @@ pub(crate) fn markdown_blocks(source: &str) -> Vec<MdBlock> {
 }
 
 /// Flatten inline Markdown to plain text for the preview.
-#[allow(dead_code)]
 fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -3025,6 +3022,46 @@ fn push_ui_panel_and_logs<'a>(
             );
         }
         body = body.push(audit_col);
+    }
+    if let Some(blocks) = state.sidebar.extension_readmes.get(ext_id)
+        && !blocks.is_empty()
+    {
+        let mut md = column![
+            text("README")
+                .size(TEXT_SM)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+        ]
+        .spacing(SPACE_XS);
+        for block in blocks {
+            let elem: Element<'a, Message> = match block {
+                MdBlock::Heading(level, s) => text(s.clone())
+                    .size(if *level == 1 { TEXT_LG } else { TEXT_SM })
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text)
+                    .into(),
+                MdBlock::Paragraph(s) => body_text(t, s.clone()).into(),
+                MdBlock::Bullet(s) => body_text(t, format!("• {s}")).into(),
+                MdBlock::Quote(s) => text(format!("| {s}"))
+                    .size(TEXT_SM)
+                    .color(t.text_subtle)
+                    .into(),
+                MdBlock::Code(s) => container(text(s.clone()).size(TEXT_SM).color(t.text_muted))
+                    .padding(SPACE_XS)
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(t.raised)),
+                        border: Border {
+                            radius: RADIUS_SM.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .into(),
+            };
+            md = md.push(elem);
+        }
+        body = body.push(md);
     }
     body = body.push(
         btn::button(t, "Report bug", btn::Variant::Ghost, btn::Size::Compact).on_press(

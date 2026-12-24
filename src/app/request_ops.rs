@@ -364,6 +364,7 @@ pub(crate) fn resolve_dynamic_var_extensions(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 ) -> Result<(), String> {
     if active.is_empty() {
         return Ok(());
@@ -426,9 +427,11 @@ pub(crate) fn resolve_dynamic_var_extensions(
                 ),
                 None => (expr.trim(), Vec::new()),
             };
-            let resolved = loaded
-                .iter()
-                .find_map(|(_, ext)| ext.resolve_variable(name, &args, &variables).ok());
+            let resolved = loaded.iter().find_map(|(id, ext)| {
+                let mut vars = variables.clone();
+                inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
+                ext.resolve_variable(name, &args, &vars).ok()
+            });
             match resolved {
                 Some(val) => out.push_str(&val),
                 None => {
@@ -462,6 +465,7 @@ pub(crate) fn apply_transform_request_extensions(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 ) -> Result<(), String> {
     if active.is_empty() {
         return Ok(());
@@ -498,8 +502,10 @@ pub(crate) fn apply_transform_request_extensions(
                 _ => None,
             },
         };
+        let mut vars = nyawit_extensions::Variables::new();
+        inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
         let out = ext
-            .transform_request(&req, &nyawit_extensions::Variables::new(), &secret_refs)
+            .transform_request(&req, &vars, &secret_refs)
             .map_err(|e| format!("Transform extension {id} failed ({e}); nothing was sent"))?;
         merge_guest_headers(model, &headers, out.headers)?;
     }
@@ -590,6 +596,7 @@ pub(crate) fn try_send_custom_protocol(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     request: &nyawit_extensions::ProtocolRequest,
     secret_values: &[&str],
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 ) -> Option<Result<nyawit_extensions::HttpResponse, String>> {
     if matches!(
         request.scheme.to_ascii_lowercase().as_str(),
@@ -599,10 +606,10 @@ pub(crate) fn try_send_custom_protocol(
         return None;
     }
     let (id, granted) = active.first()?;
+    let mut vars = nyawit_extensions::Variables::new();
+    inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
     let result = nyawit_extensions::load_protocol_from_dir(extensions_dir, id, granted)
-        .and_then(|ext| {
-            ext.send_protocol(request, &nyawit_extensions::Variables::new(), secret_values)
-        })
+        .and_then(|ext| ext.send_protocol(request, &vars, secret_values))
         .map_err(|e| format!("Protocol extension {id} failed: {e}"));
     Some(result)
 }
@@ -1199,6 +1206,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         &active_dynvars,
         &mut model,
         scoped_env.as_ref(),
+        Some(&state.extension_ui.settings_values),
     ) {
         fail_before_sending(state, error);
         return Task::none();
@@ -1209,6 +1217,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         &active_transforms,
         &mut model,
         scoped_env.as_ref(),
+        Some(&state.extension_ui.settings_values),
     ) {
         fail_before_sending(state, error);
         return Task::none();
@@ -1322,12 +1331,19 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             })
             .unwrap_or_default();
         let ext_dir = extensions_dir.clone();
+        let proto_settings = state.extension_ui.settings_values.clone();
         return Task::perform(
             async move {
                 let start = std::time::Instant::now();
                 let outcome = tokio::task::spawn_blocking(move || {
                     let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
-                    try_send_custom_protocol(&ext_dir, &active_protocols, &proto_req, &secret_refs)
+                    try_send_custom_protocol(
+                        &ext_dir,
+                        &active_protocols,
+                        &proto_req,
+                        &secret_refs,
+                        Some(&proto_settings),
+                    )
                 })
                 .await
                 .unwrap_or_else(|e| Some(Err(format!("protocol task failed: {e}"))));

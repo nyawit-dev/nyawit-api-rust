@@ -1019,6 +1019,15 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
         } => {
             state.sidebar.panel = crate::message::SidebarPanel::Extensions;
             state.sidebar.extension_selected = Some(extension_id.clone());
+            // If this extension is a v0.3.0 Component Model extension, dispatch
+            // the command through `V03Extension::run_action` with the user's
+            // persisted allowlist, scoped collections, isolated storage, and
+            // `[[settings]]`.
+            if let Some(task) =
+                try_run_v03_command(state, &extension_id, &command_id, &title)
+            {
+                return task;
+            }
             state.status_message = Some(format!("Extension command: {title} ({command_id})"));
             if state
                 .active_ui_extensions()
@@ -1033,6 +1042,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     },
                 );
             }
+        }
+        SidebarMsg::ExtensionNoticeSet(text) => {
+            notice(state, text);
         }
         SidebarMsg::ExtensionSelected(id) => select(state, id),
         SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
@@ -1415,8 +1427,10 @@ fn select(state: &mut AppState, id: String) {
         state.sidebar.extension_notice = None;
         state.sidebar.extension_selected = Some(id.clone());
     }
-    // Cache `[[settings]]` schema once on select so `view()` never reads disk per frame.
-    let manifest_path = state.data_dir.join("extensions").join(&id).join("extension.toml");
+    // Cache `[[settings]]` schema and `README.md` once on select so `view()`
+    // never reads disk per frame.
+    let ext_dir = state.data_dir.join("extensions").join(&id);
+    let manifest_path = ext_dir.join("extension.toml");
     if let Ok(manifest) = nyawit_extensions::Manifest::from_path(&manifest_path) {
         if manifest.settings.is_empty() {
             state.sidebar.extension_settings_schema.remove(&id);
@@ -1424,9 +1438,146 @@ fn select(state: &mut AppState, id: String) {
             state
                 .sidebar
                 .extension_settings_schema
-                .insert(id, manifest.settings);
+                .insert(id.clone(), manifest.settings);
         }
     }
+    let readme_path = ext_dir.join("README.md");
+    if let Ok(meta) = std::fs::metadata(&readme_path)
+        && meta.len() <= 64 * 1024
+        && let Ok(text) = std::fs::read_to_string(&readme_path)
+    {
+        let blocks = ext_ui::markdown_blocks(&text);
+        if blocks.is_empty() {
+            state.sidebar.extension_readmes.remove(&id);
+        } else {
+            state.sidebar.extension_readmes.insert(id, blocks);
+        }
+    } else {
+        state.sidebar.extension_readmes.remove(&id);
+    }
+}
+
+/// Dispatch a command through `V03Extension::run_action` when the target
+/// extension is an active, healthy `api-version = "0.3.x"` component.
+fn try_run_v03_command(
+    state: &mut AppState,
+    extension_id: &str,
+    command_id: &str,
+    title: &str,
+) -> Option<iced::Task<Message>> {
+    let record = state.extension_ui.installed(extension_id)?;
+    if !state.extension_ui.installed.effective_enabled(extension_id)
+        || nyawit_extensions::is_extension_quarantined(extension_id)
+    {
+        return None;
+    }
+    let ext_dir = state.data_dir.join("extensions").join(extension_id);
+    let manifest = nyawit_extensions::Manifest::from_path(&ext_dir.join("extension.toml")).ok()?;
+    if !manifest.api_version.starts_with("0.3.") {
+        return None;
+    }
+    let entry = manifest.entry?;
+    let wasm = std::fs::read(ext_dir.join(entry)).ok()?;
+    let mut vars = nyawit_extensions::Variables::new();
+    crate::app::request_ops::inject_extension_settings(
+        &mut vars,
+        state.extension_ui.settings_values.get(extension_id),
+    );
+    let allowlist = nyawit_extensions::HttpAllowlist::new(
+        state
+            .extension_ui
+            .http_allowlist
+            .get(extension_id)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    let allowed_cols = state
+        .extension_ui
+        .allowed_collections
+        .get(extension_id)
+        .cloned()
+        .unwrap_or_default();
+    let mut snapshot = std::collections::BTreeMap::new();
+    for col in &state.collections {
+        if allowed_cols.iter().any(|id| id == &col.id)
+            && let Ok(json) = serde_json::to_string(col)
+        {
+            snapshot.insert(col.id.clone(), json);
+        }
+    }
+    let mut ctx = nyawit_extensions::V03HostContext::new(
+        extension_id.to_owned(),
+        record.granted_permissions.clone(),
+    );
+    ctx.variables = vars;
+    ctx.storage_root = Some(state.data_dir.join("extension-storage"));
+    ctx.http_allowlist = allowlist;
+    ctx.allowed_collections = allowed_cols;
+    ctx.collections = std::sync::Arc::new(std::sync::Mutex::new(snapshot));
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .ok();
+    let rt_handle = tokio::runtime::Handle::try_current().ok();
+    ctx.http_handler = client.zip(rt_handle).map(|(client, handle)| {
+        std::sync::Arc::new(
+            move |method: &str, url: &str, headers: &[(String, String)], body: Option<&str>| {
+                let parsed = reqwest::Method::from_bytes(method.as_bytes())
+                    .map_err(|e| format!("invalid method {method:?}: {e}"))?;
+                let mut req = client.request(parsed, url);
+                for (k, v) in headers {
+                    req = req.header(k, v);
+                }
+                if let Some(body) = body {
+                    req = req.body(body.to_owned());
+                }
+                handle.block_on(async move {
+                    let resp = req.send().await.map_err(|e| e.to_string())?;
+                    let status = resp.status().as_u16();
+                    let resp_headers: Vec<(String, String)> = resp
+                        .headers()
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_owned())))
+                        .collect();
+                    let text = resp.text().await.map_err(|e| e.to_string())?;
+                    Ok((status, resp_headers, text))
+                })
+            },
+        ) as nyawit_extensions::OutboundHttpHandler
+    });
+
+    let ext_id = extension_id.to_owned();
+    let cmd = command_id.to_owned();
+    let label = title.to_owned();
+    Some(iced::Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let ext = nyawit_extensions::V03Extension::from_component_bytes(&wasm)?;
+                let output = ext.run_action(&cmd, "", ctx)?;
+                Ok::<_, nyawit_extensions::ExtensionError>(output)
+            })
+            .await
+            .map_err(|e| format!("v0.3 task failed: {e}"))
+            .and_then(|r| r.map_err(|e| e.to_string()))
+        },
+        move |res| match res {
+            Ok(out) => {
+                nyawit_extensions::record_extension_success(&ext_id);
+                let msg = if out.trim().is_empty() {
+                    format!("{label}: done")
+                } else {
+                    format!("{label}: {out}")
+                };
+                Message::Sidebar(SidebarMsg::ExtensionNoticeSet(msg))
+            }
+            Err(err) => {
+                nyawit_extensions::record_extension_failure(&ext_id, &err);
+                Message::Sidebar(SidebarMsg::ExtensionNoticeSet(format!(
+                    "{label} failed: {err}"
+                )))
+            }
+        },
+    ))
 }
 
 /// Switch an extension on or off. An installed record flips its

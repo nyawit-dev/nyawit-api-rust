@@ -450,7 +450,8 @@ pub enum SidebarMsg {
     /// success; on failure everything needed to roll the applied
     /// record back automatically and show why in the panel notice.
     ExtensionDownloadReady(Result<(String, String), Box<ExtensionDownloadFailure>>),
-    /// Toggle safe mode (third-party extensions off, choices kept).
+    /// Toggle safe mode (CLI `--safe-mode` / test helper; never sticky in GUI).
+    #[allow(dead_code)]
     ExtensionSafeModeToggled,
     /// Repair/reinstall this installed extension in one click:
     /// re-download exactly its installed version from its own
@@ -482,6 +483,8 @@ pub enum SidebarMsg {
         command_id: String,
         title: String,
     },
+    /// Set a one-line notice in the Extensions panel (e.g. from async v0.3 actions).
+    ExtensionNoticeSet(String),
     /// The catalog fetched for an automatic update check (or the
     /// failure, which stays silent outside the panel: offline is
     /// not an event).
