@@ -1044,7 +1044,7 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 }
 
 #[cfg(test)]
-mod contrast_tests {
+pub(crate) mod contrast_tests {
     use super::*;
 
     /// A white label on a danger button, at rest and hovered over the
@@ -1270,11 +1270,17 @@ mod contrast_tests {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) static EXTENSION_THEME_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A theme extension's payload paints every Palette surface
     /// while it is on, and clearing it returns to the built-in
     /// index underneath.
     #[test]
     fn extension_theme_payload_paints_and_clears() {
+        let _guard = EXTENSION_THEME_TEST_MUTEX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let hutan = nyawit_extensions::parse_theme(
             br##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
         )

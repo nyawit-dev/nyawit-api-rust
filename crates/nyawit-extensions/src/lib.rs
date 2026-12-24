@@ -49,9 +49,9 @@ pub use builtin::{
     EXAMPLE_AUTH_ID, example_auth_extension, example_auth_manifest, example_auth_wasm,
 };
 pub use data::{
-    ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID, ThemePayload,
-    load_all_icon_packs, load_all_themes, load_icons, load_theme, parse_hex_color, parse_icons,
-    parse_theme,
+    ComponentStylePayload, ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID,
+    ThemePayload, load_all_component_styles, load_all_icon_packs, load_all_themes, load_icons,
+    load_theme, parse_component_style, parse_hex_color, parse_icons, parse_theme,
 };
 pub use dx::{
     CRASH_LOOP_THRESHOLD, CrashGuard, DevWatcher, EXTENSION_FAILURE_THRESHOLD,

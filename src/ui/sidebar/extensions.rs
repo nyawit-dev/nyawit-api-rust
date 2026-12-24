@@ -548,6 +548,10 @@ pub(crate) struct ExtUiState {
     /// `(extension_id, relative_icons_path)`. `None` means built-in icons.
     /// Persisted in session.
     pub active_icons: Option<(String, String)>,
+    /// Active component style pack chosen in Settings -> Appearance:
+    /// `(extension_id, relative_components_path)`. `None` means built-in metrics.
+    /// Persisted in session.
+    pub active_component_style: Option<(String, String)>,
     /// Per-request `auth` extension selector, keyed by saved `request_id`
     /// (or `tab.id` for unsaved tabs). `None`/absent = apply all active
     /// `auth` extensions; `"none"` = skip extension signing; otherwise the
@@ -567,6 +571,11 @@ pub(crate) struct ExtUiState {
     /// extensions (populated by `apply_data_extensions`, never persisted):
     /// `(extension_id, rel_path, display_name, pack)`.
     pub available_icons: Vec<(String, String, String, nyawit_extensions::IconPack)>,
+    /// All component style variants contributed by enabled, healthy `component`
+    /// extensions (populated by `apply_data_extensions`, never persisted):
+    /// `(extension_id, rel_path, display_name, payload)`.
+    pub available_component_styles:
+        Vec<(String, String, String, nyawit_extensions::ComponentStylePayload)>,
 }
 
 /// Whether store catalogs have been fetched this session.
@@ -602,11 +611,13 @@ impl Default for ExtUiState {
             settings_values: BTreeMap::new(),
             active_theme: None,
             active_icons: None,
+            active_component_style: None,
             request_auth_override: BTreeMap::new(),
             http_allowlist: BTreeMap::new(),
             allowed_collections: BTreeMap::new(),
             available_themes: Vec::new(),
             available_icons: Vec::new(),
+            available_component_styles: Vec::new(),
         }
     }
 }
@@ -624,6 +635,7 @@ impl ExtUiState {
             && self.settings_values.is_empty()
             && self.active_theme.is_none()
             && self.active_icons.is_none()
+            && self.active_component_style.is_none()
             && self.request_auth_override.is_empty()
             && self.http_allowlist.is_empty()
             && self.allowed_collections.is_empty()
@@ -925,11 +937,13 @@ impl ExtUiState {
             settings_values: self.settings_values,
             active_theme: self.active_theme,
             active_icons: self.active_icons,
+            active_component_style: self.active_component_style,
             request_auth_override: self.request_auth_override,
             http_allowlist: self.http_allowlist,
             allowed_collections: self.allowed_collections,
             available_themes: Vec::new(),
             available_icons: Vec::new(),
+            available_component_styles: Vec::new(),
         }
     }
 
@@ -1311,6 +1325,7 @@ impl serde::Serialize for ExtUiState {
         state.serialize_field("settings_values", &self.settings_values)?;
         state.serialize_field("active_theme", &self.active_theme)?;
         state.serialize_field("active_icons", &self.active_icons)?;
+        state.serialize_field("active_component_style", &self.active_component_style)?;
         state.serialize_field("request_auth_override", &self.request_auth_override)?;
         state.serialize_field("http_allowlist", &self.http_allowlist)?;
         state.serialize_field("allowed_collections", &self.allowed_collections)?;
@@ -1431,6 +1446,10 @@ impl ExtUiState {
             .flatten();
         state.active_icons = object
             .get("active_icons")
+            .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
+            .flatten();
+        state.active_component_style = object
+            .get("active_component_style")
             .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
             .flatten();
         if let Some(overrides) = object

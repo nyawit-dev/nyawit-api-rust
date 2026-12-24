@@ -430,6 +430,9 @@ fn install_data_pack(
 
 #[test]
 fn theme_and_icon_defaults_apply_and_toggle() {
+    let _guard = crate::ui::theme::contrast_tests::EXTENSION_THEME_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (mut state, _dir) = app();
     install_data_pack(
         &mut state,

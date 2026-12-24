@@ -286,6 +286,11 @@ pub struct Manifest {
     /// capability).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippets: Option<String>,
+    /// Optional relative paths to component style token JSON files (defaults
+    /// to `["components.json"]` when empty and the manifest has the
+    /// `component` capability).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<String>,
     /// Static commands contributed by this extension (VS Code `contributes.commands`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<ContributedCommand>,
@@ -402,6 +407,7 @@ impl Manifest {
             .iter()
             .chain(self.icon_themes.iter())
             .chain(self.snippets.iter())
+            .chain(self.components.iter())
         {
             if !valid_entry_path(path) {
                 return Err(ExtensionError::InvalidEntry(path.clone()));
@@ -523,6 +529,20 @@ impl Manifest {
         }
         self.has_capability(ExtensionKind::Snippets)
             .then_some("snippets.json")
+    }
+
+    /// Component style JSON paths declared by this manifest (defaults to
+    /// `["components.json"]` when `components` is empty and the manifest
+    /// provides `Component`).
+    pub fn component_style_paths(&self) -> Vec<&str> {
+        if !self.components.is_empty() {
+            return self.components.iter().map(String::as_str).collect();
+        }
+        if self.has_capability(ExtensionKind::Component) {
+            vec!["components.json"]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Which host contract/linker this manifest targets.

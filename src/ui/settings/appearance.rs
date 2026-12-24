@@ -219,6 +219,85 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             icon_groups,
         ));
     }
+    if !state.extension_ui.available_component_styles.is_empty() {
+        let active_style = state.extension_ui.active_component_style.as_ref();
+        let mut style_groups = column![
+            column![
+                text("Default").size(TEXT_SM).color(t.on_raised.text_muted),
+                row![
+                    crate::ui::components::button::button(
+                        t,
+                        "Built-in",
+                        if active_style.is_none() {
+                            crate::ui::components::button::Variant::Secondary
+                        } else {
+                            crate::ui::components::button::Variant::Ghost
+                        },
+                        crate::ui::components::button::Size::Compact,
+                    )
+                    .on_press(Message::Settings(
+                        SettingsMsg::ExtensionComponentStyleSelected(None)
+                    )),
+                ]
+                .spacing(SPACE_XS),
+            ]
+            .spacing(SPACE_XS),
+        ]
+        .spacing(SPACE_MD);
+        let mut styles_by_ext: std::collections::BTreeMap<
+            (String, String),
+            Vec<&(String, String, String, nyawit_extensions::ComponentStylePayload)>,
+        > = std::collections::BTreeMap::new();
+        for entry in &state.extension_ui.available_component_styles {
+            let ext_name = state
+                .extension_ui
+                .installed(&entry.0)
+                .map_or_else(|| entry.0.clone(), |r| r.name.clone());
+            styles_by_ext
+                .entry((ext_name, entry.0.clone()))
+                .or_default()
+                .push(entry);
+        }
+        for ((ext_name, _ext_id), variants) in styles_by_ext {
+            let buttons: Vec<Element<'a, Message>> = variants
+                .into_iter()
+                .map(|(ext_id, rel_path, name, _payload)| {
+                    let selected = active_style
+                        .is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+                    crate::ui::components::button::button(
+                        t,
+                        name.clone(),
+                        if selected {
+                            crate::ui::components::button::Variant::Secondary
+                        } else {
+                            crate::ui::components::button::Variant::Ghost
+                        },
+                        crate::ui::components::button::Size::Compact,
+                    )
+                    .on_press(Message::Settings(
+                        SettingsMsg::ExtensionComponentStyleSelected(Some((
+                            ext_id.clone(),
+                            rel_path.clone(),
+                        ))),
+                    ))
+                    .into()
+                })
+                .collect();
+            style_groups = style_groups.push(
+                column![
+                    text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
+                    row(buttons).spacing(SPACE_XS),
+                ]
+                .spacing(SPACE_XS),
+            );
+        }
+        page = page.push(Space::new().height(SPACE_2XL)).push(section(
+            t,
+            "Component Style".to_owned(),
+            "Choose built-in widget metrics or any components.json style pack contributed by enabled extensions.".to_owned(),
+            style_groups,
+        ));
+    }
     page.push(Space::new().height(SPACE_2XL))
         .push(section(
             t,

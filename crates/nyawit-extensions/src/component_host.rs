@@ -1215,7 +1215,22 @@ pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
     for node in &tree.nodes {
         if !matches!(
             node.kind.as_str(),
-            "container" | "text" | "heading" | "button" | "badge" | "divider" | "spacer"
+            "container"
+                | "text"
+                | "heading"
+                | "button"
+                | "badge"
+                | "divider"
+                | "spacer"
+                | "card"
+                | "input"
+                | "switch"
+                | "checkbox"
+                | "select"
+                | "table"
+                | "progress"
+                | "tooltip"
+                | "canvas"
         ) {
             return Err(ExtensionError::Guest(format!(
                 "unknown ui node kind {:?}",
@@ -1906,5 +1921,80 @@ snippets = "snippets/api.json"
         )
         .expect("v0.1 core loads through dispatcher");
         assert_eq!(ext.contract(), ApiContract::V0_1Core);
+    }
+
+    #[test]
+    fn validate_ui_tree_accepts_expanded_widgets_and_rejects_unknown() {
+        let kinds = [
+            "container",
+            "card",
+            "heading",
+            "text",
+            "badge",
+            "button",
+            "divider",
+            "spacer",
+            "input",
+            "switch",
+            "checkbox",
+            "select",
+            "table",
+            "progress",
+            "tooltip",
+            "canvas",
+        ];
+        let mut nodes = vec![UiNode {
+            kind: "container".to_owned(),
+            text: None,
+            action_id: None,
+            direction: UiDirection::Column,
+            children: (1..=kinds.len() as u32).collect(),
+        }];
+        for kind in kinds {
+            nodes.push(UiNode {
+                kind: kind.to_owned(),
+                text: Some("sample".to_owned()),
+                action_id: None,
+                direction: UiDirection::Row,
+                children: vec![],
+            });
+        }
+        assert!(validate_ui_tree(&UiTree { root: 0, nodes }).is_ok());
+
+        let bad = UiTree {
+            root: 0,
+            nodes: vec![UiNode {
+                kind: "webview".to_owned(),
+                text: None,
+                action_id: None,
+                direction: UiDirection::Row,
+                children: vec![],
+            }],
+        };
+        assert!(validate_ui_tree(&bad).is_err());
+    }
+
+    #[test]
+    fn component_manifest_declares_optional_style_paths() {
+        let manifest = Manifest::from_toml(
+            r#"
+id = "dev.contoh.styles"
+name = "Styles"
+version = "0.1.0"
+api-version = "0.2.0"
+kind = "component"
+description = "Component style overrides."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["ui.component"]
+entry = "component.wasm"
+components = ["styles/pill.json", "styles/compact.json"]
+"#,
+        )
+        .expect("component manifest parses");
+        assert_eq!(
+            manifest.component_style_paths(),
+            vec!["styles/pill.json", "styles/compact.json"]
+        );
     }
 }

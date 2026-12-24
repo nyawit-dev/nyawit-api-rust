@@ -698,6 +698,64 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
         crate::ui::icons::clear_extension_icons();
     }
 
+    // Component style token packs (`components.json`): Install != Select.
+    let mut available_component_styles: Vec<(
+        String,
+        String,
+        String,
+        nyawit_extensions::ComponentStylePayload,
+    )> = Vec::new();
+    for id in active_candidates(state, ExtensionKind::Component, prefer) {
+        if corrupt_reason(state, &dir, &id).is_some() {
+            continue;
+        }
+        match nyawit_extensions::load_all_component_styles(&dir, &id) {
+            Ok(variants) => {
+                let multi = variants.len() > 1;
+                for (manifest, rel_path, payload) in variants {
+                    let display = payload.name.clone().unwrap_or_else(|| {
+                        if multi {
+                            let stem = std::path::Path::new(&rel_path)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(&rel_path);
+                            format!("{} — {stem}", manifest.name)
+                        } else {
+                            manifest.name.clone()
+                        }
+                    });
+                    available_component_styles.push((id.clone(), rel_path, display, payload));
+                }
+            }
+            Err(error) => {
+                nyawit_extensions::record_extension_failure(&id, &error.to_string());
+                if prefer == Some(id.as_str()) {
+                    problem = Some(format!(
+                        "Could not apply the component style extension: {error}"
+                    ));
+                }
+            }
+        }
+    }
+    let chosen_style = state
+        .extension_ui
+        .active_component_style
+        .as_ref()
+        .and_then(|(eid, epath)| {
+            available_component_styles
+                .iter()
+                .find(|(id, p, _, _)| id == eid && p == epath)
+                .cloned()
+        });
+    state.extension_ui.available_component_styles = available_component_styles;
+    if let Some((id, path, _name, payload)) = chosen_style {
+        state.extension_ui.active_component_style = Some((id.clone(), path));
+        crate::ui::components::style_override::set_component_style(&id, &payload);
+    } else {
+        state.extension_ui.active_component_style = None;
+        crate::ui::components::style_override::clear_component_style();
+    }
+
     refresh_component_slots(state);
     problem
 }

@@ -2029,6 +2029,9 @@ pub enum SettingsMsg {
     },
     /// Select an icon theme variant contributed by an enabled `icons` extension (`None` = built-in).
     ExtensionIconsSelected(Option<(String, String)>),
+    /// Select a component style token pack (`components.json`) contributed by an
+    /// enabled `component` extension (`None` = built-in metrics).
+    ExtensionComponentStyleSelected(Option<(String, String)>),
     LayoutDirectionToggled,
     /// Postman's "always open request in new tab": a sidebar click
     /// opens a second tab instead of focusing the open one.

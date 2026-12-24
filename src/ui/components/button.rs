@@ -136,6 +136,10 @@ fn build<'a, M: 'a>(
     } else {
         UI_FONT_MEDIUM
     };
+    let overrides = crate::ui::components::style_override::active();
+    let text_size = (size.text_size() + overrides.font_size_delta.unwrap_or(0.0)).max(10.0);
+    let height = (size.height() + overrides.button_height_delta.unwrap_or(0.0)).max(18.0);
+    let padding_x = size.padding_x() * overrides.padding_scale.unwrap_or(1.0);
     let mut content = row![].spacing(SPACE_MD - 2.0).align_y(Alignment::Center);
     if let Some(icon) = leading {
         content = content.push(icon.size(TEXT_SM));
@@ -147,7 +151,7 @@ fn build<'a, M: 'a>(
     // The clip keeps an over-long label inside the button.
     content = content.push(
         text(crate::i18n::tr_owned(&label.into()))
-            .size(size.text_size())
+            .size(text_size)
             .font(font)
             .wrapping(iced_core::text::Wrapping::None),
     );
@@ -156,11 +160,8 @@ fn build<'a, M: 'a>(
     }
     let label: Element<'a, M> = container(content).center_y(Length::Fill).clip(true).into();
     iced::widget::button(label)
-        .height(size.height())
-        .padding(Padding::from([
-            0.0,
-            size.padding_x() + border_width(variant),
-        ]))
+        .height(height)
+        .padding(Padding::from([0.0, padding_x + border_width(variant)]))
         .style(move |_, status| style_on(t, variant, status, surface))
 }
 
@@ -280,19 +281,40 @@ pub fn style_on(
             c
         }
     };
+    let overrides = crate::ui::components::style_override::active();
+    let radius = overrides.button_radius.unwrap_or(RADIUS_SM);
+    let background = match (variant, status) {
+        (Variant::Primary | Variant::Secondary, Status::Active) => {
+            overrides.button_bg.map(Background::Color).or_else(|| background.map(|c| Background::Color(fade(c))))
+        }
+        _ => background.map(|c| Background::Color(fade(c))),
+    };
+    let text_color = if disabled
+        && !matches!(variant, Variant::Primary | Variant::Danger | Variant::Bruno)
+    {
+        t.text_subtle
+    } else if matches!(variant, Variant::Primary | Variant::Secondary) {
+        fade(overrides.button_text.unwrap_or(text_color))
+    } else {
+        fade(text_color)
+    };
+    let width = if variant == Variant::Secondary || overrides.border_color.is_some() {
+        overrides.border_width.unwrap_or_else(|| border_width(variant))
+    } else {
+        border_width(variant)
+    };
+    let border_color = if matches!(variant, Variant::Secondary) || (width > 0.0 && !matches!(variant, Variant::Ghost)) {
+        overrides.border_color.unwrap_or(border_color)
+    } else {
+        border_color
+    };
     iced::widget::button::Style {
-        background: background.map(|c| Background::Color(fade(c))),
-        text_color: if disabled
-            && !matches!(variant, Variant::Primary | Variant::Danger | Variant::Bruno)
-        {
-            t.text_subtle
-        } else {
-            fade(text_color)
-        },
+        background,
+        text_color,
         border: Border {
             color: fade(border_color),
-            width: border_width(variant),
-            radius: RADIUS_SM.into(),
+            width,
+            radius: radius.into(),
         },
         ..Default::default()
     }

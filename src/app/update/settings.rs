@@ -78,6 +78,28 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 crate::ui::icons::clear_extension_icons();
             }
         },
+        SettingsMsg::ExtensionComponentStyleSelected(selection) => match selection {
+            Some((extension_id, path)) => {
+                if let Some((_, _, _, payload)) = state
+                    .extension_ui
+                    .available_component_styles
+                    .iter()
+                    .find(|(id, p, _, _)| id == &extension_id && p == &path)
+                    .cloned()
+                {
+                    state.extension_ui.active_component_style =
+                        Some((extension_id.clone(), path));
+                    crate::ui::components::style_override::set_component_style(
+                        &extension_id,
+                        &payload,
+                    );
+                }
+            }
+            None => {
+                state.extension_ui.active_component_style = None;
+                crate::ui::components::style_override::clear_component_style();
+            }
+        },
         SettingsMsg::LayoutDirectionToggled => {
             state.horizontal_layout = !state.horizontal_layout;
             // Switching orientation only re-arranges the panes

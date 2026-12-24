@@ -12,6 +12,7 @@ pub mod menu;
 pub mod progress;
 pub mod scroll;
 pub mod status_dot;
+pub mod style_override;
 pub mod tab_bar;
 pub mod tooltip;
 

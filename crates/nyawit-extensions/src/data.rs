@@ -88,6 +88,131 @@ pub struct IconPack {
     pub icons: Vec<PackIcon>,
 }
 
+/// Optional clamped style token overrides from a `components.json` pack
+/// (`component` capability). Every numeric value is strictly clamped so a
+/// pack can reshape buttons, inputs, cards, and badges without breaking layout.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ComponentStylePayload {
+    /// Optional human-readable variant name (useful for multi-style packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_radius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_height_delta: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding_scale: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size_delta: Option<f32>,
+    /// Optional `#rrggbb` colour overrides keyed by token role:
+    /// `button_bg`, `button_text`, `input_bg`, `card_bg`, `border_color`, `badge_bg`.
+    #[serde(default)]
+    pub colors: BTreeMap<String, String>,
+}
+
+impl PartialEq for ComponentStylePayload {
+    fn eq(&self, other: &Self) -> bool {
+        let bits = |v: Option<f32>| v.map(f32::to_bits);
+        self.name == other.name
+            && bits(self.button_radius) == bits(other.button_radius)
+            && bits(self.input_radius) == bits(other.input_radius)
+            && bits(self.card_radius) == bits(other.card_radius)
+            && bits(self.badge_radius) == bits(other.badge_radius)
+            && bits(self.button_height_delta) == bits(other.button_height_delta)
+            && bits(self.padding_scale) == bits(other.padding_scale)
+            && bits(self.border_width) == bits(other.border_width)
+            && bits(self.font_size_delta) == bits(other.font_size_delta)
+            && self.colors == other.colors
+    }
+}
+
+impl Eq for ComponentStylePayload {}
+
+impl ComponentStylePayload {
+    /// One colour override as `(r, g, b)` bytes, when present and valid.
+    pub fn color(&self, role: &str) -> Option<(u8, u8, u8)> {
+        parse_hex_color(self.colors.get(role)?)
+    }
+}
+
+fn clamp_opt(value: Option<f32>, min: f32, max: f32, field: &str) -> Result<Option<f32>> {
+    match value {
+        None => Ok(None),
+        Some(v) if !v.is_finite() => Err(invalid(&format!(
+            "components.json {field} must be a finite number"
+        ))),
+        Some(v) => Ok(Some(v.clamp(min, max))),
+    }
+}
+
+/// Parse and validate a `components.json` style token override payload.
+pub fn parse_component_style(bytes: &[u8]) -> Result<ComponentStylePayload> {
+    if bytes.len() > MAX_PAYLOAD_BYTES {
+        return Err(invalid("components.json is too large"));
+    }
+    let mut payload: ComponentStylePayload = serde_json::from_slice(bytes)
+        .map_err(|e| ExtensionError::InvalidCatalog(format!("components.json: {e}")))?;
+    payload.button_radius = clamp_opt(payload.button_radius, 0.0, 24.0, "button_radius")?;
+    payload.input_radius = clamp_opt(payload.input_radius, 0.0, 24.0, "input_radius")?;
+    payload.card_radius = clamp_opt(payload.card_radius, 0.0, 32.0, "card_radius")?;
+    payload.badge_radius = clamp_opt(payload.badge_radius, 0.0, 24.0, "badge_radius")?;
+    payload.button_height_delta = clamp_opt(
+        payload.button_height_delta,
+        -6.0,
+        12.0,
+        "button_height_delta",
+    )?;
+    payload.padding_scale = clamp_opt(payload.padding_scale, 0.6, 1.8, "padding_scale")?;
+    payload.border_width = clamp_opt(payload.border_width, 0.0, 4.0, "border_width")?;
+    payload.font_size_delta = clamp_opt(payload.font_size_delta, -2.0, 4.0, "font_size_delta")?;
+    for (role, value) in &payload.colors {
+        if role.is_empty()
+            || !role
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(invalid(&format!("components.json colour role {role:?}")));
+        }
+        if parse_hex_color(value).is_none() {
+            return Err(invalid(&format!(
+                "components.json colour {role} is not #rrggbb: {value:?}"
+            )));
+        }
+    }
+    Ok(payload)
+}
+
+/// Load every component style token variant declared by the extension
+/// installed at `extensions_dir/<id>/`. If the manifest omits `components`
+/// and the default `components.json` is absent, returns `Ok(Vec::new())` so
+/// pure-WASM `component` extensions stay valid without a style file.
+pub fn load_all_component_styles(
+    extensions_dir: &Path,
+    id: &str,
+) -> Result<Vec<(Manifest, String, ComponentStylePayload)>> {
+    let manifest = load_manifest(extensions_dir, id, ExtensionKind::Component)?;
+    let explicit = !manifest.components.is_empty();
+    let paths = manifest.component_style_paths();
+    let mut out = Vec::new();
+    for file in paths {
+        let full = extensions_dir.join(id).join(file);
+        if !explicit && !full.exists() {
+            continue;
+        }
+        let bytes = read_payload(extensions_dir, id, file)?;
+        out.push((manifest.clone(), file.to_owned(), parse_component_style(&bytes)?));
+    }
+    Ok(out)
+}
+
 fn default_view_box() -> String {
     "0 0 24 24".to_owned()
 }
@@ -379,5 +504,19 @@ mod tests {
         assert!(load_icons(&dir, THEME_HUTAN_ID).is_err());
         assert!(load_theme(&dir, "../etc").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_clamps_and_rejects_bad_component_styles() {
+        let parsed = parse_component_style(
+            br##"{"name":"Pill","button_radius":99,"input_radius":12,"card_radius":20,"badge_radius":10,"button_height_delta":4,"padding_scale":3.0,"border_width":2.0,"font_size_delta":1.5,"colors":{"button_bg":"#112233","border_color":"#445566"}}"##,
+        )
+        .expect("component style parses");
+        assert_eq!(parsed.name.as_deref(), Some("Pill"));
+        assert_eq!(parsed.button_radius, Some(24.0));
+        assert_eq!(parsed.padding_scale, Some(1.8));
+        assert_eq!(parsed.color("button_bg"), Some((0x11, 0x22, 0x33)));
+        assert!(parse_component_style(br#"{"colors":{"button_bg":"red"}}"#).is_err());
+        assert!(parse_component_style(br##"{"colors":{"BadRole":"#112233"}}"##).is_err());
     }
 }
