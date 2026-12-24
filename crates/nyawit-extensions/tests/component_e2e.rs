@@ -19,8 +19,9 @@ use std::path::Path;
 use nyawit_extensions::{
     ApiContract, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
     ComponentDynamicVarExtension, ComponentExporterExtension, ComponentImporterExtension,
-    ComponentTransformExtension, HttpResponse, Manifest, Permission, REDACTED, SignRequest,
-    Variables, VersionedAuthExtension, is_wasm_component,
+    ComponentIntegrationExtension, ComponentTransformExtension, ComponentUiExtension, HttpResponse,
+    Manifest, Permission, REDACTED, RunSummary, SignRequest, UiDirection, UiEvent, UiNode, UiTree,
+    Variables, VersionedAuthExtension, is_wasm_component, validate_ui_tree,
 };
 
 fn build_component(core_wat: &str) -> Vec<u8> {
@@ -710,4 +711,236 @@ entry = "exporter.wasm"
             .expect("export succeeds"),
         b"{\"name\":\"exported\"}"
     );
+}
+
+fn integration_component_wat() -> &'static str {
+    r#"(module
+        (import "nyawit:extensions/host@0.2.0" "log"
+            (func $log (param i32 i32 i32)))
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "run-finished")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "on-run-finished")
+            (param $name_ptr i32) (param $name_len i32)
+            (param $total i32) (param $passed i32) (param $failed i32) (param $skipped i32)
+            (param $dur i64)
+            (result i32)
+            (local $ret i32)
+            (call $log (i32.const 2) (i32.const 16) (i32.const 12))
+            ;; result<_, string> disc = 0 (ok)
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (local.get $ret))
+    )"#
+}
+
+fn ui_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "container")
+        (data (i32.const 32) "button")
+        (data (i32.const 48) "Hello UI")
+        (data (i32.const 64) "clicked")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        ;; Build a 2-node arena tree: node[0] = container(column, [1]), node[1] = button("Hello UI", action="clicked")
+        (func $write_tree (result i32)
+            (local $children i32)
+            (local $nodes i32)
+            ;; children array [1u32] at 1024
+            (local.set $children (i32.const 1024))
+            (i32.store (local.get $children) (i32.const 1))
+
+            ;; ui-node layout (44 bytes, aligned to 4):
+            ;; 0: kind_ptr, 4: kind_len
+            ;; 8: text_disc (u8), 12: text_ptr, 16: text_len
+            ;; 20: action_disc (u8), 24: action_ptr, 28: action_len
+            ;; 32: direction (u8: row=0, column=1)
+            ;; 36: children_ptr, 40: children_len
+            (local.set $nodes (i32.const 1536))
+
+            ;; node[0]: container
+            (i32.store (i32.add (local.get $nodes) (i32.const 0)) (i32.const 16))
+            (i32.store (i32.add (local.get $nodes) (i32.const 4)) (i32.const 9))
+            (i32.store8 (i32.add (local.get $nodes) (i32.const 8)) (i32.const 0))
+            (i32.store8 (i32.add (local.get $nodes) (i32.const 20)) (i32.const 0))
+            (i32.store8 (i32.add (local.get $nodes) (i32.const 32)) (i32.const 1))
+            (i32.store (i32.add (local.get $nodes) (i32.const 36)) (local.get $children))
+            (i32.store (i32.add (local.get $nodes) (i32.const 40)) (i32.const 1))
+
+            ;; node[1]: button
+            (i32.store (i32.add (local.get $nodes) (i32.const 44)) (i32.const 32))
+            (i32.store (i32.add (local.get $nodes) (i32.const 48)) (i32.const 6))
+            (i32.store8 (i32.add (local.get $nodes) (i32.const 52)) (i32.const 1))
+            (i32.store (i32.add (local.get $nodes) (i32.const 56)) (i32.const 48))
+            (i32.store (i32.add (local.get $nodes) (i32.const 60)) (i32.const 8))
+            (i32.store8 (i32.add (local.get $nodes) (i32.const 64)) (i32.const 1))
+            (i32.store (i32.add (local.get $nodes) (i32.const 68)) (i32.const 64))
+            (i32.store (i32.add (local.get $nodes) (i32.const 72)) (i32.const 7))
+            (i32.store8 (i32.add (local.get $nodes) (i32.const 76)) (i32.const 0))
+            (i32.store (i32.add (local.get $nodes) (i32.const 80)) (i32.const 0))
+            (i32.store (i32.add (local.get $nodes) (i32.const 84)) (i32.const 0))
+
+            (local.get $nodes))
+
+        (func (export "render-view")
+            (param $v_ptr i32) (param $v_len i32)
+            (result i32)
+            (local $nodes i32)
+            (local $ret i32)
+            (local.set $nodes (call $write_tree))
+            ;; result<ui-tree, string>: 0: disc, 4: root, 8: nodes_ptr, 12: nodes_len
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $nodes))
+            (i32.store (i32.add (local.get $ret) (i32.const 12)) (i32.const 2))
+            (local.get $ret))
+
+        (func (export "on-ui-event")
+            (param $v_ptr i32) (param $v_len i32)
+            (param $a_ptr i32) (param $a_len i32)
+            (param $p_has i32) (param $p_ptr i32) (param $p_len i32)
+            (result i32)
+            (local $ret i32)
+            ;; result<option<ui-tree>, string>: ok(none)
+            (local.set $ret (i32.const 2560))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store8 (i32.add (local.get $ret) (i32.const 4)) (i32.const 0))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn integration_and_ui_component_v0_2_end_to_end() {
+    let int_bytes =
+        build_component_for_world(integration_component_wat(), "integration-extension");
+    let int_manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.integration-mini"
+name = "Mini Integration"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "integration"
+description = "Minimal integration component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["network"]
+entry = "integration.wasm"
+"#,
+    )
+    .expect("valid integration manifest");
+    let integration = ComponentIntegrationExtension::from_manifest_and_component(
+        int_manifest,
+        &int_bytes,
+        &[Permission::Network],
+    )
+    .expect("loads integration component");
+    integration
+        .on_run_finished(
+            &RunSummary {
+                collection_name: "Demo".to_owned(),
+                total: 3,
+                passed: 2,
+                failed: 1,
+                skipped: 0,
+                duration_ms: 42,
+            },
+            &Variables::new(),
+        )
+        .expect("on_run_finished succeeds");
+
+    let ui_bytes = build_component_for_world(ui_component_wat(), "ui-extension");
+    let ui_manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.ui-mini"
+name = "Mini UI"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "ui"
+description = "Minimal declarative UI component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["ui.panel"]
+entry = "ui.wasm"
+"#,
+    )
+    .expect("valid ui manifest");
+    let ui = ComponentUiExtension::from_manifest_and_component(
+        ui_manifest,
+        &ui_bytes,
+        &[Permission::UiPanel],
+    )
+    .expect("loads ui component");
+    let tree = ui
+        .render_view("demo.panel", &Variables::new())
+        .expect("render_view returns validated tree");
+    assert_eq!(tree.root, 0);
+    assert_eq!(tree.nodes.len(), 2);
+    assert_eq!(tree.nodes[0].direction, UiDirection::Column);
+    assert_eq!(tree.nodes[1].text.as_deref(), Some("Hello UI"));
+    assert_eq!(tree.nodes[1].action_id.as_deref(), Some("clicked"));
+    assert!(
+        ui.on_ui_event(
+            &UiEvent {
+                view_id: "demo.panel".to_owned(),
+                action_id: "clicked".to_owned(),
+                payload: None,
+            },
+            &Variables::new(),
+        )
+        .expect("on_ui_event succeeds")
+        .is_none()
+    );
+
+    // Cycle and unknown-kind checks must reject bad trees.
+    let cyclic = UiTree {
+        root: 0,
+        nodes: vec![UiNode {
+            kind: "container".to_owned(),
+            text: None,
+            action_id: None,
+            direction: UiDirection::Column,
+            children: vec![0],
+        }],
+    };
+    assert!(validate_ui_tree(&cyclic).is_err());
+    let unknown = UiTree {
+        root: 0,
+        nodes: vec![UiNode {
+            kind: "webview".to_owned(),
+            text: None,
+            action_id: None,
+            direction: UiDirection::Column,
+            children: vec![],
+        }],
+    };
+    assert!(validate_ui_tree(&unknown).is_err());
 }

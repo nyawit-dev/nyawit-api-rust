@@ -42,6 +42,10 @@ pub const MAX_CODEGEN_BYTES: usize = 1024 * 1024;
 pub const MAX_IMPORT_EXPORT_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum assertions returned by a `transform.validate` call.
 pub const MAX_ASSERTIONS: usize = 256;
+/// Maximum nodes allowed in a declarative UI tree.
+pub const MAX_UI_NODES: usize = 256;
+/// Maximum nesting depth allowed in a declarative UI tree.
+pub const MAX_UI_DEPTH: usize = 16;
 /// WASM component binary preamble (`\0asm` + layer/version `0d 00 01 00`).
 const COMPONENT_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x0d, 0x00, 0x01, 0x00];
 /// Core WASM module binary preamble (`\0asm` + version `01 00 00 00`).
@@ -99,6 +103,20 @@ mod exporter_bindings {
     });
 }
 
+mod integration_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "integration-extension",
+    });
+}
+
+mod ui_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "ui-extension",
+    });
+}
+
 macro_rules! impl_wit_host {
     ($mod_name:ident) => {
         impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
@@ -135,6 +153,8 @@ macro_rules! impl_wit_host {
 impl_wit_host!(transform_bindings);
 impl_wit_host!(importer_bindings);
 impl_wit_host!(exporter_bindings);
+impl_wit_host!(integration_bindings);
+impl_wit_host!(ui_bindings);
 
 struct ComponentHostState {
     extension_id: String,
@@ -1088,6 +1108,292 @@ impl ComponentExporterExtension {
         }
         Ok(bytes)
     }
+}
+
+/// Summary of a completed collection run passed to `integration` extensions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSummary {
+    pub collection_name: String,
+    pub total: u32,
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    pub duration_ms: u64,
+}
+
+/// Layout direction for a declarative UI container node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiDirection {
+    Row,
+    Column,
+}
+
+/// One node inside a flat, arena-indexed declarative UI tree rendered by Iced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiNode {
+    pub kind: String,
+    pub text: Option<String>,
+    pub action_id: Option<String>,
+    pub direction: UiDirection,
+    pub children: Vec<u32>,
+}
+
+/// A validated declarative UI tree rooted at `nodes[root]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiTree {
+    pub root: u32,
+    pub nodes: Vec<UiNode>,
+}
+
+/// Validate a declarative UI tree: bounds-check `root` and every child index,
+/// cap node count (`MAX_UI_NODES`) and depth (`MAX_UI_DEPTH`), reject cycles,
+/// and accept only known widget kinds.
+pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
+    if tree.nodes.is_empty() {
+        return Err(ExtensionError::Guest("ui tree has no nodes".to_owned()));
+    }
+    if tree.nodes.len() > MAX_UI_NODES {
+        return Err(ExtensionError::Guest(format!(
+            "ui tree has {} nodes, over the {MAX_UI_NODES} limit",
+            tree.nodes.len()
+        )));
+    }
+    for node in &tree.nodes {
+        if !matches!(
+            node.kind.as_str(),
+            "container" | "text" | "heading" | "button" | "badge" | "divider" | "spacer"
+        ) {
+            return Err(ExtensionError::Guest(format!(
+                "unknown ui node kind {:?}",
+                node.kind
+            )));
+        }
+    }
+    fn walk(tree: &UiTree, idx: u32, depth: usize, stack: &mut Vec<u32>) -> Result<()> {
+        if depth > MAX_UI_DEPTH {
+            return Err(ExtensionError::Guest(format!(
+                "ui tree exceeds maximum depth {MAX_UI_DEPTH}"
+            )));
+        }
+        let Some(node) = tree.nodes.get(idx as usize) else {
+            return Err(ExtensionError::Guest(format!(
+                "ui node index {idx} out of bounds"
+            )));
+        };
+        if stack.contains(&idx) {
+            return Err(ExtensionError::Guest("ui tree contains a cycle".to_owned()));
+        }
+        stack.push(idx);
+        for &child in &node.children {
+            walk(tree, child, depth + 1, stack)?;
+        }
+        stack.pop();
+        Ok(())
+    }
+    let mut stack = Vec::new();
+    walk(tree, tree.root, 0, &mut stack)
+}
+
+/// User interaction dispatched back to a `ui` extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiEvent {
+    pub view_id: String,
+    pub action_id: String,
+    pub payload: Option<String>,
+}
+
+/// A compiled WebAssembly Component Model `integration` extension (`0.2.x`).
+pub struct ComponentIntegrationExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentIntegrationExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Integration)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn on_run_finished(&self, summary: &RunSummary, variables: &Variables) -> Result<()> {
+        let state = new_host_state(
+            &self.manifest,
+            variables.clone(),
+            self.manifest.has_permission(Permission::VariablesRead),
+        );
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        integration_bindings::IntegrationExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = integration_bindings::IntegrationExtension::instantiate(
+            &mut store,
+            &self.component,
+            &linker,
+        )
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let wit_summary = integration_bindings::nyawit::extensions::host::RunSummary {
+            collection_name: summary.collection_name.clone(),
+            total: summary.total,
+            passed: summary.passed,
+            failed: summary.failed,
+            skipped: summary.skipped,
+            duration_ms: summary.duration_ms,
+        };
+        instance
+            .call_on_run_finished(&mut store, &wit_summary)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)
+    }
+}
+
+/// A compiled WebAssembly Component Model `ui` extension (`0.2.x`).
+pub struct ComponentUiExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentUiExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Ui)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn instantiate(
+        &self,
+        variables: &Variables,
+    ) -> Result<(Store<ComponentHostState>, ui_bindings::UiExtension)> {
+        let state = new_host_state(
+            &self.manifest,
+            variables.clone(),
+            self.manifest.has_permission(Permission::VariablesRead),
+        );
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        ui_bindings::UiExtension::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = ui_bindings::UiExtension::instantiate(&mut store, &self.component, &linker)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        Ok((store, instance))
+    }
+
+    pub fn render_view(&self, view_id: &str, variables: &Variables) -> Result<UiTree> {
+        let (mut store, instance) = self.instantiate(variables)?;
+        let wit_tree = instance
+            .call_render_view(&mut store, view_id)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        let tree = convert_wit_tree(wit_tree);
+        validate_ui_tree(&tree)?;
+        Ok(tree)
+    }
+
+    pub fn on_ui_event(&self, event: &UiEvent, variables: &Variables) -> Result<Option<UiTree>> {
+        let (mut store, instance) = self.instantiate(variables)?;
+        let wit_event = ui_bindings::nyawit::extensions::host::UiEvent {
+            view_id: event.view_id.clone(),
+            action_id: event.action_id.clone(),
+            payload: event.payload.clone(),
+        };
+        let wit_tree = instance
+            .call_on_ui_event(&mut store, &wit_event)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        match wit_tree {
+            Some(raw) => {
+                let tree = convert_wit_tree(raw);
+                validate_ui_tree(&tree)?;
+                Ok(Some(tree))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+fn convert_wit_tree(wit_tree: ui_bindings::nyawit::extensions::host::UiTree) -> UiTree {
+    use ui_bindings::nyawit::extensions::host::UiDirection as WitDir;
+    UiTree {
+        root: wit_tree.root,
+        nodes: wit_tree
+            .nodes
+            .into_iter()
+            .map(|n| UiNode {
+                kind: n.kind,
+                text: n.text,
+                action_id: n.action_id,
+                direction: match n.direction {
+                    WitDir::Row => UiDirection::Row,
+                    WitDir::Column => UiDirection::Column,
+                },
+                children: n.children,
+            })
+            .collect(),
+    }
+}
+
+/// Load a validated `0.2.x` `integration` component from disk.
+pub fn load_integration_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentIntegrationExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Integration)?;
+    Ok(Arc::new(
+        ComponentIntegrationExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
+}
+
+/// Load a validated `0.2.x` `ui` component from disk.
+pub fn load_ui_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentUiExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Ui)?;
+    Ok(Arc::new(
+        ComponentUiExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
 }
 
 /// Load a validated `0.2.x` `transform` component from disk.

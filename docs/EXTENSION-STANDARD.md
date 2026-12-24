@@ -250,8 +250,8 @@ Hook yang direncanakan / aktif:
 | `validate` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | response → daftar hasil assertion |
 | `import` / `export` | `importer`/`exporter` | **Aktif di host** (`0.2.x`, E2E verified) | bytes ↔ collection JSON |
 | `generate` | `codegen` | **Aktif di host** (`0.2.x`, E2E verified) | request (redacted) → kode |
-| `on-run-finished` | `integration` | Rencana | hasil runner → — |
-| `render-panel` / `on-ui-event` | `ui` | Rencana | pohon komponen deklaratif ↔ event |
+| `on-run-finished` | `integration` | **Aktif di host** (`0.2.x`, E2E verified) | hasil runner → — |
+| `render-view` / `on-ui-event` | `ui` | **Aktif di host** (`0.2.x`, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
 
 Host API yang aktif:
 - `v0.1.0`: `env.get_variable` (non-secret saja, dibatasi `variables.read`).

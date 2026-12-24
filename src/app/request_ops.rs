@@ -454,6 +454,58 @@ pub(crate) fn resolve_dynamic_var_extensions(
     Ok(())
 }
 
+/// Apply every active `transform` extension's `transform_request` hook to
+/// `model` before `auth` signing (fail-closed, redacted input, validated output
+/// headers). Zero overhead when `active` is empty.
+pub(crate) fn apply_transform_request_extensions(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+) -> Result<(), String> {
+    if active.is_empty() {
+        return Ok(());
+    }
+    let mut secret_values: Vec<String> = Vec::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if !value.is_empty()
+                && (env.var_secret(name) || nyawit_core::secrets::is_credential_name(name))
+            {
+                secret_values.push(value.clone());
+            }
+        }
+    }
+    let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
+    for (id, granted) in active {
+        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted)
+            .map_err(|e| format!("Transform extension {id} failed to load ({e}); nothing was sent"))?;
+        let resolved = model.resolve(scoped_env);
+        let headers: std::collections::BTreeMap<String, String> = resolved
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let req = nyawit_extensions::CodegenRequest {
+            method: resolved.method.as_str().to_owned(),
+            url: resolved.full_url(),
+            headers: headers.clone(),
+            body: match &resolved.body {
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => Some(text.clone()),
+                nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
+                    Some(query.clone())
+                }
+                _ => None,
+            },
+        };
+        let out = ext
+            .transform_request(&req, &nyawit_extensions::Variables::new(), &secret_refs)
+            .map_err(|e| format!("Transform extension {id} failed ({e}); nothing was sent"))?;
+        merge_guest_headers(model, &headers, out.headers)?;
+    }
+    Ok(())
+}
+
 /// Sign `model` with every active, enabled, healthy, granted `auth`-capable
 /// extension installed on disk (both `0.1.x` core-WASM and `0.2.x` Component
 /// Model via `load_versioned_auth_from_dir`). Fail-closed: if any extension
@@ -1004,6 +1056,16 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     if let Err(error) = resolve_dynamic_var_extensions(
         &extensions_dir,
         &active_dynvars,
+        &mut model,
+        scoped_env.as_ref(),
+    ) {
+        fail_before_sending(state, error);
+        return Task::none();
+    }
+    let active_transforms = state.active_transform_extensions();
+    if let Err(error) = apply_transform_request_extensions(
+        &extensions_dir,
+        &active_transforms,
         &mut model,
         scoped_env.as_ref(),
     ) {

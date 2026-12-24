@@ -97,6 +97,49 @@ pub struct AssertionResult {
     pub message: Option<String>,
 }
 
+/// Summary of a finished collection run passed to `integration` extensions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSummary {
+    pub collection_name: String,
+    pub total: u32,
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    pub duration_ms: u64,
+}
+
+/// Layout direction for a declarative UI container node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiDirection {
+    Row,
+    Column,
+}
+
+/// One node in a flat, arena-indexed declarative UI tree rendered by Iced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiNode {
+    pub kind: String,
+    pub text: Option<String>,
+    pub action_id: Option<String>,
+    pub direction: UiDirection,
+    pub children: Vec<u32>,
+}
+
+/// A declarative UI tree rooted at `nodes[root]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiTree {
+    pub root: u32,
+    pub nodes: Vec<UiNode>,
+}
+
+/// User interaction dispatched back to a `ui` extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiEvent {
+    pub view_id: String,
+    pub action_id: String,
+    pub payload: Option<String>,
+}
+
 /// Trait implemented by Nyawit API extensions. Every hook has a default
 /// implementation so an extension only overrides the capabilities it provides.
 pub trait Extension: Send + Sync {
@@ -143,6 +186,21 @@ pub trait Extension: Send + Sync {
     /// Convert Nyawit collection JSON into exported file bytes.
     fn export_collection(&self, _collection_json: &str) -> Result<Vec<u8>, String> {
         Err("this extension does not implement export_collection".to_owned())
+    }
+
+    /// React to a finished collection run.
+    fn on_run_finished(&self, _summary: RunSummary) -> Result<(), String> {
+        Err("this extension does not implement on_run_finished".to_owned())
+    }
+
+    /// Render a declarative UI tree for `view_id`.
+    fn render_view(&self, _view_id: &str) -> Result<UiTree, String> {
+        Err("this extension does not implement render_view".to_owned())
+    }
+
+    /// Handle a user interaction event inside a declarative UI view.
+    fn on_ui_event(&self, _event: UiEvent) -> Result<Option<UiTree>, String> {
+        Err("this extension does not implement on_ui_event".to_owned())
     }
 }
 

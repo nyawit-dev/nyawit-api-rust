@@ -66,6 +66,51 @@ interface host {
         message: option<string>,
     }
 
+    /// Summary of a finished collection run passed to `integration` extensions.
+    record run-summary {
+        collection-name: string,
+        total: u32,
+        passed: u32,
+        failed: u32,
+        skipped: u32,
+        duration-ms: u64,
+    }
+
+    /// Layout direction for a declarative UI container node.
+    enum ui-direction {
+        row,
+        column,
+    }
+
+    /// One node inside a flat, arena-indexed declarative UI tree rendered by Iced.
+    /// Using integer indices instead of recursive types keeps WIT/ABI bounded and
+    /// prevents stack-overflow or cyclic-tree crashes.
+    record ui-node {
+        /// Widget kind: "container", "text", "heading", "button", "badge", "divider", "spacer".
+        kind: string,
+        /// Display label / content when applicable.
+        text: option<string>,
+        /// Event action identifier sent back on interaction.
+        action-id: option<string>,
+        /// Layout direction for container nodes.
+        direction: ui-direction,
+        /// Indices of child nodes inside `ui-tree.nodes`.
+        children: list<u32>,
+    }
+
+    /// A declarative UI tree rooted at `nodes[root]`.
+    record ui-tree {
+        root: u32,
+        nodes: list<ui-node>,
+    }
+
+    /// User interaction dispatched back to a `ui` extension.
+    record ui-event {
+        view-id: string,
+        action-id: string,
+        payload: option<string>,
+    }
+
     /// Look up a non-secret environment variable by name.
     /// Returns `none` when missing, secret, or lacking `variables.read`.
     get-variable: func(name: string) -> option<string>;
@@ -116,4 +161,21 @@ world importer-extension {
 world exporter-extension {
     import host;
     export export-collection: func(collection-json: string) -> result<list<u8>, string>;
+}
+
+/// The `integration` world: reacts to completed collection runs.
+world integration-extension {
+    use host.{run-summary};
+
+    import host;
+    export on-run-finished: func(summary: run-summary) -> result<_, string>;
+}
+
+/// The `ui` world: renders declarative UI trees on Iced and handles user events.
+world ui-extension {
+    use host.{ui-event, ui-tree};
+
+    import host;
+    export render-view: func(view-id: string) -> result<ui-tree, string>;
+    export on-ui-event: func(event: ui-event) -> result<option<ui-tree>, string>;
 }

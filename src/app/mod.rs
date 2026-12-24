@@ -630,6 +630,46 @@ impl AppState {
         self.active_capability_extensions(nyawit_extensions::ExtensionKind::Codegen)
     }
 
+    /// All active `transform`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_transform_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Transform)
+    }
+
+    /// All active `importer`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_importer_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Importer)
+    }
+
+    /// All active `exporter`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_exporter_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Exporter)
+    }
+
+    /// All active `integration`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_integration_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Integration)
+    }
+
+    /// All active `ui`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_ui_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Ui)
+    }
+
     /// Display labels (`"{name} (ext)"`) paired with extension ids for active
     /// `codegen` extensions in the Generate Code picker.
     pub(crate) fn active_codegen_choices(&self) -> Vec<(String, String)> {
