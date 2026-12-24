@@ -995,7 +995,9 @@ fn git_actions_work_on_a_collection_folder() {
     let output = cli(&["git", "discard", &repo_arg, "ping.yml", "--yes"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
-        std::fs::read_to_string(repo.join("ping.yml")).unwrap(),
+        std::fs::read_to_string(repo.join("ping.yml"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "name: ping\n"
     );
 }

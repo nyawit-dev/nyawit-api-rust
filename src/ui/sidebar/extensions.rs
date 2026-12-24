@@ -896,6 +896,7 @@ impl ExtUiState {
     /// `index.json` under it) and cached like the official
     /// one, but nothing it publishes is ever labelled
     /// verified, and the Stores tab labels it so.
+    #[cfg(test)]
     pub fn add_store(&mut self, name: &str, url: &str) -> Result<String, String> {
         self.add_store_with_key(name, url, None)
     }

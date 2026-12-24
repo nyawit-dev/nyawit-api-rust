@@ -1539,12 +1539,23 @@ fn start_maintenance(
         .maintenance_plans
         .insert(id.clone(), plan.clone());
     let failure_id = id.clone();
+    let pinned_key = plan
+        .source
+        .store_id()
+        .and_then(|sid| state.extension_ui.store(sid))
+        .and_then(|s| s.pinned_public_key.clone());
     iced::Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                // Signature- and checksum-verified (official
-                // plans against the pinned key) before extract.
-                nyawit_extensions::download_and_install(&dir, &plan)
+                // Signature- and checksum-verified (official or pinned custom
+                // store key) before extract.
+                nyawit_extensions::download_and_install_with_trust(
+                    &dir,
+                    &plan,
+                    pinned_key.as_deref(),
+                    &[],
+                    false,
+                )
                     .map(|_manifest| (id.clone(), name.clone(), verb.clone()))
                     .map_err(|error| {
                         (
@@ -1941,6 +1952,12 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                     let download = {
                         let dir = state.data_dir.join("extensions");
                         let plan = (*plan).clone();
+                        let pinned_key = plan
+                            .source
+                            .store_id()
+                            .and_then(|sid| state.extension_ui.store(sid))
+                            .and_then(|s| s.pinned_public_key.clone());
+                        let prefer_offline = rollback;
                         let name = name.clone();
                         let failure = ExtensionDownloadFailure {
                             id: plan.id.clone(),
@@ -1954,7 +1971,13 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             async move {
                                 let mut failure = failure;
                                 tokio::task::spawn_blocking(move || {
-                                    nyawit_extensions::download_and_install(&dir, &plan)
+                                    nyawit_extensions::download_and_install_with_trust(
+                                        &dir,
+                                        &plan,
+                                        pinned_key.as_deref(),
+                                        &[],
+                                        prefer_offline,
+                                    )
                                         .map(|_manifest| (plan.id.clone(), name.clone()))
                                         .map_err(|error| error.to_string())
                                 })

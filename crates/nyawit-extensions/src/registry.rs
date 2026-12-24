@@ -330,6 +330,28 @@ pub fn download_and_install(
     extensions_dir: &Path,
     plan: &crate::installed::InstallPlan,
 ) -> Result<Manifest> {
+    download_and_install_with_trust(extensions_dir, plan, None, &[], false)
+}
+
+/// Download (or restore from `.rollback/` offline cache when
+/// `prefer_offline_cache` is true) and install a release plan while enforcing
+/// official Ed25519 signing, optional user-pinned custom store Ed25519 keys,
+/// and catalog key revocation lists before extraction.
+pub fn download_and_install_with_trust(
+    extensions_dir: &Path,
+    plan: &crate::installed::InstallPlan,
+    pinned_custom_key: Option<&str>,
+    revoked_keys: &[String],
+    prefer_offline_cache: bool,
+) -> Result<Manifest> {
+    if let Some(sig) = plan.signature.as_ref()
+        && revoked_keys.iter().any(|k| k == &sig.key_id)
+    {
+        return Err(ExtensionError::SignatureInvalid {
+            id: plan.id.clone(),
+            reason: format!("signing key {:?} has been revoked", sig.key_id),
+        });
+    }
     if plan.source.is_official_store() {
         crate::store::verify_official_signature(
             &plan.id,
@@ -338,7 +360,50 @@ pub fn download_and_install(
             &plan.target_apps,
             plan.signature.as_ref(),
         )?;
+    } else if let Some(pinned_key) = pinned_custom_key
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        let sig = plan.signature.as_ref().ok_or_else(|| {
+            ExtensionError::SignatureInvalid {
+                id: plan.id.clone(),
+                reason: "custom store has a pinned Ed25519 key, but release is unsigned"
+                    .to_owned(),
+            }
+        })?;
+        let store_id = plan.source.store_id().unwrap_or_default();
+        let payload = crate::store::signed_payload(
+            store_id,
+            &plan.id,
+            &plan.version,
+            &plan.checksum_sha256,
+            &plan.target_apps,
+        );
+        crate::trust::verify_pinned_custom_store_signature(
+            &plan.id,
+            payload.as_bytes(),
+            sig,
+            pinned_key,
+            revoked_keys,
+        )?;
     }
+    let bytes = if prefer_offline_cache {
+        match crate::dx::load_rollback_archive(extensions_dir, &plan.id, &plan.version.to_string())
+        {
+            Ok(cached)
+                if {
+                    use sha2::{Digest, Sha256};
+                    let actual = format!("{:x}", Sha256::digest(&cached));
+                    crate::store::verify_checksum(&plan.id, &plan.checksum_sha256, &actual).is_ok()
+                } =>
+            {
+                cached
+            }
+            _ => fetch(&plan.download_url)?,
+        }
+    } else {
+        fetch(&plan.download_url)?
+    };
     install_package_bytes_expected(
         extensions_dir,
         &ExpectedPackage {
@@ -348,7 +413,7 @@ pub fn download_and_install(
             permissions: Some(plan.permissions.clone()),
         },
         &plan.checksum_sha256,
-        &fetch(&plan.download_url)?,
+        &bytes,
     )
 }
 
