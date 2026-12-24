@@ -1,14 +1,16 @@
 use iced::{
-    Alignment, Background, Border, Element, Length,
+    Alignment, Background, Border, Color, Element, Length,
     widget::{Space, button, column, container, row, text},
 };
 
 use crate::{
+    app::AppState,
     message::{Message, RequestMsg, SseMsg},
-    state::tabs::RequestTabState,
+    state::tabs::{RequestTabState, SseConfigTab},
     ui::{
+        components::hairline,
         icons,
-        theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM},
+        theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM, Tokens, UI_FONT_MEDIUM},
         widgets::keyed_list::keyed_list,
     },
 };
@@ -17,12 +19,119 @@ use crate::{
 /// rest of the kept history waits off screen (the WebSocket feed's cap).
 const FEED_SHOWN: usize = 200;
 
-/// The event feed of a tab in SSE mode: a status line (connected /
-/// reconnecting with count / connecting / disconnected, plus error,
-/// Copy all, and Clear) over timestamped event cards.
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+/// Full-height SSE workspace: `Events | Params | Headers | Auth` tabs
+/// matching the WebSocket tab layout, with live stream summary metrics in
+/// the Events header.
+pub fn view<'a>(
+    state: &'a AppState,
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
     let sse = &tab.sse;
-    let t = Palette::tokens();
+
+    let tab_chip = |label: &'static str, target: SseConfigTab| -> Element<'a, Message> {
+        let active = sse.active_tab == target;
+        button(
+            text(label)
+                .size(TEXT_SM)
+                .font(if active {
+                    UI_FONT_MEDIUM
+                } else {
+                    crate::ui::theme::UI_FONT
+                })
+                .color(if active { t.accent_text } else { t.text_muted }),
+        )
+        .padding([5, 12])
+        .style(move |_, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(if active {
+                    t.accent_soft
+                } else if hovered {
+                    t.hover
+                } else {
+                    Color::TRANSPARENT
+                })),
+                text_color: if active { t.accent_text } else { t.text_muted },
+                border: Border {
+                    color: if active {
+                        t.accent_fill
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Sse(SseMsg::TabSelected(target)))
+        .into()
+    };
+
+    let tab_bar = container(
+        row![
+            tab_chip("Events", SseConfigTab::Events),
+            tab_chip("Params", SseConfigTab::Params),
+            tab_chip("Headers", SseConfigTab::Headers),
+            tab_chip("Auth", SseConfigTab::Auth),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([6, 10])
+    .width(Length::Fill);
+
+    let saved_in = tab
+        .saved_as
+        .as_ref()
+        .map(|(collection_id, _)| collection_id.as_str());
+    let settings = state.variable_settings(saved_in);
+
+    let body: Element<'a, Message> = match sse.active_tab {
+        SseConfigTab::Params => crate::ui::request::params::view(tab, &settings, t),
+        SseConfigTab::Headers => {
+            crate::ui::request::headers::view(tab, &settings, state.chrome.open_menu.clone(), t)
+        }
+        SseConfigTab::Auth => {
+            let request_key = tab
+                .saved_as
+                .as_ref()
+                .map(|(_, req_id)| req_id.as_str())
+                .unwrap_or(&tab.id);
+            let active_auth: Vec<(String, String)> = state
+                .extension_ui
+                .installed
+                .extensions()
+                .iter()
+                .filter(|r| {
+                    r.kind == nyawit_extensions::ExtensionKind::Auth
+                        && state.extension_ui.installed.effective_enabled(&r.id)
+                })
+                .map(|r| (r.id.clone(), r.name.clone()))
+                .collect();
+            let selected = state
+                .extension_ui
+                .request_auth_override
+                .get(request_key)
+                .map(String::as_str);
+            crate::ui::request::auth::view(tab, &settings, request_key, &active_auth, selected, t)
+        }
+        SseConfigTab::Events => events_view(tab, t),
+    };
+
+    column![tab_bar, hairline(t), body]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The event feed of a tab in SSE mode: a status & summary line (connected /
+/// reconnecting with count / connecting / disconnected, bytes, last event,
+/// error, Copy all, and Clear) over timestamped event cards.
+fn events_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    let sse = &tab.sse;
 
     let (label, status_color) = if sse.connected {
         ("Connected".to_owned(), Palette::success())
@@ -44,8 +153,20 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     .align_y(Alignment::Center);
     if !sse.events.is_empty() {
         status = status.push(
-            text(format!("{} events", sse.events.len()))
+            text(format!(
+                "{} events · {}",
+                sse.events.len(),
+                nyawit_core::text::human_size(sse.bytes_received)
+            ))
+            .size(TEXT_CAPTION)
+            .color(Palette::text_subtle()),
+        );
+    }
+    if let Some(last) = &sse.last_event_at {
+        status = status.push(
+            text(format!("last {last}"))
                 .size(TEXT_CAPTION)
+                .font(MONO)
                 .color(Palette::text_subtle()),
         );
     }

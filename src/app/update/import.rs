@@ -24,6 +24,33 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             pick_collection_file()
         }
 
+        ImportMsg::FileDropped(path) => {
+            if path.is_dir() {
+                return Task::done(Message::Import(ImportMsg::ProjectFolderPicked(Some(path))));
+            }
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let limit = crate::consts::IMPORT_FILE_LIMIT;
+            Task::perform(
+                async move {
+                    match crate::services::files::read_capped(&path, limit).await {
+                        Ok(bytes) => {
+                            crate::services::import::import_collection(&String::from_utf8_lossy(
+                                &bytes,
+                            ))
+                        }
+                        Err(e) => Err(e.describe(&file_name, limit)),
+                    }
+                },
+                |outcome| match outcome {
+                    Ok(outcome) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+                    Err(e) => Message::Import(ImportMsg::Error(e)),
+                },
+            )
+        }
+
         ImportMsg::ImportCollectionFolder => {
             state.import_dialog_open = false;
             state.chrome.open_menu = None;

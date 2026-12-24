@@ -29,6 +29,10 @@ use crate::ui::theme::{
 
 /// Width of the table's remove-button column.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
+/// Rows built per chunk when virtualizing large variable / compare tables.
+const TABLE_BLOCK: usize = 16;
+const TABLE_OVERSCAN: f32 = 8.0;
+const TABLE_ROW_STRIDE: f32 = TABLE_ROW_HEIGHT + HAIRLINE;
 /// Shares of a variable row: name, value, description.
 const KEY_PORTION: u16 = 2;
 const VALUE_PORTION: u16 = 3;
@@ -115,6 +119,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 &Owner::Collection(collection.id.clone()),
                 &state.sidebar.coll_edit_rows,
                 &[],
+                state.sidebar.env_editor_scroll,
                 t!("sidebar.environments.no_variables_yet").to_string(),
             ),
         );
@@ -174,7 +179,13 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                  Secret values stay masked."
                     .to_owned(),
                 Some(close),
-                compare_table(t, env, other, state.sidebar.env_compare_filter),
+                compare_table(
+                    t,
+                    env,
+                    other,
+                    state.sidebar.env_compare_filter,
+                    state.sidebar.env_compare_scroll,
+                ),
             );
         }
         let use_this = (!env.is_active).then(|| {
@@ -201,6 +212,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 &Owner::Environment(env.id.clone()),
                 &state.sidebar.env_edit_rows,
                 &secrets,
+                state.sidebar.env_editor_scroll,
                 t!("sidebar.environments.editor_empty").to_string(),
             ),
         );
@@ -215,6 +227,7 @@ fn compare_table<'a>(
     first: &'a crate::domain::environment::AppEnvironment,
     second: &'a crate::domain::environment::AppEnvironment,
     filter: crate::state::sidebar::EnvCompareFilter,
+    scroll_y: f32,
 ) -> Element<'a, Message> {
     use crate::domain::environment::{EnvDiffKind, compare_environments};
     use crate::state::sidebar::EnvCompareFilter;
@@ -228,67 +241,61 @@ fn compare_table<'a>(
         "{diff_count} different · {only_first} only in {} · {only_second} only in {} · {same_count} matching",
         first.name, second.name,
     );
-    let chip = |label: String, target: EnvCompareFilter| -> Element<'a, Message> {
-        let active = filter == target;
-        iced::widget::button(
-            text(label)
-                .size(TEXT_CAPTION)
-                .font(UI_FONT_MEDIUM)
-                .color(if active { t.accent_text } else { t.text_muted }),
-        )
-        .padding([4.0, SPACE_MD])
-        .style(move |_, status| {
-            let lit = matches!(
-                status,
-                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
-            );
-            iced::widget::button::Style {
-                background: Some(Background::Color(if active {
-                    t.accent_soft
-                } else if lit {
-                    t.hover
-                } else {
-                    t.surface
-                })),
-                text_color: if active { t.accent_text } else { t.text_muted },
-                border: Border {
-                    color: if active { t.accent_fill } else { t.border },
-                    width: HAIRLINE,
-                    radius: 999.0.into(),
-                },
-                ..Default::default()
-            }
-        })
-        .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareFilterChanged(target)))
-        .into()
+    let total_diffs = diffs.len();
+    let make_filters = move || {
+        let chip = |label: String, target: EnvCompareFilter| -> Element<'a, Message> {
+            let active = filter == target;
+            iced::widget::button(
+                text(label)
+                    .size(TEXT_CAPTION)
+                    .font(UI_FONT_MEDIUM)
+                    .color(if active { t.accent_text } else { t.text_muted }),
+            )
+            .padding([4.0, SPACE_MD])
+            .style(move |_, status| {
+                let lit = matches!(
+                    status,
+                    iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+                );
+                iced::widget::button::Style {
+                    background: Some(Background::Color(if active {
+                        t.accent_soft
+                    } else if lit {
+                        t.hover
+                    } else {
+                        t.surface
+                    })),
+                    text_color: if active { t.accent_text } else { t.text_muted },
+                    border: Border {
+                        color: if active { t.accent_fill } else { t.border },
+                        width: HAIRLINE,
+                        radius: 999.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareFilterChanged(target)))
+            .into()
+        };
+        row![
+            chip(format!("All ({total_diffs})"), EnvCompareFilter::All),
+            chip(
+                format!("Changed ({})", diff_count + only_first + only_second),
+                EnvCompareFilter::Changed,
+            ),
+            chip(
+                format!("Only in {} ({only_first})", first.name),
+                EnvCompareFilter::OnlyLeft,
+            ),
+            chip(
+                format!("Only in {} ({only_second})", second.name),
+                EnvCompareFilter::OnlyRight,
+            ),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
     };
-    let filters = row![
-        chip(format!("All ({})", diffs.len()), EnvCompareFilter::All),
-        chip(
-            format!("Changed ({})", diff_count + only_first + only_second),
-            EnvCompareFilter::Changed,
-        ),
-        chip(
-            format!("Only in {} ({only_first})", first.name),
-            EnvCompareFilter::OnlyLeft,
-        ),
-        chip(
-            format!("Only in {} ({only_second})", second.name),
-            EnvCompareFilter::OnlyRight,
-        ),
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center);
-    let filtered: Vec<_> = diffs
-        .iter()
-        .filter(|d| match filter {
-            EnvCompareFilter::All => true,
-            EnvCompareFilter::Changed => d.kind != EnvDiffKind::Same,
-            EnvCompareFilter::OnlyLeft => d.kind == EnvDiffKind::OnlyFirst,
-            EnvCompareFilter::OnlyRight => d.kind == EnvDiffKind::OnlySecond,
-        })
-        .collect();
-    let head_cell = |label: String, portion: u16| {
+    let head_cell = move |label: String, portion: u16| {
         container(
             text(label)
                 .size(TEXT_CAPTION)
@@ -304,23 +311,34 @@ fn compare_table<'a>(
             ..Padding::ZERO
         })
     };
-    let header = container(
-        row![
-            head_cell("Variable".to_owned(), KEY_PORTION),
-            vhairline(t),
-            head_cell(first.name.clone(), VALUE_PORTION),
-            vhairline(t),
-            head_cell(second.name.clone(), VALUE_PORTION),
-            vhairline(t),
-            head_cell("Standing / Copy".to_owned(), KEY_PORTION),
-        ]
-        .height(CONTROL_SM),
-    )
-    .style(move |_| container::Style {
-        background: Some(Background::Color(t.hover)),
-        ..Default::default()
-    });
-    let mut list = column![header];
+    let make_header = move || {
+        container(
+            row![
+                head_cell("Variable".to_owned(), KEY_PORTION),
+                vhairline(t),
+                head_cell(first.name.clone(), VALUE_PORTION),
+                vhairline(t),
+                head_cell(second.name.clone(), VALUE_PORTION),
+                vhairline(t),
+                head_cell("Standing / Copy".to_owned(), KEY_PORTION),
+            ]
+            .height(CONTROL_SM),
+        )
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.hover)),
+            ..Default::default()
+        })
+    };
+    let filtered: Vec<_> = diffs
+        .iter()
+        .filter(|d| match filter {
+            EnvCompareFilter::All => true,
+            EnvCompareFilter::Changed => d.kind != EnvDiffKind::Same,
+            EnvCompareFilter::OnlyLeft => d.kind == EnvDiffKind::OnlyFirst,
+            EnvCompareFilter::OnlyRight => d.kind == EnvDiffKind::OnlySecond,
+        })
+        .collect();
+    let mut list = column![make_header()];
     if filtered.is_empty() {
         let empty_msg = if diffs.is_empty() {
             "Neither environment has variables yet"
@@ -332,7 +350,7 @@ fn compare_table<'a>(
                 .padding([SPACE_MD, SPACE_MD]),
         );
     }
-    let copy_btn = |arrow: &'static str, from_id: String, to_id: String, key: String, tip: String| -> Element<'a, Message> {
+    let copy_btn = move |arrow: &'static str, from_id: String, to_id: String, key: String, tip: String| -> Element<'a, Message> {
         tooltip(
             t,
             iced::widget::button(
@@ -367,7 +385,7 @@ fn compare_table<'a>(
             None,
         )
     };
-    for diff in &filtered {
+    let copy_row = |diff: &crate::domain::environment::EnvDiff| -> Element<'a, Message> {
         let (standing, color) = match diff.kind {
             EnvDiffKind::Same => ("Matching", t.text_subtle),
             EnvDiffKind::Different => ("Different", t.accent_text),
@@ -429,7 +447,8 @@ fn compare_table<'a>(
                 format!("Copy to {}", first.name),
             ));
         }
-        list = list.push(hairline(t)).push(
+        column![
+            hairline(t),
             row![
                 cell(diff.key.clone(), KEY_PORTION, value_color),
                 vhairline(t),
@@ -448,41 +467,191 @@ fn compare_table<'a>(
                     }),
             ]
             .align_y(Alignment::Center),
-        );
-    }
-    let grid = container(list).style(move |_| container::Style {
-        border: Border {
-            color: t.border,
-            width: HAIRLINE,
-            radius: 6.0.into(),
-        },
-        ..Default::default()
-    });
-    let content = container(
-        column![
-            row![
-                filters,
-                Space::new().width(Length::Fill),
-                text(summary).size(TEXT_SM).color(t.text_muted),
-            ]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center),
-            grid,
         ]
-        .spacing(SPACE_MD),
-    )
-    .width(Length::Fill)
-    .max_width(MAX_WIDTH)
-    .padding(Padding {
-        top: SPACE_LG,
-        right: SPACE_2XL,
-        bottom: SPACE_2XL,
-        left: SPACE_2XL,
-    });
-    scroll::vertical(t, content)
-        .width(Length::Fill)
-        .height(Length::Fill)
         .into()
+    };
+    if filtered.len() <= TABLE_BLOCK * 2 {
+        for diff in &filtered {
+            list = list.push(copy_row(diff));
+        }
+        let grid = container(list).style(move |_| container::Style {
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
+        });
+        let content = container(
+            column![
+                row![
+                    make_filters(),
+                    Space::new().width(Length::Fill),
+                    text(summary).size(TEXT_SM).color(t.text_muted),
+                ]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center),
+                grid,
+            ]
+            .spacing(SPACE_MD),
+        )
+        .width(Length::Fill)
+        .max_width(MAX_WIDTH)
+        .padding(Padding {
+            top: SPACE_LG,
+            right: SPACE_2XL,
+            bottom: SPACE_2XL,
+            left: SPACE_2XL,
+        });
+        return scroll::vertical(t, content)
+            .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvCompareScrolled(v.absolute_offset().y)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
+    let total = filtered.len();
+    let owned_filtered: Vec<_> = filtered.into_iter().cloned().collect();
+    let first_id = first.id.clone();
+    let first_name = first.name.clone();
+    let second_id = second.id.clone();
+    let second_name = second.name.clone();
+    iced::widget::responsive(move |size| {
+        let viewport = size.height;
+        let content_h = total as f32 * TABLE_ROW_STRIDE;
+        let top = scroll_y.min((content_h - viewport).max(0.0)).max(0.0);
+        let first_idx = (top / TABLE_ROW_STRIDE - TABLE_OVERSCAN).max(0.0) as usize;
+        let last_idx = (((top + viewport) / TABLE_ROW_STRIDE).ceil() + TABLE_OVERSCAN).max(0.0) as usize;
+        let near = first_idx / TABLE_BLOCK..last_idx.min(total).div_ceil(TABLE_BLOCK);
+        let mut vlist = column![make_header()];
+        let _ = (&first_id, &first_name, &second_id, &second_name);
+        for (b, chunk) in owned_filtered.chunks(TABLE_BLOCK).enumerate() {
+            if near.contains(&b) {
+                let rows = chunk.iter().map(|diff| {
+                    let (standing, color) = match diff.kind {
+                        EnvDiffKind::Same => ("Matching", t.text_subtle),
+                        EnvDiffKind::Different => ("Different", t.accent_text),
+                        EnvDiffKind::OnlyFirst => ("Only here", t.status.warning),
+                        EnvDiffKind::OnlySecond => ("Only there", t.status.warning),
+                    };
+                    let val_fmt = |v: &Option<String>| -> String {
+                        match v {
+                            None => "—".to_owned(),
+                            Some(_) if diff.secret => "••••••••".to_owned(),
+                            Some(s) if s.is_empty() => "(empty)".to_owned(),
+                            Some(s) => s.clone(),
+                        }
+                    };
+                    let muted = diff.kind == EnvDiffKind::Same;
+                    let value_color = if muted { t.text_muted } else { t.text };
+                    let cell = |text_value: String, portion: u16| {
+                        container(
+                            text(text_value)
+                                .size(TEXT_SM)
+                                .font(MONO)
+                                .color(value_color)
+                                .wrapping(iced_core::text::Wrapping::None),
+                        )
+                        .width(Length::FillPortion(portion))
+                        .height(TABLE_ROW_HEIGHT)
+                        .align_y(Alignment::Center)
+                        .padding(Padding {
+                            left: SPACE_MD,
+                            right: SPACE_MD,
+                            ..Padding::ZERO
+                        })
+                        .clip(true)
+                    };
+                    let mut action_row = row![
+                        text(standing)
+                            .size(TEXT_CAPTION)
+                            .font(UI_FONT_MEDIUM)
+                            .color(color),
+                        Space::new().width(Length::Fill),
+                    ]
+                    .spacing(SPACE_XS)
+                    .align_y(Alignment::Center);
+                    if !muted && diff.first.is_some() {
+                        action_row = action_row.push(copy_btn(
+                            "→",
+                            first_id.clone(),
+                            second_id.clone(),
+                            diff.key.clone(),
+                            format!("Copy to {second_name}"),
+                        ));
+                    }
+                    if !muted && diff.second.is_some() {
+                        action_row = action_row.push(copy_btn(
+                            "←",
+                            second_id.clone(),
+                            first_id.clone(),
+                            diff.key.clone(),
+                            format!("Copy to {first_name}"),
+                        ));
+                    }
+                    column![
+                        hairline(t),
+                        row![
+                            cell(diff.key.clone(), KEY_PORTION),
+                            vhairline(t),
+                            cell(val_fmt(&diff.first), VALUE_PORTION),
+                            vhairline(t),
+                            cell(val_fmt(&diff.second), VALUE_PORTION),
+                            vhairline(t),
+                            container(action_row)
+                                .width(Length::FillPortion(KEY_PORTION))
+                                .height(TABLE_ROW_HEIGHT)
+                                .align_y(Alignment::Center)
+                                .padding(Padding {
+                                    left: SPACE_MD,
+                                    right: SPACE_MD,
+                                    ..Padding::ZERO
+                                }),
+                        ]
+                        .align_y(Alignment::Center),
+                    ]
+                    .into()
+                });
+                vlist = vlist.push(column(rows));
+            } else {
+                vlist = vlist.push(Space::new().height(chunk.len() as f32 * TABLE_ROW_STRIDE));
+            }
+        }
+        let grid = container(vlist).style(move |_| container::Style {
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
+        });
+        let content = container(
+            column![
+                row![
+                    make_filters(),
+                    Space::new().width(Length::Fill),
+                    text(summary.clone()).size(TEXT_SM).color(t.text_muted),
+                ]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center),
+                grid,
+            ]
+            .spacing(SPACE_MD),
+        )
+        .width(Length::Fill)
+        .max_width(MAX_WIDTH)
+        .padding(Padding {
+            top: SPACE_LG,
+            right: SPACE_2XL,
+            bottom: SPACE_2XL,
+            left: SPACE_2XL,
+        });
+        scroll::vertical(t, content)
+            .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvCompareScrolled(v.absolute_offset().y)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    })
+    .into()
 }
 
 /// No selection to manage: either there are no environments yet (the
@@ -594,6 +763,7 @@ fn table<'a>(
     owner: &Owner,
     rows: &'a [VarRow],
     secrets: &[&str],
+    scroll_y: f32,
     empty_hint: String,
 ) -> Element<'a, Message> {
     let head_cell = |label: String, portion: u16| {
@@ -642,58 +812,156 @@ fn table<'a>(
             .padding([SPACE_MD, SPACE_MD]),
         );
     }
-    for (index, variable) in rows.iter().enumerate() {
-        let secret = secrets.contains(&variable.key.trim());
-        list = list.push(hairline(t)).push(variable_row(
-            t,
-            owner,
-            variable,
-            shadowed(rows, index),
-            secret,
-        ));
+    let add_button = || {
+        iced::widget::button(
+            row![
+                icons::plus().size(ICON_SM),
+                text(t!("sidebar.environments.add_variable").to_string()).size(TEXT_SM)
+            ]
+            .spacing(SPACE_XS + 2.0)
+            .align_y(Alignment::Center),
+        )
+        .on_press(owner.added())
+        .padding([0.0, SPACE_XS])
+        .height(CONTROL_SM)
+        .style(move |_, status| button::style(t, Variant::Ghost, status))
+    };
+    if rows.len() <= TABLE_BLOCK * 2 {
+        for (index, variable) in rows.iter().enumerate() {
+            let secret = secrets.contains(&variable.key.trim());
+            list = list.push(hairline(t)).push(variable_row(
+                t,
+                owner,
+                variable,
+                shadowed(rows, index),
+                secret,
+            ));
+        }
+        list = list.push(hairline(t)).push(
+            container(add_button())
+                .height(TABLE_ROW_HEIGHT)
+                .align_y(Alignment::Center)
+                .padding(Padding {
+                    left: SPACE_XS,
+                    ..Padding::ZERO
+                }),
+        );
+        let grid = container(list).style(move |_| container::Style {
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
+        });
+        let content = container(grid)
+            .width(Length::Fill)
+            .max_width(MAX_WIDTH)
+            .padding(Padding {
+                top: SPACE_LG,
+                right: SPACE_2XL,
+                bottom: SPACE_2XL,
+                left: SPACE_2XL,
+            });
+        return scroll::vertical(t, content)
+            .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvEditorScrolled(v.absolute_offset().y)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
     }
-    let add = iced::widget::button(
-        row![
-            icons::plus().size(ICON_SM),
-            text(t!("sidebar.environments.add_variable").to_string()).size(TEXT_SM)
-        ]
-        .spacing(SPACE_XS + 2.0)
-        .align_y(Alignment::Center),
-    )
-    .on_press(owner.added())
-    .padding([0.0, SPACE_XS])
-    .height(CONTROL_SM)
-    .style(move |_, status| button::style(t, Variant::Ghost, status));
-    list = list.push(hairline(t)).push(
-        container(add)
+    let owner_owned = owner.clone();
+    let secrets_owned: Vec<String> = secrets.iter().map(|s| (*s).to_owned()).collect();
+    let total = rows.len();
+    iced::widget::responsive(move |size| {
+        let viewport = size.height;
+        let content_h = total as f32 * TABLE_ROW_STRIDE;
+        let top = scroll_y.min((content_h - viewport).max(0.0)).max(0.0);
+        let first_idx = (top / TABLE_ROW_STRIDE - TABLE_OVERSCAN).max(0.0) as usize;
+        let last_idx = (((top + viewport) / TABLE_ROW_STRIDE).ceil() + TABLE_OVERSCAN).max(0.0) as usize;
+        let near = first_idx / TABLE_BLOCK..last_idx.min(total).div_ceil(TABLE_BLOCK);
+        let header_row = container(
+            row![
+                head_cell(t!("sidebar.environments.variable").to_string(), KEY_PORTION),
+                vhairline(t),
+                head_cell(t!("sidebar.environments.value").to_string(), VALUE_PORTION),
+                vhairline(t),
+                head_cell(
+                    t!("sidebar.environments.description").to_string(),
+                    DESCRIPTION_PORTION
+                ),
+                vhairline(t),
+                Space::new().width(ACTIONS),
+            ]
+            .height(CONTROL_SM),
+        )
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.hover)),
+            ..Default::default()
+        });
+        let mut vlist = column![header_row];
+        for (b, chunk) in rows.chunks(TABLE_BLOCK).enumerate() {
+            if near.contains(&b) {
+                let start = b * TABLE_BLOCK;
+                let built = chunk.iter().enumerate().map(|(offset, variable)| {
+                    let index = start + offset;
+                    let secret = secrets_owned.iter().any(|s| s == variable.key.trim());
+                    column![
+                        hairline(t),
+                        variable_row(t, &owner_owned, variable, shadowed(rows, index), secret),
+                    ]
+                    .into()
+                });
+                vlist = vlist.push(column(built));
+            } else {
+                vlist = vlist.push(Space::new().height(chunk.len() as f32 * TABLE_ROW_STRIDE));
+            }
+        }
+        vlist = vlist.push(hairline(t)).push(
+            container(
+                iced::widget::button(
+                    row![
+                        icons::plus().size(ICON_SM),
+                        text(t!("sidebar.environments.add_variable").to_string()).size(TEXT_SM)
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(owner_owned.added())
+                .padding([0.0, SPACE_XS])
+                .height(CONTROL_SM)
+                .style(move |_, status| button::style(t, Variant::Ghost, status)),
+            )
             .height(TABLE_ROW_HEIGHT)
             .align_y(Alignment::Center)
             .padding(Padding {
                 left: SPACE_XS,
                 ..Padding::ZERO
             }),
-    );
-    let grid = container(list).style(move |_| container::Style {
-        border: Border {
-            color: t.border,
-            width: HAIRLINE,
-            radius: 6.0.into(),
-        },
-        ..Default::default()
-    });
-    let content = container(grid)
-        .width(Length::Fill)
-        .max_width(MAX_WIDTH)
-        .padding(Padding {
-            top: SPACE_LG,
-            right: SPACE_2XL,
-            bottom: SPACE_2XL,
-            left: SPACE_2XL,
+        );
+        let grid = container(vlist).style(move |_| container::Style {
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
         });
-    scroll::vertical(t, content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        let content = container(grid)
+            .width(Length::Fill)
+            .max_width(MAX_WIDTH)
+            .padding(Padding {
+                top: SPACE_LG,
+                right: SPACE_2XL,
+                bottom: SPACE_2XL,
+                left: SPACE_2XL,
+            });
+        scroll::vertical(t, content)
+            .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvEditorScrolled(v.absolute_offset().y)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    })
+    .into()
 }
 
 /// One variable. A key repeating an earlier row's is shown in the error

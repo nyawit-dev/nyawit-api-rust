@@ -102,15 +102,6 @@ pub fn view<'a>(
             left: SPACE_LG,
         }));
     }
-    if sse {
-        // The feed under the bar; the main area (layout) still shows the
-        // request/response panes behind it.
-        outer = outer.push(
-            container(crate::ui::request::sse::view(tab))
-                .height(360)
-                .width(Length::Fill),
-        );
-    }
     outer.into()
 }
 

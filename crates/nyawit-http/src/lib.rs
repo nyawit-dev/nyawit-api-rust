@@ -2,7 +2,7 @@
 //! HTTP, decoding bodies itself so the wire headers and sizes survive, and
 //! [`websocket`] drives WebSocket connections.
 
-mod auth;
+pub mod auth;
 mod client;
 mod error;
 pub mod graphql_ws;

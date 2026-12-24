@@ -1899,65 +1899,25 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
         RequestMsg::WsConnect => {
-            use base64::Engine as _;
-            use nyawit_core::domain::request::{ApiKeyLocation, AuthType};
             let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
             let env = state.scoped_env_for(collection_id.as_deref());
-            let env_ref = env.as_ref();
             let tab = state.tabs.active_tab_mut();
-            let mut url = nyawit_core::template::resolve_url(&tab.url, env_ref);
-            let mut headers: Vec<(String, String)> = tab
-                .headers
-                .iter()
-                .filter(|h| h.enabled && !h.key.trim().is_empty())
-                .map(|h| {
-                    (
-                        nyawit_core::template::substitute(&h.key, env_ref),
-                        nyawit_core::template::substitute(&h.value, env_ref),
-                    )
-                })
-                .collect();
-            match tab.auth_type {
-                AuthType::Bearer => {
-                    let token = nyawit_core::template::substitute(&tab.bearer_token, env_ref);
-                    if !token.trim().is_empty() {
-                        headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
-                    }
+            match resolve_stream_url_and_headers(tab, env.as_ref()) {
+                Ok((url, headers)) => {
+                    tab.ws.url = url;
+                    tab.ws.headers = headers;
+                    tab.ws.connecting = true;
+                    tab.ws.connected = false;
+                    tab.ws.notice = None;
+                    tab.ws.reconnect_count = 0;
+                    tab.ws.messages.clear();
                 }
-                AuthType::Basic => {
-                    let user = nyawit_core::template::substitute(&tab.basic_user, env_ref);
-                    let pass = nyawit_core::template::substitute(&tab.basic_pass, env_ref);
-                    if !user.is_empty() || !pass.is_empty() {
-                        let encoded = base64::engine::general_purpose::STANDARD
-                            .encode(format!("{user}:{pass}"));
-                        headers.push(("Authorization".to_owned(), format!("Basic {encoded}")));
-                    }
+                Err(err) => {
+                    tab.ws.connecting = false;
+                    tab.ws.connected = false;
+                    tab.ws.notice = Some(err);
                 }
-                AuthType::ApiKey => {
-                    let name = nyawit_core::template::substitute(&tab.api_key_name, env_ref);
-                    let value = nyawit_core::template::substitute(&tab.api_key_value, env_ref);
-                    if !name.trim().is_empty() {
-                        match tab.api_key_location {
-                            ApiKeyLocation::Header => headers.push((name, value)),
-                            ApiKeyLocation::Query => {
-                                let sep = if url.contains('?') { '&' } else { '?' };
-                                url.push(sep);
-                                url.push_str(&name);
-                                url.push('=');
-                                url.push_str(&value);
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
-            tab.ws.url = url;
-            tab.ws.headers = headers;
-            tab.ws.connecting = true;
-            tab.ws.connected = false;
-            tab.ws.notice = None;
-            tab.ws.reconnect_count = 0;
-            tab.ws.messages.clear();
         }
         RequestMsg::WsDisconnect => {
             tab.ws.outgoing_tx = None;
@@ -2663,6 +2623,49 @@ fn line_escape(s: &str) -> Option<char> {
         "%25" => Some('%'),
         _ => None,
     }
+}
+
+/// Resolve a WebSocket or SSE tab's handshake URL and headers against `env`,
+/// including enabled header rows and every auth scheme supported by
+/// `nyawit_http::auth::handshake_auth_headers` (Bearer, Basic, ApiKey, Cookie,
+/// JWT, OAuth2, AWS SigV4, OAuth1, NTLM Type 1) plus API Key in query params.
+pub(super) fn resolve_stream_url_and_headers(
+    tab: &RequestTabState,
+    env: Option<&nyawit_core::domain::environment::AppEnvironment>,
+) -> Result<(String, Vec<(String, String)>), String> {
+    use nyawit_core::domain::model::Auth;
+    use nyawit_core::domain::request::ApiKeyLocation;
+
+    let mut url = nyawit_core::template::resolve_url(&tab.url, env);
+    let user_headers: Vec<(String, String)> = tab
+        .headers
+        .iter()
+        .filter(|h| h.enabled && !h.key.trim().is_empty())
+        .map(|h| {
+            (
+                nyawit_core::template::substitute(&h.key, env),
+                nyawit_core::template::substitute(&h.value, env),
+            )
+        })
+        .collect();
+    let auth = tab.to_request().resolve(env).auth;
+    if let Auth::ApiKey {
+        name,
+        value,
+        location: ApiKeyLocation::Query,
+    } = &auth
+        && !name.trim().is_empty()
+    {
+        let sep = if url.contains('?') { '&' } else { '?' };
+        url.push(sep);
+        url.push_str(&nyawit_core::url::percent_encode(name));
+        url.push('=');
+        url.push_str(&nyawit_core::url::percent_encode(value));
+    }
+    let headers =
+        nyawit_http::auth::handshake_auth_headers("GET", &url, &user_headers, &auth)
+            .map_err(|e| e.to_string())?;
+    Ok((url, headers))
 }
 
 #[cfg(test)]

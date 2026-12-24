@@ -93,6 +93,180 @@ fn progress_bar<'a>(t: &'a Tokens, done: usize, total: usize) -> Element<'a, Mes
     row![filled, rest].width(Length::Fill).into()
 }
 
+/// Compact non-blocking inline banner rendered for legacy `.bru` folders
+/// at three tiers (workspace, collection, and active request/file tab).
+/// Migration progress itself lives in the bottom status bar.
+fn compact_banner<'a>(
+    t: &'static Tokens,
+    message: String,
+    accent: iced::Color,
+    bg: iced::Color,
+    actions: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut bar = row![
+        crate::ui::icons::alert_triangle().size(13.0).color(accent),
+        text(message)
+            .size(TEXT_SM)
+            .color(t.text)
+            .width(Length::Fill),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    for action in actions {
+        bar = bar.push(action);
+    }
+    container(bar)
+        .width(Length::Fill)
+        .padding([SPACE_XS + 2.0, SPACE_LG])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: iced::Color { a: 0.38, ..accent },
+                width: HAIRLINE,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn banner_button<'a>(
+    t: &'static Tokens,
+    label: impl Into<String>,
+    primary: bool,
+    on_press: Message,
+) -> Element<'a, Message> {
+    use crate::ui::components::button::{Size, Variant, button};
+    button(
+        t,
+        label.into(),
+        if primary {
+            Variant::Primary
+        } else {
+            Variant::Secondary
+        },
+        Size::Compact,
+    )
+    .on_press(on_press)
+    .into()
+}
+
+/// Tier 1 (Workspace): shown under the title bar for workspace-level `.bru` prompts/errors.
+pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Option<Element<'a, Message>> {
+    let dialog = state.bru_migration_dialog.as_ref()?;
+    let pending = dialog.pending();
+    if !matches!(
+        pending,
+        BruOpenAction::Boot
+            | BruOpenAction::WorkspaceFolder(_)
+            | BruOpenAction::SwitchWorkspace(_)
+            | BruOpenAction::Reload
+    ) {
+        return None;
+    }
+    tier_banner(t, dialog, "workspace")
+}
+
+/// Tier 2 (Collection): shown at the top of the Collections sidebar panel.
+pub(in crate::ui::layout) fn bru_collection_banner<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Option<Element<'a, Message>> {
+    let dialog = state.bru_migration_dialog.as_ref()?;
+    if !matches!(dialog.pending(), BruOpenAction::CollectionFolder(_)) {
+        return None;
+    }
+    tier_banner(t, dialog, "collection")
+}
+
+/// Tier 3 (File / Request tab): shown above the URL bar when saving/editing a `.bru` collection.
+pub(in crate::ui::layout) fn bru_file_banner<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Option<Element<'a, Message>> {
+    let dialog = state.bru_migration_dialog.as_ref()?;
+    if !matches!(dialog.pending(), BruOpenAction::SaveCollection(_)) {
+        return None;
+    }
+    tier_banner(t, dialog, "file")
+}
+
+fn tier_banner<'a>(
+    t: &'static Tokens,
+    dialog: &'a BruMigrationDialog,
+    scope: &'static str,
+) -> Option<Element<'a, Message>> {
+    let send = Message::Workspace;
+    let warn_bg = iced::Color {
+        a: 0.10,
+        ..t.status.warning
+    };
+    match dialog {
+        BruMigrationDialog::Ask { folders, pending } => {
+            let count: usize = folders.iter().map(|f| f.bru_files).sum();
+            let msg = if matches!(pending, BruOpenAction::SaveCollection(_)) {
+                format!(
+                    "This {scope} is still legacy .bru ({count} files). Migrate to YAML to save edits."
+                )
+            } else {
+                format!(
+                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Opened read-safe without changing disk.",
+                    folders.len()
+                )
+            };
+            Some(compact_banner(
+                t,
+                msg,
+                t.status.warning,
+                warn_bg,
+                vec![
+                    banner_button(
+                        t,
+                        "Migrate to YAML",
+                        true,
+                        send(WorkspaceMsg::BruMigrationAgreed),
+                    ),
+                    banner_button(
+                        t,
+                        "Dismiss",
+                        false,
+                        send(WorkspaceMsg::BruOpenWithoutMigration),
+                    ),
+                ],
+            ))
+        }
+        BruMigrationDialog::Progress { .. } => None, // Shown in bottom status bar
+        BruMigrationDialog::Unsupported { .. } => Some(compact_banner(
+            t,
+            format!("Legacy .bru {scope} kept as-is without migrating."),
+            t.text_muted,
+            t.hover,
+            vec![banner_button(
+                t,
+                "Close",
+                false,
+                send(WorkspaceMsg::BruMigrationDialogClosed),
+            )],
+        )),
+        BruMigrationDialog::Failed { error, .. } => Some(compact_banner(
+            t,
+            format!(".bru migration failed: {error}"),
+            t.error_fill,
+            t.error_soft,
+            vec![banner_button(
+                t,
+                "Dismiss",
+                false,
+                send(WorkspaceMsg::BruMigrationDialogClosed),
+            )],
+        )),
+    }
+}
+
+#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let Some(dialog) = &state.bru_migration_dialog else {

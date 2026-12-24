@@ -27,6 +27,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::ToggleCollapsed => state.sidebar.collapsed = !state.sidebar.collapsed,
         SidebarMsg::TreeScrolled(y) => state.sidebar.tree_scroll = y,
         SidebarMsg::EnvScrolled(y) => state.sidebar.env_scroll = y,
+        SidebarMsg::EnvEditorScrolled(y) => state.sidebar.env_editor_scroll = y,
+        SidebarMsg::EnvCompareScrolled(y) => state.sidebar.env_compare_scroll = y,
         SidebarMsg::PanelSelected(panel) => return select_panel(state, panel),
         SidebarMsg::HistoryEntryOpened(id) => return history::open(state, id),
         SidebarMsg::HistoryRequestLoaded(result) => history::loaded(state, result),

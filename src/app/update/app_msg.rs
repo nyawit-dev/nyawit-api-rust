@@ -574,11 +574,18 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if folders.is_empty() {
                 return crate::app::boot::boot_load_task(state);
             }
-            state.workspace_not_opened = true;
+            for folder in &folders {
+                state
+                    .bru_migration_states
+                    .entry(folder.path.clone())
+                    .or_insert(crate::state::workspaces::BruMigrationStatus::NotAsked);
+            }
+            state.workspace_not_opened = false;
             state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
                 folders,
                 pending: crate::state::workspaces::BruOpenAction::Boot,
             });
+            return crate::app::boot::boot_load_task(state);
         }
         AppMsg::BootLoaded => {
             if let Some(loaded) = crate::app::boot::take_boot_result() {
@@ -692,6 +699,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         .filter(|n| n.read)
                         .map(|n| n.id.as_str())
                         .collect();
+                    crate::services::notifications::save_cache(&state.data_dir, &items);
                     let mut filtered: Vec<_> = items
                         .into_iter()
                         .filter(|item| !state.dismissed_notifications.contains(&item.id))
@@ -705,6 +713,16 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     state.notifications_error = None;
                 }
                 Err(err) => {
+                    if state.notifications.is_empty() {
+                        let cached = crate::services::notifications::load_cache(&state.data_dir);
+                        let filtered: Vec<_> = cached
+                            .into_iter()
+                            .filter(|item| !state.dismissed_notifications.contains(&item.id))
+                            .collect();
+                        if !filtered.is_empty() {
+                            state.notifications = filtered;
+                        }
+                    }
                     state.notifications_error = Some(err);
                 }
             }

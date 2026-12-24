@@ -337,6 +337,8 @@ pub enum SidebarMsg {
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
     EnvScrolled(f32),
+    EnvEditorScrolled(f32),
+    EnvCompareScrolled(f32),
     /// A folder level read off the UI thread after the folder was
     /// opened; `Err` carries why it could not be read.
     FolderLevelLoaded {
@@ -646,10 +648,12 @@ pub enum WorkspaceMsg {
         folder_index: usize,
         progress: nyawit_store::collection_folder::BruMigrationProgress,
     },
+    /// Cancel the running background `.bru` migration.
+    BruMigrationCancelled,
     /// The `.bru` migration finished (or failed); on success the
     /// opening that was waiting continues.
     BruMigrationFinished(Result<BruMigrationSummary, String>),
-    /// Close the unsupported-extension / migration-failed dialog.
+    /// Close the unsupported-extension / migration-failed banner.
     BruMigrationDialogClosed,
 }
 
@@ -1351,6 +1355,7 @@ pub enum SseMsg {
     Connect,
     Disconnect,
     Clear,
+    TabSelected(crate::state::tabs::SseConfigTab),
     /// The subscription's HTTP request was answered; the stream is open.
     Connected {
         tab_id: String,
@@ -1442,6 +1447,8 @@ pub enum GrpcMsg {
     },
     /// The local schema path field changed (empty = reflection).
     SchemaPathChanged(String),
+    /// Open a native file picker for local `.proto` / descriptor set files.
+    BrowseSchema,
     /// Send the editor's request messages again on the live stream.
     SendStreamMessage,
     /// Half-close the live stream's request side.
@@ -1777,6 +1784,8 @@ pub enum ClashChoice {
 pub enum ImportMsg {
     /// Pick a collection file (Bruno, Postman, OpenAPI, HTTPie or Nyawit API) to import.
     ImportCollectionFile,
+    /// OS drag-and-drop onto the window (single `.bru`/JSON/YAML file or folder).
+    FileDropped(std::path::PathBuf),
     #[allow(dead_code)] // kept for tests / internal flows
     OpenExportDialog(String),
     CloseExportDialog,

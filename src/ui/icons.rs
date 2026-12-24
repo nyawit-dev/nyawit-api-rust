@@ -332,9 +332,6 @@ pub fn edit<'a>() -> Text<'a> {
 pub fn copy<'a>() -> Text<'a> {
     glyph('\u{e09e}')
 } // copy
-pub fn pin<'a>() -> Text<'a> {
-    glyph('\u{e259}')
-} // pin
 pub fn import<'a>() -> Text<'a> {
     glyph('\u{e0b2}')
 } // download

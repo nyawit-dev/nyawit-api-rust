@@ -1143,6 +1143,25 @@ pub fn migrate_legacy_bru(
     root: &Path,
     progress: &mut dyn FnMut(BruMigrationProgress),
 ) -> Result<BruMigrationReport> {
+    let never = std::sync::atomic::AtomicBool::new(false);
+    migrate_legacy_bru_cancellable(root, &never, progress)
+}
+
+/// Same as [`migrate_legacy_bru`], but honours `cancel` before reading and
+/// before writing any files to disk so cancelling never leaves a folder
+/// half-migrated.
+pub fn migrate_legacy_bru_cancellable(
+    root: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(BruMigrationProgress),
+) -> Result<BruMigrationReport> {
+    let cancelled = || CollectionFolderError::Unreadable {
+        path: root.display().to_string(),
+        why: "migration cancelled".to_owned(),
+    };
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(cancelled());
+    }
     let Some(info) = legacy_bru_info(root) else {
         return Ok(BruMigrationReport {
             requests: 0,
@@ -1160,7 +1179,13 @@ pub fn migrate_legacy_bru(
         total: info.bru_files,
         current: String::new(),
     });
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(cancelled());
+    }
     let outcome = read(root)?;
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(cancelled());
+    }
     // Files that failed to import are not in the tree the write
     // produces; the managed-set rule keeps them on disk, and the
     // warnings ride the report so the caller can say so.
@@ -3366,6 +3391,29 @@ mod tests {
         assert_eq!(again.requests, 0);
         assert_eq!(again.bru_files_removed, 0);
         assert!(root.join("ping.yml").is_file());
+    }
+
+    #[test]
+    fn migrate_legacy_bru_cancellable_stops_before_writing_to_disk() {
+        let dir = TempDir::new("collection-folder-bru-cancel");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let err = migrate_legacy_bru_cancellable(&root, &cancel, &mut |_| {})
+            .expect_err("must abort when cancelled");
+        assert!(err.to_string().contains("cancelled"), "{err}");
+        assert!(root.join("ping.bru").is_file());
+        assert!(!root.join("ping.yml").exists());
     }
 
     /// A nested YAML collection: root requests, two first-level folders

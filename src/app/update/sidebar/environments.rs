@@ -97,6 +97,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         }
         SidebarMsg::EnvironmentCompareFilterChanged(filter) => {
             state.sidebar.env_compare_filter = filter;
+            state.sidebar.env_compare_scroll = 0.0;
         }
         SidebarMsg::EnvironmentCompareCopy { from_id, to_id, key } => {
             if from_id == to_id {

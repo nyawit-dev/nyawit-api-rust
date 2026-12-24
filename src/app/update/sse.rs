@@ -25,27 +25,22 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
                 .as_ref()
                 .map(|(id, _)| id.clone());
             let env = state.scoped_env_for(collection_id.as_deref());
-            let env = env.as_ref();
             let tab = state.tabs.active_tab_mut();
             if !tab.is_sse() || tab.sse.connecting || tab.sse.connected {
                 return Task::none();
             }
-            tab.sse.url = nyawit_core::template::resolve_url(&tab.url, env);
-            // Enabled, non-blank header rows, `{{variables}}` expanded —
-            // the same rows a normal send puts on the wire. Auth headers
-            // are not synthesized here (the WebSocket mode sends none
-            // either); a user who needs them adds the header row.
-            tab.sse.headers = tab
-                .headers
-                .iter()
-                .filter(|h| h.enabled && !h.key.is_empty())
-                .map(|h| {
-                    (
-                        nyawit_core::template::substitute(&h.key, env),
-                        nyawit_core::template::substitute(&h.value, env),
-                    )
-                })
-                .collect();
+            // Resolve URL, enabled headers, and synthesized Auth headers
+            // (Bearer, Basic, ApiKey, Cookie, JWT, OAuth2, AWS SigV4, OAuth1,
+            // NTLM Type 1) using the same helper WebSocket Connect uses.
+            let (url, headers) = match super::request::resolve_stream_url_and_headers(tab, env.as_ref()) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    tab.sse.error = Some(error);
+                    return Task::none();
+                }
+            };
+            tab.sse.url = url;
+            tab.sse.headers = headers;
             tab.sse.generation += 1;
             tab.sse.cancel = Some(tokio_util::sync::CancellationToken::new());
             tab.sse.connecting = true;
@@ -67,6 +62,10 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             tab.sse.events.clear();
             tab.sse.bytes_received = 0;
             tab.sse.last_event_at = None;
+        }
+        SseMsg::TabSelected(sse_tab) => {
+            let tab = state.tabs.active_tab_mut();
+            tab.sse.active_tab = sse_tab;
         }
         SseMsg::Connected { tab_id, generation } => {
             if let Some(tab) = live_tab(state, &tab_id, generation) {
@@ -221,6 +220,22 @@ mod tests {
         );
         assert!(sse.connecting && !sse.connected);
         assert_eq!(sse.generation, 1);
+    }
+
+    #[test]
+    fn connecting_synthesizes_auth_headers_from_auth_tab() {
+        let dir = TempDir::new("sse-auth");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let tab = state.tabs.active_tab_mut();
+        tab.url = "sse://events.example/stream".into();
+        tab.auth_type = crate::domain::request::AuthType::Bearer;
+        tab.bearer_token = "tok-123".into();
+        send(&mut state, SseMsg::Connect);
+        let sse = &state.tabs.active_tab().sse;
+        assert_eq!(
+            sse.headers,
+            [("authorization".to_owned(), "Bearer tok-123".to_owned())]
+        );
     }
 
     #[test]

@@ -164,9 +164,15 @@ pub struct AppState {
     pub workspace_dir: PathBuf,
     /// The open workspace dialog (create, rename or delete), if any.
     pub workspace_dialog: Option<crate::state::workspaces::WorkspaceDialog>,
-    /// The `.bru` migration dialog (ask, progress, unsupported or
-    /// failed), while a project opening waits on it.
+    /// The `.bru` migration state carrier (rendered as compact inline banners
+    /// + status bar progress, never a blocking modal).
     pub bru_migration_dialog: Option<crate::state::workspaces::BruMigrationDialog>,
+    /// Per-project legacy `.bru` migration status (`NotAsked`, `Dismissed`,
+    /// `Migrating`, `Done`, `Failed`), keyed by folder path.
+    pub bru_migration_states:
+        std::collections::BTreeMap<PathBuf, crate::state::workspaces::BruMigrationStatus>,
+    /// Cancellation flag for the currently running background `.bru` migration.
+    pub bru_migration_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `.bru` folders the user chose to open without migrating this
     /// session: reloads do not ask again, and saves into them ask
     /// before migrating instead of migrating silently.
@@ -408,14 +414,45 @@ pub struct GlobalSearchState {
     pub status: Option<String>,
 }
 
+/// Severity/category badge for a GitHub-backed notification entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationKind {
+    #[default]
+    Info,
+    Warning,
+    Security,
+}
+
+impl NotificationKind {
+    pub fn parse_loose(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "warning" | "warn" => Self::Warning,
+            "security" | "critical" | "alert" => Self::Security,
+            _ => Self::Info,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Warning => "Warning",
+            Self::Security => "Security",
+        }
+    }
+}
+
 /// One announcement/release entry fetched from GitHub.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Notification {
     pub id: String,
+    #[serde(default)]
+    pub kind: NotificationKind,
     pub title: String,
     pub body: String,
     pub published_at: String,
     pub url: Option<String>,
+    #[serde(default)]
     pub read: bool,
 }
 
@@ -500,7 +537,6 @@ impl AppState {
             || self.tools_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
-            || self.bru_migration_dialog.is_some()
             || self.collab_dialog.is_some()
             || self.settings_page.is_some()
             || self.sidebar.create_collection.is_some()

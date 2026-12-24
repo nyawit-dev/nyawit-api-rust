@@ -68,6 +68,7 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     | crate::message::WorkspaceMsg::BruOpenWithoutMigration
                     | crate::message::WorkspaceMsg::BruMigrationRefused
                     | crate::message::WorkspaceMsg::BruMigrationProgress { .. }
+                    | crate::message::WorkspaceMsg::BruMigrationCancelled
                     | crate::message::WorkspaceMsg::BruMigrationFinished(_)
                     | crate::message::WorkspaceMsg::BruMigrationDialogClosed,
                 )
@@ -1074,6 +1075,7 @@ mod notification_tests {
 
         let loaded = vec![crate::app::Notification {
             id: "gh-release-1".to_owned(),
+            kind: crate::app::NotificationKind::Info,
             title: "Nyawit API 0.9.1".to_owned(),
             body: "Release notes".to_owned(),
             published_at: "2026-12-24".to_owned(),
@@ -1120,6 +1122,7 @@ mod notification_tests {
         // Re-fetching keeps cleared IDs hidden, while a new release still appears.
         let newer = crate::app::Notification {
             id: "gh-release-2".to_owned(),
+            kind: crate::app::NotificationKind::Warning,
             title: "Nyawit API 0.9.2".to_owned(),
             body: "New announcement".to_owned(),
             published_at: "2026-12-25".to_owned(),
@@ -1132,6 +1135,7 @@ mod notification_tests {
                 newer,
                 crate::app::Notification {
                     id: "gh-release-1".to_owned(),
+                    kind: crate::app::NotificationKind::Info,
                     title: "Nyawit API 0.9.1".to_owned(),
                     body: "Release notes".to_owned(),
                     published_at: "2026-12-24".to_owned(),
@@ -1142,5 +1146,73 @@ mod notification_tests {
         );
         assert_eq!(state.notifications.len(), 1);
         assert_eq!(state.notifications[0].id, "gh-release-2");
+    }
+
+    /// Regression smoke test: boot -> Settings, Command Palette, Create
+    /// Collection, and Environment Compare picker must all open cleanly
+    /// without being blocked by boot notices or stale modals.
+    #[test]
+    fn ui_flow_smoke_settings_palette_create_collection_and_env_compare() {
+        use crate::message::{PaletteMsg, SettingsMsg, SidebarMsg};
+
+        let dir = crate::test_support::TempDir::new("ui-flow-smoke");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+
+        // Settings opens and closes.
+        let _ = update(
+            &mut state,
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::General,
+            )),
+        );
+        assert!(state.settings_page.is_some(), "Settings view should open");
+        let _ = update(&mut state, Message::Settings(SettingsMsg::Closed));
+        assert!(state.settings_page.is_none(), "Settings view should close");
+
+        // Command palette opens and closes.
+        let _ = update(&mut state, Message::Palette(PaletteMsg::Open));
+        assert!(state.palette_open, "Command palette should open");
+        let _ = update(&mut state, Message::Palette(PaletteMsg::Close));
+        assert!(!state.palette_open, "Command palette should close");
+
+        // Create Collection dialog opens and cancels.
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::CreateCollectionOpened),
+        );
+        assert!(
+            state.sidebar.create_collection.is_some(),
+            "Create Collection dialog should open"
+        );
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::CreateCollectionCancelled),
+        );
+        assert!(state.sidebar.create_collection.is_none());
+
+        // Environment Compare picker opens and closes.
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentCreated),
+        );
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentCreated),
+        );
+        assert!(state.environments.len() >= 2);
+        let first_id = state.environments[0].id.clone();
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentComparePickerOpened(first_id)),
+        );
+        assert!(
+            state.sidebar.env_compare_picker.is_some(),
+            "Compare Environment picker dialog should open"
+        );
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentComparePickerClosed),
+        );
+        assert!(state.sidebar.env_compare_picker.is_none());
     }
 }

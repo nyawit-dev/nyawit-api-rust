@@ -93,6 +93,20 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             state.tabs.active_tab_mut().grpc.schema_path = path;
             Task::none()
         }
+        GrpcMsg::BrowseSchema => Task::perform(
+            async {
+                rfd::AsyncFileDialog::new()
+                    .set_title("Select Protobuf schema or descriptor set")
+                    .add_filter("Protobuf schema / descriptor", &["proto", "binpb", "desc", "pb"])
+                    .pick_file()
+                    .await
+                    .map(|file| file.path().to_string_lossy().into_owned())
+            },
+            |picked| match picked {
+                Some(path) => Message::Grpc(GrpcMsg::SchemaPathChanged(path)),
+                None => Message::App(crate::message::AppMsg::Noop),
+            },
+        ),
         GrpcMsg::SendStreamMessage => {
             let tab = state.tabs.active_tab_mut();
             let Some(handle) = tab.grpc.stream_handle.clone() else {

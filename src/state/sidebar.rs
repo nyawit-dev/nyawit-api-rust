@@ -661,6 +661,10 @@ pub struct SidebarState {
     pub tree_scroll: f32,
     /// How far the environments sidebar list is scrolled (for virtualization).
     pub env_scroll: f32,
+    /// Scroll offset of the main-area environment variable table.
+    pub env_editor_scroll: f32,
+    /// Scroll offset of the Compare Environment table.
+    pub env_compare_scroll: f32,
     pub history_cache: RefCell<HistoryCache>,
     pub folder_dialog: Option<FolderDialog>,
     pub create_collection: Option<CreateCollectionDialog>,
@@ -870,6 +874,8 @@ impl Default for SidebarState {
             tree_cache: RefCell::default(),
             tree_scroll: 0.0,
             env_scroll: 0.0,
+            env_editor_scroll: 0.0,
+            env_compare_scroll: 0.0,
             history_cache: RefCell::default(),
             folder_dialog: None,
             create_collection: None,

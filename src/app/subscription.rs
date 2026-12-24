@@ -218,6 +218,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     set_code_editor_focused(code_editor_focused);
     set_context_menu_open(state.sidebar.context_menu.is_some());
     all.push(event::listen_with(tab_key));
+    all.push(event::listen_with(file_drop_events));
     // While a collections-tree row is pressed or dragged, make sure the
     // gesture ends: the row widget reports the release itself, but this also
     // catches one it can't see (the row left the tree mid-drag, an overlay
@@ -809,6 +810,16 @@ type KeyListener = fn(Event, event::Status, window::Id) -> Option<Message>;
 
 /// The only key handling under a modal: the modal's own widgets take the
 /// keys, and the window can still be closed.
+/// OS drag-and-drop onto the window: routes dropped files/folders through
+/// `ImportMsg::FileDropped` so `.bru` collections open via the banner flow
+/// and single `.bru`/JSON/YAML files import as a read-only copy.
+fn file_drop_events(event: Event, _status: event::Status, _window_id: window::Id) -> Option<Message> {
+    if let Event::Window(window::Event::FileDropped(path)) = event {
+        return Some(Message::Import(crate::message::ImportMsg::FileDropped(path)));
+    }
+    None
+}
+
 fn window_keys(event: Event, _status: event::Status, window_id: window::Id) -> Option<Message> {
     matches!(event, Event::Window(window::Event::CloseRequested)).then_some(Message::App(
         crate::message::AppMsg::WindowCloseRequested(window_id),

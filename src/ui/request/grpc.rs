@@ -308,7 +308,13 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             .height(Length::Fill)
             .into()
     };
-    let response_panel = panel("Response", response_body).height(Length::FillPortion(3));
+    let copy_response = (!grpc.response_json.is_empty()).then(|| {
+        button(tokens, "Copy", Variant::Secondary, Size::Compact).on_press(Message::Request(
+            crate::message::RequestMsg::CopyText(pretty_json(&grpc.response_json)),
+        ))
+    });
+    let response_panel = panel_with_action("Response", copy_response.map(Into::into), response_body)
+        .height(Length::FillPortion(3));
 
     let schema_row = row![
         text("Local schema")
@@ -322,6 +328,8 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .size(TEXT_SM)
         .padding([7, 10])
         .width(Length::Fill),
+        button(tokens, "Browse…", Variant::Secondary, Size::Regular)
+            .on_press(Message::Grpc(GrpcMsg::BrowseSchema)),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
@@ -392,11 +400,26 @@ fn panel<'a>(
     title: &'a str,
     body: impl Into<Element<'a, Message>>,
 ) -> container::Container<'a, Message> {
+    panel_with_action(title, None, body)
+}
+
+fn panel_with_action<'a>(
+    title: &'a str,
+    action: Option<Element<'a, Message>>,
+    body: impl Into<Element<'a, Message>>,
+) -> container::Container<'a, Message> {
     let tokens = Palette::tokens();
+    let mut header = row![text(title).size(TEXT_SM).color(Palette::text_muted())]
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+    header = header.push(Space::new().width(Length::Fill));
+    if let Some(action) = action {
+        header = header.push(action);
+    }
     container(
         column![
-            container(text(title).size(TEXT_SM).color(Palette::text_muted()))
-                .padding([8, 12])
+            container(header)
+                .padding([6, 12])
                 .width(Length::Fill),
             hairline(tokens),
             container(body.into())

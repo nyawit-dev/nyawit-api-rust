@@ -197,6 +197,96 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         ));
     }
     left = left.push(log_toggle(state, t));
+    if let Some(crate::state::workspaces::BruMigrationDialog::Progress {
+        folders,
+        folder_index,
+        stage,
+        done,
+        total,
+        current,
+        ..
+    }) = &state.bru_migration_dialog
+    {
+        let stage_text = match stage {
+            nyawit_store::collection_folder::BruMigrationStage::Scanning => "Scanning .bru",
+            nyawit_store::collection_folder::BruMigrationStage::Reading => "Reading .bru",
+            nyawit_store::collection_folder::BruMigrationStage::WritingYaml => "Writing YAML",
+            nyawit_store::collection_folder::BruMigrationStage::RemovingBru => "Removing .bru",
+            nyawit_store::collection_folder::BruMigrationStage::Verifying => "Verifying",
+        };
+        let label = if folders.len() > 1 {
+            format!(
+                "{stage_text} ({}/{}) {done}/{total}",
+                folder_index + 1,
+                folders.len()
+            )
+        } else {
+            format!("{stage_text} {done}/{total}")
+        };
+        let denom = (*total).max(1) as f32;
+        let frac = (*done).min((*total).max(1)) as f32 / denom;
+        let bar_w = 64.0;
+        let fill_w = (bar_w * frac).max(if *done > 0 { 2.0 } else { 0.0 });
+        let mini_bar = container(
+            container(Space::new().width(fill_w).height(4.0)).style(move |_| container::Style {
+                background: Some(Background::Color(t.accent_fill)),
+                border: iced::Border {
+                    radius: 2.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )
+        .width(bar_w)
+        .height(4.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.hover)),
+            border: iced::Border {
+                radius: 2.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let cancel_btn = iced::widget::button(
+            text("Cancel").size(TEXT_CAPTION).color(t.error_fill),
+        )
+        .padding([1.0, 6.0])
+        .style(move |_, status| {
+            let hovered = matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: hovered.then_some(Background::Color(t.error_soft)),
+                text_color: t.error_fill,
+                border: iced::Border {
+                    color: iced::Color {
+                        a: 0.4,
+                        ..t.error_fill
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Workspace(
+            crate::message::WorkspaceMsg::BruMigrationCancelled,
+        ));
+        let mut pill = row![mini_bar, text(label).size(TEXT_CAPTION).font(MONO).color(t.text)]
+            .spacing(SPACE_XS + 2.0)
+            .align_y(Alignment::Center);
+        if !current.is_empty() {
+            pill = pill.push(
+                text(current.clone())
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(t.text_subtle),
+            );
+        }
+        pill = pill.push(cancel_btn);
+        left = left.push(pill);
+    }
     if let Some(error) = &state.storage_error {
         left = left.push(status_line(error, Tone::Error, t));
     }
@@ -401,8 +491,42 @@ fn notification_line<'a>(
     notification: &'a crate::app::Notification,
     t: &'static Tokens,
 ) -> Element<'a, Message> {
+    use crate::app::NotificationKind;
+    let badge_color = match notification.kind {
+        NotificationKind::Info => t.accent_text,
+        NotificationKind::Warning => t.status.warning,
+        NotificationKind::Security => t.error_fill,
+    };
+    let badge_bg = match notification.kind {
+        NotificationKind::Info => t.accent_soft,
+        NotificationKind::Warning => iced::Color {
+            a: 0.14,
+            ..t.status.warning
+        },
+        NotificationKind::Security => t.error_soft,
+    };
+    let kind_badge = container(
+        text(notification.kind.label())
+            .size(TEXT_CAPTION - 1.0)
+            .font(crate::ui::theme::UI_FONT_MEDIUM)
+            .color(badge_color),
+    )
+    .padding([1.0, 6.0])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(badge_bg)),
+        border: iced::Border {
+            color: iced::Color {
+                a: 0.4,
+                ..badge_color
+            },
+            width: HAIRLINE,
+            radius: 999.0.into(),
+        },
+        ..Default::default()
+    });
     let mut head = row![
-        icons::sparkles_element(TEXT_SM, t.accent_text),
+        icons::sparkles_element(TEXT_SM, badge_color),
+        kind_badge,
         text(notification.title.clone())
             .size(TEXT_SM)
             .font(crate::ui::theme::UI_FONT_MEDIUM)

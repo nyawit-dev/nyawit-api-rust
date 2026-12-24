@@ -356,7 +356,7 @@ fn tab_view<'a>(
     let content = |end: Element<'a, Message>| {
         let mut content = row![lead(), title()];
         if tab.pinned {
-            content = content.push(icons::pin().size(ICON_MD).color(t.text_muted));
+            content = content.push(icons::pin_element(ICON_MD, t.text_muted));
         }
         content
             .push(end)
@@ -392,7 +392,7 @@ fn tab_view<'a>(
     // Bruno/Postman tab context menu on right-click; the popover
     // wrapper is always in the tree so opening it never changes the
     // tab's widget shape.
-    let panel = menu_open.then(|| menu::panel(t, tab_actions(tab, has_closed), 260.0));
+    let panel = menu_open.then(|| menu::panel(t, tab_actions(t, tab, has_closed), 260.0));
     menu::popover(
         mouse_area(card)
             .on_press(Message::Request(RequestMsg::SwitchTab(index)))
@@ -411,7 +411,11 @@ fn tab_view<'a>(
 /// Others (Postman's Close All but Current), Close Left, Close
 /// Right, Close All, Close Saved — and Postman's reopen. Shared by
 /// the tab's right-click menu and the overflow menu (active tab).
-fn tab_actions<'a>(tab: &RequestTabState, has_closed: bool) -> Vec<Entry<'a, Message>> {
+fn tab_actions<'a>(
+    t: &'a Tokens,
+    tab: &RequestTabState,
+    has_closed: bool,
+) -> Vec<Entry<'a, Message>> {
     let id = tab.id.clone();
     let req = Message::Request;
     let mut entries: Vec<Entry<'a, Message>> = vec![
@@ -422,7 +426,7 @@ fn tab_actions<'a>(tab: &RequestTabState, has_closed: bool) -> Vec<Entry<'a, Mes
             if tab.pinned { "Unpin tab" } else { "Pin tab" },
             req(RequestMsg::TogglePinTab(id.clone())),
         )
-        .icon(icons::pin())
+        .lead(icons::pin_element(TEXT_MD + 1.0, t.on_raised.text_muted))
         .into(),
     ];
     if !tab.is_example() && !tab.is_git_diff() {
@@ -639,6 +643,7 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
         // Tab management for the active tab, under the list it acts on.
         entries.push(Entry::Separator);
         entries.extend(tab_actions(
+            t,
             state.tabs.active_tab(),
             !state.tabs.closed.is_empty(),
         ));

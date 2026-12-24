@@ -18,6 +18,72 @@ pub(crate) fn auth_header(
     }
 }
 
+/// Resolve auth headers (including pre-request signing schemes like AWS SigV4,
+/// OAuth 1.0 header placement, and NTLM Type 1, plus Bearer/Basic/ApiKey/Cookie/
+/// JWT/OAuth2) for a WebSocket or SSE handshake URL. Non-HTTP schemes (`ws://`,
+/// `wss://`, `sse://`, `sses://`) are mapped to `http://`/`https://` while
+/// constructing the signing request.
+pub fn handshake_auth_headers(
+    method: &str,
+    raw_url: &str,
+    user_headers: &[(String, String)],
+    auth: &Auth<String>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut out = user_headers.to_vec();
+    if let Some((name, value)) = auth_header(auth).map_err(|e| e.to_string())? {
+        let name_str = name.as_str().to_owned();
+        let value_str = value
+            .to_str()
+            .map_err(|_| SendError::HeaderValue(name_str.clone()).to_string())?
+            .to_owned();
+        out.retain(|(k, _)| !k.eq_ignore_ascii_case(&name_str));
+        out.push((name_str, value_str));
+        return Ok(out);
+    }
+
+    let http_url = if let Some(rest) = raw_url.strip_prefix("wss://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = raw_url.strip_prefix("ws://") {
+        format!("http://{rest}")
+    } else if let Some(rest) = raw_url.strip_prefix("sses://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = raw_url.strip_prefix("sse://") {
+        format!("http://{rest}")
+    } else {
+        raw_url.to_owned()
+    };
+    let parsed = match reqwest::Url::parse(&http_url) {
+        Ok(url) => url,
+        Err(_) => return Ok(out),
+    };
+    let http_method = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
+    let mut req = reqwest::Request::new(http_method, parsed);
+    for (k, v) in user_headers {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::try_from(v.as_str()),
+        ) {
+            req.headers_mut().insert(name, val);
+        }
+    }
+    let before: std::collections::HashSet<String> = req
+        .headers()
+        .keys()
+        .map(|k| k.as_str().to_ascii_lowercase())
+        .collect();
+    apply_signing(&mut req, auth).map_err(|e| e.to_string())?;
+    for (name, value) in req.headers() {
+        let lower = name.as_str().to_ascii_lowercase();
+        if !before.contains(&lower)
+            && let Ok(val) = value.to_str()
+        {
+            out.retain(|(k, _)| !k.eq_ignore_ascii_case(name.as_str()));
+            out.push((name.as_str().to_owned(), val.to_owned()));
+        }
+    }
+    Ok(out)
+}
+
 /// Signs `request` in place for the schemes that sign before sending
 /// (AWS `SigV4`, OAuth 1.0) and opens the NTLM handshake with its Type 1
 /// message. Digest waits for the server's challenge; every other
@@ -506,5 +572,30 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(err, "Invalid value for header authorization");
+    }
+
+    #[test]
+    fn handshake_auth_headers_covers_bearer_oauth2_and_aws_v4() {
+        let mut bearer_req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
+        bearer_req.auth_type = AuthType::Bearer;
+        bearer_req.bearer_token = "tok".to_owned();
+        let out = handshake_auth_headers("GET", "wss://example.com/ws", &[], &bearer_req.resolve(None).auth).unwrap();
+        assert!(out.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer tok"));
+
+        let mut oauth_req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
+        oauth_req.auth_type = AuthType::OAuth2;
+        oauth_req.oauth_access_token = "oatok".to_owned();
+        let out = handshake_auth_headers("GET", "sse://example.com/events", &[], &oauth_req.resolve(None).auth).unwrap();
+        assert!(out.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer oatok"));
+
+        let mut aws_req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
+        aws_req.auth_type = AuthType::AwsV4;
+        aws_req.aws_access_key_id = "AKIAEXAMPLE".to_owned();
+        aws_req.aws_secret_access_key = "secret".to_owned();
+        aws_req.aws_region = "us-east-1".to_owned();
+        aws_req.aws_service = "execute-api".to_owned();
+        let out = handshake_auth_headers("GET", "wss://abc.execute-api.us-east-1.amazonaws.com/dev", &[], &aws_req.resolve(None).auth).unwrap();
+        assert!(out.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.starts_with("AWS4-HMAC-SHA256")));
+        assert!(out.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-amz-date")));
     }
 }

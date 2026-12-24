@@ -4,16 +4,19 @@
 //! notifications bell only surfaces real updates/announcements from GitHub
 //! rather than local transient app toasts.
 
+use std::path::Path;
+
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::Deserialize;
 
-use crate::app::Notification;
+use crate::app::{Notification, NotificationKind};
 
 const NOTIFICATIONS_FEED_URL: &str =
-    "https://raw.githubusercontent.com/nyawit-dev/nyawit-api-rust/development/notifications.json";
+    "https://raw.githubusercontent.com/nyawit-dev/nyawit-api-rust/master/notifications.json";
 const RELEASES_API: &str =
     "https://api.github.com/repos/nyawit-dev/nyawit-api-rust/releases?per_page=15";
 const TOKEN_VAR: &str = "NYAWIT_GITHUB_TOKEN";
+const CACHE_FILE: &str = "notifications-cache.json";
 const BODY_EXCERPT_CHARS: usize = 180;
 
 #[derive(Deserialize)]
@@ -37,6 +40,8 @@ struct GhRelease {
 #[derive(Deserialize)]
 struct FeedEntry {
     id: String,
+    #[serde(default, alias = "type")]
+    kind: Option<String>,
     title: String,
     #[serde(default)]
     body: String,
@@ -46,9 +51,26 @@ struct FeedEntry {
     url: Option<String>,
 }
 
+/// Load cached notifications from disk for offline startup.
+pub fn load_cache(data_dir: &Path) -> Vec<Notification> {
+    let path = data_dir.join(CACHE_FILE);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_slice::<Vec<Notification>>(&bytes).unwrap_or_default()
+}
+
+/// Persist the last fetched notifications list for offline use.
+pub fn save_cache(data_dir: &Path, items: &[Notification]) {
+    let path = data_dir.join(CACHE_FILE);
+    if let Ok(json) = serde_json::to_vec_pretty(items) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 /// Fetch announcements from the static `notifications.json` feed on GitHub
-/// (no API rate limit). Falls back to recent non-draft GitHub Releases if the
-/// feed file is unavailable or returns no entries.
+/// (`master` branch, no API rate limit). Falls back to recent non-draft
+/// GitHub Releases if the feed file is unavailable or returns no entries.
 pub async fn fetch_github_notifications(current: &'static str) -> Result<Vec<Notification>, String> {
     let raw_client = reqwest::Client::builder()
         .user_agent(format!("nyawit/{current}"))
@@ -100,6 +122,11 @@ pub fn parse_notifications_feed(json: &str) -> Result<Vec<Notification>, String>
         .filter(|e| !e.id.trim().is_empty() && !e.title.trim().is_empty())
         .map(|e| Notification {
             id: e.id.trim().to_owned(),
+            kind: e
+                .kind
+                .as_deref()
+                .map(NotificationKind::parse_loose)
+                .unwrap_or(NotificationKind::Info),
             title: e.title.trim().to_owned(),
             body: e.body.trim().to_owned(),
             published_at: e
@@ -147,6 +174,7 @@ pub fn parse_github_releases(json: &str) -> Result<Vec<Notification>, String> {
                 .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
             Notification {
                 id: format!("gh-release-{}", r.id),
+                kind: NotificationKind::Info,
                 title,
                 body,
                 published_at,
@@ -209,14 +237,39 @@ mod tests {
     #[test]
     fn parses_static_notifications_feed_json() {
         let json = r#"[
-            {"id": "n-1", "title": "Maintenance", "body": "Downtime at 22:00 WIB", "published_at": "2026-12-24", "url": "https://github.com/nyawit-dev/nyawit-api-rust"},
+            {"id": "n-1", "kind": "security", "title": "Patch", "body": "Upgrade now", "published_at": "2026-12-24", "url": "https://github.com/nyawit-dev/nyawit-api-rust"},
             {"id": "", "title": "Ignored"},
-            {"id": "n-2", "title": "Unsafe link", "url": "javascript:alert(1)"}
+            {"id": "n-2", "type": "warning", "title": "Unsafe link", "url": "javascript:alert(1)"},
+            {"id": "n-3", "kind": "future-kind", "title": "Fallback info"}
         ]"#;
         let items = super::parse_notifications_feed(json).expect("valid feed");
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
         assert_eq!(items[0].id, "n-1");
+        assert_eq!(items[0].kind, super::NotificationKind::Security);
         assert!(items[0].url.is_some());
+        assert_eq!(items[1].kind, super::NotificationKind::Warning);
         assert!(items[1].url.is_none());
+        assert_eq!(items[2].kind, super::NotificationKind::Info);
+    }
+
+    #[test]
+    fn feed_url_points_to_master_and_cache_roundtrips() {
+        assert!(super::NOTIFICATIONS_FEED_URL.contains("/master/notifications.json"));
+        let dir = crate::test_support::TempDir::new("notif-cache");
+        let items = vec![super::Notification {
+            id: "c-1".into(),
+            kind: super::NotificationKind::Warning,
+            title: "Cached notice".into(),
+            body: "Offline body".into(),
+            published_at: "2026-12-25".into(),
+            url: Some("https://github.com/nyawit-dev/nyawit-api-rust".into()),
+            read: true,
+        }];
+        super::save_cache(dir.path(), &items);
+        let loaded = super::load_cache(dir.path());
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, "c-1");
+        assert_eq!(loaded[0].kind, super::NotificationKind::Warning);
+        assert!(loaded[0].read);
     }
 }

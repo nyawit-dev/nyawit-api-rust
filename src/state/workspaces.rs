@@ -82,12 +82,35 @@ pub enum BruOpenAction {
     SaveCollection(String),
 }
 
-/// The `.bru` migration dialogs. Migration is optional: a folder
-/// still in that format asks first, migrates with detailed progress
-/// when the user agrees, and opens as-is, fully working from its
-/// `.bru` files, when they refuse. Cancelling does not open it. The
-/// folder itself is never touched before consent, and a later save
-/// in no-migration mode asks again instead of migrating silently.
+/// Per-project legacy `.bru` migration lifecycle state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BruMigrationStatus {
+    /// Legacy `.bru` folder detected; user has not been asked / has not acted yet.
+    NotAsked,
+    /// User dismissed the banner and kept the folder as-is (`.bru`).
+    Dismissed,
+    /// Background migration is currently running.
+    Migrating {
+        folder_index: usize,
+        folder_count: usize,
+        stage: nyawit_store::collection_folder::BruMigrationStage,
+        done: usize,
+        total: usize,
+        current: String,
+    },
+    /// Migration completed cleanly.
+    Done {
+        requests: usize,
+        yaml_files: usize,
+        bru_files_removed: usize,
+    },
+    /// Migration failed or was cancelled.
+    Failed { error: String },
+}
+
+/// The `.bru` migration state carrier (rendered as compact inline banners
+/// across workspace / collection / file tiers, plus background progress in
+/// the bottom status bar — never as a blocking modal).
 #[derive(Debug, Clone)]
 pub enum BruMigrationDialog {
     /// "This folder is still .bru; migrate it to YAML to open it?"
