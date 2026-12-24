@@ -96,7 +96,9 @@ pub fn compare_picker_dialog<'a>(
         .center_x(Length::Fill)
         .into()
     } else {
-        let rows = matches.into_iter().map(|other| {
+        let total_matches = matches.len();
+        const PICKER_SHOWN: usize = 200;
+        let rows = matches.into_iter().take(PICKER_SHOWN).map(|other| {
             let mut label_row = row![
                 icons::columns().size(TEXT_MD).color(t.on_raised.text_muted),
                 text(other.name.clone()).size(TEXT_MD).color(t.text),
@@ -124,7 +126,20 @@ pub fn compare_picker_dialog<'a>(
                 .style(move |_, status| menu::item_style(t, status))
                 .into()
         });
-        container(scroll::vertical(t, column(rows).spacing(2.0).width(Length::Fill)))
+        let mut col = column(rows).spacing(2.0).width(Length::Fill);
+        if total_matches > PICKER_SHOWN {
+            col = col.push(
+                container(
+                    text(format!(
+                        "Showing first {PICKER_SHOWN} of {total_matches} — type to filter"
+                    ))
+                    .size(TEXT_CAPTION)
+                    .color(t.on_raised.text_muted),
+                )
+                .padding([SPACE_XS, SPACE_MD]),
+            );
+        }
+        container(scroll::vertical(t, col))
             .max_height(COMPARE_LIST_MAX_HEIGHT)
             .into()
     };
@@ -190,12 +205,19 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let list: Element<'_, Message> = if state.environments.is_empty() {
         container(empty_state(t)).height(Length::Fill).into()
-    } else {
+    } else if state.environments.len() <= ENV_BLOCK * 2 {
         let mut rows = column![].padding([SPACE_XS, 0.0]);
         for env in &state.environments {
             rows = rows.push(environment_row(state, t, env));
         }
-        scroll::vertical(t, rows).height(Length::Fill).into()
+        scroll::vertical(t, rows)
+            .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvScrolled(v.absolute_offset().y)))
+            .height(Length::Fill)
+            .into()
+    } else {
+        iced::widget::responsive(move |size| env_blocks(state, t, size.height))
+            .height(Length::Fill)
+            .into()
     };
     let body = column![list, hairline(t), collection_entry(state, t)];
     super::undo::layer(
@@ -204,6 +226,43 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .height(Length::Fill)
             .into(),
     )
+}
+
+const ENV_BLOCK: usize = 16;
+const ENV_OVERSCAN: f32 = 6.0;
+
+fn env_blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element<'a, Message> {
+    let envs = &state.environments;
+    let content = envs.len() as f32 * ROW_HEIGHT + 2.0 * SPACE_XS;
+    let top = state.sidebar.env_scroll.min(content - viewport).max(0.0) - SPACE_XS;
+    let first = (top / ROW_HEIGHT - ENV_OVERSCAN).max(0.0) as usize;
+    let last = (((top + viewport) / ROW_HEIGHT).ceil() + ENV_OVERSCAN).max(0.0) as usize;
+    let near = first / ENV_BLOCK..last.min(envs.len()).div_ceil(ENV_BLOCK);
+    let keep = |env: &AppEnvironment| {
+        state
+            .sidebar
+            .renaming
+            .as_ref()
+            .is_some_and(|r| r.target.id() == env.id)
+            || state.sidebar.context_menu.as_deref() == Some(env.id.as_str())
+    };
+    let kept: Vec<usize> = envs
+        .iter()
+        .enumerate()
+        .filter(|(_, env)| keep(env))
+        .map(|(i, _)| i / ENV_BLOCK)
+        .collect();
+    let built = envs.chunks(ENV_BLOCK).enumerate().map(|(b, chunk)| -> Element<'a, Message> {
+        if near.contains(&b) || kept.contains(&b) {
+            column(chunk.iter().map(|env| environment_row(state, t, env))).into()
+        } else {
+            Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
+        }
+    });
+    scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
+        .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvScrolled(v.absolute_offset().y)))
+        .height(Length::Fill)
+        .into()
 }
 
 /// The collection-variables entry: a single list row under its own

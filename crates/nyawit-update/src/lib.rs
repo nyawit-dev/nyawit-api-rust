@@ -32,6 +32,15 @@ pub fn rollback() -> Result<std::path::PathBuf, String> {
     reported(archive::rollback_running_binary())
 }
 
+/// Live progress event emitted while installing an update.
+#[derive(Debug, Clone)]
+pub enum InstallEvent {
+    Downloading { downloaded: u64, total: Option<u64> },
+    Verifying,
+    Replacing,
+    Finished(Result<String, String>),
+}
+
 /// A release newer than the running build, and the archive that installs it.
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
@@ -39,6 +48,10 @@ pub struct UpdateInfo {
     pub version: String,
     /// The running version.
     pub current: String,
+    /// Approximate archive size in bytes, when GitHub reports it.
+    pub size: Option<u64>,
+    /// Release page URL on GitHub, when available.
+    pub html_url: Option<String>,
     asset: Asset,
 }
 
@@ -64,7 +77,17 @@ pub async fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
 /// Refuses a release that isn't newer than `current`, the running build's
 /// version, and an archive that doesn't match the release's checksums.
 pub async fn install(update: UpdateInfo, current: &str) -> Result<String, String> {
-    reported(release::install(&update, current).await)
+    reported(release::install(&update, current, |_| {}).await)
+}
+
+/// Like [`install`], but calls `on_progress` as bytes stream in, before
+/// checksum verification, and before replacing the executable.
+pub async fn install_with_progress(
+    update: UpdateInfo,
+    current: &str,
+    on_progress: impl FnMut(InstallEvent),
+) -> Result<String, String> {
+    reported(release::install(&update, current, on_progress).await)
 }
 
 fn reported<T>(result: Result<T, UpdateError>) -> Result<T, String> {

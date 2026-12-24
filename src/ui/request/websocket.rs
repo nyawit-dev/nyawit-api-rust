@@ -4,11 +4,13 @@ use iced::{
 };
 
 use crate::{
+    app::AppState,
     message::{Message, RequestMsg},
-    state::tabs::{RequestTabState, WsFrame, WsMessage},
+    state::tabs::{RequestTabState, WsConfigTab, WsFrame, WsMessage},
     ui::{
+        components::hairline,
         icons,
-        theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM},
+        theme::{MONO, Palette, TEXT_CAPTION, TEXT_SM, Tokens, UI_FONT_MEDIUM},
         widgets::keyed_list::keyed_list,
     },
 };
@@ -20,34 +22,176 @@ const FEED_SHOWN: usize = 200;
 /// Widget id of the message draft field.
 pub const DRAFT_INPUT_ID: &str = "ws-draft";
 
-pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
+pub fn view<'a>(
+    state: &'a AppState,
+    tab: &'a RequestTabState,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
+    let ws = &tab.ws;
+
+    let tab_chip = |label: &'static str, target: WsConfigTab| -> Element<'a, Message> {
+        let active = ws.active_tab == target;
+        button(
+            text(label)
+                .size(TEXT_SM)
+                .font(if active {
+                    UI_FONT_MEDIUM
+                } else {
+                    crate::ui::theme::UI_FONT
+                })
+                .color(if active { t.accent_text } else { t.text_muted }),
+        )
+        .padding([5, 12])
+        .style(move |_, status| {
+            let hovered = matches!(
+                status,
+                button::Status::Hovered | button::Status::Pressed
+            );
+            button::Style {
+                background: Some(Background::Color(if active {
+                    t.accent_soft
+                } else if hovered {
+                    t.hover
+                } else {
+                    Color::TRANSPARENT
+                })),
+                text_color: if active { t.accent_text } else { t.text_muted },
+                border: Border {
+                    color: if active {
+                        t.accent_fill
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Request(RequestMsg::WsTabSelected(target)))
+        .into()
+    };
+
+    let tab_bar = container(
+        row![
+            tab_chip("Messages", WsConfigTab::Messages),
+            tab_chip("Params", WsConfigTab::Params),
+            tab_chip("Headers", WsConfigTab::Headers),
+            tab_chip("Auth", WsConfigTab::Auth),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([6, 10])
+    .width(Length::Fill);
+
+    let saved_in = tab
+        .saved_as
+        .as_ref()
+        .map(|(collection_id, _)| collection_id.as_str());
+    let settings = state.variable_settings(saved_in);
+
+    let body: Element<'a, Message> = match ws.active_tab {
+        WsConfigTab::Params => crate::ui::request::params::view(tab, &settings, t),
+        WsConfigTab::Headers => {
+            crate::ui::request::headers::view(tab, &settings, state.chrome.open_menu.clone(), t)
+        }
+        WsConfigTab::Auth => {
+            let request_key = tab
+                .saved_as
+                .as_ref()
+                .map(|(_, req_id)| req_id.as_str())
+                .unwrap_or(&tab.id);
+            let active_auth: Vec<(String, String)> = state
+                .extension_ui
+                .installed
+                .extensions()
+                .iter()
+                .filter(|r| {
+                    r.kind == nyawit_extensions::ExtensionKind::Auth
+                        && state.extension_ui.installed.effective_enabled(&r.id)
+                })
+                .map(|r| (r.id.clone(), r.name.clone()))
+                .collect();
+            let selected = state
+                .extension_ui
+                .request_auth_override
+                .get(request_key)
+                .map(String::as_str);
+            crate::ui::request::auth::view(tab, &settings, request_key, &active_auth, selected, t)
+        }
+        WsConfigTab::Messages => messages_view(tab, t),
+    };
+
+    column![tab_bar, hairline(t), body]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn messages_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
     let ws = &tab.ws;
 
     let status_color = if ws.connected {
         Palette::success()
+    } else if ws.connecting && ws.reconnect_count > 0 {
+        t.status.warning
     } else {
         Palette::text_muted()
     };
-    let status_bar = container(
-        row![
-            icons::dot(status_color),
-            text(if ws.connected {
-                "Connected"
-            } else if ws.connecting && ws.notice.is_some() {
-                "Reconnecting…"
-            } else if ws.connecting {
-                "Connecting…"
-            } else {
-                "Disconnected"
+    let mut status_row = row![
+        icons::dot(status_color),
+        text(if ws.connected {
+            "Connected".to_owned()
+        } else if ws.connecting && ws.reconnect_count > 0 {
+            format!("Reconnecting (#{})…", ws.reconnect_count)
+        } else if ws.connecting {
+            "Connecting…".to_owned()
+        } else {
+            "Disconnected".to_owned()
+        })
+        .size(TEXT_CAPTION)
+        .color(status_color),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if !ws.messages.is_empty() {
+        status_row = status_row.push(
+            text(format!("{} messages", ws.messages.len()))
+                .size(TEXT_CAPTION)
+                .color(Palette::text_subtle()),
+        );
+    }
+    if ws.reconnect_count > 0 {
+        status_row = status_row.push(
+            text(format!("{} reconnect(s)", ws.reconnect_count))
+                .size(TEXT_CAPTION)
+                .color(t.status.warning),
+        );
+    }
+    status_row = status_row.push(Space::new().width(Length::Fill));
+    if !ws.messages.is_empty() {
+        let all_text = ws
+            .messages
+            .newest(FEED_SHOWN)
+            .map(|(_, m)| {
+                let dir = if m.frame == WsFrame::Sent { "->" } else { "<-" };
+                format!("[{}] {dir} {}", m.timestamp, m.text)
             })
-            .size(TEXT_CAPTION)
-            .color(status_color),
-            Space::new().width(Length::Fill),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([4, 12]);
+            .collect::<Vec<_>>()
+            .join("\n");
+        status_row = status_row
+            .push(action_chip(
+                "Copy all",
+                Message::Request(RequestMsg::CopyText(all_text)),
+            ))
+            .push(action_chip(
+                "Clear",
+                Message::Request(RequestMsg::WsClear),
+            ));
+    }
+    let status_bar = container(status_row).padding([4, 12]);
     let status_bar = if let Some(notice) = &ws.notice {
         container(
             column![
@@ -125,8 +269,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 
     column![
         status_bar,
-        crate::ui::components::scroll::vertical(crate::ui::theme::Palette::tokens(), feed)
-            .height(Length::Fill),
+        crate::ui::components::scroll::vertical(t, feed).height(Length::Fill),
         container(send_row).style(|_| container::Style {
             background: Some(Background::Color(Palette::background())),
             border: Border {
@@ -138,10 +281,12 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         }),
     ]
     .spacing(0)
+    .height(Length::Fill)
     .into()
 }
 
-/// Chat-style bubble: outgoing on the right in accent, incoming on the left.
+/// Chat-style bubble: outgoing on the right in accent, incoming on the left,
+/// with timestamp and a quick Copy button.
 fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
     let (bg, border_color, label, label_color) = if msg.frame == WsFrame::Sent {
         (
@@ -164,9 +309,20 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
 
     let bubble = container(
         column![
-            text(label)
-                .size(crate::ui::theme::TEXT_CAPTION)
-                .color(label_color),
+            row![
+                text(label).size(TEXT_CAPTION).color(label_color),
+                text(msg.timestamp.as_str())
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(Palette::text_subtle()),
+                Space::new().width(Length::Fill),
+                action_chip(
+                    "Copy",
+                    Message::Request(RequestMsg::CopyText(msg.text.clone())),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
             text(msg.text.as_str())
                 .size(12)
                 .color(if msg.frame == WsFrame::Binary {
@@ -196,6 +352,33 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
         row![bubble, Space::new().width(Length::Fill)].into()
     };
     container(aligned).width(Length::Fill).into()
+}
+
+fn action_chip<'a>(label: &'static str, msg: Message) -> Element<'a, Message> {
+    button(text(label).size(TEXT_CAPTION).color(Palette::text_muted()))
+        .padding([2, 8])
+        .style(|_, status| {
+            let hovered = matches!(
+                status,
+                button::Status::Hovered | button::Status::Pressed
+            );
+            button::Style {
+                background: hovered.then_some(Background::Color(Palette::hover())),
+                text_color: if hovered {
+                    Palette::text()
+                } else {
+                    Palette::text_muted()
+                },
+                border: Border {
+                    color: Palette::border_subtle(),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(msg)
+        .into()
 }
 
 fn send_style(_t: &iced::Theme, s: iced::widget::button::Status) -> iced::widget::button::Style {

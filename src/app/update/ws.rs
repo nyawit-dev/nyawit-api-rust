@@ -40,8 +40,9 @@ pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
             {
                 tab.ws.connected = false;
                 tab.ws.connecting = true;
+                tab.ws.reconnect_count = tab.ws.reconnect_count.saturating_add(1);
                 tab.ws.notice = Some(format!(
-                    "Reconnecting (attempt {attempt} in {}s): {reason}",
+                    "Reconnecting (attempt {attempt} in {:.1}s): {reason}",
                     (delay_ms as f64 / 1000.0).max(0.1)
                 ));
             }

@@ -336,6 +336,7 @@ pub enum SidebarMsg {
     CloseCollectionLocation,
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
+    EnvScrolled(f32),
     /// A folder level read off the UI thread after the folder was
     /// opened; `Err` carries why it could not be read.
     FolderLevelLoaded {
@@ -527,6 +528,14 @@ pub enum SidebarMsg {
     EnvironmentCompareOpened(String, String),
     /// Leave the comparison, back to editing.
     EnvironmentCompareClosed,
+    /// Change which rows are shown in the Environment Compare table.
+    EnvironmentCompareFilterChanged(crate::state::sidebar::EnvCompareFilter),
+    /// Copy one variable's value (and metadata) from one environment to another.
+    EnvironmentCompareCopy {
+        from_id: String,
+        to_id: String,
+        key: String,
+    },
     /// Open the environment with this id in the main-area variables
     /// editor (the sidebar list only selects; it never expands inline).
     EnvironmentOpened(String),
@@ -914,6 +923,10 @@ pub enum RequestMsg {
     WsDisconnect,
     WsMessageChanged(String),
     WsSend,
+    WsClear,
+    WsTabSelected(crate::state::tabs::WsConfigTab),
+    /// Copy arbitrary text (e.g. a WS/SSE message payload) to the clipboard.
+    CopyText(String),
     // Tabs
     NewTab,
     /// Open a new tab preset for `kind` (HTTP, WebSocket, SSE or gRPC), so
@@ -1081,12 +1094,12 @@ impl RequestKind {
         }
     }
 
-    /// The short label shown in menus (the full name for the palette).
+    /// Short protocol label shown in menus and URL bar badges.
     pub fn label(self) -> &'static str {
         match self {
             Self::Http => "HTTP",
-            Self::WebSocket => "WebSocket",
-            Self::Sse => "Server-Sent Events",
+            Self::WebSocket => "WS",
+            Self::Sse => "SSE",
             Self::Grpc => "gRPC",
         }
     }
@@ -1337,6 +1350,7 @@ pub enum WsMsg {
 pub enum SseMsg {
     Connect,
     Disconnect,
+    Clear,
     /// The subscription's HTTP request was answered; the stream is open.
     Connected {
         tab_id: String,
@@ -1424,7 +1438,7 @@ pub enum GrpcMsg {
     CallFinished {
         tab_id: String,
         generation: u64,
-        result: Result<String, String>,
+        result: Result<crate::services::grpc::GrpcUnaryResponse, String>,
     },
     /// The local schema path field changed (empty = reflection).
     SchemaPathChanged(String),
@@ -2010,6 +2024,12 @@ pub enum AppMsg {
     CloseStatusPanels,
     /// Empty the notifications list in the notifications panel.
     ClearNotifications,
+    /// Fetch the latest releases/announcements from GitHub.
+    RefreshNotifications,
+    /// Result of fetching the GitHub notifications feed.
+    NotificationsLoaded(Result<Vec<crate::app::Notification>, String>),
+    /// Open a notification's GitHub URL in the system browser.
+    OpenNotificationUrl(String),
     /// Ctrl+L: move keyboard focus to the URL bar.
     FocusUrlBar,
     /// Ctrl+Tab / Ctrl+Shift+Tab (and Ctrl+PageDown/PageUp): step to the
@@ -2162,6 +2182,8 @@ pub enum UpdateMsg {
     Checked(Result<Option<crate::services::update::UpdateInfo>, String>),
     /// Download + replace the binary.
     Install,
+    /// Streaming progress event from the active update install.
+    Progress(crate::services::update::InstallEvent),
     /// Result of an install: the new version on success.
     Installed(Result<String, String>),
     /// Swap the running binary with the previous one the last update

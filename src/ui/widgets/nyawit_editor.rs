@@ -1157,7 +1157,7 @@ fn key_message(
             "c" => Some(Msg::Copy),
             "x" if !read_only => Some(Msg::Cut),
             "v" if !read_only => Some(Msg::Paste(String::new())),
-            "a" => Some(Msg::Action(Action::SelectAll)),
+            "a" | "\u{1}" => Some(Msg::Action(Action::SelectAll)),
             "z" if !read_only => Some(Msg::Action(if extend {
                 Action::Redo
             } else {

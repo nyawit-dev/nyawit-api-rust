@@ -174,7 +174,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                  Secret values stay masked."
                     .to_owned(),
                 Some(close),
-                compare_table(t, env, other),
+                compare_table(t, env, other, state.sidebar.env_compare_filter),
             );
         }
         let use_this = (!env.is_active).then(|| {
@@ -208,25 +208,86 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     placeholder(state, t)
 }
 
-/// The comparison grid: Variable | first | second | standing, with a
-/// summary line. Matching rows are muted; differences lead.
+/// The comparison grid: Variable | first | second | standing + copy actions,
+/// with filter chips and a summary line. Matching rows are muted; differences lead.
 fn compare_table<'a>(
     t: &'static Tokens,
     first: &'a crate::domain::environment::AppEnvironment,
     second: &'a crate::domain::environment::AppEnvironment,
+    filter: crate::state::sidebar::EnvCompareFilter,
 ) -> Element<'a, Message> {
     use crate::domain::environment::{EnvDiffKind, compare_environments};
+    use crate::state::sidebar::EnvCompareFilter;
     let diffs = compare_environments(first, second);
     let count = |kind: EnvDiffKind| diffs.iter().filter(|d| d.kind == kind).count();
+    let diff_count = count(EnvDiffKind::Different);
+    let only_first = count(EnvDiffKind::OnlyFirst);
+    let only_second = count(EnvDiffKind::OnlySecond);
+    let same_count = count(EnvDiffKind::Same);
     let summary = format!(
-        "{} different · {} only in {} · {} only in {} · {} matching",
-        count(EnvDiffKind::Different),
-        count(EnvDiffKind::OnlyFirst),
-        first.name,
-        count(EnvDiffKind::OnlySecond),
-        second.name,
-        count(EnvDiffKind::Same),
+        "{diff_count} different · {only_first} only in {} · {only_second} only in {} · {same_count} matching",
+        first.name, second.name,
     );
+    let chip = |label: String, target: EnvCompareFilter| -> Element<'a, Message> {
+        let active = filter == target;
+        iced::widget::button(
+            text(label)
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(if active { t.accent_text } else { t.text_muted }),
+        )
+        .padding([4.0, SPACE_MD])
+        .style(move |_, status| {
+            let lit = matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: Some(Background::Color(if active {
+                    t.accent_soft
+                } else if lit {
+                    t.hover
+                } else {
+                    t.surface
+                })),
+                text_color: if active { t.accent_text } else { t.text_muted },
+                border: Border {
+                    color: if active { t.accent_fill } else { t.border },
+                    width: HAIRLINE,
+                    radius: 999.0.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareFilterChanged(target)))
+        .into()
+    };
+    let filters = row![
+        chip(format!("All ({})", diffs.len()), EnvCompareFilter::All),
+        chip(
+            format!("Changed ({})", diff_count + only_first + only_second),
+            EnvCompareFilter::Changed,
+        ),
+        chip(
+            format!("Only in {} ({only_first})", first.name),
+            EnvCompareFilter::OnlyLeft,
+        ),
+        chip(
+            format!("Only in {} ({only_second})", second.name),
+            EnvCompareFilter::OnlyRight,
+        ),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    let filtered: Vec<_> = diffs
+        .iter()
+        .filter(|d| match filter {
+            EnvCompareFilter::All => true,
+            EnvCompareFilter::Changed => d.kind != EnvDiffKind::Same,
+            EnvCompareFilter::OnlyLeft => d.kind == EnvDiffKind::OnlyFirst,
+            EnvCompareFilter::OnlyRight => d.kind == EnvDiffKind::OnlySecond,
+        })
+        .collect();
     let head_cell = |label: String, portion: u16| {
         container(
             text(label)
@@ -251,7 +312,7 @@ fn compare_table<'a>(
             vhairline(t),
             head_cell(second.name.clone(), VALUE_PORTION),
             vhairline(t),
-            head_cell("Standing".to_owned(), KEY_PORTION),
+            head_cell("Standing / Copy".to_owned(), KEY_PORTION),
         ]
         .height(CONTROL_SM),
     )
@@ -260,17 +321,53 @@ fn compare_table<'a>(
         ..Default::default()
     });
     let mut list = column![header];
-    if diffs.is_empty() {
+    if filtered.is_empty() {
+        let empty_msg = if diffs.is_empty() {
+            "Neither environment has variables yet"
+        } else {
+            "No variables match this filter"
+        };
         list = list.push(hairline(t)).push(
-            container(
-                text("Neither environment has variables yet")
-                    .size(TEXT_SM)
-                    .color(t.text_muted),
-            )
-            .padding([SPACE_MD, SPACE_MD]),
+            container(text(empty_msg).size(TEXT_SM).color(t.text_muted))
+                .padding([SPACE_MD, SPACE_MD]),
         );
     }
-    for diff in &diffs {
+    let copy_btn = |arrow: &'static str, from_id: String, to_id: String, key: String, tip: String| -> Element<'a, Message> {
+        tooltip(
+            t,
+            iced::widget::button(
+                text(arrow)
+                    .size(TEXT_CAPTION)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
+            )
+            .padding([2.0, SPACE_XS + 2.0])
+            .style(move |_, status| {
+                let lit = matches!(
+                    status,
+                    iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+                );
+                iced::widget::button::Style {
+                    background: Some(Background::Color(if lit { t.accent_soft } else { t.hover })),
+                    text_color: if lit { t.accent_text } else { t.text },
+                    border: Border {
+                        color: if lit { t.accent_fill } else { t.border },
+                        width: HAIRLINE,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareCopy {
+                from_id,
+                to_id,
+                key,
+            })),
+            tip,
+            None,
+        )
+    };
+    for diff in &filtered {
         let (standing, color) = match diff.kind {
             EnvDiffKind::Same => ("Matching", t.text_subtle),
             EnvDiffKind::Different => ("Different", t.accent_text),
@@ -305,6 +402,33 @@ fn compare_table<'a>(
         };
         let muted = diff.kind == EnvDiffKind::Same;
         let value_color = if muted { t.text_muted } else { t.text };
+        let mut action_row = row![
+            text(standing)
+                .size(TEXT_CAPTION)
+                .font(UI_FONT_MEDIUM)
+                .color(color),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center);
+        if !muted && diff.first.is_some() {
+            action_row = action_row.push(copy_btn(
+                "→",
+                first.id.clone(),
+                second.id.clone(),
+                diff.key.clone(),
+                format!("Copy to {}", second.name),
+            ));
+        }
+        if !muted && diff.second.is_some() {
+            action_row = action_row.push(copy_btn(
+                "←",
+                second.id.clone(),
+                first.id.clone(),
+                diff.key.clone(),
+                format!("Copy to {}", first.name),
+            ));
+        }
         list = list.push(hairline(t)).push(
             row![
                 cell(diff.key.clone(), KEY_PORTION, value_color),
@@ -313,19 +437,15 @@ fn compare_table<'a>(
                 vhairline(t),
                 cell(value(&diff.second), VALUE_PORTION, value_color),
                 vhairline(t),
-                container(
-                    text(standing)
-                        .size(TEXT_CAPTION)
-                        .font(UI_FONT_MEDIUM)
-                        .color(color),
-                )
-                .width(Length::FillPortion(KEY_PORTION))
-                .height(TABLE_ROW_HEIGHT)
-                .align_y(Alignment::Center)
-                .padding(Padding {
-                    left: SPACE_MD,
-                    ..Padding::ZERO
-                }),
+                container(action_row)
+                    .width(Length::FillPortion(KEY_PORTION))
+                    .height(TABLE_ROW_HEIGHT)
+                    .align_y(Alignment::Center)
+                    .padding(Padding {
+                        left: SPACE_MD,
+                        right: SPACE_MD,
+                        ..Padding::ZERO
+                    }),
             ]
             .align_y(Alignment::Center),
         );
@@ -339,7 +459,17 @@ fn compare_table<'a>(
         ..Default::default()
     });
     let content = container(
-        column![text(summary).size(TEXT_SM).color(t.text_muted), grid,].spacing(SPACE_MD),
+        column![
+            row![
+                filters,
+                Space::new().width(Length::Fill),
+                text(summary).size(TEXT_SM).color(t.text_muted),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+            grid,
+        ]
+        .spacing(SPACE_MD),
     )
     .width(Length::Fill)
     .max_width(MAX_WIDTH)

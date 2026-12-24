@@ -113,59 +113,69 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         );
     }
 
-    // ── Status line: where the user is in the flow ─────────────────────────
-    let (status, status_color) = if let Some(error) = &grpc.error {
-        (error.clone(), Palette::error())
-    } else if grpc.discovering {
-        (
-            "Discovering services from the endpoint…".to_owned(),
-            Palette::text_muted(),
-        )
-    } else if grpc.calling {
-        (
-            if grpc.stream_handle.is_some() || grpc.stream_messages > 0 {
-                format!(
-                    "Streaming… {} response message(s) so far",
-                    grpc.stream_messages
+    // ── Status / live error banner ─────────────────────────────────────────
+    let mut status_col = column![].spacing(6);
+    if let Some(error) = &grpc.error {
+        status_col = status_col.push(error_banner(tokens, error));
+    }
+    if let Some(val_err) = &grpc.validation_error {
+        status_col = status_col.push(error_banner(tokens, val_err));
+    }
+    if grpc.error.is_none() && grpc.validation_error.is_none() {
+        let (status, status_color) = if grpc.discovering {
+            (
+                "Discovering services from the endpoint…".to_owned(),
+                Palette::text_muted(),
+            )
+        } else if grpc.calling {
+            (
+                if grpc.stream_handle.is_some() || grpc.stream_messages > 0 {
+                    format!(
+                        "Streaming… {} response message(s) so far",
+                        grpc.stream_messages
+                    )
+                } else {
+                    "Calling the method…".to_owned()
+                },
+                Palette::text_muted(),
+            )
+        } else if let Some(method) = grpc.selected_method_info() {
+            if grpc_service::is_streaming(method) {
+                (
+                    format!(
+                        "{} → {} · streaming (editor: one object, a JSON array, or one object per line)",
+                        method.input_type, method.output_type
+                    ),
+                    Palette::text_subtle(),
                 )
             } else {
-                "Calling the method…".to_owned()
-            },
-            Palette::text_muted(),
-        )
-    } else if let Some(method) = grpc.selected_method_info() {
-        if grpc_service::is_streaming(method) {
+                (
+                    format!("{} → {}", method.input_type, method.output_type),
+                    Palette::text_subtle(),
+                )
+            }
+        } else if grpc.services.is_empty() {
             (
-                format!(
-                    "{} → {} · streaming (editor: one object, a JSON array, or one object per line)",
-                    method.input_type, method.output_type
-                ),
+                "Discover reads the services this endpoint offers (reflection), or the local schema below.".to_owned(),
                 Palette::text_subtle(),
             )
         } else {
             (
-                format!("{} → {}", method.input_type, method.output_type),
+                format!(
+                    "{} services found — pick a service and a method, then Call.",
+                    grpc.services.len()
+                ),
                 Palette::text_subtle(),
             )
-        }
-    } else if grpc.services.is_empty() {
-        (
-            "Discover reads the services this endpoint offers (reflection), or the local schema below.".to_owned(),
-            Palette::text_subtle(),
-        )
-    } else {
-        (
-            format!(
-                "{} services found — pick a service and a method, then Call.",
-                grpc.services.len()
-            ),
-            Palette::text_subtle(),
-        )
-    };
-    let status_line = text(status)
-        .size(TEXT_CAPTION)
-        .color(status_color)
-        .width(Length::Fill);
+        };
+        status_col = status_col.push(
+            text(status)
+                .size(TEXT_CAPTION)
+                .color(status_color)
+                .width(Length::Fill),
+        );
+    }
+    let status_line: Element<Message> = status_col.into();
 
     // ── Request JSON panel ─────────────────────────────────────────────────
     let editor: Element<Message> = grpc
@@ -183,8 +193,57 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     )
     .height(Length::FillPortion(2));
 
-    // ── Response panel ─────────────────────────────────────────────────────
-    let response_body: Element<Message> = if grpc.response_json.is_empty() {
+    // ── Response panel (with status, duration, size & metadata) ───────────
+    let mut meta_bar = row![].spacing(10).align_y(Alignment::Center);
+    if let Some(status) = &grpc.last_status {
+        let ok = status.starts_with('0');
+        let color = if ok { tokens.status.success } else { tokens.error_fill };
+        meta_bar = meta_bar.push(
+            container(text(status.clone()).size(TEXT_CAPTION).font(MONO).color(color))
+                .padding([2, 8])
+                .style(move |_| container::Style {
+                    background: Some(iced::Background::Color(if ok {
+                        iced::Color { a: 0.14, ..color }
+                    } else {
+                        tokens.error_soft
+                    })),
+                    border: iced::Border {
+                        color: iced::Color { a: 0.4, ..color },
+                        width: 1.0,
+                        radius: 999.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+    if let Some(ms) = grpc.last_duration_ms {
+        meta_bar = meta_bar.push(
+            text(format!("{ms} ms"))
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(tokens.text_muted),
+        );
+    }
+    if !grpc.response_json.is_empty() {
+        meta_bar = meta_bar.push(
+            text(nyawit_core::text::human_size(grpc.response_json.len()))
+                .size(TEXT_CAPTION)
+                .font(MONO)
+                .color(tokens.text_muted),
+        );
+    }
+    if !grpc.last_metadata.is_empty() {
+        meta_bar = meta_bar.push(
+            text(format!("{} metadata", grpc.last_metadata.len()))
+                .size(TEXT_CAPTION)
+                .color(tokens.text_subtle),
+        );
+    }
+    let has_meta = grpc.last_status.is_some()
+        || grpc.last_duration_ms.is_some()
+        || !grpc.last_metadata.is_empty();
+
+    let response_body: Element<Message> = if grpc.response_json.is_empty() && grpc.last_metadata.is_empty() {
         container(
             text("No response yet — Discover, pick a method, then Call.")
                 .size(TEXT_SM)
@@ -196,29 +255,58 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         .height(Length::Fill)
         .into()
     } else {
-        let pretty = pretty_json(&grpc.response_json);
-        let head = nyawit_core::text::head_capped(&pretty, RESPONSE_PREVIEW_BYTES);
-        let shown = if head.len() < pretty.len() {
-            format!(
-                "{head}\n… ({} total, showing a preview)",
-                nyawit_core::text::human_size(pretty.len())
-            )
-        } else {
-            head.to_owned()
-        };
-        crate::ui::components::scroll::vertical(
-            tokens,
-            container(
-                text(shown)
-                    .size(TEXT_MD)
-                    .font(MONO)
-                    .color(Palette::text())
-                    .width(Length::Fill),
-            )
-            .padding([10, 12]),
-        )
-        .height(Length::Fill)
-        .into()
+        let mut resp_col = column![].spacing(8);
+        if has_meta {
+            resp_col = resp_col
+                .push(container(meta_bar).padding([6, 12]))
+                .push(hairline(tokens));
+        }
+        if !grpc.response_json.is_empty() {
+            let pretty = pretty_json(&grpc.response_json);
+            let head = nyawit_core::text::head_capped(&pretty, RESPONSE_PREVIEW_BYTES);
+            let shown = if head.len() < pretty.len() {
+                format!(
+                    "{head}\n… ({} total, showing a preview)",
+                    nyawit_core::text::human_size(pretty.len())
+                )
+            } else {
+                head.to_owned()
+            };
+            resp_col = resp_col.push(
+                container(
+                    text(shown)
+                        .size(TEXT_MD)
+                        .font(MONO)
+                        .color(Palette::text())
+                        .width(Length::Fill),
+                )
+                .padding([4, 12]),
+            );
+        }
+        if !grpc.last_metadata.is_empty() {
+            let mut meta_rows = column![
+                text("Response Metadata")
+                    .size(TEXT_CAPTION)
+                    .color(tokens.text_muted),
+            ]
+            .spacing(2);
+            for (k, v) in &grpc.last_metadata {
+                meta_rows = meta_rows.push(
+                    row![
+                        text(k.clone()).size(TEXT_CAPTION).font(MONO).color(tokens.accent_text),
+                        text(": ").size(TEXT_CAPTION).color(tokens.text_subtle),
+                        text(v.clone()).size(TEXT_CAPTION).font(MONO).color(tokens.text),
+                    ]
+                    .spacing(2),
+                );
+            }
+            resp_col = resp_col
+                .push(hairline(tokens))
+                .push(container(meta_rows).padding([6, 12]));
+        }
+        crate::ui::components::scroll::vertical(tokens, resp_col)
+            .height(Length::Fill)
+            .into()
     };
     let response_panel = panel("Response", response_body).height(Length::FillPortion(3));
 
@@ -252,6 +340,38 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill)
+    .into()
+}
+
+/// Prominent error banner for gRPC validation and call failures.
+fn error_banner<'a>(tokens: &'static crate::ui::theme::Tokens, message: &str) -> Element<'a, Message> {
+    container(
+        row![
+            crate::ui::icons::alert_triangle()
+                .size(13.0)
+                .color(tokens.error_fill),
+            text(message.to_owned())
+                .size(TEXT_CAPTION)
+                .color(tokens.error_fill)
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([6, 10])
+    .style(move |_| container::Style {
+        background: Some(iced::Background::Color(tokens.error_soft)),
+        border: iced::Border {
+            color: iced::Color {
+                a: 0.45,
+                ..tokens.error_fill
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    })
     .into()
 }
 

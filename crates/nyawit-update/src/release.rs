@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::archive;
 use crate::error::UpdateError;
-use crate::{Asset, UpdateInfo};
+use crate::{Asset, InstallEvent, UpdateInfo};
 
 const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/nyawit-dev/nyawit-api-rust/releases/latest";
@@ -23,6 +23,8 @@ const ASSET_EXTENSION: &str = ".zip";
 struct GhRelease {
     tag_name: String,
     #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
     assets: Vec<GhAsset>,
 }
 
@@ -30,6 +32,8 @@ struct GhRelease {
 struct GhAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
 }
 
 /// The checksum list the release workflow uploads, in `sha256sum` format.
@@ -70,6 +74,10 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
     Ok(Some(UpdateInfo {
         version: latest,
         current: current.to_owned(),
+        size: archive.size,
+        html_url: release
+            .html_url
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://")),
         asset: Asset {
             name: archive.name.clone(),
             url: trusted(&archive.browser_download_url)?,
@@ -82,7 +90,11 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
 /// and the user accepted, after making sure it is still newer than
 /// `current` and, when the release lists checksums, that the archive
 /// matches its own.
-pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String, UpdateError> {
+pub(crate) async fn install(
+    update: &UpdateInfo,
+    current: &str,
+    mut on_progress: impl FnMut(InstallEvent),
+) -> Result<String, UpdateError> {
     if !version_gt(&update.version, current) {
         return Err(UpdateError::NotNewer {
             version: update.version.clone(),
@@ -91,11 +103,21 @@ pub(crate) async fn install(update: &UpdateInfo, current: &str) -> Result<String
     }
     let client = download_client(current)?;
     let asset = &update.asset;
-    let archive = download(&client, &asset.url, MAX_ARCHIVE_BYTES).await?;
+    let total_hint = update.size;
+    let archive = download_with_progress(
+        &client,
+        &asset.url,
+        MAX_ARCHIVE_BYTES,
+        total_hint,
+        &mut on_progress,
+    )
+    .await?;
     if let Some(checksums) = &asset.checksums {
+        on_progress(InstallEvent::Verifying);
         let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES).await?;
         verify(&archive, &asset.name, &checksums)?;
     }
+    on_progress(InstallEvent::Replacing);
     tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
     Ok(update.version.clone())
 }
@@ -206,7 +228,20 @@ fn is_trusted(url: &Url) -> bool {
 /// The body at `url`, read as it streams in, and refused once it passes
 /// `limit` bytes.
 async fn download(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>, UpdateError> {
+    let mut noop = |_| {};
+    download_with_progress(client, url, limit, None, &mut noop).await
+}
+
+async fn download_with_progress(
+    client: &Client,
+    url: &str,
+    limit: usize,
+    total_hint: Option<u64>,
+    on_progress: &mut impl FnMut(InstallEvent),
+) -> Result<Vec<u8>, UpdateError> {
+    const EMIT_STEP: u64 = 64 * 1024;
     let mut response = client.get(url).send().await?.error_for_status()?;
+    let total = response.content_length().or(total_hint);
     let expected = response
         .content_length()
         .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -214,12 +249,28 @@ async fn download(client: &Client, url: &str, limit: usize) -> Result<Vec<u8>, U
         return Err(UpdateError::TooLarge(limit));
     }
     let mut body = Vec::with_capacity(expected);
+    let mut last_emitted = 0u64;
+    on_progress(InstallEvent::Downloading {
+        downloaded: 0,
+        total,
+    });
     while let Some(chunk) = response.chunk().await? {
         if body.len() + chunk.len() > limit {
             return Err(UpdateError::TooLarge(limit));
         }
         body.extend_from_slice(&chunk);
+        let downloaded = body.len() as u64;
+        if downloaded.saturating_sub(last_emitted) >= EMIT_STEP
+            || total.is_some_and(|t| downloaded >= t)
+        {
+            last_emitted = downloaded;
+            on_progress(InstallEvent::Downloading { downloaded, total });
+        }
     }
+    on_progress(InstallEvent::Downloading {
+        downloaded: body.len() as u64,
+        total: total.or(Some(body.len() as u64)),
+    });
     Ok(body)
 }
 
@@ -300,6 +351,7 @@ mod tests {
         GhAsset {
             name: name.to_owned(),
             browser_download_url: format!("https://example.test/{name}"),
+            size: None,
         }
     }
 
@@ -428,6 +480,8 @@ mod tests {
         UpdateInfo {
             version: version.to_owned(),
             current: "1.0.0".to_owned(),
+            size: None,
+            html_url: None,
             asset: Asset {
                 name: "a.zip".into(),
                 url: "https://github.com/a.zip".into(),
@@ -439,7 +493,9 @@ mod tests {
     #[tokio::test]
     async fn an_install_that_is_not_newer_is_refused_before_any_download() {
         for version in ["1.0.0", "0.9.9"] {
-            let err = install(&update(version), "1.0.0").await.unwrap_err();
+            let err = install(&update(version), "1.0.0", |_| {})
+                .await
+                .unwrap_err();
             assert!(matches!(err, UpdateError::NotNewer { .. }), "{err}");
         }
     }

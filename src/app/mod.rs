@@ -192,8 +192,16 @@ pub struct AppState {
     pub status_message: Option<String>,
     /// Recent notifications for the bottom-right notifications
     /// panel, newest last. Status toasts and update events land
-    /// here so they can be read after the toast itself has faded.
+    /// Announcements & releases fetched from GitHub.
     pub notifications: Vec<Notification>,
+    /// Notification IDs dismissed via Clear (persisted so cleared items never reappear).
+    pub dismissed_notifications: HashSet<String>,
+    /// True once the GitHub notifications feed has completed at least one fetch.
+    pub notifications_fetched: bool,
+    /// True while fetching the GitHub notifications feed.
+    pub notifications_loading: bool,
+    /// Last error from fetching the GitHub notifications feed, if any.
+    pub notifications_error: Option<String>,
     /// The bottom-right version panel (detail & updates) is open.
     pub version_panel_open: bool,
     /// The bottom-right notifications panel is open. Separate from
@@ -400,11 +408,24 @@ pub struct GlobalSearchState {
     pub status: Option<String>,
 }
 
-/// One entry in the bottom-right notifications list.
+/// One announcement/release entry fetched from GitHub.
 #[derive(Debug, Clone)]
 pub struct Notification {
-    pub text: String,
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub published_at: String,
+    pub url: Option<String>,
     pub read: bool,
+}
+
+/// Live stage of an in-progress update installation.
+#[cfg(feature = "self-update")]
+#[derive(Debug, Clone)]
+pub enum InstallStage {
+    Downloading { downloaded: u64, total: Option<u64> },
+    Verifying,
+    Replacing,
 }
 
 /// State machine for the self-update flow. Only compiled with the
@@ -416,7 +437,7 @@ pub enum UpdateState {
     Idle,
     Checking,
     Available(crate::services::update::UpdateInfo),
-    Installing,
+    Installing(InstallStage),
     /// Installed `version`; awaiting a restart to take effect.
     Ready(String),
     /// Rolled back to the previous binary; awaiting a restart.
@@ -990,6 +1011,9 @@ impl AppState {
         }
 
         let tab = self.tabs.active_tab();
+        if tab.is_grpc() {
+            return tab.grpc.request_editor.has_keyboard_focus();
+        }
         let request_panel_focused = match tab.active_request_tab {
             RequestTab::Body => {
                 tab.body_editor.has_keyboard_focus()

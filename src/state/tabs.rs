@@ -16,13 +16,28 @@ use crate::domain::{
 };
 use crate::jobs::{JobKind, JobManager};
 
+/// Sub-tab shown inside a WebSocket request view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WsConfigTab {
+    #[default]
+    Messages,
+    Params,
+    Headers,
+    Auth,
+}
+
 #[derive(Debug, Default)]
 pub struct WsState {
     pub url: String,
+    /// Resolved handshake headers (enabled headers + Auth), captured at Connect.
+    pub headers: Vec<(String, String)>,
+    pub active_tab: WsConfigTab,
     pub connected: bool,
     pub connecting: bool,
     /// Why the socket is reconnecting, while it is.
     pub notice: Option<String>,
+    /// Number of reconnect attempts performed on the current connection.
+    pub reconnect_count: u32,
     pub draft: String,
     pub messages: WsFeed,
     pub outgoing_tx: Option<mpsc::Sender<String>>,
@@ -48,6 +63,11 @@ pub enum WsFrame {
 pub struct WsMessage {
     pub text: String,
     pub frame: WsFrame,
+    pub timestamp: String,
+}
+
+fn now_timestamp() -> String {
+    chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
 impl WsMessage {
@@ -59,7 +79,11 @@ impl WsMessage {
         } else {
             head.to_owned()
         };
-        WsMessage { text, frame }
+        WsMessage {
+            text,
+            frame,
+            timestamp: now_timestamp(),
+        }
     }
 
     /// A binary frame: its size and its first bytes in hex.
@@ -75,6 +99,7 @@ impl WsMessage {
         WsMessage {
             text,
             frame: WsFrame::Binary,
+            timestamp: now_timestamp(),
         }
     }
 }
@@ -98,6 +123,7 @@ impl WsFeed {
 
     pub fn clear(&mut self) {
         self.messages.clear();
+        self.messages.shrink_to_fit();
     }
 
     pub fn len(&self) -> usize {
@@ -244,6 +270,14 @@ pub struct SseState {
     pub error: Option<String>,
     /// Why the stream is reconnecting, while it is.
     pub notice: Option<String>,
+    /// Reconnect attempts performed on the current/last stream.
+    pub reconnect_count: u32,
+    /// When the current (or most recent) stream connected.
+    pub connected_at: Option<std::time::Instant>,
+    /// Total event payload bytes received during the current/last stream.
+    pub bytes_received: usize,
+    /// Wall-clock timestamp (`HH:MM:SS`) of the most recent received event.
+    pub last_event_at: Option<String>,
     /// Bumped on every Connect; stream messages carry the generation they
     /// belong to so a late event from a previous stream cannot land in the
     /// current one.
@@ -259,7 +293,7 @@ pub struct SseState {
 /// [`WsFeed`]-shaped cap for streams, at most [`SSE_FEED_EVENTS`] of them.
 #[derive(Debug, Default)]
 pub struct SseFeed {
-    events: std::collections::VecDeque<nyawit_http::sse::SseEvent>,
+    events: std::collections::VecDeque<(nyawit_http::sse::SseEvent, String)>,
     /// Events ever pushed, so each one has a number that stays its own.
     pushed: u64,
 }
@@ -278,12 +312,13 @@ impl SseFeed {
         if self.events.len() == SSE_FEED_EVENTS {
             self.events.pop_front();
         }
-        self.events.push_back(event);
+        self.events.push_back((event, now_timestamp()));
         self.pushed += 1;
     }
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.events.shrink_to_fit();
     }
 
     pub fn len(&self) -> usize {
@@ -295,10 +330,21 @@ impl SseFeed {
     }
 
     /// The newest `n` events, oldest first, each with its sequence number.
+    #[cfg(test)]
     pub fn newest(&self, n: usize) -> impl Iterator<Item = (u64, &nyawit_http::sse::SseEvent)> {
         let skip = self.events.len().saturating_sub(n);
         let first = self.pushed - self.events.len() as u64 + skip as u64;
-        (first..).zip(self.events.iter().skip(skip))
+        (first..).zip(self.events.iter().skip(skip).map(|(ev, _)| ev))
+    }
+
+    /// The newest `n` events with their sequence number and `HH:MM:SS` timestamp.
+    pub fn newest_with_time(
+        &self,
+        n: usize,
+    ) -> impl Iterator<Item = (u64, &nyawit_http::sse::SseEvent, &str)> {
+        let skip = self.events.len().saturating_sub(n);
+        let first = self.pushed - self.events.len() as u64 + skip as u64;
+        (first..).zip(self.events.iter().skip(skip)).map(|(seq, (ev, ts))| (seq, ev, ts.as_str()))
     }
 }
 
@@ -471,6 +517,16 @@ pub struct GrpcState {
     pub stream_handle: Option<std::sync::Arc<nyawit_http::grpc::GrpcStreamHandle>>,
     /// Response messages received on the current/last streaming call.
     pub stream_messages: u64,
+    /// Last gRPC status code/name (e.g. `"0 OK"`, `"14 UNAVAILABLE"`).
+    pub last_status: Option<String>,
+    /// Duration of the last call in milliseconds.
+    pub last_duration_ms: Option<u64>,
+    /// Response headers and trailing metadata from the last call.
+    pub last_metadata: Vec<(String, String)>,
+    /// Start instant for the in-flight call.
+    pub call_started_at: Option<std::time::Instant>,
+    /// Live JSON validation error for the request editor (separate from server errors).
+    pub validation_error: Option<String>,
 }
 
 impl Default for GrpcState {
@@ -490,6 +546,11 @@ impl Default for GrpcState {
             schema_path: String::new(),
             stream_handle: None,
             stream_messages: 0,
+            last_status: None,
+            last_duration_ms: None,
+            last_metadata: Vec::new(),
+            call_started_at: None,
+            validation_error: None,
         }
     }
 }
@@ -3034,9 +3095,9 @@ impl Default for TabManager {
 /// find matches) retained across all tabs. Past this, inactive tabs'
 /// responses are evicted oldest-cost first — see
 /// [`TabManager::enforce_memory_budget`]. Generous enough that ordinary
-/// work never notices; bounded so fifty tabs of 10 MB responses cannot
-/// pin gigabytes for the life of the window.
-pub const TAB_RESPONSE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+/// work never notices; bounded at 64 MB so dozens of large responses
+/// cannot keep desktop RAM bloated for the life of the window.
+pub const TAB_RESPONSE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
 impl TabManager {
     /// Response bytes one tab retains.
@@ -3083,7 +3144,9 @@ impl TabManager {
             }
             tab.html_fallback_text = None;
             tab.response_preview = ResponsePreview::None;
+            tab.response_tools.diff_base = None;
             tab.viewer_search.matches = Vec::new();
+            tab.viewer_search.matches.shrink_to_fit();
             tab.viewer_search.unscanned = None;
             tab.viewer_search.scan_ready = false;
             tab.viewer_search.scanning = None;
@@ -3093,6 +3156,7 @@ impl TabManager {
                     .to_owned(),
                 false,
             );
+            tab.viewer_full.shrink_to_fit();
             tab.response_truncated_bytes = Some(original);
             total = total.saturating_sub(held);
             evicted += 1;

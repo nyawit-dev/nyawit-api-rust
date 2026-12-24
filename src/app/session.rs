@@ -106,6 +106,7 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         extension_enabled: state.extension_enabled.clone(),
         extension_grants: state.extension_grants.clone(),
         extension_ui: state.extension_ui.clone(),
+        dismissed_notifications: sorted_keys(&state.dismissed_notifications),
     }
 }
 
@@ -121,6 +122,7 @@ fn sorted_keys(keys: &std::collections::HashSet<String>) -> Vec<String> {
 
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.productivity.favorites = sess.favorite_requests.iter().cloned().collect();
+    state.dismissed_notifications = sess.dismissed_notifications.iter().cloned().collect();
     state.productivity.pinned = sess.pinned_requests.iter().cloned().collect();
     state.productivity.chain.clone_from(&sess.request_chain);
     // Only ids the catalog knows, under their current manifest ids: a

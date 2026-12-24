@@ -756,12 +756,15 @@ fn repair_is_one_click_and_keeps_version_pin_and_switch() {
     assert!(!state.extension_ui.maintenance_in_flight.contains(IMPORTER));
     assert!(
         state
-            .notifications
-            .iter()
-            .any(|n| n.text.contains("repaired")),
-        "repair is notified outside the panel"
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("repaired")),
+        "repair is notified via status toast"
     );
-    assert!(state.status_message.is_some());
+    assert!(
+        state.notifications.is_empty(),
+        "local extension toasts do not pollute the GitHub notifications bell"
+    );
 }
 
 #[test]
@@ -866,29 +869,22 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
     assert!(state.extension_ui.maintenance_in_flight.contains(theme));
     assert!(!state.extension_ui.maintenance_in_flight.contains(IMPORTER));
     assert!(state.extension_ui.auto_update_last_check_unix.is_some());
-    let pinned_notices = state
-        .notifications
-        .iter()
-        .filter(|n| n.text.contains("pinned"))
-        .count();
-    assert_eq!(
-        pinned_notices, 1,
-        "pinned update notified outside the panel"
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("pinned")),
+        "pinned update notified via status toast"
     );
+    assert!(state.notifications.is_empty());
 
     // The next check does not announce the same version again.
+    state.status_message = None;
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionAutoUpdateCatalogReady(Ok(Box::new(ext_ui::fixture_catalog()))),
     );
-    assert_eq!(
-        state
-            .notifications
-            .iter()
-            .filter(|n| n.text.contains("pinned"))
-            .count(),
-        1
-    );
+    assert!(state.status_message.is_none());
 
     let _ = handle(
         &mut state,
@@ -904,9 +900,9 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
     );
     assert!(
         state
-            .notifications
-            .iter()
-            .any(|n| n.text.contains("updated automatically"))
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("updated automatically"))
     );
     // The pinned copy never moved.
     assert_eq!(
@@ -932,11 +928,12 @@ fn auto_update_in_safe_mode_notifies_and_applies_nothing() {
     assert!(state.extension_ui.maintenance_in_flight.is_empty());
     assert!(
         state
-            .notifications
-            .iter()
-            .any(|n| n.text.contains("safe mode is on")),
-        "the held-back update is announced outside the panel"
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("safe mode is on")),
+        "the held-back update is announced via status toast"
     );
+    assert!(state.notifications.is_empty());
     assert_eq!(
         state.extension_ui.installed(theme).expect("theme").version,
         nyawit_extensions::Version::new(1, 0, 0)

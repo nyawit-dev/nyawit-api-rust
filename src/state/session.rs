@@ -174,6 +174,13 @@ pub struct AppSession {
         skip_serializing_if = "crate::ui::sidebar::extensions::ExtUiState::is_default"
     )]
     pub extension_ui: crate::ui::sidebar::extensions::ExtUiState,
+    /// GitHub notification IDs dismissed by the user via Clear.
+    #[serde(
+        default,
+        deserialize_with = "lenient_or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub dismissed_notifications: Vec<String>,
 }
 
 impl Default for AppSession {
@@ -224,6 +231,7 @@ impl Default for AppSession {
             extension_enabled: BTreeMap::new(),
             extension_grants: BTreeMap::new(),
             extension_ui: Default::default(),
+            dismissed_notifications: Vec::new(),
         }
     }
 }

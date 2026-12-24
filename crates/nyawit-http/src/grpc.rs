@@ -202,6 +202,14 @@ pub async fn call_unary(
     .await
 }
 
+/// Full unary call outcome including gRPC status label and response metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrpcUnaryResponse {
+    pub json: String,
+    pub status: String,
+    pub metadata: Vec<(String, String)>,
+}
+
 /// [`call_unary`] with schema/TLS options.
 pub async fn call_unary_with(
     endpoint: String,
@@ -212,6 +220,21 @@ pub async fn call_unary_with(
     metadata: Vec<(String, String)>,
     options: &GrpcOptions,
 ) -> Result<String, String> {
+    call_unary_with_meta(endpoint, tls, service, method, request_json, metadata, options)
+        .await
+        .map(|res| res.json)
+}
+
+/// [`call_unary_with`] returning the response JSON plus status and metadata.
+pub async fn call_unary_with_meta(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    request_json: &str,
+    metadata: Vec<(String, String)>,
+    options: &GrpcOptions,
+) -> Result<GrpcUnaryResponse, String> {
     let prepared = prepare(endpoint, tls, service, method, &metadata, options, false).await?;
     if prepared.method.is_client_streaming() || prepared.method.is_server_streaming() {
         return Err(format!(
@@ -233,7 +256,13 @@ pub async fn call_unary_with(
         .unary(request, prepared.path, codec)
         .await
         .map_err(|e| status_error(&e))?;
-    dynamic_to_json(response.get_ref())
+    let meta = metadata_pairs(response.metadata());
+    let json = dynamic_to_json(response.get_ref())?;
+    Ok(GrpcUnaryResponse {
+        json,
+        status: "0 OK".to_owned(),
+        metadata: meta,
+    })
 }
 
 /// Something that happened on a streaming call.
@@ -397,6 +426,34 @@ pub async fn call_unary_with_proto(
     import_dirs: &[String],
     base_dir: Option<std::path::PathBuf>,
 ) -> Result<String, String> {
+    call_unary_with_proto_meta(
+        endpoint,
+        tls,
+        service,
+        method,
+        request_json,
+        metadata,
+        files,
+        import_dirs,
+        base_dir,
+    )
+    .await
+    .map(|res| res.json)
+}
+
+/// [`call_unary_with_proto`] returning the response JSON plus status and metadata.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_unary_with_proto_meta(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    request_json: &str,
+    metadata: Vec<(String, String)>,
+    files: &[String],
+    import_dirs: &[String],
+    base_dir: Option<std::path::PathBuf>,
+) -> Result<GrpcUnaryResponse, String> {
     let pool = crate::proto::pool_from_proto_files(files, import_dirs, base_dir.as_deref())?;
     let channel = connect_channel(&endpoint, tls, &GrpcOptions::default(), false).await?;
     let service_name = service.trim().trim_start_matches('.');
@@ -421,7 +478,13 @@ pub async fn call_unary_with_proto(
         .unary(request, path, codec)
         .await
         .map_err(|e| status_error(&e))?;
-    dynamic_to_json(response.get_ref())
+    let meta = metadata_pairs(response.metadata());
+    let json = dynamic_to_json(response.get_ref())?;
+    Ok(GrpcUnaryResponse {
+        json,
+        status: "0 OK".to_owned(),
+        metadata: meta,
+    })
 }
 
 /// Runs a streaming call to completion collecting its response

@@ -68,7 +68,7 @@ pub(super) fn focus_url_bar(state: &mut AppState) -> Task<Message> {
 /// job is writing a working tree and no update is replacing the binary.
 fn nothing_left_to_write(state: &AppState) -> bool {
     #[cfg(feature = "self-update")]
-    if matches!(state.update, crate::app::UpdateState::Installing) {
+    if matches!(state.update, crate::app::UpdateState::Installing(_)) {
         return false;
     }
     !state.git.jobs.is_busy()
@@ -650,13 +650,70 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 for notification in &mut state.notifications {
                     notification.read = true;
                 }
+                if state.notifications.is_empty()
+                    && !state.notifications_loading
+                    && !state.notifications_fetched
+                    && state.notifications_error.is_none()
+                {
+                    return Task::done(Message::App(AppMsg::RefreshNotifications));
+                }
             }
         }
         AppMsg::CloseStatusPanels => {
             state.version_panel_open = false;
             state.notifications_panel_open = false;
         }
-        AppMsg::ClearNotifications => state.notifications.clear(),
+        AppMsg::ClearNotifications => {
+            for notification in state.notifications.drain(..) {
+                state.dismissed_notifications.insert(notification.id);
+            }
+            state.notifications_fetched = true;
+        }
+        AppMsg::RefreshNotifications => {
+            if !state.notifications_loading {
+                state.notifications_loading = true;
+                state.notifications_error = None;
+                return Task::perform(
+                    crate::services::notifications::fetch_github_notifications(env!(
+                        "CARGO_PKG_VERSION"
+                    )),
+                    |res| Message::App(AppMsg::NotificationsLoaded(res)),
+                );
+            }
+        }
+        AppMsg::NotificationsLoaded(result) => {
+            state.notifications_loading = false;
+            match result {
+                Ok(items) => {
+                    state.notifications_fetched = true;
+                    let read_ids: std::collections::HashSet<&str> = state
+                        .notifications
+                        .iter()
+                        .filter(|n| n.read)
+                        .map(|n| n.id.as_str())
+                        .collect();
+                    let mut filtered: Vec<_> = items
+                        .into_iter()
+                        .filter(|item| !state.dismissed_notifications.contains(&item.id))
+                        .collect();
+                    for item in &mut filtered {
+                        if state.notifications_panel_open || read_ids.contains(item.id.as_str()) {
+                            item.read = true;
+                        }
+                    }
+                    state.notifications = filtered;
+                    state.notifications_error = None;
+                }
+                Err(err) => {
+                    state.notifications_error = Some(err);
+                }
+            }
+        }
+        AppMsg::OpenNotificationUrl(url) => {
+            if let Err(err) = open::that_detached(&url) {
+                state.status_message = Some(format!("Could not open link: {err}"));
+            }
+        }
         AppMsg::FocusUrlBar => return focus_url_bar(state),
         AppMsg::CycleTab(step) => {
             let count = state.tabs.tabs.len();
@@ -781,10 +838,6 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 let name = agent.unwrap_or_else(|| "AI agent".to_owned());
                 state.mcp_agent = Some((name.clone(), tool));
                 state.status_message = Some(format!("{name} connected via MCP"));
-                state.notifications.push(super::super::Notification {
-                    text: format!("{name} connected via MCP"),
-                    read: false,
-                });
             } else {
                 if let Some((_, last)) = &mut state.mcp_agent {
                     last.clone_from(&tool);

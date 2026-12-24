@@ -133,6 +133,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                 WsConn {
                     tab_id: t.id.clone(),
                     url: t.ws.url.clone(),
+                    headers: t.ws.headers.clone(),
                 },
                 ws_stream,
             )
@@ -312,16 +313,22 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
 struct WsConn {
     tab_id: String,
     url: String,
+    headers: Vec<(String, String)>,
 }
 
 fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<> {
     let url = conn.url.clone();
+    let headers = conn.headers.clone();
     let tab_id = conn.tab_id.clone();
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            use crate::services::websocket::WsEvent;
-            let (handle, mut rx) = match websocket::connect(url).await {
+            use crate::services::websocket::{WsEvent, WsOptions};
+            let options = WsOptions {
+                headers,
+                ..WsOptions::default()
+            };
+            let (handle, mut rx) = match websocket::connect_with_options(url, options).await {
                 Ok(pair) => pair,
                 Err(error) => {
                     let _ = output

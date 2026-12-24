@@ -188,7 +188,7 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                     ..Default::default()
                 });
                 let trigger = tooltip(t, trigger, "More tabs", None);
-                let panel = open.then(|| menu::panel(t, entries, 200.0));
+                let panel = open.then(|| menu::scrollable_panel(t, entries, 200.0));
                 row = row.push(menu::popover(trigger, panel, Align::End, on_dismiss));
             }
             container(row)

@@ -52,17 +52,28 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             tab.sse.connected = false;
             tab.sse.error = None;
             tab.sse.notice = None;
+            tab.sse.reconnect_count = 0;
+            tab.sse.connected_at = None;
+            tab.sse.bytes_received = 0;
+            tab.sse.last_event_at = None;
             tab.sse.events.clear();
         }
         SseMsg::Disconnect => {
             let tab = state.tabs.active_tab_mut();
             disconnect(tab);
         }
+        SseMsg::Clear => {
+            let tab = state.tabs.active_tab_mut();
+            tab.sse.events.clear();
+            tab.sse.bytes_received = 0;
+            tab.sse.last_event_at = None;
+        }
         SseMsg::Connected { tab_id, generation } => {
             if let Some(tab) = live_tab(state, &tab_id, generation) {
                 tab.sse.connecting = false;
                 tab.sse.connected = true;
                 tab.sse.notice = None;
+                tab.sse.connected_at = Some(std::time::Instant::now());
             }
         }
         SseMsg::Reconnecting {
@@ -75,8 +86,9 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             if let Some(tab) = live_tab(state, &tab_id, generation) {
                 tab.sse.connected = false;
                 tab.sse.connecting = true;
+                tab.sse.reconnect_count = tab.sse.reconnect_count.saturating_add(1);
                 tab.sse.notice = Some(format!(
-                    "Reconnecting (attempt {attempt} in {}s): {reason}",
+                    "Reconnecting (attempt {attempt} in {:.1}s): {reason}",
                     (delay_ms as f64 / 1000.0).max(0.1)
                 ));
             }
@@ -87,6 +99,8 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             event,
         } => {
             if let Some(tab) = live_tab(state, &tab_id, generation) {
+                tab.sse.bytes_received = tab.sse.bytes_received.saturating_add(event.data.len());
+                tab.sse.last_event_at = Some(chrono::Local::now().format("%H:%M:%S").to_string());
                 tab.sse.events.push(event);
             }
         }

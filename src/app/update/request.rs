@@ -1899,13 +1899,64 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
         RequestMsg::WsConnect => {
+            use base64::Engine as _;
+            use nyawit_core::domain::request::{ApiKeyLocation, AuthType};
             let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
             let env = state.scoped_env_for(collection_id.as_deref());
+            let env_ref = env.as_ref();
             let tab = state.tabs.active_tab_mut();
-            tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
+            let mut url = nyawit_core::template::resolve_url(&tab.url, env_ref);
+            let mut headers: Vec<(String, String)> = tab
+                .headers
+                .iter()
+                .filter(|h| h.enabled && !h.key.trim().is_empty())
+                .map(|h| {
+                    (
+                        nyawit_core::template::substitute(&h.key, env_ref),
+                        nyawit_core::template::substitute(&h.value, env_ref),
+                    )
+                })
+                .collect();
+            match tab.auth_type {
+                AuthType::Bearer => {
+                    let token = nyawit_core::template::substitute(&tab.bearer_token, env_ref);
+                    if !token.trim().is_empty() {
+                        headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
+                    }
+                }
+                AuthType::Basic => {
+                    let user = nyawit_core::template::substitute(&tab.basic_user, env_ref);
+                    let pass = nyawit_core::template::substitute(&tab.basic_pass, env_ref);
+                    if !user.is_empty() || !pass.is_empty() {
+                        let encoded = base64::engine::general_purpose::STANDARD
+                            .encode(format!("{user}:{pass}"));
+                        headers.push(("Authorization".to_owned(), format!("Basic {encoded}")));
+                    }
+                }
+                AuthType::ApiKey => {
+                    let name = nyawit_core::template::substitute(&tab.api_key_name, env_ref);
+                    let value = nyawit_core::template::substitute(&tab.api_key_value, env_ref);
+                    if !name.trim().is_empty() {
+                        match tab.api_key_location {
+                            ApiKeyLocation::Header => headers.push((name, value)),
+                            ApiKeyLocation::Query => {
+                                let sep = if url.contains('?') { '&' } else { '?' };
+                                url.push(sep);
+                                url.push_str(&name);
+                                url.push('=');
+                                url.push_str(&value);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            tab.ws.url = url;
+            tab.ws.headers = headers;
             tab.ws.connecting = true;
             tab.ws.connected = false;
             tab.ws.notice = None;
+            tab.ws.reconnect_count = 0;
             tab.ws.messages.clear();
         }
         RequestMsg::WsDisconnect => {
@@ -1913,6 +1964,16 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.ws.connected = false;
             tab.ws.connecting = false;
             tab.ws.notice = None;
+        }
+        RequestMsg::WsClear => {
+            tab.ws.messages.clear();
+        }
+        RequestMsg::WsTabSelected(ws_tab) => {
+            tab.ws.active_tab = ws_tab;
+        }
+        RequestMsg::CopyText(text) => {
+            state.status_message = Some("Copied!".to_owned());
+            return iced::clipboard::write(text);
         }
         RequestMsg::WsSend => {
             if let Some(tx) = tab.ws.outgoing_tx.clone() {

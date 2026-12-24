@@ -92,13 +92,26 @@ fn updates<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> 
     use crate::message::{SettingsMsg, UpdateMsg};
     let busy = matches!(
         state.update,
-        UpdateState::Checking | UpdateState::Installing
+        UpdateState::Checking | UpdateState::Installing(_)
     );
     let status = match &state.update {
         UpdateState::Idle => t!("settings.about.update_not_checked").to_string(),
         UpdateState::Checking => t!("settings.about.update_checking").to_string(),
-        UpdateState::Available(_) => t!("settings.about.update_available").to_string(),
-        UpdateState::Installing => t!("settings.about.update_downloading").to_string(),
+        UpdateState::Available(info) => format!("Nyawit API {} is available.", info.version),
+        UpdateState::Installing(stage) => match stage {
+            crate::app::InstallStage::Downloading {
+                downloaded,
+                total: Some(total),
+            } if *total > 0 => {
+                let pct = ((*downloaded as f32 / *total as f32).clamp(0.0, 1.0) * 100.0).round();
+                format!("Downloading update… {pct:.0}%")
+            }
+            crate::app::InstallStage::Downloading { .. } => {
+                t!("settings.about.update_downloading").to_string()
+            }
+            crate::app::InstallStage::Verifying => "Verifying checksum…".to_owned(),
+            crate::app::InstallStage::Replacing => "Installing update…".to_owned(),
+        },
         UpdateState::Ready(_) => t!("settings.about.update_installed").to_string(),
         UpdateState::RolledBack => t!("settings.about.rolled_back").to_string(),
         UpdateState::UpToDate => t!("settings.about.update_up_to_date").to_string(),

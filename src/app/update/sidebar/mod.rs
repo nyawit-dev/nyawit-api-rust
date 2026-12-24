@@ -26,6 +26,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::ToggleCollapsed => state.sidebar.collapsed = !state.sidebar.collapsed,
         SidebarMsg::TreeScrolled(y) => state.sidebar.tree_scroll = y,
+        SidebarMsg::EnvScrolled(y) => state.sidebar.env_scroll = y,
         SidebarMsg::PanelSelected(panel) => return select_panel(state, panel),
         SidebarMsg::HistoryEntryOpened(id) => return history::open(state, id),
         SidebarMsg::HistoryRequestLoaded(result) => history::loaded(state, result),
@@ -110,6 +111,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::EnvironmentComparePickerClosed
         | SidebarMsg::EnvironmentCompareOpened(..)
         | SidebarMsg::EnvironmentCompareClosed
+        | SidebarMsg::EnvironmentCompareFilterChanged(_)
+        | SidebarMsg::EnvironmentCompareCopy { .. }
         | SidebarMsg::EnvironmentOpened(_)
         | SidebarMsg::EnvironmentVarAdded(_)
         | SidebarMsg::EnvironmentVarKeyChanged(..)

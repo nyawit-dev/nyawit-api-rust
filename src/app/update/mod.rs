@@ -101,9 +101,6 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
             .set(state.tree_generation.get().wrapping_add(1));
     }
     let before = (state.tabs.active, state.tabs.tabs.len());
-    let status_before = state.status_message.clone();
-    #[cfg(feature = "self-update")]
-    let update_before = update_notice(&state.update);
     let task = dispatch(state, message);
     // A response landing under an open find bar owes a background
     // scan of the new body; spawn it here so no landing path scans
@@ -112,12 +109,6 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
     state
         .tabs
         .enforce_memory_budget(crate::state::tabs::TAB_RESPONSE_BUDGET_BYTES);
-    collect_notifications(state, status_before.as_deref());
-    #[cfg(feature = "self-update")]
-    if let Some(notice) = update_notice(&state.update).filter(|n| Some(n) != update_before.as_ref())
-    {
-        push_notification(state, notice);
-    }
     crate::ui::layout::sync_strip_labels(&mut state.tabs);
     let task = if before == (state.tabs.active, state.tabs.tabs.len()) {
         task
@@ -129,66 +120,6 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
         state.session_dirty = true;
     }
     task
-}
-
-/// The notifications list keeps the newest entries only; older ones
-/// fall off so a long session cannot grow it without bound.
-const NOTIFICATIONS_KEPT: usize = 50;
-
-fn push_notification(state: &mut AppState, text: String) {
-    if state
-        .notifications
-        .last()
-        .is_some_and(|last| last.text == text)
-    {
-        return;
-    }
-    state.notifications.push(super::Notification {
-        text,
-        read: state.notifications_panel_open,
-    });
-    let excess = state.notifications.len().saturating_sub(NOTIFICATIONS_KEPT);
-    state.notifications.drain(..excess);
-}
-
-/// A status toast that just appeared also lands in the bottom-right
-/// notifications list, so it can be read after the toast fades.
-/// Progress lines ("Parsing…") are not notifications: the outcome
-/// that replaces them is.
-fn collect_notifications(state: &mut AppState, status_before: Option<&str>) {
-    let Some(msg) = state.status_message.as_deref() else {
-        return;
-    };
-    let msg = msg.trim();
-    if msg.is_empty() || Some(msg) == status_before || msg.ends_with('…') || msg.ends_with("...")
-    {
-        return;
-    }
-    let text = msg.to_owned();
-    push_notification(state, text);
-}
-
-/// The notification an update state deserves, if any: a new release,
-/// a finished install awaiting restart, a failure, or a manual check
-/// confirming the app is current.
-#[cfg(feature = "self-update")]
-fn update_notice(update: &super::UpdateState) -> Option<String> {
-    use super::UpdateState;
-    match update {
-        UpdateState::Available(info) => Some(format!("Nyawit API {} is available", info.version)),
-        UpdateState::Ready(version) => Some(format!(
-            "Nyawit API {version} installed — restart to update"
-        )),
-        UpdateState::RolledBack => {
-            Some("Rolled back to the previous version — restart to use it".to_owned())
-        }
-        UpdateState::Failed(err) => Some(format!("Update failed: {err}")),
-        UpdateState::UpToDate => Some(format!(
-            "Nyawit API {} is up to date",
-            env!("CARGO_PKG_VERSION")
-        )),
-        UpdateState::Idle | UpdateState::Checking | UpdateState::Installing => None,
-    }
 }
 
 /// Whether `message` can change the collections tree rows. Deliberately
@@ -213,7 +144,9 @@ fn affects_tree(message: &Message) -> bool {
                     | crate::message::AppMsg::ToggleVersionPanel
                     | crate::message::AppMsg::ToggleNotificationsPanel
                     | crate::message::AppMsg::CloseStatusPanels
-                    | crate::message::AppMsg::ClearNotifications
+                    | crate::message::AppMsg::RefreshNotifications
+                    | crate::message::AppMsg::NotificationsLoaded(_)
+                    | crate::message::AppMsg::OpenNotificationUrl(_)
                     | crate::message::AppMsg::DismissStatus(_)
                     | crate::message::AppMsg::FocusNextField
                     | crate::message::AppMsg::FocusPreviousField
@@ -1129,33 +1062,85 @@ mod notification_tests {
     use crate::message::AppMsg;
 
     #[test]
-    fn status_toasts_and_update_events_collect_as_notifications() {
+    fn github_notifications_mark_read_preserve_read_state_and_clear() {
         let dir = crate::test_support::TempDir::new("notifications");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        // A progress line is not a notification.
-        state.status_message = Some(crate::i18n::tr("Parsing command…").to_owned());
-        let _ = update(&mut state, Message::App(AppMsg::Noop));
-        assert!(state.notifications.is_empty());
-        // A real status message is, once, unread.
+        // Local status toasts no longer pollute the GitHub notifications bell.
         let _ = update(
             &mut state,
-            Message::App(AppMsg::OpenFailed("Could not open folder".to_owned())),
+            Message::App(AppMsg::OpenFailed("Local error".to_owned())),
+        );
+        assert!(state.notifications.is_empty());
+
+        let loaded = vec![crate::app::Notification {
+            id: "gh-release-1".to_owned(),
+            title: "Nyawit API 0.9.1".to_owned(),
+            body: "Release notes".to_owned(),
+            published_at: "2026-12-24".to_owned(),
+            url: Some(
+                "https://github.com/nyawit-dev/nyawit-api-rust/releases/tag/v0.9.1".to_owned(),
+            ),
+            read: false,
+        }];
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::NotificationsLoaded(Ok(loaded.clone()))),
         );
         assert_eq!(state.notifications.len(), 1);
-        assert_eq!(state.notifications[0].text, "Could not open folder");
         assert!(!state.notifications[0].read);
-        // The version panel and the notifications panel are separate:
-        // opening one closes the other, and only the notifications
-        // panel marks them read.
+
         let _ = update(&mut state, Message::App(AppMsg::ToggleVersionPanel));
         assert!(state.version_panel_open);
         assert!(!state.notifications_panel_open);
         assert!(!state.notifications[0].read);
+
         let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
         assert!(state.notifications_panel_open);
         assert!(!state.version_panel_open);
         assert!(state.notifications[0].read);
+
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::NotificationsLoaded(Ok(loaded))),
+        );
+        assert!(state.notifications[0].read);
+
         let _ = update(&mut state, Message::App(AppMsg::ClearNotifications));
         assert!(state.notifications.is_empty());
+        assert!(state.dismissed_notifications.contains("gh-release-1"));
+
+        // Closing and reopening does not re-fetch or bring back cleared items.
+        let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
+        assert!(!state.notifications_panel_open);
+        let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
+        assert!(state.notifications_panel_open);
+        assert!(!state.notifications_loading);
+        assert!(state.notifications.is_empty());
+
+        // Re-fetching keeps cleared IDs hidden, while a new release still appears.
+        let newer = crate::app::Notification {
+            id: "gh-release-2".to_owned(),
+            title: "Nyawit API 0.9.2".to_owned(),
+            body: "New announcement".to_owned(),
+            published_at: "2026-12-25".to_owned(),
+            url: None,
+            read: false,
+        };
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::NotificationsLoaded(Ok(vec![
+                newer,
+                crate::app::Notification {
+                    id: "gh-release-1".to_owned(),
+                    title: "Nyawit API 0.9.1".to_owned(),
+                    body: "Release notes".to_owned(),
+                    published_at: "2026-12-24".to_owned(),
+                    url: None,
+                    read: false,
+                },
+            ]))),
+        );
+        assert_eq!(state.notifications.len(), 1);
+        assert_eq!(state.notifications[0].id, "gh-release-2");
     }
 }

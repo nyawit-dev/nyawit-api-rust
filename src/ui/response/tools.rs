@@ -181,7 +181,7 @@ fn diff_source_menu<'a>(
     )
     .on_press(Message::App(AppMsg::MenuToggled(MenuId::DiffSource)));
     let panel = (open_menu == Some(MenuId::DiffSource))
-        .then(|| menu::panel(t, diff_entries(tab, history), 340.0));
+        .then(|| menu::scrollable_panel(t, diff_entries(tab, history), 340.0));
     menu::popover(
         trigger,
         panel,

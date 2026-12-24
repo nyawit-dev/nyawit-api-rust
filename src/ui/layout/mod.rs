@@ -708,7 +708,7 @@ fn custom_frame(state: &AppState) -> bool {
 fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let tab = state.tabs.active_tab();
     if tab.is_websocket() {
-        return container(request::websocket::view(tab))
+        return container(request::websocket::view(state, tab, t))
             .style(canvas_style)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -870,7 +870,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         ),
         RequestTab::Docs => request::docs::view(tab, t),
         RequestTab::Settings => request::settings::view(tab, t),
-        RequestTab::WebSocket => request::websocket::view(tab),
+        RequestTab::WebSocket => request::websocket::view(state, tab, t),
     };
     let mut pane = column![];
     if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("request.banner") {

@@ -73,25 +73,10 @@ fn refresh_health(state: &mut AppState) -> Vec<(String, String, String)> {
     newly
 }
 
-/// Notify outside the Extensions panel: the status toast (which
-/// the update wrapper also files into the notifications list)
-/// plus the list entry itself, deduplicated against the last
-/// entry so the wrapper does not file it twice.
+/// Notify outside the Extensions panel via the transient status-bar toast.
+/// (The notifications bell is reserved for GitHub announcements/releases.)
 fn notify_outside(state: &mut AppState, text: String) {
-    state.status_message = Some(text.clone());
-    if state
-        .notifications
-        .last()
-        .is_some_and(|last| last.text == text)
-    {
-        return;
-    }
-    state.notifications.push(crate::app::Notification {
-        text,
-        read: state.notifications_panel_open,
-    });
-    let excess = state.notifications.len().saturating_sub(50);
-    state.notifications.drain(..excess);
+    state.status_message = Some(text);
 }
 
 /// Announce newly-corrupt payloads outside the panel, with the
@@ -908,13 +893,13 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
         SidebarMsg::ExtensionSafeModeToggled => {
             if state.extension_ui.installed.safe_mode() {
                 state.extension_ui.installed.exit_safe_mode();
-                notice(
+                toast(
                     state,
                     "Safe mode off; enabled extensions are active again.".to_owned(),
                 );
             } else {
                 state.extension_ui.installed.enter_safe_mode();
-                notice(
+                toast(
                     state,
                     "Safe mode on; third-party extensions are off. Your switches are kept."
                         .to_owned(),
@@ -1219,7 +1204,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
         SidebarMsg::ExtensionPinToggled(id) => match state.extension_ui.toggle_pin(&id) {
             Ok(pinned) => {
                 let name = display_name(state, &id);
-                notice(
+                toast(
                     state,
                     pinned.map_or_else(
                         || format!("{name} unpinned; automatic updates may apply again."),
@@ -1253,7 +1238,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     state.sidebar.extension_store_pinned_key.clear();
                     state.sidebar.extension_store_error = None;
                     state.sidebar.extension_tab = ExtTab::Stores;
-                    notice(
+                    toast(
                         state,
                         format!(
                             "Store \"{}\" added{}; fetching its catalog.",
@@ -1349,7 +1334,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             if let Some(ext_id) = changed_id {
                 nyawit_extensions::record_extension_success(&ext_id);
                 let _ = apply_data_extensions(state, Some(&ext_id));
-                notice(
+                toast(
                     state,
                     format!("Dev extension {ext_id} reloaded after disk change."),
                 );
@@ -1362,7 +1347,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             let (name, enabled) = (store.name.clone(), !store.enabled);
             match state.extension_ui.set_store_enabled(&id, enabled) {
                 Ok(()) => {
-                    notice(
+                    toast(
                         state,
                         if enabled {
                             format!("Store \"{name}\" enabled; fetching its catalog.")
@@ -1441,7 +1426,7 @@ fn download_ready(
             }
             let _ = apply_data_extensions(state, Some(&id));
             cache_extension_metadata(state, &id);
-            notice(state, format!("{name} downloaded, verified and enabled."));
+            toast(state, format!("{name} downloaded, verified and enabled."));
         }
         Err(failure) => {
             // The confirm flow applied the record before this
@@ -1766,7 +1751,7 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                                 if enabled { "enabled" } else { "disabled" }
                             )
                         };
-                        notice(state, text);
+                        toast(state, text);
                     }
                 }
             }
@@ -1891,6 +1876,13 @@ fn display_name(state: &AppState, id: &str) -> String {
 
 fn notice(state: &mut AppState, text: String) {
     state.sidebar.extension_notice = Some(text);
+}
+
+/// Lightweight status-bar toast for routine, non-blocking extension feedback
+/// (toggling a switch, pinning, dev reload, store toggles, etc.). Errors and
+/// warnings continue to use [`notice`] so they open a clear dialog.
+fn toast(state: &mut AppState, text: String) {
+    state.status_message = Some(text);
 }
 
 /// One-click repair: re-download exactly the installed version
