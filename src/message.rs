@@ -246,6 +246,7 @@ pub enum SidebarMsg {
     ShareEmbedCopy,
     ShareClosed,
     /// Bruno's Remove: close the collection, files stay on disk.
+    #[cfg_attr(not(test), allow(dead_code))]
     RemoveCollectionAsked(String),
     RemoveCollectionConfirmed,
     RemoveCollectionCancelled,

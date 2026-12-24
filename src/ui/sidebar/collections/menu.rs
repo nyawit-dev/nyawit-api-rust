@@ -125,11 +125,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
                 );
             }
             entries.push(delete(
-                "Remove (keep files)",
-                SidebarMsg::RemoveCollectionAsked(id.clone()),
-            ));
-            entries.push(delete(
-                "Delete permanently",
+                "Delete",
                 SidebarMsg::DeleteAsked(DeleteTarget::Collection(id.clone())),
             ));
         }
