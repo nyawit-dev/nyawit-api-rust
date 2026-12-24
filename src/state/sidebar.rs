@@ -600,6 +600,8 @@ pub struct SidebarState {
     pub extension_store_name: String,
     pub extension_store_url: String,
     pub extension_store_error: Option<String>,
+    /// Dev/local extension folder path draft (Installed tab).
+    pub extension_local_path: String,
     /// One-line result of the last Extensions action.
     pub extension_notice: Option<String>,
     /// The collection whose variables editor is open in the main area,
@@ -803,6 +805,7 @@ impl Default for SidebarState {
             extension_store_name: String::new(),
             extension_store_url: String::new(),
             extension_store_error: None,
+            extension_local_path: String::new(),
             extension_notice: None,
             coll_editing: None,
             coll_edit_rows: Vec::new(),

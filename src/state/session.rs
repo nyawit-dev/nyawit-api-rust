@@ -163,8 +163,10 @@ pub struct AppSession {
     /// Extensions panel state: the `nyawit-extensions` core
     /// registries (stores, catalog cache, installed records with
     /// pins, kept previous versions and approved permission
-    /// sets). Absent means only the official store with its
-    /// sample catalog and nothing installed from it. Sessions
+    /// sets, and the persisted per-store catalog cache for
+    /// offline Marketplace browsing). Absent means only the
+    /// official store, no cached catalog, and nothing installed
+    /// from it. Sessions
     /// saved by the previous local model are migrated on load.
     #[serde(
         default,

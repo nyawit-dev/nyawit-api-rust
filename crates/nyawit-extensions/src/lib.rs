@@ -18,14 +18,17 @@
 //! catalogs with every offered version, checksum/signature fields,
 //! the offline catalog cache) and [`installed`] (installed records,
 //! permission consent before install, pin/update/rollback, safe
-//! mode). Both are pure models — no network, no filesystem — so the
+//! mode, one-click repair of a corrupt payload, and the periodic
+//! auto-update sweep that honours pin/safe mode/permissions). Both are pure models — no network, no filesystem — so the
 //! application owns fetching, downloading, and persistence.
 
 pub mod builtin;
 pub mod data;
 pub mod error;
+pub mod health;
 pub mod host;
 pub mod installed;
+pub mod local;
 pub mod manifest;
 pub mod permission;
 pub mod registry;
@@ -42,13 +45,18 @@ pub use data::{
     load_theme, parse_hex_color, parse_icons, parse_theme,
 };
 pub use error::{ExtensionError, Result};
+pub use health::{ExtensionHealth, check_installed_payload};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
     SignResponse, Variables, redact_sign_request, scrub_secret, validate_sign_response,
 };
 pub use installed::{
-    ApprovedInstall, InstallAction, InstallPlan, InstallSource, InstalledExtension,
-    InstalledRegistry,
+    AUTO_UPDATE_INTERVAL_SECS, ApprovedInstall, ApprovedLocalInstall, AutoUpdateSkip,
+    AutoUpdateSweep, InstallAction, InstallPlan, InstallSource, InstalledExtension,
+    InstalledRegistry, LocalInstallPlan, SkippedUpdate, auto_update_due,
+};
+pub use local::{
+    inspect_local_extension, install_local_extension, install_local_extension_checked,
 };
 pub use manifest::{
     ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
@@ -56,15 +64,18 @@ pub use manifest::{
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{
-    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, defaults_missing, download_and_install,
-    fetch_official_catalog, install_catalog_release, install_default_extensions,
-    install_package_bytes, installed_default_manifests, parse_registry_catalog,
+    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, catalog_url_for_store, defaults_missing,
+    download_and_install, fetch_official_catalog, fetch_store_catalog, install_catalog_release,
+    install_default_extensions, install_missing_default_extensions, install_package_bytes,
+    installed_default_manifests, parse_registry_catalog, parse_store_catalog,
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
 pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};
 pub use store::{
-    Catalog, CatalogCache, CatalogExtension, CatalogVersion, OFFICIAL_STORE_ID, OFFICIAL_STORE_URL,
-    Signature, SignatureAlgorithm, Store, StoreKind, StoreRegistry, normalise_url,
-    valid_checksum_sha256, valid_store_id, verify_checksum,
+    Catalog, CatalogCache, CatalogExtension, CatalogVersion, OFFICIAL_REGISTRY_STORE_ID,
+    OFFICIAL_SIGNING_KEY_ID, OFFICIAL_SIGNING_PUBLIC_KEY, OFFICIAL_STORE_ID, OFFICIAL_STORE_URL,
+    Signature, SignatureAlgorithm, Store, StoreKind, StoreRegistry, normalise_url, signed_payload,
+    valid_checksum_sha256, valid_store_id, verify_checksum, verify_official_signature,
+    verify_signature,
 };
 pub use version::Version;

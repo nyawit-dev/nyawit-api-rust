@@ -228,6 +228,12 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     }
     // Only the loading pane's "1.2 s" counter needs rebuilding: its progress
     // bar animates itself, and a background tab's request shows nothing.
+    // Hourly extension auto-update tick; the handler applies the
+    // core due-interval (6h), so most ticks fetch nothing.
+    all.push(
+        iced::time::every(std::time::Duration::from_secs(60 * 60))
+            .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionAutoUpdateTick)),
+    );
     if state.boot_loading
         || state.tabs.active_tab().is_loading
         || !state.lazy.loading_groups.is_empty()

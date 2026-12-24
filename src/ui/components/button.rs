@@ -140,15 +140,21 @@ fn build<'a, M: 'a>(
     if let Some(icon) = leading {
         content = content.push(icon.size(TEXT_SM));
     }
+    // One line, never wrapped: the button height is fixed, so a
+    // label squeezed by a narrow row ("Install from folder" next
+    // to "Choose folder…" in the extensions sidebar) wrapped
+    // onto a second line and painted over whatever was below.
+    // The clip keeps an over-long label inside the button.
     content = content.push(
         text(crate::i18n::tr_owned(&label.into()))
             .size(size.text_size())
-            .font(font),
+            .font(font)
+            .wrapping(iced_core::text::Wrapping::None),
     );
     if let Some(icon) = trailing {
         content = content.push(icon.size(TEXT_SM));
     }
-    let label: Element<'a, M> = container(content).center_y(Length::Fill).into();
+    let label: Element<'a, M> = container(content).center_y(Length::Fill).clip(true).into();
     iced::widget::button(label)
         .height(size.height())
         .padding(Padding::from([
@@ -176,9 +182,11 @@ pub fn fixed<'a, M: 'a>(
         container(
             text(crate::i18n::tr_owned(&label.into()))
                 .size(size.text_size())
-                .font(font),
+                .font(font)
+                .wrapping(iced_core::text::Wrapping::None),
         )
-        .center(Length::Fill),
+        .center(Length::Fill)
+        .clip(true),
     )
     .width(width)
     .height(size.height())

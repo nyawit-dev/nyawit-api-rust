@@ -13,10 +13,17 @@
 //!    (for an update, at least the *added* ones — see
 //!    [`InstallPlan::added_permissions`]).
 //! 3. The application downloads only that archive, verifies
-//!    [`crate::verify_checksum`] and the signature, extracts, then
-//!    calls [`InstalledRegistry::apply_install`]. There is no way to
+//!    [`crate::verify_checksum`] and the signature
+//!    ([`crate::verify_official_signature`] for the official
+//!    store), extracts, then calls
+//!    [`InstalledRegistry::apply_install`]. There is no way to
 //!    apply an unapproved plan: [`ApprovedInstall`] can only be built
-//!    by approving.
+//!    by approving. When the record is applied before the
+//!    download finishes (so the panel shows the approved choice),
+//!    a failed download/install must roll it back with
+//!    [`InstalledRegistry::rollback_record`] to the snapshot taken
+//!    before applying — a record without its payload must not
+//!    survive a failed install.
 //!
 //! Updates remember the replaced version in
 //! [`InstalledExtension::previous_version`] so the detail page can
@@ -63,6 +70,21 @@ impl InstallSource {
         matches!(self, InstallSource::Builtin)
     }
 
+    /// Whether this source is the official store. Both facts must
+    /// agree (official id *and* official kind), as in
+    /// [`crate::Store::is_official`]: a source that disagrees with
+    /// itself never gets the official store's trust — including
+    /// pinned-key signature verification at download time.
+    pub fn is_official_store(&self) -> bool {
+        matches!(
+            self,
+            InstallSource::Store {
+                store_id,
+                store_kind: StoreKind::Official,
+            } if store_id == crate::store::OFFICIAL_STORE_ID
+        )
+    }
+
     /// The store id, when installed from a store.
     pub fn store_id(&self) -> Option<&str> {
         match self {
@@ -82,6 +104,12 @@ pub enum InstallAction {
     /// Replacing the installed version with an older/different one
     /// the user picked by hand (including rollback).
     ChangeVersion,
+    /// Re-downloading exactly the installed version from the same
+    /// store to replace a missing/corrupt payload. Never changes
+    /// the version, the pin, the enabled choice or the rollback
+    /// target; only the payload (and the recorded checksum) is
+    /// refreshed.
+    Repair,
 }
 
 /// One installed extension: the record the application persists.
@@ -226,6 +254,10 @@ pub struct InstallPlan {
     pub checksum_sha256: String,
     /// Signature to verify, when the release carries one.
     pub signature: Option<Signature>,
+    /// Target apps from the catalog entry, verbatim: part of the
+    /// signed payload the downloader verifies (see
+    /// [`crate::store::signed_payload`]).
+    pub target_apps: Vec<String>,
     /// Archive size when the store declares it.
     pub size_bytes: Option<u64>,
     /// Every permission the new version declares.
@@ -298,6 +330,149 @@ impl ApprovedInstall {
     }
 
     /// Permissions granted to the extension after this install.
+    pub fn granted_permissions(&self) -> &[Permission] {
+        &self.granted_permissions
+    }
+}
+
+/// How often the application should look for extension updates on
+/// its own (boot, then periodically while running). Six hours: a
+/// registry is not a news feed, and every check is a catalog fetch.
+pub const AUTO_UPDATE_INTERVAL_SECS: u64 = 6 * 60 * 60;
+
+/// Whether an automatic update check is due: never checked, the
+/// interval has elapsed, or the recorded check is in the future
+/// (clock moved backwards — checking again is the honest reset).
+pub fn auto_update_due(last_check_unix: Option<u64>, now_unix: u64) -> bool {
+    last_check_unix
+        .is_none_or(|last| now_unix < last || now_unix - last >= AUTO_UPDATE_INTERVAL_SECS)
+}
+
+/// Why an available update was not applied automatically. Each one
+/// is something the user must decide, so the application surfaces
+/// it as a notification outside the panel instead of applying or
+/// silently dropping it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoUpdateSkip {
+    /// Pinned to the installed version; a manual update the user
+    /// approves still works and moves the pin.
+    Pinned,
+    /// The new version declares permissions the user has not
+    /// granted; fresh approval is required, never automatic.
+    NeedsApproval {
+        /// The added permissions awaiting approval.
+        added_permissions: Vec<Permission>,
+    },
+    /// The release is unsigned, so it never installs unattended.
+    Unsigned,
+    /// Safe mode is on: third-party extensions are off and nothing
+    /// about them changes until the user leaves safe mode.
+    SafeMode,
+    /// The new release is a different kind of extension than the
+    /// one installed; that is a different extension wearing the
+    /// same id, never an unattended update.
+    KindChanged,
+}
+
+/// One update an automatic sweep found but did not apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedUpdate {
+    /// The extension id.
+    pub id: String,
+    /// Display name from the installed record.
+    pub name: String,
+    /// The installed version.
+    pub current_version: Version,
+    /// The newer version the store offers.
+    pub latest_version: Version,
+    /// Why it was not applied automatically.
+    pub reason: AutoUpdateSkip,
+}
+
+/// The result of one automatic update sweep over a catalog: the
+/// plans that may be downloaded and applied unattended (signed,
+/// permission-neutral, unpinned, not in safe mode) and the updates
+/// that were found but need a user decision.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutoUpdateSweep {
+    /// Plans safe to apply without asking. Approve with no added
+    /// permissions; each plan's `added_permissions` is empty.
+    pub plans: Vec<InstallPlan>,
+    /// Updates found but not applied, with the reason each.
+    pub skipped: Vec<SkippedUpdate>,
+}
+
+/// A prepared dev/local install: the validated manifest from
+/// the local folder, what it replaces, and the permissions to
+/// approve. Same consent shape as [`InstallPlan`] — preparing
+/// changes nothing, and only an approved plan can be applied.
+/// A local install may override an installed extension with the
+/// same id (store-installed included, the Zed dev-extension
+/// case); the record's source becomes [`InstallSource::Local`],
+/// so it is never again presented as coming from that store,
+/// and store update/rollback stop being offered for it until it
+/// is uninstalled and installed from the store again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalInstallPlan {
+    /// The local folder's validated manifest.
+    pub manifest: Manifest,
+    /// Install (new id), update (newer version), or change
+    /// version (same/older version — the usual dev override).
+    pub action: InstallAction,
+    /// The currently installed version, when there is one.
+    pub current_version: Option<Version>,
+    /// Where the currently installed copy came from, when there
+    /// is one — shown so overriding a store install is explicit.
+    pub current_source: Option<InstallSource>,
+    /// Every permission the local manifest declares.
+    pub permissions: Vec<Permission>,
+    /// Declared permissions not already granted — exactly what
+    /// the consent dialog must get approved.
+    pub added_permissions: Vec<Permission>,
+}
+
+impl LocalInstallPlan {
+    /// Approve with the permissions the user granted; refuses
+    /// unless every added permission was approved.
+    pub fn approve(self, approved: &[Permission]) -> Result<ApprovedLocalInstall> {
+        let missing: Vec<Permission> = self
+            .added_permissions
+            .iter()
+            .copied()
+            .filter(|permission| !approved.contains(permission))
+            .collect();
+        if !missing.is_empty() {
+            return Err(ExtensionError::PermissionNotApproved {
+                id: self.manifest.id.clone(),
+                permissions: missing
+                    .iter()
+                    .map(|permission| permission.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        }
+        Ok(ApprovedLocalInstall {
+            granted_permissions: self.permissions.clone(),
+            plan: self,
+        })
+    }
+}
+
+/// A [`LocalInstallPlan`] whose permissions the user approved;
+/// the only way to build one is [`LocalInstallPlan::approve`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedLocalInstall {
+    plan: LocalInstallPlan,
+    granted_permissions: Vec<Permission>,
+}
+
+impl ApprovedLocalInstall {
+    /// The approved plan (manifest, action, …).
+    pub fn plan(&self) -> &LocalInstallPlan {
+        &self.plan
+    }
+
+    /// Permissions granted after this install.
     pub fn granted_permissions(&self) -> &[Permission] {
         &self.granted_permissions
     }
@@ -475,7 +650,7 @@ impl InstalledRegistry {
                 supported: crate::manifest::HOST_API_VERSION,
             });
         }
-        self.plan_for(catalog, store_kind, extension, release)
+        self.plan_for(catalog, store_kind, extension, release, false)
     }
 
     /// Prepare an automatic update: `Ok(None)` when there is nothing
@@ -502,8 +677,143 @@ impl InstalledRegistry {
                 version: pinned.to_string(),
             });
         }
+        if self.safe_mode {
+            return Ok(None);
+        }
         let plan = self.prepare_install(catalog, store_kind, id, None)?;
         Ok(plan.auto_update_allowed().then_some(plan))
+    }
+
+    /// Prepare repairing `id`: re-download exactly the installed
+    /// version from the store it came from, to replace a missing
+    /// or corrupt payload in one click. The version never moves,
+    /// so a pin is honoured by construction, the enabled choice
+    /// and rollback target survive applying it, and safe mode does
+    /// not block it (the extension stays effectively off there;
+    /// only its files are restored). Permissions are the one
+    /// thing repair never widens silently: if the catalog release
+    /// now declares permissions the user has not granted, they
+    /// ride in `added_permissions` and the caller must get them
+    /// approved first. Built-in and local installs have no store
+    /// archive to re-download and refuse, as does a catalog from
+    /// another store (repair must never rewrite the source), a
+    /// yanked/API-incompatible release, and a version the store
+    /// no longer offers.
+    pub fn prepare_repair(
+        &self,
+        catalog: &Catalog,
+        store_kind: StoreKind,
+        id: &str,
+    ) -> Result<InstallPlan> {
+        let record = self
+            .get(id)
+            .ok_or_else(|| ExtensionError::NotInstalled(id.to_owned()))?;
+        if record.is_builtin() {
+            return Err(ExtensionError::AlreadyInstalled(id.to_owned()));
+        }
+        if record.source.store_id() != Some(catalog.store_id.as_str()) {
+            return Err(ExtensionError::InvalidCatalog(format!(
+                "extension {id:?} was not installed from store {:?}, so it cannot be repaired through that store's catalog",
+                catalog.store_id
+            )));
+        }
+        let extension = catalog.require(id)?;
+        if extension.kind != record.kind {
+            return Err(ExtensionError::InvalidCatalog(format!(
+                "extension {id:?} is now a {} extension, not the {} that was installed, so it cannot be repaired in place",
+                extension.kind, record.kind
+            )));
+        }
+        let release =
+            extension
+                .version(record.version)
+                .ok_or_else(|| ExtensionError::VersionNotFound {
+                    id: id.to_owned(),
+                    version: record.version.to_string(),
+                })?;
+        if release.yanked {
+            return Err(ExtensionError::VersionYanked {
+                id: id.to_owned(),
+                version: record.version.to_string(),
+            });
+        }
+        if !release.api_compatible() {
+            return Err(ExtensionError::UnsupportedApiVersion {
+                found: release.api_version.clone(),
+                supported: crate::manifest::HOST_API_VERSION,
+            });
+        }
+        let mut plan = self.plan_for(catalog, store_kind, extension, release, true)?;
+        plan.action = InstallAction::Repair;
+        Ok(plan)
+    }
+
+    /// Sweep every installed extension against `catalog` for an
+    /// automatic update check. Only extensions installed from this
+    /// catalog's store are considered. A plan is produced only
+    /// when applying it needs no user decision: signed release, no
+    /// added permissions, not pinned, safe mode off. Everything
+    /// else with a newer release is reported in `skipped` with
+    /// its reason so the caller can notify outside the panel.
+    /// Read-only: nothing is applied here.
+    pub fn auto_update_sweep(&self, catalog: &Catalog, store_kind: StoreKind) -> AutoUpdateSweep {
+        let mut sweep = AutoUpdateSweep::default();
+        for record in &self.extensions {
+            let Some(latest) = self.update_available(catalog, &record.id) else {
+                continue;
+            };
+            let skipped = |reason: AutoUpdateSkip| SkippedUpdate {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                current_version: record.version,
+                latest_version: latest.version,
+                reason,
+            };
+            if self.safe_mode {
+                sweep.skipped.push(skipped(AutoUpdateSkip::SafeMode));
+                continue;
+            }
+            if record.is_pinned() {
+                sweep.skipped.push(skipped(AutoUpdateSkip::Pinned));
+                continue;
+            }
+            // Reasons are read off the catalog release itself,
+            // before preparing: an unsigned or kind-changed
+            // release may refuse to prepare at all, and it must
+            // still be reported, not silently dropped.
+            if catalog
+                .get(&record.id)
+                .is_some_and(|extension| extension.kind != record.kind)
+            {
+                sweep.skipped.push(skipped(AutoUpdateSkip::KindChanged));
+                continue;
+            }
+            let added_permissions: Vec<Permission> = latest
+                .permissions
+                .iter()
+                .copied()
+                .filter(|permission| !record.granted_permissions.contains(permission))
+                .collect();
+            if !added_permissions.is_empty() {
+                sweep
+                    .skipped
+                    .push(skipped(AutoUpdateSkip::NeedsApproval { added_permissions }));
+                continue;
+            }
+            if latest.signature.is_none() {
+                sweep.skipped.push(skipped(AutoUpdateSkip::Unsigned));
+                continue;
+            }
+            match self.prepare_install(catalog, store_kind, &record.id, None) {
+                Ok(plan) if plan.auto_update_allowed() => sweep.plans.push(plan),
+                // A release that cannot even be prepared (catalog
+                // changed under the sweep) is not notified as an
+                // update the user could act on; the next check
+                // re-reads the catalog.
+                _ => {}
+            }
+        }
+        sweep
     }
 
     /// Prepare rolling back to the recorded previous version. The
@@ -549,6 +859,7 @@ impl InstalledRegistry {
         store_kind: StoreKind,
         extension: &CatalogExtension,
         release: &crate::store::CatalogVersion,
+        allow_same_version: bool,
     ) -> Result<InstallPlan> {
         // The kind the caller claims must agree with the catalog's
         // store: an official kind for a custom catalog (or a
@@ -569,6 +880,20 @@ impl InstalledRegistry {
             &extension.id,
             store_kind == StoreKind::Official || extension.verified,
         )?;
+        // An extension that declares its target apps and does
+        // not name this application is another application's
+        // extension wearing a listing here: never install,
+        // update, roll back or repair it in Nyawit API. An empty
+        // list is a catalog that does not declare targets at
+        // all (older/custom catalogs) and stays installable.
+        if !extension.target_apps.is_empty()
+            && !extension.target_apps.iter().any(|app| app == "nyawit-api")
+        {
+            return Err(ExtensionError::InvalidCatalog(format!(
+                "extension {:?} targets {:?}, not nyawit-api",
+                extension.id, extension.target_apps
+            )));
+        }
         let current = self.get(&extension.id);
         if let Some(record) = current
             && record.is_builtin()
@@ -580,10 +905,12 @@ impl InstalledRegistry {
             Some(record) if release.version > record.version => InstallAction::Update,
             Some(record)
                 if release.version == record.version
-                    && record.source.store_id() == Some(catalog.store_id.as_str()) =>
+                    && record.source.store_id() == Some(catalog.store_id.as_str())
+                    && !allow_same_version =>
             {
                 return Err(ExtensionError::AlreadyInstalled(extension.id.clone()));
             }
+            Some(record) if release.version == record.version => InstallAction::Repair,
             Some(_) => InstallAction::ChangeVersion,
         };
         let already_granted: &[Permission] =
@@ -605,10 +932,15 @@ impl InstalledRegistry {
                 store_id: catalog.store_id.clone(),
                 store_kind,
             },
-            verified: extension.verified,
+            // Only the official store can mint a verified
+            // publisher; a custom catalog claiming the label
+            // (hand-built, or cached before stripping) never
+            // reaches the consent dialog as verified.
+            verified: extension.verified && store_kind == StoreKind::Official,
             download_url: release.download_url.clone(),
             checksum_sha256: release.checksum_sha256.clone(),
             signature: release.signature.clone(),
+            target_apps: extension.target_apps.clone(),
             size_bytes: release.size_bytes,
             permissions: release.permissions.clone(),
             added_permissions,
@@ -667,6 +999,149 @@ impl InstalledRegistry {
                     pinned_version: None,
                     previous_version: None,
                     checksum_sha256: Some(plan.checksum_sha256),
+                    installed_at_unix,
+                });
+                Ok(self.extensions.last().expect("just pushed"))
+            }
+        }
+    }
+
+    /// Roll the record for `id` back to `previous` — the snapshot
+    /// taken before [`InstalledRegistry::apply_install`] — after
+    /// the download/install that record was applied for failed.
+    /// `previous: None` removes the record entirely (a fresh
+    /// install that never landed must not leave a record without
+    /// a payload). The restored record is re-validated and must
+    /// be for `id`; a built-in record is never rolled back.
+    /// Returns whether a record was restored/removed.
+    ///
+    /// The caller owns the guard that nothing else changed the
+    /// record while the download ran: only roll back when the
+    /// current record is still exactly the one that was applied,
+    /// or a toggle/pin/uninstall made meanwhile would be undone.
+    pub fn rollback_record(
+        &mut self,
+        id: &str,
+        previous: Option<InstalledExtension>,
+    ) -> Result<bool> {
+        if let Some(previous) = &previous {
+            if previous.id != id {
+                return Err(ExtensionError::InvalidCatalog(format!(
+                    "rollback record {:?} does not match extension {id:?}",
+                    previous.id
+                )));
+            }
+            previous.validate()?;
+            if previous.is_builtin() {
+                return Err(ExtensionError::InvalidCatalog(format!(
+                    "rollback record {id:?} claims to be built-in"
+                )));
+            }
+        }
+        let Some(index) = self.extensions.iter().position(|record| record.id == id) else {
+            return Ok(false);
+        };
+        if self.extensions[index].is_builtin() {
+            return Ok(false);
+        }
+        match previous {
+            Some(previous) => self.extensions[index] = previous,
+            None => {
+                self.extensions.remove(index);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Prepare installing a local folder's manifest. Read-only.
+    /// Overriding a built-in record is refused (built-ins ship
+    /// with the app); overriding any other installed copy with
+    /// the same id is the point of a dev extension.
+    pub fn prepare_local_install(&self, manifest: &Manifest) -> Result<LocalInstallPlan> {
+        manifest.validate()?;
+        let version = Version::parse(&manifest.version)?;
+        let current = self.get(&manifest.id);
+        if let Some(record) = current
+            && record.is_builtin()
+        {
+            return Err(ExtensionError::AlreadyInstalled(manifest.id.clone()));
+        }
+        let action = match current {
+            None => InstallAction::Install,
+            Some(record) if version > record.version => InstallAction::Update,
+            Some(_) => InstallAction::ChangeVersion,
+        };
+        let already_granted: &[Permission] =
+            current.map_or_default(|record| record.granted_permissions.as_slice());
+        Ok(LocalInstallPlan {
+            manifest: manifest.clone(),
+            action,
+            current_version: current.map(|record| record.version),
+            current_source: current.map(|record| record.source.clone()),
+            permissions: manifest.permissions.clone(),
+            added_permissions: manifest
+                .permissions
+                .iter()
+                .copied()
+                .filter(|permission| !already_granted.contains(permission))
+                .collect(),
+        })
+    }
+
+    /// Record an approved local install. Call only after the
+    /// folder's files are actually in place (see
+    /// [`crate::install_local_extension`]) — or, when the file
+    /// copy is the fallible step, apply the record only once it
+    /// succeeded, so a failed copy never leaves a record
+    /// pointing at the previous payload under a local label.
+    /// The replaced version becomes the rollback target (kept
+    /// as-is on a same-version reinstall), the enabled choice is
+    /// preserved (fresh installs start enabled), and a pin moves
+    /// with the installed version.
+    pub fn apply_local_install(
+        &mut self,
+        approved: ApprovedLocalInstall,
+        installed_at_unix: Option<u64>,
+    ) -> Result<&InstalledExtension> {
+        let plan = approved.plan;
+        let version = Version::parse(&plan.manifest.version)?;
+        let index = self
+            .extensions
+            .iter()
+            .position(|record| record.id == plan.manifest.id);
+        match index {
+            Some(index) => {
+                let record = &mut self.extensions[index];
+                if record.is_builtin() {
+                    return Err(ExtensionError::AlreadyInstalled(plan.manifest.id.clone()));
+                }
+                if record.version != version {
+                    record.previous_version = Some(record.version);
+                }
+                record.version = version;
+                record.name = plan.manifest.name;
+                record.kind = plan.manifest.kind;
+                record.source = InstallSource::Local;
+                record.granted_permissions = approved.granted_permissions;
+                record.checksum_sha256 = None;
+                record.installed_at_unix = installed_at_unix;
+                if record.pinned_version.is_some() {
+                    record.pinned_version = Some(version);
+                }
+                Ok(&self.extensions[index])
+            }
+            None => {
+                self.extensions.push(InstalledExtension {
+                    id: plan.manifest.id,
+                    name: plan.manifest.name,
+                    kind: plan.manifest.kind,
+                    version,
+                    source: InstallSource::Local,
+                    enabled: true,
+                    granted_permissions: approved.granted_permissions,
+                    pinned_version: None,
+                    previous_version: None,
+                    checksum_sha256: None,
                     installed_at_unix,
                 });
                 Ok(self.extensions.last().expect("just pushed"))
@@ -760,6 +1235,68 @@ mod tests {
         );
         assert!(record.checksum_sha256.is_some());
         assert_eq!(record.previous_version, None);
+    }
+
+    #[test]
+    fn failed_download_rolls_the_record_back() {
+        let catalog = official_catalog();
+        let mut registry = InstalledRegistry::new();
+        // Fresh install applied, then the download fails: the
+        // record must not survive without its payload.
+        let plan = registry
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 5, 0)),
+            )
+            .expect("prepare");
+        let approved = plan
+            .approve(&[Permission::AuthSign, Permission::VariablesRead])
+            .expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+        assert!(registry.rollback_record(ID, None).expect("rollback"));
+        assert!(!registry.is_installed(ID));
+
+        // Update applied, then the download fails: the previous
+        // record comes back exactly (version, grants, pin,
+        // rollback target).
+        install_latest(&mut registry, &catalog);
+        registry
+            .set_pin(ID, Some(Version::new(2, 1, 0)))
+            .expect("pin");
+        let previous = registry.get(ID).cloned().expect("pinned record");
+        let plan = registry
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 5, 0)),
+            )
+            .expect("prepare change");
+        let approved = plan.approve(&[]).expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+        assert_eq!(
+            registry.get(ID).expect("record").version,
+            Version::new(1, 5, 0)
+        );
+        assert!(
+            registry
+                .rollback_record(ID, Some(previous.clone()))
+                .expect("rollback")
+        );
+        assert_eq!(registry.get(ID), Some(&previous));
+
+        // A snapshot for another extension, or a rollback with
+        // nothing installed, changes nothing.
+        let mut foreign = previous;
+        foreign.id = "dev.lain.auth".to_owned();
+        assert!(registry.rollback_record(ID, Some(foreign)).is_err());
+        assert!(
+            !registry
+                .rollback_record("dev.tidak.ada", None)
+                .expect("nothing to roll back")
+        );
     }
 
     #[test]
@@ -1125,6 +1662,214 @@ mod tests {
     }
 
     #[test]
+    fn repair_redownloads_exactly_the_installed_version() {
+        let catalog = official_catalog();
+        let mut registry = InstalledRegistry::new();
+        let plan = registry
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare 1.0.0");
+        let approved = plan
+            .approve(&[Permission::AuthSign, Permission::VariablesRead])
+            .expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+        registry
+            .set_pin(ID, Some(Version::new(1, 0, 0)))
+            .expect("pin");
+        registry.set_enabled(ID, false).expect("disable");
+
+        // Repair while pinned and a newer version exists: same
+        // version, no added permissions, pin/enabled untouched.
+        let plan = registry
+            .prepare_repair(&catalog, StoreKind::Official, ID)
+            .expect("prepare repair");
+        assert_eq!(plan.action, InstallAction::Repair);
+        assert_eq!(plan.version, Version::new(1, 0, 0));
+        assert!(plan.added_permissions.is_empty());
+        let approved = plan.approve(&[]).expect("one click, nothing new to grant");
+        let record = registry
+            .apply_install(approved, None)
+            .expect("apply repair");
+        assert_eq!(record.version, Version::new(1, 0, 0));
+        assert_eq!(record.pinned_version, Some(Version::new(1, 0, 0)));
+        assert!(!record.enabled, "repair keeps the switch choice");
+        assert_eq!(
+            record.previous_version, None,
+            "repair invents no rollback target"
+        );
+
+        // Another store's catalog, a yanked release and a version
+        // the store dropped all refuse instead of substituting.
+        let mut other_store = official_catalog();
+        other_store.store_id = "toko-lain".to_owned();
+        assert!(
+            registry
+                .prepare_repair(&other_store, StoreKind::Custom, ID)
+                .is_err()
+        );
+        let mut yanked = official_catalog();
+        yanked.extensions[0].versions[0].yanked = true;
+        assert!(matches!(
+            registry.prepare_repair(&yanked, StoreKind::Official, ID),
+            Err(ExtensionError::VersionYanked { .. })
+        ));
+        let mut dropped = official_catalog();
+        dropped.extensions[0]
+            .versions
+            .retain(|release| release.version != Version::new(1, 0, 0));
+        assert!(matches!(
+            registry.prepare_repair(&dropped, StoreKind::Official, ID),
+            Err(ExtensionError::VersionNotFound { .. })
+        ));
+        assert!(matches!(
+            registry.prepare_repair(&catalog, StoreKind::Official, "dev.tidak.ada"),
+            Err(ExtensionError::NotInstalled(_))
+        ));
+    }
+
+    #[test]
+    fn repair_never_widens_the_grant_silently() {
+        // Installed 1.0.0 granting only auth.sign; the catalog's
+        // 1.0.0 now also declares variables.read. Repair carries
+        // it as added, so approving nothing refuses.
+        let mut catalog = official_catalog();
+        let mut registry = InstalledRegistry::new();
+        catalog.extensions[0].versions[0].permissions = vec![Permission::AuthSign];
+        let plan = registry
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare 1.0.0");
+        let approved = plan.approve(&[Permission::AuthSign]).expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+
+        catalog.extensions[0].versions[0].permissions =
+            vec![Permission::AuthSign, Permission::VariablesRead];
+        let plan = registry
+            .prepare_repair(&catalog, StoreKind::Official, ID)
+            .expect("prepare repair");
+        assert_eq!(plan.added_permissions, [Permission::VariablesRead]);
+        assert!(plan.clone().approve(&[]).is_err());
+        plan.approve(&[Permission::VariablesRead])
+            .expect("fresh approval repairs");
+    }
+
+    #[test]
+    fn auto_update_sweep_honours_pin_safe_mode_and_permissions() {
+        let catalog = official_catalog();
+        let mut registry = InstalledRegistry::new();
+        let plan = registry
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare 1.0.0");
+        let approved = plan
+            .approve(&[Permission::AuthSign, Permission::VariablesRead])
+            .expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+
+        // Signed, permission-neutral, unpinned: one plan, no skips.
+        let sweep = registry.auto_update_sweep(&catalog, StoreKind::Official);
+        assert_eq!(sweep.plans.len(), 1);
+        assert_eq!(sweep.plans[0].version, Version::new(2, 1, 0));
+        assert!(sweep.skipped.is_empty());
+
+        // Pinned: no plan, one skip naming the pin.
+        registry
+            .set_pin(ID, Some(Version::new(1, 0, 0)))
+            .expect("pin");
+        let sweep = registry.auto_update_sweep(&catalog, StoreKind::Official);
+        assert!(sweep.plans.is_empty());
+        assert_eq!(sweep.skipped.len(), 1);
+        assert_eq!(sweep.skipped[0].reason, AutoUpdateSkip::Pinned);
+        assert_eq!(sweep.skipped[0].latest_version, Version::new(2, 1, 0));
+        registry.set_pin(ID, None).expect("unpin");
+
+        // Safe mode: nothing applies, the update is still reported.
+        registry.enter_safe_mode();
+        let sweep = registry.auto_update_sweep(&catalog, StoreKind::Official);
+        assert!(sweep.plans.is_empty());
+        assert_eq!(sweep.skipped[0].reason, AutoUpdateSkip::SafeMode);
+        assert!(
+            registry
+                .auto_update_plan(&catalog, StoreKind::Official, ID)
+                .expect("auto plan in safe mode")
+                .is_none()
+        );
+        registry.exit_safe_mode();
+
+        // Added permission in the new version: approval, not auto.
+        let mut widened = official_catalog();
+        widened.extensions[0].versions[0].permissions = vec![Permission::AuthSign];
+        let mut registry = InstalledRegistry::new();
+        let plan = registry
+            .prepare_install(
+                &widened,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare narrow 1.0.0");
+        let approved = plan.approve(&[Permission::AuthSign]).expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+        let sweep = registry.auto_update_sweep(&widened, StoreKind::Official);
+        assert!(sweep.plans.is_empty());
+        assert!(matches!(
+            sweep.skipped[0].reason,
+            AutoUpdateSkip::NeedsApproval { .. }
+        ));
+
+        // Unsigned new version: never unattended.
+        let mut unsigned = official_catalog();
+        for release in &mut unsigned.extensions[0].versions {
+            if release.version == Version::new(2, 1, 0) {
+                release.signature = None;
+            }
+        }
+        let mut registry = InstalledRegistry::new();
+        let plan = registry
+            .prepare_install(
+                &unsigned,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare 1.0.0");
+        let approved = plan
+            .approve(&[Permission::AuthSign, Permission::VariablesRead])
+            .expect("approve");
+        registry.apply_install(approved, None).expect("apply");
+        let sweep = registry.auto_update_sweep(&unsigned, StoreKind::Official);
+        assert!(sweep.plans.is_empty());
+        assert_eq!(sweep.skipped[0].reason, AutoUpdateSkip::Unsigned);
+    }
+
+    #[test]
+    fn auto_update_due_interval() {
+        assert!(auto_update_due(None, 1_000));
+        assert!(!auto_update_due(Some(1_000), 1_000));
+        assert!(!auto_update_due(
+            Some(1_000),
+            1_000 + AUTO_UPDATE_INTERVAL_SECS - 1
+        ));
+        assert!(auto_update_due(
+            Some(1_000),
+            1_000 + AUTO_UPDATE_INTERVAL_SECS
+        ));
+        assert!(auto_update_due(Some(2_000), 1_000), "clock went backwards");
+    }
+
+    #[test]
     fn catalog_fixture_is_valid() {
         // Guards the shared fixtures the other tests build on.
         let extension = catalog_extension();
@@ -1133,5 +1878,91 @@ mod tests {
         official_catalog()
             .validate(&Store::official())
             .expect("fixture catalog validates");
+    }
+
+    #[test]
+    fn a_plan_refuses_another_apps_extension_and_custom_verified() {
+        // Declared targets that do not name this application:
+        // not installable here, however valid the release is.
+        let mut other_app = official_catalog();
+        other_app.extensions[0].target_apps = vec!["nyawit-editor".to_owned()];
+        let registry = InstalledRegistry::new();
+        assert!(
+            registry
+                .prepare_install(&other_app, StoreKind::Official, ID, None)
+                .is_err(),
+            "an editor-only extension must not install in nyawit-api"
+        );
+
+        // A custom catalog claiming a verified publisher never
+        // reaches the consent dialog with the label.
+        let mut custom = official_catalog();
+        custom.store_id = "toko-saya".to_owned();
+        assert!(custom.extensions[0].verified);
+        let plan = registry
+            .prepare_install(&custom, StoreKind::Custom, ID, None)
+            .expect("custom plan prepares");
+        assert!(!plan.verified, "custom stores cannot mint verified");
+    }
+
+    #[test]
+    fn local_install_overrides_store_copy_and_needs_consent() {
+        let catalog = official_catalog();
+        let mut registry = InstalledRegistry::new();
+        install_latest(&mut registry, &catalog);
+        registry.set_enabled(ID, false).expect("disable");
+
+        // A dev copy of the same id, same version, asking one
+        // permission the store copy already has and dropping
+        // the other: no new approval needed, source becomes
+        // Local, enabled choice and rollback bookkeeping kept.
+        let manifest = Manifest::from_toml(
+            "id = \"dev.contoh.auth\"\nname = \"Contoh Auth Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"auth\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
+        )
+        .expect("local manifest");
+        let plan = registry
+            .prepare_local_install(&manifest)
+            .expect("prepare local override");
+        assert_eq!(plan.action, InstallAction::ChangeVersion);
+        assert_eq!(
+            plan.current_source.as_ref().and_then(|s| s.store_id()),
+            Some(crate::store::OFFICIAL_STORE_ID)
+        );
+        assert!(plan.added_permissions.is_empty());
+        let approved = plan.approve(&[]).expect("approve");
+        let record = registry
+            .apply_local_install(approved, None)
+            .expect("apply local");
+        assert_eq!(record.source, InstallSource::Local);
+        assert_eq!(record.granted_permissions, [Permission::AuthSign]);
+        assert!(!record.enabled, "enabled choice survives the override");
+        assert!(record.checksum_sha256.is_none());
+        // No store update is offered for a local copy.
+        assert!(registry.update_available(&catalog, ID).is_none());
+
+        // A local manifest asking a permission not yet granted
+        // needs that approval first.
+        let mut greedier = manifest.clone();
+        greedier.permissions = vec![Permission::AuthSign, Permission::VariablesRead];
+        let plan = registry
+            .prepare_local_install(&greedier)
+            .expect("prepare greedier");
+        assert_eq!(plan.added_permissions, [Permission::VariablesRead]);
+        assert!(plan.approve(&[]).is_err());
+
+        // A fresh local id installs enabled, labelled Local.
+        let fresh = Manifest::from_toml(
+            "id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n",
+        )
+        .expect("fresh manifest");
+        let plan = registry
+            .prepare_local_install(&fresh)
+            .expect("prepare fresh");
+        assert_eq!(plan.action, InstallAction::Install);
+        let record = registry
+            .apply_local_install(plan.approve(&[]).expect("approve fresh"), None)
+            .expect("apply fresh");
+        assert!(record.enabled);
+        assert_eq!(record.source, InstallSource::Local);
     }
 }

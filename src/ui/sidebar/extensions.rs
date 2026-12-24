@@ -46,14 +46,14 @@
 //! and start enabled; every installed extension's switch is
 //! live and persisted in its record.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 use nyawit_extensions::{
     Catalog, CatalogCache, CatalogExtension, CatalogVersion, ExtensionKind, InstallAction,
-    InstallPlan, InstallSource, InstalledExtension, InstalledRegistry, Manifest, Permission, Store,
-    StoreKind, StoreRegistry, Version,
+    InstallPlan, InstallSource, InstalledExtension, InstalledRegistry, LocalInstallPlan, Manifest,
+    Permission, Store, StoreKind, StoreRegistry, Version,
 };
 
 use crate::app::AppState;
@@ -238,7 +238,7 @@ pub(crate) fn sync_example_auth_maps(
         return;
     };
     let id = nyawit_extensions::EXAMPLE_AUTH_ID;
-    let declared = builtin(id).map(declared_permissions).unwrap_or_default();
+    let declared = builtin(id).map_or_default(declared_permissions);
     let mut granted: Vec<String> = record
         .granted_permissions
         .iter()
@@ -255,42 +255,71 @@ pub(crate) fn sync_example_auth_maps(
 }
 
 /// JavaScript snippets from the default pack, for the script
-/// editor's insert row — only while that pack is installed and
-/// enabled. The pack file is cached by modification time so the
-/// view never re-reads it per frame; a missing or broken pack
-/// simply offers nothing.
+/// editor's insert row — only while that pack is installed,
+/// enabled and healthy. A corrupt pack (manifest/payload
+/// disagreeing with its record) stays off this surface until
+/// repaired, like the theme/icon surfaces. The pack is cached
+/// by payload+manifest modification time and the record's
+/// version/grants so the view never re-reads it per frame, yet
+/// a manifest swap or a version change re-checks health; a
+/// missing or broken pack simply offers nothing.
+type SnippetCache = Option<(
+    std::path::PathBuf,
+    Option<std::time::SystemTime>,
+    Option<std::time::SystemTime>,
+    Version,
+    Vec<nyawit_extensions::Permission>,
+    Vec<nyawit_extensions::Snippet>,
+)>;
+
 pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions::Snippet> {
+    static CACHE: std::sync::Mutex<SnippetCache> = std::sync::Mutex::new(None);
     let id = nyawit_extensions::SNIPPETS_DASAR_ID;
     if !state.extension_ui.installed.effective_enabled(id) {
         return Vec::new();
     }
+    let Some(record) = state.extension_ui.installed(id) else {
+        return Vec::new();
+    };
     let dir = state.data_dir.join("extensions");
     let path = dir.join(id).join("snippets.json");
     let modified = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
         .ok();
-    static CACHE: std::sync::Mutex<
-        Option<(
-            std::path::PathBuf,
-            Option<std::time::SystemTime>,
-            Vec<nyawit_extensions::Snippet>,
-        )>,
-    > = std::sync::Mutex::new(None);
+    let manifest_modified = std::fs::metadata(dir.join(id).join("extension.toml"))
+        .and_then(|meta| meta.modified())
+        .ok();
     let mut cache = CACHE
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached_path, cached_modified, snippets)) = cache.as_ref()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((cached_path, cached_modified, cached_manifest, version, grants, snippets)) =
+        cache.as_ref()
         && *cached_path == path
         && *cached_modified == modified
+        && *cached_manifest == manifest_modified
+        && *version == record.version
+        && *grants == record.granted_permissions
     {
         return snippets.clone();
     }
-    let snippets: Vec<nyawit_extensions::Snippet> = nyawit_extensions::load_snippets(&dir, id)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|snippet| snippet.language.eq_ignore_ascii_case("javascript"))
-        .collect();
-    *cache = Some((path, modified, snippets.clone()));
+    let snippets: Vec<nyawit_extensions::Snippet> =
+        if nyawit_extensions::check_installed_payload(&dir, record).is_healthy() {
+            nyawit_extensions::load_snippets(&dir, id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|snippet| snippet.language.eq_ignore_ascii_case("javascript"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    *cache = Some((
+        path,
+        modified,
+        manifest_modified,
+        record.version,
+        record.granted_permissions.clone(),
+        snippets.clone(),
+    ));
     snippets
 }
 
@@ -369,6 +398,16 @@ pub(crate) enum ExtConfirm {
         store: Box<Store>,
         installed_from: usize,
     },
+    /// Install a dev/local extension from `source_dir`, exactly
+    /// as this plan says. Confirming re-inspects the folder and
+    /// re-prepares the plan, so a manifest that changed under
+    /// the dialog is asked about again; the files are copied
+    /// only after that re-check passes.
+    Local {
+        plan: Box<LocalInstallPlan>,
+        source_dir: std::path::PathBuf,
+        shown_record: Option<Box<InstalledExtension>>,
+    },
     /// Switch a built-in on, granting exactly these permissions.
     /// The switch click only asks; this confirmation is the grant,
     /// so no permission is ever granted by the same click that
@@ -392,6 +431,7 @@ impl ExtConfirm {
             ExtConfirm::Plan { plan, .. } => Some(&plan.id),
             ExtConfirm::Uninstall { record } => Some(&record.id),
             ExtConfirm::RemoveStore { .. } => None,
+            ExtConfirm::Local { plan, .. } => Some(&plan.manifest.id),
             ExtConfirm::BuiltinGrant { id, .. } => Some(id),
         }
     }
@@ -442,13 +482,53 @@ pub(crate) struct ExtUiState {
     pub installed: InstalledRegistry,
     /// Registry catalog fetch state (never persisted).
     pub catalog_status: CatalogStatus,
+    /// Corrupt payloads by extension id, reason fit to show.
+    /// Recomputed from disk (boot, panel open, after downloads);
+    /// never persisted — the disk is the truth, not the session.
+    pub corrupt: BTreeMap<String, String>,
+    /// Unix seconds of the last automatic update check that
+    /// reached the catalog. Persisted, so the periodic check
+    /// keeps its interval across restarts.
+    pub auto_update_last_check_unix: Option<u64>,
+    /// `(id, latest version)` updates already notified outside
+    /// the panel, so a pinned/approval-needed update is announced
+    /// once per version, not every check. Persisted.
+    pub notified_updates: BTreeSet<(String, Version)>,
+    /// A repair waiting for the catalog to load (the one click
+    /// happened before any catalog fetch). Never persisted.
+    pub pending_repair: Option<String>,
+    /// Extensions whose repair/auto-update archive is downloading
+    /// right now; a second click/check for one is refused.
+    /// Never persisted.
+    pub maintenance_in_flight: BTreeSet<String>,
+    /// An automatic update catalog fetch is running.
+    /// Never persisted.
+    pub auto_check_in_flight: bool,
+    /// Repair/auto-update plans whose archive is downloading,
+    /// applied to the record only after the verified download
+    /// lands — a failed download never moves the record.
+    /// Never persisted.
+    pub maintenance_plans: BTreeMap<String, InstallPlan>,
+    /// Extensions whose confirmed manual install/update/
+    /// rollback archive is downloading right now. Together with
+    /// `maintenance_in_flight` this is the per-extension busy
+    /// set: while either holds an id, no second install,
+    /// repair, local override or uninstall for that id may
+    /// start — they would race the same staging folder and
+    /// record. Never persisted.
+    pub downloads_in_flight: BTreeSet<String>,
 }
 
-/// Whether the official registry catalog has been fetched.
+/// Whether store catalogs have been fetched this session.
+/// `Cached` means the marketplace is showing the persisted
+/// catalog cache from a previous session (offline browsing);
+/// opening the panel refreshes it, and a failed refresh keeps
+/// the cached catalogs instead of emptying the marketplace.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum CatalogStatus {
     #[default]
     NotLoaded,
+    Cached,
     Loading,
     Loaded,
     Failed(String),
@@ -461,6 +541,14 @@ impl Default for ExtUiState {
             catalogs: CatalogCache::new(),
             installed: InstalledRegistry::new(),
             catalog_status: CatalogStatus::NotLoaded,
+            corrupt: BTreeMap::new(),
+            auto_update_last_check_unix: None,
+            notified_updates: BTreeSet::new(),
+            pending_repair: None,
+            maintenance_in_flight: BTreeSet::new(),
+            auto_check_in_flight: false,
+            maintenance_plans: BTreeMap::new(),
+            downloads_in_flight: BTreeSet::new(),
         }
     }
 }
@@ -470,7 +558,11 @@ impl ExtUiState {
     /// then saves nothing for the panel).
     pub fn is_default(&self) -> bool {
         let default = Self::default();
-        self.stores == default.stores && self.installed == default.installed
+        self.stores == default.stores
+            && self.installed == default.installed
+            && self.catalogs.catalogs().is_empty()
+            && self.auto_update_last_check_unix.is_none()
+            && self.notified_updates.is_empty()
     }
 
     pub fn store(&self, id: &str) -> Option<&Store> {
@@ -532,11 +624,11 @@ impl ExtUiState {
             .map_err(|error| error.to_string())
     }
 
-    /// The marketplace catalog currently offered: the official
-    /// store's cached catalog, while that store is enabled. A
-    /// disabled store offers nothing (its installed extensions
-    /// stay installed); custom-store catalogs are not fetched yet,
-    /// so they offer nothing either and the Stores tab says so.
+    /// The official store's catalog, while that store is
+    /// enabled. Kept for callers that specifically mean the
+    /// official catalog (the automatic-update sweep); the
+    /// marketplace itself offers every enabled store's catalog
+    /// (see [`Self::offered_catalogs`]).
     pub fn catalog(&self) -> Option<&Catalog> {
         let official = self.stores.get(nyawit_extensions::OFFICIAL_STORE_ID)?;
         if !official.enabled {
@@ -545,17 +637,119 @@ impl ExtUiState {
         self.catalogs.get(nyawit_extensions::OFFICIAL_STORE_ID)
     }
 
-    /// One marketplace listing by id, from the offered catalog.
-    pub fn market_entry(&self, id: &str) -> Option<&CatalogExtension> {
-        self.catalog()?.get(id)
+    /// Every enabled store with a catalog (fetched this session
+    /// or restored from the persisted cache), official first.
+    /// A disabled store offers nothing; its cached catalog is
+    /// kept for when it is re-enabled, and its installed
+    /// extensions stay installed either way.
+    pub fn offered_catalogs(&self) -> Vec<(&Store, &Catalog)> {
+        self.stores
+            .enabled_stores()
+            .filter_map(|store| self.catalogs.get(&store.id).map(|catalog| (store, catalog)))
+            .collect()
     }
 
-    /// The store kind a plan for the offered catalog is prepared
-    /// under (the official store's, today).
+    /// The catalog of one store, offered only while the store
+    /// exists and is enabled.
+    pub fn offered_catalog(&self, store_id: &str) -> Option<(&Store, &Catalog)> {
+        let store = self.stores.get(store_id)?;
+        if !store.enabled {
+            return None;
+        }
+        self.catalogs.get(store_id).map(|catalog| (store, catalog))
+    }
+
+    /// The marketplace listing for `id` and the store offering
+    /// it. When several stores list the same id, the copy that
+    /// wins is the installed record's own store first, then the
+    /// official store, then custom stores in registration
+    /// order — a custom store can never shadow the official
+    /// listing of an id, and an installed copy keeps updating
+    /// through its own store.
+    pub fn market_listing(&self, id: &str) -> Option<(&Store, &Catalog, &CatalogExtension)> {
+        let record_store = self
+            .installed(id)
+            .and_then(|record| record.source.store_id().map(str::to_owned));
+        let mut candidates: Vec<(&Store, &Catalog, &CatalogExtension)> = self
+            .offered_catalogs()
+            .into_iter()
+            .filter_map(|(store, catalog)| catalog.get(id).map(|entry| (store, catalog, entry)))
+            .collect();
+        candidates.sort_by_key(|(store, _, _)| {
+            if record_store.as_deref() == Some(store.id.as_str()) {
+                0
+            } else if store.is_official() {
+                1
+            } else {
+                2
+            }
+        });
+        candidates.into_iter().next()
+    }
+
+    /// One marketplace listing by id, from the offered catalogs.
+    pub fn market_entry(&self, id: &str) -> Option<&CatalogExtension> {
+        self.market_listing(id).map(|(_, _, entry)| entry)
+    }
+
+    /// Every marketplace listing, one per extension id (see
+    /// [`Self::market_listing`] for which store wins a
+    /// duplicate id), in store order.
+    pub fn market_listings(&self) -> Vec<(&Store, &CatalogExtension)> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut listings = Vec::new();
+        for (store, catalog) in self.offered_catalogs() {
+            for entry in &catalog.extensions {
+                if seen.contains(&entry.id) {
+                    continue;
+                }
+                if self
+                    .market_listing(&entry.id)
+                    .is_some_and(|(winner, _, _)| winner.id == store.id)
+                {
+                    seen.push(entry.id.clone());
+                    listings.push((store, entry));
+                }
+            }
+        }
+        listings
+    }
+
+    /// The store kind a plan for the official catalog is
+    /// prepared under.
     pub fn catalog_store_kind(&self) -> StoreKind {
         self.stores
             .get(nyawit_extensions::OFFICIAL_STORE_ID)
             .map_or(StoreKind::Official, |store| store.kind)
+    }
+
+    /// The catalog an install/update/rollback/repair of `id`
+    /// must be prepared from: the installed copy's own store
+    /// (never another store's, which would rewrite its recorded
+    /// source), or the winning listing's store for a fresh
+    /// install. A local/built-in copy has no store catalog:
+    /// switching to a store copy is uninstall + install, said
+    /// out loud.
+    fn catalog_for(&self, id: &str) -> Result<(&Store, &Catalog), String> {
+        if let Some(record) = self.installed(id) {
+            return match record.source.store_id() {
+                Some(store_id) => self.offered_catalog(store_id).ok_or_else(|| {
+                    format!(
+                        "The catalog of {} is not available (the store is disabled, removed, or its catalog could not be loaded), so {} cannot change version here.",
+                        self.record_source_label(record),
+                        record.name
+                    )
+                }),
+                None => Err(format!(
+                    "{} was installed from {}, not from a store, so it cannot update, roll back or be repaired from a store catalog. Uninstall it first if you want to install it from a store instead.",
+                    record.name,
+                    self.record_source_label(record)
+                )),
+            };
+        }
+        self.market_listing(id)
+            .map(|(store, catalog, _)| (store, catalog))
+            .ok_or_else(|| "The marketplace catalog is not available.".to_owned())
     }
 
     /// Repair a restored state without losing installed records:
@@ -595,11 +789,48 @@ impl ExtUiState {
                 let _ = stores.add_custom(store.clone());
             }
         }
-        // Catalogs are never restored from the session: the
-        // catalog is fetched fresh from the registry, and a
-        // persisted copy would freeze an older catalog (or a
-        // hand-edited one) in place forever.
-        let catalogs = CatalogCache::new();
+        // The persisted catalog cache is restored for offline
+        // browsing, but only after re-validation against the
+        // repaired stores: a catalog for a removed store, or a
+        // hand-edited one that no longer validates at its
+        // store's integrity bar, is dropped. A custom store's
+        // catalog can never restore a verified label. Opening
+        // the panel refreshes the cache; it is never frozen.
+        let mut catalogs = CatalogCache::new();
+        for catalog in self.catalogs.catalogs() {
+            let Some(store) = stores.get(&catalog.store_id) else {
+                continue;
+            };
+            let mut catalog = catalog.clone();
+            if !store.is_official() {
+                for extension in &mut catalog.extensions {
+                    extension.verified = false;
+                }
+            }
+            // A fetch timestamp in the future (clock skew, or a
+            // hand-edited session) would make every freshly
+            // fetched catalog read as "older than the cache"
+            // and freeze this copy in place. Drop the stamp:
+            // the catalog stays browsable offline, and the next
+            // successful fetch replaces it.
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            if catalog
+                .fetched_at_unix
+                .is_some_and(|fetched| fetched > now_unix)
+            {
+                catalog.fetched_at_unix = None;
+            }
+            if catalog.validate(store).is_ok() {
+                catalogs.put(catalog);
+            }
+        }
+        let catalog_status = if catalogs.catalogs().is_empty() {
+            CatalogStatus::NotLoaded
+        } else {
+            CatalogStatus::Cached
+        };
         let mut installed = InstalledRegistry::new();
         for record in self.installed.extensions() {
             // The example-auth default is a real installed record
@@ -618,7 +849,15 @@ impl ExtUiState {
             stores,
             catalogs,
             installed,
-            catalog_status: CatalogStatus::NotLoaded,
+            catalog_status,
+            corrupt: BTreeMap::new(),
+            auto_update_last_check_unix: self.auto_update_last_check_unix,
+            notified_updates: self.notified_updates,
+            pending_repair: None,
+            maintenance_in_flight: BTreeSet::new(),
+            auto_check_in_flight: false,
+            maintenance_plans: BTreeMap::new(),
+            downloads_in_flight: BTreeSet::new(),
         }
     }
 
@@ -627,8 +866,10 @@ impl ExtUiState {
     /// URLs (the core's HTTP-on-localhost allowance is for
     /// developer tooling, not this form), with no embedded
     /// credentials and no fragment. A custom store stays
-    /// unverified — only the official registry catalog is
-    /// fetched — and the Stores tab labels it so.
+    /// unverified — its catalog is fetched (from its URL, or
+    /// `index.json` under it) and cached like the official
+    /// one, but nothing it publishes is ever labelled
+    /// verified, and the Stores tab labels it so.
     pub fn add_store(&mut self, name: &str, url: &str) -> Result<String, String> {
         let (name, url) = validate_store_form(name, url)?;
         let store = Store::custom(&name, &url).map_err(|error| error.to_string())?;
@@ -665,25 +906,9 @@ impl ExtUiState {
         id: &str,
         version: Option<Version>,
     ) -> Result<InstallPlan, String> {
-        let catalog = self
-            .catalog()
-            .ok_or_else(|| "The marketplace catalog is not available.".to_owned())?;
-        // An installed copy only ever updates/changes through the
-        // store it came from. Preparing through another store's
-        // catalog would rewrite its recorded source on apply —
-        // a custom-store install coming back labelled official.
-        // Switching stores is uninstall + install, said out loud.
-        if let Some(record) = self.installed(id)
-            && record.source.store_id() != Some(catalog.store_id.as_str())
-        {
-            return Err(format!(
-                "{} was installed from {}, not from the store offering this catalog, so it cannot update or change version here. Uninstall it first if you want to install it from this store instead.",
-                record.name,
-                self.record_source_label(record)
-            ));
-        }
+        let (store, catalog) = self.catalog_for(id)?;
         self.installed
-            .prepare_install(catalog, self.catalog_store_kind(), id, version)
+            .prepare_install(catalog, store.kind, id, version)
             .map_err(|error| error.to_string())
     }
 
@@ -691,21 +916,50 @@ impl ExtUiState {
     /// version — core `prepare_rollback`, so the rollback goes
     /// through the same approval as any version change.
     pub fn prepare_rollback(&self, id: &str) -> Result<InstallPlan, String> {
-        let catalog = self
-            .catalog()
-            .ok_or_else(|| "The marketplace catalog is not available.".to_owned())?;
-        if let Some(record) = self.installed(id)
-            && record.source.store_id() != Some(catalog.store_id.as_str())
-        {
-            return Err(format!(
-                "{} was installed from {}, not from the store offering this catalog, so it cannot roll back here — rolling back must never rewrite where an extension came from.",
-                record.name,
-                self.record_source_label(record)
-            ));
-        }
+        let (store, catalog) = self.catalog_for(id)?;
         self.installed
-            .prepare_rollback(catalog, self.catalog_store_kind(), id)
+            .prepare_rollback(catalog, store.kind, id)
             .map_err(|error| error.to_string())
+    }
+
+    /// Prepare repairing `id` (re-download exactly the installed
+    /// version from its own store) — core `prepare_repair`, so
+    /// the version, pin, switch and rollback target cannot move
+    /// and a widened permission set rides in `added_permissions`
+    /// for the approval instead of being granted by the click.
+    pub fn prepare_repair(&self, id: &str) -> Result<InstallPlan, String> {
+        let (store, catalog) = self.catalog_for(id)?;
+        self.installed
+            .prepare_repair(catalog, store.kind, id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// One automatic update sweep over the offered catalog, per
+    /// the core: signed, permission-neutral, unpinned plans to
+    /// apply unattended, plus every other available update with
+    /// the reason it needs the user (pin, added permissions,
+    /// unsigned, safe mode, kind change).
+    pub fn auto_update_sweep(&self) -> Option<nyawit_extensions::AutoUpdateSweep> {
+        Some(
+            self.installed
+                .auto_update_sweep(self.catalog()?, self.catalog_store_kind()),
+        )
+    }
+
+    /// Why `id`'s payload on disk is corrupt, when the last
+    /// health check found it so.
+    pub fn corrupt_reason(&self, id: &str) -> Option<&str> {
+        self.corrupt.get(id).map(String::as_str)
+    }
+
+    /// Whether an archive for `id` is downloading right now
+    /// (manual confirm, repair or automatic update). A second
+    /// mutating action for the same id must wait: concurrent
+    /// installs race the staging folder, the swap and the
+    /// record, and an uninstall mid-download would leave the
+    /// landed payload orphaned without a record.
+    pub fn extension_busy(&self, id: &str) -> bool {
+        self.maintenance_in_flight.contains(id) || self.downloads_in_flight.contains(id)
     }
 
     /// Approve and apply a confirmed plan, after re-preparing it
@@ -722,14 +976,20 @@ impl ExtUiState {
     /// Applying records the approved choice; the caller then
     /// downloads the archive, verifies its checksum, and
     /// reports the outcome in the panel notice.
-    pub fn apply_confirmed(
-        &mut self,
+    /// Re-prepare a shown plan from the current catalog and
+    /// check it still matches what the user was shown, without
+    /// applying anything. Repair uses this and applies only
+    /// after its verified download lands.
+    pub fn recheck_plan(
+        &self,
         shown: &InstallPlan,
         rollback: bool,
         shown_record: Option<&InstalledExtension>,
-    ) -> Result<Version, ApplyRefused> {
+    ) -> Result<InstallPlan, ApplyRefused> {
         let fresh = if rollback {
             self.prepare_rollback(&shown.id)
+        } else if shown.action == InstallAction::Repair {
+            self.prepare_repair(&shown.id)
         } else {
             self.prepare_install(&shown.id, Some(shown.version))
         };
@@ -740,6 +1000,16 @@ impl ExtUiState {
         if fresh != *shown || self.installed(&shown.id) != shown_record {
             return Err(ApplyRefused::Changed(Box::new(fresh)));
         }
+        Ok(fresh)
+    }
+
+    pub fn apply_confirmed(
+        &mut self,
+        shown: &InstallPlan,
+        rollback: bool,
+        shown_record: Option<&InstalledExtension>,
+    ) -> Result<Version, ApplyRefused> {
+        let fresh = self.recheck_plan(shown, rollback, shown_record)?;
         let approved = fresh
             .approve(&shown.added_permissions)
             .map_err(|error| ApplyRefused::Error(error.to_string()))?;
@@ -755,7 +1025,32 @@ impl ExtUiState {
     /// does not hide it — a pin blocks automatic updates, and a
     /// manual update the user approves moves the pin with it.
     pub fn update_available(&self, id: &str) -> Option<&CatalogVersion> {
-        self.installed.update_available(self.catalog()?, id)
+        let record = self.installed(id)?;
+        let (_, catalog) = self.offered_catalog(record.source.store_id()?)?;
+        self.installed.update_available(catalog, id)
+    }
+
+    /// Prepare a dev/local install from a validated manifest —
+    /// core `prepare_local_install`, read-only until approved.
+    pub fn prepare_local(&self, manifest: &Manifest) -> Result<LocalInstallPlan, String> {
+        self.installed
+            .prepare_local_install(manifest)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Record an approved local install whose files are already
+    /// in place. The caller copies first and records only on
+    /// success, so a failed copy leaves the previous record
+    /// (and payload) exactly as it was.
+    pub fn apply_local(&mut self, plan: LocalInstallPlan) -> Result<Version, String> {
+        let added = plan.added_permissions.clone();
+        let approved = plan.approve(&added).map_err(|error| error.to_string())?;
+        let version = nyawit_extensions::Version::parse(&approved.plan().manifest.version)
+            .map_err(|error| error.to_string())?;
+        self.installed
+            .apply_local_install(approved, None)
+            .map_err(|error| error.to_string())?;
+        Ok(version)
     }
 
     /// Pin to the installed version, or release the pin — core
@@ -783,6 +1078,28 @@ impl ExtUiState {
         self.installed
             .uninstall(id)
             .map_err(|error| error.to_string())
+    }
+
+    /// Undo the record a confirmed plan applied, after its
+    /// download/install failed: restore the snapshot from before
+    /// the plan (`previous`, `None` for a fresh install, whose
+    /// record is removed). Only when the current record is still
+    /// exactly `applied` — if the user toggled, pinned or
+    /// uninstalled while the download ran, their newer choice
+    /// stands and nothing is rolled back. Returns whether the
+    /// rollback happened.
+    pub fn rollback_failed_download(
+        &mut self,
+        id: &str,
+        applied: &InstalledExtension,
+        previous: Option<InstalledExtension>,
+    ) -> bool {
+        if self.installed(id) != Some(applied) {
+            return false;
+        }
+        self.installed
+            .rollback_record(id, previous)
+            .unwrap_or(false)
     }
 }
 
@@ -859,10 +1176,15 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 }
 
 // Session persistence: the core registries serialise as
-// themselves — except the catalog cache, which is never
-// persisted: the catalog is fetched fresh from the registry,
-// and a saved copy would freeze an older catalog in the
-// session forever. Sessions saved by the previous local model
+// themselves, including the catalog cache — the last catalog
+// fetched from each store, with its fetch timestamp, so the
+// marketplace stays browsable offline. The cache is only a
+// cache: opening the panel re-fetches every enabled store and
+// replaces it, a failed fetch keeps the cached copy (labelled
+// with when it was fetched), and on load every cached catalog
+// is re-validated against its store before it is offered, so
+// a hand-edited session cannot freeze a forged catalog in
+// place. Sessions saved by the previous local model
 // (`stores: [{id,name,url,builtin}]`,
 // `installed: [{id,version,pinned,enabled,store_id,permissions}]`)
 // are migrated on load so an installed record is never lost to
@@ -877,9 +1199,20 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 impl serde::Serialize for ExtUiState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("ExtUiState", 2)?;
+        let mut state = serializer.serialize_struct("ExtUiState", 5)?;
         state.serialize_field("stores", &self.stores)?;
+        state.serialize_field("catalogs", &self.catalogs)?;
         state.serialize_field("installed", &self.installed)?;
+        state.serialize_field(
+            "auto_update_last_check_unix",
+            &self.auto_update_last_check_unix,
+        )?;
+        let notified: Vec<(&String, String)> = self
+            .notified_updates
+            .iter()
+            .map(|(id, version)| (id, version.to_string()))
+            .collect();
+        state.serialize_field("notified_updates", &notified)?;
         state.end()
     }
 }
@@ -903,8 +1236,20 @@ impl ExtUiState {
             stores: stores_from_session_value(object.get("stores")),
             ..Self::default()
         };
-        // `catalogs` in an older session is ignored on purpose:
-        // see the persistence note above.
+        // The persisted catalog cache, salvaged catalog by
+        // catalog; `sanitized` re-validates each one against
+        // its store before it is offered (see above).
+        if let Some(catalogs) = object
+            .get("catalogs")
+            .and_then(|value| value.get("catalogs"))
+            .and_then(serde_json::Value::as_array)
+        {
+            for catalog in catalogs {
+                if let Ok(catalog) = serde_json::from_value::<Catalog>(catalog.clone()) {
+                    state.catalogs.put(catalog);
+                }
+            }
+        }
         match object.get("installed") {
             Some(serde_json::Value::Object(installed)) => {
                 let mut registry = InstalledRegistry::new();
@@ -937,6 +1282,28 @@ impl ExtUiState {
                 }
             }
             _ => {}
+        }
+        state.auto_update_last_check_unix = object
+            .get("auto_update_last_check_unix")
+            .and_then(serde_json::Value::as_u64);
+        if let Some(notified) = object
+            .get("notified_updates")
+            .and_then(serde_json::Value::as_array)
+        {
+            for entry in notified {
+                let Some(pair) = entry.as_array() else {
+                    continue;
+                };
+                let (Some(id), Some(version)) = (
+                    pair.first().and_then(serde_json::Value::as_str),
+                    pair.get(1).and_then(serde_json::Value::as_str),
+                ) else {
+                    continue;
+                };
+                if let Ok(version) = Version::parse(version) {
+                    state.notified_updates.insert((id.to_owned(), version));
+                }
+            }
         }
         state.sanitized()
     }
@@ -1116,6 +1483,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
                     "Tema senja di atas lahan sawit: oranye tanah, hijau tua, teks hangat."
                         .to_owned(),
                 kind: ExtensionKind::Theme,
+                target_apps: vec!["nyawit-api".to_owned()],
                 license: "GPL-3.0-or-later".to_owned(),
                 verified: true,
                 install_count: None,
@@ -1140,6 +1508,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 publisher: "Nyawit Dev".to_owned(),
                 description: "Snippet query, mutation, dan fragment GraphQL siap pakai.".to_owned(),
                 kind: ExtensionKind::Snippets,
+                target_apps: vec!["nyawit-api".to_owned()],
                 license: "GPL-3.0-or-later".to_owned(),
                 verified: true,
                 install_count: None,
@@ -1165,6 +1534,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 description: "Impor collection Postman beserta environment dan skripnya."
                     .to_owned(),
                 kind: ExtensionKind::Importer,
+                target_apps: vec!["nyawit-api".to_owned()],
                 license: "MIT".to_owned(),
                 verified: false,
                 install_count: None,
@@ -1194,6 +1564,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 description: "Menandatangani request dengan JWT RS256 dari variabel environment."
                     .to_owned(),
                 kind: ExtensionKind::Auth,
+                target_apps: vec!["nyawit-api".to_owned()],
                 license: "MIT".to_owned(),
                 verified: false,
                 install_count: None,
@@ -1369,7 +1740,10 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         ]
         .spacing(SPACE_XS),
     )
-    .padding([SPACE_MD, SPACE_LG]);
+    // Tight enough that all three labels fit whole at the
+    // minimum sidebar width (224): with the roomier padding the
+    // row overflowed and "Stores" painted past the edge.
+    .padding([SPACE_MD, SPACE_MD]);
     let mut parts: Vec<Element<'_, Message>> = vec![header.into(), hairline(t), tabs.into()];
     if tab != ExtTab::Stores {
         let query = &state.sidebar.extension_query;
@@ -1423,7 +1797,7 @@ fn tab_button<'a>(t: &'static Tokens, current: ExtTab, tab: ExtTab) -> Element<'
             }),
     )
     .on_press(Message::Sidebar(SidebarMsg::ExtensionTabChanged(tab)))
-    .padding([SPACE_XS + 2.0, SPACE_MD])
+    .padding([SPACE_XS + 2.0, SPACE_XS + 2.0])
     .style(move |_, status| {
         use iced::widget::button::Status;
         let hovered = matches!(status, Status::Hovered | Status::Pressed);
@@ -1545,25 +1919,88 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         );
     }
     rows.extend(builtins.iter().map(|ext| list_row(state, t, ext)));
+    // Dev/local install: a folder with extension.toml, installed
+    // through the same permission approval as the marketplace
+    // and labelled Local (unverified). Installing over an
+    // installed copy with the same id overrides it.
+    rows.push(section_label(t, "Dev / local extension".to_owned()));
+    rows.push(
+        container(
+            column![
+                text_input(
+                    "Folder containing extension.toml",
+                    &state.sidebar.extension_local_path,
+                )
+                .on_input(|value| {
+                    Message::Sidebar(SidebarMsg::ExtensionLocalPathChanged(value))
+                })
+                .on_submit(Message::Sidebar(SidebarMsg::ExtensionLocalInstallAsked))
+                .size(TEXT_SM)
+                .padding([SPACE_XS + 2.0, SPACE_MD])
+                .style(move |_, status| field::field(t, status)),
+                // Stacked: side by side the two labels
+                // are wider than the sidebar, so "Install from
+                // folder" wrapped onto two lines and painted
+                // over the hint below.
+                column![
+                    btn::button(
+                        t,
+                        "Install from folder",
+                        btn::Variant::Primary,
+                        btn::Size::Compact,
+                    )
+                    .on_press(Message::Sidebar(SidebarMsg::ExtensionLocalInstallAsked)),
+                    btn::button(t, "Choose folder…", btn::Variant::Secondary, btn::Size::Compact)
+                        .on_press(Message::Sidebar(SidebarMsg::ExtensionLocalPickAsked)),
+                ]
+                .spacing(SPACE_MD),
+                hint(
+                    t,
+                    "Unverified and labelled Local. Permissions are approved first; a folder whose id matches an installed extension overrides that copy.",
+                ),
+            ]
+            .spacing(SPACE_MD),
+        )
+        .padding([0.0, SPACE_LG])
+        .into(),
+    );
     scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
 
-/// Marketplace: the sample catalog until the registry fetch lands
-/// (labelled as such), each row with its verified/source labels and
-/// an Install action that opens the detail's permission approval.
+/// When a catalog was fetched, for the offline-cache label.
+fn fetched_label(catalog: &Catalog) -> String {
+    match catalog.fetched_at_unix {
+        Some(unix) => chrono::DateTime::from_timestamp(unix as i64, 0).map_or_else(
+            || "fetch time unknown".to_owned(),
+            |at| format!("fetched {}", at.format("%Y-%m-%d %H:%M UTC")),
+        ),
+        None => "fetch time unknown".to_owned(),
+    }
+}
+
+/// Marketplace: every enabled store's catalog (official and
+/// custom), fetched this session or restored from the
+/// persisted cache for offline browsing — labelled with when
+/// it was fetched either way. One listing per extension id:
+/// a custom store never shadows the official listing.
 fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let query = &state.sidebar.extension_query;
-    let Some(catalog) = state.extension_ui.catalog() else {
+    let offered = state.extension_ui.offered_catalogs();
+    if offered.is_empty() {
         return scroll::visible(
             t,
             column![container(hint(
                 t,
                 match &state.extension_ui.catalog_status {
-                    CatalogStatus::Loading => "Loading catalog from the nyawit-extensions registry…",
-                    CatalogStatus::Failed(_) => "Could not load the registry catalog. Check your connection and reopen this panel.",
-                    _ => "The official store is disabled or its catalog is not loaded yet. Enable it under the Stores tab; extensions already installed stay installed.",
+                    CatalogStatus::Loading => {
+                        "Loading catalogs from the enabled stores…".to_owned()
+                    }
+                    CatalogStatus::Failed(error) => format!(
+                        "Could not load store catalogs ({error}) and no cached catalog is saved yet. Check your connection and reopen this panel."
+                    ),
+                    _ => "No store catalog is loaded yet. Enable a store under the Stores tab; extensions already installed stay installed.".to_owned(),
                 },
             ))
             .padding(SPACE_LG)]
@@ -1571,47 +2008,64 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         )
         .height(Length::Fill)
         .into();
-    };
-    let mut rows: Vec<Element<'a, Message>> = vec![
-        container(hint(
-            t,
-            format!(
-                "Official registry · {} extensions",
-                catalog.extensions.len()
-            ),
-        ))
-        .padding([SPACE_MD, SPACE_LG])
-        .into(),
-    ];
-    if state
-        .extension_ui
-        .stores
-        .stores()
-        .iter()
-        .any(|store| !store.is_official())
-    {
+    }
+    let cached = matches!(
+        state.extension_ui.catalog_status,
+        CatalogStatus::Cached | CatalogStatus::Failed(_)
+    );
+    let listings = state.extension_ui.market_listings();
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    if cached {
         rows.push(
             container(hint(
                 t,
-                "Custom stores stay unverified and add nothing here yet.",
+                "Offline: showing the last catalog fetched from each store. Installing still needs a connection to download the package.",
             ))
-            .padding([0.0, SPACE_LG])
+            .padding([SPACE_MD, SPACE_LG])
             .into(),
         );
     }
-    let shown: Vec<&CatalogExtension> = catalog
-        .extensions
-        .iter()
-        .filter(|entry| market_matches(entry, query))
-        .collect();
-    if shown.is_empty() {
+    let mut shown_any = false;
+    for (store, catalog) in &offered {
+        let shown: Vec<&CatalogExtension> = listings
+            .iter()
+            .filter(|(listing_store, entry)| {
+                listing_store.id == store.id && market_matches(entry, query)
+            })
+            .map(|(_, entry)| *entry)
+            .collect();
+        rows.push(section_label(
+            t,
+            format!(
+                "{} · {} · {} extensions · {}",
+                store.name,
+                if store.is_official() {
+                    "official"
+                } else {
+                    "custom, unverified"
+                },
+                catalog.extensions.len(),
+                fetched_label(catalog),
+            ),
+        ));
+        if shown.is_empty() {
+            rows.push(
+                container(hint(t, "No extension in this store matches the search."))
+                    .padding([0.0, SPACE_LG])
+                    .into(),
+            );
+        } else {
+            shown_any = true;
+            rows.extend(shown.iter().map(|entry| marketplace_row(state, t, entry)));
+        }
+    }
+    if !shown_any && !query.trim().is_empty() {
         rows.push(
             container(hint(t, "No extension matches the search."))
                 .padding(SPACE_LG)
                 .into(),
         );
     }
-    rows.extend(shown.iter().map(|entry| marketplace_row(state, t, entry)));
     scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
@@ -1619,8 +2073,9 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
 
 /// Stores: add a custom store (name + HTTPS URL), enable/disable
 /// or remove one, and see the official store that ships with the
-/// app. Custom stores are labelled unverified: nothing has
-/// fetched or checked their catalog yet.
+/// app. Custom stores are labelled unverified: their catalog is
+/// fetched and cached like the official one, but nothing they
+/// publish is ever labelled verified.
 fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let sidebar = &state.sidebar;
     let mut rows: Vec<Element<'a, Message>> = vec![section_label(t, "Add Store".to_owned())];
@@ -1647,7 +2102,7 @@ fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
                     .on_press(Message::Sidebar(SidebarMsg::ExtensionStoreAdded)),
                 hint(
                     t,
-                    "HTTPS only. Custom stores stay unverified; only the official catalog is fetched."
+                    "HTTPS only. The catalog is fetched from this URL (or index.json under it) and cached for offline browsing. Custom stores stay unverified."
                 ),
             ]
             .spacing(SPACE_MD),
@@ -1708,9 +2163,14 @@ fn store_row<'a>(
         .iter()
         .filter(|record| record.source.store_id() == Some(store.id.as_str()))
         .count();
+    // Text lines take the full row width and the actions sit on
+    // their own line below, right-aligned (the VS Code list
+    // shape). Beside the text, the Disable/Remove buttons squeezed
+    // the meta and URL lines, and one-line text in iced paints
+    // past its bounds — the URL ran underneath the buttons.
     let mut lines = column![
         row![
-            row_name(t, &store.name),
+            row_name(t, &store.name, 26),
             if store.is_official() {
                 verified_chip(t, true)
             } else {
@@ -1719,7 +2179,7 @@ fn store_row<'a>(
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center),
-        hint(
+        meta_line(
             t,
             format!(
                 "{} · {installed_from} installed{}",
@@ -1730,9 +2190,8 @@ fn store_row<'a>(
                 },
                 if store.enabled { "" } else { " · Off" },
             ),
-        )
-        .wrapping(iced_core::text::Wrapping::None),
-        hint(t, ellipsis(&store.url, 44)).wrapping(iced_core::text::Wrapping::None),
+        ),
+        meta_line(t, ellipsis(&store.url, 32)),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
@@ -1751,7 +2210,8 @@ fn store_row<'a>(
             .spacing(SPACE_MD),
         );
     }
-    let mut actions: Vec<Element<'a, Message>> = vec![
+    let mut actions: Vec<Element<'a, Message>> = vec![Space::new().width(Length::Fill).into()];
+    actions.push(
         btn::button(
             t,
             if store.enabled { "Disable" } else { "Enable" },
@@ -1762,7 +2222,7 @@ fn store_row<'a>(
             store.id.clone(),
         )))
         .into(),
-    ];
+    );
     if !store.is_official() && !confirming {
         actions.push(
             btn::button(t, "Remove", btn::Variant::Secondary, btn::Size::Compact)
@@ -1772,24 +2232,27 @@ fn store_row<'a>(
                 .into(),
         );
     }
-    let content = row![lines, column(actions).spacing(SPACE_XS)]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center);
-    container(content)
-        .width(Length::Fill)
-        .padding(SPACE_MD)
-        .into()
+    container(
+        column![
+            lines,
+            row(actions).spacing(SPACE_MD).align_y(Alignment::Center)
+        ]
+        .spacing(SPACE_MD),
+    )
+    .width(Length::Fill)
+    .padding(SPACE_MD)
+    .into()
 }
 
 /// The clickable text area of a list row; action buttons sit beside
-/// it, never nested inside it.
+/// or below it, never nested inside it.
 fn select_area<'a>(
     t: &'static Tokens,
     selected: bool,
     id: &str,
     lines: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    button(container(lines).width(Length::Fill))
+    button(container(lines).width(Length::Fill).clip(true))
         .on_press(Message::Sidebar(SidebarMsg::ExtensionSelected(
             id.to_owned(),
         )))
@@ -1846,7 +2309,12 @@ fn verified_chip<'a>(t: &'static Tokens, verified: bool) -> Element<'a, Message>
 }
 
 /// One-line text cut with an ellipsis, so a narrow sidebar row
-/// never wraps a long name, meta line or description.
+/// never wraps a long name, meta line or description. Budgets are
+/// sized for the sidebar as it ships (255 wide, 224 minimum):
+/// the old 44–52 character budgets were wider than the row, and
+/// one-line text in iced paints past its bounds, so descriptions
+/// ran underneath the row's action button. The clip on every
+/// line is the backstop at the minimum width.
 fn ellipsis(value: &str, max_chars: usize) -> String {
     if value.chars().count() <= max_chars {
         value.to_owned()
@@ -1856,14 +2324,33 @@ fn ellipsis(value: &str, max_chars: usize) -> String {
     }
 }
 
-/// The row name: one line, ellipsised, taking the free width so
-/// the verified/pin icons beside it are never squeezed out.
-fn row_name<'a>(t: &'static Tokens, name: &str) -> Element<'a, Message> {
-    body_text(t, ellipsis(name, 30))
-        .font(UI_FONT_MEDIUM)
-        .wrapping(iced_core::text::Wrapping::None)
-        .width(Length::Fill)
-        .into()
+/// A one-line row text, clipped to the row: iced draws one-line
+/// text at its full width, so without the clip it paints over
+/// whatever sits beside the row.
+fn clipped_line<'a>(line: Element<'a, Message>) -> Element<'a, Message> {
+    container(line).width(Length::Fill).clip(true).into()
+}
+
+/// The row name: one line, ellipsised and clipped, taking the
+/// free width so the verified/pin icons beside it keep theirs.
+fn row_name<'a>(t: &'static Tokens, name: &str, max_chars: usize) -> Element<'a, Message> {
+    clipped_line(
+        body_text(t, ellipsis(name, max_chars))
+            .font(UI_FONT_MEDIUM)
+            .wrapping(iced_core::text::Wrapping::None)
+            .width(Length::Fill)
+            .into(),
+    )
+}
+
+/// A muted one-line meta/description line, clipped to the row.
+fn meta_line<'a>(t: &'static Tokens, line: String) -> Element<'a, Message> {
+    clipped_line(
+        hint(t, line)
+            .wrapping(iced_core::text::Wrapping::None)
+            .width(Length::Fill)
+            .into(),
+    )
 }
 
 /// Short source for a list meta line: `v1.0.0 · Official`.
@@ -1896,15 +2383,15 @@ fn marketplace_row<'a>(
     let installed = state.extension_ui.installed(&entry.id);
     let selected = state.sidebar.extension_selected.as_deref() == Some(entry.id.as_str());
     let latest = entry.latest_installable().or_else(|| entry.latest());
-    // The verified chip gets its own line with the meta text: next
-    // to a long name in this narrow sidebar it was clipped by the
-    // row's action button ("Unverified" cut in half).
     let lines = column![
-        row![row_name(t, &entry.name), verified_chip(t, entry.verified)]
-            .spacing(SPACE_XS)
-            .align_y(Alignment::Center),
-        hint(t, ellipsis(&entry.description, 52)).wrapping(iced_core::text::Wrapping::None),
-        hint(
+        row![
+            row_name(t, &entry.name, 26),
+            verified_chip(t, entry.verified)
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+        meta_line(t, ellipsis(&entry.description, 32)),
+        meta_line(
             t,
             ellipsis(
                 &format!(
@@ -1913,10 +2400,9 @@ fn marketplace_row<'a>(
                     entry.publisher,
                     entry.kind.as_str(),
                 ),
-                44,
+                36,
             ),
-        )
-        .wrapping(iced_core::text::Wrapping::None),
+        ),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
@@ -1942,10 +2428,19 @@ fn marketplace_row<'a>(
             )))
             .into(),
     };
-    row![select_area(t, selected, &entry.id, lines.into()), action]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .into()
+    // The action gets its own line under the text, right-aligned
+    // like VS Code's extension list: beside the text it squeezed
+    // the description, which then painted underneath it.
+    column![
+        select_area(t, selected, &entry.id, lines.into()),
+        container(row![Space::new().width(Length::Fill), action].align_y(Alignment::Center))
+            .padding(Padding {
+                right: SPACE_MD,
+                ..Padding::ZERO
+            }),
+    ]
+    .spacing(SPACE_XS)
+    .into()
 }
 
 fn installed_row<'a>(
@@ -1955,33 +2450,47 @@ fn installed_row<'a>(
 ) -> Element<'a, Message> {
     let entry = state.extension_ui.market_entry(&record.id);
     let selected = state.sidebar.extension_selected.as_deref() == Some(record.id.as_str());
-    let mut name_row: Vec<Element<'a, Message>> = vec![row_name(t, &record.name)];
+    let mut name_row: Vec<Element<'a, Message>> = vec![row_name(t, &record.name, 20)];
     if let Some(entry) = entry {
-        name_row.push(verified_chip(t, entry.verified));
+        // A local copy is never verified, whatever the store
+        // listing with the same id claims.
+        let verified = entry.verified && record.source.store_id().is_some();
+        name_row.push(verified_chip(t, verified));
     }
     if record.pinned_version.is_some() {
         name_row.push(pin_mark(t));
     }
-    if let Some(release) = state.extension_ui.update_available(&record.id) {
-        name_row.push(chip_accent(t, format!("Update v{}", release.version)));
-    }
-    // Two lines only: name, then short meta. The description
-    // lives in the detail, not in every row.
-    let lines = column![
+    // Name, short meta, then status chips on their own line. The
+    // chips used to share the name line: "Update v2.1.0" plus
+    // "Corrupt" took the whole width, the name was squeezed to
+    // nothing, and the chips painted over the switch.
+    let mut lines = column![
         row(name_row).spacing(SPACE_XS).align_y(Alignment::Center),
-        hint(
+        meta_line(
             t,
+            // No "repair in detail" suffix: the Corrupt chip
+            // below says it, and the suffix only pushed the
+            // meta line into a hard clip mid-word.
             format!(
                 "v{} · {}{}",
                 record.version,
                 short_source(&record.source),
                 if record.enabled { "" } else { " · Off" },
             ),
-        )
-        .wrapping(iced_core::text::Wrapping::None),
+        ),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
+    let mut chips: Vec<Element<'a, Message>> = Vec::new();
+    if let Some(release) = state.extension_ui.update_available(&record.id) {
+        chips.push(chip_accent(t, format!("Update v{}", release.version)));
+    }
+    if state.extension_ui.corrupt_reason(&record.id).is_some() {
+        chips.push(chip_accent(t, "Corrupt".to_owned()));
+    }
+    if !chips.is_empty() {
+        lines = lines.push(row(chips).spacing(SPACE_XS).align_y(Alignment::Center));
+    }
     let switch = crate::ui::settings::switch_maybe(
         t,
         record.enabled,
@@ -1989,10 +2498,19 @@ fn installed_row<'a>(
             record.id.clone(),
         ))),
     );
-    row![select_area(t, selected, &record.id, lines.into()), switch]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .into()
+    // Switch aligned with the name line, not centred over the
+    // whole row where it drifted between lines.
+    row![
+        select_area(t, selected, &record.id, lines.into()),
+        container(switch).padding(Padding {
+            top: SPACE_MD,
+            right: SPACE_MD,
+            ..Padding::ZERO
+        }),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Start)
+    .into()
 }
 
 fn list_row<'a>(
@@ -2003,10 +2521,10 @@ fn list_row<'a>(
     let manifest = &ext.manifest;
     let selected = state.sidebar.extension_selected.as_deref() == Some(ext.id());
     let lines = column![
-        row![row_name(t, &manifest.name), verified_chip(t, true)]
+        row![row_name(t, &manifest.name, 20), verified_chip(t, true)]
             .spacing(SPACE_XS)
             .align_y(Alignment::Center),
-        hint(
+        meta_line(
             t,
             format!(
                 "v{} · Official{}",
@@ -2019,38 +2537,23 @@ fn list_row<'a>(
                     " · Off"
                 },
             ),
-        )
-        .wrapping(iced_core::text::Wrapping::None),
+        ),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
-    let content = row![lines, switch_for(state, t, ext)]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center);
-    button(container(content).width(Length::Fill))
-        .on_press(Message::Sidebar(SidebarMsg::ExtensionSelected(
-            ext.id().to_owned(),
-        )))
-        .width(Length::Fill)
-        .padding(SPACE_MD)
-        .style(move |_, status| {
-            use iced::widget::button::Status;
-            let hovered = matches!(status, Status::Hovered | Status::Pressed);
-            iced::widget::button::Style {
-                background: if selected {
-                    Some(Background::Color(t.on_raised.selected))
-                } else {
-                    hovered.then_some(Background::Color(t.on_raised.hover))
-                },
-                text_color: t.text,
-                border: Border {
-                    radius: RADIUS_SM.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        })
-        .into()
+    // Same shape as an installed row: the switch beside the
+    // clickable text, never nested inside its button.
+    row![
+        select_area(t, selected, ext.id(), lines.into()),
+        container(switch_for(state, t, ext)).padding(Padding {
+            top: SPACE_MD,
+            right: SPACE_MD,
+            ..Padding::ZERO
+        }),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Start)
+    .into()
 }
 
 /// The selected extension's detail, filling the main area like a
@@ -2063,7 +2566,7 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
             column![
                 hint(
                     t,
-                    "Stores feed the Marketplace tab. Custom stores stay unverified; only the official catalog is fetched.",
+                    "Stores feed the Marketplace tab. Custom store catalogs are fetched and cached for offline browsing, and stay unverified.",
                 ),
                 btn::button(t, "Close detail", btn::Variant::Secondary, btn::Size::Compact)
                     .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
@@ -2097,6 +2600,13 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
     }
     if let Some(entry) = state.extension_ui.market_entry(id) {
         return market_detail(state, t, entry);
+    }
+    // A dev/local install being approved for an id nothing else
+    // lists yet: its detail is the approval itself.
+    if let Some(ExtConfirm::Local { plan, .. }) = &state.sidebar.extension_confirm
+        && plan.manifest.id == id
+    {
+        return local_detail(state, t, plan);
     }
     container(
         column![
@@ -2136,6 +2646,113 @@ fn detail_shell<'a>(
     .into()
 }
 
+/// One-click repair: re-download exactly the installed version
+/// from its own store. Primary when the payload is corrupt (it is
+/// the fix being offered), quiet otherwise (a plain reinstall).
+fn repair_button<'a>(t: &'static Tokens, id: &str, corrupt: bool) -> Element<'a, Message> {
+    btn::button(
+        t,
+        if corrupt {
+            "Repair / reinstall"
+        } else {
+            "Reinstall"
+        },
+        if corrupt {
+            btn::Variant::Primary
+        } else {
+            btn::Variant::Secondary
+        },
+        btn::Size::Compact,
+    )
+    .on_press(Message::Sidebar(SidebarMsg::ExtensionRepairAsked(
+        id.to_owned(),
+    )))
+    .into()
+}
+
+/// The corrupt-payload warning for a detail page: what is wrong,
+/// and that repair restores exactly this version without moving
+/// the pin, the switch or the rollback target.
+fn corrupt_warning<'a>(
+    t: &'static Tokens,
+    record: &InstalledExtension,
+    reason: &str,
+) -> Element<'a, Message> {
+    // A local copy has no store to re-download from: its repair
+    // is installing the folder again, and the warning must say
+    // so instead of promising a store repair that then fails.
+    let repair = if record.source.store_id().is_some() {
+        "Repair re-downloads exactly the installed version from its own store; the pin, switch and rollback target do not move, and any new permission is asked about first."
+    } else {
+        "Install it again from its folder (Dev / local extension in the Installed tab) to repair it; the switch and rollback target do not move, and any new permission is asked about first."
+    };
+    hint(
+        t,
+        format!(
+            "This extension's files are corrupt: {reason}. It stays off its surfaces until repaired. {repair}"
+        ),
+    )
+    .into()
+}
+
+/// The switch label in a detail action bar: the stored choice,
+/// qualified when the extension is nevertheless off its
+/// surfaces (corrupt payload or safe mode), so "Enabled" never
+/// claims a corrupt extension is running.
+fn enabled_label(state: &AppState, record: &InstalledExtension) -> String {
+    if !record.enabled {
+        "Disabled".to_owned()
+    } else if state.extension_ui.corrupt_reason(&record.id).is_some() {
+        "Enabled (off until repaired)".to_owned()
+    } else if state.extension_ui.installed.safe_mode() {
+        "Enabled (safe mode: off)".to_owned()
+    } else {
+        "Enabled".to_owned()
+    }
+}
+
+/// Detail for a dev/local extension awaiting approval: the
+/// manifest as read from the folder, then the approval panel.
+fn local_detail<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    plan: &'a LocalInstallPlan,
+) -> Element<'a, Message> {
+    let manifest = &plan.manifest;
+    let mut body = column![
+        detail_header(
+            t,
+            &manifest.name,
+            Some(false),
+            format!(
+                "v{} · Local (unverified) · {} · by {} · {}",
+                manifest.version,
+                manifest.kind.as_str(),
+                manifest.author,
+                manifest.id,
+            ),
+        ),
+        body_text(t, manifest.description.clone()),
+    ]
+    .spacing(SPACE_MD);
+    if let Some(confirm) = &state.sidebar.extension_confirm {
+        body = body.push(confirm_panel(
+            t,
+            &state.extension_ui,
+            &manifest.name,
+            None,
+            confirm,
+        ));
+    }
+    let permissions: Vec<String> = manifest
+        .permissions
+        .iter()
+        .map(|permission| permission.as_str().to_owned())
+        .collect();
+    body = body.push(permissions_row(t, &permissions));
+    detail_shell(t, body)
+}
+
 /// Detail for an installed record the current catalog no longer
 /// lists: the record is kept, its grant is shown, and uninstall
 /// still works — a catalog change never strands it.
@@ -2169,10 +2786,17 @@ fn record_detail<'a>(
         ),
         hint(
             t,
-            "No longer in the current catalog, so it cannot update or roll back here. The record is kept; uninstalling removes it.",
+            if record.source.store_id().is_some() {
+                "No longer in the current catalog, so it cannot update or roll back here. The record is kept; uninstalling removes it. Repair still tries its own store's catalog for exactly this version."
+            } else {
+                "Installed from a local folder, so it cannot update, roll back or be repaired from a store. Install the folder again to replace it, or uninstall it to install from a store instead."
+            },
         ),
     ]
     .spacing(SPACE_MD);
+    if let Some(reason) = state.extension_ui.corrupt_reason(&record.id) {
+        body = body.push(corrupt_warning(t, record, reason));
+    }
     if let Some(confirm) = confirm {
         body = body.push(confirm_panel(
             t,
@@ -2182,31 +2806,33 @@ fn record_detail<'a>(
             confirm,
         ));
     }
-    body = body.push(
-        row![
-            crate::ui::settings::switch_maybe(
-                t,
-                record.enabled,
-                Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
-                    record.id.clone(),
-                ))),
-            ),
-            body_text(
-                t,
-                if record.enabled {
-                    "Enabled"
-                } else {
-                    "Disabled"
-                }
-                .to_owned(),
-            ),
-            btn::button(t, "Uninstall", btn::Variant::Danger, btn::Size::Compact).on_press(
-                Message::Sidebar(SidebarMsg::ExtensionUninstallAsked(record.id.clone())),
-            ),
-        ]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center),
+    let mut actions: Vec<Element<'a, Message>> = vec![
+        crate::ui::settings::switch_maybe(
+            t,
+            record.enabled,
+            Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
+                record.id.clone(),
+            ))),
+        ),
+        body_text(t, enabled_label(state, record)).into(),
+    ];
+    // Repair re-downloads from the copy's own store; a local
+    // copy has none, so the button would only ever error.
+    if record.source.store_id().is_some() {
+        actions.push(repair_button(
+            t,
+            &record.id,
+            state.extension_ui.corrupt_reason(&record.id).is_some(),
+        ));
+    }
+    actions.push(
+        btn::button(t, "Uninstall", btn::Variant::Danger, btn::Size::Compact)
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionUninstallAsked(
+                record.id.clone(),
+            )))
+            .into(),
     );
+    body = body.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
     body = body.push(permissions_row(t, &permissions));
     detail_shell(t, body)
 }
@@ -2301,42 +2927,77 @@ fn market_detail<'a>(
         .as_ref()
         .filter(|confirm| confirm.extension_id() == Some(entry.id.as_str()));
 
-    let mut body = column![
-        detail_header(
-            t,
-            &entry.name,
-            Some(entry.verified),
-            format!(
-                "{} · {} · by {} · {}",
-                installed.map_or_else(
-                    || latest.map_or_else(String::new, |release| format!("v{}", release.version)),
-                    |record| format!("v{}", record.version),
+    // A local copy wearing a store listing's id is not the store
+    // extension: the header is the installed record (its own
+    // name, never verified), and the store's description is
+    // labelled as the listing's, not presented as this copy's.
+    let local = installed.filter(|record| record.source.store_id().is_none());
+    let mut body = match local {
+        Some(record) => column![
+            detail_header(
+                t,
+                &record.name,
+                Some(false),
+                format!(
+                    "v{} · {} · {} · {}",
+                    record.version,
+                    short_source(&record.source),
+                    record.kind.as_str(),
+                    record.id,
                 ),
-                short_source(&installed.map_or_else(
-                    || {
-                        InstallSource::Store {
-                            store_id: state
-                                .extension_ui
-                                .catalog()
-                                .map_or_else(String::new, |catalog| catalog.store_id.clone()),
-                            store_kind: state.extension_ui.catalog_store_kind(),
-                        }
-                    },
-                    |record| record.source.clone(),
-                )),
-                entry.publisher,
-                entry.id,
             ),
-        ),
-        body_text(t, entry.description.clone()),
-    ]
-    .spacing(SPACE_MD);
+            hint(
+                t,
+                format!(
+                    "Installed from a local folder (unverified). The store listing with this id is \"{}\" by {}: {}",
+                    entry.name, entry.publisher, entry.description
+                ),
+            ),
+        ]
+        .spacing(SPACE_MD),
+        None => column![
+            detail_header(
+                t,
+                &entry.name,
+                Some(entry.verified),
+                format!(
+                    "{} · {} · by {} · {}",
+                    installed.map_or_else(
+                        || latest
+                            .map_or_else(String::new, |release| format!("v{}", release.version)),
+                        |record| format!("v{}", record.version),
+                    ),
+                    short_source(&installed.map_or_else(
+                        || {
+                            state.extension_ui.market_listing(&entry.id).map_or_else(
+                                || InstallSource::Local,
+                                |(store, _, _)| InstallSource::Store {
+                                    store_id: store.id.clone(),
+                                    store_kind: store.kind,
+                                },
+                            )
+                        },
+                        |record| record.source.clone(),
+                    )),
+                    entry.publisher,
+                    entry.id,
+                ),
+            ),
+            body_text(t, entry.description.clone()),
+        ]
+        .spacing(SPACE_MD),
+    };
 
-    if !entry.verified {
+    if local.is_none() && !entry.verified {
         body = body.push(hint(
             t,
             "Unverified publisher — check the permissions below before installing.",
         ));
+    }
+    if let Some(record) = installed
+        && let Some(reason) = state.extension_ui.corrupt_reason(&record.id)
+    {
+        body = body.push(corrupt_warning(t, record, reason));
     }
     if let Some(confirm) = confirm {
         body = body.push(confirm_panel(
@@ -2409,18 +3070,14 @@ fn market_detail<'a>(
                         record.id.clone(),
                     ))),
                 ),
-                body_text(
-                    t,
-                    if record.enabled {
-                        "Enabled"
-                    } else {
-                        "Disabled"
-                    }
-                    .to_owned(),
-                )
-                .into(),
-                pin_button(t, &entry.id, record.is_pinned()),
+                body_text(t, enabled_label(state, record)).into(),
             ];
+            // A pin only blocks store auto-updates; a local copy
+            // never auto-updates, so pinning it is meaningless —
+            // but an existing pin stays releasable here.
+            if record.source.store_id().is_some() || record.is_pinned() {
+                actions.push(pin_button(t, &entry.id, record.is_pinned()));
+            }
             if let Some(release) = state.extension_ui.update_available(&entry.id) {
                 actions.push(
                     btn::button(
@@ -2440,8 +3097,8 @@ fn market_detail<'a>(
             // would rewrite the recorded source.
             let same_store = state
                 .extension_ui
-                .catalog()
-                .is_some_and(|catalog| record.source.store_id() == Some(catalog.store_id.as_str()));
+                .market_listing(&entry.id)
+                .is_some_and(|(store, _, _)| record.source.store_id() == Some(store.id.as_str()));
             if let Some(previous) = record.previous_version.filter(|_| same_store) {
                 actions.push(
                     btn::button(
@@ -2456,6 +3113,16 @@ fn market_detail<'a>(
                     .into(),
                 );
             }
+            // Repair re-downloads from the copy's own store; a
+            // local copy has none, so the button would only
+            // ever error (its repair is the folder again).
+            if record.source.store_id().is_some() {
+                actions.push(repair_button(
+                    t,
+                    &entry.id,
+                    state.extension_ui.corrupt_reason(&entry.id).is_some(),
+                ));
+            }
             actions.push(
                 btn::button(t, "Uninstall", btn::Variant::Danger, btn::Size::Compact)
                     .on_press(Message::Sidebar(SidebarMsg::ExtensionUninstallAsked(
@@ -2464,13 +3131,31 @@ fn market_detail<'a>(
                     .into(),
             );
             body = body.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
-            if record.previous_version.is_some() && !same_store {
+            // Said whenever the copy is not from this listing's
+            // store — not only when a rollback target exists, or
+            // a local copy with no previous version silently
+            // lacks update/rollback with no reason given.
+            if !same_store {
+                // Two different reasons, two different ways out:
+                // a local copy switches by uninstalling, while a
+                // store copy whose own store is disabled/removed
+                // (or no longer lists it) is managed by
+                // re-enabling that store — uninstalling it to
+                // reinstall from this listing is the last resort,
+                // not the instruction.
                 body = body.push(hint(
                     t,
-                    format!(
-                        "Installed from {}, so update and rollback are not offered here. Uninstall first to install it from this store.",
-                        state.extension_ui.record_source_label(record)
-                    ),
+                    if record.source.store_id().is_some() {
+                        format!(
+                            "Installed from {}, whose catalog is not available here (the store is disabled, removed, or no longer lists this extension), so update and rollback are not offered here. Re-enable the store under the Stores tab to manage it there.",
+                            state.extension_ui.record_source_label(record)
+                        )
+                    } else {
+                        format!(
+                            "Installed from {}, so update and rollback are not offered here. Uninstall first to install it from this store.",
+                            state.extension_ui.record_source_label(record)
+                        )
+                    },
                 ));
             }
         }
@@ -2551,6 +3236,10 @@ fn confirm_panel<'a>(
                         format!("Change {} to v{}?", plan.name, plan.version),
                         format!("Change to v{}", plan.version),
                     ),
+                    InstallAction::Repair => (
+                        format!("Repair {} v{}?", plan.name, plan.version),
+                        format!("Repair v{}", plan.version),
+                    ),
                 }
             };
             let (added, removed) = permission_diff(shown_record.as_deref(), plan);
@@ -2568,10 +3257,15 @@ fn confirm_panel<'a>(
                 }),
                 plan.version,
             );
-            if plan.current_version.is_some() {
+            if plan.action == InstallAction::Repair {
+                detail.push_str(
+                    " Repair re-downloads exactly the installed version to replace its files; the version, pin, switch and rollback target do not move.",
+                );
+            } else if plan.current_version.is_some() {
                 detail.push_str(" The version you leave is kept as the rollback target.");
             }
-            if let Some(record) = shown_record.as_deref()
+            if plan.action != InstallAction::Repair
+                && let Some(record) = shown_record.as_deref()
                 && record.pinned_version.is_some()
             {
                 detail.push_str(" It is pinned; confirming moves the pin to the new version.");
@@ -2605,6 +3299,64 @@ fn confirm_panel<'a>(
             "Uninstall".to_owned(),
             true,
         ),
+        ExtConfirm::Local {
+            plan,
+            source_dir,
+            shown_record,
+        } => {
+            let manifest = &plan.manifest;
+            let title = match plan.action {
+                InstallAction::Install => {
+                    format!(
+                        "Install {} v{} from a local folder?",
+                        manifest.name, manifest.version
+                    )
+                }
+                InstallAction::Update => {
+                    format!(
+                        "Update {} to v{} from a local folder?",
+                        manifest.name, manifest.version
+                    )
+                }
+                _ => format!(
+                    "Replace {} with v{} from a local folder?",
+                    manifest.name, manifest.version
+                ),
+            };
+            let added: Vec<String> = spellings(&plan.added_permissions);
+            let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
+                record
+                    .granted_permissions
+                    .iter()
+                    .filter(|permission| !plan.permissions.contains(permission))
+                    .map(|permission| permission.as_str().to_owned())
+                    .collect()
+            });
+            let mut detail = format!(
+                "From {} · local folder, unverified · {} extension · by {} · license {}. Confirming copies the folder into the extensions directory and grants exactly the permissions below; the source folder itself is not modified. If the folder or the installed record changes before you confirm, you will be asked again.",
+                source_dir.display(),
+                manifest.kind.as_str(),
+                manifest.author,
+                manifest.license,
+            );
+            if let (Some(current), Some(source)) =
+                (plan.current_version, plan.current_source.as_ref())
+            {
+                detail.push_str(&format!(
+                    " This overrides the installed v{current} from {}; afterwards it is labelled Local and will not update or roll back from a store — uninstall it to install from a store again.",
+                    ui.install_source_label(source)
+                ));
+            }
+            (
+                title,
+                detail,
+                spellings(&plan.permissions),
+                added,
+                removed,
+                "Install from folder".to_owned(),
+                false,
+            )
+        }
         ExtConfirm::BuiltinGrant {
             name: grant_name,
             version,
@@ -2858,7 +3610,7 @@ mod tests {
 
     #[test]
     fn stores_are_the_core_registry_and_add_store_is_strict_https() {
-        let mut ui = test_ui();
+        let mut ui = ExtUiState::default();
         assert!(ui.is_default());
         assert_eq!(ui.stores.stores().len(), 1);
         assert!(ui.stores.stores()[0].is_official());
@@ -2900,6 +3652,7 @@ mod tests {
                 .is_err()
         );
 
+        ui.catalogs.put(fixture_catalog());
         // The official store cannot be removed, only disabled;
         // disabling it empties the marketplace, enabling restores.
         assert!(
@@ -3039,6 +3792,45 @@ mod tests {
     }
 
     #[test]
+    fn failed_download_rolls_back_the_applied_record() {
+        let mut ui = test_ui();
+        let id = "dev.nyawit.theme-sawit-senja";
+        // Fresh install: applied, download fails, record removed.
+        let plan = ui
+            .prepare_install(id, Some(Version::new(1, 0, 0)))
+            .expect("prepare");
+        apply(&mut ui, &plan, false).expect("applied");
+        let applied = ui.installed(id).cloned().expect("record");
+        assert!(ui.rollback_failed_download(id, &applied, None));
+        assert!(ui.installed(id).is_none(), "no record without payload");
+
+        // Update: applied, download fails, previous record back.
+        let plan = ui
+            .prepare_install(id, Some(Version::new(1, 0, 0)))
+            .expect("prepare again");
+        apply(&mut ui, &plan, false).expect("installed 1.0.0");
+        let previous = ui.installed(id).cloned().expect("record");
+        let plan = ui.prepare_install(id, None).expect("prepare update");
+        apply(&mut ui, &plan, false).expect("applied update");
+        let applied = ui.installed(id).cloned().expect("record");
+        assert_eq!(applied.version, Version::new(2, 0, 0));
+        assert!(ui.rollback_failed_download(id, &applied, Some(previous.clone())));
+        assert_eq!(ui.installed(id), Some(&previous));
+
+        // Changed meanwhile (switched off during the download):
+        // the newer choice stands, nothing is rolled back.
+        let plan = ui.prepare_install(id, None).expect("prepare update again");
+        apply(&mut ui, &plan, false).expect("applied update again");
+        let applied = ui.installed(id).cloned().expect("record");
+        ui.set_installed_enabled(id, false)
+            .expect("toggle meanwhile");
+        assert!(!ui.rollback_failed_download(id, &applied, Some(previous)));
+        let record = ui.installed(id).expect("record kept");
+        assert_eq!(record.version, Version::new(2, 0, 0));
+        assert!(!record.enabled);
+    }
+
+    #[test]
     fn installed_records_survive_catalog_changes_and_sanitizing() {
         let mut ui = test_ui();
         let id = "dev.nyawit.theme-sawit-senja";
@@ -3089,6 +3881,7 @@ mod tests {
             catalogs: CatalogCache::new(),
             installed,
             catalog_status: CatalogStatus::NotLoaded,
+            ..ExtUiState::default()
         }
         .sanitized();
         assert_eq!(restored.stores.stores().len(), 2);
@@ -3203,7 +3996,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sample_catalog_is_never_frozen_into_the_session() {
+    fn the_catalog_cache_persists_for_offline_browsing_and_revalidates() {
         let mut ui = test_ui();
         let plan = ui
             .prepare_install("acme.importer-postman-plus", None)
@@ -3211,24 +4004,127 @@ mod tests {
         apply(&mut ui, &plan, false).expect("installed");
         let json = serde_json::to_string(&ui).expect("serialise");
         assert!(
-            !json.contains("catalogs") && !json.contains("theme-sawit-senja"),
-            "the sample catalog is not persisted: {json}"
+            json.contains("catalogs") && json.contains("theme-sawit-senja"),
+            "the fetched catalog cache is persisted: {json}"
         );
 
-        // A session written by a build that did persist it — here
-        // with the catalog emptied and a listing renamed — still
-        // gets this build's sample, and keeps its install.
-        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
-        value["catalogs"] = serde_json::json!({"catalogs": [{
-            "store_id": "nyawit-official",
-            "extensions": []
-        }]});
-        let restored: ExtUiState = serde_json::from_value(value).expect("old session loads");
+        // Restored offline: the marketplace offers the cached
+        // catalog, marked Cached so opening the panel refreshes
+        // it instead of freezing it forever.
+        let restored: ExtUiState = serde_json::from_str(&json).expect("restore");
+        assert_eq!(restored.catalog_status, CatalogStatus::Cached);
         assert!(
-            restored.catalog().is_none(),
-            "catalog is fetched from the registry, never frozen in the session"
+            restored
+                .market_entry("acme.importer-postman-plus")
+                .is_some()
         );
         assert!(restored.installed("acme.importer-postman-plus").is_some());
+        assert_eq!(restored.catalogs, ui.catalogs);
+
+        // A hand-edited cache that no longer validates at its
+        // store's bar (here: an unsigned official catalog) is
+        // dropped on load, never offered; the install survives.
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        value["catalogs"]["catalogs"][0]["extensions"][0]["versions"][0]
+            .as_object_mut()
+            .expect("release object")
+            .remove("signature");
+        let restored: ExtUiState = serde_json::from_value(value).expect("tampered loads");
+        assert!(
+            restored.catalog().is_none(),
+            "a forged cached catalog is dropped, not frozen in"
+        );
+        assert!(restored.installed("acme.importer-postman-plus").is_some());
+
+        // A catalog cached for a store that no longer exists is
+        // dropped too.
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        value["catalogs"]["catalogs"][0]["store_id"] = serde_json::json!("toko-hilang");
+        let restored: ExtUiState = serde_json::from_value(value).expect("loads");
+        assert!(restored.offered_catalogs().is_empty());
+
+        // A fetch timestamp in the future (clock skew, hand
+        // edit) must not freeze the cache: the stamp is dropped
+        // on load, so the next fetched catalog replaces it
+        // instead of reading as older than the cache forever.
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        value["catalogs"]["catalogs"][0]["fetched_at_unix"] = serde_json::json!(u64::MAX - 1);
+        let mut restored: ExtUiState = serde_json::from_value(value).expect("loads");
+        assert_eq!(
+            restored
+                .catalog()
+                .expect("cached catalog offered")
+                .fetched_at_unix,
+            None,
+            "the future stamp is dropped, not honoured"
+        );
+        let mut fresh = fixture_catalog();
+        fresh.fetched_at_unix = Some(1_700_000_000);
+        assert!(
+            restored.catalogs.put(fresh),
+            "a freshly fetched catalog replaces the future-stamped cache"
+        );
+    }
+
+    #[test]
+    fn custom_store_listings_offer_without_shadowing_official() {
+        let mut ui = test_ui();
+        let store_id = ui
+            .add_store("Toko Saya", "https://example.com/toko")
+            .expect("custom store");
+        // The custom catalog lists a new id and tries to shadow
+        // an official id with a different name.
+        let mut custom = fixture_catalog();
+        custom.store_id = store_id.clone();
+        custom
+            .extensions
+            .retain(|entry| entry.id == "acme.importer-postman-plus");
+        custom.extensions[0].name = "Importer Palsu".to_owned();
+        custom.extensions[0].verified = false;
+        let mut mine = custom.extensions[0].clone();
+        mine.id = "saya.tema-sendiri".to_owned();
+        mine.name = "Tema Sendiri".to_owned();
+        custom.extensions.push(mine);
+        ui.catalogs.put(custom);
+
+        // The new id is offered from the custom store and
+        // installs with that store as its recorded source.
+        let (store, _, entry) = ui.market_listing("saya.tema-sendiri").expect("listed");
+        assert_eq!(store.id, store_id);
+        assert_eq!(entry.name, "Tema Sendiri");
+        let plan = ui
+            .prepare_install("saya.tema-sendiri", None)
+            .expect("prepare");
+        assert_eq!(plan.source.store_id(), Some(store_id.as_str()));
+        apply(&mut ui, &plan, false).expect("installed from custom store");
+        assert_eq!(
+            ui.installed("saya.tema-sendiri")
+                .expect("record")
+                .source
+                .store_id(),
+            Some(store_id.as_str())
+        );
+
+        // The shadowed id still resolves to the official
+        // listing, and appears once in the marketplace.
+        let (store, _, entry) = ui
+            .market_listing("acme.importer-postman-plus")
+            .expect("official listing wins");
+        assert!(store.is_official());
+        assert_ne!(entry.name, "Importer Palsu");
+        assert_eq!(
+            ui.market_listings()
+                .iter()
+                .filter(|(_, entry)| entry.id == "acme.importer-postman-plus")
+                .count(),
+            1
+        );
+
+        // Disabling the custom store withdraws its listings;
+        // the install from it stays.
+        ui.set_store_enabled(&store_id, false).expect("disable");
+        assert!(ui.market_entry("saya.tema-sendiri").is_none());
+        assert!(ui.installed("saya.tema-sendiri").is_some());
     }
 
     #[test]
@@ -3810,5 +4706,36 @@ mod tests {
         overrides.clear();
         sync_example_auth_maps(&mut overrides, &mut grants, None);
         assert!(overrides.is_empty());
+    }
+    #[test]
+    fn repair_and_auto_update_state_persist() {
+        let mut ui = test_ui();
+        let id = "dev.nyawit.theme-sawit-senja";
+        let plan = ui
+            .prepare_install(id, Some(Version::new(1, 0, 0)))
+            .expect("prepare v1");
+        apply(&mut ui, &plan, false).expect("installed");
+        // Repair targets exactly the installed version even
+        // though v2 exists; the sweep offers v2 unattended.
+        let repair = ui.prepare_repair(id).expect("prepare repair");
+        assert_eq!(repair.action, InstallAction::Repair);
+        assert_eq!(repair.version, Version::new(1, 0, 0));
+        let sweep = ui.auto_update_sweep().expect("sweep");
+        assert_eq!(sweep.plans.len(), 1);
+        assert_eq!(sweep.plans[0].version, Version::new(2, 0, 0));
+
+        ui.auto_update_last_check_unix = Some(1_700_000_000);
+        ui.notified_updates
+            .insert((id.to_owned(), Version::new(2, 0, 0)));
+        assert!(!ui.is_default());
+        let json = serde_json::to_string(&ui).expect("serialise");
+        let restored: ExtUiState = serde_json::from_str(&json).expect("restore");
+        assert_eq!(restored.auto_update_last_check_unix, Some(1_700_000_000));
+        assert_eq!(
+            restored.notified_updates, ui.notified_updates,
+            "notified versions survive restart, so they are not announced again"
+        );
+        assert!(restored.corrupt.is_empty(), "health is re-read from disk");
+        assert!(restored.maintenance_in_flight.is_empty());
     }
 }

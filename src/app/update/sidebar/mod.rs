@@ -16,6 +16,7 @@ pub(in crate::app) use collection_menu::refresh_collection_files;
 pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use environments::save as save_environment;
 pub(crate) use extensions::apply_data_extensions;
+pub(crate) use extensions::auto_update_task as extensions_auto_update_task;
 pub(crate) use extensions::defaults_task as extensions_defaults_task;
 pub(in crate::app) use tree::finish_rename;
 pub(super) use tree::{NEW_COLLECTION, new_collection};
@@ -56,10 +57,18 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionStoreToggled(_)
         | SidebarMsg::ExtensionDetailClosed
         | SidebarMsg::ExtensionNoticeDismissed
-        | SidebarMsg::ExtensionCatalogReady(_)
+        | SidebarMsg::ExtensionStoreCatalogsReady(_)
+        | SidebarMsg::ExtensionLocalPathChanged(_)
+        | SidebarMsg::ExtensionLocalPickAsked
+        | SidebarMsg::ExtensionLocalFolderPicked(_)
+        | SidebarMsg::ExtensionLocalInstallAsked
         | SidebarMsg::ExtensionDefaultsReady(_)
         | SidebarMsg::ExtensionDownloadReady(_)
-        | SidebarMsg::ExtensionSafeModeToggled => return extensions::handle(state, msg),
+        | SidebarMsg::ExtensionSafeModeToggled
+        | SidebarMsg::ExtensionRepairAsked(_)
+        | SidebarMsg::ExtensionAutoUpdateTick
+        | SidebarMsg::ExtensionAutoUpdateCatalogReady(_)
+        | SidebarMsg::ExtensionMaintenanceReady(_) => return extensions::handle(state, msg),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
         SidebarMsg::HistoryPruned(days) => history::prune(state, days),
         SidebarMsg::DeleteAsked(_)

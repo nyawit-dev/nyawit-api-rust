@@ -454,6 +454,7 @@ async fn send_with_challenge(
     deadline: Instant,
     cancel: &nyawit_core::run::TransferCancel,
 ) -> Result<reqwest::Response, SendError> {
+    const CHALLENGE_DRAIN_LIMIT: u64 = 64 * 1024;
     let retry = request.try_clone();
     let body: Vec<u8> = request
         .body()
@@ -526,7 +527,6 @@ async fn send_with_challenge(
     // multi-gigabyte body must not be buffered (or read forever)
     // just to answer it. Past the cap the response is dropped and
     // the answer goes on a fresh connection.
-    const CHALLENGE_DRAIN_LIMIT: u64 = 64 * 1024;
     let mut drained = 0u64;
     loop {
         if cancel.is_cancelled() {

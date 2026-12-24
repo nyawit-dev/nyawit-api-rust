@@ -145,14 +145,13 @@ fn url_field<'a>(
         .size(TEXT_MD)
         .padding(padding)
         .width(Length::Fill)
-        .style(move |_, status| text_input::Style {
+        .style(move |_, _status| text_input::Style {
             background: Background::Color(Color::TRANSPARENT),
             border: Border::default(),
             icon: t.text_muted,
             placeholder: t.text_subtle,
             value: t.text,
             selection: field::selection(t),
-            ..field::cell(t, status)
         });
     if !tab.is_websocket() && !tab.is_sse() && !tab.is_grpc() && !tab.url.trim().is_empty() {
         input = input.on_submit(Message::Request(RequestMsg::Send));

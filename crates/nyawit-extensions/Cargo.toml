@@ -20,6 +20,10 @@ rustls.workspace = true
 flate2.workspace = true
 tar.workspace = true
 sha2.workspace = true
+base64.workspace = true
+# Ed25519 signature verification for downloaded packages. Already
+# in the workspace lockfile (rustls pulls it); verify-only use.
+ring = "0.17"
 # Core-wasm guest host only: no WASI, no component model, and no `wat`:
 # production accepts binary modules only (the host also checks the
 # `\0asm` magic, so WAT text is rejected even if a future dependency
