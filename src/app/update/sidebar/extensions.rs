@@ -1718,7 +1718,7 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                         healthy,
                     );
                 }
-                // Theme/icon switches paint immediately. A pack
+                // Theme/icon/component switches paint immediately. A pack
                 // that cannot load (not downloaded yet, invalid
                 // payload) reverts its switch instead of reading
                 // Enabled while doing nothing.
@@ -1726,9 +1726,28 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                     record.kind,
                     nyawit_extensions::ExtensionKind::Theme
                         | nyawit_extensions::ExtensionKind::Icons
+                        | nyawit_extensions::ExtensionKind::Component
                 )
                 .then(|| apply_data_extensions(state, enabled.then_some(id)))
                 .flatten();
+                if !enabled {
+                    if state
+                        .sidebar
+                        .extension_workspace_view
+                        .as_ref()
+                        .is_some_and(|(eid, _, _)| eid == id)
+                    {
+                        state.sidebar.extension_workspace_view = None;
+                    }
+                    if state
+                        .sidebar
+                        .extension_ui_panel
+                        .as_ref()
+                        .is_some_and(|(eid, _, _)| eid == id)
+                    {
+                        state.sidebar.extension_ui_panel = None;
+                    }
+                }
                 match problem {
                     Some(problem) => {
                         let _ = state.extension_ui.set_installed_enabled(id, false);
@@ -2555,14 +2574,31 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                         // stops signing at once.
                         state.extension_enabled.insert(record.id.clone(), false);
                         state.extension_grants.remove(&record.id);
-                        // Uninstalling the active theme/icon pack
+                        // Uninstalling the active theme/icon/component pack
                         // returns those surfaces to the built-ins.
                         if matches!(
                             record.kind,
                             nyawit_extensions::ExtensionKind::Theme
                                 | nyawit_extensions::ExtensionKind::Icons
+                                | nyawit_extensions::ExtensionKind::Component
                         ) {
                             let _ = apply_data_extensions(state, None);
+                        }
+                        if state
+                            .sidebar
+                            .extension_workspace_view
+                            .as_ref()
+                            .is_some_and(|(eid, _, _)| eid == &record.id)
+                        {
+                            state.sidebar.extension_workspace_view = None;
+                        }
+                        if state
+                            .sidebar
+                            .extension_ui_panel
+                            .as_ref()
+                            .is_some_and(|(eid, _, _)| eid == &record.id)
+                        {
+                            state.sidebar.extension_ui_panel = None;
                         }
                         // Remove the payload and isolated KV storage on uninstall.
                         let _ = nyawit_extensions::ExtensionStorage::wipe_extension(
