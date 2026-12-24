@@ -698,7 +698,54 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
         crate::ui::icons::clear_extension_icons();
     }
 
+    refresh_component_slots(state);
     problem
+}
+
+/// Populate the 4 approved chrome slots (`sidebar.footer`, `request.banner`,
+/// `response.header`, `status.badge`) from active `component` extensions.
+pub(crate) fn refresh_component_slots(state: &mut AppState) {
+    let dir = state.data_dir.join("extensions");
+    state.sidebar.extension_component_slots.clear();
+    let active = state.active_component_extensions();
+    for (id, granted) in active {
+        let Ok(manifest) = nyawit_extensions::Manifest::from_path(&dir.join(&id).join("extension.toml"))
+        else {
+            continue;
+        };
+        let declared_slots: Vec<String> = manifest
+            .views
+            .iter()
+            .filter(|v| {
+                crate::ui::sidebar::ext_ui_renderer::is_overridable_slot(&v.location)
+                    || crate::ui::sidebar::ext_ui_renderer::is_overridable_slot(&v.id)
+            })
+            .map(|v| {
+                if crate::ui::sidebar::ext_ui_renderer::is_overridable_slot(&v.location) {
+                    v.location.clone()
+                } else {
+                    v.id.clone()
+                }
+            })
+            .collect();
+        if declared_slots.is_empty() {
+            continue;
+        }
+        let Ok(ext) = nyawit_extensions::load_component_from_dir(&dir, &id, &granted) else {
+            continue;
+        };
+        for slot in declared_slots {
+            if state.sidebar.extension_component_slots.contains_key(&slot) {
+                continue;
+            }
+            if let Ok(tree) = ext.render_component(&slot, "{}") {
+                state
+                    .sidebar
+                    .extension_component_slots
+                    .insert(slot, (id.clone(), tree));
+            }
+        }
+    }
 }
 
 /// Enabled records of `kind`, in the order they should win:
@@ -870,6 +917,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 return iced::Task::none();
             };
             let ext_dir = state.data_dir.join("extensions");
+            let mut vars = nyawit_extensions::Variables::new();
+            crate::app::request_ops::inject_extension_settings(
+                &mut vars,
+                state.extension_ui.settings_values.get(&extension_id),
+            );
             return iced::Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
@@ -877,7 +929,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                             nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
                                 .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
                         let tree = ext
-                            .render_view(&view_id, &nyawit_extensions::Variables::new())
+                            .render_view(&view_id, &vars)
                             .map_err(|e| format!("UI render_view failed: {e}"))?;
                         Ok((extension_id, view_id, tree))
                     })
@@ -903,6 +955,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 return iced::Task::none();
             };
             let ext_dir = state.data_dir.join("extensions");
+            let mut vars = nyawit_extensions::Variables::new();
+            crate::app::request_ops::inject_extension_settings(
+                &mut vars,
+                state.extension_ui.settings_values.get(&extension_id),
+            );
             return iced::Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
@@ -914,10 +971,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                             action_id,
                             payload: None,
                         };
-                        match ext.on_ui_event(&event, &nyawit_extensions::Variables::new()) {
+                        match ext.on_ui_event(&event, &vars) {
                             Ok(Some(tree)) => Ok((extension_id, view_id, tree)),
                             Ok(None) => ext
-                                .render_view(&view_id, &nyawit_extensions::Variables::new())
+                                .render_view(&view_id, &vars)
                                 .map(|tree| (extension_id, view_id, tree))
                                 .map_err(|e| format!("UI render_view failed: {e}")),
                             Err(e) => Err(format!("UI on_ui_event failed: {e}")),
@@ -1146,12 +1203,55 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 state.extension_ui.request_auth_override.remove(&request_key);
             }
         },
+        SidebarMsg::ExtensionAllowlistChanged {
+            extension_id,
+            raw_hosts,
+        } => {
+            let hosts: Vec<String> = raw_hosts
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if hosts.is_empty() {
+                state.extension_ui.http_allowlist.remove(&extension_id);
+            } else {
+                state
+                    .extension_ui
+                    .http_allowlist
+                    .insert(extension_id, hosts);
+            }
+        }
+        SidebarMsg::ExtensionAllowedCollectionsChanged {
+            extension_id,
+            raw_collections,
+        } => {
+            let cols: Vec<String> = raw_collections
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if cols.is_empty() {
+                state.extension_ui.allowed_collections.remove(&extension_id);
+            } else {
+                state
+                    .extension_ui
+                    .allowed_collections
+                    .insert(extension_id, cols);
+            }
+        }
         SidebarMsg::ExtensionLocalPollTick => {
-            if let Some((ext_id, watcher)) = state.sidebar.extension_dev_watcher.as_mut()
-                && watcher.poll_changed()
-            {
-                let msg = format!("Dev extension {ext_id} changed on disk.");
-                notice(state, msg);
+            let changed_id = state
+                .sidebar
+                .extension_dev_watcher
+                .as_mut()
+                .and_then(|(ext_id, watcher)| watcher.poll_changed().then(|| ext_id.clone()));
+            if let Some(ext_id) = changed_id {
+                nyawit_extensions::record_extension_success(&ext_id);
+                let _ = apply_data_extensions(state, Some(&ext_id));
+                notice(
+                    state,
+                    format!("Dev extension {ext_id} reloaded after disk change."),
+                );
             }
         }
         SidebarMsg::ExtensionStoreToggled(id) => {
@@ -1632,6 +1732,12 @@ fn start_maintenance(
         .store_id()
         .and_then(|sid| state.extension_ui.store(sid))
         .and_then(|s| s.pinned_public_key.clone());
+    let revoked_keys: Vec<String> = plan
+        .source
+        .store_id()
+        .and_then(|sid| state.extension_ui.catalogs.get(sid))
+        .map(|c| c.revoked_keys().to_vec())
+        .unwrap_or_default();
     iced::Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -1641,7 +1747,7 @@ fn start_maintenance(
                     &dir,
                     &plan,
                     pinned_key.as_deref(),
-                    &[],
+                    &revoked_keys,
                     false,
                 )
                     .map(|_manifest| (id.clone(), name.clone(), verb.clone()))
@@ -2045,6 +2151,12 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             .store_id()
                             .and_then(|sid| state.extension_ui.store(sid))
                             .and_then(|s| s.pinned_public_key.clone());
+                        let revoked_keys: Vec<String> = plan
+                            .source
+                            .store_id()
+                            .and_then(|sid| state.extension_ui.catalogs.get(sid))
+                            .map(|c| c.revoked_keys().to_vec())
+                            .unwrap_or_default();
                         let prefer_offline = rollback;
                         let name = name.clone();
                         let failure = ExtensionDownloadFailure {
@@ -2063,7 +2175,7 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                         &dir,
                                         &plan,
                                         pinned_key.as_deref(),
-                                        &[],
+                                        &revoked_keys,
                                         prefer_offline,
                                     )
                                         .map(|_manifest| (plan.id.clone(), name.clone()))
@@ -2197,8 +2309,11 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                         ) {
                             let _ = apply_data_extensions(state, None);
                         }
-                        // Remove the payload too: an uninstalled
-                        // extension leaves no code on disk.
+                        // Remove the payload and isolated KV storage on uninstall.
+                        let _ = nyawit_extensions::ExtensionStorage::wipe_extension(
+                            &state.data_dir.join("extension-storage"),
+                            &record.id,
+                        );
                         let payload = state.data_dir.join("extensions").join(&record.id);
                         let payload_error = if payload.exists() {
                             std::fs::remove_dir_all(&payload).err()
@@ -2376,6 +2491,10 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                 .flatten();
                                 state.sidebar.extension_tab = ExtTab::Installed;
                                 state.sidebar.extension_selected = Some(id.clone());
+                                state.sidebar.extension_dev_watcher = Some((
+                                    id.clone(),
+                                    nyawit_extensions::DevWatcher::new(source_dir.clone()),
+                                ));
                                 match problem {
                                     Some(problem) => {
                                         let _ =

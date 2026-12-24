@@ -406,6 +406,16 @@ pub enum SidebarMsg {
         request_key: String,
         selection: Option<String>,
     },
+    /// Update comma-separated domain allowlist for a v0.3 `network` extension.
+    ExtensionAllowlistChanged {
+        extension_id: String,
+        raw_hosts: String,
+    },
+    /// Update comma-separated scoped collection ids for a v0.3 extension.
+    ExtensionAllowedCollectionsChanged {
+        extension_id: String,
+        raw_collections: String,
+    },
     /// Poll a watched local dev extension folder for changes (`DevWatcher`).
     ExtensionLocalPollTick,
     /// Add the custom store from the form.

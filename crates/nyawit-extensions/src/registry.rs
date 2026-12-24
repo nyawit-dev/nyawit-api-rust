@@ -120,10 +120,36 @@ pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
             versions,
         });
     }
+    let trust = crate::trust::CatalogTrustMetadata {
+        schema_version: root
+            .get("schema-version")
+            .or_else(|| root.get("schema_version"))
+            .and_then(serde_json::Value::as_u64)
+            .map_or(crate::trust::CATALOG_SCHEMA_VERSION, |v| {
+                u32::try_from(v).unwrap_or(u32::MAX)
+            }),
+        expires_at_unix: root
+            .get("expires-at-unix")
+            .or_else(|| root.get("expires_at_unix"))
+            .and_then(serde_json::Value::as_u64),
+        revoked_keys: root
+            .get("revoked-keys")
+            .or_else(|| root.get("revoked_keys"))
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    trust.validate_schema()?;
     let catalog = Catalog {
         store_id: store.id.clone(),
         fetched_at_unix: Some(now_unix()),
         extensions,
+        trust,
     };
     catalog.validate(store)?;
     Ok(catalog)

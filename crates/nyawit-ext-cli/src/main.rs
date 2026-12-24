@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use base64::Engine as _;
 use nyawit_extensions::{ExtensionKind, Manifest};
 use ring::rand::SystemRandom;
-use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
+use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use sha2::{Digest, Sha256};
 
 const USAGE: &str = "\
@@ -478,6 +478,7 @@ fn sign_file(file_path: &Path, key_path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ring::signature::{ED25519, UnparsedPublicKey};
 
     #[test]
     fn ed25519_keygen_and_sign_verify_round_trip() {

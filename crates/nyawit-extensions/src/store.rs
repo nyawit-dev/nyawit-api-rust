@@ -844,9 +844,21 @@ pub struct Catalog {
     pub fetched_at_unix: Option<u64>,
     /// Every extension the store offers.
     pub extensions: Vec<CatalogExtension>,
+    /// Trust metadata (`schema_version`, `expires_at_unix`, `revoked_keys`).
+    #[serde(default)]
+    pub trust: crate::trust::CatalogTrustMetadata,
 }
 
 impl Catalog {
+    /// Whether this catalog's expiry timestamp has passed.
+    pub fn is_stale(&self, now_unix: u64) -> bool {
+        self.trust.is_stale(now_unix)
+    }
+
+    /// Revoked signing key ids published by this catalog.
+    pub fn revoked_keys(&self) -> &[String] {
+        &self.trust.revoked_keys
+    }
     /// Parse and validate catalog JSON fetched from `store`. The
     /// store decides the integrity bar: official-store releases must
     /// be signed, custom-store releases need a checksum and a valid
@@ -1038,6 +1050,7 @@ pub(crate) mod tests {
             store_id: store.id.clone(),
             fetched_at_unix: Some(1_700_000_000),
             extensions: vec![catalog_extension()],
+            trust: crate::trust::CatalogTrustMetadata::default(),
         }
     }
 

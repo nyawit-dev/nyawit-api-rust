@@ -206,11 +206,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         .collect(),
                     body: response.body.clone(),
                 };
-                match crate::app::request_ops::apply_transform_and_validate_response(
+                match crate::app::request_ops::apply_transform_and_validate_response_with_settings(
                     &ext_dir,
                     &active_transforms,
                     ext_resp,
                     scoped_env,
+                    Some(&state.extension_ui.settings_values),
                 ) {
                     Ok((transformed, assertions)) => {
                         response.status = transformed.status;

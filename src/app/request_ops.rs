@@ -506,33 +506,53 @@ pub(crate) fn apply_transform_request_extensions(
     Ok(())
 }
 
+/// Inject non-secret extension `[[settings]]` values as `setting.<key>`
+/// entries into the guest `Variables` map.
+pub(crate) fn inject_extension_settings(
+    variables: &mut nyawit_extensions::Variables,
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) {
+    let Some(settings) = settings else {
+        return;
+    };
+    for (key, value) in settings {
+        if nyawit_core::secrets::is_credential_name(key) {
+            continue;
+        }
+        variables.insert(format!("setting.{key}"), value.clone());
+    }
+}
+
 /// Apply every active `transform` extension's `transform_response` and
 /// `validate` hooks to a received HTTP response, returning the transformed
 /// response paired with custom assertion results.
-pub(crate) fn apply_transform_and_validate_response(
+pub(crate) fn apply_transform_and_validate_response_with_settings(
     extensions_dir: &std::path::Path,
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     mut response: nyawit_extensions::HttpResponse,
     scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 ) -> Result<(nyawit_extensions::HttpResponse, Vec<nyawit_extensions::AssertionResult>), String> {
     if active.is_empty() {
         return Ok((response, Vec::new()));
     }
-    let mut variables = nyawit_extensions::Variables::new();
+    let mut base_variables = nyawit_extensions::Variables::new();
     if let Some(env) = scoped_env {
         for (name, value) in &env.variables {
             if env.var_secret(name)
                 || !env.var_enabled(name)
                 || nyawit_core::secrets::is_credential_name(name)
             {
-                variables.mark_secret(name.clone());
+                base_variables.mark_secret(name.clone());
             } else {
-                variables.insert(name.clone(), value.clone());
+                base_variables.insert(name.clone(), value.clone());
             }
         }
     }
     let mut assertions = Vec::new();
     for (id, granted) in active {
+        let mut variables = base_variables.clone();
+        inject_extension_settings(&mut variables, ext_settings.and_then(|m| m.get(id)));
         let ext = match nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted) {
             Ok(ext) => ext,
             Err(e) => {
@@ -597,6 +617,16 @@ pub(crate) fn apply_auth_extensions_to_request(
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
 ) -> Result<(), String> {
+    apply_auth_extensions_with_settings(extensions_dir, active, model, scoped_env, None)
+}
+
+pub(crate) fn apply_auth_extensions_with_settings(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+) -> Result<(), String> {
     for (id, granted) in active {
         let extension =
             match nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, granted) {
@@ -608,11 +638,31 @@ pub(crate) fn apply_auth_extensions_to_request(
                     ));
                 }
             };
+        let mut merged_env = scoped_env.cloned().unwrap_or_else(|| AppEnvironment {
+            id: String::new(),
+            name: String::new(),
+            variables: std::collections::HashMap::new(),
+            is_active: false,
+            var_meta: std::collections::BTreeMap::new(),
+            extends: None,
+        });
+        if let Some(settings) = ext_settings.and_then(|m| m.get(id)) {
+            for (k, v) in settings {
+                if !nyawit_core::secrets::is_credential_name(k) {
+                    merged_env.variables.insert(format!("setting.{k}"), v.clone());
+                }
+            }
+        }
+        let env_ref = if scoped_env.is_some() || ext_settings.is_some_and(|m| m.contains_key(id)) {
+            Some(&merged_env)
+        } else {
+            None
+        };
         if let Err(err) = sign_model_with_loaded_auth(
             id,
             &LoadedAuth::Disk(extension),
             model,
-            scoped_env,
+            env_ref,
         ) {
             nyawit_extensions::record_extension_failure(id, &err);
             return Err(err);
@@ -1197,11 +1247,12 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         None => state.active_auth_extensions(),
     };
     let sign_result = if !active_auth.is_empty() {
-        apply_auth_extensions_to_request(
+        apply_auth_extensions_with_settings(
             &extensions_dir,
             &active_auth,
             &mut model,
             scoped_env.as_ref(),
+            Some(&state.extension_ui.settings_values),
         )
     } else if auth_override.is_none() && auth_record.is_none() {
         apply_example_auth(

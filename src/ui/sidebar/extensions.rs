@@ -553,6 +553,12 @@ pub(crate) struct ExtUiState {
     /// `auth` extensions; `"none"` = skip extension signing; otherwise the
     /// exact extension id to apply. Persisted in session.
     pub request_auth_override: BTreeMap<String, String>,
+    /// User-approved HTTPS domain allowlist per `network` extension (`v0.3.0`).
+    /// Persisted in session.
+    pub http_allowlist: BTreeMap<String, Vec<String>>,
+    /// User-approved scoped collection ids per `collections.read/write`
+    /// extension (`v0.3.0`). Persisted in session.
+    pub allowed_collections: BTreeMap<String, Vec<String>>,
     /// All theme variants contributed by enabled, healthy `theme` extensions
     /// (populated by `apply_data_extensions`, never persisted):
     /// `(extension_id, rel_path, display_name, payload)`.
@@ -597,6 +603,8 @@ impl Default for ExtUiState {
             active_theme: None,
             active_icons: None,
             request_auth_override: BTreeMap::new(),
+            http_allowlist: BTreeMap::new(),
+            allowed_collections: BTreeMap::new(),
             available_themes: Vec::new(),
             available_icons: Vec::new(),
         }
@@ -617,6 +625,8 @@ impl ExtUiState {
             && self.active_theme.is_none()
             && self.active_icons.is_none()
             && self.request_auth_override.is_empty()
+            && self.http_allowlist.is_empty()
+            && self.allowed_collections.is_empty()
     }
 
     pub fn store(&self, id: &str) -> Option<&Store> {
@@ -916,6 +926,8 @@ impl ExtUiState {
             active_theme: self.active_theme,
             active_icons: self.active_icons,
             request_auth_override: self.request_auth_override,
+            http_allowlist: self.http_allowlist,
+            allowed_collections: self.allowed_collections,
             available_themes: Vec::new(),
             available_icons: Vec::new(),
         }
@@ -1282,7 +1294,7 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 impl serde::Serialize for ExtUiState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("ExtUiState", 9)?;
+        let mut state = serializer.serialize_struct("ExtUiState", 11)?;
         state.serialize_field("stores", &self.stores)?;
         state.serialize_field("catalogs", &self.catalogs)?;
         state.serialize_field("installed", &self.installed)?;
@@ -1300,6 +1312,8 @@ impl serde::Serialize for ExtUiState {
         state.serialize_field("active_theme", &self.active_theme)?;
         state.serialize_field("active_icons", &self.active_icons)?;
         state.serialize_field("request_auth_override", &self.request_auth_override)?;
+        state.serialize_field("http_allowlist", &self.http_allowlist)?;
+        state.serialize_field("allowed_collections", &self.allowed_collections)?;
         state.end()
     }
 }
@@ -1426,6 +1440,25 @@ impl ExtUiState {
             for (k, v) in overrides {
                 if let Some(s) = v.as_str() {
                     state.request_auth_override.insert(k.clone(), s.to_owned());
+                }
+            }
+        }
+        for (field, dest) in [
+            ("http_allowlist", &mut state.http_allowlist),
+            ("allowed_collections", &mut state.allowed_collections),
+        ] {
+            if let Some(map) = object.get(field).and_then(serde_json::Value::as_object) {
+                for (k, v) in map {
+                    if let Some(arr) = v.as_array() {
+                        let vals: Vec<String> = arr
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                            .collect();
+                        if !vals.is_empty() {
+                            dest.insert(k.clone(), vals);
+                        }
+                    }
                 }
             }
         }
@@ -1598,6 +1631,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
     Catalog {
         store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
         fetched_at_unix: None,
+        trust: nyawit_extensions::CatalogTrustMetadata::default(),
         extensions: vec![
             CatalogExtension {
                 id: "dev.nyawit.theme-sawit-senja".to_owned(),
@@ -2318,6 +2352,17 @@ fn store_row<'a>(
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if state
+        .extension_ui
+        .catalogs
+        .get(&store.id)
+        .is_some_and(|c| c.is_stale(now))
+    {
+        lines = lines.push(chip_accent(t, "Catalog stale".to_owned()));
+    }
     if confirming {
         lines = lines.push(hint(
             t,
@@ -2892,11 +2937,94 @@ fn push_ui_panel_and_logs<'a>(
             ),
         ));
     }
+    if let Some(record) = state.extension_ui.installed(ext_id) {
+        let needs_net = record
+            .granted_permissions
+            .contains(&Permission::Network);
+        let needs_col = record
+            .granted_permissions
+            .iter()
+            .any(|p| matches!(p, Permission::CollectionsRead | Permission::CollectionsWrite));
+        if needs_net {
+            let hosts_csv = state
+                .extension_ui
+                .http_allowlist
+                .get(ext_id)
+                .map(|v| v.join(", "))
+                .unwrap_or_default();
+            let id_owned = ext_id.to_owned();
+            body = body.push(
+                column![
+                    text("Allowed HTTPS Domains (v0.3 network policy)")
+                        .size(TEXT_SM)
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text),
+                    text_input("api.example.com, *.hooks.test", &hosts_csv)
+                        .on_input(move |raw_hosts| {
+                            Message::Sidebar(SidebarMsg::ExtensionAllowlistChanged {
+                                extension_id: id_owned.clone(),
+                                raw_hosts,
+                            })
+                        })
+                        .size(TEXT_SM)
+                        .padding([SPACE_XS + 2.0, SPACE_MD])
+                        .style(move |_, status| field::field(t, status)),
+                ]
+                .spacing(SPACE_XS),
+            );
+        }
+        if needs_col {
+            let cols_csv = state
+                .extension_ui
+                .allowed_collections
+                .get(ext_id)
+                .map(|v| v.join(", "))
+                .unwrap_or_default();
+            let id_owned = ext_id.to_owned();
+            body = body.push(
+                column![
+                    text("Scoped Collection IDs (v0.3 collections policy)")
+                        .size(TEXT_SM)
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text),
+                    text_input("col-1, col-2", &cols_csv)
+                        .on_input(move |raw_collections| {
+                            Message::Sidebar(SidebarMsg::ExtensionAllowedCollectionsChanged {
+                                extension_id: id_owned.clone(),
+                                raw_collections,
+                            })
+                        })
+                        .size(TEXT_SM)
+                        .padding([SPACE_XS + 2.0, SPACE_MD])
+                        .style(move |_, status| field::field(t, status)),
+                ]
+                .spacing(SPACE_XS),
+            );
+        }
+    }
     let logs = nyawit_extensions::recent_extension_logs(ext_id);
     if !logs.is_empty() {
         body = body.push(crate::ui::sidebar::ext_ui_renderer::render_extension_extras(
             t, None, &logs,
         ));
+    }
+    let audits = nyawit_extensions::recent_audit_entries(Some(ext_id));
+    if !audits.is_empty() {
+        let mut audit_col = column![
+            text("Audit Log")
+                .size(TEXT_SM)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+        ]
+        .spacing(2.0);
+        for entry in audits.iter().rev().take(15).rev() {
+            audit_col = audit_col.push(
+                text(format!("{} -> {}", entry.action, entry.target))
+                    .size(TEXT_SM)
+                    .color(t.text_subtle),
+            );
+        }
+        body = body.push(audit_col);
     }
     body = body.push(
         btn::button(t, "Report bug", btn::Variant::Ghost, btn::Size::Compact).on_press(
