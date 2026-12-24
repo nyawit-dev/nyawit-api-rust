@@ -791,7 +791,90 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             state.sidebar.extension_selected = None;
             state.sidebar.extension_confirm = None;
             state.sidebar.extension_version_choice = None;
+            state.sidebar.extension_ui_panel = None;
         }
+        SidebarMsg::ExtensionUiOpen {
+            extension_id,
+            view_id,
+        } => {
+            let Some((_, granted)) = state
+                .active_ui_extensions()
+                .into_iter()
+                .find(|(id, _)| id == &extension_id)
+            else {
+                state.sidebar.extension_notice =
+                    Some(format!("UI extension {extension_id} is not active"));
+                return iced::Task::none();
+            };
+            let ext_dir = state.data_dir.join("extensions");
+            return iced::Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let ext =
+                            nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
+                                .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
+                        let tree = ext
+                            .render_view(&view_id, &nyawit_extensions::Variables::new())
+                            .map_err(|e| format!("UI render_view failed: {e}"))?;
+                        Ok((extension_id, view_id, tree))
+                    })
+                    .await
+                    .map_err(|e| format!("UI task failed: {e}"))
+                    .and_then(|r| r)
+                },
+                |result| Message::Sidebar(SidebarMsg::ExtensionUiLoaded(result)),
+            );
+        }
+        SidebarMsg::ExtensionUiEvent {
+            extension_id,
+            view_id,
+            action_id,
+        } => {
+            let Some((_, granted)) = state
+                .active_ui_extensions()
+                .into_iter()
+                .find(|(id, _)| id == &extension_id)
+            else {
+                state.sidebar.extension_notice =
+                    Some(format!("UI extension {extension_id} is not active"));
+                return iced::Task::none();
+            };
+            let ext_dir = state.data_dir.join("extensions");
+            return iced::Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let ext =
+                            nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
+                                .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
+                        let event = nyawit_extensions::UiEvent {
+                            view_id: view_id.clone(),
+                            action_id,
+                            payload: None,
+                        };
+                        match ext.on_ui_event(&event, &nyawit_extensions::Variables::new()) {
+                            Ok(Some(tree)) => Ok((extension_id, view_id, tree)),
+                            Ok(None) => ext
+                                .render_view(&view_id, &nyawit_extensions::Variables::new())
+                                .map(|tree| (extension_id, view_id, tree))
+                                .map_err(|e| format!("UI render_view failed: {e}")),
+                            Err(e) => Err(format!("UI on_ui_event failed: {e}")),
+                        }
+                    })
+                    .await
+                    .map_err(|e| format!("UI task failed: {e}"))
+                    .and_then(|r| r)
+                },
+                |result| Message::Sidebar(SidebarMsg::ExtensionUiLoaded(result)),
+            );
+        }
+        SidebarMsg::ExtensionUiLoaded(result) => match result {
+            Ok((ext_id, view_id, tree)) => {
+                state.sidebar.extension_ui_panel = Some((ext_id, view_id, tree));
+            }
+            Err(err) => {
+                state.sidebar.extension_notice = Some(err);
+            }
+        },
         SidebarMsg::ExtensionSelected(id) => select(state, id),
         SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
         SidebarMsg::ExtensionVersionChosen(id, version) => {

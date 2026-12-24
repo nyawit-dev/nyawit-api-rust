@@ -210,7 +210,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         .iter()
         .find(|c| c.id == id)
         .map_or("", |c| c.name.as_str());
-    let body = column![
+    let mut body = column![
         option(
             t,
             icons::export(),
@@ -241,9 +241,23 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             "Nyawit API YAML",
             t!("dialog.export_nyawit_desc").to_string(),
             None,
-            Message::Import(ImportMsg::ExportCollectionNyawit(id)),
+            Message::Import(ImportMsg::ExportCollectionNyawit(id.clone())),
         ),
-        Space::new().height(SPACE_XL),
+    ];
+    for (ext_id, ext_name) in state.active_exporter_choices() {
+        body = body.push(option(
+            t,
+            icons::export(),
+            format!("{ext_name} (ext)"),
+            format!("Export via extension {ext_id}"),
+            None,
+            Message::Import(ImportMsg::ExportWithExtension {
+                collection_id: id.clone(),
+                extension_id: ext_id,
+            }),
+        ));
+    }
+    let body = body.push(Space::new().height(SPACE_XL)).push(
         crate::ui::settings::setting_row(
             t,
             t!("dialog.include_secrets").to_string(),
@@ -254,7 +268,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
                 Message::Import(ImportMsg::ExportIncludeSecretsToggled),
             ),
         ),
-    ];
+    );
     Dialog {
         width: MEDIUM,
         title: title(t, format!("Export “{name}”")),
@@ -719,7 +733,7 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
             .then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
         footer.push(confirm(t, t!("dialog.import_url").to_string(), fetch));
         let import_key = crate::ui::settings::shortcuts::active_display("import_curl");
-        column![
+        let mut col = column![
             option(
                 t,
                 icons::clipboard_paste(),
@@ -752,10 +766,20 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 None,
                 Message::Import(ImportMsg::ImportCollectionFolder),
             ),
-            Space::new().height(SPACE_XL),
-            source::url_form(state, t),
-        ]
-        .into()
+        ];
+        for (ext_id, ext_name) in state.active_importer_choices() {
+            col = col.push(option(
+                t,
+                icons::file_input(),
+                format!("{ext_name} (ext)"),
+                format!("Import via extension {ext_id}"),
+                None,
+                Message::Import(ImportMsg::ImportWithExtension(ext_id)),
+            ));
+        }
+        col.push(Space::new().height(SPACE_XL))
+            .push(source::url_form(state, t))
+            .into()
     };
     Dialog {
         width: MEDIUM,

@@ -631,7 +631,6 @@ impl AppState {
     }
 
     /// All active `transform`-capable extensions.
-    #[allow(dead_code)]
     pub(crate) fn active_transform_extensions(
         &self,
     ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
@@ -639,7 +638,6 @@ impl AppState {
     }
 
     /// All active `importer`-capable extensions.
-    #[allow(dead_code)]
     pub(crate) fn active_importer_extensions(
         &self,
     ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
@@ -647,7 +645,6 @@ impl AppState {
     }
 
     /// All active `exporter`-capable extensions.
-    #[allow(dead_code)]
     pub(crate) fn active_exporter_extensions(
         &self,
     ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
@@ -655,7 +652,6 @@ impl AppState {
     }
 
     /// All active `integration`-capable extensions.
-    #[allow(dead_code)]
     pub(crate) fn active_integration_extensions(
         &self,
     ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
@@ -668,6 +664,49 @@ impl AppState {
         &self,
     ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
         self.active_capability_extensions(nyawit_extensions::ExtensionKind::Ui)
+    }
+
+    /// All active `protocol`-capable extensions.
+    pub(crate) fn active_protocol_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Protocol)
+    }
+
+    /// All active `component`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_component_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Component)
+    }
+
+    /// Display pairs `(id, name)` for active `importer` extensions in the Import dialog.
+    pub(crate) fn active_importer_choices(&self) -> Vec<(String, String)> {
+        self.active_importer_extensions()
+            .into_iter()
+            .map(|(id, _)| {
+                let name = self
+                    .extension_ui
+                    .installed(&id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                (id, name)
+            })
+            .collect()
+    }
+
+    /// Display pairs `(id, name)` for active `exporter` extensions in the Export dialog.
+    pub(crate) fn active_exporter_choices(&self) -> Vec<(String, String)> {
+        self.active_exporter_extensions()
+            .into_iter()
+            .map(|(id, _)| {
+                let name = self
+                    .extension_ui
+                    .installed(&id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                (id, name)
+            })
+            .collect()
     }
 
     /// Display labels (`"{name} (ext)"`) paired with extension ids for active

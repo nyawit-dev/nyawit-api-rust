@@ -129,6 +129,16 @@ Aturan:
   `["theme.json"]`), `icon-themes` (default `["icons.json"]`), dan
   `snippets` (default `"snippets.json"`). Semua path wajib relatif di dalam
   folder ekstensi tanpa `..` atau root absolut.
+- `commands`, `settings`, dan `views` (opsional) menyediakan *static
+  contribution points* ala VS Code langsung di manifest (`[[commands]]`
+  dengan `id`/`title`/`category?`, `[[settings]]` dengan
+  `key`/`title`/`type` ∈ `string|bool|number|select`/`default?`, dan
+  `[[views]]` dengan `id`/`title`/`location`). Semua id/key wajib unik dan
+  tidak boleh kosong.
+- Untuk scaffolding, kompilasi, validasi, packaging `.nyawit-ext`,
+  inspeksi, serta keygen/tanda tangan Ed25519 tersedia CLI pengembang
+  `nyawit-ext-cli` (`new`, `build`, `validate`, `package`, `inspect`,
+  `keygen`, `sign`).
 - `entry` wajib dinyatakan bila **salah satu** kapabilitas (`kind` atau
   `capabilities`) adalah kategori berkode (semua kecuali
   `theme`/`icons`/`snippets`, dan `component` yang boleh data): path
@@ -243,22 +253,24 @@ Hook yang direncanakan / aktif:
 
 | Hook | Kategori | Status Host | Kontrak |
 | --- | --- | --- | --- |
-| `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`, E2E verified) | `{method,url,headers}` → `{headers}` |
-| `dynamic-variable` | `dynamic-variable` | **Aktif di host** (`0.2.x`, E2E verified) | `{name,args}` → `{value}` |
-| `transform-request` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | request (redacted) → request |
-| `transform-response` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | response → response |
-| `validate` | `transform` | **Aktif di host** (`0.2.x`, E2E verified) | response → daftar hasil assertion |
-| `import` / `export` | `importer`/`exporter` | **Aktif di host** (`0.2.x`, E2E verified) | bytes ↔ collection JSON |
-| `generate` | `codegen` | **Aktif di host** (`0.2.x`, E2E verified) | request (redacted) → kode |
+| `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`, wired di GUI & Runner, E2E verified) | `{method,url,headers}` → `{headers}` |
+| `dynamic-variable` | `dynamic-variable` | **Aktif** (`0.2.x`, wired di send path, E2E verified) | `{name,args}` → `{value}` |
+| `transform-request` | `transform` | **Aktif** (`0.2.x`, wired di send path, E2E verified) | request (redacted) → request |
+| `transform-response` | `transform` | **Aktif** (`0.2.x`, wired di `HttpResponse`, E2E verified) | response → response |
+| `validate` | `transform` | **Aktif** (`0.2.x`, wired ke tab Tests, E2E verified) | response → daftar hasil assertion |
+| `import` / `export` | `importer`/`exporter` | **Aktif** (`0.2.x`, wired di dialog Import/Export, E2E verified) | bytes ↔ collection JSON |
+| `generate` | `codegen` | **Aktif** (`0.2.x`, wired di CodegenDialog, E2E verified) | request (redacted) → kode |
 | `on-run-finished` | `integration` | **Aktif** (`0.2.x`, wired di Runner, E2E verified) | hasil runner → — |
-| `render-view` / `on-ui-event` | `ui` | **Aktif di host + renderer Iced** (`0.2.x`, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
-| `send-protocol` | `protocol` | **Aktif di host** (`0.2.x`) | request (redacted) → response |
-| `render-component` / `on-component-event` | `component` | **Aktif di host** (`0.2.x`) | pohon komponen deklaratif ↔ event |
+| `render-view` / `on-ui-event` | `ui` | **Aktif** (`0.2.x`, panel + event loop di detail ekstensi, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
+| `send-protocol` | `protocol` | **Aktif** (`0.2.x`, wired untuk scheme non-HTTP/WS/gRPC, E2E verified) | request (redacted) → response |
+| `render-component` / `on-component-event` | `component` | **Aktif di host + allowlist slot** (`0.2.x`, E2E verified; belum terpasang di chrome utama) | pohon komponen deklaratif ↔ event |
 
 Host API yang aktif:
 - `v0.1.0`: `env.get_variable` (non-secret saja, dibatasi `variables.read`).
 - `v0.2.0`: `host.get-variable` (non-secret saja, dibatasi `variables.read`)
-  dan `host.log(level, message)`.
+  dan `host.log(level, message)` (masuk ring buffer diagnostik per ekstensi
+  maks. 100 entri lewat `recent_extension_logs` / `clear_extension_logs`,
+  ditampilkan di halaman detail ekstensi).
 
 Host API jaringan berdaftar host, key-value store per ekstensi, dan
 collections scoped masuk versi API berikutnya sesuai rencana tahap.

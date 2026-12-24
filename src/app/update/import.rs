@@ -80,6 +80,23 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
         ImportMsg::ExportCollectionProject(col_id) => {
             export_collection(state, &col_id, Format::Project)
         }
+        ImportMsg::ImportWithExtension(ext_id) => {
+            state.import_dialog_open = false;
+            let Some((_, granted)) = state
+                .active_importer_extensions()
+                .into_iter()
+                .find(|(id, _)| id == &ext_id)
+            else {
+                state.status_message = Some(format!("Importer extension {ext_id} is not active"));
+                return Task::none();
+            };
+            let ext_dir = state.data_dir.join("extensions");
+            pick_collection_file_with_extension(ext_dir, ext_id, granted)
+        }
+        ImportMsg::ExportWithExtension {
+            collection_id,
+            extension_id,
+        } => export_collection_with_extension(state, &collection_id, &extension_id),
 
         ImportMsg::GenerateDocs(col_id) => generate_docs(state, &col_id),
 
@@ -236,6 +253,135 @@ enum Format {
     Nyawit,
     BrunoYaml,
     Project,
+}
+
+/// Import raw file bytes using an active `importer` WASM extension, returning
+/// the resulting Nyawit collection JSON.
+pub(crate) fn import_with_extension(
+    extensions_dir: &std::path::Path,
+    id: &str,
+    granted: &[nyawit_extensions::Permission],
+    bytes: &[u8],
+    filename: &str,
+) -> Result<String, String> {
+    nyawit_extensions::load_importer_from_dir(extensions_dir, id, granted)
+        .and_then(|ext| ext.import_collection(bytes, filename))
+        .map_err(|e| format!("Importer extension {id} failed: {e}"))
+}
+
+/// Export Nyawit collection JSON using an active `exporter` WASM extension.
+pub(crate) fn export_with_extension(
+    extensions_dir: &std::path::Path,
+    id: &str,
+    granted: &[nyawit_extensions::Permission],
+    collection_json: &str,
+) -> Result<Vec<u8>, String> {
+    nyawit_extensions::load_exporter_from_dir(extensions_dir, id, granted)
+        .and_then(|ext| ext.export_collection(collection_json))
+        .map_err(|e| format!("Exporter extension {id} failed: {e}"))
+}
+
+fn pick_collection_file_with_extension(
+    ext_dir: std::path::PathBuf,
+    ext_id: String,
+    granted: Vec<nyawit_extensions::Permission>,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            let file = rfd::AsyncFileDialog::new()
+                .set_title(format!("Import with extension {ext_id}"))
+                .pick_file()
+                .await?;
+            let limit = crate::consts::IMPORT_FILE_LIMIT;
+            let filename = file.file_name();
+            let bytes = match crate::services::files::read_capped(file.path(), limit).await {
+                Ok(b) => b,
+                Err(e) => return Some(Err(e.describe(&filename, limit))),
+            };
+            let converted = tokio::task::spawn_blocking(move || {
+                import_with_extension(&ext_dir, &ext_id, &granted, &bytes, &filename)
+            })
+            .await
+            .map_err(|e| format!("Importer task failed: {e}"))
+            .and_then(|r| r);
+            Some(converted.and_then(|json| crate::services::import::import_collection(&json)))
+        },
+        |outcome| match outcome {
+            Some(Ok(outcome)) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+            Some(Err(e)) => Message::Import(ImportMsg::Error(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
+}
+
+fn export_collection_with_extension(
+    state: &mut AppState,
+    col_id: &str,
+    ext_id: &str,
+) -> Task<Message> {
+    crate::app::lazy::ensure_collection(state, col_id);
+    state.export_dialog_collection = None;
+    let Some((_, granted)) = state
+        .active_exporter_extensions()
+        .into_iter()
+        .find(|(id, _)| id == ext_id)
+    else {
+        state.status_message = Some(format!("Exporter extension {ext_id} is not active"));
+        return Task::none();
+    };
+    let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
+        return Task::none();
+    };
+    let name = collection.name.clone();
+    let imported = crate::app::tree::collection_from_state(state, collection);
+    let environments: Vec<_> = state
+        .scoped_environments(Some(col_id))
+        .into_iter()
+        .cloned()
+        .collect();
+    // Reuse the standard exporter's secret-redaction rule before passing JSON
+    // into any third-party WASM exporter extension.
+    let options = crate::services::import::ExportOptions {
+        include_secrets: state.sidebar.export_include_secrets,
+    };
+    let collection_json = crate::services::import::postman::export_with_environments(
+        &imported,
+        &environments,
+        options,
+    );
+    let ext_dir = state.data_dir.join("extensions");
+    let ext_id = ext_id.to_owned();
+    Task::perform(
+        async move {
+            let file = rfd::AsyncFileDialog::new()
+                .set_file_name(format!("{name}.export"))
+                .set_title(format!("Export with extension {ext_id}"))
+                .save_file()
+                .await?;
+            let path = file.path().to_path_buf();
+            let bytes = tokio::task::spawn_blocking(move || {
+                export_with_extension(&ext_dir, &ext_id, &granted, &collection_json)
+            })
+            .await
+            .map_err(|e| format!("Exporter task failed: {e}"))
+            .and_then(|r| r);
+            let bytes = match bytes {
+                Ok(b) => b,
+                Err(e) => return Some(Err(e)),
+            };
+            let written = write_atomically(&path, &bytes);
+            Some(
+                written
+                    .map(|()| path.display().to_string())
+                    .map_err(|e| format!("{}: {e}", path.display())),
+            )
+        },
+        |outcome| match outcome {
+            Some(Ok(path)) => Message::Import(ImportMsg::ExportDone(path)),
+            Some(Err(e)) => Message::Import(ImportMsg::ExportFailed(e)),
+            None => Message::App(AppMsg::Noop),
+        },
+    )
 }
 
 /// Closes the Export dialog and saves the collection in `format`, with

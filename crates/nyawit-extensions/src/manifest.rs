@@ -197,6 +197,43 @@ impl std::fmt::Display for ExtensionKind {
     }
 }
 
+/// One static command contributed by an extension (shown in Command Palette / detail).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributedCommand {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+/// One static setting contributed by an extension (declarative configuration schema).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributedSetting {
+    pub key: String,
+    pub title: String,
+    #[serde(rename = "type", default = "default_setting_type")]
+    pub setting_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+fn default_setting_type() -> String {
+    "string".to_owned()
+}
+
+/// One static view contributed by an extension (`sidebar`, `request-tab`, `response-tab`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributedView {
+    pub id: String,
+    pub title: String,
+    #[serde(default = "default_view_location")]
+    pub location: String,
+}
+
+fn default_view_location() -> String {
+    "sidebar".to_owned()
+}
+
 /// A parsed, validated `extension.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -249,6 +286,15 @@ pub struct Manifest {
     /// capability).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippets: Option<String>,
+    /// Static commands contributed by this extension (VS Code `contributes.commands`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<ContributedCommand>,
+    /// Static settings contributed by this extension (VS Code `contributes.configuration`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<ContributedSetting>,
+    /// Static views contributed by this extension (VS Code `contributes.views`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<ContributedView>,
 }
 
 impl Manifest {
@@ -360,6 +406,60 @@ impl Manifest {
             if !valid_entry_path(path) {
                 return Err(ExtensionError::InvalidEntry(path.clone()));
             }
+        }
+        let mut cmd_ids: Vec<&str> = Vec::new();
+        for cmd in &self.commands {
+            if cmd.id.trim().is_empty() || cmd.title.trim().is_empty() {
+                return Err(ExtensionError::ManifestParse(
+                    "contributed command needs non-empty id and title".to_owned(),
+                ));
+            }
+            if cmd_ids.contains(&cmd.id.as_str()) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "duplicate contributed command id {:?}",
+                    cmd.id
+                )));
+            }
+            cmd_ids.push(&cmd.id);
+        }
+        let mut setting_keys: Vec<&str> = Vec::new();
+        for setting in &self.settings {
+            if setting.key.trim().is_empty() || setting.title.trim().is_empty() {
+                return Err(ExtensionError::ManifestParse(
+                    "contributed setting needs non-empty key and title".to_owned(),
+                ));
+            }
+            if !matches!(
+                setting.setting_type.as_str(),
+                "string" | "bool" | "number" | "select"
+            ) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "invalid setting type {:?} for {:?}",
+                    setting.setting_type, setting.key
+                )));
+            }
+            if setting_keys.contains(&setting.key.as_str()) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "duplicate contributed setting key {:?}",
+                    setting.key
+                )));
+            }
+            setting_keys.push(&setting.key);
+        }
+        let mut view_ids: Vec<&str> = Vec::new();
+        for view in &self.views {
+            if view.id.trim().is_empty() || view.title.trim().is_empty() {
+                return Err(ExtensionError::ManifestParse(
+                    "contributed view needs non-empty id and title".to_owned(),
+                ));
+            }
+            if view_ids.contains(&view.id.as_str()) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "duplicate contributed view id {:?}",
+                    view.id
+                )));
+            }
+            view_ids.push(&view.id);
         }
         Ok(())
     }

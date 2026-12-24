@@ -184,9 +184,54 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 tab_id,
                 env_id,
                 request,
-                response,
+                mut response,
             } = *result;
             let timeout_ms = u64::try_from(state.request_timeout().as_millis()).unwrap_or(u64::MAX);
+            // Apply active `transform` extensions' `transform_response` and
+            // `validate` hooks before recording history or rendering tests.
+            let mut ext_test_results: Vec<TestResult> = Vec::new();
+            let active_transforms = state.active_transform_extensions();
+            if response.error.is_none() && !active_transforms.is_empty() {
+                let ext_dir = state.data_dir.join("extensions");
+                let scoped_env = state
+                    .environments
+                    .iter()
+                    .find(|e| Some(&e.id) == env_id.as_ref());
+                let ext_resp = nyawit_extensions::HttpResponse {
+                    status: response.status,
+                    headers: response
+                        .headers
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                    body: response.body.clone(),
+                };
+                match crate::app::request_ops::apply_transform_and_validate_response(
+                    &ext_dir,
+                    &active_transforms,
+                    ext_resp,
+                    scoped_env,
+                ) {
+                    Ok((transformed, assertions)) => {
+                        response.status = transformed.status;
+                        response.headers = transformed.headers.into_iter().collect();
+                        response.body_size = transformed.body.len();
+                        response.body = transformed.body;
+                        ext_test_results.extend(assertions.into_iter().map(|a| TestResult {
+                            name: format!("[ext] {}", a.name),
+                            passed: a.passed,
+                            error: a.message,
+                        }));
+                    }
+                    Err(err) => {
+                        ext_test_results.push(TestResult {
+                            name: "[ext] transform/validate".to_owned(),
+                            passed: false,
+                            error: Some(err),
+                        });
+                    }
+                }
+            }
             let Some(tab) = state.tabs.get_mut(&tab_id) else {
                 return Task::none();
             };
@@ -271,6 +316,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     passed: test.passed,
                     error: test.error,
                 })
+                .chain(ext_test_results)
                 .collect();
             t.assertion_results = scripts.assertions;
             t.script_error = scripts.error;

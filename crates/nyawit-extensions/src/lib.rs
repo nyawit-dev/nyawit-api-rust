@@ -67,14 +67,16 @@ pub use component_host::{
     ComponentTransformExtension, ComponentUiExtension, HttpResponse, MAX_ASSERTIONS,
     MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, MAX_UI_DEPTH, MAX_UI_NODES,
     ProtocolRequest, RunSummary, UiDirection, UiEvent, UiNode, UiTree, VersionedAuthExtension,
-    is_core_wasm_module, is_wasm_component, load_codegen_from_dir, load_component_from_dir,
-    load_dynamic_var_from_dir, load_exporter_from_dir, load_importer_from_dir,
-    load_integration_from_dir, load_protocol_from_dir, load_transform_from_dir, load_ui_from_dir,
-    load_versioned_auth_from_dir, validate_ui_tree,
+    clear_extension_logs, is_core_wasm_module, is_wasm_component, load_codegen_from_dir,
+    load_component_from_dir, load_dynamic_var_from_dir, load_exporter_from_dir,
+    load_importer_from_dir, load_integration_from_dir, load_protocol_from_dir,
+    load_transform_from_dir, load_ui_from_dir, load_versioned_auth_from_dir,
+    recent_extension_logs, validate_ui_tree,
 };
 pub use manifest::{
-    ApiContract, ExtensionKind, HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2,
-    Manifest, SUPPORTED_API_VERSIONS, api_version_compatible, parse_version, valid_extension_id,
+    ApiContract, ContributedCommand, ContributedSetting, ContributedView, ExtensionKind,
+    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, Manifest,
+    SUPPORTED_API_VERSIONS, api_version_compatible, parse_version, valid_extension_id,
     valid_license,
 };
 pub use permission::{Permission, UnknownPermission};

@@ -604,6 +604,9 @@ pub struct SidebarState {
     pub extension_local_path: String,
     /// One-line result of the last Extensions action.
     pub extension_notice: Option<String>,
+    /// Live declarative UI panel rendered by an active `ui` extension:
+    /// `(extension_id, view_id, tree)`.
+    pub extension_ui_panel: Option<(String, String, nyawit_extensions::UiTree)>,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
@@ -807,6 +810,7 @@ impl Default for SidebarState {
             extension_store_error: None,
             extension_local_path: String::new(),
             extension_notice: None,
+            extension_ui_panel: None,
             coll_editing: None,
             coll_edit_rows: Vec::new(),
             collapsed: false,

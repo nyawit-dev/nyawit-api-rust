@@ -506,6 +506,71 @@ pub(crate) fn apply_transform_request_extensions(
     Ok(())
 }
 
+/// Apply every active `transform` extension's `transform_response` and
+/// `validate` hooks to a received HTTP response, returning the transformed
+/// response paired with custom assertion results.
+pub(crate) fn apply_transform_and_validate_response(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    mut response: nyawit_extensions::HttpResponse,
+    scoped_env: Option<&AppEnvironment>,
+) -> Result<(nyawit_extensions::HttpResponse, Vec<nyawit_extensions::AssertionResult>), String> {
+    if active.is_empty() {
+        return Ok((response, Vec::new()));
+    }
+    let mut variables = nyawit_extensions::Variables::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if env.var_secret(name)
+                || !env.var_enabled(name)
+                || nyawit_core::secrets::is_credential_name(name)
+            {
+                variables.mark_secret(name.clone());
+            } else {
+                variables.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let mut assertions = Vec::new();
+    for (id, granted) in active {
+        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted)
+            .map_err(|e| format!("Transform extension {id} failed to load: {e}"))?;
+        response = ext
+            .transform_response(&response, &variables)
+            .map_err(|e| format!("Transform extension {id} transform_response failed: {e}"))?;
+        let extra = ext
+            .validate(&response, &variables)
+            .map_err(|e| format!("Transform extension {id} validate failed: {e}"))?;
+        assertions.extend(extra);
+    }
+    Ok((response, assertions))
+}
+
+/// Dispatch a request with a non-HTTP scheme through active `protocol`
+/// extensions. Returns `None` for standard schemes (`http`, `https`, `ws`,
+/// `wss`, `grpc`, `grpcs`) or when no active extension handles the scheme.
+pub(crate) fn try_send_custom_protocol(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    request: &nyawit_extensions::ProtocolRequest,
+    secret_values: &[&str],
+) -> Option<Result<nyawit_extensions::HttpResponse, String>> {
+    if matches!(
+        request.scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "ws" | "wss" | "grpc" | "grpcs"
+    ) || active.is_empty()
+    {
+        return None;
+    }
+    let (id, granted) = active.first()?;
+    let result = nyawit_extensions::load_protocol_from_dir(extensions_dir, id, granted)
+        .and_then(|ext| {
+            ext.send_protocol(request, &nyawit_extensions::Variables::new(), secret_values)
+        })
+        .map_err(|e| format!("Protocol extension {id} failed: {e}"));
+    Some(result)
+}
+
 /// Sign `model` with every active, enabled, healthy, granted `auth`-capable
 /// extension installed on disk (both `0.1.x` core-WASM and `0.2.x` Component
 /// Model via `load_versioned_auth_from_dir`). Fail-closed: if any extension
@@ -1119,8 +1184,100 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let transfer_cancel = nyawit_core::run::TransferCancel::default();
     tab.transfer_cancel = Some(transfer_cancel.clone());
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
-
     let tab_id = tab.id.clone();
+
+    // Custom protocol extension dispatch (for non-HTTP/WS/gRPC schemes).
+    let active_protocols = state.active_protocol_extensions();
+    if !active_protocols.is_empty()
+        && let Some((scheme, _)) = model.url.trim().split_once("://")
+        && !matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "ws" | "wss" | "grpc" | "grpcs"
+        )
+    {
+        let resolved = model.resolve(scoped_env.as_ref());
+        let proto_req = nyawit_extensions::ProtocolRequest {
+            scheme: scheme.to_owned(),
+            url: resolved.full_url(),
+            headers: resolved
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+            body: match &resolved.body {
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => {
+                    Some(text.clone())
+                }
+                nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
+                    Some(query.clone())
+                }
+                _ => None,
+            },
+        };
+        let secrets: Vec<String> = scoped_env
+            .as_ref()
+            .map(|env| {
+                env.variables
+                    .iter()
+                    .filter(|(k, v)| {
+                        !v.is_empty()
+                            && (env.var_secret(k)
+                                || nyawit_core::secrets::is_credential_name(k))
+                    })
+                    .map(|(_, v)| v.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ext_dir = extensions_dir.clone();
+        return Task::perform(
+            async move {
+                let start = std::time::Instant::now();
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+                    try_send_custom_protocol(&ext_dir, &active_protocols, &proto_req, &secret_refs)
+                })
+                .await
+                .unwrap_or_else(|e| Some(Err(format!("protocol task failed: {e}"))));
+                let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let response = match outcome {
+                    Some(Ok(resp)) => {
+                        let size = resp.body.len();
+                        crate::domain::response::HttpResponse {
+                            status: resp.status,
+                            status_text: "OK".to_owned(),
+                            headers: resp.headers.into_iter().collect(),
+                            body: resp.body,
+                            body_size: size,
+                            duration_ms: elapsed,
+                            ..Default::default()
+                        }
+                    }
+                    Some(Err(err)) => crate::domain::response::HttpResponse {
+                        duration_ms: elapsed,
+                        error: Some(err),
+                        ..Default::default()
+                    },
+                    None => crate::domain::response::HttpResponse {
+                        duration_ms: elapsed,
+                        error: Some("No active protocol extension handled this scheme".to_owned()),
+                        ..Default::default()
+                    },
+                };
+                HttpResult {
+                    tab_id,
+                    env_id,
+                    request: model,
+                    response,
+                }
+            },
+            move |result| {
+                Message::App(AppMsg::HttpResponse {
+                    generation,
+                    result: Box::new(result),
+                })
+            },
+        );
+    }
     // A per-request timeout the user typed wins over the app-wide default;
     // zero never reaches here (the field treats it as unset).
     let timeout = model

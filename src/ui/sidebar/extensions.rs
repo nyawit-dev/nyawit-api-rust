@@ -2666,6 +2666,53 @@ fn detail_shell<'a>(
     .into()
 }
 
+fn push_ui_panel_and_logs<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    mut body: iced::widget::Column<'a, Message>,
+    ext_id: &str,
+) -> iced::widget::Column<'a, Message> {
+    let is_ui_active = state
+        .active_ui_extensions()
+        .iter()
+        .any(|(id, _)| id == ext_id);
+    if is_ui_active {
+        body = body.push(
+            btn::button(
+                t,
+                "Open / Refresh UI Panel",
+                btn::Variant::Secondary,
+                btn::Size::Compact,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                extension_id: ext_id.to_owned(),
+                view_id: "default".to_owned(),
+            })),
+        );
+    }
+    if let Some((panel_ext, view_id, tree)) = &state.sidebar.extension_ui_panel
+        && panel_ext == ext_id
+    {
+        let on_action = move |action_id: String| {
+            Message::Sidebar(SidebarMsg::ExtensionUiEvent {
+                extension_id: panel_ext.clone(),
+                view_id: view_id.clone(),
+                action_id,
+            })
+        };
+        body = body.push(crate::ui::sidebar::ext_ui_renderer::render_ui_tree(
+            t, tree, &on_action,
+        ));
+    }
+    let logs = nyawit_extensions::recent_extension_logs(ext_id);
+    if !logs.is_empty() {
+        body = body.push(crate::ui::sidebar::ext_ui_renderer::render_extension_extras(
+            t, None, &logs,
+        ));
+    }
+    body
+}
+
 /// One-click repair: re-download exactly the installed version
 /// from its own store. Primary when the payload is corrupt (it is
 /// the fix being offered), quiet otherwise (a plain reinstall).
@@ -2854,6 +2901,7 @@ fn record_detail<'a>(
     );
     body = body.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
     body = body.push(permissions_row(t, &permissions));
+    body = push_ui_panel_and_logs(state, t, body, &record.id);
     detail_shell(t, body)
 }
 
@@ -3207,6 +3255,9 @@ fn market_detail<'a>(
         ),
     };
     body = body.push(permissions_row(t, &shown_permissions));
+    if let Some(record) = installed {
+        body = push_ui_panel_and_logs(state, t, body, &record.id);
+    }
     detail_shell(t, body)
 }
 

@@ -433,6 +433,19 @@ pub enum SidebarMsg {
     /// tick; the handler applies the core due-interval, pin, safe
     /// mode and permission rules).
     ExtensionAutoUpdateTick,
+    /// Open or refresh a declarative `ui` extension's panel (`render-view`).
+    ExtensionUiOpen {
+        extension_id: String,
+        view_id: String,
+    },
+    /// Button action emitted by a rendered declarative `UiTree` (`on-ui-event`).
+    ExtensionUiEvent {
+        extension_id: String,
+        view_id: String,
+        action_id: String,
+    },
+    /// Result of `render-view` or `on-ui-event` from a background WASM call.
+    ExtensionUiLoaded(Result<(String, String, nyawit_extensions::UiTree), String>),
     /// The catalog fetched for an automatic update check (or the
     /// failure, which stays silent outside the panel: offline is
     /// not an event).
@@ -1728,6 +1741,13 @@ pub enum ImportMsg {
     ProjectFolderPicked(Option<std::path::PathBuf>),
     /// Export dialog: the collection as a Nyawit project folder.
     ExportCollectionProject(String),
+    /// Import dialog: import a collection file through an active `importer` extension.
+    ImportWithExtension(String),
+    /// Export dialog: export a collection through an active `exporter` extension.
+    ExportWithExtension {
+        collection_id: String,
+        extension_id: String,
+    },
 }
 
 #[derive(Debug, Clone)]

@@ -15,13 +15,58 @@ use crate::ui::theme::{
     LINE_MD, RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_LG, TEXT_SM, Tokens, UI_FONT_MEDIUM, line,
 };
 
+/// Registered UI slots that `component` extensions are permitted to override.
+/// Any slot outside this allowlist is rejected so extensions cannot hijack
+/// arbitrary chrome or security surfaces.
+pub(crate) const OVERRIDABLE_COMPONENT_SLOTS: &[&str] = &[
+    "sidebar.footer",
+    "request.banner",
+    "response.header",
+    "status.badge",
+];
+
+/// Returns `true` when `slot` is an approved override target for `component`
+/// extensions.
+#[allow(dead_code)]
+pub(crate) fn is_overridable_slot(slot: &str) -> bool {
+    OVERRIDABLE_COMPONENT_SLOTS.contains(&slot)
+}
+
+/// Render a declarative `component` extension override into an approved slot.
+/// Unapproved slot names render a safe error card instead of drawing.
+#[allow(dead_code)]
+pub(crate) fn render_component_slot<'a, M: Clone + 'a>(
+    t: &'static Tokens,
+    slot: &str,
+    tree: &'a UiTree,
+    on_action: &dyn Fn(String) -> M,
+) -> Element<'a, M> {
+    if !is_overridable_slot(slot) {
+        return container(
+            text(format!("Disallowed component slot: {slot}"))
+                .size(TEXT_SM)
+                .color(t.error_fill),
+        )
+        .padding(SPACE_MD)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into();
+    }
+    render_ui_tree(t, tree, on_action)
+}
+
 /// Render a declarative [`UiTree`] using the active theme `Tokens`.
 /// Interactive `button` nodes emit `on_action(action_id)`.
-#[allow(dead_code)]
 pub(crate) fn render_ui_tree<'a, M: Clone + 'a>(
     t: &'static Tokens,
     tree: &'a UiTree,
-    on_action: &'a dyn Fn(String) -> M,
+    on_action: &dyn Fn(String) -> M,
 ) -> Element<'a, M> {
     if let Err(error) = validate_ui_tree(tree) {
         return container(
@@ -47,7 +92,7 @@ fn render_node<'a, M: Clone + 'a>(
     t: &'static Tokens,
     tree: &'a UiTree,
     idx: u32,
-    on_action: &'a dyn Fn(String) -> M,
+    on_action: &dyn Fn(String) -> M,
 ) -> Element<'a, M> {
     let node: &UiNode = &tree.nodes[idx as usize];
     match node.kind.as_str() {
@@ -101,6 +146,104 @@ fn render_node<'a, M: Clone + 'a>(
     }
 }
 
+/// Render an installed extension's static contribution points (`commands`,
+/// `views`, `settings`) and recent `host.log` diagnostic output lines.
+pub(crate) fn render_extension_extras<'a, M: 'a>(
+    t: &'static Tokens,
+    manifest: Option<&nyawit_extensions::Manifest>,
+    logs: &[(String, String)],
+) -> Element<'a, M> {
+    let mut parts: Vec<Element<'a, M>> = Vec::new();
+    if let Some(manifest) = manifest {
+        if !manifest.commands.is_empty() {
+            parts.push(
+                text("Contributed Commands")
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text)
+                    .into(),
+            );
+            for cmd in &manifest.commands {
+                let line = cmd.category.as_deref().map_or_else(
+                    || format!("{} ({})", cmd.title, cmd.id),
+                    |cat| format!("{cat}: {} ({})", cmd.title, cmd.id),
+                );
+                parts.push(text(line).size(TEXT_SM).color(t.text_muted).into());
+            }
+        }
+        if !manifest.views.is_empty() {
+            parts.push(
+                text("Contributed Views")
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text)
+                    .into(),
+            );
+            for view in &manifest.views {
+                parts.push(
+                    text(format!("{} [{}]", view.title, view.location))
+                        .size(TEXT_SM)
+                        .color(t.text_muted)
+                        .into(),
+                );
+            }
+        }
+        if !manifest.settings.is_empty() {
+            parts.push(
+                text("Settings Schema")
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text)
+                    .into(),
+            );
+            for setting in &manifest.settings {
+                let default = setting.default.as_deref().unwrap_or("—");
+                parts.push(
+                    text(format!(
+                        "{} ({}: {}, default: {default})",
+                        setting.title, setting.key, setting.setting_type
+                    ))
+                    .size(TEXT_SM)
+                    .color(t.text_muted)
+                    .into(),
+                );
+            }
+        }
+    }
+    if !logs.is_empty() {
+        parts.push(
+            text("Extension Output Log")
+                .size(TEXT_SM)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text)
+                .into(),
+        );
+        for (level, message) in logs.iter().rev().take(20).rev() {
+            parts.push(
+                text(format!("[{level}] {message}"))
+                    .size(TEXT_SM)
+                    .color(t.text_subtle)
+                    .into(),
+            );
+        }
+    }
+    if parts.is_empty() {
+        return Space::new().into();
+    }
+    container(column(parts).spacing(SPACE_XS))
+        .padding(SPACE_MD)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +285,11 @@ mod tests {
             nodes: vec![],
         };
         let _fallback = render_ui_tree(t, &bad, &on_action);
+        assert!(is_overridable_slot("sidebar.footer"));
+        assert!(!is_overridable_slot("chrome.security"));
+        let _allowed_slot = render_component_slot(t, "request.banner", &tree, &on_action);
+        let _blocked_slot = render_component_slot(t, "chrome.security", &tree, &on_action);
+        let logs = vec![("info".to_owned(), "extension booted".to_owned())];
+        let _extras: Element<'_, String> = render_extension_extras(t, None, &logs);
     }
 }

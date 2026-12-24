@@ -154,8 +154,8 @@ macro_rules! impl_wit_host {
                     LogLevel::Warn => "warn",
                     LogLevel::Error => "error",
                 };
+                let truncated = push_extension_log(&self.extension_id, label, &message);
                 if self.logs.len() < 64 {
-                    let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
                     self.logs
                         .push((format!("{}:{label}", self.extension_id), truncated));
                 }
@@ -180,6 +180,51 @@ struct ComponentHostState {
     logs: Vec<(String, String)>,
 }
 
+const MAX_LOG_ENTRIES_PER_EXT: usize = 100;
+
+static EXT_LOGS: LazyLock<Mutex<BTreeMap<String, Vec<(String, String)>>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+fn push_extension_log(extension_id: &str, level: &str, message: &str) -> String {
+    let truncated = if message.len() > MAX_LOG_MESSAGE_BYTES {
+        let mut end = MAX_LOG_MESSAGE_BYTES;
+        while end > 0 && !message.is_char_boundary(end) {
+            end -= 1;
+        }
+        message[..end].to_owned()
+    } else {
+        message.to_owned()
+    };
+    let mut map = EXT_LOGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entries = map.entry(extension_id.to_owned()).or_default();
+    if entries.len() >= MAX_LOG_ENTRIES_PER_EXT {
+        let drop = entries.len() - MAX_LOG_ENTRIES_PER_EXT + 1;
+        entries.drain(0..drop);
+    }
+    entries.push((level.to_owned(), truncated.clone()));
+    truncated
+}
+
+/// Recent diagnostic log entries emitted via `host.log` by `extension_id`.
+pub fn recent_extension_logs(extension_id: &str) -> Vec<(String, String)> {
+    EXT_LOGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(extension_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Clear stored diagnostic log entries for `extension_id`.
+pub fn clear_extension_logs(extension_id: &str) {
+    EXT_LOGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(extension_id);
+}
+
 impl bindings::nyawit::extensions::host::Host for ComponentHostState {
     fn get_variable(&mut self, name: String) -> Option<String> {
         if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
@@ -197,17 +242,10 @@ impl bindings::nyawit::extensions::host::Host for ComponentHostState {
             LogLevel::Warn => "warn",
             LogLevel::Error => "error",
         };
-        let truncated = if message.len() > MAX_LOG_MESSAGE_BYTES {
-            let mut end = MAX_LOG_MESSAGE_BYTES;
-            while end > 0 && !message.is_char_boundary(end) {
-                end -= 1;
-            }
-            message[..end].to_owned()
-        } else {
-            message
-        };
+        let truncated = push_extension_log(&self.extension_id, label, &message);
         if self.logs.len() < 64 {
-            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
+            self.logs
+                .push((format!("{}:{label}", self.extension_id), truncated));
         }
     }
 }
