@@ -892,6 +892,28 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 state.sidebar.extension_notice = Some(format!("Couldn't open bug report: {err}"));
             }
         }
+        SidebarMsg::ExtensionCommandTriggered {
+            extension_id,
+            command_id,
+            title,
+        } => {
+            state.sidebar.panel = crate::message::SidebarPanel::Extensions;
+            state.sidebar.extension_selected = Some(extension_id.clone());
+            state.status_message = Some(format!("Extension command: {title} ({command_id})"));
+            if state
+                .active_ui_extensions()
+                .iter()
+                .any(|(id, _)| id == &extension_id)
+            {
+                return handle(
+                    state,
+                    SidebarMsg::ExtensionUiOpen {
+                        extension_id,
+                        view_id: "default".to_owned(),
+                    },
+                );
+            }
+        }
         SidebarMsg::ExtensionSelected(id) => select(state, id),
         SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
         SidebarMsg::ExtensionVersionChosen(id, version) => {

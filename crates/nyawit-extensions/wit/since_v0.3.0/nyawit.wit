@@ -42,4 +42,7 @@ interface host {
 
 world v03-extension {
     import host;
+    /// Generic capability action entry point for v0.3 extensions using
+    /// isolated storage, allowlisted HTTPS, and scoped collections.
+    export run-action: func(action: string, payload: string) -> result<string, string>;
 }

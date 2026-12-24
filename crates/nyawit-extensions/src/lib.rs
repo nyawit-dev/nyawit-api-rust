@@ -41,6 +41,7 @@ pub mod snippets;
 pub mod storage;
 pub mod store;
 pub mod trust;
+pub mod v03_host;
 pub mod version;
 
 pub use audit::{AuditEntry, MAX_AUDIT_ENTRIES, clear_audit_entries, recent_audit_entries, record_audit};
@@ -114,4 +115,5 @@ pub use trust::{
     CATALOG_SCHEMA_VERSION, CatalogTrustMetadata, ReleaseChannel, custom_store_auto_update_allowed,
     select_latest_for_channel, verify_pinned_custom_store_signature,
 };
+pub use v03_host::{OutboundHttpHandler, V03Extension, V03HostContext};
 pub use version::Version;

@@ -271,17 +271,20 @@ Host API yang aktif:
   dan `host.log(level, message)` (masuk ring buffer diagnostik per ekstensi
   maks. 100 entri lewat `recent_extension_logs` / `clear_extension_logs`,
   ditampilkan di halaman detail ekstensi).
-- `v0.3.0` (draf kontrak di `wit/since_v0.3.0/nyawit.wit` + modul fondasi
-  host teruji unit): `storage` (KV terisolasi per ekstensi, maks. 512 key /
-  64 KiB/nilai), `http_allowlist` (HTTPS-only, blokir loopback/IP privat),
-  dan `audit` (ring buffer audit mutasi).
-- Dukungan CLI & DX: `nyawit-cli run` mendukung `--extensions-dir` &
-  `--safe-mode` (`auth` & `dynamic-variable`, fail-closed); `trust.rs`
-  menyediakan policy `schema_version`/`expires_at`/`revoked_keys`, channel
-  `stable`/`beta`, pinned Ed25519 custom store, dan aturan auto-update
-  store kustom; `dx.rs` menyediakan `CrashGuard` (auto Safe Mode saat
-  crash berulang, aktif di startup GUI), `DevWatcher`, cache arsip rollback
-  offline, dan tombol *Report bug* terisi otomatis.
+- `v0.3.0` (`wit/since_v0.3.0/nyawit.wit` + runtime linker `V03Extension`
+  di `v03_host.rs`, E2E verified): `storage` (KV terisolasi per ekstensi,
+  maks. 512 key / 64 KiB/nilai), `http_allowlist` (HTTPS-only, blokir
+  loopback/IP privat), scoped `collections`, dan `audit` (ring buffer audit
+  mutasi).
+- Dukungan CLI, Palette & DX: `[[commands]]` dari ekstensi aktif tampil
+  live di Command Palette (`> ...`); `nyawit-cli run` mendukung
+  `--extensions-dir` & `--safe-mode` (`auth` & `dynamic-variable`,
+  fail-closed); `trust.rs` menyediakan policy
+  `schema_version`/`expires_at`/`revoked_keys`, channel `stable`/`beta`,
+  pinned Ed25519 custom store, dan aturan auto-update store kustom;
+  `dx.rs` menyediakan `CrashGuard` (auto Safe Mode saat crash berulang,
+  aktif di startup GUI), `DevWatcher`, cache arsip rollback offline, dan
+  tombol *Report bug* terisi otomatis.
 
 Host API jaringan berdaftar host, key-value store per ekstensi, dan
 collections scoped masuk versi API berikutnya sesuai rencana tahap.

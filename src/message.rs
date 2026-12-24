@@ -448,6 +448,12 @@ pub enum SidebarMsg {
     ExtensionUiLoaded(Result<(String, String, nyawit_extensions::UiTree), String>),
     /// Open a pre-filled bug report issue URL for an extension (id, version, logs).
     ExtensionReportBug(String),
+    /// Run a static command contributed by an extension via `[[commands]]`.
+    ExtensionCommandTriggered {
+        extension_id: String,
+        command_id: String,
+        title: String,
+    },
     /// The catalog fetched for an automatic update check (or the
     /// failure, which stays silent outside the panel: offline is
     /// not an event).
