@@ -149,15 +149,15 @@ fn render_node<'a, M: Clone + 'a>(
                     .into()
             } else {
                 match node.direction {
-                    UiDirection::Row => row(children).spacing(SPACE_XS).into(),
-                    UiDirection::Column => column(children).spacing(SPACE_XS).into(),
+                    UiDirection::Row => row(children).spacing(SPACE_MD).into(),
+                    UiDirection::Column => column(children).spacing(SPACE_MD).into(),
                 }
             };
             let bg = overrides.card_bg.unwrap_or(t.raised);
             let radius = overrides.card_radius.unwrap_or(RADIUS_LG);
             let border_color = overrides.border_color.unwrap_or(t.border);
             let border_width = overrides.border_width.unwrap_or(1.0);
-            let pad = SPACE_MD * overrides.padding_scale.unwrap_or(1.0);
+            let pad = (SPACE_MD + SPACE_XS) * overrides.padding_scale.unwrap_or(1.0);
             container(inner)
                 .padding(pad)
                 .width(Length::Fill)
@@ -235,7 +235,33 @@ fn render_node<'a, M: Clone + 'a>(
             let raw = node.text.as_deref().unwrap_or_default();
             let (label, state_opt) = split_pair(raw);
             let checked = state_opt.is_some_and(parse_bool_flag);
-            let sw = toggler(checked).label(label.to_owned()).text_size(TEXT_SM);
+            let sw = toggler(checked)
+                .label(label.to_owned())
+                .text_size(TEXT_SM)
+                .style(move |_, status| {
+                    let hovered = matches!(status, iced::widget::toggler::Status::Hovered { .. });
+                    iced::widget::toggler::Style {
+                        background: Background::Color(if checked {
+                            t.accent_fill
+                        } else {
+                            t.border_strong
+                        }),
+                        background_border_width: 0.0,
+                        background_border_color: t.border,
+                        foreground: Background::Color(if checked {
+                            t.on_accent
+                        } else if hovered {
+                            t.text
+                        } else {
+                            t.raised
+                        }),
+                        foreground_border_width: 0.0,
+                        foreground_border_color: t.border,
+                        text_color: Some(t.text),
+                        border_radius: None,
+                        padding_ratio: 0.1,
+                    }
+                });
             match &node.action_id {
                 Some(action_id) => {
                     let next = on_action(format!("{action_id}:{}", !checked));
@@ -251,7 +277,30 @@ fn render_node<'a, M: Clone + 'a>(
             let cb = checkbox(checked)
                 .label(label.to_owned())
                 .size(14)
-                .text_size(TEXT_SM);
+                .text_size(TEXT_SM)
+                .style(move |_, status| {
+                    let hovered = matches!(status, iced::widget::checkbox::Status::Hovered { .. });
+                    iced::widget::checkbox::Style {
+                        background: Background::Color(if checked {
+                            t.accent_fill
+                        } else {
+                            t.surface
+                        }),
+                        icon_color: t.on_accent,
+                        border: Border {
+                            color: if checked {
+                                t.accent_fill
+                            } else if hovered {
+                                t.text_muted
+                            } else {
+                                t.border_strong
+                            },
+                            width: 1.0,
+                            radius: 3.0.into(),
+                        },
+                        text_color: Some(t.text),
+                    }
+                });
             match &node.action_id {
                 Some(action_id) => {
                     let next = on_action(format!("{action_id}:{}", !checked));
