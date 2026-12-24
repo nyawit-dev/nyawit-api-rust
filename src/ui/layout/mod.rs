@@ -1304,19 +1304,26 @@ mod popup_dismiss_tests {
     use crate::message::{AppMsg, GitMsg, Message};
     use crate::test_support::TempDir;
 
-    /// What a left press at `at` in the 1280×800 window publishes.
-    fn press(state: &AppState, at: Point) -> Vec<Message> {
-        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+    fn renderer() -> iced::Renderer {
+        iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
             Pixels(16.0),
             Some("tiny-skia"),
         ))
-        .expect("software renderer");
+        .expect("software renderer")
+    }
+
+    /// What a left press at `at` in the 1280×800 window publishes.
+    fn press(state: &AppState, at: Point) -> Vec<Message> {
+        press_with(&mut renderer(), state, at)
+    }
+
+    fn press_with(renderer: &mut iced::Renderer, state: &AppState, at: Point) -> Vec<Message> {
         let mut ui = UserInterface::build(
             super::view(state),
             Size::new(1280.0, 800.0),
             Cache::default(),
-            &mut renderer,
+            renderer,
         );
         let events = [
             Event::Mouse(mouse::Event::CursorMoved { position: at }),
@@ -1327,7 +1334,7 @@ mod popup_dismiss_tests {
         let _ = ui.update(
             &events,
             mouse::Cursor::Available(at),
-            &mut renderer,
+            renderer,
             &mut iced::advanced::clipboard::Null,
             &mut messages,
         );
@@ -1389,8 +1396,31 @@ mod popup_dismiss_tests {
     #[test]
     fn pressing_the_other_cluster_button_switches_panels() {
         let (_dir, mut state) = app("status-panel-switch");
+        // The cluster's exact x depends on the platform font metrics
+        // (the version text is wider on some CI fonts), so scan the
+        // status-bar row for the button instead of pressing a fixed
+        // coordinate that only fits one font.
+        let scan = |state: &AppState| -> Vec<Vec<Message>> {
+            let mut renderer = renderer();
+            (0..=20)
+                .map(|step| {
+                    press_with(
+                        &mut renderer,
+                        state,
+                        Point::new(1100.0 + step as f32 * 8.0, 786.0),
+                    )
+                })
+                .collect()
+        };
         state.notifications_panel_open = true;
-        let to_version = press(&state, Point::new(1240.0, 786.0));
+        let to_version = scan(&state)
+            .into_iter()
+            .find(|messages| {
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::App(AppMsg::ToggleVersionPanel)))
+            })
+            .unwrap_or_default();
         assert!(
             to_version
                 .iter()
@@ -1405,7 +1435,14 @@ mod popup_dismiss_tests {
         );
         state.notifications_panel_open = false;
         state.version_panel_open = true;
-        let to_notifications = press(&state, Point::new(1200.0, 786.0));
+        let to_notifications = scan(&state)
+            .into_iter()
+            .find(|messages| {
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::App(AppMsg::ToggleNotificationsPanel)))
+            })
+            .unwrap_or_default();
         assert!(
             to_notifications
                 .iter()
