@@ -1,0 +1,17 @@
+[package]
+name = "nyawit-extension-api"
+description = "Guest SDK for building Nyawit API WebAssembly Component Model extensions (Zed-style counterpart to zed_extension_api)"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = []
+
+[lints]
+workspace = true

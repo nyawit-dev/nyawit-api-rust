@@ -801,33 +801,28 @@ pub(crate) fn check_payload_present(staging: &Path, manifest: &Manifest) -> Resu
         std::fs::read(staging.join(file))
             .map_err(|error| invalid(format!("package is missing {file}: {error}")))
     };
-    match manifest.kind {
-        ExtensionKind::Theme => {
-            crate::data::parse_theme(&read("theme.json")?)?;
+    for theme_path in manifest.theme_paths() {
+        crate::data::parse_theme(&read(theme_path)?)?;
+    }
+    for icon_path in manifest.icon_theme_paths() {
+        crate::data::parse_icons(&read(icon_path)?)?;
+    }
+    if let Some(snippets_path) = manifest.snippets_path()
+        && crate::snippets::parse_snippets(&read(snippets_path)?)?.is_empty()
+    {
+        return Err(invalid("package snippet pack is empty".into()));
+    }
+    if let Some(entry) = &manifest.entry {
+        let path = staging.join(entry);
+        let bytes = std::fs::read(&path)
+            .map_err(|error| invalid(format!("package is missing entry {entry}: {error}")))?;
+        if bytes.is_empty() {
+            return Err(invalid(format!("package entry {entry} is empty")));
         }
-        ExtensionKind::Icons => {
-            crate::data::parse_icons(&read("icons.json")?)?;
-        }
-        ExtensionKind::Snippets => {
-            if crate::snippets::parse_snippets(&read("snippets.json")?)?.is_empty() {
-                return Err(invalid("package snippet pack is empty".into()));
-            }
-        }
-        _ => {
-            if let Some(entry) = &manifest.entry {
-                let path = staging.join(entry);
-                let bytes = std::fs::read(&path).map_err(|error| {
-                    invalid(format!("package is missing entry {entry}: {error}"))
-                })?;
-                if bytes.is_empty() {
-                    return Err(invalid(format!("package entry {entry} is empty")));
-                }
-                if entry.ends_with(".wasm") && !bytes.starts_with(b"\0asm") {
-                    return Err(invalid(format!(
-                        "package entry {entry} is not a WASM module"
-                    )));
-                }
-            }
+        if entry.ends_with(".wasm") && !bytes.starts_with(b"\0asm") {
+            return Err(invalid(format!(
+                "package entry {entry} is not a WASM module"
+            )));
         }
     }
     Ok(())
@@ -1242,7 +1237,7 @@ mod tests {
             // API newer than the host's 0.1.0 WIT contract: refused
             // honestly, never a crash (Zed picks a linker per
             // version; this host has exactly one contract so far).
-            ("newer api", manifest_toml(id, "0.2.0", "MIT")),
+            ("newer api", manifest_toml(id, "0.3.0", "MIT")),
             ("no license", manifest_toml(id, "0.1.0", "")),
         ] {
             let bytes = package(&[(

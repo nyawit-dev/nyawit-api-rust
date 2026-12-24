@@ -1,0 +1,498 @@
+//! WebAssembly Component Model host for `api-version = "0.2.x"` extensions,
+//! plus the versioned dispatcher ([`VersionedAuthExtension`]) that selects the
+//! matching host/linker per manifest `api-version` — the same pattern Zed uses
+//! across `wit/since_v0.1.0`, `wit/since_v0.2.0`, and newer contracts.
+//!
+//! Security parity with the legacy core-WASM host (`crate::host`):
+//! - binary WASM components only (`\0asm\x0d\x00\x01\x00` header verified);
+//! - no WASI, no filesystem, no network access;
+//! - only the two WIT host functions declared in `wit/since_v0.2.0/nyawit.wit`:
+//!   `get-variable` (non-secret variables only, gated by `variables.read`) and
+//!   `log` (diagnostic logging, capped per message);
+//! - fuel budget ([`DEFAULT_FUEL`]), linear memory cap, and `MAX_MODULE_BYTES`;
+//! - requests are redacted via [`redact_sign_request`] before entering the
+//!   guest, and returned headers drop `{{redacted}}` and pass
+//!   [`validate_sign_response`].
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
+
+use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+
+use crate::error::{ExtensionError, Result};
+use crate::host::{
+    AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
+    redact_sign_request, validate_sign_response,
+};
+use crate::manifest::{ApiContract, ExtensionKind, HOST_API_VERSION, Manifest};
+use crate::permission::Permission;
+
+/// Guest linear-memory cap for Component Model instances.
+const MAX_COMPONENT_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum diagnostic log message length emitted by a guest.
+const MAX_LOG_MESSAGE_BYTES: usize = 4 * 1024;
+/// WASM component binary preamble (`\0asm` + layer/version `0d 00 01 00`).
+const COMPONENT_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x0d, 0x00, 0x01, 0x00];
+/// Core WASM module binary preamble (`\0asm` + version `01 00 00 00`).
+const CORE_MODULE_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
+
+/// Whether `bytes` begins with the WebAssembly Component Model header.
+pub fn is_wasm_component(bytes: &[u8]) -> bool {
+    bytes.starts_with(&COMPONENT_MAGIC)
+}
+
+/// Whether `bytes` begins with the core WebAssembly module header.
+pub fn is_core_wasm_module(bytes: &[u8]) -> bool {
+    bytes.starts_with(&CORE_MODULE_MAGIC)
+}
+
+mod bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "extension",
+    });
+}
+
+struct ComponentHostState {
+    extension_id: String,
+    variables: Variables,
+    variables_allowed: bool,
+    limits: StoreLimits,
+    logs: Vec<(String, String)>,
+}
+
+impl bindings::nyawit::extensions::host::Host for ComponentHostState {
+    fn get_variable(&mut self, name: String) -> Option<String> {
+        if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+            return None;
+        }
+        self.variables.get_non_secret(&name).map(str::to_owned)
+    }
+
+    fn log(&mut self, level: bindings::nyawit::extensions::host::LogLevel, message: String) {
+        use bindings::nyawit::extensions::host::LogLevel;
+        let label = match level {
+            LogLevel::Trace => "trace",
+            LogLevel::Debug => "debug",
+            LogLevel::Info => "info",
+            LogLevel::Warn => "warn",
+            LogLevel::Error => "error",
+        };
+        let truncated = if message.len() > MAX_LOG_MESSAGE_BYTES {
+            let mut end = MAX_LOG_MESSAGE_BYTES;
+            while end > 0 && !message.is_char_boundary(end) {
+                end -= 1;
+            }
+            message[..end].to_owned()
+        } else {
+            message
+        };
+        if self.logs.len() < 64 {
+            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
+        }
+    }
+}
+
+/// A compiled WebAssembly Component Model extension targeting `api-version = "0.2.x"`.
+pub struct ComponentAuthExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentAuthExtension {
+    /// Load and validate a `0.2.x` Component Model extension from its manifest,
+    /// binary component bytes, and user-granted permissions.
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        manifest.validate()?;
+        if !manifest.has_capability(ExtensionKind::Auth) {
+            return Err(ExtensionError::WrongKind {
+                id: manifest.id.clone(),
+                kind: manifest.kind,
+            });
+        }
+        if manifest.api_contract() != Some(ApiContract::V0_2Component) {
+            return Err(ExtensionError::UnsupportedApiVersion {
+                found: manifest.api_version.clone(),
+                supported: HOST_API_VERSION,
+            });
+        }
+        manifest.require_permission(Permission::AuthSign)?;
+        for permission in &manifest.permissions {
+            if !granted.contains(permission) {
+                return Err(ExtensionError::MissingGrant {
+                    id: manifest.id.clone(),
+                    permission: *permission,
+                });
+            }
+        }
+        if wasm.len() > MAX_MODULE_BYTES {
+            return Err(ExtensionError::ModuleTooLarge {
+                size: wasm.len(),
+                limit: MAX_MODULE_BYTES,
+            });
+        }
+        if !is_wasm_component(wasm) {
+            return Err(ExtensionError::InvalidModule(
+                "module is not a binary WebAssembly Component (expected \\0asm component header)"
+                    .to_owned(),
+            ));
+        }
+        let mut config = Config::new();
+        config.wasm_component_model(true);
+        config.consume_fuel(true);
+        let engine =
+            Engine::new(&config).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let component = Component::from_binary(&engine, wasm)
+            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    /// Override the per-call fuel budget.
+    pub fn with_fuel(mut self, fuel: u64) -> Self {
+        self.fuel = fuel;
+        self
+    }
+
+    /// The validated manifest this component was loaded with.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// Execute the component's `sign-request` export inside a fresh sandboxed
+    /// store with redacted request inputs and strict output validation.
+    pub fn sign_request(
+        &self,
+        request: &SignRequest,
+        variables: &Variables,
+        secret_values: &[&str],
+    ) -> Result<SignResponse> {
+        let redacted = redact_sign_request(request, secret_values);
+        let state = ComponentHostState {
+            extension_id: self.manifest.id.clone(),
+            variables: variables.clone(),
+            variables_allowed: self.manifest.has_permission(Permission::VariablesRead),
+            limits: StoreLimitsBuilder::new()
+                .memory_size(MAX_COMPONENT_MEMORY_BYTES)
+                .instances(1)
+                .memories(1)
+                .build(),
+            logs: Vec::new(),
+        };
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+
+        let mut linker = Linker::new(&self.engine);
+        bindings::Extension::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = bindings::Extension::instantiate(&mut store, &self.component, &linker)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+
+        let wit_request = bindings::nyawit::extensions::host::SignRequest {
+            method: redacted.method,
+            url: redacted.url,
+            headers: redacted
+                .headers
+                .into_iter()
+                .map(|(name, value)| bindings::nyawit::extensions::host::Header { name, value })
+                .collect(),
+        };
+        let wit_result = instance
+            .call_sign_request(&mut store, &wit_request)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+
+        let mut headers = BTreeMap::new();
+        for header in wit_result.headers {
+            if header.value.contains(REDACTED) {
+                continue;
+            }
+            if headers.contains_key(&header.name) {
+                return Err(ExtensionError::InvalidHeader(format!(
+                    "duplicate header {:?}",
+                    header.name
+                )));
+            }
+            headers.insert(header.name, header.value);
+        }
+        let response = SignResponse { headers };
+        validate_sign_response(&response)?;
+        Ok(response)
+    }
+}
+
+/// Versioned auth host dispatcher — Zed-style linker selection per manifest
+/// `api-version`.
+pub enum VersionedAuthExtension {
+    /// Legacy `0.1.x` core-WASM module (`wit/since_v0.1.0`).
+    V0_1Core(AuthExtension),
+    /// Modern `0.2.x` WebAssembly Component (`wit/since_v0.2.0`).
+    V0_2Component(ComponentAuthExtension),
+}
+
+impl VersionedAuthExtension {
+    /// Compile and load an `auth`-capable extension using the host contract
+    /// matching its manifest `api-version`.
+    pub fn from_manifest_and_wasm(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        match manifest.api_contract() {
+            Some(ApiContract::V0_1Core) => Ok(Self::V0_1Core(
+                AuthExtension::from_manifest_and_wasm(manifest, wasm, granted)?,
+            )),
+            Some(ApiContract::V0_2Component) => Ok(Self::V0_2Component(
+                ComponentAuthExtension::from_manifest_and_component(manifest, wasm, granted)?,
+            )),
+            None => Err(ExtensionError::UnsupportedApiVersion {
+                found: manifest.api_version.clone(),
+                supported: HOST_API_VERSION,
+            }),
+        }
+    }
+
+    /// Which contract version this loaded extension uses.
+    pub fn contract(&self) -> ApiContract {
+        match self {
+            Self::V0_1Core(_) => ApiContract::V0_1Core,
+            Self::V0_2Component(_) => ApiContract::V0_2Component,
+        }
+    }
+
+    /// The validated manifest this extension was loaded with.
+    pub fn manifest(&self) -> &Manifest {
+        match self {
+            Self::V0_1Core(ext) => ext.manifest(),
+            Self::V0_2Component(ext) => ext.manifest(),
+        }
+    }
+
+    /// Execute `sign_request` through the matching host runtime.
+    pub fn sign_request(
+        &self,
+        request: &SignRequest,
+        variables: &Variables,
+        secret_values: &[&str],
+    ) -> Result<SignResponse> {
+        match self {
+            Self::V0_1Core(ext) => ext.sign_request(request, variables, secret_values),
+            Self::V0_2Component(ext) => ext.sign_request(request, variables, secret_values),
+        }
+    }
+}
+
+/// Load and compile an installed `auth`-capable extension from
+/// `extensions_dir/<id>/`, dispatching automatically to the `0.1.x` core-WASM
+/// host or the `0.2.x` Component Model host based on `manifest.api-version`.
+/// Refuses symlinks at the folder, manifest, or any component of `entry`, and
+/// caches compiled artifacts by `(dir, manifest mtime, wasm mtime, granted)`.
+pub fn load_versioned_auth_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<VersionedAuthExtension>> {
+    use std::io::Read as _;
+
+    if !crate::manifest::valid_extension_id(id) {
+        return Err(ExtensionError::InvalidId(id.to_owned()));
+    }
+    let dir = extensions_dir.join(id);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} is a symlink"
+        )));
+    }
+    let manifest_path = dir.join("extension.toml");
+    if std::fs::symlink_metadata(&manifest_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension manifest for {id:?} is a symlink"
+        )));
+    }
+    let manifest = Manifest::from_path(&manifest_path)?;
+    if manifest.id != id {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} holds manifest id {:?}",
+            manifest.id
+        )));
+    }
+    if !manifest.has_capability(ExtensionKind::Auth) {
+        return Err(ExtensionError::WrongKind {
+            id: manifest.id,
+            kind: manifest.kind,
+        });
+    }
+    let entry = manifest
+        .entry
+        .clone()
+        .ok_or_else(|| ExtensionError::MissingEntry {
+            id: manifest.id.clone(),
+            kind: manifest.kind,
+        })?;
+    let mut walked = dir.clone();
+    for component in Path::new(&entry).components() {
+        walked.push(component);
+        if std::fs::symlink_metadata(&walked).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(ExtensionError::InvalidModule(format!(
+                "extension entry {entry:?} is reached through a symlink"
+            )));
+        }
+    }
+    let manifest_mtime = std::fs::metadata(&manifest_path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let wasm_mtime = std::fs::metadata(&walked)
+        .and_then(|meta| meta.modified())
+        .ok();
+
+    type CacheKey = (
+        std::path::PathBuf,
+        Option<SystemTime>,
+        Option<SystemTime>,
+        Vec<Permission>,
+    );
+    type CacheMap = BTreeMap<String, (CacheKey, Arc<VersionedAuthExtension>)>;
+    static CACHE: LazyLock<Mutex<CacheMap>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+    let key: CacheKey = (dir, manifest_mtime, wasm_mtime, granted.to_vec());
+    {
+        let cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_key, ext)) = cache.get(id)
+            && *cached_key == key
+        {
+            return Ok(Arc::clone(ext));
+        }
+    }
+
+    let mut wasm = Vec::new();
+    std::fs::File::open(&walked)
+        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .map_err(|source| ExtensionError::Io {
+            path: walked.clone(),
+            source,
+        })?;
+    let extension = Arc::new(VersionedAuthExtension::from_manifest_and_wasm(
+        manifest, &wasm, granted,
+    )?);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.insert(id.to_owned(), (key, Arc::clone(&extension)));
+    Ok(extension)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_header_detection_distinguishes_core_and_component() {
+        assert!(is_core_wasm_module(&CORE_MODULE_MAGIC));
+        assert!(!is_wasm_component(&CORE_MODULE_MAGIC));
+        assert!(is_wasm_component(&COMPONENT_MAGIC));
+        assert!(!is_core_wasm_module(&COMPONENT_MAGIC));
+        assert!(!is_wasm_component(b"(component)"));
+    }
+
+    #[test]
+    fn component_host_rejects_core_module_and_missing_grant() {
+        let manifest = Manifest::from_toml(
+            r#"
+id = "dev.contoh.comp-auth"
+name = "Comp Auth"
+version = "0.1.0"
+api-version = "0.2.0"
+kind = "auth"
+description = "Component auth test."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["auth.sign", "variables.read"]
+entry = "auth.wasm"
+"#,
+        )
+        .expect("v0.2.0 manifest is valid");
+        assert_eq!(manifest.api_contract(), Some(ApiContract::V0_2Component));
+
+        // Core module rejected by the 0.2.x Component Model host.
+        assert!(matches!(
+            VersionedAuthExtension::from_manifest_and_wasm(
+                manifest.clone(),
+                crate::builtin::example_auth_wasm(),
+                &[Permission::AuthSign, Permission::VariablesRead],
+            ),
+            Err(ExtensionError::InvalidModule(_))
+        ));
+
+        // Missing grant rejected before compiling.
+        assert!(matches!(
+            ComponentAuthExtension::from_manifest_and_component(
+                manifest,
+                &COMPONENT_MAGIC,
+                &[Permission::AuthSign],
+            ),
+            Err(ExtensionError::MissingGrant { .. })
+        ));
+    }
+
+    #[test]
+    fn multi_capability_manifest_accepts_union_of_permissions_and_paths() {
+        let manifest = Manifest::from_toml(
+            r#"
+id = "dev.contoh.bundle"
+name = "Bundle"
+version = "1.0.0"
+api-version = "0.2.0"
+kind = "theme"
+capabilities = ["icons", "snippets", "auth"]
+description = "Zed-style multi-capability extension."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["auth.sign", "variables.read"]
+entry = "bundle.wasm"
+themes = ["themes/dark.json"]
+icon-themes = ["icons/pack.json"]
+snippets = "snippets/api.json"
+"#,
+        )
+        .expect("multi-capability manifest parses");
+        assert!(manifest.has_capability(ExtensionKind::Theme));
+        assert!(manifest.has_capability(ExtensionKind::Icons));
+        assert!(manifest.has_capability(ExtensionKind::Snippets));
+        assert!(manifest.has_capability(ExtensionKind::Auth));
+        assert!(manifest.requires_entry());
+        assert_eq!(manifest.theme_paths(), vec!["themes/dark.json"]);
+        assert_eq!(manifest.icon_theme_paths(), vec!["icons/pack.json"]);
+        assert_eq!(manifest.snippets_path(), Some("snippets/api.json"));
+    }
+
+    #[test]
+    fn dispatcher_loads_v0_1_core_example_auth() {
+        let manifest = crate::builtin::example_auth_manifest();
+        assert_eq!(manifest.api_contract(), Some(ApiContract::V0_1Core));
+        let ext = VersionedAuthExtension::from_manifest_and_wasm(
+            manifest,
+            crate::builtin::example_auth_wasm(),
+            &[Permission::AuthSign, Permission::VariablesRead],
+        )
+        .expect("v0.1 core loads through dispatcher");
+        assert_eq!(ext.contract(), ApiContract::V0_1Core);
+    }
+}

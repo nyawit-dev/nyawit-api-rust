@@ -66,7 +66,13 @@ Daftar item kritis dari analisis sebelumnya (`711446b`) dan status terkininya:
 | 🟡 **Menengah** | `src/app/update/sidebar/extensions.rs` | Belum ada pemicu Safe Mode otomatis (mis. crash berulang saat startup). | Baru tersedia toggle UI + flag CLI `--safe-mode`. |
 | 🟢 **Rendah** | `src/ui/sidebar/extensions.rs` (~4.750 baris), `src/app/update/sidebar/extensions.rs` (~3.260 baris) | Dua file besar menampung state, persistensi, UI, Markdown, handler, dan tes. | Perlu dipecah menjadi sub-modul agar mudah dirawat. |
 
-> *Catatan cakupan:* Item di Bagian 5 (WASM Component Model `since_v0.2.0`, Contribution Points, Declarative UI Engine di atas Iced, Host API `storage`/`http`/`collections`, SDK `nyawit-extension-api`, CLI `nyawit-ext-cli`, dan `auth` di Runner/CLI) adalah **epic arsitektur besar** yang sengaja belum diubah dalam putaran perbaikan bug ini.
+> *Catatan update terbaru:* Arsitektur inti ala Zed kini sudah diterapkan:
+> - **WebAssembly Component Model (`wit/since_v0.2.0`)** dengan `wasmtime::component::bindgen!` di `crates/nyawit-extensions/src/component_host.rs`.
+> - **Multi-version linker dispatcher (`VersionedAuthExtension`)** memilih `0.1.x` (core-WASM) vs `0.2.x` (Component Model) secara otomatis per manifest `api-version`.
+> - **Guest SDK `crates/nyawit-extension-api`** (trait `Extension` dengan default impl + macro `register_extension!`, padanan `zed_extension_api`).
+> - **Manifest multi-kapabilitas ala Zed** (`capabilities`, `themes`, `icon-themes`, `snippets` opsional) + validasi union izin, health check, dan loader `data.rs`/`snippets.rs`/`enabled_script_snippets()`/`active_candidates()`.
+>
+> *Sisa epic besar di Bagian 5:* Contribution Points (`commands`, `menus`, `keybindings`, `settings`), Declarative UI Engine di atas Iced, Host API (`storage`, `http` allowlist, `collections` scoped), `auth` di Runner/CLI, serta `nyawit-ext-cli` + hot reload lokal.
 
 ---
 

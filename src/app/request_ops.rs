@@ -336,6 +336,25 @@ fn apply_oauth_refresh(
 /// Fail-closed: a guest that fails to load or sign returns `Err`
 /// and the caller cancels the send. A request the user asked to
 /// have signed never goes out unsigned because signing broke.
+enum LoadedAuth {
+    Disk(std::sync::Arc<nyawit_extensions::VersionedAuthExtension>),
+    Embedded(std::sync::Arc<nyawit_extensions::AuthExtension>),
+}
+
+impl LoadedAuth {
+    fn sign_request(
+        &self,
+        request: &nyawit_extensions::SignRequest,
+        variables: &nyawit_extensions::Variables,
+        secret_values: &[&str],
+    ) -> nyawit_extensions::Result<nyawit_extensions::SignResponse> {
+        match self {
+            LoadedAuth::Disk(ext) => ext.sign_request(request, variables, secret_values),
+            LoadedAuth::Embedded(ext) => ext.sign_request(request, variables, secret_values),
+        }
+    }
+}
+
 fn apply_example_auth(
     extension_enabled: &std::collections::BTreeMap<String, bool>,
     extension_grants: &std::collections::BTreeMap<String, Vec<String>>,
@@ -356,9 +375,10 @@ fn apply_example_auth(
     })?;
     let extension = match disk_source {
         Some((extensions_dir, id)) => {
-            nyawit_extensions::load_auth_extension_from_dir(extensions_dir, id, &granted)
+            nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, &granted)
+                .map(LoadedAuth::Disk)
         }
-        None => nyawit_extensions::example_auth_extension(&granted),
+        None => nyawit_extensions::example_auth_extension(&granted).map(LoadedAuth::Embedded),
     }
     .map_err(|error| {
         format!("Example Auth extension failed to load ({error}); nothing was sent")

@@ -79,13 +79,14 @@ pub fn load_snippets(extensions_dir: &Path, id: &str) -> Result<Vec<Snippet>> {
         )));
     }
     let manifest = Manifest::from_path(&extensions_dir.join(id).join("extension.toml"))?;
-    if manifest.id != id || manifest.kind != ExtensionKind::Snippets {
+    if manifest.id != id || !manifest.has_capability(ExtensionKind::Snippets) {
         return Err(ExtensionError::InvalidCatalog(format!(
             "extension folder {id:?} holds {} ({}), not a snippets pack",
             manifest.id, manifest.kind
         )));
     }
-    let path = extensions_dir.join(id).join("snippets.json");
+    let file = manifest.snippets_path().unwrap_or("snippets.json");
+    let path = extensions_dir.join(id).join(file);
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .and_then(|payload| {

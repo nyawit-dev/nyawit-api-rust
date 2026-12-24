@@ -258,72 +258,88 @@ pub(crate) fn sync_example_auth_maps(
     }
 }
 
-/// JavaScript snippets from the default pack, for the script
-/// editor's insert row — only while that pack is installed,
-/// enabled and healthy. A corrupt pack (manifest/payload
-/// disagreeing with its record) stays off this surface until
-/// repaired, like the theme/icon surfaces. The pack is cached
-/// by payload+manifest modification time and the record's
-/// version/grants so the view never re-reads it per frame, yet
-/// a manifest swap or a version change re-checks health; a
-/// missing or broken pack simply offers nothing.
-type SnippetCache = Option<(
-    std::path::PathBuf,
+/// JavaScript snippets from every enabled, healthy snippet pack
+/// (including multi-capability extensions declaring `snippets`),
+/// cached by pack state so the view never re-reads disk per frame.
+type SnippetCacheEntry = (
+    String,
     Option<std::time::SystemTime>,
     Option<std::time::SystemTime>,
     Version,
     Vec<nyawit_extensions::Permission>,
-    Vec<nyawit_extensions::Snippet>,
-)>;
+);
+type SnippetCache = Option<(Vec<SnippetCacheEntry>, Vec<nyawit_extensions::Snippet>)>;
 
 pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions::Snippet> {
     static CACHE: std::sync::Mutex<SnippetCache> = std::sync::Mutex::new(None);
-    let id = nyawit_extensions::SNIPPETS_DASAR_ID;
-    if !state.extension_ui.installed.effective_enabled(id) {
+    let dir = state.data_dir.join("extensions");
+    let mut records: Vec<&InstalledExtension> = state
+        .extension_ui
+        .installed
+        .extensions()
+        .iter()
+        .filter(|record| state.extension_ui.installed.effective_enabled(&record.id))
+        .filter(|record| {
+            record.kind == ExtensionKind::Snippets
+                || nyawit_extensions::Manifest::from_path(
+                    &dir.join(&record.id).join("extension.toml"),
+                )
+                .is_ok_and(|manifest| manifest.has_capability(ExtensionKind::Snippets))
+        })
+        .collect();
+    records.sort_by_key(|record| {
+        (
+            usize::from(record.id != nyawit_extensions::SNIPPETS_DASAR_ID),
+            record.id.as_str(),
+        )
+    });
+    if records.is_empty() {
         return Vec::new();
     }
-    let Some(record) = state.extension_ui.installed(id) else {
-        return Vec::new();
-    };
-    let dir = state.data_dir.join("extensions");
-    let path = dir.join(id).join("snippets.json");
-    let modified = std::fs::metadata(&path)
-        .and_then(|meta| meta.modified())
-        .ok();
-    let manifest_modified = std::fs::metadata(dir.join(id).join("extension.toml"))
-        .and_then(|meta| meta.modified())
-        .ok();
+    let key: Vec<SnippetCacheEntry> = records
+        .iter()
+        .map(|record| {
+            let ext_dir = dir.join(&record.id);
+            let manifest_path = ext_dir.join("extension.toml");
+            let snippets_file = nyawit_extensions::Manifest::from_path(&manifest_path)
+                .ok()
+                .and_then(|manifest| manifest.snippets_path().map(str::to_owned))
+                .unwrap_or_else(|| "snippets.json".to_owned());
+            let modified = std::fs::metadata(ext_dir.join(snippets_file))
+                .and_then(|meta| meta.modified())
+                .ok();
+            let manifest_modified = std::fs::metadata(&manifest_path)
+                .and_then(|meta| meta.modified())
+                .ok();
+            (
+                record.id.clone(),
+                modified,
+                manifest_modified,
+                record.version,
+                record.granted_permissions.clone(),
+            )
+        })
+        .collect();
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((cached_path, cached_modified, cached_manifest, version, grants, snippets)) =
-        cache.as_ref()
-        && *cached_path == path
-        && *cached_modified == modified
-        && *cached_manifest == manifest_modified
-        && *version == record.version
-        && *grants == record.granted_permissions
+    if let Some((cached_key, snippets)) = cache.as_ref()
+        && *cached_key == key
     {
         return snippets.clone();
     }
-    let snippets: Vec<nyawit_extensions::Snippet> =
-        if nyawit_extensions::check_installed_payload(&dir, record).is_healthy() {
-            nyawit_extensions::load_snippets(&dir, id)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|snippet| snippet.language.eq_ignore_ascii_case("javascript"))
-                .collect()
-        } else {
-            Vec::new()
-        };
-    *cache = Some((
-        path,
-        modified,
-        manifest_modified,
-        record.version,
-        record.granted_permissions.clone(),
-        snippets.clone(),
-    ));
+    let mut snippets: Vec<nyawit_extensions::Snippet> = Vec::new();
+    for record in records {
+        if nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
+            && let Ok(pack) = nyawit_extensions::load_snippets(&dir, &record.id)
+        {
+            snippets.extend(
+                pack.into_iter()
+                    .filter(|snippet| snippet.language.eq_ignore_ascii_case("javascript")),
+            );
+        }
+    }
+    *cache = Some((key, snippets.clone()));
     snippets
 }
 

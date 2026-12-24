@@ -128,37 +128,59 @@ pub fn check_installed_payload(
             ungranted.join(", ")
         ));
     }
-    let payload_file = match record.kind {
-        ExtensionKind::Theme => Some("theme.json"),
-        ExtensionKind::Icons => Some("icons.json"),
-        ExtensionKind::Snippets => Some("snippets.json"),
-        _ => None,
-    };
-    if let Some(file) = payload_file
-        && std::fs::symlink_metadata(dir.join(file))
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    let mut payload_files: Vec<String> = manifest
+        .theme_paths()
+        .into_iter()
+        .chain(manifest.icon_theme_paths())
+        .chain(manifest.snippets_path())
+        .map(str::to_owned)
+        .collect();
+    if payload_files.is_empty()
+        && let Some(file) = match record.kind {
+            ExtensionKind::Theme => Some("theme.json"),
+            ExtensionKind::Icons => Some("icons.json"),
+            ExtensionKind::Snippets => Some("snippets.json"),
+            _ => None,
+        }
     {
-        return corrupt(format!(
-            "its payload {file} is a symlink, not the installed file"
-        ));
+        payload_files.push(file.to_owned());
     }
-    match record.kind {
-        ExtensionKind::Theme => match crate::data::load_theme(extensions_dir, &record.id) {
-            Ok(_) => ExtensionHealth::Healthy,
-            Err(error) => corrupt(format!("its theme payload cannot be loaded ({error})")),
-        },
-        ExtensionKind::Icons => match crate::data::load_icons(extensions_dir, &record.id) {
-            Ok(_) => ExtensionHealth::Healthy,
-            Err(error) => corrupt(format!("its icon payload cannot be loaded ({error})")),
-        },
-        ExtensionKind::Snippets => match crate::snippets::load_snippets(extensions_dir, &record.id)
-        {
-            Ok(snippets) if !snippets.is_empty() => ExtensionHealth::Healthy,
-            Ok(_) => corrupt("its snippet pack is empty".to_owned()),
-            Err(error) => corrupt(format!("its snippet payload cannot be loaded ({error})")),
-        },
-        _ => check_entry(&dir, &manifest),
+    for file in &payload_files {
+        let mut walked = dir.clone();
+        for component in Path::new(file).components() {
+            walked.push(component);
+            if std::fs::symlink_metadata(&walked)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return corrupt(format!(
+                    "its payload {file} is a symlink, not the installed file"
+                ));
+            }
+        }
     }
+    if manifest.has_capability(ExtensionKind::Theme)
+        && let Err(error) = crate::data::load_theme(extensions_dir, &record.id)
+    {
+        return corrupt(format!("its theme payload cannot be loaded ({error})"));
+    }
+    if manifest.has_capability(ExtensionKind::Icons)
+        && let Err(error) = crate::data::load_icons(extensions_dir, &record.id)
+    {
+        return corrupt(format!("its icon payload cannot be loaded ({error})"));
+    }
+    if manifest.has_capability(ExtensionKind::Snippets) {
+        match crate::snippets::load_snippets(extensions_dir, &record.id) {
+            Ok(snippets) if !snippets.is_empty() => {}
+            Ok(_) => return corrupt("its snippet pack is empty".to_owned()),
+            Err(error) => {
+                return corrupt(format!("its snippet payload cannot be loaded ({error})"));
+            }
+        }
+    }
+    if manifest.entry.is_some() {
+        return check_entry(&dir, &manifest);
+    }
+    ExtensionHealth::Healthy
 }
 
 /// Code kinds (and a component that declares an entry): the entry

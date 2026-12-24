@@ -99,7 +99,9 @@ fn manifest_rejects_bad_id_api_and_version() {
     for (api, ok) in [
         ("0.1.0", true),
         ("0.1.9", true),
-        ("0.2.0", false),
+        ("0.2.0", true),
+        ("0.2.5", true),
+        ("0.3.0", false),
         ("0.0.1", false),
         ("1.0.0", false),
     ] {

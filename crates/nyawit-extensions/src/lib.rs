@@ -23,6 +23,7 @@
 //! application owns fetching, downloading, and persistence.
 
 pub mod builtin;
+pub mod component_host;
 pub mod data;
 pub mod error;
 pub mod health;
@@ -59,9 +60,14 @@ pub use installed::{
 pub use local::{
     inspect_local_extension, install_local_extension, install_local_extension_checked,
 };
+pub use component_host::{
+    ComponentAuthExtension, VersionedAuthExtension, is_core_wasm_module, is_wasm_component,
+    load_versioned_auth_from_dir,
+};
 pub use manifest::{
-    ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
-    valid_extension_id, valid_license,
+    ApiContract, ExtensionKind, HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2,
+    Manifest, SUPPORTED_API_VERSIONS, api_version_compatible, parse_version, valid_extension_id,
+    valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{

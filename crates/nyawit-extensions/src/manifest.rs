@@ -25,10 +25,40 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ExtensionError, Result};
 use crate::permission::Permission;
 
-/// The extension API version this host implements. Manifests declare the
+/// Legacy core-WASM contract (`wit/since_v0.1.0`).
+pub const HOST_API_VERSION_V0_1: &str = "0.1.0";
+
+/// WebAssembly Component Model contract (`wit/since_v0.2.0`).
+pub const HOST_API_VERSION_V0_2: &str = "0.2.0";
+
+/// All extension API versions this host dispatches (Zed-style multi-version
+/// linker selection).
+pub const SUPPORTED_API_VERSIONS: [&str; 2] = [HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2];
+
+/// The latest extension API version this host implements. Manifests declare the
 /// version they were written against in `api-version`; see
 /// [`api_version_compatible`] for the acceptance rule.
-pub const HOST_API_VERSION: &str = "0.1.0";
+pub const HOST_API_VERSION: &str = HOST_API_VERSION_V0_2;
+
+/// Which host contract/linker matches an extension's `api-version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ApiContract {
+    /// Legacy core-WASM ABI (`wit/since_v0.1.0`, `src/host.rs`).
+    V0_1Core,
+    /// WebAssembly Component Model ABI (`wit/since_v0.2.0`, `src/component_host.rs`).
+    V0_2Component,
+}
+
+impl ApiContract {
+    /// Resolve the host contract for a parsed `(major, minor, patch)` API version.
+    pub fn from_version(api: (u64, u64, u64)) -> Option<Self> {
+        match (api.0, api.1) {
+            (0, 1) => Some(ApiContract::V0_1Core),
+            (0, 2) => Some(ApiContract::V0_2Component),
+            _ => None,
+        }
+    }
+}
 
 /// What sort of extension this is: exactly the `kind` vocabulary of
 /// `docs/EXTENSION-STANDARD.md` section 2. The kind decides which payload
@@ -201,6 +231,24 @@ pub struct Manifest {
     /// code kinds). Required for code kinds, optional for data kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// Additional capabilities beyond primary `kind` (Zed-style
+    /// multi-capability extensions: e.g. a single package shipping
+    /// `theme` + `icons` + `snippets` + `auth`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<ExtensionKind>,
+    /// Optional relative paths to theme JSON files (defaults to `["theme.json"]`
+    /// when empty and the manifest has the `theme` capability).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<String>,
+    /// Optional relative paths to icon pack JSON files (defaults to
+    /// `["icons.json"]` when empty and the manifest has the `icons` capability).
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "icon-themes", alias = "icon_themes")]
+    pub icon_themes: Vec<String>,
+    /// Optional relative path to a snippets JSON file (defaults to
+    /// `"snippets.json"` when omitted and the manifest has the `snippets`
+    /// capability).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippets: Option<String>,
 }
 
 impl Manifest {
@@ -266,22 +314,29 @@ impl Manifest {
             });
         }
         let mut seen: Vec<Permission> = Vec::new();
+        let capabilities = self.all_capabilities();
         for permission in &self.permissions {
             if seen.contains(permission) {
                 return Err(ExtensionError::DuplicatePermission(*permission));
             }
             seen.push(*permission);
-            if !self.kind.allowed_permissions().contains(permission) {
+            if !capabilities
+                .iter()
+                .any(|cap| cap.allowed_permissions().contains(permission))
+            {
                 return Err(ExtensionError::PermissionNotAllowed {
                     kind: self.kind,
                     permission: *permission,
                 });
             }
         }
-        for required in self.kind.required_permissions() {
-            self.require_permission(*required)?;
+        for cap in &capabilities {
+            for required in cap.required_permissions() {
+                self.require_permission(*required)?;
+            }
         }
-        match (&self.entry, self.kind.requires_entry()) {
+        let needs_entry = self.requires_entry();
+        match (&self.entry, needs_entry) {
             (None, true) => {
                 return Err(ExtensionError::MissingEntry {
                     id: self.id.clone(),
@@ -296,7 +351,85 @@ impl Manifest {
             }
             _ => {}
         }
+        for path in self
+            .themes
+            .iter()
+            .chain(self.icon_themes.iter())
+            .chain(self.snippets.iter())
+        {
+            if !valid_entry_path(path) {
+                return Err(ExtensionError::InvalidEntry(path.clone()));
+            }
+        }
         Ok(())
+    }
+
+    /// Primary `kind` plus any additional `capabilities`, deduplicated.
+    pub fn all_capabilities(&self) -> Vec<ExtensionKind> {
+        let mut caps = vec![self.kind];
+        for cap in &self.capabilities {
+            if !caps.contains(cap) {
+                caps.push(*cap);
+            }
+        }
+        caps
+    }
+
+    /// Whether this manifest provides `kind` (either as primary `kind` or
+    /// in `capabilities`).
+    pub fn has_capability(&self, kind: ExtensionKind) -> bool {
+        self.kind == kind || self.capabilities.contains(&kind)
+    }
+
+    /// Whether any capability declared by this manifest requires a WASM `entry`.
+    pub fn requires_entry(&self) -> bool {
+        self.all_capabilities()
+            .into_iter()
+            .any(ExtensionKind::requires_entry)
+    }
+
+    /// Theme JSON paths declared by this manifest (defaults to `["theme.json"]`
+    /// when `themes` is empty and the manifest provides `Theme`).
+    pub fn theme_paths(&self) -> Vec<&str> {
+        if !self.themes.is_empty() {
+            return self.themes.iter().map(String::as_str).collect();
+        }
+        if self.has_capability(ExtensionKind::Theme) {
+            vec!["theme.json"]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Icon pack JSON paths declared by this manifest (defaults to
+    /// `["icons.json"]` when `icon_themes` is empty and the manifest provides
+    /// `Icons`).
+    pub fn icon_theme_paths(&self) -> Vec<&str> {
+        if !self.icon_themes.is_empty() {
+            return self.icon_themes.iter().map(String::as_str).collect();
+        }
+        if self.has_capability(ExtensionKind::Icons) {
+            vec!["icons.json"]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Snippets JSON path declared by this manifest (defaults to
+    /// `Some("snippets.json")` when omitted and the manifest provides `Snippets`).
+    pub fn snippets_path(&self) -> Option<&str> {
+        if let Some(path) = self.snippets.as_deref() {
+            return Some(path);
+        }
+        self.has_capability(ExtensionKind::Snippets)
+            .then_some("snippets.json")
+    }
+
+    /// Which host contract/linker this manifest targets.
+    pub fn api_contract(&self) -> Option<ApiContract> {
+        parse_version("api-version", &self.api_version)
+            .ok()
+            .and_then(ApiContract::from_version)
     }
 
     /// Whether the manifest declares `permission`.
@@ -390,19 +523,10 @@ pub fn parse_version(field: &'static str, value: &str) -> Result<(u64, u64, u64)
 
 /// Whether an extension written against `api` can run on this host.
 ///
-/// While the API is `0.x`, the minor version is the breaking boundary, so an
-/// extension must target exactly the host's `0.minor` (any patch). From
-/// `1.0.0` on, same-major extensions at or below the host minor are accepted.
+/// Mirrors Zed's multi-version WIT host: both `0.1.x` (legacy core-WASM) and
+/// `0.2.x` (WebAssembly Component Model) are supported simultaneously.
 pub fn api_version_compatible(api: (u64, u64, u64)) -> bool {
-    let host = parse_version("api-version", HOST_API_VERSION).expect("host API version is valid");
-    if api.0 != host.0 {
-        return false;
-    }
-    if host.0 == 0 {
-        api.1 == host.1
-    } else {
-        api.1 <= host.1
-    }
+    ApiContract::from_version(api).is_some()
 }
 
 fn valid_entry_path(entry: &str) -> bool {

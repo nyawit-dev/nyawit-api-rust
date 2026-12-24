@@ -627,13 +627,19 @@ fn active_candidates(
     kind: nyawit_extensions::ExtensionKind,
     prefer: Option<&str>,
 ) -> Vec<String> {
+    let dir = state.data_dir.join("extensions");
     let mut ids: Vec<String> = state
         .extension_ui
         .installed
         .extensions()
         .iter()
         .filter(|record| {
-            record.kind == kind && state.extension_ui.installed.effective_enabled(&record.id)
+            state.extension_ui.installed.effective_enabled(&record.id)
+                && (record.kind == kind
+                    || nyawit_extensions::Manifest::from_path(
+                        &dir.join(&record.id).join("extension.toml"),
+                    )
+                    .is_ok_and(|manifest| manifest.has_capability(kind)))
         })
         .map(|record| record.id.clone())
         .collect();

@@ -1,0 +1,39 @@
+/// Nyawit API extension contract, API version 0.2.0 (WebAssembly Component Model).
+///
+/// Canonical copy lives in `crates/nyawit-extensions/wit/since_v0.2.0/nyawit.wit`.
+package nyawit:extensions@0.2.0;
+
+interface host {
+    enum log-level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    record header {
+        name: string,
+        value: string,
+    }
+
+    record sign-request {
+        method: string,
+        url: string,
+        headers: list<header>,
+    }
+
+    record sign-result {
+        headers: list<header>,
+    }
+
+    get-variable: func(name: string) -> option<string>;
+    log: func(level: log-level, message: string);
+}
+
+world extension {
+    use host.{header, sign-request, sign-result};
+
+    import host;
+    export sign-request: func(request: sign-request) -> result<sign-result, string>;
+}

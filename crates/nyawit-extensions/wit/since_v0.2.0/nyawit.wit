@@ -1,0 +1,68 @@
+/// Nyawit API extension contract, API version 0.2.0 (WebAssembly Component Model).
+///
+/// Mirrors Zed's versioned WIT layout (`since_v0.1.0`, `since_v0.2.0`, ...):
+/// the host selects the matching linker/binding from the extension manifest's
+/// `api-version` field.
+///
+/// - `api-version = "0.1.x"` runs on the legacy core-WASM host (`src/host.rs`).
+/// - `api-version = "0.2.x"` runs on the Component Model host
+///   (`src/component_host.rs`) compiled for `wasm32-wasip2`.
+package nyawit:extensions@0.2.0;
+
+/// Host capabilities and shared types available to a Component Model guest.
+/// Secret variables are never exposed, with or without `variables.read`.
+interface host {
+    /// Severity level for guest diagnostic messages forwarded to the host logger.
+    enum log-level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// One HTTP header pair crossing the host/guest boundary.
+    record header {
+        name: string,
+        value: string,
+    }
+
+    /// The request handed to an extension for signing, already redacted by the
+    /// host: credential headers, token-like query/fragment parameters, URL
+    /// userinfo, and known secret values are replaced by `{{redacted}}`.
+    record sign-request {
+        /// HTTP method, e.g. "GET".
+        method: string,
+        /// Resolved request URL with credentials redacted.
+        url: string,
+        /// Request headers with credential values redacted to `{{redacted}}`.
+        headers: list<header>,
+    }
+
+    /// Headers returned by a signing extension.
+    record sign-result {
+        /// Headers to set on the outgoing request. Validated strictly by the host
+        /// (count cap, RFC 9110 names, no CR/LF/controls, no forbidden framing or
+        /// hop-by-hop headers, no `{{redacted}}` or `{{variable}}` placeholders).
+        headers: list<header>,
+    }
+
+    /// Look up a non-secret environment variable by name.
+    /// Returns `none` when missing, secret, or lacking `variables.read`.
+    get-variable: func(name: string) -> option<string>;
+
+    /// Emit a diagnostic log message to the host logger.
+    log: func(level: log-level, message: string);
+}
+
+/// The `nyawit:extensions@0.2.0` Component Model world.
+/// Extensions targeting `0.2.x` implement this world via `nyawit-extension-api`
+/// (`wasm32-wasip2`).
+world extension {
+    use host.{header, sign-request, sign-result};
+
+    import host;
+
+    /// Sign one outgoing request. Execution is fuel- and memory-bounded.
+    export sign-request: func(request: sign-request) -> result<sign-result, string>;
+}

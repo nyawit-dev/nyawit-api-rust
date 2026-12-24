@@ -1,0 +1,152 @@
+//! Guest SDK for Nyawit API extensions (`api-version = "0.2.0"`,
+//! WebAssembly Component Model / `wasm32-wasip2`).
+//!
+//! Mirrors the ergonomics of `zed_extension_api`:
+//!
+//! ```no_run
+//! use nyawit_extension_api::{self as nyawit, Extension, Header, SignRequest, SignResult};
+//!
+//! struct MyAuthExtension;
+//!
+//! impl Extension for MyAuthExtension {
+//!     fn new() -> Self {
+//!         Self
+//!     }
+//!
+//!     fn sign_request(&self, _request: SignRequest) -> Result<SignResult, String> {
+//!         Ok(SignResult {
+//!             headers: vec![Header {
+//!                 name: "X-Custom-Auth".to_owned(),
+//!                 value: "signed".to_owned(),
+//!             }],
+//!         })
+//!     }
+//! }
+//!
+//! nyawit::register_extension!(MyAuthExtension);
+//! ```
+//!
+//! The canonical WIT contract ships in `wit/since_v0.2.0/nyawit.wit`.
+
+/// The extension API contract version implemented by this SDK.
+pub const API_VERSION: &str = "0.2.0";
+
+/// Severity level for diagnostic messages forwarded to the host logger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// One HTTP header pair crossing the host/guest boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    pub name: String,
+    pub value: String,
+}
+
+impl Header {
+    /// Construct a header pair.
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+}
+
+/// The redacted request handed to a signing extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<Header>,
+}
+
+/// Headers returned by a signing extension.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignResult {
+    pub headers: Vec<Header>,
+}
+
+/// Trait implemented by Nyawit API extensions. Every hook has a default
+/// implementation so an extension only overrides the capabilities it provides.
+pub trait Extension: Send + Sync {
+    /// Construct a new extension instance.
+    fn new() -> Self
+    where
+        Self: Sized;
+
+    /// Sign one outgoing (redacted) request.
+    fn sign_request(&self, _request: SignRequest) -> Result<SignResult, String> {
+        Err("this extension does not implement sign_request".to_owned())
+    }
+}
+
+/// Look up a non-secret environment variable from the host.
+///
+/// Always returns `None` when the variable does not exist, is marked secret,
+/// or the extension was not granted `variables.read`. Secret values are never
+/// exposed to guests.
+pub fn get_variable(_name: &str) -> Option<String> {
+    None
+}
+
+/// Emit a diagnostic log message to the host logger.
+pub fn log(_level: LogLevel, _message: &str) {}
+
+/// Register an [`Extension`] implementation as the crate's exported extension
+/// entrypoint (counterpart to `zed_extension_api::register_extension!`).
+///
+/// On `wasm32-wasip2`, pair this with `wit-bindgen` targeting
+/// `wit/since_v0.2.0/nyawit.wit` world `extension` to expose the Component
+/// Model export.
+#[macro_export]
+macro_rules! register_extension {
+    ($extension_type:ty) => {
+        #[doc(hidden)]
+        #[allow(unreachable_pub)]
+        pub fn __nyawit_register_extension() -> Box<dyn $crate::Extension> {
+            Box::new(<$extension_type as $crate::Extension>::new())
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct SampleExt;
+
+    impl Extension for SampleExt {
+        fn new() -> Self {
+            Self
+        }
+
+        fn sign_request(&self, request: SignRequest) -> Result<SignResult, String> {
+            Ok(SignResult {
+                headers: vec![Header::new("X-Method", request.method)],
+            })
+        }
+    }
+
+    register_extension!(SampleExt);
+
+    #[test]
+    fn registered_extension_implements_default_trait_contract() {
+        let ext = __nyawit_register_extension();
+        let res = ext
+            .sign_request(SignRequest {
+                method: "GET".to_owned(),
+                url: "https://example.com".to_owned(),
+                headers: Vec::new(),
+            })
+            .expect("sign_request succeeds");
+        assert_eq!(res.headers, vec![Header::new("X-Method", "GET")]);
+        assert!(get_variable("ANY").is_none());
+        log(LogLevel::Info, "sdk smoke test");
+    }
+}

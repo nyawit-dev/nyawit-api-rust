@@ -24,14 +24,13 @@ base64.workspace = true
 # Ed25519 signature verification for downloaded packages. Already
 # in the workspace lockfile (rustls pulls it); verify-only use.
 ring = "0.17"
-# Core-wasm guest host only: no WASI, no component model, and no `wat`:
-# production accepts binary modules only (the host also checks the
-# `\0asm` magic, so WAT text is rejected even if a future dependency
-# turns the feature on).
+# Core-wasm (`since_v0.1.0`) and Component Model (`since_v0.2.0`) host.
+# No WASI and no `wat`: production accepts binary modules/components only.
 wasmtime = { version = "52", default-features = false, features = [
     "std",
     "runtime",
     "cranelift",
+    "component-model",
 ] }
 
 [dev-dependencies]

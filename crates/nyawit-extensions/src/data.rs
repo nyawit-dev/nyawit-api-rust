@@ -199,20 +199,31 @@ fn valid_view_box(view_box: &str) -> bool {
 }
 
 /// Load the theme of the extension installed at
-/// `extensions_dir/<id>/`, after checking its manifest really is
-/// that theme extension (id and kind), so a folder swapped under
-/// a record cannot paint the window.
+/// `extensions_dir/<id>/`, after checking its manifest really provides
+/// the `theme` capability (id and capability). Supports both single-kind
+/// themes (`theme.json`) and Zed-style multi-capability manifests
+/// declaring `themes = [...]`.
 pub fn load_theme(extensions_dir: &Path, id: &str) -> Result<(Manifest, ThemePayload)> {
     let manifest = load_manifest(extensions_dir, id, ExtensionKind::Theme)?;
-    let bytes = read_payload(extensions_dir, id, "theme.json")?;
+    let file = manifest
+        .theme_paths()
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("theme extension declares no theme file"))?;
+    let bytes = read_payload(extensions_dir, id, file)?;
     Ok((manifest, parse_theme(&bytes)?))
 }
 
 /// Load the icon pack of the extension installed at
-/// `extensions_dir/<id>/`, manifest-checked like [`load_theme`].
+/// `extensions_dir/<id>/`, capability-checked like [`load_theme`].
 pub fn load_icons(extensions_dir: &Path, id: &str) -> Result<(Manifest, IconPack)> {
     let manifest = load_manifest(extensions_dir, id, ExtensionKind::Icons)?;
-    let bytes = read_payload(extensions_dir, id, "icons.json")?;
+    let file = manifest
+        .icon_theme_paths()
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("icon extension declares no icon file"))?;
+    let bytes = read_payload(extensions_dir, id, file)?;
     Ok((manifest, parse_icons(&bytes)?))
 }
 
@@ -221,7 +232,7 @@ fn load_manifest(extensions_dir: &Path, id: &str, kind: ExtensionKind) -> Result
         return Err(invalid(&format!("invalid extension id {id:?}")));
     }
     let manifest = Manifest::from_path(&extensions_dir.join(id).join("extension.toml"))?;
-    if manifest.id != id || manifest.kind != kind {
+    if manifest.id != id || !manifest.has_capability(kind) {
         return Err(invalid(&format!(
             "extension folder {id:?} holds {} ({}), not a {kind} pack",
             manifest.id, manifest.kind
