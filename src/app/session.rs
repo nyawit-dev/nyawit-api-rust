@@ -161,9 +161,12 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // but an installed record is never dropped just because the
     // current catalog no longer lists its extension or version.
     state.extension_ui = sess.extension_ui.clone().sanitized();
+    // Safe mode is CLI-only (`--safe-mode`) — never sticky across normal launches.
     if crate::app::boot::cli_safe_mode() {
         state.extension_ui.installed.enter_safe_mode();
         log::info!("starting in extensions safe mode (--safe-mode)");
+    } else {
+        state.extension_ui.installed.exit_safe_mode();
     }
     if state.extension_ui.installed.safe_mode() {
         let auth_record = state

@@ -1981,9 +1981,8 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         rows.push(
             container(
                 row![
-                    hint(t, "Safe mode on — third-party extensions are off.").width(Length::Fill),
-                    btn::button(t, "Turn off", btn::Variant::Secondary, btn::Size::Compact)
-                        .on_press(Message::Sidebar(SidebarMsg::ExtensionSafeModeToggled)),
+                    hint(t, "Safe mode (--safe-mode) — extensions paused for this launch.")
+                        .width(Length::Fill),
                 ]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Center),

@@ -50,7 +50,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         }
         None => t!("settings.appearance.theme_desc").to_string(),
     };
-    let mut theme_cards: Vec<Element<'a, Message>> = THEMES
+    let built_in_cards: Vec<Element<'a, Message>> = THEMES
         .iter()
         .enumerate()
         .map(|(i, spec)| {
@@ -62,52 +62,123 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             )
         })
         .collect();
-    for (ext_id, rel_path, name, payload) in &state.extension_ui.available_themes {
-        let is_active = extension_theme.as_deref() == Some(ext_id.as_str())
-            && active_ext_theme
-                .is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
-        theme_cards.push(extension_theme_card(
-            t,
-            ext_id.clone(),
-            rel_path.clone(),
-            name.clone(),
-            payload,
-            is_active,
-        ));
+    let mut theme_groups = column![].spacing(SPACE_XL);
+    if !state.extension_ui.available_themes.is_empty() {
+        theme_groups = theme_groups.push(
+            column![
+                text("Default").size(TEXT_SM).color(t.on_raised.text_muted),
+                grid(built_in_cards),
+            ]
+            .spacing(SPACE_MD),
+        );
+        let mut by_ext: std::collections::BTreeMap<
+            (String, String),
+            Vec<&(String, String, String, nyawit_extensions::ThemePayload)>,
+        > = std::collections::BTreeMap::new();
+        for entry in &state.extension_ui.available_themes {
+            let ext_name = state
+                .extension_ui
+                .installed(&entry.0)
+                .map_or_else(|| entry.0.clone(), |r| r.name.clone());
+            by_ext
+                .entry((ext_name, entry.0.clone()))
+                .or_default()
+                .push(entry);
+        }
+        for ((ext_name, _ext_id), variants) in by_ext {
+            let cards: Vec<Element<'a, Message>> = variants
+                .into_iter()
+                .map(|(ext_id, rel_path, name, payload)| {
+                    let is_active = extension_theme.as_deref() == Some(ext_id.as_str())
+                        && active_ext_theme
+                            .is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+                    extension_theme_card(
+                        t,
+                        ext_id.clone(),
+                        rel_path.clone(),
+                        name.clone(),
+                        payload,
+                        is_active,
+                    )
+                })
+                .collect();
+            theme_groups = theme_groups.push(
+                column![
+                    text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
+                    grid(cards),
+                ]
+                .spacing(SPACE_MD),
+            );
+        }
+    } else {
+        theme_groups = theme_groups.push(grid(built_in_cards));
     }
-    let themes = grid(theme_cards);
+    let themes: Element<'a, Message> = theme_groups.into();
+
     let active_icons = state.extension_ui.active_icons.as_ref();
-    let mut icon_choices: Vec<Element<'a, Message>> = vec![
-        crate::ui::components::button::button(
-            t,
-            "Default (Built-in)",
-            if active_icons.is_none() {
-                crate::ui::components::button::Variant::Secondary
-            } else {
-                crate::ui::components::button::Variant::Ghost
-            },
-            crate::ui::components::button::Size::Compact,
-        )
-        .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(None)))
-        .into(),
-    ];
-    for (ext_id, rel_path, name, _pack) in &state.extension_ui.available_icons {
-        let selected = active_icons.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
-        icon_choices.push(
-            crate::ui::components::button::button(
-                t,
-                name.clone(),
-                if selected {
-                    crate::ui::components::button::Variant::Secondary
-                } else {
-                    crate::ui::components::button::Variant::Ghost
-                },
-                crate::ui::components::button::Size::Compact,
-            )
-            .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(
-                Some((ext_id.clone(), rel_path.clone())),
-            )))
-            .into(),
+    let mut icon_groups = column![
+        column![
+            text("Default").size(TEXT_SM).color(t.on_raised.text_muted),
+            row![
+                crate::ui::components::button::button(
+                    t,
+                    "Built-in",
+                    if active_icons.is_none() {
+                        crate::ui::components::button::Variant::Secondary
+                    } else {
+                        crate::ui::components::button::Variant::Ghost
+                    },
+                    crate::ui::components::button::Size::Compact,
+                )
+                .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(None))),
+            ]
+            .spacing(SPACE_XS),
+        ]
+        .spacing(SPACE_XS),
+    ]
+    .spacing(SPACE_MD);
+    let mut icons_by_ext: std::collections::BTreeMap<
+        (String, String),
+        Vec<&(String, String, String, nyawit_extensions::IconPack)>,
+    > = std::collections::BTreeMap::new();
+    for entry in &state.extension_ui.available_icons {
+        let ext_name = state
+            .extension_ui
+            .installed(&entry.0)
+            .map_or_else(|| entry.0.clone(), |r| r.name.clone());
+        icons_by_ext
+            .entry((ext_name, entry.0.clone()))
+            .or_default()
+            .push(entry);
+    }
+    for ((ext_name, _ext_id), variants) in icons_by_ext {
+        let buttons: Vec<Element<'a, Message>> = variants
+            .into_iter()
+            .map(|(ext_id, rel_path, name, _pack)| {
+                let selected =
+                    active_icons.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+                crate::ui::components::button::button(
+                    t,
+                    name.clone(),
+                    if selected {
+                        crate::ui::components::button::Variant::Secondary
+                    } else {
+                        crate::ui::components::button::Variant::Ghost
+                    },
+                    crate::ui::components::button::Size::Compact,
+                )
+                .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(
+                    Some((ext_id.clone(), rel_path.clone())),
+                )))
+                .into()
+            })
+            .collect();
+        icon_groups = icon_groups.push(
+            column![
+                text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
+                row(buttons).spacing(SPACE_XS),
+            ]
+            .spacing(SPACE_XS),
         );
     }
     let layouts = grid(vec![
@@ -134,23 +205,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     ];
     if safe_mode {
         page = page.push(Space::new().height(SPACE_MD)).push(
-            row![
-                text("Safe mode is on — extension themes and icon packs are hidden until you turn it off.")
-                    .size(TEXT_SM)
-                    .color(t.on_raised.text_muted)
-                    .width(Length::Fill),
-                crate::ui::components::button::button(
-                    t,
-                    "Turn off safe mode",
-                    crate::ui::components::button::Variant::Secondary,
-                    crate::ui::components::button::Size::Compact,
-                )
-                .on_press(Message::Sidebar(
-                    crate::message::SidebarMsg::ExtensionSafeModeToggled
-                )),
-            ]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center),
+            text("Started with --safe-mode — extension themes and icon packs are paused for this launch.")
+                .size(TEXT_SM)
+                .color(t.on_raised.text_muted),
         );
     }
     if !state.extension_ui.available_icons.is_empty() {
@@ -159,7 +216,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             "Icon Theme".to_owned(),
             "Choose built-in icons or any icon pack variant contributed by enabled extensions."
                 .to_owned(),
-            row(icon_choices).spacing(SPACE_XS),
+            icon_groups,
         ));
     }
     page.push(Space::new().height(SPACE_2XL))
