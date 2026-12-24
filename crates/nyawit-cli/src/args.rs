@@ -49,6 +49,8 @@ Options:
   -o, --output <PATH>      Write the report to this file, in --format's format
   -f, --format <FORMAT>    json (default), junit or html, for --output
   --data-dir <DIR>   Where the app keeps its data [default: the app's]
+  --extensions-dir <DIR>  Override where installed extensions live
+  --safe-mode        Disable third-party WASM extensions for this run
   -h, --help         Print this help
   -V, --version      Print the version
 
@@ -194,6 +196,8 @@ pub(crate) struct RunOptions {
     pub(crate) output: Option<PathBuf>,
     pub(crate) format: ReportFormat,
     pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) extensions_dir: Option<PathBuf>,
+    pub(crate) safe_mode: bool,
 }
 
 /// One `git` action on a workspace or collection folder.
@@ -436,6 +440,8 @@ impl Default for RunOptions {
             output: None,
             format: ReportFormat::Json,
             data_dir: None,
+            extensions_dir: None,
+            safe_mode: false,
         }
     }
 }
@@ -697,6 +703,8 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<RunOptions, Strin
             "--csv-file-path" => options.csv_file = Some(PathBuf::from(value()?)),
             "--json-file-path" => options.json_file = Some(PathBuf::from(value()?)),
             "--data-dir" => options.data_dir = Some(PathBuf::from(value()?)),
+            "--extensions-dir" => options.extensions_dir = Some(PathBuf::from(value()?)),
+            "--safe-mode" => options.safe_mode = true,
             "--insecure" => options.insecure = true,
             "--no-scripts" => options.scripts = false,
             "--tests-only" => options.tests_only = true,

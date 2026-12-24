@@ -2710,6 +2710,11 @@ fn push_ui_panel_and_logs<'a>(
             t, None, &logs,
         ));
     }
+    body = body.push(
+        btn::button(t, "Report bug", btn::Variant::Ghost, btn::Size::Compact).on_press(
+            Message::Sidebar(SidebarMsg::ExtensionReportBug(ext_id.to_owned())),
+        ),
+    );
     body
 }
 

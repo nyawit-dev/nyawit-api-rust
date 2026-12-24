@@ -446,6 +446,8 @@ pub enum SidebarMsg {
     },
     /// Result of `render-view` or `on-ui-event` from a background WASM call.
     ExtensionUiLoaded(Result<(String, String, nyawit_extensions::UiTree), String>),
+    /// Open a pre-filled bug report issue URL for an extension (id, version, logs).
+    ExtensionReportBug(String),
     /// The catalog fetched for an automatic update check (or the
     /// failure, which stays silent outside the panel: offline is
     /// not an event).

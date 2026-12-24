@@ -216,6 +216,23 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
             ..Padding::ZERO
         });
     let bar = bar.push(crate::ui::settings::network::tls_chip(state, t));
+    let bar = if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("status.badge") {
+        let on_action = |action_id: String| {
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
+                extension_id: ext_id.clone(),
+                view_id: "status.badge".to_owned(),
+                action_id,
+            })
+        };
+        bar.push(crate::ui::sidebar::ext_ui_renderer::render_component_slot(
+            state.tokens(),
+            "status.badge",
+            tree,
+            &on_action,
+        ))
+    } else {
+        bar
+    };
     let bar = bar.push(version_cluster(state, t));
     container(bar)
         .style(move |_| container::Style {

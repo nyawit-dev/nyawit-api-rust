@@ -22,12 +22,15 @@
 //! auto-update sweep that honours pin/safe mode/permissions). Both are pure models — no network, no filesystem — so the
 //! application owns fetching, downloading, and persistence.
 
+pub mod audit;
 pub mod builtin;
 pub mod component_host;
 pub mod data;
+pub mod dx;
 pub mod error;
 pub mod health;
 pub mod host;
+pub mod http_allowlist;
 pub mod installed;
 pub mod local;
 pub mod manifest;
@@ -35,9 +38,12 @@ pub mod permission;
 pub mod registry;
 pub mod scan;
 pub mod snippets;
+pub mod storage;
 pub mod store;
+pub mod trust;
 pub mod version;
 
+pub use audit::{AuditEntry, MAX_AUDIT_ENTRIES, clear_audit_entries, recent_audit_entries, record_audit};
 pub use builtin::{
     EXAMPLE_AUTH_ID, example_auth_extension, example_auth_manifest, example_auth_wasm,
 };
@@ -45,7 +51,12 @@ pub use data::{
     ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID, ThemePayload, load_icons,
     load_theme, parse_hex_color, parse_icons, parse_theme,
 };
+pub use dx::{
+    CRASH_LOOP_THRESHOLD, CrashGuard, DevWatcher, build_bug_report_url, load_rollback_archive,
+    save_rollback_archive,
+};
 pub use error::{ExtensionError, Result};
+pub use http_allowlist::HttpAllowlist;
 pub use health::{ExtensionHealth, check_installed_payload};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
@@ -89,11 +100,18 @@ pub use registry::{
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
 pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};
+pub use storage::{
+    ExtensionStorage, MAX_STORAGE_KEY_BYTES, MAX_STORAGE_KEYS, MAX_STORAGE_VALUE_BYTES,
+};
 pub use store::{
     Catalog, CatalogCache, CatalogExtension, CatalogVersion, OFFICIAL_REGISTRY_STORE_ID,
     OFFICIAL_SIGNING_KEY_ID, OFFICIAL_SIGNING_PUBLIC_KEY, OFFICIAL_STORE_ID, OFFICIAL_STORE_URL,
     Signature, SignatureAlgorithm, Store, StoreKind, StoreRegistry, normalise_url, signed_payload,
     valid_checksum_sha256, valid_store_id, verify_checksum, verify_official_signature,
     verify_signature,
+};
+pub use trust::{
+    CATALOG_SCHEMA_VERSION, CatalogTrustMetadata, ReleaseChannel, custom_store_auto_update_allowed,
+    select_latest_for_channel, verify_pinned_custom_store_signature,
 };
 pub use version::Version;

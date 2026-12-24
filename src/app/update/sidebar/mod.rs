@@ -71,6 +71,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionUiOpen { .. }
         | SidebarMsg::ExtensionUiEvent { .. }
         | SidebarMsg::ExtensionUiLoaded(_)
+        | SidebarMsg::ExtensionReportBug(_)
         | SidebarMsg::ExtensionAutoUpdateCatalogReady(_)
         | SidebarMsg::ExtensionMaintenanceReady(_) => return extensions::handle(state, msg),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),

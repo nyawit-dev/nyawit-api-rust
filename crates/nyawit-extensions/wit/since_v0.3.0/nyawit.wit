@@ -1,0 +1,45 @@
+package nyawit:extensions@0.3.0;
+
+/// Core v0.3 host interface: extends v0.2 with isolated KV storage,
+/// domain-allowlisted HTTPS requests, scoped collection access, and audit logs.
+interface host {
+    enum log-level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    get-variable: func(name: string) -> option<string>;
+    log: func(level: log-level, message: string);
+
+    // Isolated per-extension key-value storage (max 512 keys, 64 KiB/value).
+    storage-get: func(key: string) -> option<string>;
+    storage-set: func(key: string, value: string) -> result<_, string>;
+    storage-delete: func(key: string) -> result<bool, string>;
+
+    // Domain-allowlisted outbound HTTPS request (requires `network` permission).
+    record outbound-request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: option<string>,
+    }
+
+    record outbound-response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: string,
+    }
+
+    http-request: func(req: outbound-request) -> result<outbound-response, string>;
+
+    // Scoped collection access (requires `collections.read` / `collections.write`).
+    collection-get-json: func(collection-id: string) -> result<string, string>;
+    collection-put-json: func(collection-id: string, json: string) -> result<_, string>;
+}
+
+world v03-extension {
+    import host;
+}

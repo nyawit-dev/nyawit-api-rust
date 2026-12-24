@@ -221,6 +221,8 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
     } else {
         Task::none()
     };
+    #[cfg(not(test))]
+    nyawit_extensions::CrashGuard::new(&state.data_dir).mark_healthy();
     Task::batch([
         git_refresh,
         update_check,

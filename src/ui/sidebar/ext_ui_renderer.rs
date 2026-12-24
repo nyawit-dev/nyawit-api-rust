@@ -27,14 +27,12 @@ pub(crate) const OVERRIDABLE_COMPONENT_SLOTS: &[&str] = &[
 
 /// Returns `true` when `slot` is an approved override target for `component`
 /// extensions.
-#[allow(dead_code)]
 pub(crate) fn is_overridable_slot(slot: &str) -> bool {
     OVERRIDABLE_COMPONENT_SLOTS.contains(&slot)
 }
 
 /// Render a declarative `component` extension override into an approved slot.
 /// Unapproved slot names render a safe error card instead of drawing.
-#[allow(dead_code)]
 pub(crate) fn render_component_slot<'a, M: Clone + 'a>(
     t: &'static Tokens,
     slot: &str,

@@ -3293,6 +3293,7 @@ dependencies = [
  "mimalloc",
  "nyawit-commands",
  "nyawit-core",
+ "nyawit-extensions",
  "nyawit-formats",
  "nyawit-git",
  "nyawit-http",

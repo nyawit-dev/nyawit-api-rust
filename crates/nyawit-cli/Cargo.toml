@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 nyawit-commands.workspace = true
 nyawit-core.workspace = true
+nyawit-extensions.workspace = true
 nyawit-formats.workspace = true
 nyawit-git.workspace = true
 nyawit-http.workspace = true

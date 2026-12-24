@@ -875,6 +875,23 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 state.sidebar.extension_notice = Some(err);
             }
         },
+        SidebarMsg::ExtensionReportBug(ext_id) => {
+            let version = state
+                .extension_ui
+                .installed(&ext_id)
+                .map_or_else(|| "unknown".to_owned(), |r| r.version.to_string());
+            let logs = nyawit_extensions::recent_extension_logs(&ext_id);
+            let url = nyawit_extensions::build_bug_report_url(
+                nyawit_extensions::OFFICIAL_STORE_URL,
+                &ext_id,
+                &version,
+                env!("CARGO_PKG_VERSION"),
+                &logs,
+            );
+            if let Err(err) = open::that_detached(&url) {
+                state.sidebar.extension_notice = Some(format!("Couldn't open bug report: {err}"));
+            }
+        }
         SidebarMsg::ExtensionSelected(id) => select(state, id),
         SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
         SidebarMsg::ExtensionVersionChosen(id, version) => {

@@ -263,7 +263,7 @@ Hook yang direncanakan / aktif:
 | `on-run-finished` | `integration` | **Aktif** (`0.2.x`, wired di Runner, E2E verified) | hasil runner → — |
 | `render-view` / `on-ui-event` | `ui` | **Aktif** (`0.2.x`, panel + event loop di detail ekstensi, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
 | `send-protocol` | `protocol` | **Aktif** (`0.2.x`, wired untuk scheme non-HTTP/WS/gRPC, E2E verified) | request (redacted) → response |
-| `render-component` / `on-component-event` | `component` | **Aktif di host + allowlist slot** (`0.2.x`, E2E verified; belum terpasang di chrome utama) | pohon komponen deklaratif ↔ event |
+| `render-component` / `on-component-event` | `component` | **Aktif** (`0.2.x`, slot `status.badge` terpasang di status bar, E2E verified) | pohon komponen deklaratif ↔ event |
 
 Host API yang aktif:
 - `v0.1.0`: `env.get_variable` (non-secret saja, dibatasi `variables.read`).
@@ -271,6 +271,17 @@ Host API yang aktif:
   dan `host.log(level, message)` (masuk ring buffer diagnostik per ekstensi
   maks. 100 entri lewat `recent_extension_logs` / `clear_extension_logs`,
   ditampilkan di halaman detail ekstensi).
+- `v0.3.0` (draf kontrak di `wit/since_v0.3.0/nyawit.wit` + modul fondasi
+  host teruji unit): `storage` (KV terisolasi per ekstensi, maks. 512 key /
+  64 KiB/nilai), `http_allowlist` (HTTPS-only, blokir loopback/IP privat),
+  dan `audit` (ring buffer audit mutasi).
+- Dukungan CLI & DX: `nyawit-cli run` mendukung `--extensions-dir` &
+  `--safe-mode` (`auth` & `dynamic-variable`, fail-closed); `trust.rs`
+  menyediakan policy `schema_version`/`expires_at`/`revoked_keys`, channel
+  `stable`/`beta`, pinned Ed25519 custom store, dan aturan auto-update
+  store kustom; `dx.rs` menyediakan `CrashGuard` (auto Safe Mode saat
+  crash berulang, aktif di startup GUI), `DevWatcher`, cache arsip rollback
+  offline, dan tombol *Report bug* terisi otomatis.
 
 Host API jaringan berdaftar host, key-value store per ekstensi, dan
 collections scoped masuk versi API berikutnya sesuai rencana tahap.

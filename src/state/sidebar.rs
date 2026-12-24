@@ -607,6 +607,10 @@ pub struct SidebarState {
     /// Live declarative UI panel rendered by an active `ui` extension:
     /// `(extension_id, view_id, tree)`.
     pub extension_ui_panel: Option<(String, String, nyawit_extensions::UiTree)>,
+    /// Live declarative `component` overrides keyed by approved slot name
+    /// (`sidebar.footer`, `request.banner`, `response.header`, `status.badge`).
+    pub extension_component_slots:
+        std::collections::BTreeMap<String, (String, nyawit_extensions::UiTree)>,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
@@ -811,6 +815,7 @@ impl Default for SidebarState {
             extension_local_path: String::new(),
             extension_notice: None,
             extension_ui_panel: None,
+            extension_component_slots: std::collections::BTreeMap::new(),
             coll_editing: None,
             coll_edit_rows: Vec::new(),
             collapsed: false,
