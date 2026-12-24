@@ -7,9 +7,8 @@ use std::str::FromStr;
 use nyawit_extensions::{
     AuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind, MAX_MODULE_BYTES,
     MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest, SignResponse, Variables,
-    example_auth_extension,
-    example_auth_manifest, redact_sign_request, scan_extensions, scrub_secret, valid_extension_id,
-    validate_sign_response,
+    example_auth_extension, example_auth_manifest, redact_sign_request, scan_extensions,
+    scrub_secret, valid_extension_id, validate_sign_response,
 };
 
 const EXAMPLE_WASM: &[u8] = include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
@@ -539,15 +538,15 @@ fn example_auth_matches_the_standard_and_the_catalog_is_one_source() {
     // The LICENSE the standard requires ships next to the manifest.
     let license = include_str!("../examples/extensions/example-auth/LICENSE");
     assert!(license.contains("MIT License"), "{license}");
-
 }
 
 #[test]
 fn only_auth_manifests_load_and_modules_are_bounded() {
     // A data-kind manifest cannot be loaded as a signing guest, grant
     // or no grant.
-    let theme = Manifest::from_toml(&manifest_toml("").replace("kind = \"snippets\"", "kind = \"theme\""))
-        .expect("theme manifest");
+    let theme =
+        Manifest::from_toml(&manifest_toml("").replace("kind = \"snippets\"", "kind = \"theme\""))
+            .expect("theme manifest");
     assert!(matches!(
         AuthExtension::from_manifest_and_wasm(theme, EXAMPLE_WASM, &Permission::ALL),
         Err(ExtensionError::WrongKind {

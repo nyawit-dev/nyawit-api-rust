@@ -20,6 +20,23 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);
+            // Picking a built-in theme is the explicit choice
+            // over a theme extension: its switch goes off, so
+            // the panel and the window never disagree.
+            let theme_extensions: Vec<String> = state
+                .extension_ui
+                .installed
+                .extensions()
+                .iter()
+                .filter(|record| {
+                    record.kind == nyawit_extensions::ExtensionKind::Theme && record.enabled
+                })
+                .map(|record| record.id.clone())
+                .collect();
+            for id in theme_extensions {
+                let _ = state.extension_ui.set_installed_enabled(&id, false);
+            }
+            crate::ui::theme::Palette::clear_extension_theme();
             for tab in &mut state.tabs.tabs {
                 tab.sync_editor_themes();
             }

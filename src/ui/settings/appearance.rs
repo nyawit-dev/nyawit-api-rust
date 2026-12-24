@@ -31,11 +31,32 @@ pub const ZOOM_LEVELS: [f64; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const ZOOM_MENU_WIDTH: f32 = 120.0;
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    // A switched-on theme extension paints over the built-in
+    // index: no built-in card reads selected while it is active,
+    // and picking one switches the extension off.
+    let extension_theme = crate::ui::theme::Palette::extension_theme_id();
+    let theme_desc = match &extension_theme {
+        Some(id) => format!(
+            "Theme extension {} is active. Pick a built-in theme to switch it off.",
+            state
+                .extension_ui
+                .installed(id)
+                .map_or(id.as_str(), |record| record.name.as_str())
+        ),
+        None => t!("settings.appearance.theme_desc").to_string(),
+    };
     let themes = grid(
         THEMES
             .iter()
             .enumerate()
-            .map(|(i, spec)| theme_card(t, i, spec.name.to_owned(), i == state.theme_idx))
+            .map(|(i, spec)| {
+                theme_card(
+                    t,
+                    i,
+                    spec.name.to_owned(),
+                    extension_theme.is_none() && i == state.theme_idx,
+                )
+            })
             .collect(),
     );
     let layouts = grid(vec![
@@ -56,7 +77,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         section(
             t,
             t!("settings.appearance.theme").to_string(),
-            t!("settings.appearance.theme_desc").to_string(),
+            theme_desc,
             themes
         ),
         Space::new().height(SPACE_2XL),

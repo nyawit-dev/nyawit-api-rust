@@ -8,8 +8,9 @@
 //! so a catalog that changed under the dialog is asked about
 //! again instead of applied. Switching a built-in on is the same
 //! shape: the switch click asks, the confirmation grants.
-//! Catalog fetch, download and activation are not connected yet;
-//! the notices say so instead of pretending a download happened.
+//! Catalog fetch and archive download run against the official
+//! registry; a failed download is reported in the panel notice,
+//! never hidden behind a success message.
 //!
 //! A pending confirmation is exclusive: while one is open, every
 //! other mutating action (another ask, a version choice, a pin, a
@@ -22,7 +23,6 @@
 use crate::app::AppState;
 use crate::message::{Message, SidebarMsg};
 use crate::ui::sidebar::extensions::{self as ext_ui, ApplyRefused, ExtConfirm, ExtTab};
-
 
 /// Fetch the official registry catalog if not loaded yet.
 pub(super) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
@@ -48,20 +48,48 @@ pub(super) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
 }
 
 /// Fresh install: auto-download default extensions from the
-/// registry repository and fetch its catalog.
+/// registry repository and fetch its catalog. When the packages
+/// are already on disk but a record is missing (or the
+/// example-auth switch is out of sync with its record), restore
+/// the records from disk instead — defaults start enabled, with
+/// no re-download.
 pub(crate) fn defaults_task(state: &AppState) -> iced::Task<Message> {
     let dir = state.data_dir.join("extensions");
-    if !nyawit_extensions::defaults_missing(&dir) {
+    let missing_on_disk = nyawit_extensions::defaults_missing(&dir);
+    // A default the user uninstalled leaves a `false` override
+    // behind (see the uninstall confirm): never resurrect it.
+    let record_missing = nyawit_extensions::DEFAULT_EXTENSION_IDS.iter().any(|id| {
+        state.extension_ui.installed(id).is_none()
+            && state.extension_enabled.get(*id) != Some(&false)
+    });
+    let auth_record = state
+        .extension_ui
+        .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+        .cloned();
+    let auth_out_of_sync = auth_record.is_some_and(|record| {
+        let mut overrides = state.extension_enabled.clone();
+        let mut grants = state.extension_grants.clone();
+        ext_ui::sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        overrides != state.extension_enabled || grants != state.extension_grants
+    });
+    if !missing_on_disk && !record_missing && !auth_out_of_sync {
         return iced::Task::none();
     }
     iced::Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                let manifests = nyawit_extensions::install_default_extensions(&dir)
-                    .map_err(|e| e.to_string())?;
-                let catalog = nyawit_extensions::fetch_official_catalog()
-                    .map_err(|e| e.to_string())?;
-                Ok(Box::new((catalog, manifests)))
+                if missing_on_disk {
+                    let manifests = nyawit_extensions::install_default_extensions(&dir)
+                        .map_err(|e| e.to_string())?;
+                    let catalog =
+                        nyawit_extensions::fetch_official_catalog().map_err(|e| e.to_string())?;
+                    Ok(Box::new((Some(catalog), manifests)))
+                } else {
+                    Ok(Box::new((
+                        None,
+                        nyawit_extensions::installed_default_manifests(&dir),
+                    )))
+                }
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
@@ -79,25 +107,38 @@ fn catalog_ready(state: &mut AppState, result: Result<Box<nyawit_extensions::Cat
         }
         Err(error) => {
             state.extension_ui.catalog_status = CatalogStatus::Failed(error.clone());
-            notice(state, format!("Could not load the extension registry catalog: {error}"));
+            notice(
+                state,
+                format!("Could not load the extension registry catalog: {error}"),
+            );
         }
     }
 }
 
 fn defaults_ready(
     state: &mut AppState,
-    result: Result<Box<(nyawit_extensions::Catalog, Vec<nyawit_extensions::Manifest>)>, String>,
+    result: Result<
+        Box<(
+            Option<nyawit_extensions::Catalog>,
+            Vec<nyawit_extensions::Manifest>,
+        )>,
+        String,
+    >,
 ) {
     match result {
         Ok(boxed) => {
             let (catalog, manifests) = *boxed;
+            let mut registered = 0;
             for manifest in &manifests {
-                if state.extension_ui.installed(&manifest.id).is_none() {
+                if state.extension_ui.installed(&manifest.id).is_none()
+                    && state.extension_enabled.get(&manifest.id) != Some(&false)
+                {
                     let record = nyawit_extensions::InstalledExtension {
                         id: manifest.id.clone(),
                         name: manifest.name.clone(),
                         kind: manifest.kind,
-                        version: nyawit_extensions::Version::parse(&manifest.version).unwrap_or(nyawit_extensions::Version::new(0,1,0)),
+                        version: nyawit_extensions::Version::parse(&manifest.version)
+                            .unwrap_or(nyawit_extensions::Version::new(0, 1, 0)),
                         source: nyawit_extensions::InstallSource::Store {
                             store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
                             store_kind: nyawit_extensions::StoreKind::Official,
@@ -109,11 +150,39 @@ fn defaults_ready(
                         checksum_sha256: None,
                         installed_at_unix: None,
                     };
-                    let _ = state.extension_ui.installed.register(record);
+                    if state.extension_ui.installed.register(record).is_ok() {
+                        registered += 1;
+                    }
                 }
             }
-            catalog_ready(state, Ok(Box::new(catalog)));
-            notice(state, "Default extensions downloaded from the nyawit-extensions registry.".to_owned());
+            // Defaults start enabled: an enabled example-auth
+            // record signs from the first send, a record the user
+            // disabled stays off (sync honours the record).
+            let auth_record = state
+                .extension_ui
+                .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+                .cloned();
+            ext_ui::sync_example_auth_maps(
+                &mut state.extension_enabled,
+                &mut state.extension_grants,
+                auth_record.as_ref(),
+            );
+            // Defaults start enabled, theme and icons included:
+            // paint Hutan and use the icon pack from the first
+            // frame after they land.
+            let _ = apply_data_extensions(state, None);
+            if let Some(catalog) = catalog {
+                catalog_ready(state, Ok(Box::new(catalog)));
+                notice(
+                    state,
+                    "Default extensions downloaded from the nyawit-extensions registry.".to_owned(),
+                );
+            } else if registered > 0 {
+                notice(
+                    state,
+                    "Default extensions restored from disk and enabled.".to_owned(),
+                );
+            }
         }
         Err(error) => notice(
             state,
@@ -122,7 +191,149 @@ fn defaults_ready(
     }
 }
 
-pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
+/// Apply the enabled theme/icon extensions to the real surfaces:
+/// the theme payload becomes the active UI theme (every token
+/// reader, the iced theme and the editors), the icon pack
+/// replaces the folder glyphs. One theme and one icon pack are
+/// active at a time, VS Code style: `prefer` (the extension the
+/// user just switched on or installed) wins, otherwise the
+/// defaults' order decides — Hutan before Siang, so a fresh
+/// install with both defaults enabled paints Hutan — and the
+/// other enabled records of that kind are switched off in the
+/// registry, so a switch never reads Enabled while another pack
+/// is the one painting. A pack whose payload is missing or
+/// invalid is skipped for the next candidate; when `prefer`
+/// itself cannot load, the problem is returned for the caller to
+/// report (and revert the switch). Safe mode counts as off,
+/// through `effective_enabled`.
+pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) -> Option<String> {
+    use nyawit_extensions::ExtensionKind;
+    let dir = state.data_dir.join("extensions");
+    let mut problem = None;
+
+    // Theme.
+    let before = crate::ui::theme::Palette::extension_theme_id();
+    let mut applied_theme = None;
+    for id in active_candidates(state, ExtensionKind::Theme, prefer) {
+        match nyawit_extensions::load_theme(&dir, &id) {
+            Ok((manifest, payload)) => {
+                crate::ui::theme::Palette::set_extension_theme(&id, &manifest.name, &payload);
+                applied_theme = Some(id);
+                break;
+            }
+            Err(error) => {
+                if prefer == Some(id.as_str()) {
+                    problem = Some(format!("Could not apply the theme extension: {error}"));
+                }
+            }
+        }
+    }
+    if applied_theme.is_none() {
+        crate::ui::theme::Palette::clear_extension_theme();
+    }
+    if applied_theme.is_some() {
+        disable_others(state, ExtensionKind::Theme, applied_theme.as_deref());
+    }
+    if crate::ui::theme::Palette::extension_theme_id() != before {
+        // Editors take their colours at construction/sync, like a
+        // built-in theme change in Settings.
+        for tab in &mut state.tabs.tabs {
+            tab.sync_editor_themes();
+        }
+        if let Some(diff) = &mut state.git_diff {
+            if let Some(editor) = &mut diff.before {
+                editor.sync_theme();
+            }
+            if let Some(editor) = &mut diff.after {
+                editor.sync_theme();
+            }
+        }
+    }
+
+    // Icons.
+    let mut applied_icons = None;
+    for id in active_candidates(state, ExtensionKind::Icons, prefer) {
+        match nyawit_extensions::load_icons(&dir, &id) {
+            Ok((_manifest, pack)) => {
+                crate::ui::icons::set_extension_icons(&id, pack);
+                applied_icons = Some(id);
+                break;
+            }
+            Err(error) => {
+                if prefer == Some(id.as_str()) {
+                    problem = Some(format!("Could not apply the icon extension: {error}"));
+                }
+            }
+        }
+    }
+    if applied_icons.is_none() {
+        crate::ui::icons::clear_extension_icons();
+    }
+    if applied_icons.is_some() {
+        disable_others(state, ExtensionKind::Icons, applied_icons.as_deref());
+    }
+
+    problem
+}
+
+/// Enabled records of `kind`, in the order they should win:
+/// `prefer` first, then the default themes in registry order,
+/// then by id. Pure ordering, tested below.
+fn active_candidates(
+    state: &AppState,
+    kind: nyawit_extensions::ExtensionKind,
+    prefer: Option<&str>,
+) -> Vec<String> {
+    let mut ids: Vec<String> = state
+        .extension_ui
+        .installed
+        .extensions()
+        .iter()
+        .filter(|record| {
+            record.kind == kind && state.extension_ui.installed.effective_enabled(&record.id)
+        })
+        .map(|record| record.id.clone())
+        .collect();
+    ids.sort_by_key(|id| candidate_rank(id, prefer));
+    ids
+}
+
+fn candidate_rank(id: &str, prefer: Option<&str>) -> (usize, String) {
+    let rank = if prefer == Some(id) {
+        0
+    } else if id == nyawit_extensions::THEME_HUTAN_ID {
+        1
+    } else if id == nyawit_extensions::THEME_SIANG_ID {
+        2
+    } else if id == nyawit_extensions::ICONS_DASAR_ID {
+        1
+    } else {
+        3
+    };
+    (rank, id.to_owned())
+}
+
+/// Switch off every enabled record of `kind` except `keep`, so
+/// the panel's switches match the pack actually applied.
+fn disable_others(
+    state: &mut AppState,
+    kind: nyawit_extensions::ExtensionKind,
+    keep: Option<&str>,
+) {
+    let others: Vec<String> = state
+        .extension_ui
+        .installed
+        .extensions()
+        .iter()
+        .filter(|record| record.kind == kind && record.enabled && Some(record.id.as_str()) != keep)
+        .map(|record| record.id.clone())
+        .collect();
+    for id in others {
+        let _ = state.extension_ui.set_installed_enabled(&id, false);
+    }
+}
+
+pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Message> {
     // Confirmations are exclusive (see the module note): refuse
     // other mutations while one is pending, rather than letting
     // them replace it or move the facts it is asking about.
@@ -146,11 +357,48 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             "Finish or cancel the confirmation already open first; nothing else was changed."
                 .to_owned(),
         );
-        return;
+        return iced::Task::none();
     }
     match msg {
         SidebarMsg::ExtensionCatalogReady(result) => catalog_ready(state, result),
         SidebarMsg::ExtensionDefaultsReady(result) => defaults_ready(state, result),
+        SidebarMsg::ExtensionDownloadReady(result) => download_ready(state, result),
+        SidebarMsg::ExtensionSafeModeToggled => {
+            if state.extension_ui.installed.safe_mode() {
+                state.extension_ui.installed.exit_safe_mode();
+                notice(
+                    state,
+                    "Safe mode off; enabled extensions are active again.".to_owned(),
+                );
+            } else {
+                state.extension_ui.installed.enter_safe_mode();
+                notice(
+                    state,
+                    "Safe mode on; third-party extensions are off. Your switches are kept."
+                        .to_owned(),
+                );
+            }
+            // Auth follows safe mode too: off means no signing.
+            let auth_record = state
+                .extension_ui
+                .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+                .cloned();
+            if state.extension_ui.installed.safe_mode() {
+                state
+                    .extension_enabled
+                    .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), false);
+                state
+                    .extension_grants
+                    .remove(nyawit_extensions::EXAMPLE_AUTH_ID);
+            } else {
+                ext_ui::sync_example_auth_maps(
+                    &mut state.extension_enabled,
+                    &mut state.extension_grants,
+                    auth_record.as_ref(),
+                );
+            }
+            let _ = apply_data_extensions(state, None);
+        }
         SidebarMsg::ExtensionTabChanged(tab) => {
             state.sidebar.extension_tab = tab;
             // A confirmation belongs to the section that asked for
@@ -165,7 +413,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             state.sidebar.extension_version_choice = None;
         }
         SidebarMsg::ExtensionSelected(id) => select(state, id),
-        SidebarMsg::ExtensionToggled(id) => toggle_builtin(state, &id),
+        SidebarMsg::ExtensionToggled(id) => toggle_extension(state, &id),
         SidebarMsg::ExtensionVersionChosen(id, version) => {
             if state.extension_ui.market_entry(&id).is_some_and(|entry| {
                 entry
@@ -197,7 +445,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                         format!("{name} is not installed.")
                     },
                 );
-                return;
+                return iced::Task::none();
             };
             ask_plan(state, &id, false, |ui| {
                 ui.prepare_install(&id, Some(release))
@@ -235,7 +483,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 });
             }
         }
-        SidebarMsg::ExtensionConfirmConfirmed => confirm(state),
+        SidebarMsg::ExtensionConfirmConfirmed => return confirm(state),
         SidebarMsg::ExtensionConfirmCancelled => {
             state.sidebar.extension_confirm = None;
         }
@@ -276,7 +524,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                     notice(
                         state,
                         format!(
-                            "Store \"{}\" added as unverified. Fetching and checking its catalog is not connected yet.",
+                            "Store \"{}\" added as unverified; only the official catalog is fetched.",
                             name.trim()
                         ),
                     );
@@ -286,7 +534,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         }
         SidebarMsg::ExtensionStoreToggled(id) => {
             let Some(store) = state.extension_ui.store(&id) else {
-                return;
+                return iced::Task::none();
             };
             let (name, enabled) = (store.name.clone(), !store.enabled);
             match state.extension_ui.set_store_enabled(&id, enabled) {
@@ -333,6 +581,20 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         }
         _ => {}
     }
+    iced::Task::none()
+}
+
+/// A finished archive download: success applies theme/icon
+/// packs now that the payload is on disk; failure is shown in
+/// the panel notice instead of only reaching the log.
+fn download_ready(state: &mut AppState, result: Result<(String, String), String>) {
+    match result {
+        Ok((id, name)) => {
+            let _ = apply_data_extensions(state, Some(&id));
+            notice(state, format!("{name} downloaded, verified and enabled."));
+        }
+        Err(error) => notice(state, error),
+    }
 }
 
 /// Open an extension's detail. Selecting a different extension
@@ -355,14 +617,62 @@ fn select(state: &mut AppState, id: String) {
     }
 }
 
-/// Switch a built-in extension on or off. Only catalog ids, only
-/// actionable ones. Switching off is immediate and revokes the
+/// Switch an extension on or off. An installed record flips its
+/// persisted flag at once (the example-auth record also syncs
+/// the signer grant). Before the example-auth default is
+/// installed, its built-in entry keeps the opt-in flow:
+/// switching off is immediate and revokes the
 /// grant. Switching on grants nothing by itself: it opens the
 /// approval in the detail, showing the exact permissions (and
 /// the diff against any grant already recorded), and only
 /// confirming records the choice and the grant bound to that
 /// set. A choice restating the default drops the override.
-fn toggle_builtin(state: &mut AppState, id: &str) {
+fn toggle_extension(state: &mut AppState, id: &str) {
+    // Installed record first: its persisted `enabled` flag is the
+    // switch, for every kind (theme, icons, snippets, auth, …).
+    if let Some(record) = state.extension_ui.installed(id).cloned() {
+        let enabled = !record.enabled;
+        match state.extension_ui.set_installed_enabled(id, enabled) {
+            Ok(()) => {
+                if id == nyawit_extensions::EXAMPLE_AUTH_ID {
+                    let record = state.extension_ui.installed(id).cloned();
+                    ext_ui::sync_example_auth_maps(
+                        &mut state.extension_enabled,
+                        &mut state.extension_grants,
+                        record.as_ref(),
+                    );
+                }
+                // Theme/icon switches paint immediately. A pack
+                // that cannot load (not downloaded yet, invalid
+                // payload) reverts its switch instead of reading
+                // Enabled while doing nothing.
+                let problem = matches!(
+                    record.kind,
+                    nyawit_extensions::ExtensionKind::Theme
+                        | nyawit_extensions::ExtensionKind::Icons
+                )
+                .then(|| apply_data_extensions(state, enabled.then_some(id)))
+                .flatten();
+                match problem {
+                    Some(problem) => {
+                        let _ = state.extension_ui.set_installed_enabled(id, false);
+                        let _ = apply_data_extensions(state, None);
+                        notice(state, problem);
+                    }
+                    None => notice(
+                        state,
+                        format!(
+                            "{} {}.",
+                            record.name,
+                            if enabled { "enabled" } else { "disabled" }
+                        ),
+                    ),
+                }
+            }
+            Err(error) => notice(state, error),
+        }
+        return;
+    }
     let Some(ext) = ext_ui::builtin(id).filter(|ext| ext.actionable) else {
         return;
     };
@@ -477,9 +787,9 @@ fn notice(state: &mut AppState, text: String) {
 /// and the record/store/grant snapshots must still match — if
 /// anything changed since it was shown, nothing is applied and
 /// the fresh facts are asked about instead.
-fn confirm(state: &mut AppState) {
+fn confirm(state: &mut AppState) -> iced::Task<Message> {
     let Some(confirm) = state.sidebar.extension_confirm.take() else {
-        return;
+        return iced::Task::none();
     };
     match confirm {
         ExtConfirm::Plan {
@@ -496,14 +806,56 @@ fn confirm(state: &mut AppState) {
                 Ok(version) => {
                     // Download only the chosen archive from the
                     // registry, checksum-verified before extract.
-                    {
+                    // The outcome returns as a message so a failed
+                    // download shows in the panel notice.
+                    let download = {
                         let dir = state.data_dir.join("extensions");
-                        let (id, url, sha) = (plan.id.clone(), plan.download_url.clone(), plan.checksum_sha256.clone());
-                        std::thread::spawn(move || {
-                            if let Err(error) = nyawit_extensions::download_and_install(&dir, &id, &url, &sha) {
-                                log::warn!("extension download {id}: {error}");
-                            }
-                        });
+                        let (id, url, sha) = (
+                            plan.id.clone(),
+                            plan.download_url.clone(),
+                            plan.checksum_sha256.clone(),
+                        );
+                        let name = name.clone();
+                        iced::Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    nyawit_extensions::download_and_install(&dir, &id, &url, &sha)
+                                        .map(|_manifest| (id.clone(), name.clone()))
+                                        .map_err(|error| {
+                                            format!(
+                                                "Could not download {name}: {error} The record is kept; try installing again."
+                                            )
+                                        })
+                                })
+                                .await
+                                .unwrap_or_else(|error| {
+                                    Err(format!("Could not download the extension: {error}"))
+                                })
+                            },
+                            |result| Message::Sidebar(SidebarMsg::ExtensionDownloadReady(result)),
+                        )
+                    };
+                    // Reinstalling clears any uninstall tombstone.
+                    state.extension_enabled.remove(&plan.id);
+                    if plan.id == nyawit_extensions::EXAMPLE_AUTH_ID {
+                        let record = state.extension_ui.installed(&plan.id).cloned();
+                        ext_ui::sync_example_auth_maps(
+                            &mut state.extension_enabled,
+                            &mut state.extension_grants,
+                            record.as_ref(),
+                        );
+                    }
+                    // A theme/icon install paints as soon as its
+                    // payload is on disk (an update re-reads the
+                    // copy already there; a fresh download lands
+                    // asynchronously and applies on next toggle
+                    // or restart).
+                    if matches!(
+                        plan.kind,
+                        nyawit_extensions::ExtensionKind::Theme
+                            | nyawit_extensions::ExtensionKind::Icons
+                    ) {
+                        let _ = apply_data_extensions(state, Some(&plan.id));
                     }
                     state.sidebar.extension_version_choice = None;
                     if action == nyawit_extensions::InstallAction::Install {
@@ -511,24 +863,23 @@ fn confirm(state: &mut AppState) {
                     }
                     notice(
                         state,
-                        if rollback {
-                            format!(
-                                "Rolled back {name} to v{version} (recorded locally; registry download is not connected yet)."
-                            )
-                        } else {
-                            match action {
-                                nyawit_extensions::InstallAction::Install => format!(
-                                    "Installed {name} v{version} (recorded locally; registry download and activation are not connected yet)."
-                                ),
-                                nyawit_extensions::InstallAction::Update => format!(
-                                    "Updated {name} to v{version}; the previous version is kept for rollback."
-                                ),
-                                nyawit_extensions::InstallAction::ChangeVersion => format!(
-                                    "Changed {name} to v{version}; the previous version is kept for rollback."
-                                ),
+                        match action {
+                            nyawit_extensions::InstallAction::Install => {
+                                format!("Installing {name} v{version}…")
+                            }
+                            nyawit_extensions::InstallAction::Update => {
+                                format!("Updating {name} to v{version}…")
+                            }
+                            nyawit_extensions::InstallAction::ChangeVersion => {
+                                if rollback {
+                                    format!("Rolling back {name} to v{version}…")
+                                } else {
+                                    format!("Changing {name} to v{version}…")
+                                }
                             }
                         },
                     );
+                    return download;
                 }
                 Err(ApplyRefused::Changed(fresh)) => {
                     let shown_record = state
@@ -572,6 +923,29 @@ fn confirm(state: &mut AppState) {
                 }
                 Some(_) => match state.extension_ui.uninstall(&shown.id) {
                     Ok(record) => {
+                        // Tombstone: a default uninstalled by the
+                        // user must not be restored from disk on
+                        // the next boot; for example-auth it also
+                        // stops signing at once.
+                        state.extension_enabled.insert(record.id.clone(), false);
+                        state.extension_grants.remove(&record.id);
+                        // Uninstalling the active theme/icon pack
+                        // returns those surfaces to the built-ins.
+                        if matches!(
+                            record.kind,
+                            nyawit_extensions::ExtensionKind::Theme
+                                | nyawit_extensions::ExtensionKind::Icons
+                        ) {
+                            let _ = apply_data_extensions(state, None);
+                        }
+                        // Remove the payload too: an uninstalled
+                        // extension leaves no code on disk.
+                        let payload = state.data_dir.join("extensions").join(&record.id);
+                        let payload_error = if payload.exists() {
+                            std::fs::remove_dir_all(&payload).err()
+                        } else {
+                            None
+                        };
                         if state
                             .sidebar
                             .extension_version_choice
@@ -580,7 +954,16 @@ fn confirm(state: &mut AppState) {
                         {
                             state.sidebar.extension_version_choice = None;
                         }
-                        notice(state, format!("Uninstalled {}.", record.name));
+                        notice(
+                            state,
+                            match payload_error {
+                                Some(error) => format!(
+                                    "Uninstalled {}, but its files could not be deleted: {error}",
+                                    record.name
+                                ),
+                                None => format!("Uninstalled {}.", record.name),
+                            },
+                        );
                     }
                     Err(error) => notice(state, error),
                 },
@@ -634,7 +1017,7 @@ fn confirm(state: &mut AppState) {
             shown_grant,
         } => {
             let Some(ext) = ext_ui::builtin(&id).filter(|ext| ext.actionable) else {
-                return;
+                return iced::Task::none();
             };
             let current_grant = state.extension_grants.get(&id).cloned().unwrap_or_default();
             if ext.manifest.name != name
@@ -656,7 +1039,7 @@ fn confirm(state: &mut AppState) {
                         "Something changed since you were asked, so nothing was granted. Review {name} again: the permissions below are the current ones."
                     ),
                 );
-                return;
+                return iced::Task::none();
             }
             state.extension_grants.insert(id.clone(), permissions);
             if ext.default_enabled {
@@ -670,6 +1053,7 @@ fn confirm(state: &mut AppState) {
             );
         }
     }
+    iced::Task::none()
 }
 
 #[cfg(test)]
@@ -915,5 +1299,231 @@ mod tests {
             state.extension_ui.installed("ghost.extension").is_some(),
             "its installs stay installed"
         );
+    }
+
+    #[test]
+    fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
+        let (mut state, _dir) = app();
+        // Defaults land enabled with their declared grants, and
+        // the example-auth signer is on from the start.
+        let manifests = vec![
+            nyawit_extensions::Manifest::from_toml(
+                "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            )
+            .expect("snippet manifest"),
+            nyawit_extensions::example_auth_manifest(),
+        ];
+        defaults_ready(&mut state, Ok(Box::new((None, manifests))));
+        let snippets = nyawit_extensions::SNIPPETS_DASAR_ID;
+        assert!(
+            state
+                .extension_ui
+                .installed(snippets)
+                .expect("record")
+                .enabled
+        );
+        assert!(ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+
+        // The snippet switch flips the persisted record both ways.
+        handle(&mut state, SidebarMsg::ExtensionToggled(snippets.into()));
+        assert!(
+            !state
+                .extension_ui
+                .installed(snippets)
+                .expect("record")
+                .enabled
+        );
+        handle(&mut state, SidebarMsg::ExtensionToggled(snippets.into()));
+        assert!(
+            state
+                .extension_ui
+                .installed(snippets)
+                .expect("record")
+                .enabled
+        );
+
+        // The example-auth switch drives the signer grant.
+        let auth = nyawit_extensions::EXAMPLE_AUTH_ID;
+        handle(&mut state, SidebarMsg::ExtensionToggled(auth.into()));
+        assert!(!state.extension_ui.installed(auth).expect("record").enabled);
+        assert!(!ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+        handle(&mut state, SidebarMsg::ExtensionToggled(auth.into()));
+        assert!(state.extension_ui.installed(auth).expect("record").enabled);
+        assert!(ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+
+        // A default the user uninstalled (tombstone override) is
+        // not restored from disk by the defaults pass.
+        state
+            .extension_ui
+            .installed
+            .uninstall(snippets)
+            .expect("uninstall snippet pack");
+        state.extension_enabled.insert(snippets.to_owned(), false);
+        let manifest = nyawit_extensions::Manifest::from_toml(
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+        )
+        .expect("snippet manifest");
+        defaults_ready(&mut state, Ok(Box::new((None, vec![manifest]))));
+        assert!(state.extension_ui.installed(snippets).is_none());
+    }
+
+    /// Write one default data pack (manifest + payload) under the
+    /// state's extensions dir and register it enabled, as the
+    /// defaults download does.
+    fn install_data_pack(
+        state: &mut AppState,
+        id: &str,
+        name: &str,
+        kind: &str,
+        payload_file: &str,
+        payload: &str,
+    ) {
+        let dir = state.data_dir.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).expect("pack dir");
+        std::fs::write(
+            dir.join("extension.toml"),
+            format!(
+                "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"{kind}\"\ndescription = \"Paket.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n"
+            ),
+        )
+        .expect("manifest");
+        std::fs::write(dir.join(payload_file), payload).expect("payload");
+        let manifest = nyawit_extensions::Manifest::from_path(&dir.join("extension.toml"))
+            .expect("manifest parses");
+        state
+            .extension_ui
+            .installed
+            .register(nyawit_extensions::InstalledExtension {
+                id: manifest.id.clone(),
+                name: manifest.name.clone(),
+                kind: manifest.kind,
+                version: nyawit_extensions::Version::new(0, 1, 0),
+                source: nyawit_extensions::InstallSource::Store {
+                    store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+                    store_kind: nyawit_extensions::StoreKind::Official,
+                },
+                enabled: true,
+                granted_permissions: Vec::new(),
+                pinned_version: None,
+                previous_version: None,
+                checksum_sha256: None,
+                installed_at_unix: None,
+            })
+            .expect("register pack");
+    }
+
+    #[test]
+    fn theme_and_icon_defaults_apply_and_toggle() {
+        let (mut state, _dir) = app();
+        install_data_pack(
+            &mut state,
+            nyawit_extensions::THEME_HUTAN_ID,
+            "Hutan",
+            "theme",
+            "theme.json",
+            r##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
+        );
+        install_data_pack(
+            &mut state,
+            nyawit_extensions::THEME_SIANG_ID,
+            "Siang",
+            "theme",
+            "theme.json",
+            r##"{"dark":false,"colors":{"background":"#f6f8f3","surface":"#ffffff","surface_variant":"#e7eee1","primary":"#3d7a34","text":"#1b261a","text_muted":"#5c6e5a"}}"##,
+        );
+        install_data_pack(
+            &mut state,
+            nyawit_extensions::ICONS_DASAR_ID,
+            "Ikon Dasar",
+            "icons",
+            "icons.json",
+            r#"{"view_box":"0 0 24 24","icons":[{"name":"folder","path":"M3 5a2 2 0 0 1 2-2h4l2 2h8z"}]}"#,
+        );
+
+        // Defaults enabled: Hutan paints (Siang's switch goes off
+        // — one theme at a time), the icon pack is active.
+        assert!(apply_data_extensions(&mut state, None).is_none());
+        assert_eq!(
+            crate::ui::theme::Palette::extension_theme_id().as_deref(),
+            Some(nyawit_extensions::THEME_HUTAN_ID)
+        );
+        assert!(state.tokens().dark);
+        assert!(
+            !state
+                .extension_ui
+                .installed(nyawit_extensions::THEME_SIANG_ID)
+                .expect("siang record")
+                .enabled,
+            "one active theme: the other default reads Disabled"
+        );
+        assert_eq!(
+            crate::ui::icons::extension_icons_id().as_deref(),
+            Some(nyawit_extensions::ICONS_DASAR_ID)
+        );
+
+        // Switching Siang on replaces Hutan everywhere.
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+        );
+        assert_eq!(
+            crate::ui::theme::Palette::extension_theme_id().as_deref(),
+            Some(nyawit_extensions::THEME_SIANG_ID)
+        );
+        assert!(!state.tokens().dark);
+        assert!(
+            !state
+                .extension_ui
+                .installed(nyawit_extensions::THEME_HUTAN_ID)
+                .expect("hutan record")
+                .enabled
+        );
+
+        // Switching it off returns to the built-in theme; the
+        // icon pack toggles the same way.
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+        );
+        assert_eq!(crate::ui::theme::Palette::extension_theme_id(), None);
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionToggled(nyawit_extensions::ICONS_DASAR_ID.into()),
+        );
+        assert_eq!(crate::ui::icons::extension_icons_id(), None);
+
+        // A theme whose payload vanished cannot switch on: the
+        // switch reverts and the notice says why.
+        std::fs::remove_file(
+            state
+                .data_dir
+                .join("extensions")
+                .join(nyawit_extensions::THEME_HUTAN_ID)
+                .join("theme.json"),
+        )
+        .expect("remove payload");
+        handle(
+            &mut state,
+            SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_HUTAN_ID.into()),
+        );
+        assert!(
+            !state
+                .extension_ui
+                .installed(nyawit_extensions::THEME_HUTAN_ID)
+                .expect("hutan record")
+                .enabled,
+            "switch reverted when the payload cannot load"
+        );
+        assert!(state.sidebar.extension_notice.is_some());
+        assert_eq!(crate::ui::theme::Palette::extension_theme_id(), None);
     }
 }

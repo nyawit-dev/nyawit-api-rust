@@ -428,9 +428,15 @@ pub(crate) fn scratch_state(data_dir: PathBuf) -> AppState {
 }
 
 impl AppState {
-    /// Design tokens of the selected theme.
+    /// Design tokens of the selected theme. A switched-on theme
+    /// extension wins over the built-in index (see
+    /// `Palette::set_extension_theme`).
     pub(crate) fn tokens(&self) -> &'static crate::ui::theme::Tokens {
-        crate::ui::theme::Tokens::for_theme(self.theme_idx)
+        if crate::ui::theme::Palette::extension_theme_id().is_some() {
+            crate::ui::theme::Palette::tokens()
+        } else {
+            crate::ui::theme::Tokens::for_theme(self.theme_idx)
+        }
     }
 
     /// A dialog, the palette or Settings covers the window and owns the

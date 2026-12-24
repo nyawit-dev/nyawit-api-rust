@@ -159,9 +159,10 @@ self-update = ["dep:nyawit-update"]
 # GUI
 # image-without-codecs, not "image": the latter enables image/default (every
 # format, avif included) while the only picture shown is the PNG logo, whose
-# decoder comes from the png-only image dependency below. No svg widget is
-# used either (icons are the lucide font), so resvg/usvg stay out.
-iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codecs"] }
+# decoder comes from the png-only image dependency below. The svg widget
+# renders icon-extension packs (SVG paths, recoloured to the theme); the
+# built-in icons stay the lucide font.
+iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codecs", "svg"] }
 iced_core = "0.14"
 # Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"

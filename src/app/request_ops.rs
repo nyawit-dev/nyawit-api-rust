@@ -847,6 +847,19 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // The example auth extension, when switched on, signs the model
     // that is about to go out (see `apply_example_auth`). Fail-closed:
     // a guest failure cancels the send instead of sending unsigned.
+    // The installed record is authoritative once present, so sync
+    // the switch/grant maps from it right before signing.
+    {
+        let record = state
+            .extension_ui
+            .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+            .cloned();
+        crate::ui::sidebar::extensions::sync_example_auth_maps(
+            &mut state.extension_enabled,
+            &mut state.extension_grants,
+            record.as_ref(),
+        );
+    }
     if let Err(error) = apply_example_auth(
         &state.extension_enabled,
         &state.extension_grants,

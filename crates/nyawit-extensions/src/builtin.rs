@@ -62,4 +62,3 @@ pub fn example_auth_extension(granted: &[Permission]) -> Result<std::sync::Arc<A
     *cache = Some((granted.to_vec(), std::sync::Arc::clone(&extension)));
     Ok(extension)
 }
-

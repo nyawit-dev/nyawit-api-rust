@@ -126,16 +126,20 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // Only ids the catalog knows, under their current manifest ids: a
     // hand-edited session (or one from a build with other built-ins)
     // must not resurrect switches for extensions this build does not
-    // list, a legacy pre-catalog id keeps the user's choice under its
-    // manifest id, and a not-yet-connected data pack records nothing
-    // because its switch cannot be flipped.
+    // list, and a legacy pre-catalog id keeps the user's choice under
+    // its manifest id. A `false` override for a default extension is
+    // also kept: it is the tombstone of a default the user
+    // uninstalled, so restoring from disk never resurrects it.
     state.extension_enabled = sess
         .extension_enabled
         .iter()
         .filter_map(|(id, on)| {
             let current = crate::ui::sidebar::extensions::canonical_id(id)?;
-            let ext = crate::ui::sidebar::extensions::builtin(&current)?;
-            ext.actionable.then_some((current, *on))
+            let actionable =
+                crate::ui::sidebar::extensions::builtin(&current).is_some_and(|ext| ext.actionable);
+            let tombstone =
+                !*on && nyawit_extensions::DEFAULT_EXTENSION_IDS.contains(&current.as_str());
+            (actionable || tombstone).then_some((current, *on))
         })
         .collect();
     // Grants restore under the same rules. A grant whose set no
@@ -226,6 +230,10 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // in the saved language; sessions from before the locale normalize
     // to English, as they were shown.
     crate::i18n::set_locale(&crate::state::session::normalize_locale(&sess.locale));
+    // Enabled theme/icon extensions paint from the first frame,
+    // like the built-in theme index above; with none enabled
+    // this also clears any override a previous workspace left.
+    let _ = crate::app::update::apply_data_extensions(state, None);
 }
 
 fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
@@ -394,6 +402,9 @@ mod round_trip_tests {
         expected
             .extension_enabled
             .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true);
+        expected
+            .extension_enabled
+            .insert("dev.nyawit.theme-hutan".to_owned(), false);
         expected.extension_grants.clear();
         expected.extension_grants.insert(
             nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
@@ -497,8 +508,8 @@ mod round_trip_tests {
         );
         assert_eq!(
             restored.extension_enabled.get("dev.nyawit.theme-hutan"),
-            None,
-            "a not-yet-connected data pack records no switch choice"
+            Some(&false),
+            "a default's off choice survives as its uninstall tombstone"
         );
 
         // And nothing else drifts: a restored state saves the same settings.

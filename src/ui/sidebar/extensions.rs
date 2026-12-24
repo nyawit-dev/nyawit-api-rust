@@ -42,13 +42,9 @@
 //! preview in the detail. Its state is the `nyawit-extensions`
 //! core model itself (`StoreRegistry` / `CatalogCache` /
 //! `InstalledRegistry`, prepare → approve → apply), persisted in
-//! the session. Only the network half is not connected yet — no
-//! catalog fetch, download, archive verification or activation —
-//! so the official catalog is a labelled sample, installing
-//! records the approved choice locally, custom stores are
-//! unverified, and an installed marketplace extension's switch is
-//! disabled with a "not connected yet" label; see the model note
-//! below.
+//! the session. Default extensions download from the registry
+//! and start enabled; every installed extension's switch is
+//! live and persisted in its record.
 
 use std::collections::BTreeMap;
 
@@ -56,8 +52,8 @@ use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 use nyawit_extensions::{
     Catalog, CatalogCache, CatalogExtension, CatalogVersion, ExtensionKind, InstallAction,
-    InstallPlan, InstallSource, InstalledExtension, InstalledRegistry, Manifest, Permission,
-    Store, StoreKind, StoreRegistry, Version,
+    InstallPlan, InstallSource, InstalledExtension, InstalledRegistry, Manifest, Permission, Store,
+    StoreKind, StoreRegistry, Version,
 };
 
 use crate::app::AppState;
@@ -68,7 +64,7 @@ use crate::ui::icons;
 use crate::ui::theme::{
     HAIRLINE, LINE_LG, LINE_MD, LINE_SM, RADIUS_SM, SPACE_2XL, SPACE_LG, SPACE_MD, SPACE_XL,
     SPACE_XS, TAB_STRIP_HEIGHT, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XL, Tokens, UI_FONT,
-    UI_FONT_ITALIC, UI_FONT_MEDIUM, line,
+    UI_FONT_MEDIUM, line,
 };
 
 /// One catalog entry: the crate manifest plus how this build treats
@@ -129,7 +125,7 @@ const LEGACY_IDS: [(&str, &str); 4] = [
 /// The current catalog id for `id` — itself when listed, the mapped
 /// id for a legacy one, `None` for anything this build does not list.
 pub(crate) fn canonical_id(id: &str) -> Option<String> {
-    if builtin(id).is_some() {
+    if builtin(id).is_some() || nyawit_extensions::DEFAULT_EXTENSION_IDS.contains(&id) {
         return Some(id.to_owned());
     }
     LEGACY_IDS
@@ -225,6 +221,77 @@ pub(crate) fn example_auth_enabled(
 ) -> bool {
     builtin(nyawit_extensions::EXAMPLE_AUTH_ID)
         .is_some_and(|ext| is_enabled(overrides, grants, ext))
+}
+
+/// Make the installed record the single source of truth for the
+/// example auth switch once the default package is installed:
+/// enabled with exactly the declared grant signs, anything else
+/// (disabled, or a grant that no longer matches the manifest)
+/// reads off and revokes. With no record yet, the built-in
+/// opt-in flow above is left untouched.
+pub(crate) fn sync_example_auth_maps(
+    overrides: &mut BTreeMap<String, bool>,
+    grants: &mut BTreeMap<String, Vec<String>>,
+    record: Option<&InstalledExtension>,
+) {
+    let Some(record) = record else {
+        return;
+    };
+    let id = nyawit_extensions::EXAMPLE_AUTH_ID;
+    let declared = builtin(id).map(declared_permissions).unwrap_or_default();
+    let mut granted: Vec<String> = record
+        .granted_permissions
+        .iter()
+        .map(|permission| permission.as_str().to_owned())
+        .collect();
+    granted.sort();
+    if record.enabled && granted == declared {
+        overrides.insert(id.to_owned(), true);
+        grants.insert(id.to_owned(), declared);
+    } else {
+        overrides.insert(id.to_owned(), false);
+        grants.remove(id);
+    }
+}
+
+/// JavaScript snippets from the default pack, for the script
+/// editor's insert row — only while that pack is installed and
+/// enabled. The pack file is cached by modification time so the
+/// view never re-reads it per frame; a missing or broken pack
+/// simply offers nothing.
+pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions::Snippet> {
+    let id = nyawit_extensions::SNIPPETS_DASAR_ID;
+    if !state.extension_ui.installed.effective_enabled(id) {
+        return Vec::new();
+    }
+    let dir = state.data_dir.join("extensions");
+    let path = dir.join(id).join("snippets.json");
+    let modified = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    static CACHE: std::sync::Mutex<
+        Option<(
+            std::path::PathBuf,
+            Option<std::time::SystemTime>,
+            Vec<nyawit_extensions::Snippet>,
+        )>,
+    > = std::sync::Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((cached_path, cached_modified, snippets)) = cache.as_ref()
+        && *cached_path == path
+        && *cached_modified == modified
+    {
+        return snippets.clone();
+    }
+    let snippets: Vec<nyawit_extensions::Snippet> = nyawit_extensions::load_snippets(&dir, id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|snippet| snippet.language.eq_ignore_ascii_case("javascript"))
+        .collect();
+    *cache = Some((path, modified, snippets.clone()));
+    snippets
 }
 
 /// Whether `ext` matches the panel search text (name, id, author,
@@ -363,15 +430,9 @@ pub(crate) fn permission_diff(
 // permission matrix, yanked/API checks, pin semantics and
 // rollback bookkeeping cannot drift from the core.
 //
-// What is still not connected is the network half: no catalog
-// fetch, no archive download, no checksum/signature verification
-// of a downloaded archive, and no activation of an installed
-// marketplace extension. The official store's catalog in the
-// cache is therefore the labelled sample below (its checksum and
-// signature fields are placeholders that only satisfy the core
-// field validation), installing records the approved choice
-// locally, and the installed switch renders disabled with a
-// "not connected yet" label instead of pretending to run code.
+// The installed switch is live: it flips the record's persisted
+// `enabled` flag (defaults start enabled), and consumers — the
+// example-auth signer, the snippet insert row — read that flag.
 
 /// The panel's persisted state: the core registries, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -462,6 +523,15 @@ impl ExtUiState {
         self.installed.get(id)
     }
 
+    /// Flip an installed extension's switch. The record persists
+    /// in the session, so the choice survives restarts; fresh
+    /// installs and downloaded defaults start enabled.
+    pub fn set_installed_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
+        self.installed
+            .set_enabled(id, enabled)
+            .map_err(|error| error.to_string())
+    }
+
     /// The marketplace catalog currently offered: the official
     /// store's cached catalog, while that store is enabled. A
     /// disabled store offers nothing (its installed extensions
@@ -525,15 +595,18 @@ impl ExtUiState {
                 let _ = stores.add_custom(store.clone());
             }
         }
-        // Catalogs are never restored from the session: fetching
-        // is not connected yet, so the only catalog there is is
-        // this build's sample. A persisted copy would freeze an
-        // older build's sample (or a hand-edited one) in place
-        // forever, outliving the build that wrote it.
+        // Catalogs are never restored from the session: the
+        // catalog is fetched fresh from the registry, and a
+        // persisted copy would freeze an older catalog (or a
+        // hand-edited one) in place forever.
         let catalogs = CatalogCache::new();
         let mut installed = InstalledRegistry::new();
         for record in self.installed.extensions() {
-            if record.is_builtin() || builtin(&record.id).is_some() {
+            // The example-auth default is a real installed record
+            // (downloaded from the registry) even though it also
+            // has a built-in switch entry; dropping it here made
+            // its switch vanish on every restart.
+            if record.is_builtin() {
                 continue;
             }
             let _ = installed.register(record.clone());
@@ -553,9 +626,9 @@ impl ExtUiState {
     /// than the core on purpose: the form only accepts HTTPS
     /// URLs (the core's HTTP-on-localhost allowance is for
     /// developer tooling, not this form), with no embedded
-    /// credentials and no fragment. A custom store is unverified
-    /// until its catalog is fetched and checked, which is not
-    /// connected yet — the Stores tab labels it so.
+    /// credentials and no fragment. A custom store stays
+    /// unverified — only the official registry catalog is
+    /// fetched — and the Stores tab labels it so.
     pub fn add_store(&mut self, name: &str, url: &str) -> Result<String, String> {
         let (name, url) = validate_store_form(name, url)?;
         let store = Store::custom(&name, &url).map_err(|error| error.to_string())?;
@@ -645,10 +718,10 @@ impl ExtUiState {
     /// pin, grant, source, enabled flag or rollback target that
     /// moved under the dialog re-asks instead of being carried
     /// along. A mismatch applies nothing and returns the fresh
-    /// plan so the dialog can ask again with the new facts. The
-    /// download/verification half is not connected yet, so
-    /// applying records the approved choice locally — the
-    /// notices say so.
+    /// plan so the dialog can ask again with the new facts.
+    /// Applying records the approved choice; the caller then
+    /// downloads the archive, verifies its checksum, and
+    /// reports the outcome in the panel notice.
     pub fn apply_confirmed(
         &mut self,
         shown: &InstallPlan,
@@ -787,10 +860,9 @@ fn validate_store_form(name: &str, url: &str) -> Result<(String, String), String
 
 // Session persistence: the core registries serialise as
 // themselves — except the catalog cache, which is never
-// persisted: fetching is not connected yet, so the catalog is
-// always this build's sample, and a saved copy would freeze an
-// older build's sample (or a hand-edited one) in the session
-// forever. Sessions saved by the previous local model
+// persisted: the catalog is fetched fresh from the registry,
+// and a saved copy would freeze an older catalog in the
+// session forever. Sessions saved by the previous local model
 // (`stores: [{id,name,url,builtin}]`,
 // `installed: [{id,version,pinned,enabled,store_id,permissions}]`)
 // are migrated on load so an installed record is never lost to
@@ -1164,6 +1236,7 @@ pub(crate) fn market_matches(entry: &CatalogExtension, query: &str) -> bool {
 /// their text only — the preview never loads anything external
 /// (docs/EXTENSION-STANDARD.md §17).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // README preview parser; catalog carries no README yet
 pub(crate) enum MdBlock {
     Heading(u8, String),
     Paragraph(String),
@@ -1176,6 +1249,7 @@ pub(crate) enum MdBlock {
 /// headings, `-`/`*` bullets, `>` quotes, fenced code, and
 /// paragraphs; inline `**bold**`, `` `code` `` and `[text](url)`
 /// flatten to their text.
+#[allow(dead_code)]
 pub(crate) fn markdown_blocks(source: &str) -> Vec<MdBlock> {
     let mut blocks = Vec::new();
     let mut code: Option<Vec<String>> = None;
@@ -1217,6 +1291,7 @@ pub(crate) fn markdown_blocks(source: &str) -> Vec<MdBlock> {
 }
 
 /// Flatten inline Markdown to plain text for the preview.
+#[allow(dead_code)]
 fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -1237,18 +1312,6 @@ fn inline(text: &str) -> String {
         }
     }
     out.trim().to_owned()
-}
-
-fn status_of(state: &AppState, ext: &CatalogEntry) -> &'static str {
-    if !ext.actionable {
-        "Not connected yet"
-    } else if needs_reapproval(&state.extension_enabled, &state.extension_grants, ext) {
-        "Permissions changed — approval needed"
-    } else if is_enabled(&state.extension_enabled, &state.extension_grants, ext) {
-        "Enabled"
-    } else {
-        "Disabled"
-    }
 }
 
 fn switch_for<'a>(
@@ -1277,7 +1340,6 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     // stores are four different numbers and are never mixed into
     // one another's labels.
     let installed_count = state.extension_ui.installed.extensions().len();
-    let builtin_count = catalog().len();
     let header = container(
         row![
             text(crate::i18n::t!("sidebar.extensions").to_string())
@@ -1285,10 +1347,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
-            hint(
-                t,
-                format!("{installed_count} installed · {builtin_count} default"),
-            ),
+            hint(t, format!("{installed_count} installed"),),
         ]
         .align_y(Alignment::Center),
     )
@@ -1419,10 +1478,37 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
                 || record.id.contains(&query.trim().to_lowercase())
         })
         .collect();
+    let safe_mode = state.extension_ui.installed.safe_mode();
+    rows.push(
+        container(
+            row![
+                hint(
+                    t,
+                    if safe_mode {
+                        "Safe mode on — third-party extensions are off."
+                    } else {
+                        "Safe mode off."
+                    },
+                )
+                .width(Length::Fill),
+                btn::button(
+                    t,
+                    if safe_mode { "Turn off" } else { "Safe mode" },
+                    btn::Variant::Secondary,
+                    btn::Size::Compact,
+                )
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionSafeModeToggled)),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        )
+        .padding([SPACE_MD, SPACE_LG])
+        .into(),
+    );
     rows.push(section_label(
         t,
         format!(
-            "Installed from stores ({})",
+            "Installed ({})",
             state.extension_ui.installed.extensions().len()
         ),
     ));
@@ -1431,7 +1517,7 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
             container(hint(
                 t,
                 if state.extension_ui.installed.extensions().is_empty() {
-                    "Nothing installed from a store yet. Browse the Marketplace tab."
+                    "Nothing installed yet. Browse the Marketplace tab."
                 } else {
                     "No installed extension matches the search."
                 },
@@ -1442,14 +1528,15 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
     } else {
         rows.extend(records.iter().map(|record| installed_row(state, t, record)));
     }
+    // A default that is already installed shows once, as its
+    // installed record with the live switch — never twice.
     let builtins: Vec<&CatalogEntry> = catalog()
         .iter()
-        .filter(|ext| matches_query(ext, query))
+        .filter(|ext| matches_query(ext, query) && state.extension_ui.installed(ext.id()).is_none())
         .collect();
-    rows.push(section_label(
-        t,
-        format!("Default from registry ({})", catalog().len()),
-    ));
+    if !builtins.is_empty() {
+        rows.push(section_label(t, "Default".to_owned()));
+    }
     if builtins.is_empty() && records.is_empty() {
         rows.push(
             container(hint(t, "No extension matches the search."))
@@ -1489,7 +1576,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         container(hint(
             t,
             format!(
-                "Nyawit Official registry · {} extensions",
+                "Official registry · {} extensions",
                 catalog.extensions.len()
             ),
         ))
@@ -1506,7 +1593,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         rows.push(
             container(hint(
                 t,
-                "Custom stores are under the Stores tab; their catalogs are not fetched yet, so they add nothing here.",
+                "Custom stores stay unverified and add nothing here yet.",
             ))
             .padding([0.0, SPACE_LG])
             .into(),
@@ -1560,7 +1647,7 @@ fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
                     .on_press(Message::Sidebar(SidebarMsg::ExtensionStoreAdded)),
                 hint(
                     t,
-                    "HTTPS only, no embedded credentials or fragments. A custom store stays unverified until its catalog is fetched and checked — that is not connected yet."
+                    "HTTPS only. Custom stores stay unverified; only the official catalog is fetched."
                 ),
             ]
             .spacing(SPACE_MD),
@@ -1595,7 +1682,7 @@ fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
     rows.push(
         container(hint(
             t,
-            "Fetching a store's catalog is not connected yet; stores are saved so the marketplace can use them when it lands. Disabling a store stops it offering extensions; removing a custom store keeps extensions installed from it. The official store can be disabled, never removed.",
+            "Disabling a store stops it offering extensions. Removing a custom store keeps extensions installed from it. The official store can be disabled, never removed.",
         ))
         .padding(SPACE_LG)
         .into(),
@@ -1622,33 +1709,33 @@ fn store_row<'a>(
         .filter(|record| record.source.store_id() == Some(store.id.as_str()))
         .count();
     let mut lines = column![
-        body_text(t, store.name.clone()).font(UI_FONT_MEDIUM),
-        if store.is_official() {
-            chip_accent(t, "Official · built-in".to_owned())
-        } else {
-            row![verified_chip(t, false), chip(t, "Custom".to_owned())].spacing(SPACE_XS).align_y(Alignment::Center).into()
-        },
-        hint(t, store.url.clone()),
+        row![
+            row_name(t, &store.name),
+            if store.is_official() {
+                verified_chip(t, true)
+            } else {
+                verified_chip(t, false)
+            },
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
         hint(
             t,
             format!(
-                "{installed_from} installed from this store · {}",
-                if store.enabled {
-                    "enabled"
+                "{} · {installed_from} installed{}",
+                if store.is_official() {
+                    "Official"
                 } else {
-                    "disabled — offers nothing"
-                }
+                    "Custom · unverified"
+                },
+                if store.enabled { "" } else { " · Off" },
             ),
-        ),
+        )
+        .wrapping(iced_core::text::Wrapping::None),
+        hint(t, ellipsis(&store.url, 44)).wrapping(iced_core::text::Wrapping::None),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
-    if !store.is_official() {
-        lines = lines.push(hint(
-            t,
-            "Not verified yet: its catalog has not been fetched or checked.",
-        ));
-    }
     if confirming {
         lines = lines.push(hint(
             t,
@@ -1735,7 +1822,12 @@ fn verified_chip<'a>(t: &'static Tokens, verified: bool) -> Element<'a, Message>
     let (glyph, label, bg, fg) = if verified {
         (icons::check(), "Verified", t.accent_soft, t.accent_text)
     } else {
-        (icons::alert(), "Unverified", t.on_raised.hover, t.on_raised.text_muted)
+        (
+            icons::alert(),
+            "Unverified",
+            t.on_raised.hover,
+            t.on_raised.text_muted,
+        )
     };
     let disc = container(glyph.size(TEXT_SM).color(fg))
         .width(18)
@@ -1744,10 +1836,56 @@ fn verified_chip<'a>(t: &'static Tokens, verified: bool) -> Element<'a, Message>
         .center_y(18)
         .style(move |_| container::Style {
             background: Some(Background::Color(bg)),
-            border: Border { radius: 9.0.into(), ..Default::default() },
+            border: Border {
+                radius: 9.0.into(),
+                ..Default::default()
+            },
             ..Default::default()
         });
     tooltip(t, disc, label, None)
+}
+
+/// One-line text cut with an ellipsis, so a narrow sidebar row
+/// never wraps a long name, meta line or description.
+fn ellipsis(value: &str, max_chars: usize) -> String {
+    if value.chars().count() <= max_chars {
+        value.to_owned()
+    } else {
+        let cut: String = value.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+/// The row name: one line, ellipsised, taking the free width so
+/// the verified/pin icons beside it are never squeezed out.
+fn row_name<'a>(t: &'static Tokens, name: &str) -> Element<'a, Message> {
+    body_text(t, ellipsis(name, 30))
+        .font(UI_FONT_MEDIUM)
+        .wrapping(iced_core::text::Wrapping::None)
+        .width(Length::Fill)
+        .into()
+}
+
+/// Short source for a list meta line: `v1.0.0 · Official`.
+fn short_source(source: &InstallSource) -> &'static str {
+    match source {
+        InstallSource::Builtin => "Built-in",
+        InstallSource::Local => "Local",
+        InstallSource::Store { store_kind, .. } => match store_kind {
+            StoreKind::Official => "Official",
+            StoreKind::Custom => "Custom",
+        },
+    }
+}
+
+/// Icon-only pin mark for a pinned row (the word is the tooltip).
+fn pin_mark<'a>(t: &'static Tokens) -> Element<'a, Message> {
+    tooltip(
+        t,
+        icons::pin().size(TEXT_SM).color(t.on_raised.text_muted),
+        "Pinned",
+        None,
+    )
 }
 
 fn marketplace_row<'a>(
@@ -1762,22 +1900,23 @@ fn marketplace_row<'a>(
     // to a long name in this narrow sidebar it was clipped by the
     // row's action button ("Unverified" cut in half).
     let lines = column![
-        row![
-            body_text(t, entry.name.clone()).font(UI_FONT_MEDIUM),
-            verified_chip(t, entry.verified),
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
+        row![row_name(t, &entry.name), verified_chip(t, entry.verified)]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        hint(t, ellipsis(&entry.description, 52)).wrapping(iced_core::text::Wrapping::None),
         hint(
             t,
-            format!(
-                "{} · {}{}",
-                entry.publisher,
-                entry.kind.as_str(),
-                latest.map_or_else(String::new, |release| format!(" · v{}", release.version)),
+            ellipsis(
+                &format!(
+                    "{}{} · {}",
+                    latest.map_or_else(String::new, |release| format!("v{} · ", release.version)),
+                    entry.publisher,
+                    entry.kind.as_str(),
+                ),
+                44,
             ),
-        ),
-        hint(t, entry.description.clone()),
+        )
+        .wrapping(iced_core::text::Wrapping::None),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
@@ -1787,7 +1926,7 @@ fn marketplace_row<'a>(
             // update stays offered and moves the pin with it.
             Some(release) => btn::button(
                 t,
-                format!("Update to v{}", release.version),
+                format!("Update v{}", release.version),
                 btn::Variant::Secondary,
                 btn::Size::Compact,
             )
@@ -1795,7 +1934,7 @@ fn marketplace_row<'a>(
                 entry.id.clone(),
             )))
             .into(),
-            None => chip(t, format!("Installed v{}", record.version)),
+            None => chip(t, format!("v{}", record.version)),
         },
         None => btn::button(t, "Install", btn::Variant::Primary, btn::Size::Compact)
             .on_press(Message::Sidebar(SidebarMsg::ExtensionInstallAsked(
@@ -1803,14 +1942,10 @@ fn marketplace_row<'a>(
             )))
             .into(),
     };
-    column![
-        select_area(t, selected, &entry.id, lines.into()),
-        row![Space::new().width(Length::Fill), action].padding(Padding {
-            top: 0.0, right: SPACE_MD, bottom: SPACE_MD, left: SPACE_MD,
-        }),
-    ]
-    .spacing(0)
-    .into()
+    row![select_area(t, selected, &entry.id, lines.into()), action]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn installed_row<'a>(
@@ -1820,45 +1955,40 @@ fn installed_row<'a>(
 ) -> Element<'a, Message> {
     let entry = state.extension_ui.market_entry(&record.id);
     let selected = state.sidebar.extension_selected.as_deref() == Some(record.id.as_str());
-    let mut badges: Vec<Element<'a, Message>> =
-        vec![body_text(t, record.name.clone()).font(UI_FONT_MEDIUM).into()];
+    let mut name_row: Vec<Element<'a, Message>> = vec![row_name(t, &record.name)];
     if let Some(entry) = entry {
-        badges.push(verified_chip(t, entry.verified));
-    } else {
-        badges.push(chip(t, "Not in current catalog".to_owned()));
+        name_row.push(verified_chip(t, entry.verified));
     }
-    if let Some(pinned) = record.pinned_version {
-        badges.push(chip(t, format!("Pinned v{pinned}")));
+    if record.pinned_version.is_some() {
+        name_row.push(pin_mark(t));
     }
     if let Some(release) = state.extension_ui.update_available(&record.id) {
-        badges.push(chip_accent(t, format!("Update v{}", release.version)));
+        name_row.push(chip_accent(t, format!("Update v{}", release.version)));
     }
+    // Two lines only: name, then short meta. The description
+    // lives in the detail, not in every row.
     let lines = column![
-        row(badges).spacing(SPACE_XS).align_y(Alignment::Center),
+        row(name_row).spacing(SPACE_XS).align_y(Alignment::Center),
         hint(
             t,
             format!(
-                "v{} · {} · {}",
+                "v{} · {}{}",
                 record.version,
-                state.extension_ui.record_source_label(record),
-                // Honest switch: activation is not connected, so
-                // the recorded choice is not presented as running.
-                "not connected yet",
+                short_source(&record.source),
+                if record.enabled { "" } else { " · Off" },
             ),
-        ),
-        hint(
-            t,
-            entry.map_or_else(
-                || "Kept installed; the current catalog no longer lists it.".to_owned(),
-                |entry| entry.description.clone(),
-            ),
-        ),
+        )
+        .wrapping(iced_core::text::Wrapping::None),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
-    // Disabled, not decorative: flipping it would change nothing
-    // until download/activation lands.
-    let switch = crate::ui::settings::switch_maybe(t, false, None);
+    let switch = crate::ui::settings::switch_maybe(
+        t,
+        record.enabled,
+        Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
+            record.id.clone(),
+        ))),
+    );
     row![select_area(t, selected, &record.id, lines.into()), switch]
         .spacing(SPACE_MD)
         .align_y(Alignment::Center)
@@ -1873,18 +2003,24 @@ fn list_row<'a>(
     let manifest = &ext.manifest;
     let selected = state.sidebar.extension_selected.as_deref() == Some(ext.id());
     let lines = column![
-        row![body_text(t, manifest.name.clone()).font(UI_FONT_MEDIUM), verified_chip(t, true)]
-            .spacing(SPACE_XS).align_y(Alignment::Center),
+        row![row_name(t, &manifest.name), verified_chip(t, true)]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
         hint(
             t,
             format!(
-                "Built-in · {} · v{} · {}",
-                manifest.kind.as_str(),
+                "v{} · Official{}",
                 manifest.version,
-                crate::i18n::tr(status_of(state, ext)),
+                if needs_reapproval(&state.extension_enabled, &state.extension_grants, ext) {
+                    " · approval needed"
+                } else if is_enabled(&state.extension_enabled, &state.extension_grants, ext) {
+                    ""
+                } else {
+                    " · Off"
+                },
             ),
-        ),
-        hint(t, manifest.description.clone()),
+        )
+        .wrapping(iced_core::text::Wrapping::None),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
@@ -1927,7 +2063,7 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
             column![
                 hint(
                     t,
-                    "Stores feed the Marketplace tab. Add, enable, disable or remove a store in the list; custom stores stay unverified until their catalog is fetched and checked, which is not connected yet.",
+                    "Stores feed the Marketplace tab. Custom stores stay unverified; only the official catalog is fetched.",
                 ),
                 btn::button(t, "Close detail", btn::Variant::Secondary, btn::Size::Compact)
                     .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
@@ -1945,14 +2081,22 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
         .padding(SPACE_2XL)
         .into();
     };
+    // An installed record wins over the built-in switch entry
+    // (the example-auth default has both): its switch is the
+    // persisted one.
+    if state.extension_ui.installed(id).is_some()
+        && let Some(entry) = state.extension_ui.market_entry(id)
+    {
+        return market_detail(state, t, entry);
+    }
+    if let Some(record) = state.extension_ui.installed(id) {
+        return record_detail(state, t, record);
+    }
     if let Some(ext) = builtin(id) {
         return builtin_detail(state, t, ext);
     }
     if let Some(entry) = state.extension_ui.market_entry(id) {
         return market_detail(state, t, entry);
-    }
-    if let Some(record) = state.extension_ui.installed(id) {
-        return record_detail(state, t, record);
     }
     container(
         column![
@@ -2011,27 +2155,21 @@ fn record_detail<'a>(
         .map(|permission| permission.as_str().to_owned())
         .collect();
     let mut body = column![
-        text(record.name.clone())
-            .size(TEXT_XL)
-            .line_height(line(LINE_LG))
-            .font(UI_FONT_MEDIUM)
-            .color(t.text),
-        row![
-            chip(t, "Not in current catalog".to_owned()),
-            chip(
-                t,
-                format!(
-                    "Source: {}",
-                    state.extension_ui.record_source_label(record)
-                ),
+        detail_header(
+            t,
+            &record.name,
+            None,
+            format!(
+                "v{} · {} · {} · {}",
+                record.version,
+                short_source(&record.source),
+                record.kind.as_str(),
+                record.id,
             ),
-            chip(t, record.kind.as_str().to_owned()),
-        ]
-        .spacing(SPACE_XS),
-        hint(t, format!("{} · installed v{}", record.id, record.version)),
+        ),
         hint(
             t,
-            "The current catalog no longer lists this extension, so it cannot be updated or rolled back from here. The installed record is kept as it was; uninstalling removes it. Download and activation are not connected yet, so its switch is disabled rather than decorative.",
+            "No longer in the current catalog, so it cannot update or roll back here. The record is kept; uninstalling removes it.",
         ),
     ]
     .spacing(SPACE_MD);
@@ -2046,8 +2184,22 @@ fn record_detail<'a>(
     }
     body = body.push(
         row![
-            crate::ui::settings::switch_maybe(t, false, None),
-            body_text(t, "Not connected yet".to_owned()),
+            crate::ui::settings::switch_maybe(
+                t,
+                record.enabled,
+                Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
+                    record.id.clone(),
+                ))),
+            ),
+            body_text(
+                t,
+                if record.enabled {
+                    "Enabled"
+                } else {
+                    "Disabled"
+                }
+                .to_owned(),
+            ),
             btn::button(t, "Uninstall", btn::Variant::Danger, btn::Size::Compact).on_press(
                 Message::Sidebar(SidebarMsg::ExtensionUninstallAsked(record.id.clone())),
             ),
@@ -2067,44 +2219,25 @@ fn builtin_detail<'a>(
     let manifest = &ext.manifest;
     let reapproval = needs_reapproval(&state.extension_enabled, &state.extension_grants, ext);
     let mut head = column![
-        text(manifest.name.clone())
-            .size(TEXT_XL)
-            .line_height(line(LINE_LG))
-            .font(UI_FONT_MEDIUM)
-            .color(t.text),
-        row![
-            verified_chip(t, true),
-            chip(t, "Source: Built-in".to_owned()),
-            chip(t, format!("v{}", manifest.version)),
-        ]
-        .spacing(SPACE_XS),
-        hint(
+        detail_header(
             t,
+            &manifest.name,
+            Some(true),
             format!(
-                "{} · {} · by {} · {}",
-                manifest.id,
+                "v{} · Official · {} · by {} · {}",
+                manifest.version,
                 manifest.kind.as_str(),
                 manifest.author,
-                crate::i18n::tr(status_of(state, ext)),
+                manifest.id,
             ),
         ),
         body_text(t, manifest.description.clone()),
-        hint(
-            t,
-            "Built-in extensions ship with the app: they can be disabled, never uninstalled, and they update with the app (no pin or rollback).",
-        ),
     ]
     .spacing(SPACE_MD);
-    if !ext.actionable {
-        head = head.push(hint(
-            t,
-            "Listed from its manifest; this build does not apply it yet, so the switch is disabled rather than decorative.",
-        ));
-    }
     if reapproval {
         head = head.push(hint(
             t,
-            "You approved a different permission set than this build declares, so the switch is off. Switch it on again to approve the permissions shown below.",
+            "You approved a different permission set than this build declares, so the switch is off. Switch it on again to approve the permissions below.",
         ));
     }
     let permissions: Vec<String> = manifest
@@ -2112,22 +2245,6 @@ fn builtin_detail<'a>(
         .iter()
         .map(|permission| permission.as_str().to_owned())
         .collect();
-    let readme = format!(
-        "# {}\n\n{}\n\n## Permissions\n\n{}\n\n## Source\n\nBuilt into Nyawit API by {}. License: {}.",
-        manifest.name,
-        manifest.description,
-        if permissions.is_empty() {
-            "This extension asks for no permissions.".to_owned()
-        } else {
-            permissions
-                .iter()
-                .map(|permission| format!("- `{permission}`"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        },
-        manifest.author,
-        manifest.license,
-    );
     let confirm = state
         .sidebar
         .extension_confirm
@@ -2151,20 +2268,7 @@ fn builtin_detail<'a>(
         permissions_row(t, &permissions),
         hint(
             t,
-            "Switching on first asks: the confirmation is your grant of exactly the permissions above, bound to that set, and nothing is granted by the switch click alone. If a later build changes the set, the switch turns itself off until you approve again. The example auth extension is live within one surface only — its sandboxed WASM guest signs requests sent from a request tab; the runner, CLI, MCP sends and other protocols are not signed, and if the guest fails the send is cancelled rather than going out unsigned.",
-        ),
-        hint(
-            t,
-            "Sandbox: extensions never receive secret values. The request an auth guest signs is redacted first — credential headers, token-like parameters, URL userinfo and secret values reach the guest only as {{redacted}}, and a returned header containing that placeholder is dropped, never sent.",
-        ),
-        section_label(t, "Documentation".to_owned()),
-        markdown_view(t, &readme),
-        hint(
-            t,
-            format!(
-                "WASM host API {} · catalog and default extensions come from the nyawit-extensions registry.",
-                nyawit_extensions::HOST_API_VERSION
-            ),
+            "Switching on asks first: confirming grants exactly the permissions above. The sandboxed WASM guest signs requests sent from a request tab only; if it fails, the send is cancelled rather than going out unsigned. Credential headers and secret values reach the guest only as {{redacted}}.",
         ),
     ].spacing(SPACE_XL));
     detail_shell(t, body)
@@ -2198,42 +2302,32 @@ fn market_detail<'a>(
         .filter(|confirm| confirm.extension_id() == Some(entry.id.as_str()));
 
     let mut body = column![
-        text(entry.name.clone())
-            .size(TEXT_XL)
-            .line_height(line(LINE_LG))
-            .font(UI_FONT_MEDIUM)
-            .color(t.text),
-        row![
-            verified_chip(t, entry.verified),
-            chip(
-                t,
-                format!(
-                    "Source: {}",
-                    // An installed copy's source is where it was
-                    // installed from, never the store whose
-                    // catalog happens to list it now; only a
-                    // not-yet-installed listing shows the
-                    // catalog's store.
-                    installed.map_or_else(
-                        || state
-                            .extension_ui
-                            .install_source_label(&InstallSource::Store {
-                                store_id: state
-                                    .extension_ui
-                                    .catalog()
-                                    .map_or_else(String::new, |catalog| {
-                                        catalog.store_id.clone()
-                                    }),
-                                store_kind: state.extension_ui.catalog_store_kind(),
-                            },),
-                        |record| state.extension_ui.record_source_label(record),
-                    )
+        detail_header(
+            t,
+            &entry.name,
+            Some(entry.verified),
+            format!(
+                "{} · {} · by {} · {}",
+                installed.map_or_else(
+                    || latest.map_or_else(String::new, |release| format!("v{}", release.version)),
+                    |record| format!("v{}", record.version),
                 ),
+                short_source(&installed.map_or_else(
+                    || {
+                        InstallSource::Store {
+                            store_id: state
+                                .extension_ui
+                                .catalog()
+                                .map_or_else(String::new, |catalog| catalog.store_id.clone()),
+                            store_kind: state.extension_ui.catalog_store_kind(),
+                        }
+                    },
+                    |record| record.source.clone(),
+                )),
+                entry.publisher,
+                entry.id,
             ),
-            chip(t, entry.kind.as_str().to_owned()),
-        ]
-        .spacing(SPACE_XS),
-        hint(t, format!("{} · by {}", entry.id, entry.publisher)),
+        ),
         body_text(t, entry.description.clone()),
     ]
     .spacing(SPACE_MD);
@@ -2241,7 +2335,7 @@ fn market_detail<'a>(
     if !entry.verified {
         body = body.push(hint(
             t,
-            "This publisher is not verified. Check the permissions below before installing.",
+            "Unverified publisher — check the permissions below before installing.",
         ));
     }
     if let Some(confirm) = confirm {
@@ -2255,8 +2349,7 @@ fn market_detail<'a>(
     }
 
     // Actions: install with a version choice, or the installed
-    // lifecycle (pin, manual update, rollback, uninstall). The
-    // switch is disabled while activation is not connected.
+    // lifecycle (switch, pin, manual update, rollback, uninstall).
     match installed {
         None => {
             let version_buttons: Vec<Element<'a, Message>> = entry
@@ -2290,7 +2383,6 @@ fn market_detail<'a>(
                     }
                 })
                 .collect();
-            body = body.push(section_label(t, "Version to install".to_owned()));
             body = body.push(row(version_buttons).spacing(SPACE_MD));
             body = body.push(
                 row![
@@ -2303,7 +2395,6 @@ fn market_detail<'a>(
                     .on_press(Message::Sidebar(
                         SidebarMsg::ExtensionInstallAsked(entry.id.clone(),)
                     )),
-                    hint(t, "You approve its permissions before anything installs."),
                 ]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Center),
@@ -2311,21 +2402,24 @@ fn market_detail<'a>(
         }
         Some(record) => {
             let mut actions: Vec<Element<'a, Message>> = vec![
-                crate::ui::settings::switch_maybe(t, false, None),
-                body_text(t, "Not connected yet".to_owned()).into(),
-                btn::button(
+                crate::ui::settings::switch_maybe(
                     t,
-                    record.pinned_version.map_or_else(
-                        || format!("Pin v{}", record.version),
-                        |pinned| format!("Unpin v{pinned}"),
-                    ),
-                    btn::Variant::Secondary,
-                    btn::Size::Compact,
+                    record.enabled,
+                    Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
+                        record.id.clone(),
+                    ))),
+                ),
+                body_text(
+                    t,
+                    if record.enabled {
+                        "Enabled"
+                    } else {
+                        "Disabled"
+                    }
+                    .to_owned(),
                 )
-                .on_press(Message::Sidebar(SidebarMsg::ExtensionPinToggled(
-                    entry.id.clone(),
-                )))
                 .into(),
+                pin_button(t, &entry.id, record.is_pinned()),
             ];
             if let Some(release) = state.extension_ui.update_available(&entry.id) {
                 actions.push(
@@ -2369,29 +2463,12 @@ fn market_detail<'a>(
                     )))
                     .into(),
             );
-            body = body.push(hint(
-                t,
-                format!(
-                    "Installed v{}{} · source {} · download and activation are not connected yet, so the switch is disabled rather than decorative",
-                    record.version,
-                    record
-                        .pinned_version
-                        .map_or_else(String::new, |pinned| format!(" · pinned to v{pinned}")),
-                    state.extension_ui.record_source_label(record),
-                ),
-            ));
             body = body.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
-            if record.is_pinned() {
-                body = body.push(hint(
-                    t,
-                    "Pinned: automatic updates are blocked. A manual update you approve still works and moves the pin to the new version.",
-                ));
-            }
             if record.previous_version.is_some() && !same_store {
                 body = body.push(hint(
                     t,
                     format!(
-                        "Installed from {}, so update and rollback through this catalog are not offered — they must never rewrite where an extension came from. Uninstall first to install it from this store instead.",
+                        "Installed from {}, so update and rollback are not offered here. Uninstall first to install it from this store.",
                         state.extension_ui.record_source_label(record)
                     ),
                 ));
@@ -2425,16 +2502,6 @@ fn market_detail<'a>(
         ),
     };
     body = body.push(permissions_row(t, &shown_permissions));
-    body = body.push(hint(
-        t,
-        "Permissions are shown before install and granted exactly as listed; an update or rollback that changes the set asks again. Extensions never receive secret values.",
-    ));
-    body = body.push(section_label(t, "Documentation".to_owned()));
-    body = body.push(markdown_view(t, &entry.description));
-    body = body.push(hint(
-        t,
-        "From the nyawit-extensions registry. Installing downloads only this extension archive and verifies its SHA-256 before extracting.",
-    ));
     detail_shell(t, body)
 }
 
@@ -2589,11 +2656,15 @@ fn confirm_panel<'a>(
     let mut lines = column![
         body_text(t, title).font(UI_FONT_MEDIUM),
         hint(t, detail),
-        diff_row("Permissions after confirming:", &permissions),
-        diff_row("Newly granted by confirming:", &added),
-        diff_row("No longer granted after confirming:", &removed),
+        diff_row("Permissions:", &permissions),
     ]
     .spacing(SPACE_MD);
+    if !added.is_empty() {
+        lines = lines.push(diff_row("Newly granted:", &added));
+    }
+    if !removed.is_empty() {
+        lines = lines.push(diff_row("No longer granted:", &removed));
+    }
     lines = lines.push(
         row![
             btn::button(
@@ -2626,6 +2697,64 @@ fn confirm_panel<'a>(
         .into()
 }
 
+/// One detail header for every detail page: name with the
+/// verified mark, then one short meta line. No chip wall.
+fn detail_header<'a>(
+    t: &'static Tokens,
+    name: &str,
+    verified: Option<bool>,
+    meta: String,
+) -> Element<'a, Message> {
+    let mut title: Vec<Element<'a, Message>> = vec![
+        text(name.to_owned())
+            .size(TEXT_XL)
+            .line_height(line(LINE_LG))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text)
+            .into(),
+    ];
+    if let Some(verified) = verified {
+        title.push(verified_chip(t, verified));
+    }
+    column![
+        row(title).spacing(SPACE_MD).align_y(Alignment::Center),
+        hint(t, meta),
+    ]
+    .spacing(SPACE_XS)
+    .into()
+}
+
+/// Icon-only pin/unpin action for the detail action bar.
+fn pin_button<'a>(t: &'static Tokens, id: &str, pinned: bool) -> Element<'a, Message> {
+    let button = button(icons::pin().size(TEXT_MD).color(if pinned {
+        t.accent_text
+    } else {
+        t.on_raised.text_muted
+    }))
+    .on_press(Message::Sidebar(SidebarMsg::ExtensionPinToggled(
+        id.to_owned(),
+    )))
+    .padding([SPACE_XS + 2.0, SPACE_MD])
+    .style(move |_, status| {
+        use iced::widget::button::Status;
+        let hovered = matches!(status, Status::Hovered | Status::Pressed);
+        iced::widget::button::Style {
+            background: if pinned {
+                Some(Background::Color(t.accent_soft))
+            } else {
+                hovered.then_some(Background::Color(t.on_raised.hover))
+            },
+            text_color: t.text,
+            border: Border {
+                radius: RADIUS_SM.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    });
+    tooltip(t, button, if pinned { "Unpin" } else { "Pin" }, None)
+}
+
 fn permissions_row<'a>(t: &'static Tokens, permissions: &[String]) -> Element<'a, Message> {
     let chips: Vec<Element<'a, Message>> = if permissions.is_empty() {
         vec![chip(t, "no permissions".to_owned())]
@@ -2635,57 +2764,13 @@ fn permissions_row<'a>(t: &'static Tokens, permissions: &[String]) -> Element<'a
             .map(|permission| chip(t, permission.clone()))
             .collect()
     };
-    row![hint(t, "Permissions:"), row(chips).spacing(SPACE_XS)]
-        .spacing(SPACE_MD)
-        .align_y(Alignment::Center)
-        .into()
-}
-
-/// The simple Markdown preview of an extension's README.
-fn markdown_view<'a>(t: &'static Tokens, source: &str) -> Element<'a, Message> {
-    let blocks: Vec<Element<'a, Message>> = markdown_blocks(source)
-        .into_iter()
-        .map(|block| match block {
-            MdBlock::Heading(level, value) => text(crate::i18n::tr_owned(&value))
-                .size(match level {
-                    1 => TEXT_LG,
-                    2 => TEXT_MD,
-                    _ => TEXT_SM,
-                })
-                .line_height(line(LINE_MD))
-                .font(UI_FONT_MEDIUM)
-                .color(t.text)
-                .into(),
-            MdBlock::Paragraph(value) => body_text(t, value).into(),
-            MdBlock::Bullet(value) => row![hint(t, "•"), body_text(t, value).width(Length::Fill),]
-                .spacing(SPACE_MD)
-                .into(),
-            MdBlock::Quote(value) => text(crate::i18n::tr_owned(&value))
-                .size(TEXT_MD)
-                .line_height(line(LINE_MD))
-                .font(UI_FONT_ITALIC)
-                .color(t.on_raised.text_muted)
-                .into(),
-            MdBlock::Code(code) => container(
-                text(code)
-                    .size(TEXT_SM)
-                    .line_height(line(LINE_SM))
-                    .color(t.text),
-            )
-            .width(Length::Fill)
-            .padding(SPACE_MD)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(t.on_raised.hover)),
-                border: Border {
-                    radius: RADIUS_SM.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
-            .into(),
-        })
-        .collect();
-    column(blocks).spacing(SPACE_MD).width(Length::Fill).into()
+    column![
+        section_label(t, "Permissions".to_owned()),
+        row(chips).spacing(SPACE_XS),
+        hint(t, "Extensions never receive secret values."),
+    ]
+    .spacing(SPACE_XS)
+    .into()
 }
 
 fn body_text<'a>(t: &'static Tokens, s: impl Into<String>) -> iced::widget::Text<'a> {
@@ -3139,7 +3224,10 @@ mod tests {
             "extensions": []
         }]});
         let restored: ExtUiState = serde_json::from_value(value).expect("old session loads");
-        assert!(restored.catalog().is_none(), "catalog is fetched from the registry, never frozen in the session");
+        assert!(
+            restored.catalog().is_none(),
+            "catalog is fetched from the registry, never frozen in the session"
+        );
         assert!(restored.installed("acme.importer-postman-plus").is_some());
     }
 
@@ -3153,7 +3241,10 @@ mod tests {
             .store(nyawit_extensions::OFFICIAL_STORE_ID)
             .expect("official store restored");
         assert!(official.is_official() && official.enabled);
-        assert!(restored.catalog().is_none(), "catalog comes from registry fetch");
+        assert!(
+            restored.catalog().is_none(),
+            "catalog comes from registry fetch"
+        );
 
         // An intact official record the user disabled stays
         // disabled.
@@ -3193,7 +3284,10 @@ mod tests {
         assert_eq!(official.name, "Nyawit Official");
         assert_eq!(official.url, nyawit_extensions::OFFICIAL_STORE_URL);
         assert!(official.enabled);
-        assert!(restored.catalog().is_none(), "catalog comes from registry fetch");
+        assert!(
+            restored.catalog().is_none(),
+            "catalog comes from registry fetch"
+        );
 
         // The legacy model could disable the built-in store too.
         let legacy: ExtUiState = serde_json::from_str(
@@ -3258,7 +3352,12 @@ mod tests {
         });
         let restored: ExtUiState = serde_json::from_value(value).expect("loads");
         assert!(restored.installed("ghost.extension").is_some());
-        assert!(restored.store(nyawit_extensions::OFFICIAL_STORE_ID).is_some(), "official store restored");
+        assert!(
+            restored
+                .store(nyawit_extensions::OFFICIAL_STORE_ID)
+                .is_some(),
+            "official store restored"
+        );
 
         let value = serde_json::json!({
             "stores": {"stores": [
@@ -3475,7 +3574,11 @@ mod tests {
     #[test]
     fn catalog_comes_from_the_crate_with_real_ids_and_permissions() {
         let entries = catalog();
-        assert_eq!(entries.len(), 1, "only the example-auth switch entry; catalog data comes from the registry");
+        assert_eq!(
+            entries.len(),
+            1,
+            "only the example-auth switch entry; catalog data comes from the registry"
+        );
         for ext in entries {
             assert_eq!(
                 builtin(ext.id()).map(|found| found.manifest.id.clone()),
@@ -3598,5 +3701,114 @@ mod tests {
             Some("dev.nyawit.theme-hutan")
         );
         assert!(canonical_id("nope").is_none());
+    }
+
+    fn default_record(id: &str, kind: ExtensionKind, enabled: bool) -> InstalledExtension {
+        InstalledExtension {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind,
+            version: Version::new(0, 1, 0),
+            source: InstallSource::Store {
+                store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+                store_kind: StoreKind::Official,
+            },
+            enabled,
+            granted_permissions: if id == nyawit_extensions::EXAMPLE_AUTH_ID {
+                vec![Permission::AuthSign, Permission::VariablesRead]
+            } else {
+                Vec::new()
+            },
+            pinned_version: None,
+            previous_version: None,
+            checksum_sha256: None,
+            installed_at_unix: None,
+        }
+    }
+
+    #[test]
+    fn installed_switch_persists_and_example_auth_record_survives_sanitize() {
+        let mut ui = ExtUiState::default();
+        ui.installed
+            .register(default_record(
+                nyawit_extensions::SNIPPETS_DASAR_ID,
+                ExtensionKind::Snippets,
+                true,
+            ))
+            .expect("snippet record");
+        ui.installed
+            .register(default_record(
+                nyawit_extensions::EXAMPLE_AUTH_ID,
+                ExtensionKind::Auth,
+                true,
+            ))
+            .expect("auth record");
+        // Defaults start enabled; flipping one off persists
+        // through the session round-trip, auth record included.
+        ui.set_installed_enabled(nyawit_extensions::SNIPPETS_DASAR_ID, false)
+            .expect("toggle off");
+        let value = serde_json::to_value(&ui).expect("serializes");
+        let restored: ExtUiState = serde_json::from_value(value).expect("restores");
+        assert!(
+            !restored
+                .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+                .expect("snippet record kept")
+                .enabled,
+            "disabled choice persisted"
+        );
+        assert!(
+            restored
+                .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+                .expect("auth record kept")
+                .enabled,
+            "example-auth default stays installed and enabled"
+        );
+        // And back on again.
+        let mut restored = restored;
+        restored
+            .set_installed_enabled(nyawit_extensions::SNIPPETS_DASAR_ID, true)
+            .expect("toggle on");
+        assert!(
+            restored
+                .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+                .expect("record")
+                .enabled
+        );
+    }
+
+    #[test]
+    fn sync_example_auth_maps_follows_the_record_fail_closed() {
+        let mut overrides = BTreeMap::new();
+        let mut grants = BTreeMap::new();
+        // Enabled with the declared grant: signs.
+        let record = default_record(
+            nyawit_extensions::EXAMPLE_AUTH_ID,
+            ExtensionKind::Auth,
+            true,
+        );
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        assert!(example_auth_enabled(&overrides, &grants));
+        // Disabled: off and revoked.
+        let record = default_record(
+            nyawit_extensions::EXAMPLE_AUTH_ID,
+            ExtensionKind::Auth,
+            false,
+        );
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        assert!(!example_auth_enabled(&overrides, &grants));
+        assert!(grants.is_empty());
+        // Enabled under a stale grant: off, never widened.
+        let mut record = default_record(
+            nyawit_extensions::EXAMPLE_AUTH_ID,
+            ExtensionKind::Auth,
+            true,
+        );
+        record.granted_permissions = vec![Permission::AuthSign];
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        assert!(!example_auth_enabled(&overrides, &grants));
+        // No record: the built-in opt-in state is untouched.
+        overrides.clear();
+        sync_example_auth_maps(&mut overrides, &mut grants, None);
+        assert!(overrides.is_empty());
     }
 }

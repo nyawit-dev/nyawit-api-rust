@@ -791,7 +791,11 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         }
         RequestTab::Auth => request::auth::view(tab, &settings, t),
         RequestTab::Assert => request::assert::view(tab, t),
-        RequestTab::Scripts => request::scripts::view(tab),
+        RequestTab::Scripts => request::scripts::view(
+            tab,
+            t,
+            &crate::ui::sidebar::extensions::enabled_script_snippets(state),
+        ),
         RequestTab::Docs => request::docs::view(tab, t),
         RequestTab::Settings => request::settings::view(tab, t),
         RequestTab::WebSocket => request::websocket::view(tab),

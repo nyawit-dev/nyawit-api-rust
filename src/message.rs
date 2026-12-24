@@ -326,7 +326,9 @@ pub enum SidebarMsg {
     ExtensionQueryChanged(String),
     /// Open this extension's detail in the main area (VS Code style).
     ExtensionSelected(String),
-    /// Switch a built-in extension (by id) on or off; recorded in the session.
+    /// Switch an extension (installed record, or the built-in
+    /// example-auth entry before it is installed) on or off;
+    /// recorded in the session.
     ExtensionToggled(String),
     /// Show this Extensions panel section (Installed/Marketplace/Stores).
     ExtensionTabChanged(crate::ui::sidebar::extensions::ExtTab),
@@ -348,10 +350,6 @@ pub enum SidebarMsg {
     ExtensionConfirmConfirmed,
     /// Cancel the pending confirmation; nothing changes.
     ExtensionConfirmCancelled,
-    // No enable/disable message for installed marketplace
-    // extensions yet: their switch renders disabled while
-    // download/activation is not connected, rather than flipping
-    // a choice that does nothing.
     /// Pin/unpin an installed extension to its current version.
     ExtensionPinToggled(String),
     /// Ask to roll an installed extension back to its kept
@@ -373,8 +371,23 @@ pub enum SidebarMsg {
     ExtensionNoticeDismissed,
     /// Official registry catalog fetched (or failed).
     ExtensionCatalogReady(Result<Box<nyawit_extensions::Catalog>, String>),
-    /// Default extensions auto-downloaded on fresh install.
-    ExtensionDefaultsReady(Result<Box<(nyawit_extensions::Catalog, Vec<nyawit_extensions::Manifest>)>, String>),
+    /// Default extensions ready: auto-downloaded on fresh install
+    /// (with the registry catalog), or restored from disk when the
+    /// packages are present but their records are missing.
+    ExtensionDefaultsReady(
+        Result<
+            Box<(
+                Option<nyawit_extensions::Catalog>,
+                Vec<nyawit_extensions::Manifest>,
+            )>,
+            String,
+        >,
+    ),
+    /// One extension archive download finished: `(id, name)` on
+    /// success, the failure to show in the panel notice on error.
+    ExtensionDownloadReady(Result<(String, String), String>),
+    /// Toggle safe mode (third-party extensions off, choices kept).
+    ExtensionSafeModeToggled,
     /// Delete the one history entry with this id.
     HistoryEntryDeleted(String),
     /// Delete history entries older than this many days.

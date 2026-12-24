@@ -22,6 +22,7 @@
 //! application owns fetching, downloading, and persistence.
 
 pub mod builtin;
+pub mod data;
 pub mod error;
 pub mod host;
 pub mod installed;
@@ -29,10 +30,17 @@ pub mod manifest;
 pub mod permission;
 pub mod registry;
 pub mod scan;
+pub mod snippets;
 pub mod store;
 pub mod version;
 
-pub use builtin::{EXAMPLE_AUTH_ID, example_auth_extension, example_auth_manifest, example_auth_wasm};
+pub use builtin::{
+    EXAMPLE_AUTH_ID, example_auth_extension, example_auth_manifest, example_auth_wasm,
+};
+pub use data::{
+    ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID, ThemePayload, load_icons,
+    load_theme, parse_hex_color, parse_icons, parse_theme,
+};
 pub use error::{ExtensionError, Result};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
@@ -46,13 +54,14 @@ pub use manifest::{
     ExtensionKind, HOST_API_VERSION, Manifest, api_version_compatible, parse_version,
     valid_extension_id, valid_license,
 };
-pub use registry::{
-    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, defaults_missing, download_and_install, fetch_official_catalog,
-    install_catalog_release, install_default_extensions, install_package_bytes,
-    parse_registry_catalog,
-};
 pub use permission::{Permission, UnknownPermission};
+pub use registry::{
+    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, defaults_missing, download_and_install,
+    fetch_official_catalog, install_catalog_release, install_default_extensions,
+    install_package_bytes, installed_default_manifests, parse_registry_catalog,
+};
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
+pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};
 pub use store::{
     Catalog, CatalogCache, CatalogExtension, CatalogVersion, OFFICIAL_STORE_ID, OFFICIAL_STORE_URL,
     Signature, SignatureAlgorithm, Store, StoreKind, StoreRegistry, normalise_url,

@@ -25,6 +25,91 @@ fn glyph<'a>(c: char) -> Text<'a> {
     text(c).font(ICON_FONT).size(DEFAULT_SIZE)
 }
 
+/// The switched-on icon extension's pack, when one is active.
+/// Surfaces that ask through [`extension_icon`] / [`folder_element`]
+/// draw the pack's SVG paths (recoloured to the caller's theme
+/// colour); everything else keeps the lucide glyphs below, and
+/// switching the pack off returns those surfaces to the glyphs.
+static EXTENSION_ICONS: std::sync::RwLock<
+    Option<(String, std::sync::Arc<nyawit_extensions::IconPack>)>,
+> = std::sync::RwLock::new(None);
+
+/// Switch an icon extension on with its validated pack.
+pub fn set_extension_icons(id: &str, pack: nyawit_extensions::IconPack) {
+    *EXTENSION_ICONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((id.to_owned(), std::sync::Arc::new(pack)));
+}
+
+/// Switch the icon extension off, back to the lucide glyphs.
+pub fn clear_extension_icons() {
+    *EXTENSION_ICONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// The active icon extension's id, when one is switched on.
+pub fn extension_icons_id() -> Option<String> {
+    EXTENSION_ICONS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|(id, _)| id.clone())
+}
+
+/// One icon from the active pack by name (`folder`, `send`, …),
+/// stroked in `color` at `size` px. `None` when no pack is on or
+/// the pack does not carry that name — the caller falls back to
+/// its glyph. Handles are cached by path, so a redraw never
+/// re-uploads the same SVG.
+pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<Element<'a, M>> {
+    let pack = EXTENSION_ICONS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|(_, pack)| std::sync::Arc::clone(pack))?;
+    let icon = pack.icon(name)?;
+    static HANDLES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, iced::widget::svg::Handle>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = format!("{}\n{}", pack.view_box, icon.path);
+    let handle = {
+        let mut handles = HANDLES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        handles
+            .entry(key)
+            .or_insert_with(|| {
+                // Path data and view box were validated by
+                // `nyawit_extensions::parse_icons` (plain path
+                // characters, four numbers), so this document
+                // carries no markup of the pack's own.
+                let document = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{}\">\
+                     <path d=\"{}\" fill=\"none\" stroke=\"#000\" stroke-width=\"2\" \
+                     stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
+                    pack.view_box, icon.path
+                );
+                iced::widget::svg::Handle::from_memory(document.into_bytes())
+            })
+            .clone()
+    };
+    Some(
+        iced::widget::svg(handle)
+            .width(size)
+            .height(size)
+            .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
+            .into(),
+    )
+}
+
+/// The folder icon as an element: the active pack's `folder`
+/// when a pack is on, the lucide glyph otherwise.
+pub fn folder_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("folder", size, color).unwrap_or_else(|| folder().size(size).color(color).into())
+}
+
 // ── Sidebar rail ────────────────────────────────────────────────────────────────
 pub fn collections<'a>() -> Text<'a> {
     glyph('\u{e0d7}')
