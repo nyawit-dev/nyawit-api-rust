@@ -111,6 +111,138 @@ pub fn folder_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     extension_icon("folder", size, color).unwrap_or_else(|| folder().size(size).color(color).into())
 }
 
+/// Render a crisp inline SVG icon (Lucide 24×24 stroke style), cached by key.
+/// Used for icons whose codepoint is missing from the subsetted `lucide.ttf`
+/// (such as `pin`) or for bespoke vector marks that must never render as tofu.
+pub fn svg_icon<'a, M: 'a>(key: &'static str, body: &'static str, size: f32, color: Color) -> Element<'a, M> {
+    static HANDLES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, iced::widget::svg::Handle>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let handle = {
+        let mut handles = HANDLES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        handles
+            .entry(key)
+            .or_insert_with(|| {
+                let doc = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" \
+                     fill=\"none\" stroke=\"#000\" stroke-width=\"2\" \
+                     stroke-linecap=\"round\" stroke-linejoin=\"round\">{body}</svg>"
+                );
+                iced::widget::svg::Handle::from_memory(doc.into_bytes())
+            })
+            .clone()
+    };
+    iced::widget::svg(handle)
+        .width(size)
+        .height(size)
+        .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
+        .into()
+}
+
+/// Crisp vector pin icon (replaces the missing `U+E259` glyph in `lucide.ttf`).
+pub fn pin_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "pin",
+        "<path d=\"M12 17v5\"/>\
+         <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector shield icon for permissions & trust sections.
+pub fn shield_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "shield",
+        "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/>\
+         <path d=\"m9 12 2 2 4-4\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector puzzle icon for extensions / component packs.
+pub fn puzzle_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "puzzle",
+        "<path d=\"M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector bug icon for Report bug actions.
+pub fn bug_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "bug",
+        "<path d=\"m8 2 1.88 1.88\"/>\
+         <path d=\"M14.12 3.88 16 2\"/>\
+         <path d=\"M9 7.13v-1a3.003 3.003 0 1 1 6 0v1\"/>\
+         <path d=\"M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6\"/>\
+         <path d=\"M12 20v-9\"/>\
+         <path d=\"M6.53 9C4.6 8.8 3 7.1 3 5\"/>\
+         <path d=\"M6 13H2\"/>\
+         <path d=\"M3 21c0-2.1 1.7-3.9 3.8-4\"/>\
+         <path d=\"M20.97 5c0 2.1-1.6 3.8-3.5 4\"/>\
+         <path d=\"M22 13h-4\"/>\
+         <path d=\"M17.2 17c2.1.1 3.8 1.9 3.8 4\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector store icon for the Stores tab.
+pub fn store_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "store",
+        "<path d=\"m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7\"/>\
+         <path d=\"M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8\"/>\
+         <path d=\"M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4\"/>\
+         <path d=\"M2 7h20\"/>\
+         <path d=\"M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector layout-dashboard icon for UI panel extensions.
+pub fn layout_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "layout_dashboard",
+        "<rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"/>\
+         <rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"/>\
+         <rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"/>\
+         <rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector sparkles icon for icon packs.
+pub fn sparkles_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "sparkles",
+        "<path d=\"M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z\"/>\
+         <path d=\"M20 3v4\"/>\
+         <path d=\"M22 5h-4\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector box/book icon for README & documentation.
+pub fn book_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "book_open",
+        "<path d=\"M12 7v14\"/>\
+         <path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>",
+        size,
+        color,
+    )
+}
+
 // ── Sidebar rail ────────────────────────────────────────────────────────────────
 pub fn collections<'a>() -> Text<'a> {
     glyph('\u{e0d7}')

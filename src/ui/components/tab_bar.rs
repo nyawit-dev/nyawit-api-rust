@@ -155,20 +155,38 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                         })
                     })
                     .collect();
-                let trigger = button(crate::ui::icons::ellipsis().size(15).color(t.text_muted))
-                    .width(OVERFLOW_WIDTH)
-                    .height(TAB_BAR_HEIGHT)
-                    .padding(0)
-                    .on_press(on_toggle)
-                    .style(move |_, status| button::Style {
-                        background: Some(Background::Color(match status {
-                            button::Status::Hovered | button::Status::Pressed => t.hover,
-                            _ if open => t.hover,
-                            _ => Color::TRANSPARENT,
-                        })),
-                        text_color: t.text_muted,
+                let trigger = button(
+                    container(crate::ui::icons::ellipsis().size(14).color(t.text_muted))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                )
+                .width(24.0)
+                .height(24.0)
+                .padding(0)
+                .on_press(on_toggle)
+                .style(move |_, status| button::Style {
+                    background: match status {
+                        button::Status::Hovered | button::Status::Pressed => {
+                            Some(Background::Color(t.hover))
+                        }
+                        _ if open => Some(Background::Color(t.hover)),
+                        _ => None,
+                    },
+                    text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed)
+                        || open
+                    {
+                        t.text
+                    } else {
+                        t.text_muted
+                    },
+                    border: iced::Border {
+                        radius: crate::ui::theme::RADIUS_SM.into(),
                         ..Default::default()
-                    });
+                    },
+                    ..Default::default()
+                });
                 let trigger = tooltip(t, trigger, "More tabs", None);
                 let panel = open.then(|| menu::panel(t, entries, 200.0));
                 row = row.push(menu::popover(trigger, panel, Align::End, on_dismiss));

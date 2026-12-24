@@ -1822,6 +1822,10 @@ pub(crate) fn markdown_blocks(source: &str) -> Vec<MdBlock> {
             blocks.push(MdBlock::Heading(2, inline(rest)));
         } else if let Some(rest) = text.strip_prefix("# ") {
             blocks.push(MdBlock::Heading(1, inline(rest)));
+        } else if is_standalone_image(text) {
+            // Standalone images (e.g. `![Preview](preview.svg)`) never fetch
+            // externally, so skip them instead of rendering a stray alt word.
+            continue;
         } else if let Some(rest) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) {
             blocks.push(MdBlock::Bullet(inline(rest)));
         } else if let Some(rest) = text.strip_prefix("> ") {
@@ -1834,6 +1838,17 @@ pub(crate) fn markdown_blocks(source: &str) -> Vec<MdBlock> {
         blocks.push(MdBlock::Code(lines.join("\n")));
     }
     blocks
+}
+
+/// Whether a trimmed markdown line consists solely of an image (`![alt](url)`).
+fn is_standalone_image(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("![") else {
+        return false;
+    };
+    let Some((_, after_bracket)) = rest.split_once("](") else {
+        return false;
+    };
+    after_bracket.ends_with(')') && !after_bracket.contains(' ')
 }
 
 /// Flatten inline Markdown to plain text for the preview.
@@ -1873,27 +1888,185 @@ fn switch_for<'a>(
     )
 }
 
-/// The Extensions sidebar panel, VS Code style: a title, the
-/// Installed / Marketplace / Stores tabs, a search box, and the
-/// section list. Picking a row opens its detail in the main area
-/// ([`detail_view`]).
+/// Subtle tint colour representing an extension's kind (reuses theme palette
+/// so every built-in and custom theme stays harmonious and legible).
+fn kind_color(t: &'static Tokens, kind: ExtensionKind) -> iced::Color {
+    match kind {
+        ExtensionKind::Theme => t.accent_text,
+        ExtensionKind::Icons => t.methods.put,
+        ExtensionKind::Snippets => t.methods.post,
+        ExtensionKind::Auth => t.status.warning,
+        ExtensionKind::Component => t.methods.patch,
+        ExtensionKind::Ui => t.methods.get,
+        ExtensionKind::Integration | ExtensionKind::Protocol => t.methods.put,
+        ExtensionKind::Importer | ExtensionKind::Exporter | ExtensionKind::Transform => {
+            t.methods.post
+        }
+        ExtensionKind::Codegen | ExtensionKind::DynamicVariable => t.accent_text,
+    }
+}
+
+fn kind_bg(color: iced::Color, dark: bool) -> iced::Color {
+    iced::Color {
+        a: if dark { 0.16 } else { 0.12 },
+        ..color
+    }
+}
+
+fn kind_icon<'a>(kind: ExtensionKind, size: f32, color: iced::Color) -> Element<'a, Message> {
+    match kind {
+        ExtensionKind::Theme => icons::palette().size(size).color(color).into(),
+        ExtensionKind::Icons => icons::sparkles_element(size, color),
+        ExtensionKind::Snippets | ExtensionKind::Codegen => {
+            icons::code().size(size).color(color).into()
+        }
+        ExtensionKind::Auth => icons::lock().size(size).color(color).into(),
+        ExtensionKind::Ui => icons::layout_element(size, color),
+        ExtensionKind::Component => icons::puzzle_element(size, color),
+        ExtensionKind::Integration | ExtensionKind::Protocol => {
+            icons::globe().size(size).color(color).into()
+        }
+        ExtensionKind::DynamicVariable => icons::braces().size(size).color(color).into(),
+        ExtensionKind::Importer | ExtensionKind::Exporter | ExtensionKind::Transform => {
+            icons::environments().size(size).color(color).into()
+        }
+    }
+}
+
+fn kind_avatar<'a>(
+    t: &'static Tokens,
+    kind: ExtensionKind,
+    box_size: f32,
+    icon_size: f32,
+    radius: f32,
+) -> Element<'a, Message> {
+    let fg = kind_color(t, kind);
+    let bg = kind_bg(fg, t.dark);
+    let border_col = iced::Color {
+        a: if t.dark { 0.28 } else { 0.22 },
+        ..fg
+    };
+    container(kind_icon(kind, icon_size, fg))
+        .width(box_size)
+        .height(box_size)
+        .center_x(box_size)
+        .center_y(box_size)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: border_col,
+                width: HAIRLINE,
+                radius: radius.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn kind_pill<'a>(t: &'static Tokens, kind: ExtensionKind) -> Element<'a, Message> {
+    let fg = kind_color(t, kind);
+    let bg = kind_bg(fg, t.dark);
+    container(
+        text(kind.as_str())
+            .size(11.0)
+            .font(UI_FONT_MEDIUM)
+            .wrapping(iced_core::text::Wrapping::None)
+            .color(fg),
+    )
+    .width(Length::Shrink)
+    .padding([1.0, 6.0])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border {
+            radius: 4.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
+fn pill_tinted<'a>(
+    label: String,
+    bg: iced::Color,
+    fg: iced::Color,
+    border_col: Option<iced::Color>,
+) -> Element<'a, Message> {
+    container(
+        text(crate::i18n::tr_owned(&label))
+            .size(11.0)
+            .font(UI_FONT_MEDIUM)
+            .wrapping(iced_core::text::Wrapping::None)
+            .color(fg),
+    )
+    .width(Length::Shrink)
+    .padding([2.0, 7.0])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border {
+            color: border_col.unwrap_or(iced::Color::TRANSPARENT),
+            width: if border_col.is_some() { HAIRLINE } else { 0.0 },
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
+fn detail_card<'a>(
+    t: &'static Tokens,
+    content: impl Into<Element<'a, Message>>,
+    pad: f32,
+) -> Element<'a, Message> {
+    container(content)
+        .width(Length::Fill)
+        .padding(pad)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: crate::ui::theme::RADIUS_LG.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// The Extensions sidebar panel, VS Code / Zed style: a title,
+/// segmented Installed / Marketplace / Stores tabs, a search box,
+/// and compact extension cards. Picking a row opens its detail
+/// in the main area ([`detail_view`]).
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let tab = state.sidebar.extension_tab;
-    // One count per thing, used everywhere it shows: installed
-    // records from stores, built-ins, marketplace listings and
-    // stores are four different numbers and are never mixed into
-    // one another's labels.
     let installed_count = state.extension_ui.installed.extensions().len();
     let header = container(
         row![
+            icons::puzzle_element(TEXT_MD, t.accent_text),
             text(crate::i18n::t!("sidebar.extensions").to_string())
                 .size(TEXT_LG)
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
-            hint(t, format!("{installed_count} installed"),),
+            pill_tinted(
+                format!("{installed_count} installed"),
+                t.accent_soft,
+                t.accent_text,
+                None,
+            ),
         ]
+        .spacing(SPACE_MD - 2.0)
         .align_y(Alignment::Center),
     )
     .height(TAB_STRIP_HEIGHT - HAIRLINE)
@@ -1902,49 +2075,85 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         right: SPACE_LG,
         ..Padding::ZERO
     });
-    // Plain tab labels with no counts and no wrapping: in a narrow
-    // sidebar "Installed (5) Marketplace Stores (1)" wrapped the
-    // Stores label onto two lines. The counts live in the header
-    // and the section labels instead.
+    // Segmented control track: tight enough that all three labels
+    // fit whole at the minimum sidebar width (224px).
     let tabs = container(
-        row![
-            tab_button(t, tab, ExtTab::Installed),
-            tab_button(t, tab, ExtTab::Marketplace),
-            tab_button(t, tab, ExtTab::Stores),
-        ]
-        .spacing(SPACE_XS),
+        container(
+            row![
+                tab_button(t, tab, ExtTab::Installed),
+                tab_button(t, tab, ExtTab::Marketplace),
+                tab_button(t, tab, ExtTab::Stores),
+            ]
+            .spacing(2.0),
+        )
+        .width(Length::Fill)
+        .padding(3.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        }),
     )
-    // Tight enough that all three labels fit whole at the
-    // minimum sidebar width (224): with the roomier padding the
-    // row overflowed and "Stores" painted past the edge.
-    .padding([SPACE_MD, SPACE_MD]);
+    .padding(Padding {
+        top: SPACE_MD,
+        right: SPACE_MD,
+        bottom: if tab == ExtTab::Stores {
+            SPACE_MD
+        } else {
+            SPACE_XS + 2.0
+        },
+        left: SPACE_MD,
+    });
     let mut parts: Vec<Element<'_, Message>> = vec![header.into(), hairline(t), tabs.into()];
     if tab != ExtTab::Stores {
         let query = &state.sidebar.extension_query;
+        let has_query = !query.is_empty();
+        let search_input = text_input("Search extensions…", query)
+            .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionQueryChanged(value)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 2.0, SPACE_XS])
+            .style(move |_, status| field::cell(t, status));
+        let mut search_row = row![
+            icons::search().size(13.0).color(t.text_subtle),
+            search_input,
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center);
+        if has_query {
+            search_row = search_row.push(
+                button(icons::close().size(12.0).color(t.text_muted))
+                    .on_press(Message::Sidebar(SidebarMsg::ExtensionQueryChanged(
+                        String::new(),
+                    )))
+                    .padding([2.0, 4.0])
+                    .style(move |_, status| btn::style(t, btn::Variant::Ghost, status)),
+            );
+        }
         parts.push(
             container(
-                text_input("Search extensions", query)
-                    .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionQueryChanged(value)))
-                    .size(TEXT_SM)
-                    .padding([SPACE_XS + 2.0, SPACE_MD])
-                    .style(move |_, status| field::field(t, status)),
+                container(search_row)
+                    .width(Length::Fill)
+                    .padding([0.0, SPACE_MD])
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(t.surface)),
+                        border: Border {
+                            color: t.border,
+                            width: HAIRLINE,
+                            radius: RADIUS_SM.into(),
+                        },
+                        ..Default::default()
+                    }),
             )
-            .padding([0.0, SPACE_LG])
-            .into(),
-        );
-    }
-    if let Some(notice) = &state.sidebar.extension_notice {
-        parts.push(
-            container(
-                row![
-                    hint(t, notice.clone()).width(Length::Fill),
-                    btn::button(t, "Dismiss", btn::Variant::Ghost, btn::Size::Compact)
-                        .on_press(Message::Sidebar(SidebarMsg::ExtensionNoticeDismissed)),
-                ]
-                .spacing(SPACE_MD)
-                .align_y(Alignment::Center),
-            )
-            .padding([SPACE_MD, SPACE_LG])
+            .padding(Padding {
+                top: 0.0,
+                right: SPACE_MD,
+                bottom: SPACE_MD,
+                left: SPACE_MD,
+            })
             .into(),
         );
     }
@@ -1959,32 +2168,43 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 fn tab_button<'a>(t: &'static Tokens, current: ExtTab, tab: ExtTab) -> Element<'a, Message> {
     let selected = current == tab;
+    let portion = match tab {
+        ExtTab::Installed => 3,
+        ExtTab::Marketplace => 4,
+        ExtTab::Stores => 2,
+    };
     button(
-        text(crate::i18n::tr(tab.label()))
-            .size(TEXT_SM)
-            .wrapping(iced_core::text::Wrapping::None)
-            .font(if selected { UI_FONT_MEDIUM } else { UI_FONT })
-            .color(if selected {
-                t.text
-            } else {
-                t.on_raised.text_muted
-            }),
+        container(
+            text(crate::i18n::tr(tab.label()))
+                .size(11.5)
+                .wrapping(iced_core::text::Wrapping::None)
+                .font(if selected { UI_FONT_MEDIUM } else { UI_FONT })
+                .color(if selected { t.text } else { t.text_muted }),
+        )
+        .width(Length::Fill)
+        .center_x(Length::Fill),
     )
     .on_press(Message::Sidebar(SidebarMsg::ExtensionTabChanged(tab)))
-    .padding([SPACE_XS + 2.0, SPACE_XS + 2.0])
+    .width(Length::FillPortion(portion))
+    .padding([SPACE_XS, 1.0])
     .style(move |_, status| {
         use iced::widget::button::Status;
         let hovered = matches!(status, Status::Hovered | Status::Pressed);
         iced::widget::button::Style {
             background: if selected {
-                Some(Background::Color(t.accent_soft))
+                Some(Background::Color(t.raised))
             } else {
-                hovered.then_some(Background::Color(t.on_raised.hover))
+                hovered.then_some(Background::Color(t.hover))
             },
             text_color: t.text,
             border: Border {
-                radius: RADIUS_SM.into(),
-                ..Default::default()
+                color: if selected {
+                    t.border_strong
+                } else {
+                    iced::Color::TRANSPARENT
+                },
+                width: if selected { HAIRLINE } else { 0.0 },
+                radius: 4.0.into(),
             },
             ..Default::default()
         }
@@ -1995,11 +2215,16 @@ fn tab_button<'a>(t: &'static Tokens, current: ExtTab, tab: ExtTab) -> Element<'
 fn section_label<'a>(t: &'static Tokens, label: String) -> Element<'a, Message> {
     container(
         text(crate::i18n::tr_owned(&label))
-            .size(TEXT_SM)
+            .size(11.0)
             .font(UI_FONT_MEDIUM)
-            .color(t.on_raised.text_muted),
+            .color(t.text_subtle),
     )
-    .padding([SPACE_MD, SPACE_MD])
+    .padding(Padding {
+        top: SPACE_XS,
+        right: 0.0,
+        bottom: 2.0,
+        left: 2.0,
+    })
     .into()
 }
 
@@ -2031,23 +2256,46 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         rows.push(
             container(
                 row![
+                    icons::shield_alert().size(13.0).color(t.status.warning),
                     hint(t, "Safe mode (--safe-mode) — extensions paused for this launch.")
+                        .color(t.text)
                         .width(Length::Fill),
                 ]
-                .spacing(SPACE_MD)
+                .spacing(SPACE_MD - 2.0)
                 .align_y(Alignment::Center),
             )
-            .padding([SPACE_MD, SPACE_LG])
+            .width(Length::Fill)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(iced::Color {
+                    a: if t.dark { 0.14 } else { 0.10 },
+                    ..t.status.warning
+                })),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.35,
+                        ..t.status.warning
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            })
             .into(),
         );
     }
-    rows.push(section_label(
-        t,
-        format!(
-            "Installed ({})",
-            state.extension_ui.installed.extensions().len()
-        ),
-    ));
+    rows.push(
+        row![
+            section_label(t, "INSTALLED".to_owned()),
+            Space::new().width(Length::Fill),
+            text(format!("{}", state.extension_ui.installed.extensions().len()))
+                .size(11.0)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text_subtle),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
+    );
     if records.is_empty() {
         rows.push(
             container(hint(
@@ -2058,7 +2306,7 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
                     "No installed extension matches the search."
                 },
             ))
-            .padding([0.0, SPACE_LG])
+            .padding([SPACE_MD, SPACE_XS])
             .into(),
         );
     } else {
@@ -2071,62 +2319,63 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         .filter(|ext| matches_query(ext, query) && state.extension_ui.installed(ext.id()).is_none())
         .collect();
     if !builtins.is_empty() {
-        rows.push(section_label(t, "Default".to_owned()));
+        rows.push(section_label(t, "DEFAULT".to_owned()));
+        rows.extend(builtins.iter().map(|ext| list_row(state, t, ext)));
     }
-    if builtins.is_empty() && records.is_empty() {
-        rows.push(
-            container(hint(t, "No extension matches the search."))
-                .padding([0.0, SPACE_LG])
-                .into(),
-        );
-    }
-    rows.extend(builtins.iter().map(|ext| list_row(state, t, ext)));
-    // Dev/local install: a folder with extension.toml, installed
+    // Dev/local install card: a folder with extension.toml, installed
     // through the same permission approval as the marketplace
-    // and labelled Local (unverified). Installing over an
-    // installed copy with the same id overrides it.
-    rows.push(section_label(t, "Dev / local extension".to_owned()));
-    rows.push(
-        container(
-            column![
-                text_input(
-                    "Folder containing extension.toml",
-                    &state.sidebar.extension_local_path,
-                )
-                .on_input(|value| {
-                    Message::Sidebar(SidebarMsg::ExtensionLocalPathChanged(value))
-                })
-                .on_submit(Message::Sidebar(SidebarMsg::ExtensionLocalInstallAsked))
-                .size(TEXT_SM)
-                .padding([SPACE_XS + 2.0, SPACE_MD])
-                .style(move |_, status| field::field(t, status)),
-                // Stacked: side by side the two labels
-                // are wider than the sidebar, so "Install from
-                // folder" wrapped onto two lines and painted
-                // over the hint below.
-                column![
-                    btn::button(
-                        t,
-                        "Install from folder",
-                        btn::Variant::Primary,
-                        btn::Size::Compact,
-                    )
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionLocalInstallAsked)),
-                    btn::button(t, "Choose folder…", btn::Variant::Secondary, btn::Size::Compact)
-                        .on_press(Message::Sidebar(SidebarMsg::ExtensionLocalPickAsked)),
-                ]
-                .spacing(SPACE_MD),
-                hint(
-                    t,
-                    "Unverified and labelled Local. Permissions are approved first; a folder whose id matches an installed extension overrides that copy.",
-                ),
+    // and labelled Local (unverified).
+    rows.push(Space::new().height(SPACE_XS).into());
+    let local_card = container(
+        column![
+            row![
+                icons::folder().size(13.0).color(t.text_muted),
+                text(crate::i18n::tr("Dev / local extension"))
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
             ]
-            .spacing(SPACE_MD),
-        )
-        .padding([0.0, SPACE_LG])
-        .into(),
-    );
-    scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
+            .spacing(SPACE_XS + 2.0)
+            .align_y(Alignment::Center),
+            text_input(
+                "Folder containing extension.toml",
+                &state.sidebar.extension_local_path,
+            )
+            .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionLocalPathChanged(value)))
+            .on_submit(Message::Sidebar(SidebarMsg::ExtensionLocalInstallAsked))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_, status| field::field(t, status)),
+            row![
+                btn::button(t, "Browse…", btn::Variant::Secondary, btn::Size::Compact)
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::Sidebar(SidebarMsg::ExtensionLocalPickAsked)),
+                btn::button(t, "Install", btn::Variant::Primary, btn::Size::Compact)
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::Sidebar(SidebarMsg::ExtensionLocalInstallAsked)),
+            ]
+            .spacing(SPACE_XS + 2.0),
+            hint(
+                t,
+                "Unverified and labelled Local. Permissions are approved first; a matching id overrides the installed copy.",
+            )
+            .size(11.0),
+        ]
+        .spacing(SPACE_MD),
+    )
+    .width(Length::Fill)
+    .padding(SPACE_MD + 2.0)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.surface)),
+        border: Border {
+            color: t.border,
+            width: HAIRLINE,
+            radius: RADIUS_SM.into(),
+        },
+        ..Default::default()
+    });
+    rows.push(local_card.into());
+    scroll::visible(t, column(rows).spacing(SPACE_XS + 2.0).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
@@ -2150,22 +2399,61 @@ fn fetched_label(catalog: &Catalog) -> String {
 fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let query = &state.sidebar.extension_query;
     let offered = state.extension_ui.offered_catalogs();
+    let loading = state.extension_ui.catalog_status == CatalogStatus::Loading;
     if offered.is_empty() {
+        let (title, body) = match &state.extension_ui.catalog_status {
+            CatalogStatus::Loading => (
+                "Loading catalogs…",
+                "Fetching extensions from enabled stores…".to_owned(),
+            ),
+            CatalogStatus::Failed(error) => (
+                "Could not load catalogs",
+                format!(
+                    "{error}\n\nNo cached catalog is saved yet. Check your connection and try refreshing."
+                ),
+            ),
+            _ => (
+                "No store catalog loaded",
+                "Enable a store under the Stores tab or refresh to browse extensions.".to_owned(),
+            ),
+        };
         return scroll::visible(
             t,
-            column![container(hint(
-                t,
-                match &state.extension_ui.catalog_status {
-                    CatalogStatus::Loading => {
-                        "Loading catalogs from the enabled stores…".to_owned()
-                    }
-                    CatalogStatus::Failed(error) => format!(
-                        "Could not load store catalogs ({error}) and no cached catalog is saved yet. Check your connection and reopen this panel."
-                    ),
-                    _ => "No store catalog is loaded yet. Enable a store under the Stores tab; extensions already installed stay installed.".to_owned(),
-                },
-            ))
-            .padding(SPACE_LG)]
+            column![
+                container(
+                    column![
+                        icons::store_element(24.0, t.text_subtle),
+                        text(title)
+                            .size(TEXT_MD)
+                            .font(UI_FONT_MEDIUM)
+                            .color(t.text),
+                        hint(t, body),
+                        btn::button_with_icon(
+                            t,
+                            icons::refresh(),
+                            if loading { "Loading…" } else { "Refresh" },
+                            btn::Variant::Secondary,
+                            btn::Size::Compact,
+                        )
+                        .on_press_maybe((!loading).then_some(Message::Sidebar(
+                            SidebarMsg::ExtensionCatalogRefreshAsked,
+                        ))),
+                    ]
+                    .spacing(SPACE_MD)
+                    .align_x(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(SPACE_XL)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    border: Border {
+                        color: t.border,
+                        width: HAIRLINE,
+                        radius: RADIUS_SM.into(),
+                    },
+                    ..Default::default()
+                }),
+            ]
             .padding(SPACE_MD),
         )
         .height(Length::Fill)
@@ -2177,40 +2465,63 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     );
     let listings = state.extension_ui.market_listings();
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
-    let loading = state.extension_ui.catalog_status == CatalogStatus::Loading;
     rows.push(
-        container(
-            row![
-                text(if loading {
-                    "Refreshing catalogs…"
-                } else {
-                    "Marketplace"
-                })
-                .size(TEXT_SM)
-                .color(t.text_muted),
-                Space::new().width(Length::Fill),
-                btn::button(
-                    t,
-                    if loading { "Loading…" } else { "Refresh" },
-                    btn::Variant::Ghost,
-                    btn::Size::Compact,
-                )
-                .on_press_maybe((!loading).then_some(Message::Sidebar(
-                    SidebarMsg::ExtensionCatalogRefreshAsked,
-                ))),
-            ]
-            .align_y(Alignment::Center),
-        )
-        .padding([0.0, SPACE_LG])
+        row![
+            text(if loading {
+                "Refreshing catalogs…"
+            } else {
+                "CATALOGS"
+            })
+            .size(11.0)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text_subtle),
+            Space::new().width(Length::Fill),
+            btn::button_with_icon(
+                t,
+                icons::refresh(),
+                if loading { "Loading…" } else { "Refresh" },
+                btn::Variant::Ghost,
+                btn::Size::Compact,
+            )
+            .on_press_maybe((!loading).then_some(Message::Sidebar(
+                SidebarMsg::ExtensionCatalogRefreshAsked,
+            ))),
+        ]
+        .align_y(Alignment::Center)
         .into(),
     );
     if cached {
         rows.push(
-            container(hint(
-                t,
-                "Offline: showing the last catalog fetched from each store. Installing still needs a connection to download the package.",
-            ))
-            .padding([SPACE_MD, SPACE_LG])
+            container(
+                row![
+                    icons::wifi_off().size(13.0).color(t.status.warning),
+                    hint(
+                        t,
+                        "Offline: showing cached catalogs. Installing needs a connection.",
+                    )
+                    .size(11.0)
+                    .color(t.text),
+                ]
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(iced::Color {
+                    a: if t.dark { 0.14 } else { 0.10 },
+                    ..t.status.warning
+                })),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.35,
+                        ..t.status.warning
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            })
             .into(),
         );
     }
@@ -2223,24 +2534,44 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             })
             .map(|(_, entry)| *entry)
             .collect();
-        rows.push(section_label(
-            t,
-            format!(
-                "{} · {} · {} extensions · {}",
-                store.name,
-                if store.is_official() {
-                    "official"
-                } else {
-                    "custom, unverified"
-                },
-                catalog.extensions.len(),
-                fetched_label(catalog),
-            ),
-        ));
+        rows.push(
+            container(
+                column![
+                    row![
+                        row_name(t, &store.name, 22),
+                        verified_chip(t, store.is_official()),
+                        pill_tinted(
+                            format!("{}", catalog.extensions.len()),
+                            t.hover,
+                            t.text_muted,
+                            None,
+                        ),
+                    ]
+                    .spacing(SPACE_XS)
+                    .align_y(Alignment::Center),
+                    meta_line(
+                        t,
+                        format!(
+                            "{} · {}",
+                            if store.is_official() {
+                                "Official store"
+                            } else {
+                                "Custom · unverified"
+                            },
+                            fetched_label(catalog),
+                        ),
+                    ),
+                ]
+                .spacing(2.0),
+            )
+            .width(Length::Fill)
+            .padding([SPACE_XS, 2.0])
+            .into(),
+        );
         if shown.is_empty() {
             rows.push(
                 container(hint(t, "No extension in this store matches the search."))
-                    .padding([0.0, SPACE_LG])
+                    .padding([SPACE_XS, SPACE_XS])
                     .into(),
             );
         } else {
@@ -2255,7 +2586,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 .into(),
         );
     }
-    scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
+    scroll::visible(t, column(rows).spacing(SPACE_XS + 2.0).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
@@ -2267,65 +2598,104 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
 /// publish is ever labelled verified.
 fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let sidebar = &state.sidebar;
-    let mut rows: Vec<Element<'a, Message>> = vec![section_label(t, "Add Store".to_owned())];
-    rows.push(
-        container(
-            column![
-                text_input("Store name", &sidebar.extension_store_name)
-                    .on_input(|value| {
-                        Message::Sidebar(SidebarMsg::ExtensionStoreNameChanged(value))
-                    })
-                    .size(TEXT_SM)
-                    .padding([SPACE_XS + 2.0, SPACE_MD])
-                    .style(move |_, status| field::field(t, status)),
-                text_input(
-                    "https://example.com/extensions",
-                    &sidebar.extension_store_url
-                )
-                .on_input(|value| { Message::Sidebar(SidebarMsg::ExtensionStoreUrlChanged(value)) })
-                .on_submit(Message::Sidebar(SidebarMsg::ExtensionStoreAdded))
+    let mut form = column![
+        row![
+            icons::store_element(13.0, t.accent_text),
+            text(crate::i18n::tr("Add Store"))
                 .size(TEXT_SM)
-                .padding([SPACE_XS + 2.0, SPACE_MD])
-                .style(move |_, status| field::field(t, status)),
-                text_input(
-                    "Pinned Ed25519 public key (optional, base64)",
-                    &sidebar.extension_store_pinned_key
-                )
-                .on_input(|value| {
-                    Message::Sidebar(SidebarMsg::ExtensionStorePinnedKeyChanged(value))
-                })
-                .on_submit(Message::Sidebar(SidebarMsg::ExtensionStoreAdded))
-                .size(TEXT_SM)
-                .padding([SPACE_XS + 2.0, SPACE_MD])
-                .style(move |_, status| field::field(t, status)),
-                btn::button(t, "Add Store", btn::Variant::Primary, btn::Size::Compact)
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionStoreAdded)),
-                hint(
-                    t,
-                    "HTTPS only. The catalog is fetched from this URL (or index.json under it) and cached for offline browsing. Custom stores stay unverified."
-                ),
-            ]
-            .spacing(SPACE_MD),
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center),
+        text_input("Store name", &sidebar.extension_store_name)
+            .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionStoreNameChanged(value)))
+            .size(TEXT_SM)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_, status| field::field(t, status)),
+        text_input(
+            "https://example.com/extensions",
+            &sidebar.extension_store_url
         )
-        .padding([0.0, SPACE_LG])
-        .into(),
-    );
+        .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionStoreUrlChanged(value)))
+        .on_submit(Message::Sidebar(SidebarMsg::ExtensionStoreAdded))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 2.0, SPACE_MD])
+        .style(move |_, status| field::field(t, status)),
+        text_input(
+            "Pinned Ed25519 key (optional, base64)",
+            &sidebar.extension_store_pinned_key
+        )
+        .on_input(|value| Message::Sidebar(SidebarMsg::ExtensionStorePinnedKeyChanged(value)))
+        .on_submit(Message::Sidebar(SidebarMsg::ExtensionStoreAdded))
+        .size(TEXT_SM)
+        .padding([SPACE_XS + 2.0, SPACE_MD])
+        .style(move |_, status| field::field(t, status)),
+        btn::button_with_icon(
+            t,
+            icons::plus(),
+            "Add Store",
+            btn::Variant::Primary,
+            btn::Size::Compact,
+        )
+        .width(Length::Fill)
+        .on_press(Message::Sidebar(SidebarMsg::ExtensionStoreAdded)),
+        hint(
+            t,
+            "HTTPS only. Catalogs are fetched from this URL (or index.json) and cached offline. Custom stores stay unverified.",
+        )
+        .size(11.0),
+    ]
+    .spacing(SPACE_MD);
     if let Some(error) = &sidebar.extension_store_error {
-        rows.push(
+        form = form.push(
             container(
                 text(crate::i18n::tr_owned(error))
                     .size(TEXT_SM)
                     .line_height(line(LINE_SM))
                     .color(t.error_fill),
             )
-            .padding([SPACE_MD, SPACE_LG])
-            .into(),
+            .width(Length::Fill)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.error_soft)),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.4,
+                        ..t.error_fill
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            }),
         );
     }
-    rows.push(section_label(
-        t,
-        format!("Stores ({})", state.extension_ui.stores.stores().len()),
-    ));
+    let mut rows: Vec<Element<'a, Message>> = vec![
+        container(form)
+            .width(Length::Fill)
+            .padding(SPACE_MD + 2.0)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.surface)),
+                border: Border {
+                    color: t.border,
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            })
+            .into(),
+        row![
+            section_label(t, "CONFIGURED STORES".to_owned()),
+            Space::new().width(Length::Fill),
+            text(format!("{}", state.extension_ui.stores.stores().len()))
+                .size(11.0)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text_subtle),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
+    ];
     rows.extend(
         state
             .extension_ui
@@ -2335,14 +2705,17 @@ fn stores_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Messa
             .map(|store| store_row(state, t, store)),
     );
     rows.push(
-        container(hint(
-            t,
-            "Disabling a store stops it offering extensions. Removing a custom store keeps extensions installed from it. The official store can be disabled, never removed.",
-        ))
-        .padding(SPACE_LG)
+        container(
+            hint(
+                t,
+                "Disabling a store pauses its listings. Removing a custom store keeps installed extensions. The official store can be disabled, never removed.",
+            )
+            .size(11.0),
+        )
+        .padding([SPACE_XS, 2.0])
         .into(),
     );
-    scroll::visible(t, column(rows).spacing(SPACE_MD).padding(SPACE_MD))
+    scroll::visible(t, column(rows).spacing(SPACE_XS + 2.0).padding(SPACE_MD))
         .height(Length::Fill)
         .into()
 }
@@ -2363,21 +2736,20 @@ fn store_row<'a>(
         .iter()
         .filter(|record| record.source.store_id() == Some(store.id.as_str()))
         .count();
-    // Text lines take the full row width and the actions sit on
-    // their own line below, right-aligned (the VS Code list
-    // shape). Beside the text, the Disable/Remove buttons squeezed
-    // the meta and URL lines, and one-line text in iced paints
-    // past its bounds — the URL ran underneath the buttons.
     let mut lines = column![
         row![
-            row_name(t, &store.name, 26),
-            if store.is_official() {
-                verified_chip(t, true)
-            } else {
-                verified_chip(t, false)
-            },
+            icons::store_element(
+                14.0,
+                if store.is_official() {
+                    t.accent_text
+                } else {
+                    t.text_muted
+                }
+            ),
+            row_name(t, &store.name, 22),
+            verified_chip(t, store.is_official()),
         ]
-        .spacing(SPACE_XS)
+        .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
         meta_line(
             t,
@@ -2404,21 +2776,24 @@ fn store_row<'a>(
         .get(&store.id)
         .is_some_and(|c| c.is_stale(now))
     {
-        lines = lines.push(chip_accent(t, "Catalog stale".to_owned()));
+        lines = lines.push(pill_tinted(
+            "Catalog stale".to_owned(),
+            iced::Color {
+                a: if t.dark { 0.16 } else { 0.12 },
+                ..t.status.warning
+            },
+            t.status.warning,
+            None,
+        ));
     }
     if confirming {
-        lines = lines.push(hint(
-            t,
-            "Remove this store? Extensions installed from it stay installed; their source will read \"Removed store\".",
-        ));
         lines = lines.push(
-            row![
-                btn::button(t, "Remove store", btn::Variant::Danger, btn::Size::Compact)
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmConfirmed)),
-                btn::button(t, "Cancel", btn::Variant::Secondary, btn::Size::Compact)
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled)),
-            ]
-            .spacing(SPACE_MD),
+            pill_tinted(
+                "Confirming removal…".to_owned(),
+                t.error_soft,
+                t.error_fill,
+                None,
+            ),
         );
     }
     let mut actions: Vec<Element<'a, Message>> = vec![Space::new().width(Length::Fill).into()];
@@ -2436,7 +2811,7 @@ fn store_row<'a>(
     );
     if !store.is_official() && !confirming {
         actions.push(
-            btn::button(t, "Remove", btn::Variant::Secondary, btn::Size::Compact)
+            btn::button(t, "Remove", btn::Variant::Ghost, btn::Size::Compact)
                 .on_press(Message::Sidebar(SidebarMsg::ExtensionStoreRemoveAsked(
                     store.id.clone(),
                 )))
@@ -2446,17 +2821,59 @@ fn store_row<'a>(
     container(
         column![
             lines,
-            row(actions).spacing(SPACE_MD).align_y(Alignment::Center)
+            row(actions).spacing(SPACE_XS + 2.0).align_y(Alignment::Center),
         ]
         .spacing(SPACE_MD),
     )
     .width(Length::Fill)
     .padding(SPACE_MD)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.surface)),
+        border: Border {
+            color: t.border,
+            width: HAIRLINE,
+            radius: RADIUS_SM.into(),
+        },
+        ..Default::default()
+    })
     .into()
 }
 
+/// The clickable card shell of a list row; action controls sit
+/// beside it inside the same card border so the whole item reads
+/// as one cohesive row.
+fn list_card<'a>(
+    t: &'static Tokens,
+    selected: bool,
+    content: Element<'a, Message>,
+) -> Element<'a, Message> {
+    container(content)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(if selected {
+                t.accent_soft
+            } else {
+                t.surface
+            })),
+            border: Border {
+                color: if selected {
+                    iced::Color {
+                        a: if t.dark { 0.55 } else { 0.45 },
+                        ..t.accent
+                    }
+                } else {
+                    t.border
+                },
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 /// The clickable text area of a list row; action buttons sit beside
-/// or below it, never nested inside it.
+/// it, never nested inside it.
 fn select_area<'a>(
     t: &'static Tokens,
     selected: bool,
@@ -2468,15 +2885,15 @@ fn select_area<'a>(
             id.to_owned(),
         )))
         .width(Length::Fill)
-        .padding(SPACE_MD)
+        .padding([SPACE_MD, SPACE_MD])
         .style(move |_, status| {
             use iced::widget::button::Status;
             let hovered = matches!(status, Status::Hovered | Status::Pressed);
             iced::widget::button::Style {
                 background: if selected {
-                    Some(Background::Color(t.on_raised.selected))
+                    None
                 } else {
-                    hovered.then_some(Background::Color(t.on_raised.hover))
+                    hovered.then_some(Background::Color(t.hover))
                 },
                 text_color: t.text,
                 border: Border {
@@ -2542,16 +2959,21 @@ fn clipped_line<'a>(line: Element<'a, Message>) -> Element<'a, Message> {
     container(line).width(Length::Fill).clip(true).into()
 }
 
-/// The row name: one line, ellipsised and clipped, taking the
-/// free width so the verified/pin icons beside it keep theirs.
+/// The row name: one line, clipped to the available width so a
+/// long name never paints over adjacent badges or controls,
+/// while short names hug their verified badge cleanly.
 fn row_name<'a>(t: &'static Tokens, name: &str, max_chars: usize) -> Element<'a, Message> {
-    clipped_line(
-        body_text(t, ellipsis(name, max_chars))
+    container(
+        text(ellipsis(name, max_chars))
+            .size(TEXT_SM)
+            .line_height(line(LINE_SM))
             .font(UI_FONT_MEDIUM)
-            .wrapping(iced_core::text::Wrapping::None)
-            .width(Length::Fill)
-            .into(),
+            .color(t.text)
+            .wrapping(iced_core::text::Wrapping::None),
     )
+    .width(Length::Shrink)
+    .clip(true)
+    .into()
 }
 
 /// A muted one-line meta/description line, clipped to the row.
@@ -2576,11 +2998,11 @@ fn short_source(source: &InstallSource) -> &'static str {
     }
 }
 
-/// Icon-only pin mark for a pinned row (the word is the tooltip).
+/// Icon-only pin mark for a pinned row (crisp SVG; the word is the tooltip).
 fn pin_mark<'a>(t: &'static Tokens) -> Element<'a, Message> {
     tooltip(
         t,
-        icons::pin().size(TEXT_SM).color(t.on_raised.text_muted),
+        icons::pin_element(12.0, t.accent_text),
         "Pinned",
         None,
     )
@@ -2592,68 +3014,113 @@ fn marketplace_row<'a>(
     entry: &'a CatalogExtension,
 ) -> Element<'a, Message> {
     let installed = state.extension_ui.installed(&entry.id);
+    let busy = state.extension_ui.extension_busy(&entry.id);
+    let confirming_this = state
+        .sidebar
+        .extension_confirm
+        .as_ref()
+        .is_some_and(|c| c.extension_id() == Some(entry.id.as_str()));
     let selected = state.sidebar.extension_selected.as_deref() == Some(entry.id.as_str());
     let latest = nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
         .or_else(|| entry.latest_installable())
         .or_else(|| entry.latest());
     let lines = column![
         row![
-            row_name(t, &entry.name, 26),
-            verified_chip(t, entry.verified)
+            kind_avatar(t, entry.kind, 30.0, 15.0, 6.0),
+            column![
+                row![
+                    row_name(t, &entry.name, 24),
+                    verified_chip(t, entry.verified),
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+                meta_line(
+                    t,
+                    format!(
+                        "{}{}",
+                        latest.map_or_else(String::new, |release| format!("v{} · ", release.version)),
+                        entry.publisher,
+                    ),
+                ),
+            ]
+            .spacing(1.0)
+            .width(Length::Fill),
+        ]
+        .spacing(SPACE_MD - 2.0)
+        .align_y(Alignment::Center),
+        text(entry.description.clone())
+            .size(11.5)
+            .line_height(line(16.0))
+            .color(t.text_muted)
+            .width(Length::Fill),
+    ]
+    .spacing(SPACE_XS + 2.0)
+    .width(Length::Fill);
+    let action: Element<'a, Message> = if busy {
+        pill_tinted(
+            "Installing…".to_owned(),
+            t.accent_soft,
+            t.accent_text,
+            None,
+        )
+    } else if confirming_this {
+        pill_tinted(
+            "Confirm →".to_owned(),
+            t.accent_soft,
+            t.accent_text,
+            Some(iced::Color {
+                a: 0.45,
+                ..t.accent
+            }),
+        )
+    } else {
+        match installed {
+            Some(record) => match state.extension_ui.update_available(&entry.id) {
+                Some(release) => btn::button(
+                    t,
+                    format!("Update v{}", release.version),
+                    btn::Variant::Secondary,
+                    btn::Size::Compact,
+                )
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionUpdateAsked(
+                    entry.id.clone(),
+                )))
+                .into(),
+                None => pill_tinted(
+                    format!("Installed v{}", record.version),
+                    t.accent_soft,
+                    t.accent_text,
+                    None,
+                ),
+            },
+            None => btn::button(t, "Install", btn::Variant::Primary, btn::Size::Compact)
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionInstallAsked(
+                    entry.id.clone(),
+                )))
+                .into(),
+        }
+    };
+    let footer = container(
+        row![
+            kind_pill(t, entry.kind),
+            Space::new().width(Length::Fill),
+            action,
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center),
-        meta_line(t, ellipsis(&entry.description, 32)),
-        meta_line(
-            t,
-            ellipsis(
-                &format!(
-                    "{}{} · {}",
-                    latest.map_or_else(String::new, |release| format!("v{} · ", release.version)),
-                    entry.publisher,
-                    entry.kind.as_str(),
-                ),
-                36,
-            ),
-        ),
-    ]
-    .spacing(SPACE_XS)
-    .width(Length::Fill);
-    let action: Element<'a, Message> = match installed {
-        Some(record) => match state.extension_ui.update_available(&entry.id) {
-            // A pin blocks automatic updates only; the manual
-            // update stays offered and moves the pin with it.
-            Some(release) => btn::button(
-                t,
-                format!("Update v{}", release.version),
-                btn::Variant::Secondary,
-                btn::Size::Compact,
-            )
-            .on_press(Message::Sidebar(SidebarMsg::ExtensionUpdateAsked(
-                entry.id.clone(),
-            )))
-            .into(),
-            None => chip(t, format!("v{}", record.version)),
-        },
-        None => btn::button(t, "Install", btn::Variant::Primary, btn::Size::Compact)
-            .on_press(Message::Sidebar(SidebarMsg::ExtensionInstallAsked(
-                entry.id.clone(),
-            )))
-            .into(),
-    };
-    // The action gets its own line under the text, right-aligned
-    // like VS Code's extension list: beside the text it squeezed
-    // the description, which then painted underneath it.
-    column![
+    )
+    .padding(Padding {
+        top: 0.0,
+        right: SPACE_MD,
+        bottom: SPACE_MD - 1.0,
+        left: SPACE_MD,
+    });
+    let card_inner = column![
         select_area(t, selected, &entry.id, lines.into()),
-        container(row![Space::new().width(Length::Fill), action].align_y(Alignment::Center))
-            .padding(Padding {
-                right: SPACE_MD,
-                ..Padding::ZERO
-            }),
+        footer,
     ]
-    .spacing(SPACE_XS)
-    .into()
+    .spacing(0.0);
+    list_card(t, selected, card_inner.into())
 }
 
 fn installed_row<'a>(
@@ -2663,54 +3130,71 @@ fn installed_row<'a>(
 ) -> Element<'a, Message> {
     let entry = state.extension_ui.market_entry(&record.id);
     let selected = state.sidebar.extension_selected.as_deref() == Some(record.id.as_str());
-    let mut name_row: Vec<Element<'a, Message>> = vec![row_name(t, &record.name, 20)];
+    let mut name_row: Vec<Element<'a, Message>> = vec![row_name(t, &record.name, 22)];
     if let Some(entry) = entry {
-        // A local copy is never verified, whatever the store
-        // listing with the same id claims.
         let verified = entry.verified && record.source.store_id().is_some();
         name_row.push(verified_chip(t, verified));
     }
     if record.pinned_version.is_some() {
         name_row.push(pin_mark(t));
     }
-    // Name, short meta, then status chips on their own line. The
-    // chips used to share the name line: "Update v2.1.0" plus
-    // "Corrupt" took the whole width, the name was squeezed to
-    // nothing, and the chips painted over the switch.
     let safe_mode = state.extension_ui.installed.safe_mode();
-    let status_suffix = if !record.enabled {
-        " · Off"
-    } else if safe_mode && !record.is_builtin() {
-        " · Safe mode: off"
-    } else {
-        ""
-    };
     let mut lines = column![
-        row(name_row).spacing(SPACE_XS).align_y(Alignment::Center),
-        meta_line(
-            t,
-            // No "repair in detail" suffix: the Corrupt chip
-            // below says it, and the suffix only pushed the
-            // meta line into a hard clip mid-word.
-            format!(
-                "v{} · {}{}",
-                record.version,
-                short_source(&record.source),
-                status_suffix,
-            ),
-        ),
+        row![
+            kind_avatar(t, record.kind, 28.0, 14.0, 6.0),
+            column![
+                row(name_row).spacing(SPACE_XS).align_y(Alignment::Center),
+                meta_line(
+                    t,
+                    format!(
+                        "v{} · {}{}",
+                        record.version,
+                        short_source(&record.source),
+                        if !record.enabled {
+                            " · Off"
+                        } else if safe_mode && !record.is_builtin() {
+                            " · Safe mode"
+                        } else {
+                            ""
+                        },
+                    ),
+                ),
+            ]
+            .spacing(1.0)
+            .width(Length::Fill),
+        ]
+        .spacing(SPACE_MD - 2.0)
+        .align_y(Alignment::Center),
     ]
     .spacing(SPACE_XS)
     .width(Length::Fill);
     let mut chips: Vec<Element<'a, Message>> = Vec::new();
     if let Some(release) = state.extension_ui.update_available(&record.id) {
-        chips.push(chip_accent(t, format!("Update v{}", release.version)));
+        chips.push(pill_tinted(
+            format!("Update v{}", release.version),
+            t.accent_soft,
+            t.accent_text,
+            None,
+        ));
     }
     if state.extension_ui.corrupt_reason(&record.id).is_some() {
-        chips.push(chip_accent(t, "Corrupt".to_owned()));
+        chips.push(pill_tinted(
+            "Corrupt".to_owned(),
+            t.error_soft,
+            t.error_fill,
+            None,
+        ));
     }
     if nyawit_extensions::is_extension_quarantined(&record.id) {
-        chips.push(chip_accent(t, "Paused (error)".to_owned()));
+        chips.push(pill_tinted(
+            "Paused".to_owned(),
+            iced::Color {
+                a: if t.dark { 0.16 } else { 0.12 },
+                ..t.status.warning
+            },
+            t.status.warning,
+            None,
+        ));
     }
     if !chips.is_empty() {
         lines = lines.push(row(chips).spacing(SPACE_XS).align_y(Alignment::Center));
@@ -2722,19 +3206,18 @@ fn installed_row<'a>(
             record.id.clone(),
         ))),
     );
-    // Switch aligned with the name line, not centred over the
-    // whole row where it drifted between lines.
-    row![
+    let card_inner = row![
         select_area(t, selected, &record.id, lines.into()),
         container(switch).padding(Padding {
-            top: SPACE_MD,
+            top: SPACE_MD + 2.0,
             right: SPACE_MD,
-            ..Padding::ZERO
+            bottom: 0.0,
+            left: 0.0,
         }),
     ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Start)
-    .into()
+    .spacing(0.0)
+    .align_y(Alignment::Start);
+    list_card(t, selected, card_inner.into())
 }
 
 fn list_row<'a>(
@@ -2744,67 +3227,131 @@ fn list_row<'a>(
 ) -> Element<'a, Message> {
     let manifest = &ext.manifest;
     let selected = state.sidebar.extension_selected.as_deref() == Some(ext.id());
-    let lines = column![
-        row![row_name(t, &manifest.name, 20), verified_chip(t, true)]
-            .spacing(SPACE_XS)
-            .align_y(Alignment::Center),
-        meta_line(
-            t,
-            format!(
-                "v{} · Official{}",
-                manifest.version,
-                if needs_reapproval(&state.extension_enabled, &state.extension_grants, ext) {
-                    " · approval needed"
-                } else if is_enabled(&state.extension_enabled, &state.extension_grants, ext) {
-                    ""
-                } else {
-                    " · Off"
-                },
+    let lines = row![
+        kind_avatar(t, manifest.kind, 28.0, 14.0, 6.0),
+        column![
+            row![row_name(t, &manifest.name, 22), verified_chip(t, true)]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+            meta_line(
+                t,
+                format!(
+                    "v{} · Official{}",
+                    manifest.version,
+                    if needs_reapproval(&state.extension_enabled, &state.extension_grants, ext) {
+                        " · approval needed"
+                    } else if is_enabled(&state.extension_enabled, &state.extension_grants, ext) {
+                        ""
+                    } else {
+                        " · Off"
+                    },
+                ),
             ),
-        ),
+        ]
+        .spacing(1.0)
+        .width(Length::Fill),
     ]
-    .spacing(SPACE_XS)
-    .width(Length::Fill);
-    // Same shape as an installed row: the switch beside the
-    // clickable text, never nested inside its button.
-    row![
+    .spacing(SPACE_MD - 2.0)
+    .align_y(Alignment::Center);
+    let card_inner = row![
         select_area(t, selected, ext.id(), lines.into()),
         container(switch_for(state, t, ext)).padding(Padding {
-            top: SPACE_MD,
+            top: SPACE_MD + 2.0,
             right: SPACE_MD,
-            ..Padding::ZERO
+            bottom: 0.0,
+            left: 0.0,
         }),
     ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Start)
-    .into()
+    .spacing(0.0)
+    .align_y(Alignment::Start);
+    list_card(t, selected, card_inner.into())
 }
 
 /// The selected extension's detail, filling the main area like a
-/// VS Code extension page. In the Stores tab it never shows a
-/// stale extension detail — stores have no detail page — and
-/// every detail can be closed back to the start page.
+/// VS Code / Zed extension page. In the Stores tab it shows a
+/// clean overview instead of a stale extension detail.
 pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     if state.sidebar.extension_tab == ExtTab::Stores {
         return container(
-            column![
-                hint(
-                    t,
-                    "Stores feed the Marketplace tab. Custom store catalogs are fetched and cached for offline browsing, and stay unverified.",
-                ),
-                btn::button(t, "Close detail", btn::Variant::Secondary, btn::Size::Compact)
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
-            ]
-            .spacing(SPACE_MD),
+            container(
+                column![
+                    container(icons::store_element(28.0, t.accent_text))
+                        .width(56.0)
+                        .height(56.0)
+                        .center_x(56.0)
+                        .center_y(56.0)
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(t.accent_soft)),
+                            border: Border {
+                                color: iced::Color {
+                                    a: 0.3,
+                                    ..t.accent
+                                },
+                                width: HAIRLINE,
+                                radius: crate::ui::theme::RADIUS_LG.into(),
+                            },
+                            ..Default::default()
+                        }),
+                    text(crate::i18n::tr("Extension Stores"))
+                        .size(TEXT_XL)
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text),
+                    hint(
+                        t,
+                        "Stores feed the Marketplace tab. Official packages are signed and verified; custom store catalogs are cached for offline browsing and stay unverified unless you pin an Ed25519 key.",
+                    ),
+                    btn::button(t, "Close detail", btn::Variant::Secondary, btn::Size::Compact)
+                        .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
+                ]
+                .spacing(SPACE_LG)
+                .align_x(Alignment::Center)
+                .max_width(440.0),
+            )
+            .center(Length::Fill),
         )
+        .width(Length::Fill)
+        .height(Length::Fill)
         .padding(SPACE_2XL)
         .into();
     }
     let Some(id) = state.sidebar.extension_selected.as_deref() else {
-        return container(hint(
-            t,
-            "Select an extension in the list to see its detail, permissions and documentation.",
-        ))
+        return container(
+            container(
+                column![
+                    container(icons::puzzle_element(28.0, t.accent_text))
+                        .width(56.0)
+                        .height(56.0)
+                        .center_x(56.0)
+                        .center_y(56.0)
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(t.accent_soft)),
+                            border: Border {
+                                color: iced::Color {
+                                    a: 0.3,
+                                    ..t.accent
+                                },
+                                width: HAIRLINE,
+                                radius: crate::ui::theme::RADIUS_LG.into(),
+                            },
+                            ..Default::default()
+                        }),
+                    text(crate::i18n::tr("Select an extension"))
+                        .size(TEXT_XL)
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text),
+                    hint(
+                        t,
+                        "Pick an extension from the list to inspect its details, manage permissions, toggle versions, or read its documentation.",
+                    ),
+                ]
+                .spacing(SPACE_MD)
+                .align_x(Alignment::Center)
+                .max_width(420.0),
+            )
+            .center(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
         .padding(SPACE_2XL)
         .into();
     };
@@ -2833,18 +3380,24 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
         return local_detail(state, t, plan);
     }
     container(
-        column![
-            hint(t, "That extension is no longer listed or installed."),
-            btn::button(
-                t,
-                "Close detail",
-                btn::Variant::Secondary,
-                btn::Size::Compact
-            )
-            .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
-        ]
-        .spacing(SPACE_MD),
+        container(
+            column![
+                hint(t, "That extension is no longer listed or installed."),
+                btn::button(
+                    t,
+                    "Close detail",
+                    btn::Variant::Secondary,
+                    btn::Size::Compact
+                )
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
+            ]
+            .spacing(SPACE_MD)
+            .align_x(Alignment::Center),
+        )
+        .center(Length::Fill),
     )
+    .width(Length::Fill)
+    .height(Length::Fill)
     .padding(SPACE_2XL)
     .into()
 }
@@ -2920,25 +3473,485 @@ pub(crate) fn workspace_ui_view<'a>(
     .into()
 }
 
+/// Modal dialog for the Extensions panel, mounted in the root modal
+/// stack (`src/ui/layout/mod.rs`) just like Git's dialogs:
+/// - Any pending confirmation (`Install`, `Update`, `Rollback`,
+///   `Repair`, `Local`, `BuiltinGrant`, `Uninstall`, `RemoveStore`)
+///   opens as a centered modal card over a dimmed scrim.
+/// - Any response/notice (`extension_notice`) opens as a centered
+///   feedback dialog with a status icon, title, message, and `OK`.
+pub fn dialog<'a>(state: &'a AppState, t: &'static Tokens) -> Option<Element<'a, Message>> {
+    if let Some(confirm) = &state.sidebar.extension_confirm {
+        let name = confirm
+            .extension_id()
+            .and_then(|id| {
+                state
+                    .extension_ui
+                    .installed(id)
+                    .map(|r| r.name.as_str())
+                    .or_else(|| state.extension_ui.market_entry(id).map(|e| e.name.as_str()))
+            })
+            .unwrap_or("Extension");
+        let record = confirm
+            .extension_id()
+            .and_then(|id| state.extension_ui.installed(id));
+        let card = match confirm {
+            ExtConfirm::RemoveStore {
+                store,
+                installed_from,
+            } => remove_store_modal_card(t, store, *installed_from),
+            _ => confirm_panel(t, &state.extension_ui, name, record, confirm),
+        };
+        let content: Element<'a, Message> = if let Some(notice) = &state.sidebar.extension_notice {
+            column![notice_strip(t, notice), card]
+                .spacing(SPACE_MD)
+                .width(520.0)
+                .into()
+        } else {
+            container(card).width(520.0).into()
+        };
+        return Some(modal_backdrop(
+            t,
+            content,
+            Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled),
+        ));
+    }
+    let notice = state.sidebar.extension_notice.as_deref()?;
+    Some(notice_dialog(t, notice))
+}
+
+fn notice_strip<'a>(t: &'static Tokens, notice: &str) -> Element<'a, Message> {
+    let (_, fg, bg, border_col) = notice_visuals(t, notice);
+    container(
+        row![
+            hint(t, notice.to_owned()).color(t.text).width(Length::Fill),
+            button(icons::close().size(12.0).color(fg))
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionNoticeDismissed))
+                .padding([2.0, 4.0])
+                .style(move |_, status| btn::style(t, btn::Variant::Ghost, status)),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([SPACE_XS + 2.0, SPACE_MD])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border {
+            color: border_col,
+            width: HAIRLINE,
+            radius: RADIUS_SM.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
+fn notice_visuals(
+    t: &'static Tokens,
+    notice: &str,
+) -> (&'static str, iced::Color, iced::Color, iced::Color) {
+    let lower = notice.to_ascii_lowercase();
+    let is_error = lower.contains("could not")
+        || lower.contains("failed")
+        || lower.contains("corrupt")
+        || lower.contains("cannot ")
+        || lower.contains("refused")
+        || lower.contains("error");
+    let is_warning = lower.contains("finish or cancel")
+        || lower.contains("already being")
+        || lower.contains("safe mode")
+        || lower.contains("changed since")
+        || lower.contains("not started")
+        || lower.contains("review ")
+        || lower.contains("needs your approval")
+        || lower.contains("disabled or removed");
+    if is_error {
+        (
+            "Extension Error",
+            t.error_fill,
+            t.error_soft,
+            iced::Color {
+                a: 0.45,
+                ..t.error_fill
+            },
+        )
+    } else if is_warning {
+        (
+            "Action Required",
+            t.status.warning,
+            iced::Color {
+                a: if t.dark { 0.14 } else { 0.10 },
+                ..t.status.warning
+            },
+            iced::Color {
+                a: 0.45,
+                ..t.status.warning
+            },
+        )
+    } else {
+        (
+            "Extensions",
+            t.accent_text,
+            t.accent_soft,
+            iced::Color {
+                a: 0.45,
+                ..t.accent
+            },
+        )
+    }
+}
+
+/// Shared modern dialog shell: header zone with icon tile + close `×`,
+/// hairline, structured body, hairline, and a subtly tinted footer band
+/// with right-aligned actions. Bottom corners match the shell radius so
+/// the footer never bleeds past the rounded border.
+fn modal_shell<'a>(
+    t: &'static Tokens,
+    icon_tile: Element<'a, Message>,
+    eyebrow: &'static str,
+    eyebrow_color: iced::Color,
+    title: String,
+    subtitle: Option<String>,
+    body: Element<'a, Message>,
+    footer_note: &'static str,
+    footer_actions: Element<'a, Message>,
+    dismiss: Message,
+    border_color: iced::Color,
+) -> Element<'a, Message> {
+    const MODAL_RADIUS: f32 = 12.0;
+    let mut heading_col = column![
+        text(eyebrow)
+            .size(10.5)
+            .font(UI_FONT_MEDIUM)
+            .color(eyebrow_color),
+        text(title)
+            .size(TEXT_LG + 1.0)
+            .line_height(line(LINE_LG))
+            .font(UI_FONT_MEDIUM)
+            .color(t.text),
+    ]
+    .spacing(2.0);
+    if let Some(sub) = subtitle {
+        heading_col = heading_col.push(
+            text(sub)
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        );
+    }
+    let header = container(
+        row![
+            icon_tile,
+            heading_col.width(Length::Fill),
+            button(icons::close().size(14.0).color(t.text_muted))
+                .on_press(dismiss)
+                .padding(6.0)
+                .style(move |_, status| btn::style(t, btn::Variant::Ghost, status)),
+        ]
+        .spacing(SPACE_MD + 2.0)
+        .align_y(Alignment::Start),
+    )
+    .width(Length::Fill)
+    .padding(Padding {
+        top: SPACE_XL,
+        right: SPACE_XL,
+        bottom: SPACE_LG,
+        left: SPACE_2XL,
+    });
+    let body_wrap = container(body)
+        .width(Length::Fill)
+        .padding(Padding {
+            top: SPACE_LG,
+            right: SPACE_2XL,
+            bottom: SPACE_XL,
+            left: SPACE_2XL,
+        });
+    let footer = container(
+        row![
+            text(crate::i18n::tr(footer_note))
+                .size(11.5)
+                .color(t.text_subtle),
+            Space::new().width(Length::Fill),
+            footer_actions,
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding {
+        top: SPACE_MD + 4.0,
+        right: SPACE_2XL,
+        bottom: SPACE_MD + 4.0,
+        left: SPACE_2XL,
+    })
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.canvas)),
+        border: Border {
+            radius: iced::border::Radius {
+                top_left: 0.0,
+                top_right: 0.0,
+                bottom_right: MODAL_RADIUS,
+                bottom_left: MODAL_RADIUS,
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    container(column![header, hairline(t), body_wrap, hairline(t), footer])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            border: Border {
+                color: border_color,
+                width: HAIRLINE,
+                radius: MODAL_RADIUS.into(),
+            },
+            shadow: iced::Shadow {
+                color: t.shadow,
+                offset: iced::Vector::new(0.0, 16.0),
+                blur_radius: 40.0,
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn modal_icon_tile<'a>(
+    icon: Element<'a, Message>,
+    bg: iced::Color,
+    border_col: iced::Color,
+) -> Element<'a, Message> {
+    container(icon)
+        .width(42.0)
+        .height(42.0)
+        .center_x(42.0)
+        .center_y(42.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: border_col,
+                width: HAIRLINE,
+                radius: crate::ui::theme::RADIUS_LG.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn kv_fact_row<'a>(
+    t: &'static Tokens,
+    label: &'static str,
+    value: Element<'a, Message>,
+) -> Element<'a, Message> {
+    row![
+        text(crate::i18n::tr(label))
+            .size(TEXT_SM)
+            .color(t.text_subtle)
+            .width(Length::Fixed(92.0)),
+        value,
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn notice_dialog<'a>(t: &'static Tokens, notice: &str) -> Element<'a, Message> {
+    let (title, fg, bg, border_col) = notice_visuals(t, notice);
+    let (eyebrow, icon): (&'static str, Element<'a, Message>) = if fg == t.error_fill {
+        (
+            "SOMETHING WENT WRONG",
+            icons::alert_triangle().size(19.0).color(fg).into(),
+        )
+    } else if fg == t.status.warning {
+        (
+            "ATTENTION",
+            icons::alert().size(19.0).color(fg).into(),
+        )
+    } else {
+        (
+            "DONE",
+            icons::check().size(19.0).color(fg).into(),
+        )
+    };
+    let card = container(modal_shell(
+        t,
+        modal_icon_tile(icon, bg, border_col),
+        eyebrow,
+        fg,
+        crate::i18n::tr(title).to_string(),
+        None,
+        text(crate::i18n::tr_owned(notice))
+            .size(TEXT_MD)
+            .line_height(line(LINE_MD))
+            .color(t.text_muted)
+            .into(),
+        "Press Esc to close",
+        btn::button(t, "OK", btn::Variant::Primary, btn::Size::Regular)
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionNoticeDismissed))
+            .into(),
+        Message::Sidebar(SidebarMsg::ExtensionNoticeDismissed),
+        if fg == t.error_fill {
+            border_col
+        } else {
+            t.on_raised.border
+        },
+    ))
+    .width(440.0);
+    modal_backdrop(
+        t,
+        card.into(),
+        Message::Sidebar(SidebarMsg::ExtensionNoticeDismissed),
+    )
+}
+
+fn remove_store_modal_card<'a>(
+    t: &'static Tokens,
+    store: &Store,
+    installed_from: usize,
+) -> Element<'a, Message> {
+    let summary = if installed_from == 0 {
+        format!("Remove store \"{}\"? You can add it again later.", store.name)
+    } else {
+        format!(
+            "{installed_from} installed extension(s) will remain installed, and their source will read \"Removed store\"."
+        )
+    };
+    let danger_border = iced::Color {
+        a: 0.45,
+        ..t.error_fill
+    };
+    let details = container(
+        column![
+            kv_fact_row(
+                t,
+                "Store",
+                text(store.name.clone())
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text)
+                    .into(),
+            ),
+            hairline(t),
+            kv_fact_row(
+                t,
+                "URL",
+                text(ellipsis(&store.url, 46))
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text_muted)
+                    .into(),
+            ),
+            hairline(t),
+            kv_fact_row(
+                t,
+                "Installed",
+                text(format!("{installed_from} extension(s)"))
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ),
+        ]
+        .spacing(SPACE_MD - 2.0),
+    )
+    .width(Length::Fill)
+    .padding(SPACE_MD + 2.0)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.canvas)),
+        border: Border {
+            color: t.border,
+            width: HAIRLINE,
+            radius: RADIUS_SM.into(),
+        },
+        ..Default::default()
+    });
+    modal_shell(
+        t,
+        modal_icon_tile(
+            icons::trash().size(19.0).color(t.error_fill).into(),
+            t.error_soft,
+            danger_border,
+        ),
+        "CONFIRM REMOVAL",
+        t.error_fill,
+        format!("Remove \"{}\"?", store.name),
+        Some("Custom store".to_owned()),
+        column![hint(t, summary).color(t.text_muted), details]
+            .spacing(SPACE_MD)
+            .into(),
+        "Cannot be undone",
+        row![
+            btn::button(t, "Cancel", btn::Variant::Secondary, btn::Size::Regular)
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled)),
+            btn::button_with_icon(
+                t,
+                icons::trash(),
+                "Confirm & Remove",
+                btn::Variant::Danger,
+                btn::Size::Regular,
+            )
+            .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmConfirmed)),
+        ]
+        .spacing(SPACE_MD)
+        .into(),
+        Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled),
+        danger_border,
+    )
+}
+
+fn modal_backdrop<'a>(
+    t: &'static Tokens,
+    card: Element<'a, Message>,
+    dismiss: Message,
+) -> Element<'a, Message> {
+    crate::ui::widgets::overlay::modal_layer(card, dismiss, move |card| {
+        container(column![
+            Space::new().height(Length::FillPortion(11)),
+            row![
+                Space::new().width(Length::Fill),
+                card,
+                Space::new().width(Length::Fill),
+            ],
+            Space::new().height(Length::FillPortion(17)),
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.scrim)),
+            ..Default::default()
+        })
+        .into()
+    })
+}
+
 fn detail_shell<'a>(
     t: &'static Tokens,
     body: iced::widget::Column<'a, Message>,
 ) -> Element<'a, Message> {
     let close = row![
         Space::new().width(Length::Fill),
-        btn::button(t, "Close detail", btn::Variant::Ghost, btn::Size::Compact)
-            .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
-    ];
-    scroll::visible(
-        t,
-        column![close, body.spacing(SPACE_XL)]
-            .spacing(SPACE_MD)
-            .padding(SPACE_2XL)
-            .width(Length::Fill)
-            .max_width(880.0),
-    )
-    .height(Length::Fill)
-    .into()
+        btn::button_with_icon(
+            t,
+            icons::close(),
+            "Close detail",
+            btn::Variant::Ghost,
+            btn::Size::Compact,
+        )
+        .on_press(Message::Sidebar(SidebarMsg::ExtensionDetailClosed)),
+    ]
+    .align_y(Alignment::Center);
+    let inner = column![close, body.spacing(SPACE_LG)]
+        .spacing(SPACE_MD)
+        .padding(Padding {
+            top: SPACE_LG,
+            right: SPACE_2XL,
+            bottom: SPACE_2XL,
+            left: SPACE_2XL,
+        })
+        .width(Length::Fill)
+        .max_width(960.0);
+    scroll::visible(t, container(inner).width(Length::Fill).center_x(Length::Fill))
+        .height(Length::Fill)
+        .into()
 }
 
 fn push_ui_panel_and_logs<'a>(
@@ -3087,12 +4100,40 @@ fn push_ui_panel_and_logs<'a>(
         body = body.push(form);
     }
     if let Some(reason) = nyawit_extensions::extension_quarantine_reason(ext_id) {
-        body = body.push(hint(
-            t,
-            format!(
-                "Paused automatically after repeated runtime errors: {reason}. Other extensions keep running normally. Toggle this extension off and back on to retry."
-            ),
-        ));
+        body = body.push(
+            container(
+                row![
+                    icons::alert_triangle().size(14.0).color(t.status.warning),
+                    hint(
+                        t,
+                        format!(
+                            "Paused automatically after repeated runtime errors: {reason}. Other extensions keep running normally. Toggle this extension off and back on to retry."
+                        ),
+                    )
+                    .color(t.text)
+                    .width(Length::Fill),
+                ]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding(SPACE_LG)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(iced::Color {
+                    a: if t.dark { 0.14 } else { 0.10 },
+                    ..t.status.warning
+                })),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.4,
+                        ..t.status.warning
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            }),
+        );
     }
     if let Some(record) = state.extension_ui.installed(ext_id) {
         let needs_net = record
@@ -3102,67 +4143,73 @@ fn push_ui_panel_and_logs<'a>(
             .granted_permissions
             .iter()
             .any(|p| matches!(p, Permission::CollectionsRead | Permission::CollectionsWrite));
-        if needs_net {
-            let hosts_csv = state
-                .extension_ui
-                .http_allowlist
-                .get(ext_id)
-                .map(|v| v.join(", "))
-                .unwrap_or_default();
-            let id_owned = ext_id.to_owned();
-            body = body.push(
-                column![
-                    text("Allowed HTTPS Domains (v0.3 network policy)")
-                        .size(TEXT_SM)
-                        .font(UI_FONT_MEDIUM)
-                        .color(t.text),
-                    text_input("api.example.com, *.hooks.test", &hosts_csv)
-                        .on_input(move |raw_hosts| {
-                            Message::Sidebar(SidebarMsg::ExtensionAllowlistChanged {
-                                extension_id: id_owned.clone(),
-                                raw_hosts,
+        if needs_net || needs_col {
+            let mut policies = column![].spacing(SPACE_MD);
+            if needs_net {
+                let hosts_csv = state
+                    .extension_ui
+                    .http_allowlist
+                    .get(ext_id)
+                    .map(|v| v.join(", "))
+                    .unwrap_or_default();
+                let id_owned = ext_id.to_owned();
+                policies = policies.push(
+                    column![
+                        text("Allowed HTTPS Domains (v0.3 network policy)")
+                            .size(TEXT_SM)
+                            .font(UI_FONT_MEDIUM)
+                            .color(t.text),
+                        text_input("api.example.com, *.hooks.test", &hosts_csv)
+                            .on_input(move |raw_hosts| {
+                                Message::Sidebar(SidebarMsg::ExtensionAllowlistChanged {
+                                    extension_id: id_owned.clone(),
+                                    raw_hosts,
+                                })
                             })
-                        })
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS + 2.0, SPACE_MD])
-                        .style(move |_, status| field::field(t, status)),
-                ]
-                .spacing(SPACE_XS),
-            );
-        }
-        if needs_col {
-            let cols_csv = state
-                .extension_ui
-                .allowed_collections
-                .get(ext_id)
-                .map(|v| v.join(", "))
-                .unwrap_or_default();
-            let id_owned = ext_id.to_owned();
-            body = body.push(
-                column![
-                    text("Scoped Collection IDs (v0.3 collections policy)")
-                        .size(TEXT_SM)
-                        .font(UI_FONT_MEDIUM)
-                        .color(t.text),
-                    text_input("col-1, col-2", &cols_csv)
-                        .on_input(move |raw_collections| {
-                            Message::Sidebar(SidebarMsg::ExtensionAllowedCollectionsChanged {
-                                extension_id: id_owned.clone(),
-                                raw_collections,
+                            .size(TEXT_SM)
+                            .padding([SPACE_XS + 2.0, SPACE_MD])
+                            .style(move |_, status| field::field(t, status)),
+                    ]
+                    .spacing(SPACE_XS),
+                );
+            }
+            if needs_col {
+                let cols_csv = state
+                    .extension_ui
+                    .allowed_collections
+                    .get(ext_id)
+                    .map(|v| v.join(", "))
+                    .unwrap_or_default();
+                let id_owned = ext_id.to_owned();
+                policies = policies.push(
+                    column![
+                        text("Scoped Collection IDs (v0.3 collections policy)")
+                            .size(TEXT_SM)
+                            .font(UI_FONT_MEDIUM)
+                            .color(t.text),
+                        text_input("col-1, col-2", &cols_csv)
+                            .on_input(move |raw_collections| {
+                                Message::Sidebar(SidebarMsg::ExtensionAllowedCollectionsChanged {
+                                    extension_id: id_owned.clone(),
+                                    raw_collections,
+                                })
                             })
-                        })
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS + 2.0, SPACE_MD])
-                        .style(move |_, status| field::field(t, status)),
-                ]
-                .spacing(SPACE_XS),
-            );
+                            .size(TEXT_SM)
+                            .padding([SPACE_XS + 2.0, SPACE_MD])
+                            .style(move |_, status| field::field(t, status)),
+                    ]
+                    .spacing(SPACE_XS),
+                );
+            }
+            body = body.push(detail_card(t, policies, SPACE_LG));
         }
     }
     let logs = nyawit_extensions::recent_extension_logs(ext_id);
     if !logs.is_empty() {
-        body = body.push(crate::ui::sidebar::ext_ui_renderer::render_extension_extras(
-            t, None, &logs,
+        body = body.push(detail_card(
+            t,
+            crate::ui::sidebar::ext_ui_renderer::render_extension_extras(t, None, &logs),
+            SPACE_LG,
         ));
     }
     let audits = nyawit_extensions::recent_audit_entries(Some(ext_id));
@@ -3173,61 +4220,132 @@ fn push_ui_panel_and_logs<'a>(
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
         ]
-        .spacing(2.0);
+        .spacing(SPACE_XS);
         for entry in audits.iter().rev().take(15).rev() {
             audit_col = audit_col.push(
                 text(format!("{} -> {}", entry.action, entry.target))
                     .size(TEXT_SM)
-                    .color(t.text_subtle),
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text_muted),
             );
         }
-        body = body.push(audit_col);
+        body = body.push(detail_card(t, audit_col, SPACE_LG));
     }
+    let report_bug_btn: Element<'a, Message> = button(
+        row![
+            icons::bug_element(13.0, t.text_muted),
+            text(crate::i18n::tr("Report bug"))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::Sidebar(SidebarMsg::ExtensionReportBug(
+        ext_id.to_owned(),
+    )))
+    .padding([SPACE_XS + 2.0, SPACE_MD])
+    .style(move |_, status| btn::style(t, btn::Variant::Ghost, status))
+    .into();
     if let Some(blocks) = state.sidebar.extension_readmes.get(ext_id)
         && !blocks.is_empty()
     {
         let mut md = column![
-            text("README")
-                .size(TEXT_SM)
-                .font(UI_FONT_MEDIUM)
-                .color(t.text),
+            row![
+                icons::book_element(14.0, t.accent_text),
+                text("README")
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
+                Space::new().width(Length::Fill),
+                report_bug_btn,
+            ]
+            .spacing(SPACE_MD - 2.0)
+            .align_y(Alignment::Center),
+            hairline(t),
         ]
-        .spacing(SPACE_XS);
+        .spacing(SPACE_MD);
         for block in blocks {
             let elem: Element<'a, Message> = match block {
-                MdBlock::Heading(level, s) => text(s.clone())
-                    .size(if *level == 1 { TEXT_LG } else { TEXT_SM })
-                    .font(UI_FONT_MEDIUM)
-                    .color(t.text)
-                    .into(),
-                MdBlock::Paragraph(s) => body_text(t, s.clone()).into(),
-                MdBlock::Bullet(s) => body_text(t, format!("• {s}")).into(),
-                MdBlock::Quote(s) => text(format!("| {s}"))
-                    .size(TEXT_SM)
-                    .color(t.text_subtle)
-                    .into(),
-                MdBlock::Code(s) => container(text(s.clone()).size(TEXT_SM).color(t.text_muted))
-                    .padding(SPACE_XS)
-                    .width(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: Some(Background::Color(t.raised)),
-                        border: Border {
-                            radius: RADIUS_SM.into(),
-                            ..Default::default()
-                        },
+                MdBlock::Heading(level, s) => {
+                    let sz = match level {
+                        1 => TEXT_XL,
+                        2 => TEXT_LG,
+                        _ => TEXT_MD,
+                    };
+                    text(s.clone())
+                        .size(sz)
+                        .line_height(line(if *level == 1 { LINE_LG } else { LINE_MD }))
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text)
+                        .into()
+                }
+                MdBlock::Paragraph(s) => body_text(t, s.clone()).color(t.text_muted).into(),
+                MdBlock::Bullet(s) => row![
+                    text("•").size(TEXT_MD).color(t.accent_text),
+                    body_text(t, s.clone()).color(t.text_muted).width(Length::Fill),
+                ]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Start)
+                .into(),
+                MdBlock::Quote(s) => container(
+                    row![
+                        container(Space::new().width(3.0).height(Length::Fill))
+                            .style(move |_| container::Style {
+                                background: Some(Background::Color(t.accent)),
+                                border: Border {
+                                    radius: 2.0.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }),
+                        text(s.clone())
+                            .size(TEXT_SM)
+                            .line_height(line(LINE_SM))
+                            .color(t.text_muted)
+                            .width(Length::Fill),
+                    ]
+                    .spacing(SPACE_MD),
+                )
+                .width(Length::Fill)
+                .padding([SPACE_XS + 2.0, SPACE_MD])
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.canvas)),
+                    border: Border {
+                        radius: RADIUS_SM.into(),
                         ..Default::default()
-                    })
-                    .into(),
+                    },
+                    ..Default::default()
+                })
+                .into(),
+                MdBlock::Code(s) => container(
+                    text(s.clone())
+                        .size(TEXT_SM)
+                        .font(crate::ui::theme::MONO)
+                        .line_height(line(LINE_SM))
+                        .color(t.text),
+                )
+                .padding(SPACE_MD)
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.canvas)),
+                    border: Border {
+                        color: t.border,
+                        width: HAIRLINE,
+                        radius: RADIUS_SM.into(),
+                    },
+                    ..Default::default()
+                })
+                .into(),
             };
             md = md.push(elem);
         }
-        body = body.push(md);
+        body = body.push(detail_card(t, md, SPACE_XL));
+    } else {
+        body = body.push(
+            row![Space::new().width(Length::Fill), report_bug_btn].align_y(Alignment::Center),
+        );
     }
-    body = body.push(
-        btn::button(t, "Report bug", btn::Variant::Ghost, btn::Size::Compact).on_press(
-            Message::Sidebar(SidebarMsg::ExtensionReportBug(ext_id.to_owned())),
-        ),
-    );
     body
 }
 
@@ -3263,20 +4381,45 @@ fn corrupt_warning<'a>(
     record: &InstalledExtension,
     reason: &str,
 ) -> Element<'a, Message> {
-    // A local copy has no store to re-download from: its repair
-    // is installing the folder again, and the warning must say
-    // so instead of promising a store repair that then fails.
     let repair = if record.source.store_id().is_some() {
         "Repair re-downloads exactly the installed version from its own store; the pin, switch and rollback target do not move, and any new permission is asked about first."
     } else {
         "Install it again from its folder (Dev / local extension in the Installed tab) to repair it; the switch and rollback target do not move, and any new permission is asked about first."
     };
-    hint(
-        t,
-        format!(
-            "This extension's files are corrupt: {reason}. It stays off its surfaces until repaired. {repair}"
-        ),
+    container(
+        row![
+            icons::alert_triangle().size(15.0).color(t.error_fill),
+            column![
+                text(crate::i18n::tr("Corrupt extension files"))
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.error_fill),
+                hint(
+                    t,
+                    format!("{reason}. It stays off its surfaces until repaired. {repair}"),
+                )
+                .color(t.text),
+            ]
+            .spacing(SPACE_XS)
+            .width(Length::Fill),
+        ]
+        .spacing(SPACE_MD)
+        .align_y(Alignment::Start),
     )
+    .width(Length::Fill)
+    .padding(SPACE_LG)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.error_soft)),
+        border: Border {
+            color: iced::Color {
+                a: 0.45,
+                ..t.error_fill
+            },
+            width: HAIRLINE,
+            radius: RADIUS_SM.into(),
+        },
+        ..Default::default()
+    })
     .into()
 }
 
@@ -3299,36 +4442,29 @@ fn enabled_label(state: &AppState, record: &InstalledExtension) -> String {
 /// Detail for a dev/local extension awaiting approval: the
 /// manifest as read from the folder, then the approval panel.
 fn local_detail<'a>(
-    state: &'a AppState,
+    _state: &'a AppState,
     t: &'static Tokens,
     plan: &'a LocalInstallPlan,
 ) -> Element<'a, Message> {
     let manifest = &plan.manifest;
-    let mut body = column![
-        detail_header(
-            t,
-            &manifest.name,
-            Some(false),
-            format!(
-                "v{} · Local (unverified) · {} · by {} · {}",
-                manifest.version,
-                manifest.kind.as_str(),
-                manifest.author,
-                manifest.id,
+    let mut body = column![detail_card(
+        t,
+        column![
+            detail_header(
+                t,
+                &manifest.name,
+                manifest.kind,
+                Some(false),
+                format!(
+                    "v{} · Local (unverified) · by {} · {}",
+                    manifest.version, manifest.author, manifest.id,
+                ),
             ),
-        ),
-        body_text(t, manifest.description.clone()),
-    ]
-    .spacing(SPACE_MD);
-    if let Some(confirm) = &state.sidebar.extension_confirm {
-        body = body.push(confirm_panel(
-            t,
-            &state.extension_ui,
-            &manifest.name,
-            None,
-            confirm,
-        ));
-    }
+            body_text(t, manifest.description.clone()).color(t.text_muted),
+        ]
+        .spacing(SPACE_MD),
+        SPACE_XL,
+    )];
     let permissions: Vec<String> = manifest
         .permissions
         .iter()
@@ -3356,41 +4492,6 @@ fn record_detail<'a>(
         .iter()
         .map(|permission| permission.as_str().to_owned())
         .collect();
-    let mut body = column![
-        detail_header(
-            t,
-            &record.name,
-            None,
-            format!(
-                "v{} · {} · {} · {}",
-                record.version,
-                short_source(&record.source),
-                record.kind.as_str(),
-                record.id,
-            ),
-        ),
-        hint(
-            t,
-            if record.source.store_id().is_some() {
-                "No longer in the current catalog, so it cannot update or roll back here. The record is kept; uninstalling removes it. Repair still tries its own store's catalog for exactly this version."
-            } else {
-                "Installed from a local folder, so it cannot update, roll back or be repaired from a store. Install the folder again to replace it, or uninstall it to install from a store instead."
-            },
-        ),
-    ]
-    .spacing(SPACE_MD);
-    if let Some(reason) = state.extension_ui.corrupt_reason(&record.id) {
-        body = body.push(corrupt_warning(t, record, reason));
-    }
-    if let Some(confirm) = confirm {
-        body = body.push(confirm_panel(
-            t,
-            &state.extension_ui,
-            &record.name,
-            Some(record),
-            confirm,
-        ));
-    }
     let mut actions: Vec<Element<'a, Message>> = vec![
         crate::ui::settings::switch_maybe(
             t,
@@ -3400,9 +4501,8 @@ fn record_detail<'a>(
             ))),
         ),
         body_text(t, enabled_label(state, record)).into(),
+        Space::new().width(Length::Fill).into(),
     ];
-    // Repair re-downloads from the copy's own store; a local
-    // copy has none, so the button would only ever error.
     if record.source.store_id().is_some() {
         actions.push(repair_button(
             t,
@@ -3417,7 +4517,42 @@ fn record_detail<'a>(
             )))
             .into(),
     );
-    body = body.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
+    let hero = column![
+        detail_header(
+            t,
+            &record.name,
+            record.kind,
+            None,
+            format!(
+                "v{} · {} · {}",
+                record.version,
+                short_source(&record.source),
+                record.id,
+            ),
+        ),
+        hint(
+            t,
+            if record.source.store_id().is_some() {
+                "No longer in the current catalog, so it cannot update or roll back here. The record is kept; uninstalling removes it. Repair still tries its own store's catalog for exactly this version."
+            } else {
+                "Installed from a local folder, so it cannot update, roll back or be repaired from a store. Install the folder again to replace it, or uninstall it to install from a store instead."
+            },
+        ),
+        hairline(t),
+        if confirm.is_some() {
+            awaiting_confirm_bar(t)
+        } else {
+            row(actions)
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center)
+                .into()
+        },
+    ]
+    .spacing(SPACE_LG);
+    let mut body = column![detail_card(t, hero, SPACE_XL)];
+    if let Some(reason) = state.extension_ui.corrupt_reason(&record.id) {
+        body = body.push(corrupt_warning(t, record, reason));
+    }
     body = body.push(permissions_row(t, &permissions));
     body = push_ui_panel_and_logs(state, t, body, &record.id);
     detail_shell(t, body)
@@ -3431,19 +4566,23 @@ fn builtin_detail<'a>(
     let manifest = &ext.manifest;
     let reapproval = needs_reapproval(&state.extension_enabled, &state.extension_grants, ext);
     let mut head = column![
-        detail_header(
-            t,
-            &manifest.name,
-            Some(true),
-            format!(
-                "v{} · Official · {} · by {} · {}",
-                manifest.version,
-                manifest.kind.as_str(),
-                manifest.author,
-                manifest.id,
+        row![
+            detail_header(
+                t,
+                &manifest.name,
+                manifest.kind,
+                Some(true),
+                format!(
+                    "v{} · Official · by {} · {}",
+                    manifest.version, manifest.author, manifest.id,
+                ),
             ),
-        ),
-        body_text(t, manifest.description.clone()),
+            Space::new().width(Length::Fill),
+            switch_for(state, t, ext),
+        ]
+        .spacing(SPACE_XL)
+        .align_y(Alignment::Center),
+        body_text(t, manifest.description.clone()).color(t.text_muted),
     ]
     .spacing(SPACE_MD);
     if reapproval {
@@ -3457,32 +4596,12 @@ fn builtin_detail<'a>(
         .iter()
         .map(|permission| permission.as_str().to_owned())
         .collect();
-    let confirm = state
-        .sidebar
-        .extension_confirm
-        .as_ref()
-        .filter(|confirm| confirm.extension_id() == Some(ext.id()));
-    let mut body = column![
-        row![head.width(Length::Fill), switch_for(state, t, ext)]
-            .spacing(SPACE_XL)
-            .align_y(Alignment::Center),
-    ];
-    if let Some(confirm) = confirm {
-        body = body.push(confirm_panel(
-            t,
-            &state.extension_ui,
-            &manifest.name,
-            None,
-            confirm,
-        ));
-    }
-    let body = body.push(column![
-        permissions_row(t, &permissions),
-        hint(
-            t,
-            "Switching on asks first: confirming grants exactly the permissions above. The sandboxed WASM guest signs requests sent from a request tab only; if it fails, the send is cancelled rather than going out unsigned. Credential headers and secret values reach the guest only as {{redacted}}.",
-        ),
-    ].spacing(SPACE_XL));
+    let mut body = column![detail_card(t, head, SPACE_XL)];
+    body = body.push(permissions_row(t, &permissions));
+    body = body.push(hint(
+        t,
+        "Switching on asks first: confirming grants exactly the permissions above. The sandboxed WASM guest signs requests sent from a request tab only; if it fails, the send is cancelled rather than going out unsigned. Credential headers and secret values reach the guest only as {{redacted}}.",
+    ));
     detail_shell(t, body)
 }
 
@@ -3492,6 +4611,7 @@ fn market_detail<'a>(
     entry: &'a CatalogExtension,
 ) -> Element<'a, Message> {
     let installed = state.extension_ui.installed(&entry.id);
+    let busy = state.extension_ui.extension_busy(&entry.id);
     let latest = nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
         .or_else(|| entry.latest_installable())
         .or_else(|| entry.latest());
@@ -3515,22 +4635,18 @@ fn market_detail<'a>(
         .as_ref()
         .filter(|confirm| confirm.extension_id() == Some(entry.id.as_str()));
 
-    // A local copy wearing a store listing's id is not the store
-    // extension: the header is the installed record (its own
-    // name, never verified), and the store's description is
-    // labelled as the listing's, not presented as this copy's.
     let local = installed.filter(|record| record.source.store_id().is_none());
-    let mut body = match local {
+    let mut hero = match local {
         Some(record) => column![
             detail_header(
                 t,
                 &record.name,
+                record.kind,
                 Some(false),
                 format!(
-                    "v{} · {} · {} · {}",
+                    "v{} · {} · {}",
                     record.version,
                     short_source(&record.source),
-                    record.kind.as_str(),
                     record.id,
                 ),
             ),
@@ -3547,6 +4663,7 @@ fn market_detail<'a>(
             detail_header(
                 t,
                 &entry.name,
+                entry.kind,
                 Some(entry.verified),
                 format!(
                     "{} · {} · by {} · {}",
@@ -3571,201 +4688,261 @@ fn market_detail<'a>(
                     entry.id,
                 ),
             ),
-            body_text(t, entry.description.clone()),
+            body_text(t, entry.description.clone()).color(t.text_muted),
         ]
         .spacing(SPACE_MD),
     };
 
     if local.is_none() && !entry.verified {
-        body = body.push(hint(
-            t,
-            "Unverified publisher — check the permissions below before installing.",
-        ));
-    }
-    if let Some(record) = installed
-        && let Some(reason) = state.extension_ui.corrupt_reason(&record.id)
-    {
-        body = body.push(corrupt_warning(t, record, reason));
-    }
-    if let Some(confirm) = confirm {
-        body = body.push(confirm_panel(
-            t,
-            &state.extension_ui,
-            &entry.name,
-            installed,
-            confirm,
-        ));
+        let note = if installed.is_some() {
+            "Unverified publisher — installed without an official signature."
+        } else {
+            "Unverified publisher — review the permissions before installing."
+        };
+        hero = hero.push(
+            container(
+                row![
+                    icons::alert().size(13.0).color(t.status.warning),
+                    hint(t, note).color(t.text),
+                ]
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([SPACE_XS + 2.0, SPACE_MD])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(iced::Color {
+                    a: if t.dark { 0.14 } else { 0.10 },
+                    ..t.status.warning
+                })),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.35,
+                        ..t.status.warning
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            }),
+        );
     }
 
-    // Actions: install with a version choice, or the installed
-    // lifecycle (switch, pin, manual update, rollback, uninstall).
-    match installed {
-        None => {
-            let channel = state.sidebar.extension_channel;
-            body = body.push(
-                row![
-                    btn::button(
-                        t,
-                        "Stable",
-                        if channel == nyawit_extensions::ReleaseChannel::Stable {
-                            btn::Variant::Secondary
+    // Actions bar inside the hero card, separated by a crisp hairline.
+    // While a confirmation panel is open for this extension, hide
+    // duplicate Install / Update / Uninstall buttons so there is only
+    // ONE primary action button on screen at a time.
+    hero = hero.push(hairline(t));
+    let mut same_store_notice: Option<String> = None;
+    if confirm.is_some() {
+        hero = hero.push(awaiting_confirm_bar(t));
+    } else {
+        match installed {
+            None => {
+                let channel = state.sidebar.extension_channel;
+                let version_buttons: Vec<Element<'a, Message>> = entry
+                    .versions_desc()
+                    .iter()
+                    .map(|release| {
+                        let label = if Some(release.version) == latest.map(|r| r.version) {
+                            format!("v{} (latest)", release.version)
                         } else {
-                            btn::Variant::Ghost
-                        },
-                        btn::Size::Compact,
-                    )
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
-                        nyawit_extensions::ReleaseChannel::Stable,
-                    ))),
-                    btn::button(
-                        t,
-                        "Beta",
-                        if channel == nyawit_extensions::ReleaseChannel::Beta {
-                            btn::Variant::Secondary
+                            format!("v{}", release.version)
+                        };
+                        let button = btn::button(
+                            t,
+                            label,
+                            if release.version == chosen_version {
+                                btn::Variant::Secondary
+                            } else {
+                                btn::Variant::Ghost
+                            },
+                            btn::Size::Compact,
+                        );
+                        if release.installable() {
+                            button
+                                .on_press(Message::Sidebar(SidebarMsg::ExtensionVersionChosen(
+                                    entry.id.clone(),
+                                    release.version,
+                                )))
+                                .into()
                         } else {
-                            btn::Variant::Ghost
-                        },
-                        btn::Size::Compact,
-                    )
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
-                        nyawit_extensions::ReleaseChannel::Beta,
-                    ))),
-                ]
-                .spacing(SPACE_XS),
-            );
-            let version_buttons: Vec<Element<'a, Message>> = entry
-                .versions_desc()
-                .iter()
-                .map(|release| {
-                    let label = if Some(release.version) == latest.map(|release| release.version) {
-                        format!("v{} (latest)", release.version)
-                    } else {
-                        format!("v{}", release.version)
-                    };
-                    let button = btn::button(
-                        t,
-                        label,
-                        if release.version == chosen_version {
-                            btn::Variant::Secondary
-                        } else {
-                            btn::Variant::Ghost
-                        },
-                        btn::Size::Compact,
-                    );
-                    if release.installable() {
-                        button
-                            .on_press(Message::Sidebar(SidebarMsg::ExtensionVersionChosen(
-                                entry.id.clone(),
-                                release.version,
-                            )))
-                            .into()
-                    } else {
-                        button.into()
+                            button.into()
+                        }
+                    })
+                    .collect();
+                let mut meta_pills: Vec<Element<'a, Message>> = Vec::new();
+                if let Some(release) = chosen {
+                    if let Some(size) = release.size_bytes {
+                        meta_pills.push(chip(t, format_bytes(size)));
                     }
-                })
-                .collect();
-            body = body.push(row(version_buttons).spacing(SPACE_MD));
-            body = body.push(
-                row![
-                    btn::button(
-                        t,
-                        format!("Install v{chosen_version}"),
-                        btn::Variant::Primary,
-                        btn::Size::Regular,
-                    )
-                    .on_press(Message::Sidebar(
-                        SidebarMsg::ExtensionInstallAsked(entry.id.clone(),)
-                    )),
-                ]
-                .spacing(SPACE_MD)
-                .align_y(Alignment::Center),
-            );
-        }
-        Some(record) => {
-            let mut actions: Vec<Element<'a, Message>> = vec![
-                crate::ui::settings::switch_maybe(
+                    if release.signature.is_some() {
+                        meta_pills.push(pill_tinted(
+                            "Signed".to_owned(),
+                            t.accent_soft,
+                            t.accent_text,
+                            None,
+                        ));
+                    } else {
+                        meta_pills.push(pill_tinted(
+                            "Unsigned".to_owned(),
+                            iced::Color {
+                                a: if t.dark { 0.14 } else { 0.10 },
+                                ..t.status.warning
+                            },
+                            t.status.warning,
+                            None,
+                        ));
+                    }
+                    meta_pills.push(chip(t, format!("API {}", release.api_version)));
+                }
+                let install_btn = btn::button_with_icon(
                     t,
-                    record.enabled,
-                    Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
-                        record.id.clone(),
-                    ))),
-                ),
-                body_text(t, enabled_label(state, record)).into(),
-            ];
-            // A pin only blocks store auto-updates; a local copy
-            // never auto-updates, so pinning it is meaningless —
-            // but an existing pin stays releasable here.
-            if record.source.store_id().is_some() || record.is_pinned() {
-                actions.push(pin_button(t, &entry.id, record.is_pinned()));
-            }
-            if let Some(release) = state.extension_ui.update_available(&entry.id) {
-                actions.push(
-                    btn::button(
-                        t,
-                        format!("Update to v{}", release.version),
-                        btn::Variant::Primary,
-                        btn::Size::Compact,
-                    )
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionUpdateAsked(
-                        entry.id.clone(),
-                    )))
-                    .into(),
+                    icons::import(),
+                    if busy {
+                        "Installing…".to_owned()
+                    } else {
+                        format!("Install v{chosen_version}")
+                    },
+                    btn::Variant::Primary,
+                    btn::Size::Regular,
+                )
+                .on_press_maybe((!busy).then_some(Message::Sidebar(
+                    SidebarMsg::ExtensionInstallAsked(entry.id.clone()),
+                )));
+                hero = hero.push(
+                    column![
+                        row![
+                            install_btn,
+                            Space::new().width(SPACE_MD),
+                            container(
+                                row![
+                                    btn::button(
+                                        t,
+                                        "Stable",
+                                        if channel == nyawit_extensions::ReleaseChannel::Stable {
+                                            btn::Variant::Secondary
+                                        } else {
+                                            btn::Variant::Ghost
+                                        },
+                                        btn::Size::Compact,
+                                    )
+                                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
+                                        nyawit_extensions::ReleaseChannel::Stable,
+                                    ))),
+                                    btn::button(
+                                        t,
+                                        "Beta",
+                                        if channel == nyawit_extensions::ReleaseChannel::Beta {
+                                            btn::Variant::Secondary
+                                        } else {
+                                            btn::Variant::Ghost
+                                        },
+                                        btn::Size::Compact,
+                                    )
+                                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
+                                        nyawit_extensions::ReleaseChannel::Beta,
+                                    ))),
+                                ]
+                                .spacing(2.0),
+                            ),
+                            Space::new().width(Length::Fill),
+                            row(version_buttons).spacing(SPACE_XS),
+                        ]
+                        .spacing(SPACE_MD)
+                        .align_y(Alignment::Center),
+                        row(meta_pills).spacing(SPACE_XS).align_y(Alignment::Center),
+                    ]
+                    .spacing(SPACE_MD),
                 );
             }
-            // Rollback (like update) only through the store this
-            // copy came from; through another store's catalog it
-            // would rewrite the recorded source.
-            let same_store = state
-                .extension_ui
-                .market_listing(&entry.id)
-                .is_some_and(|(store, _, _)| record.source.store_id() == Some(store.id.as_str()));
-            if let Some(previous) = record.previous_version.filter(|_| same_store) {
-                actions.push(
-                    btn::button(
+            Some(record) => {
+                let dot_color = if !record.enabled {
+                    t.text_subtle
+                } else if state.extension_ui.corrupt_reason(&record.id).is_some() {
+                    t.error_fill
+                } else if state.extension_ui.installed.safe_mode() {
+                    t.status.warning
+                } else {
+                    t.status.success
+                };
+                let mut actions: Vec<Element<'a, Message>> = vec![
+                    crate::ui::settings::switch_maybe(
                         t,
-                        format!("Rollback to v{previous}"),
-                        btn::Variant::Secondary,
-                        btn::Size::Compact,
-                    )
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionRollback(
-                        entry.id.clone(),
-                    )))
+                        record.enabled,
+                        Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
+                            record.id.clone(),
+                        ))),
+                    ),
+                    row![
+                        icons::dot(dot_color),
+                        body_text(t, enabled_label(state, record)),
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center)
                     .into(),
+                    crate::ui::components::vsep(t, 18.0),
+                ];
+                if record.source.store_id().is_some() || record.is_pinned() {
+                    actions.push(pin_button(t, &entry.id, record.is_pinned()));
+                }
+                if let Some(release) = state.extension_ui.update_available(&entry.id) {
+                    let is_corrupt = state.extension_ui.corrupt_reason(&entry.id).is_some();
+                    actions.push(
+                        btn::button(
+                            t,
+                            format!("Update to v{}", release.version),
+                            if is_corrupt {
+                                btn::Variant::Secondary
+                            } else {
+                                btn::Variant::Primary
+                            },
+                            btn::Size::Compact,
+                        )
+                        .on_press_maybe((!busy).then_some(Message::Sidebar(
+                            SidebarMsg::ExtensionUpdateAsked(entry.id.clone()),
+                        )))
+                        .into(),
+                    );
+                }
+                let same_store = state
+                    .extension_ui
+                    .market_listing(&entry.id)
+                    .is_some_and(|(store, _, _)| {
+                        record.source.store_id() == Some(store.id.as_str())
+                    });
+                if let Some(previous) = record.previous_version.filter(|_| same_store) {
+                    actions.push(
+                        btn::button(
+                            t,
+                            format!("Rollback to v{previous}"),
+                            btn::Variant::Secondary,
+                            btn::Size::Compact,
+                        )
+                        .on_press_maybe((!busy).then_some(Message::Sidebar(
+                            SidebarMsg::ExtensionRollback(entry.id.clone()),
+                        )))
+                        .into(),
+                    );
+                }
+                if record.source.store_id().is_some() {
+                    actions.push(repair_button(
+                        t,
+                        &entry.id,
+                        state.extension_ui.corrupt_reason(&entry.id).is_some(),
+                    ));
+                }
+                actions.push(Space::new().width(Length::Fill).into());
+                actions.push(
+                    btn::button(t, "Uninstall", btn::Variant::Danger, btn::Size::Compact)
+                        .on_press_maybe((!busy).then_some(Message::Sidebar(
+                            SidebarMsg::ExtensionUninstallAsked(entry.id.clone()),
+                        )))
+                        .into(),
                 );
-            }
-            // Repair re-downloads from the copy's own store; a
-            // local copy has none, so the button would only
-            // ever error (its repair is the folder again).
-            if record.source.store_id().is_some() {
-                actions.push(repair_button(
-                    t,
-                    &entry.id,
-                    state.extension_ui.corrupt_reason(&entry.id).is_some(),
-                ));
-            }
-            actions.push(
-                btn::button(t, "Uninstall", btn::Variant::Danger, btn::Size::Compact)
-                    .on_press(Message::Sidebar(SidebarMsg::ExtensionUninstallAsked(
-                        entry.id.clone(),
-                    )))
-                    .into(),
-            );
-            body = body.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
-            // Said whenever the copy is not from this listing's
-            // store — not only when a rollback target exists, or
-            // a local copy with no previous version silently
-            // lacks update/rollback with no reason given.
-            if !same_store {
-                // Two different reasons, two different ways out:
-                // a local copy switches by uninstalling, while a
-                // store copy whose own store is disabled/removed
-                // (or no longer lists it) is managed by
-                // re-enabling that store — uninstalling it to
-                // reinstall from this listing is the last resort,
-                // not the instruction.
-                body = body.push(hint(
-                    t,
-                    if record.source.store_id().is_some() {
+                hero = hero.push(row(actions).spacing(SPACE_MD).align_y(Alignment::Center));
+                if !same_store {
+                    same_store_notice = Some(if record.source.store_id().is_some() {
                         format!(
                             "Installed from {}, whose catalog is not available here (the store is disabled, removed, or no longer lists this extension), so update and rollback are not offered here. Re-enable the store under the Stores tab to manage it there.",
                             state.extension_ui.record_source_label(record)
@@ -3775,37 +4952,39 @@ fn market_detail<'a>(
                             "Installed from {}, so update and rollback are not offered here. Uninstall first to install it from this store.",
                             state.extension_ui.record_source_label(record)
                         )
-                    },
-                ));
+                    });
+                }
             }
         }
     }
 
-    let shown_permissions: Vec<String> = match confirm {
-        Some(ExtConfirm::Plan { plan, .. }) => plan
-            .permissions
-            .iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
-        _ => installed.map_or_else(
-            || {
-                chosen.map_or_default(|release| {
-                    release
-                        .permissions
-                        .iter()
-                        .map(|permission| permission.as_str().to_owned())
-                        .collect()
-                })
-            },
-            |record| {
-                record
-                    .granted_permissions
+    let mut body = column![detail_card(t, hero, SPACE_XL)];
+    if let Some(note) = same_store_notice {
+        body = body.push(hint(t, note));
+    }
+    if let Some(record) = installed
+        && let Some(reason) = state.extension_ui.corrupt_reason(&record.id)
+    {
+        body = body.push(corrupt_warning(t, record, reason));
+    }
+    let shown_permissions: Vec<String> = installed.map_or_else(
+        || {
+            chosen.map_or_default(|release| {
+                release
+                    .permissions
                     .iter()
                     .map(|permission| permission.as_str().to_owned())
                     .collect()
-            },
-        ),
-    };
+            })
+        },
+        |record| {
+            record
+                .granted_permissions
+                .iter()
+                .map(|permission| permission.as_str().to_owned())
+                .collect()
+        },
+    );
     body = body.push(permissions_row(t, &shown_permissions));
     if let Some(record) = installed {
         body = push_ui_panel_and_logs(state, t, body, &record.id);
@@ -3813,12 +4992,25 @@ fn market_detail<'a>(
     detail_shell(t, body)
 }
 
-/// The approval step: what will happen, the exact version and
-/// permission set being granted (the plan that was prepared), the
-/// permission diff in both directions — newly granted and no
-/// longer granted — and Confirm / Cancel. Nothing has happened
-/// yet while this shows, and confirming re-checks every fact
-/// against the current catalog and record.
+/// Subtle indicator inside the hero card while the confirmation
+/// panel below is waiting for the user's decision (replaces the
+/// action buttons so no duplicate Install/Update button shows).
+fn awaiting_confirm_bar<'a>(t: &'static Tokens) -> Element<'a, Message> {
+    row![
+        icons::shield_element(14.0, t.accent_text),
+        text(crate::i18n::tr("Review and confirm the action below"))
+            .size(TEXT_SM)
+            .font(UI_FONT_MEDIUM)
+            .color(t.accent_text),
+    ]
+    .spacing(SPACE_MD - 2.0)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The approval modal card: header with extension avatar tile + close `×`,
+/// structured key-value summary table, deduplicated permissions card, and
+/// a tinted footer band with Cancel and the single unmistakable Confirm button.
 fn confirm_panel<'a>(
     t: &'static Tokens,
     ui: &ExtUiState,
@@ -3832,218 +5024,494 @@ fn confirm_panel<'a>(
             .map(|permission| permission.as_str().to_owned())
             .collect()
     };
-    // (title, detail, permissions after, newly granted, no longer
-    // granted, confirm label, danger)
-    let (title, detail, permissions, added, removed, confirm_label, danger) = match confirm {
-        ExtConfirm::Plan {
-            plan,
-            rollback,
-            shown_record,
-        } => {
-            let (title, confirm_label) = if *rollback {
-                (
-                    format!("Roll back {} to v{}?", plan.name, plan.version),
-                    format!("Roll back to v{}", plan.version),
-                )
-            } else {
-                match plan.action {
-                    InstallAction::Install => (
-                        format!("Install {} v{}?", plan.name, plan.version),
-                        "Install".to_owned(),
-                    ),
-                    InstallAction::Update => (
-                        format!("Update {} to v{}?", plan.name, plan.version),
-                        format!("Update to v{}", plan.version),
-                    ),
-                    InstallAction::ChangeVersion => (
-                        format!("Change {} to v{}?", plan.name, plan.version),
-                        format!("Change to v{}", plan.version),
-                    ),
-                    InstallAction::Repair => (
-                        format!("Repair {} v{}?", plan.name, plan.version),
-                        format!("Repair v{}", plan.version),
-                    ),
-                }
-            };
-            let (added, removed) = permission_diff(shown_record.as_deref(), plan);
-            let mut detail = format!(
-                "From {} · {} · {} extension{}. Confirming grants exactly the permissions below for v{}; if anything changes before you confirm, you will be asked again with the new facts. Only this archive is downloaded from the registry.",
-                ui.install_source_label(&plan.source),
-                if plan.verified {
-                    "verified publisher"
+    let mut fact_rows: Vec<(&'static str, Element<'a, Message>)> = Vec::new();
+    let (eyebrow, title, subtitle, ext_kind, summary, permissions, added, removed, confirm_label, danger) =
+        match confirm {
+            ExtConfirm::Plan {
+                plan,
+                rollback,
+                shown_record,
+            } => {
+                let (eyebrow, title, confirm_label) = if *rollback {
+                    (
+                        "CONFIRM ROLLBACK",
+                        format!("Roll back {} to v{}?", plan.name, plan.version),
+                        format!("Roll back to v{}", plan.version),
+                    )
                 } else {
-                    "unverified publisher"
-                },
-                plan.kind.as_str(),
-                plan.current_version.map_or_else(String::new, |current| {
-                    format!(" · currently v{current}")
-                }),
-                plan.version,
-            );
-            if plan.action == InstallAction::Repair {
-                detail.push_str(
-                    " Repair re-downloads exactly the installed version to replace its files; the version, pin, switch and rollback target do not move.",
-                );
-            } else if plan.current_version.is_some() {
-                detail.push_str(" The version you leave is kept as the rollback target.");
-            }
-            if plan.action != InstallAction::Repair
-                && let Some(record) = shown_record.as_deref()
-                && record.pinned_version.is_some()
-            {
-                detail.push_str(" It is pinned; confirming moves the pin to the new version.");
-            }
-            detail.push_str(&match &plan.signature {
-                Some(signature) => format!(" Signed (key {}).", signature.key_id),
-                None => " Not signed.".to_owned(),
-            });
-            if let Some(size) = plan.size_bytes {
-                detail.push_str(&format!(" Archive size {size} bytes."));
-            }
-            (
-                title,
-                detail,
-                spellings(&plan.permissions),
-                spellings(&added),
-                spellings(&removed),
-                confirm_label,
-                false,
-            )
-        }
-        ExtConfirm::Uninstall { record: shown } => (
-            format!("Uninstall {} v{}?", shown.name, shown.version),
-            format!(
-                "Installed from {}. Its record and grant are removed; the permissions below stop being granted. Your collections and workspaces are not touched.",
-                ui.record_source_label(shown)
-            ),
-            Vec::new(),
-            Vec::new(),
-            spellings(&shown.granted_permissions),
-            "Uninstall".to_owned(),
-            true,
-        ),
-        ExtConfirm::Local {
-            plan,
-            source_dir,
-            shown_record,
-        } => {
-            let manifest = &plan.manifest;
-            let title = match plan.action {
-                InstallAction::Install => {
-                    format!(
-                        "Install {} v{} from a local folder?",
-                        manifest.name, manifest.version
-                    )
+                    match plan.action {
+                        InstallAction::Install => (
+                            "INSTALL EXTENSION",
+                            format!("Install {}?", plan.name),
+                            format!("Confirm & Install v{}", plan.version),
+                        ),
+                        InstallAction::Update => (
+                            "UPDATE EXTENSION",
+                            format!("Update {}?", plan.name),
+                            format!("Confirm & Update v{}", plan.version),
+                        ),
+                        InstallAction::ChangeVersion => (
+                            "CHANGE VERSION",
+                            format!("Switch {} version?", plan.name),
+                            format!("Confirm & Switch v{}", plan.version),
+                        ),
+                        InstallAction::Repair => (
+                            "REPAIR EXTENSION",
+                            format!("Repair {}?", plan.name),
+                            format!("Confirm & Repair v{}", plan.version),
+                        ),
+                    }
+                };
+                let (added, removed) = permission_diff(shown_record.as_deref(), plan);
+                let mut summary = match plan.action {
+                    InstallAction::Repair => {
+                        "Re-downloads this exact version to replace corrupt files. Your switch, pin, and rollback target stay unchanged."
+                            .to_owned()
+                    }
+                    InstallAction::Install => {
+                        "Review the details and permissions below before downloading and installing."
+                            .to_owned()
+                    }
+                    _ => {
+                        "The version you leave is kept so you can roll back later if needed."
+                            .to_owned()
+                    }
+                };
+                if plan.action != InstallAction::Repair
+                    && let Some(record) = shown_record.as_deref()
+                    && record.pinned_version.is_some()
+                {
+                    summary.push_str(" Confirming moves your pin to the new version.");
                 }
-                InstallAction::Update => {
-                    format!(
-                        "Update {} to v{} from a local folder?",
-                        manifest.name, manifest.version
-                    )
-                }
-                _ => format!(
-                    "Replace {} with v{} from a local folder?",
-                    manifest.name, manifest.version
-                ),
-            };
-            let added: Vec<String> = spellings(&plan.added_permissions);
-            let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
-                record
-                    .granted_permissions
-                    .iter()
-                    .filter(|permission| !plan.permissions.contains(permission))
-                    .map(|permission| permission.as_str().to_owned())
-                    .collect()
-            });
-            let mut detail = format!(
-                "From {} · local folder, unverified · {} extension · by {} · license {}. Confirming copies the folder into the extensions directory and grants exactly the permissions below; the source folder itself is not modified. If the folder or the installed record changes before you confirm, you will be asked again.",
-                source_dir.display(),
-                manifest.kind.as_str(),
-                manifest.author,
-                manifest.license,
-            );
-            if let (Some(current), Some(source)) =
-                (plan.current_version, plan.current_source.as_ref())
-            {
-                detail.push_str(&format!(
-                    " This overrides the installed v{current} from {}; afterwards it is labelled Local and will not update or roll back from a store — uninstall it to install from a store again.",
-                    ui.install_source_label(source)
+                fact_rows.push((
+                    "Source",
+                    text(ui.install_source_label(&plan.source))
+                        .size(TEXT_SM)
+                        .color(t.text)
+                        .into(),
                 ));
+                fact_rows.push((
+                    "Publisher",
+                    if plan.verified {
+                        row![
+                            verified_chip(t, true),
+                            text("Verified publisher")
+                                .size(TEXT_SM)
+                                .color(t.accent_text),
+                        ]
+                        .spacing(SPACE_XS + 2.0)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else {
+                        row![
+                            verified_chip(t, false),
+                            text("Unverified publisher")
+                                .size(TEXT_SM)
+                                .color(t.status.warning),
+                        ]
+                        .spacing(SPACE_XS + 2.0)
+                        .align_y(Alignment::Center)
+                        .into()
+                    },
+                ));
+                fact_rows.push((
+                    "Security",
+                    text(match &plan.signature {
+                        Some(sig) => format!("Signed · {}", sig.key_id),
+                        None => "Unsigned package".to_owned(),
+                    })
+                    .size(TEXT_SM)
+                    .color(if plan.signature.is_some() {
+                        t.text
+                    } else {
+                        t.status.warning
+                    })
+                    .into(),
+                ));
+                let ver_text = match plan.current_version {
+                    Some(current) if current != plan.version => {
+                        format!("v{current}  →  v{}", plan.version)
+                    }
+                    _ => format!("v{}", plan.version),
+                };
+                fact_rows.push((
+                    "Version",
+                    text(ver_text)
+                        .size(TEXT_SM)
+                        .font(crate::ui::theme::MONO)
+                        .color(t.text)
+                        .into(),
+                ));
+                if let Some(size) = plan.size_bytes {
+                    fact_rows.push((
+                        "Size",
+                        text(format_bytes(size))
+                            .size(TEXT_SM)
+                            .color(t.text_muted)
+                            .into(),
+                    ));
+                }
+                (
+                    eyebrow,
+                    title,
+                    Some(format!("{} · {}", plan.kind.as_str(), plan.id)),
+                    plan.kind,
+                    summary,
+                    spellings(&plan.permissions),
+                    spellings(&added),
+                    spellings(&removed),
+                    confirm_label,
+                    false,
+                )
             }
-            (
-                title,
-                detail,
-                spellings(&plan.permissions),
-                added,
-                removed,
-                "Install from folder".to_owned(),
-                false,
-            )
-        }
-        ExtConfirm::BuiltinGrant {
-            name: grant_name,
-            version,
-            permissions,
-            shown_grant,
-            ..
-        } => {
-            let already: Vec<String> = shown_grant.clone();
-            let removed: Vec<String> = already
-                .iter()
-                .filter(|permission| !permissions.contains(permission))
-                .cloned()
-                .collect();
-            let added: Vec<String> = permissions
-                .iter()
-                .filter(|permission| !already.contains(permission))
-                .cloned()
-                .collect();
-            (
-                format!("Switch on {grant_name} v{version} and grant its permissions?"),
-                "Built-in extension, shipped with the app. Nothing is granted until you confirm; switching it off later revokes the grant. If the declared set changes before you confirm, you will be asked again."
-                    .to_owned(),
-                permissions.clone(),
-                added,
-                removed,
-                "Grant and switch on".to_owned(),
-                false,
-            )
-        }
-        ExtConfirm::RemoveStore { .. } => return Space::new().into(),
-    };
+            ExtConfirm::Uninstall { record: shown } => {
+                fact_rows.push((
+                    "Source",
+                    text(ui.record_source_label(shown))
+                        .size(TEXT_SM)
+                        .color(t.text)
+                        .into(),
+                ));
+                fact_rows.push((
+                    "Version",
+                    text(format!("v{}", shown.version))
+                        .size(TEXT_SM)
+                        .font(crate::ui::theme::MONO)
+                        .color(t.text)
+                        .into(),
+                ));
+                (
+                    "CONFIRM REMOVAL",
+                    format!("Uninstall {}?", shown.name),
+                    Some(format!("{} · {}", shown.kind.as_str(), shown.id)),
+                    shown.kind,
+                    "Its files, record, and granted permissions will be removed. Your collections and workspaces stay untouched."
+                        .to_owned(),
+                    Vec::new(),
+                    Vec::new(),
+                    spellings(&shown.granted_permissions),
+                    "Confirm & Uninstall".to_owned(),
+                    true,
+                )
+            }
+            ExtConfirm::Local {
+                plan,
+                source_dir,
+                shown_record,
+            } => {
+                let manifest = &plan.manifest;
+                let title = match plan.action {
+                    InstallAction::Install => format!("Install {}?", manifest.name),
+                    InstallAction::Update => format!("Update {}?", manifest.name),
+                    _ => format!("Replace {}?", manifest.name),
+                };
+                let added: Vec<String> = spellings(&plan.added_permissions);
+                let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
+                    record
+                        .granted_permissions
+                        .iter()
+                        .filter(|permission| !plan.permissions.contains(permission))
+                        .map(|permission| permission.as_str().to_owned())
+                        .collect()
+                });
+                let mut summary = "Copies the folder into your extensions directory without modifying the original files.".to_owned();
+                if let (Some(current), Some(source)) =
+                    (plan.current_version, plan.current_source.as_ref())
+                {
+                    summary.push_str(&format!(
+                        " Overrides v{current} from {} and labels it Local.",
+                        ui.install_source_label(source)
+                    ));
+                }
+                fact_rows.push((
+                    "Folder",
+                    text(ellipsis(&source_dir.display().to_string(), 44))
+                        .size(TEXT_SM)
+                        .font(crate::ui::theme::MONO)
+                        .color(t.text_muted)
+                        .into(),
+                ));
+                fact_rows.push((
+                    "Publisher",
+                    row![
+                        verified_chip(t, false),
+                        text(format!("{} (Local · unverified)", manifest.author))
+                            .size(TEXT_SM)
+                            .color(t.status.warning),
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center)
+                    .into(),
+                ));
+                fact_rows.push((
+                    "Version",
+                    text(match plan.current_version {
+                        Some(current) if current.to_string() != manifest.version => {
+                            format!("v{current}  →  v{}", manifest.version)
+                        }
+                        _ => format!("v{}", manifest.version),
+                    })
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text)
+                    .into(),
+                ));
+                fact_rows.push((
+                    "License",
+                    text(manifest.license.clone())
+                        .size(TEXT_SM)
+                        .color(t.text_muted)
+                        .into(),
+                ));
+                (
+                    "LOCAL EXTENSION",
+                    title,
+                    Some(format!("{} · {}", manifest.kind.as_str(), manifest.id)),
+                    manifest.kind,
+                    summary,
+                    spellings(&plan.permissions),
+                    added,
+                    removed,
+                    "Confirm & Install".to_owned(),
+                    false,
+                )
+            }
+            ExtConfirm::BuiltinGrant {
+                id,
+                name: grant_name,
+                version,
+                permissions,
+                shown_grant,
+            } => {
+                let already: Vec<String> = shown_grant.clone();
+                let removed: Vec<String> = already
+                    .iter()
+                    .filter(|permission| !permissions.contains(permission))
+                    .cloned()
+                    .collect();
+                let added: Vec<String> = permissions
+                    .iter()
+                    .filter(|permission| !already.contains(permission))
+                    .cloned()
+                    .collect();
+                fact_rows.push((
+                    "Source",
+                    text("Built-in · Official")
+                        .size(TEXT_SM)
+                        .color(t.text)
+                        .into(),
+                ));
+                fact_rows.push((
+                    "Version",
+                    text(format!("v{version}"))
+                        .size(TEXT_SM)
+                        .font(crate::ui::theme::MONO)
+                        .color(t.text)
+                        .into(),
+                ));
+                (
+                    "PERMISSION APPROVAL",
+                    format!("Enable {grant_name}?"),
+                    Some(id.clone()),
+                    ExtensionKind::Auth,
+                    "Nothing is granted until you confirm. Switching it off later revokes these permissions."
+                        .to_owned(),
+                    permissions.clone(),
+                    added,
+                    removed,
+                    "Confirm & Enable".to_owned(),
+                    false,
+                )
+            }
+            ExtConfirm::RemoveStore { .. } => return Space::new().into(),
+        };
     let _ = name;
     let _ = record;
-    let chips = |permissions: &[String]| -> Vec<Element<'a, Message>> {
-        if permissions.is_empty() {
-            vec![chip(t, "none".to_owned())]
+
+    // Structured key-value details table.
+    let mut detail_rows: Vec<Element<'a, Message>> = Vec::new();
+    for (idx, (label, val)) in fact_rows.into_iter().enumerate() {
+        if idx > 0 {
+            detail_rows.push(hairline(t));
+        }
+        detail_rows.push(kv_fact_row(t, label, val));
+    }
+    let facts_card = container(column(detail_rows).spacing(SPACE_MD - 2.0))
+        .width(Length::Fill)
+        .padding(SPACE_MD + 2.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.canvas)),
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        });
+
+    let chips = |list: &[String], accent: bool, is_removed: bool| -> Vec<Element<'a, Message>> {
+        if list.is_empty() {
+            vec![pill_tinted(
+                "no permissions".to_owned(),
+                t.accent_soft,
+                t.accent_text,
+                None,
+            )]
         } else {
-            permissions
-                .iter()
-                .map(|permission| chip(t, permission.clone()))
+            list.iter()
+                .map(|permission| {
+                    if is_removed {
+                        pill_tinted(permission.clone(), t.error_soft, t.error_fill, None)
+                    } else if accent {
+                        pill_tinted(permission.clone(), t.accent_soft, t.accent_text, None)
+                    } else {
+                        chip(t, permission.clone())
+                    }
+                })
                 .collect()
         }
     };
-    let diff_row = |label: &'static str, permissions: &[String]| {
-        row![hint(t, label), row(chips(permissions)).spacing(SPACE_XS),]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center)
+
+    // Deduplicated permissions card.
+    let same_as_added = !added.is_empty() && added == permissions && removed.is_empty();
+    let perm_count_label = if permissions.is_empty() && removed.is_empty() {
+        "None".to_owned()
+    } else if !permissions.is_empty() {
+        format!("{}", permissions.len())
+    } else {
+        format!("-{}", removed.len())
     };
-    let mut lines = column![
-        body_text(t, title).font(UI_FONT_MEDIUM),
-        hint(t, detail),
-        diff_row("Permissions:", &permissions),
+    let mut perms_inner = column![
+        row![
+            icons::shield_element(14.0, if danger { t.error_fill } else { t.accent_text }),
+            text(crate::i18n::tr("Permissions"))
+                .size(TEXT_SM)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            Space::new().width(Length::Fill),
+            pill_tinted(
+                perm_count_label,
+                t.hover,
+                t.text_muted,
+                None,
+            ),
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center),
     ]
-    .spacing(SPACE_MD);
-    if !added.is_empty() {
-        lines = lines.push(diff_row("Newly granted:", &added));
+    .spacing(SPACE_MD - 2.0);
+    if same_as_added {
+        perms_inner = perms_inner.push(
+            row![
+                text("Will grant")
+                    .size(11.5)
+                    .color(t.text_subtle)
+                    .width(Length::Fixed(92.0)),
+                row(chips(&permissions, true, false)).spacing(SPACE_XS).wrap(),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        );
+    } else if !permissions.is_empty() || (added.is_empty() && removed.is_empty()) {
+        perms_inner = perms_inner.push(
+            row![
+                text("Declared")
+                    .size(11.5)
+                    .color(t.text_subtle)
+                    .width(Length::Fixed(92.0)),
+                row(chips(&permissions, false, false)).spacing(SPACE_XS).wrap(),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        );
+    }
+    if !same_as_added && !added.is_empty() {
+        perms_inner = perms_inner.push(
+            row![
+                text("New")
+                    .size(11.5)
+                    .color(t.accent_text)
+                    .width(Length::Fixed(92.0)),
+                row(chips(&added, true, false)).spacing(SPACE_XS).wrap(),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        );
     }
     if !removed.is_empty() {
-        lines = lines.push(diff_row("No longer granted:", &removed));
+        perms_inner = perms_inner.push(
+            row![
+                text("Will revoke")
+                    .size(11.5)
+                    .color(t.error_fill)
+                    .width(Length::Fixed(92.0)),
+                row(chips(&removed, false, true)).spacing(SPACE_XS).wrap(),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        );
     }
-    lines = lines.push(
+    let perms_card = container(perms_inner)
+        .width(Length::Fill)
+        .padding(SPACE_MD + 2.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.canvas)),
+            border: Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        });
+
+    let icon_tile: Element<'a, Message> = if danger {
+        modal_icon_tile(
+            icons::trash().size(19.0).color(t.error_fill).into(),
+            t.error_soft,
+            iced::Color {
+                a: 0.45,
+                ..t.error_fill
+            },
+        )
+    } else {
+        kind_avatar(t, ext_kind, 42.0, 20.0, crate::ui::theme::RADIUS_LG)
+    };
+    let border_col = if danger {
+        iced::Color {
+            a: 0.45,
+            ..t.error_fill
+        }
+    } else {
+        t.on_raised.border
+    };
+    modal_shell(
+        t,
+        icon_tile,
+        eyebrow,
+        if danger { t.error_fill } else { t.accent_text },
+        title,
+        subtitle,
+        column![
+            text(summary)
+                .size(TEXT_SM)
+                .line_height(line(LINE_SM))
+                .color(t.text_muted),
+            facts_card,
+            perms_card,
+        ]
+        .spacing(SPACE_MD)
+        .into(),
+        "Nothing changes until you confirm",
         row![
-            btn::button(
+            btn::button(t, "Cancel", btn::Variant::Secondary, btn::Size::Regular)
+                .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled)),
+            btn::button_with_icon(
                 t,
+                if danger {
+                    icons::trash()
+                } else {
+                    icons::check()
+                },
                 confirm_label,
                 if danger {
                     btn::Variant::Danger
@@ -4053,36 +5521,26 @@ fn confirm_panel<'a>(
                 btn::Size::Regular,
             )
             .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmConfirmed)),
-            btn::button(t, "Cancel", btn::Variant::Secondary, btn::Size::Regular)
-                .on_press(Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled)),
         ]
-        .spacing(SPACE_MD),
-    );
-    container(lines)
-        .width(Length::Fill)
-        .padding(SPACE_LG)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(t.accent_soft)),
-            border: Border {
-                radius: RADIUS_SM.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .into()
+        .spacing(SPACE_MD)
+        .into(),
+        Message::Sidebar(SidebarMsg::ExtensionConfirmCancelled),
+        border_col,
+    )
 }
 
-/// One detail header for every detail page: name with the
-/// verified mark, then one short meta line. No chip wall.
+/// One detail header for every detail page: kind avatar tile,
+/// title with verified & kind badges, then one clean meta line.
 fn detail_header<'a>(
     t: &'static Tokens,
     name: &str,
+    kind: ExtensionKind,
     verified: Option<bool>,
     meta: String,
 ) -> Element<'a, Message> {
     let mut title: Vec<Element<'a, Message>> = vec![
         text(name.to_owned())
-            .size(TEXT_XL)
+            .size(TEXT_XL + 2.0)
             .line_height(line(LINE_LG))
             .font(UI_FONT_MEDIUM)
             .color(t.text)
@@ -4091,61 +5549,121 @@ fn detail_header<'a>(
     if let Some(verified) = verified {
         title.push(verified_chip(t, verified));
     }
-    column![
-        row(title).spacing(SPACE_MD).align_y(Alignment::Center),
-        hint(t, meta),
+    title.push(kind_pill(t, kind));
+    row![
+        kind_avatar(t, kind, 48.0, 22.0, crate::ui::theme::RADIUS_LG),
+        column![
+            row(title).spacing(SPACE_MD - 2.0).align_y(Alignment::Center),
+            hint(t, meta).color(t.text_muted),
+        ]
+        .spacing(SPACE_XS)
+        .width(Length::Fill),
     ]
-    .spacing(SPACE_XS)
+    .spacing(SPACE_LG)
+    .align_y(Alignment::Center)
     .into()
 }
 
-/// Icon-only pin/unpin action for the detail action bar.
+/// Crisp vector pin/unpin action button styled as a sibling of `Reinstall`
+/// (same height, border, radius, and padding as `btn::Variant::Secondary`
+/// / `btn::Size::Compact`).
 fn pin_button<'a>(t: &'static Tokens, id: &str, pinned: bool) -> Element<'a, Message> {
-    let button = button(icons::pin().size(TEXT_MD).color(if pinned {
-        t.accent_text
-    } else {
-        t.on_raised.text_muted
-    }))
+    let icon_color = if pinned { t.accent_text } else { t.text };
+    let label = if pinned { "Pinned" } else { "Pin" };
+    let button = button(
+        container(
+            row![
+                icons::pin_element(12.0, icon_color),
+                text(label)
+                    .size(TEXT_SM)
+                    .font(if pinned { UI_FONT_MEDIUM } else { UI_FONT })
+                    .wrapping(iced_core::text::Wrapping::None)
+                    .color(icon_color),
+            ]
+            .spacing(SPACE_XS + 2.0)
+            .align_y(Alignment::Center),
+        )
+        .center_y(Length::Fill),
+    )
     .on_press(Message::Sidebar(SidebarMsg::ExtensionPinToggled(
         id.to_owned(),
     )))
-    .padding([SPACE_XS + 2.0, SPACE_MD])
+    .height(crate::ui::theme::CONTROL_SM)
+    .padding([0.0, SPACE_MD + HAIRLINE])
     .style(move |_, status| {
         use iced::widget::button::Status;
+        let pressed = status == Status::Pressed;
         let hovered = matches!(status, Status::Hovered | Status::Pressed);
         iced::widget::button::Style {
-            background: if pinned {
-                Some(Background::Color(t.accent_soft))
+            background: Some(Background::Color(if pinned {
+                t.accent_soft
+            } else if pressed {
+                t.hover
             } else {
-                hovered.then_some(Background::Color(t.on_raised.hover))
-            },
-            text_color: t.text,
+                t.surface
+            })),
+            text_color: icon_color,
             border: Border {
+                color: if pinned {
+                    iced::Color {
+                        a: 0.55,
+                        ..t.accent
+                    }
+                } else if hovered {
+                    t.text_muted
+                } else {
+                    t.border_strong
+                },
+                width: HAIRLINE,
                 radius: RADIUS_SM.into(),
-                ..Default::default()
             },
             ..Default::default()
         }
     });
-    tooltip(t, button, if pinned { "Unpin" } else { "Pin" }, None)
+    tooltip(
+        t,
+        button,
+        if pinned {
+            "Unpin version (allow auto-updates)"
+        } else {
+            "Pin version (block auto-updates)"
+        },
+        None,
+    )
 }
 
 fn permissions_row<'a>(t: &'static Tokens, permissions: &[String]) -> Element<'a, Message> {
     let chips: Vec<Element<'a, Message>> = if permissions.is_empty() {
-        vec![chip(t, "no permissions".to_owned())]
+        vec![pill_tinted(
+            "no permissions".to_owned(),
+            t.accent_soft,
+            t.accent_text,
+            None,
+        )]
     } else {
         permissions
             .iter()
             .map(|permission| chip(t, permission.clone()))
             .collect()
     };
-    column![
-        section_label(t, "Permissions".to_owned()),
-        row(chips).spacing(SPACE_XS),
-        hint(t, "Extensions never receive secret values."),
-    ]
-    .spacing(SPACE_XS)
-    .into()
+    detail_card(
+        t,
+        column![
+            row![
+                icons::shield_element(14.0, t.accent_text),
+                text(crate::i18n::tr("Permissions"))
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
+            ]
+            .spacing(SPACE_MD - 2.0)
+            .align_y(Alignment::Center),
+            row(chips).spacing(SPACE_XS).wrap(),
+            hint(t, "Extensions never receive secret values."),
+        ]
+        .spacing(SPACE_MD),
+        SPACE_LG,
+    )
 }
 
 fn body_text<'a>(t: &'static Tokens, s: impl Into<String>) -> iced::widget::Text<'a> {
@@ -4177,29 +5695,6 @@ fn chip<'a>(t: &'static Tokens, label: String) -> Element<'a, Message> {
     .padding([SPACE_XS, SPACE_MD])
     .style(move |_| container::Style {
         background: Some(Background::Color(t.on_raised.hover)),
-        border: Border {
-            radius: RADIUS_SM.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    })
-    .into()
-}
-
-/// A trust label (Verified, Official, an available update): accent
-/// tinted so it reads as a positive mark, not a control.
-fn chip_accent<'a>(t: &'static Tokens, label: String) -> Element<'a, Message> {
-    container(
-        text(crate::i18n::tr_owned(&label))
-            .size(TEXT_SM)
-            .line_height(line(LINE_SM))
-            .wrapping(iced_core::text::Wrapping::None)
-            .color(t.accent_text),
-    )
-    .width(Length::Shrink)
-    .padding([SPACE_XS, SPACE_MD])
-    .style(move |_| container::Style {
-        background: Some(Background::Color(t.accent_soft)),
         border: Border {
             radius: RADIUS_SM.into(),
             ..Default::default()

@@ -1447,6 +1447,7 @@ fn download_ready(
                 );
             }
             let _ = apply_data_extensions(state, Some(&id));
+            cache_extension_metadata(state, &id);
             notice(state, format!("{name} downloaded, verified and enabled."));
         }
         Err(failure) => {
@@ -1523,26 +1524,30 @@ fn select(state: &mut AppState, id: String) {
         state.sidebar.extension_notice = None;
         state.sidebar.extension_selected = Some(id.clone());
     }
-    // Cache `[[settings]]` schema and `README.md` once on select so `view()`
-    // never reads disk per frame.
-    let ext_dir = state.data_dir.join("extensions").join(&id);
+    cache_extension_metadata(state, &id);
+}
+
+/// Cache `[[settings]]`, `[[views]]`, and `README.md` once (on select or
+/// after install finishes) so `view()` never reads disk per frame.
+fn cache_extension_metadata(state: &mut AppState, id: &str) {
+    let ext_dir = state.data_dir.join("extensions").join(id);
     let manifest_path = ext_dir.join("extension.toml");
     if let Ok(manifest) = nyawit_extensions::Manifest::from_path(&manifest_path) {
         if manifest.settings.is_empty() {
-            state.sidebar.extension_settings_schema.remove(&id);
+            state.sidebar.extension_settings_schema.remove(id);
         } else {
             state
                 .sidebar
                 .extension_settings_schema
-                .insert(id.clone(), manifest.settings);
+                .insert(id.to_owned(), manifest.settings);
         }
         if manifest.views.is_empty() {
-            state.sidebar.extension_views_schema.remove(&id);
+            state.sidebar.extension_views_schema.remove(id);
         } else {
             state
                 .sidebar
                 .extension_views_schema
-                .insert(id.clone(), manifest.views);
+                .insert(id.to_owned(), manifest.views);
         }
     }
     let readme_path = ext_dir.join("README.md");
@@ -1552,12 +1557,12 @@ fn select(state: &mut AppState, id: String) {
     {
         let blocks = ext_ui::markdown_blocks(&text);
         if blocks.is_empty() {
-            state.sidebar.extension_readmes.remove(&id);
+            state.sidebar.extension_readmes.remove(id);
         } else {
-            state.sidebar.extension_readmes.insert(id, blocks);
+            state.sidebar.extension_readmes.insert(id.to_owned(), blocks);
         }
     } else {
-        state.sidebar.extension_readmes.remove(&id);
+        state.sidebar.extension_readmes.remove(id);
     }
 }
 
@@ -2782,6 +2787,7 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                 .flatten();
                                 state.sidebar.extension_tab = ExtTab::Installed;
                                 state.sidebar.extension_selected = Some(id.clone());
+                                cache_extension_metadata(state, &id);
                                 state.sidebar.extension_dev_watcher = Some((
                                     id.clone(),
                                     nyawit_extensions::DevWatcher::new(source_dir.clone()),

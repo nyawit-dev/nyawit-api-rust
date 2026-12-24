@@ -1170,6 +1170,92 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "live registry"]
+    fn live_registry_all_extensions_install_and_load() {
+        let dir = std::env::temp_dir().join("nyawit-ext-live-all-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let catalog = fetch_official_catalog().expect("fetch official catalog");
+        println!("Fetched {} extensions from official catalog", catalog.extensions.len());
+        let mut installed = crate::installed::InstalledRegistry::new();
+        for ext in &catalog.extensions {
+            println!("--- Testing {} ({}) ---", ext.id, ext.kind);
+            let plan = installed
+                .prepare_install(&catalog, crate::store::StoreKind::Official, &ext.id, None)
+                .unwrap_or_else(|e| panic!("prepare_install {} failed: {e}", ext.id));
+            let approved = plan
+                .clone()
+                .approve(&plan.added_permissions)
+                .unwrap_or_else(|e| panic!("approve {} failed: {e}", ext.id));
+            let manifest = download_and_install_with_trust(
+                &dir,
+                &plan,
+                None,
+                catalog.revoked_keys(),
+                false,
+            )
+            .unwrap_or_else(|e| panic!("download_and_install_with_trust {} failed: {e}", ext.id));
+            let record = installed
+                .apply_install(approved, Some(now_unix()))
+                .unwrap_or_else(|e| panic!("apply_install {} failed: {e}", ext.id))
+                .clone();
+            let health = crate::health::check_installed_payload(&dir, &record);
+            assert!(
+                health.is_healthy(),
+                "health check failed for {}: {health:?}",
+                ext.id
+            );
+            if manifest.has_capability(ExtensionKind::Theme) {
+                let themes = crate::data::load_all_themes(&dir, &ext.id)
+                    .unwrap_or_else(|e| panic!("load_all_themes {} failed: {e}", ext.id));
+                println!("  OK themes: {} variants", themes.len());
+            }
+            if manifest.has_capability(ExtensionKind::Icons) {
+                let icons = crate::data::load_all_icon_packs(&dir, &ext.id)
+                    .unwrap_or_else(|e| panic!("load_all_icon_packs {} failed: {e}", ext.id));
+                println!("  OK icons: {} packs", icons.len());
+            }
+            if manifest.has_capability(ExtensionKind::Snippets) {
+                let snips = crate::snippets::load_snippets(&dir, &ext.id)
+                    .unwrap_or_else(|e| panic!("load_snippets {} failed: {e}", ext.id));
+                println!("  OK snippets: {}", snips.len());
+            }
+            if manifest.has_capability(ExtensionKind::Component) {
+                let styles = crate::data::load_all_component_styles(&dir, &ext.id)
+                    .unwrap_or_else(|e| panic!("load_all_component_styles {} failed: {e}", ext.id));
+                println!("  OK component styles: {} variants", styles.len());
+                if manifest.entry.is_some() {
+                    let comp = crate::component_host::load_component_from_dir(
+                        &dir,
+                        &ext.id,
+                        &record.granted_permissions,
+                    )
+                    .unwrap_or_else(|e| panic!("load_component_from_dir {} failed: {e}", ext.id));
+                    let tree = comp
+                        .render_component("status.badge", "{}")
+                        .unwrap_or_else(|e| panic!("render_component {} failed: {e}", ext.id));
+                    println!("  OK component slot render: {} nodes", tree.nodes.len());
+                }
+            }
+            if manifest.has_capability(ExtensionKind::Ui) {
+                let ui = crate::component_host::load_ui_from_dir(
+                    &dir,
+                    &ext.id,
+                    &record.granted_permissions,
+                )
+                .unwrap_or_else(|e| panic!("load_ui_from_dir {} failed: {e}", ext.id));
+                let vars = crate::host::Variables::new();
+                let tree = ui
+                    .render_view("dashboard", &vars)
+                    .unwrap_or_else(|e| panic!("render_view dashboard {} failed: {e}", ext.id));
+                println!("  OK ui render_view(dashboard): {} nodes", tree.nodes.len());
+            }
+            println!("  PASS {}", ext.id);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn installed_default_manifests_reads_only_matching_defaults() {
         let dir = std::env::temp_dir().join(format!("nyawit-ext-manifests-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

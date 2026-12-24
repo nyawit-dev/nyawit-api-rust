@@ -22,6 +22,8 @@ const DISPLAY_LIMIT: usize = 300;
 
 /// The segmented Body / Table / JSONPath / Diff switch plus the active
 /// view's own control (query field, diff source picker, table summary).
+/// Matches the Request raw body sub-toolbar (36 px height, shared track
+/// styling, and bottom hairline).
 pub fn toolbar<'a>(
     tab: &'a RequestTabState,
     history: &'a [HistorySummary],
@@ -33,30 +35,55 @@ pub fn toolbar<'a>(
     for mode in BodyViewMode::ALL {
         let active = tools.mode == mode;
         segments = segments.push(
-            button(text(mode.label()).size(TEXT_SM))
-                .on_press(Message::Response(ResponseMsg::BodyViewModeChanged(mode)))
-                .padding([3, 10])
-                .style(move |_, status| {
-                    let hovered = matches!(status, iced::widget::button::Status::Hovered);
-                    iced::widget::button::Style {
-                        background: if active {
-                            Some(Background::Color(t.accent_soft))
-                        } else if hovered {
-                            Some(Background::Color(t.hover))
-                        } else {
-                            None
-                        },
-                        text_color: if active { t.accent_text } else { t.text_muted },
-                        border: Border {
-                            radius: 6.0.into(),
-                            ..Default::default()
-                        },
+            button(
+                text(mode.label())
+                    .size(TEXT_SM)
+                    .font(if active {
+                        crate::ui::theme::UI_FONT_MEDIUM
+                    } else {
+                        crate::ui::theme::UI_FONT
+                    }),
+            )
+            .on_press(Message::Response(ResponseMsg::BodyViewModeChanged(mode)))
+            .padding([2, 9])
+            .style(move |_, status| {
+                let hovered = matches!(status, iced::widget::button::Status::Hovered);
+                iced::widget::button::Style {
+                    background: if active {
+                        Some(Background::Color(t.accent_soft))
+                    } else if hovered {
+                        Some(Background::Color(t.hover))
+                    } else {
+                        None
+                    },
+                    text_color: if active {
+                        t.accent_text
+                    } else if hovered {
+                        t.text
+                    } else {
+                        t.text_muted
+                    },
+                    border: Border {
+                        radius: 4.0.into(),
                         ..Default::default()
-                    }
-                }),
+                    },
+                    ..Default::default()
+                }
+            }),
         );
     }
-    let mut bar = row![segments].spacing(SPACE_MD).align_y(Alignment::Center);
+    let track = container(segments)
+        .padding(2)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(Background::Color(t.canvas)),
+            border: Border {
+                color: t.border,
+                width: crate::ui::theme::HAIRLINE,
+                radius: crate::ui::theme::RADIUS_SM.into(),
+            },
+            ..Default::default()
+        });
+    let mut bar = row![track].spacing(SPACE_MD).align_y(Alignment::Center);
     match tools.mode {
         BodyViewMode::Body => {}
         BodyViewMode::Table => {
@@ -124,10 +151,16 @@ pub fn toolbar<'a>(
             }
         }
     }
-    container(bar)
-        .padding([SPACE_XS, SPACE_LG])
-        .width(Length::Fill)
-        .into()
+    column![
+        container(bar)
+            .height(Length::Fixed(36.0))
+            .padding([0.0, SPACE_LG])
+            .width(Length::Fill)
+            .center_y(Length::Fixed(36.0)),
+        crate::ui::components::hairline(t),
+    ]
+    .width(Length::Fill)
+    .into()
 }
 
 fn diff_source_menu<'a>(
