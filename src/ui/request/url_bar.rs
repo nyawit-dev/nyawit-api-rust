@@ -517,7 +517,14 @@ fn env_menu<'a>(
         ..Padding::ZERO
     })
     .style(move |_, status| env_chip_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, env_entries(env, environments), MENU_WIDTH));
+    let panel = open.then(|| {
+        menu::scrollable_panel_with_footer(
+            t,
+            env_entries(env, environments),
+            env_footer_entries(),
+            MENU_WIDTH,
+        )
+    });
     tooltip(
         t,
         menu::popover(
@@ -568,16 +575,19 @@ fn env_entries<'a>(
             .checked(active.is_none())
             .into(),
     );
-    entries.push(Entry::Separator);
-    entries.push(
+    entries
+}
+
+fn env_footer_entries<'a>() -> Vec<Entry<'a, Message>> {
+    vec![
+        Entry::Separator,
         Item::new(
             t!("request.env.manage").to_string(),
             Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Environments)),
         )
         .icon(icons::environments())
         .into(),
-    );
-    entries
+    ]
 }
 
 #[cfg(test)]
@@ -598,6 +608,7 @@ mod tests {
     #[test]
     fn the_environment_menu_lists_each_environment_then_none_and_manage() {
         let envs = [env("a", "Local"), env("b", "Staging")];
-        assert_eq!(env_entries(Some(&envs[0]), &[&envs[0], &envs[1]]).len(), 5);
+        assert_eq!(env_entries(Some(&envs[0]), &[&envs[0], &envs[1]]).len(), 3);
+        assert_eq!(env_footer_entries().len(), 2);
     }
 }

@@ -127,6 +127,234 @@ pub fn scrollable_panel<'a, M: Clone + 'a>(
     )
 }
 
+/// Like [`scrollable_panel`], but keeps `footer` entries pinned at the bottom
+/// while `entries` scroll above them within the popover's height cap.
+pub fn scrollable_panel_with_footer<'a, M: Clone + 'a>(
+    t: &'a Tokens,
+    entries: Vec<Entry<'a, M>>,
+    footer: Vec<Entry<'a, M>>,
+    width: f32,
+) -> Element<'a, M> {
+    let body: Element<'a, M> =
+        crate::ui::components::scroll::vertical(t, entry_column(t, entries)).into();
+    let footer: Element<'a, M> = entry_column(t, footer);
+    panel_frame(t, Element::new(PinnedFooter { body, footer }), width)
+}
+
+/// Lays out `footer` first so it always keeps its natural height, then gives
+/// the remaining vertical space to `body` (shrinking tightly when `body` fits).
+struct PinnedFooter<'a, M> {
+    body: Element<'a, M>,
+    footer: Element<'a, M>,
+}
+
+impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for PinnedFooter<'_, M> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.body), Tree::new(&self.footer)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&[&self.body, &self.footer]);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let max = limits.max();
+        let footer_node = self
+            .footer
+            .as_widget_mut()
+            .layout(&mut tree.children[1], renderer, limits);
+        let footer_size = footer_node.size();
+        let body_max_h = (max.height - footer_size.height).max(0.0);
+        let body_limits = layout::Limits::new(Size::ZERO, Size::new(max.width, body_max_h));
+        let body_node =
+            self.body
+                .as_widget_mut()
+                .layout(&mut tree.children[0], renderer, &body_limits);
+        let body_size = body_node.size();
+        let width = body_size.width.max(footer_size.width);
+        let height = body_size.height + footer_size.height;
+        layout::Node::with_children(
+            Size::new(width, height),
+            vec![
+                body_node,
+                footer_node.move_to(Point::new(0.0, body_size.height)),
+            ],
+        )
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let mut children = layout.children();
+        if let Some(body_layout) = children.next() {
+            self.body
+                .as_widget_mut()
+                .operate(&mut tree.children[0], body_layout, renderer, operation);
+        }
+        if let Some(footer_layout) = children.next() {
+            self.footer.as_widget_mut().operate(
+                &mut tree.children[1],
+                footer_layout,
+                renderer,
+                operation,
+            );
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        let mut children = layout.children();
+        if let Some(body_layout) = children.next() {
+            self.body.as_widget_mut().update(
+                &mut tree.children[0],
+                event,
+                body_layout,
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+        }
+        if let Some(footer_layout) = children.next() {
+            self.footer.as_widget_mut().update(
+                &mut tree.children[1],
+                event,
+                footer_layout,
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let mut children = layout.children();
+        let body_layout = children.next();
+        let footer_layout = children.next();
+        if let Some(footer_layout) = footer_layout
+            && cursor.is_over(footer_layout.bounds())
+        {
+            return self.footer.as_widget().mouse_interaction(
+                &tree.children[1],
+                footer_layout,
+                cursor,
+                viewport,
+                renderer,
+            );
+        }
+        if let Some(body_layout) = body_layout {
+            return self.body.as_widget().mouse_interaction(
+                &tree.children[0],
+                body_layout,
+                cursor,
+                viewport,
+                renderer,
+            );
+        }
+        mouse::Interaction::default()
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let mut children = layout.children();
+        if let Some(body_layout) = children.next() {
+            self.body.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                body_layout,
+                cursor,
+                viewport,
+            );
+        }
+        if let Some(footer_layout) = children.next() {
+            self.footer.as_widget().draw(
+                &tree.children[1],
+                renderer,
+                theme,
+                style,
+                footer_layout,
+                cursor,
+                viewport,
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
+        let mut children = layout.children();
+        let body_layout = children.next()?;
+        let footer_layout = children.next()?;
+        let (first, rest) = tree.children.split_at_mut(1);
+        let body = self.body.as_widget_mut().overlay(
+            &mut first[0],
+            body_layout,
+            renderer,
+            viewport,
+            translation,
+        );
+        let footer = self.footer.as_widget_mut().overlay(
+            &mut rest[0],
+            footer_layout,
+            renderer,
+            viewport,
+            translation,
+        );
+        match (body, footer) {
+            (None, None) => None,
+            (Some(only), None) | (None, Some(only)) => Some(only),
+            (Some(b), Some(f)) => Some(overlay::Group::with_children(vec![b, f]).into()),
+        }
+    }
+}
+
 fn entry_column<'a, M: Clone + 'a>(t: &'a Tokens, entries: Vec<Entry<'a, M>>) -> Element<'a, M> {
     let rows = entries.into_iter().map(|entry| match entry {
         Entry::Item(item) => item_view(t, *item),
