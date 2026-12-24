@@ -1,0 +1,1094 @@
+use super::*;
+
+fn app() -> (AppState, crate::test_support::TempDir) {
+    let dir = crate::test_support::TempDir::new("extensions");
+    let mut state = crate::app::boot::load(dir.path().to_path_buf());
+    state.extension_ui.catalogs.put(ext_ui::fixture_catalog());
+    (state, dir)
+}
+
+const IMPORTER: &str = "acme.importer-postman-plus";
+const JWT: &str = "komunitas.auth-jwt-helper";
+
+#[test]
+fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
+    let (mut state, _dir) = app();
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionVersionChosen(
+            IMPORTER.into(),
+            nyawit_extensions::Version::new(1, 4, 0),
+        ),
+    );
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+    );
+    let pending = state.sidebar.extension_confirm.clone();
+    assert!(matches!(
+        pending,
+        Some(ExtConfirm::Plan { ref plan, .. }) if plan.id == IMPORTER
+    ));
+
+    // Every other mutation is refused while it is open: the
+    // confirmation is neither replaced nor undermined.
+    for msg in [
+        SidebarMsg::ExtensionVersionChosen(
+            JWT.into(),
+            nyawit_extensions::Version::new(1, 0, 0),
+        ),
+        SidebarMsg::ExtensionInstallAsked(JWT.into()),
+        SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
+        SidebarMsg::ExtensionPinToggled(IMPORTER.into()),
+        SidebarMsg::ExtensionRollback(IMPORTER.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
+        SidebarMsg::ExtensionStoreRemoveAsked("toko-saya".into()),
+        SidebarMsg::ExtensionStoreToggled(nyawit_extensions::OFFICIAL_STORE_ID.into()),
+    ] {
+        let _ = handle(&mut state, msg);
+        assert_eq!(
+            state.sidebar.extension_confirm, pending,
+            "the pending confirmation survived"
+        );
+        assert!(state.sidebar.extension_notice.is_some());
+    }
+    assert!(
+        state.extension_ui.installed(IMPORTER).is_none(),
+        "nothing was installed under the dialog"
+    );
+    assert!(
+        state
+            .extension_ui
+            .store(nyawit_extensions::OFFICIAL_STORE_ID)
+            .expect("official store")
+            .enabled,
+        "the store was not toggled under the dialog"
+    );
+
+    // Selecting another extension abandons the confirmation
+    // and the version choice; coming back does not revive
+    // either.
+    let _ = handle(&mut state, SidebarMsg::ExtensionSelected(JWT.into()));
+    assert!(state.sidebar.extension_confirm.is_none());
+    assert!(state.sidebar.extension_version_choice.is_none());
+    let _ = handle(&mut state, SidebarMsg::ExtensionSelected(IMPORTER.into()));
+    assert!(state.sidebar.extension_confirm.is_none());
+    // And installing now uses the latest version, not the
+    // v1.4.0 choice that leaked from the earlier selection.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+    );
+    assert!(matches!(
+        state.sidebar.extension_confirm,
+        Some(ExtConfirm::Plan { ref plan, .. })
+            if plan.version == nyawit_extensions::Version::new(2, 1, 0)
+    ));
+}
+
+#[test]
+fn switching_the_example_auth_on_asks_before_it_grants() {
+    let (mut state, _dir) = app();
+    let id = nyawit_extensions::EXAMPLE_AUTH_ID;
+    let sample = ext_ui::builtin(id).expect("sample in catalog");
+
+    // One click: nothing enabled, nothing granted, an
+    // approval open in the detail instead.
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+    assert!(!ext_ui::is_enabled(
+        &state.extension_enabled,
+        &state.extension_grants,
+        sample
+    ));
+    assert!(!state.extension_grants.contains_key(id));
+    assert!(matches!(
+        state.sidebar.extension_confirm,
+        Some(ExtConfirm::BuiltinGrant { ref permissions, .. })
+            if permissions == &ext_ui::declared_permissions(sample)
+    ));
+    assert_eq!(state.sidebar.extension_selected.as_deref(), Some(id));
+
+    // Cancelling grants nothing either.
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmCancelled);
+    assert!(!ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+    assert!(state.extension_grants.is_empty());
+
+    // Ask again and confirm: now, and only now, the grant.
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+    assert_eq!(
+        state.extension_grants.get(id),
+        Some(&ext_ui::declared_permissions(sample))
+    );
+
+    // Switching off stays one click and revokes.
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+    assert!(!ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+    assert!(state.extension_grants.is_empty());
+    assert!(state.sidebar.extension_confirm.is_none());
+
+    // Re-approval after a changed set is the same two steps.
+    state.extension_enabled.insert(id.into(), true);
+    state
+        .extension_grants
+        .insert(id.into(), vec!["auth.sign".into()]);
+    assert!(ext_ui::needs_reapproval(
+        &state.extension_enabled,
+        &state.extension_grants,
+        sample
+    ));
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(id.into()));
+    assert_eq!(
+        state.extension_grants.get(id).map(Vec::as_slice),
+        Some(["auth.sign".to_owned()].as_slice()),
+        "the click alone did not re-grant"
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+}
+
+#[test]
+fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
+    let (mut state, _dir) = app();
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(state.extension_ui.installed(IMPORTER).is_some());
+    // The archive lands; until it does, uninstall is refused
+    // (it would orphan the payload), so finish it first.
+    download_ready(&mut state, Ok((IMPORTER.to_owned(), "Importer".to_owned())));
+    assert!(!state.extension_ui.extension_busy(IMPORTER));
+
+    // Ask to uninstall, then the record moves (pinned behind
+    // the dialog's back): confirming re-asks, removes
+    // nothing.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
+    );
+    state.extension_ui.toggle_pin(IMPORTER).expect("pin moves");
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(
+        state.extension_ui.installed(IMPORTER).is_some(),
+        "not removed on stale facts"
+    );
+    assert!(matches!(
+        state.sidebar.extension_confirm,
+        Some(ExtConfirm::Uninstall { .. })
+    ));
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(state.extension_ui.installed(IMPORTER).is_none());
+
+    // Same for removing a store whose installed-from count
+    // moves under the dialog.
+    let store_id = state
+        .extension_ui
+        .add_store("Toko Saya", "https://example.com/toko")
+        .expect("custom store");
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionStoreRemoveAsked(store_id.clone()),
+    );
+    let record = nyawit_extensions::InstalledExtension {
+        id: "ghost.extension".to_owned(),
+        name: "Ghost".to_owned(),
+        kind: nyawit_extensions::ExtensionKind::Component,
+        version: nyawit_extensions::Version::new(1, 0, 0),
+        source: nyawit_extensions::InstallSource::Store {
+            store_id: store_id.clone(),
+            store_kind: nyawit_extensions::StoreKind::Custom,
+        },
+        enabled: true,
+        granted_permissions: Vec::new(),
+        pinned_version: None,
+        previous_version: None,
+        checksum_sha256: None,
+        installed_at_unix: None,
+    };
+    state
+        .extension_ui
+        .installed
+        .register(record)
+        .expect("ghost record");
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(
+        state.extension_ui.store(&store_id).is_some(),
+        "store not removed on stale facts"
+    );
+    assert!(matches!(
+        state.sidebar.extension_confirm,
+        Some(ExtConfirm::RemoveStore {
+            installed_from: 1,
+            ..
+        })
+    ));
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(state.extension_ui.store(&store_id).is_none());
+    assert!(
+        state.extension_ui.installed("ghost.extension").is_some(),
+        "its installs stay installed"
+    );
+}
+
+#[test]
+fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
+    let (mut state, _dir) = app();
+    // Place the real example-auth payload on disk so payload
+    // health checks pass (mirroring a downloaded default).
+    let auth_dir = state
+        .data_dir
+        .join("extensions")
+        .join(nyawit_extensions::EXAMPLE_AUTH_ID);
+    std::fs::create_dir_all(&auth_dir).expect("auth dir");
+    std::fs::write(
+        auth_dir.join("extension.toml"),
+        include_str!("../../../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"),
+    )
+    .expect("auth manifest");
+    std::fs::write(
+        auth_dir.join("example_auth.wasm"),
+        nyawit_extensions::example_auth_wasm(),
+    )
+    .expect("auth wasm");
+    // Defaults land enabled with their declared grants, and
+    // the example-auth signer is on from the start.
+    let manifests = vec![
+        nyawit_extensions::Manifest::from_toml(
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+        )
+        .expect("snippet manifest"),
+        nyawit_extensions::example_auth_manifest(),
+    ];
+    defaults_ready(&mut state, Ok(Box::new((None, manifests))));
+    let snippets = nyawit_extensions::SNIPPETS_DASAR_ID;
+    assert!(
+        state
+            .extension_ui
+            .installed(snippets)
+            .expect("record")
+            .enabled
+    );
+    assert!(ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+
+    // The snippet switch flips the persisted record both ways.
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(snippets.into()));
+    assert!(
+        !state
+            .extension_ui
+            .installed(snippets)
+            .expect("record")
+            .enabled
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(snippets.into()));
+    assert!(
+        state
+            .extension_ui
+            .installed(snippets)
+            .expect("record")
+            .enabled
+    );
+
+    // The example-auth switch drives the signer grant.
+    let auth = nyawit_extensions::EXAMPLE_AUTH_ID;
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(auth.into()));
+    assert!(!state.extension_ui.installed(auth).expect("record").enabled);
+    assert!(!ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+    let _ = handle(&mut state, SidebarMsg::ExtensionToggled(auth.into()));
+    assert!(state.extension_ui.installed(auth).expect("record").enabled);
+    assert!(ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+
+    // Safe mode forces example-auth off, and re-syncing does
+    // not re-enable it until safe mode exits.
+    let _ = handle(&mut state, SidebarMsg::ExtensionSafeModeToggled);
+    assert!(state.extension_ui.installed.safe_mode());
+    assert!(!ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+    let auth_record = state.extension_ui.installed(auth).cloned();
+    ext_ui::sync_example_auth_maps(
+        &mut state.extension_enabled,
+        &mut state.extension_grants,
+        auth_record.as_ref(),
+        true,
+        true,
+    );
+    assert!(!ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+    let _ = handle(&mut state, SidebarMsg::ExtensionSafeModeToggled);
+    assert!(!state.extension_ui.installed.safe_mode());
+    assert!(ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+
+    // Corrupting the payload on disk forces example-auth off
+    // when toggled / re-synced.
+    std::fs::write(auth_dir.join("example_auth.wasm"), b"not wasm").expect("break wasm");
+    let _ = refresh_health(&mut state);
+    let auth_record = state.extension_ui.installed(auth).cloned();
+    let healthy = !state.extension_ui.corrupt.contains_key(auth);
+    assert!(!healthy);
+    ext_ui::sync_example_auth_maps(
+        &mut state.extension_enabled,
+        &mut state.extension_grants,
+        auth_record.as_ref(),
+        false,
+        healthy,
+    );
+    assert!(!ext_ui::example_auth_enabled(
+        &state.extension_enabled,
+        &state.extension_grants
+    ));
+
+    // A default the user uninstalled (tombstone override) is
+    // not restored from disk by the defaults pass.
+    state
+        .extension_ui
+        .installed
+        .uninstall(snippets)
+        .expect("uninstall snippet pack");
+    state.extension_enabled.insert(snippets.to_owned(), false);
+    let manifest = nyawit_extensions::Manifest::from_toml(
+        "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+    )
+    .expect("snippet manifest");
+    defaults_ready(&mut state, Ok(Box::new((None, vec![manifest]))));
+    assert!(state.extension_ui.installed(snippets).is_none());
+}
+
+/// Write one default data pack (manifest + payload) under the
+/// state's extensions dir and register it enabled, as the
+/// defaults download does.
+fn install_data_pack(
+    state: &mut AppState,
+    id: &str,
+    name: &str,
+    kind: &str,
+    payload_file: &str,
+    payload: &str,
+) {
+    let dir = state.data_dir.join("extensions").join(id);
+    std::fs::create_dir_all(&dir).expect("pack dir");
+    std::fs::write(
+        dir.join("extension.toml"),
+        format!(
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"{kind}\"\ndescription = \"Paket.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n"
+        ),
+    )
+    .expect("manifest");
+    std::fs::write(dir.join(payload_file), payload).expect("payload");
+    let manifest = nyawit_extensions::Manifest::from_path(&dir.join("extension.toml"))
+        .expect("manifest parses");
+    state
+        .extension_ui
+        .installed
+        .register(nyawit_extensions::InstalledExtension {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            kind: manifest.kind,
+            version: nyawit_extensions::Version::new(0, 1, 0),
+            source: nyawit_extensions::InstallSource::Store {
+                store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+                store_kind: nyawit_extensions::StoreKind::Official,
+            },
+            enabled: true,
+            granted_permissions: Vec::new(),
+            pinned_version: None,
+            previous_version: None,
+            checksum_sha256: None,
+            installed_at_unix: None,
+        })
+        .expect("register pack");
+}
+
+#[test]
+fn theme_and_icon_defaults_apply_and_toggle() {
+    let (mut state, _dir) = app();
+    install_data_pack(
+        &mut state,
+        nyawit_extensions::THEME_HUTAN_ID,
+        "Hutan",
+        "theme",
+        "theme.json",
+        r##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
+    );
+    install_data_pack(
+        &mut state,
+        nyawit_extensions::THEME_SIANG_ID,
+        "Siang",
+        "theme",
+        "theme.json",
+        r##"{"dark":false,"colors":{"background":"#f6f8f3","surface":"#ffffff","surface_variant":"#e7eee1","primary":"#3d7a34","text":"#1b261a","text_muted":"#5c6e5a"}}"##,
+    );
+    install_data_pack(
+        &mut state,
+        nyawit_extensions::ICONS_DASAR_ID,
+        "Ikon Dasar",
+        "icons",
+        "icons.json",
+        r#"{"view_box":"0 0 24 24","icons":[{"name":"folder","path":"M3 5a2 2 0 0 1 2-2h4l2 2h8z"}]}"#,
+    );
+
+    // Defaults enabled: Hutan paints (Siang's switch goes off
+    // — one theme at a time), the icon pack is active.
+    assert!(apply_data_extensions(&mut state, None).is_none());
+    assert_eq!(
+        crate::ui::theme::Palette::extension_theme_id().as_deref(),
+        Some(nyawit_extensions::THEME_HUTAN_ID)
+    );
+    assert!(state.tokens().dark);
+    assert!(
+        !state
+            .extension_ui
+            .installed(nyawit_extensions::THEME_SIANG_ID)
+            .expect("siang record")
+            .enabled,
+        "one active theme: the other default reads Disabled"
+    );
+    assert_eq!(
+        crate::ui::icons::extension_icons_id().as_deref(),
+        Some(nyawit_extensions::ICONS_DASAR_ID)
+    );
+
+    // Switching Siang on replaces Hutan everywhere.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+    );
+    assert_eq!(
+        crate::ui::theme::Palette::extension_theme_id().as_deref(),
+        Some(nyawit_extensions::THEME_SIANG_ID)
+    );
+    assert!(!state.tokens().dark);
+    assert!(
+        !state
+            .extension_ui
+            .installed(nyawit_extensions::THEME_HUTAN_ID)
+            .expect("hutan record")
+            .enabled
+    );
+
+    // Switching it off returns to the built-in theme; the
+    // icon pack toggles the same way.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+    );
+    assert_eq!(crate::ui::theme::Palette::extension_theme_id(), None);
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::ICONS_DASAR_ID.into()),
+    );
+    assert_eq!(crate::ui::icons::extension_icons_id(), None);
+
+    // A theme whose payload vanished cannot switch on: the
+    // switch reverts and the notice says why.
+    std::fs::remove_file(
+        state
+            .data_dir
+            .join("extensions")
+            .join(nyawit_extensions::THEME_HUTAN_ID)
+            .join("theme.json"),
+    )
+    .expect("remove payload");
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_HUTAN_ID.into()),
+    );
+    assert!(
+        !state
+            .extension_ui
+            .installed(nyawit_extensions::THEME_HUTAN_ID)
+            .expect("hutan record")
+            .enabled,
+        "switch reverted when the payload cannot load"
+    );
+    assert!(state.sidebar.extension_notice.is_some());
+    assert_eq!(crate::ui::theme::Palette::extension_theme_id(), None);
+}
+#[test]
+fn a_busy_extension_refuses_a_second_mutating_action() {
+    let (mut state, _dir) = app();
+    install_fixture(
+        &mut state,
+        IMPORTER,
+        nyawit_extensions::Version::new(1, 4, 0),
+    );
+    // A manual archive for the importer is downloading.
+    state
+        .extension_ui
+        .downloads_in_flight
+        .insert(IMPORTER.to_owned());
+    for msg in [
+        SidebarMsg::ExtensionUpdateAsked(IMPORTER.into()),
+        SidebarMsg::ExtensionRollback(IMPORTER.into()),
+        SidebarMsg::ExtensionRepairAsked(IMPORTER.into()),
+        SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
+    ] {
+        let _ = handle(&mut state, msg);
+        assert!(
+            state.sidebar.extension_confirm.is_none(),
+            "no second approval opens while busy"
+        );
+        assert!(
+            state
+                .sidebar
+                .extension_notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("being downloaded")),
+            "{:?}",
+            state.sidebar.extension_notice
+        );
+    }
+    assert!(state.extension_ui.installed(IMPORTER).is_some());
+    assert!(state.extension_ui.maintenance_plans.is_empty());
+
+    // Once the download lands, actions open again.
+    download_ready(&mut state, Ok((IMPORTER.to_owned(), "Importer".to_owned())));
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
+    );
+    assert!(matches!(
+        state.sidebar.extension_confirm,
+        Some(ExtConfirm::Uninstall { .. })
+    ));
+}
+
+#[test]
+fn a_pending_repair_never_starts_under_an_open_confirmation() {
+    let (mut state, _dir) = app();
+    install_fixture(
+        &mut state,
+        IMPORTER,
+        nyawit_extensions::Version::new(1, 4, 0),
+    );
+    // Repair was clicked before the catalog loaded; then a
+    // confirmation for something else opened.
+    state.extension_ui.pending_repair = Some(IMPORTER.to_owned());
+    let _ = handle(&mut state, SidebarMsg::ExtensionInstallAsked(JWT.into()));
+    let pending = state.sidebar.extension_confirm.clone();
+    assert!(pending.is_some());
+    let _ = store_catalogs_ready(&mut state, Vec::new());
+    assert_eq!(
+        state.sidebar.extension_confirm, pending,
+        "the open confirmation was not replaced by the repair"
+    );
+    assert!(state.extension_ui.maintenance_plans.is_empty());
+    assert!(state.extension_ui.pending_repair.is_none());
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("confirmation is open")),
+        "{:?}",
+        state.sidebar.extension_notice
+    );
+}
+
+#[test]
+fn a_catalog_fetched_for_a_removed_store_is_not_cached() {
+    let (mut state, _dir) = app();
+    // The store was removed while its catalog fetched; the
+    // late result must not resurrect its catalog in the
+    // cache (a store re-added under the same id would be
+    // offered the old store's listings as its own).
+    let mut catalog = ext_ui::fixture_catalog();
+    catalog.store_id = "toko-hilang".to_owned();
+    let _ = store_catalogs_ready(
+        &mut state,
+        vec![("toko-hilang".to_owned(), Ok(Box::new(catalog)))],
+    );
+    assert!(
+        state.extension_ui.catalogs.get("toko-hilang").is_none(),
+        "removed store's catalog is not cached"
+    );
+}
+
+#[test]
+fn a_corrupt_theme_stays_off_its_surface_until_repaired() {
+    let (mut state, _dir) = app();
+    install_data_pack(
+        &mut state,
+        nyawit_extensions::THEME_HUTAN_ID,
+        "Hutan",
+        "theme",
+        "theme.json",
+        r##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##,
+    );
+    // The payload still parses, but its manifest is another
+    // version than the record: corrupt, so it must not
+    // paint even though load_theme alone would succeed.
+    let manifest_path = state
+        .data_dir
+        .join("extensions")
+        .join(nyawit_extensions::THEME_HUTAN_ID)
+        .join("extension.toml");
+    let manifest = std::fs::read_to_string(&manifest_path).expect("manifest");
+    std::fs::write(
+        &manifest_path,
+        manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
+    )
+    .expect("swap manifest version");
+    let problem = apply_data_extensions(&mut state, Some(nyawit_extensions::THEME_HUTAN_ID));
+    assert!(
+        problem
+            .as_deref()
+            .is_some_and(|problem| problem.contains("corrupt")),
+        "{problem:?}"
+    );
+    assert_eq!(
+        crate::ui::theme::Palette::extension_theme_id(),
+        None,
+        "a corrupt theme never paints"
+    );
+}
+
+fn install_fixture(state: &mut AppState, id: &str, version: nyawit_extensions::Version) {
+    let plan = state
+        .extension_ui
+        .prepare_install(id, Some(version))
+        .expect("prepare fixture install");
+    let shown = state.extension_ui.installed(id).cloned();
+    state
+        .extension_ui
+        .apply_confirmed(&plan, false, shown.as_ref())
+        .expect("apply fixture install");
+}
+
+#[test]
+fn repair_is_one_click_and_keeps_version_pin_and_switch() {
+    let (mut state, _dir) = app();
+    install_fixture(
+        &mut state,
+        IMPORTER,
+        nyawit_extensions::Version::new(1, 4, 0),
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionPinToggled(IMPORTER.into()));
+    // No payload on disk: health names it corrupt.
+    let newly = refresh_health(&mut state);
+    assert!(newly.iter().any(|(id, _, _)| id == IMPORTER));
+    assert!(state.extension_ui.corrupt_reason(IMPORTER).is_some());
+
+    // One click, no confirmation: exactly v1.4.0 re-downloads
+    // even though v2.1.0 exists and the copy is pinned.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionRepairAsked(IMPORTER.into()),
+    );
+    assert!(state.sidebar.extension_confirm.is_none());
+    assert!(state.extension_ui.maintenance_in_flight.contains(IMPORTER));
+    let plan = state
+        .extension_ui
+        .maintenance_plans
+        .get(IMPORTER)
+        .expect("repair plan in flight");
+    assert_eq!(plan.action, nyawit_extensions::InstallAction::Repair);
+    assert_eq!(plan.version, nyawit_extensions::Version::new(1, 4, 0));
+
+    // A second click while downloading is refused, not queued.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionRepairAsked(IMPORTER.into()),
+    );
+    assert!(state.sidebar.extension_notice.is_some());
+
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionMaintenanceReady(Ok((
+            IMPORTER.into(),
+            "Postman Importer Plus".into(),
+            "repaired (v1.4.0)".into(),
+        ))),
+    );
+    let record = state.extension_ui.installed(IMPORTER).expect("record");
+    assert_eq!(record.version, nyawit_extensions::Version::new(1, 4, 0));
+    assert_eq!(
+        record.pinned_version,
+        Some(nyawit_extensions::Version::new(1, 4, 0)),
+        "repair does not move the pin"
+    );
+    assert!(!state.extension_ui.maintenance_in_flight.contains(IMPORTER));
+    assert!(
+        state
+            .notifications
+            .iter()
+            .any(|n| n.text.contains("repaired")),
+        "repair is notified outside the panel"
+    );
+    assert!(state.status_message.is_some());
+}
+
+#[test]
+fn repair_with_new_permissions_asks_before_granting() {
+    let (mut state, _dir) = app();
+    install_fixture(
+        &mut state,
+        IMPORTER,
+        nyawit_extensions::Version::new(1, 4, 0),
+    );
+    // The catalog's v1.4.0 now also declares variables.read.
+    let mut catalog = ext_ui::fixture_catalog();
+    for extension in &mut catalog.extensions {
+        if extension.id == IMPORTER {
+            for release in &mut extension.versions {
+                if release.version == nyawit_extensions::Version::new(1, 4, 0) {
+                    release.permissions = vec![
+                        nyawit_extensions::Permission::CollectionsWrite,
+                        nyawit_extensions::Permission::VariablesRead,
+                    ];
+                }
+            }
+        }
+    }
+    state.extension_ui.catalogs.put(catalog);
+
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionRepairAsked(IMPORTER.into()),
+    );
+    assert!(
+        matches!(
+            state.sidebar.extension_confirm,
+            Some(ExtConfirm::Plan { ref plan, .. })
+                if plan.action == nyawit_extensions::InstallAction::Repair
+                    && plan.added_permissions
+                        == [nyawit_extensions::Permission::VariablesRead]
+        ),
+        "the click opened the approval instead of granting"
+    );
+    assert!(state.extension_ui.maintenance_in_flight.is_empty());
+    assert_eq!(
+        state
+            .extension_ui
+            .installed(IMPORTER)
+            .expect("record")
+            .granted_permissions,
+        [nyawit_extensions::Permission::CollectionsWrite],
+        "nothing granted before approval"
+    );
+
+    // Confirming downloads first; the grant lands with the
+    // verified payload, not before it.
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert!(state.extension_ui.maintenance_in_flight.contains(IMPORTER));
+    assert_eq!(
+        state
+            .extension_ui
+            .installed(IMPORTER)
+            .expect("record")
+            .granted_permissions,
+        [nyawit_extensions::Permission::CollectionsWrite]
+    );
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionMaintenanceReady(Ok((
+            IMPORTER.into(),
+            "Postman Importer Plus".into(),
+            "repaired (v1.4.0)".into(),
+        ))),
+    );
+    assert_eq!(
+        state
+            .extension_ui
+            .installed(IMPORTER)
+            .expect("record")
+            .granted_permissions,
+        [
+            nyawit_extensions::Permission::CollectionsWrite,
+            nyawit_extensions::Permission::VariablesRead
+        ]
+    );
+}
+
+#[test]
+fn auto_update_applies_unpinned_and_notifies_pinned_once() {
+    let (mut state, _dir) = app();
+    let theme = "dev.nyawit.theme-sawit-senja";
+    install_fixture(&mut state, theme, nyawit_extensions::Version::new(1, 0, 0));
+    install_fixture(
+        &mut state,
+        IMPORTER,
+        nyawit_extensions::Version::new(1, 4, 0),
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionPinToggled(IMPORTER.into()));
+
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionAutoUpdateCatalogReady(Ok(Box::new(ext_ui::fixture_catalog()))),
+    );
+    // Signed, permission-neutral, unpinned theme: downloading.
+    assert!(state.extension_ui.maintenance_in_flight.contains(theme));
+    assert!(!state.extension_ui.maintenance_in_flight.contains(IMPORTER));
+    assert!(state.extension_ui.auto_update_last_check_unix.is_some());
+    let pinned_notices = state
+        .notifications
+        .iter()
+        .filter(|n| n.text.contains("pinned"))
+        .count();
+    assert_eq!(
+        pinned_notices, 1,
+        "pinned update notified outside the panel"
+    );
+
+    // The next check does not announce the same version again.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionAutoUpdateCatalogReady(Ok(Box::new(ext_ui::fixture_catalog()))),
+    );
+    assert_eq!(
+        state
+            .notifications
+            .iter()
+            .filter(|n| n.text.contains("pinned"))
+            .count(),
+        1
+    );
+
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionMaintenanceReady(Ok((
+            theme.into(),
+            "Sawit Senja Theme".into(),
+            "updated automatically to v2.0.0".into(),
+        ))),
+    );
+    assert_eq!(
+        state.extension_ui.installed(theme).expect("theme").version,
+        nyawit_extensions::Version::new(2, 0, 0)
+    );
+    assert!(
+        state
+            .notifications
+            .iter()
+            .any(|n| n.text.contains("updated automatically"))
+    );
+    // The pinned copy never moved.
+    assert_eq!(
+        state
+            .extension_ui
+            .installed(IMPORTER)
+            .expect("importer")
+            .version,
+        nyawit_extensions::Version::new(1, 4, 0)
+    );
+}
+
+#[test]
+fn auto_update_in_safe_mode_notifies_and_applies_nothing() {
+    let (mut state, _dir) = app();
+    let theme = "dev.nyawit.theme-sawit-senja";
+    install_fixture(&mut state, theme, nyawit_extensions::Version::new(1, 0, 0));
+    state.extension_ui.installed.enter_safe_mode();
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionAutoUpdateCatalogReady(Ok(Box::new(ext_ui::fixture_catalog()))),
+    );
+    assert!(state.extension_ui.maintenance_in_flight.is_empty());
+    assert!(
+        state
+            .notifications
+            .iter()
+            .any(|n| n.text.contains("safe mode is on")),
+        "the held-back update is announced outside the panel"
+    );
+    assert_eq!(
+        state.extension_ui.installed(theme).expect("theme").version,
+        nyawit_extensions::Version::new(1, 0, 0)
+    );
+}
+
+#[test]
+fn auto_update_tick_respects_the_interval() {
+    let (mut state, _dir) = app();
+    state.extension_ui.auto_update_last_check_unix = Some(now_unix());
+    let _ = handle(&mut state, SidebarMsg::ExtensionAutoUpdateTick);
+    assert!(
+        !state.extension_ui.auto_check_in_flight,
+        "a fresh check is not repeated"
+    );
+    state.extension_ui.auto_update_last_check_unix = None;
+    let _ = handle(&mut state, SidebarMsg::ExtensionAutoUpdateTick);
+    assert!(
+        state.extension_ui.auto_check_in_flight,
+        "never checked: due"
+    );
+    // Offline failure is silent and does not consume the
+    // interval, so the next tick retries.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionAutoUpdateCatalogReady(Err("offline".into())),
+    );
+    assert!(!state.extension_ui.auto_check_in_flight);
+    assert!(state.extension_ui.auto_update_last_check_unix.is_none());
+    assert!(state.notifications.is_empty());
+}
+
+#[test]
+fn local_folder_install_asks_first_then_overrides_same_id() {
+    let (mut state, dir) = app();
+    // A store copy of the importer is installed first.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    assert_eq!(
+        state
+            .extension_ui
+            .installed(IMPORTER)
+            .expect("store copy")
+            .source
+            .store_id(),
+        Some(nyawit_extensions::OFFICIAL_STORE_ID)
+    );
+    // The store archive lands first: while it downloads, a
+    // local override of the same id is refused.
+    download_ready(&mut state, Ok((IMPORTER.to_owned(), "Importer".to_owned())));
+
+    // A dev folder with the same id: asking copies nothing
+    // and records nothing; the approval shows the override.
+    let source = dir.path().join("dev-importer");
+    std::fs::create_dir_all(&source).expect("dev folder");
+    std::fs::write(
+        source.join("extension.toml"),
+        format!(
+            "id = \"{IMPORTER}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"importer\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\"]\nentry = \"importer.wasm\"\n"
+        ),
+    )
+    .expect("manifest");
+    std::fs::write(source.join("importer.wasm"), b"\0asm").expect("entry");
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionLocalFolderPicked(Some(source.clone())),
+    );
+    assert!(matches!(
+        state.sidebar.extension_confirm,
+        Some(ExtConfirm::Local { ref plan, .. })
+            if plan.manifest.id == IMPORTER
+                && plan.current_source.as_ref().and_then(|s| s.store_id())
+                    == Some(nyawit_extensions::OFFICIAL_STORE_ID)
+    ));
+    assert_eq!(
+        state
+            .extension_ui
+            .installed(IMPORTER)
+            .expect("still store copy")
+            .source
+            .store_id(),
+        Some(nyawit_extensions::OFFICIAL_STORE_ID),
+        "asking alone does not override"
+    );
+
+    // Cancelling changes nothing; asking again and
+    // confirming copies the folder and labels it Local.
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmCancelled);
+    let _ = handle(&mut state, SidebarMsg::ExtensionLocalInstallAsked);
+    let _ = handle(&mut state, SidebarMsg::ExtensionConfirmConfirmed);
+    let record = state.extension_ui.installed(IMPORTER).expect("local copy");
+    assert_eq!(record.source, nyawit_extensions::InstallSource::Local);
+    assert_eq!(record.name, "Importer Dev");
+    assert!(
+        state
+            .data_dir
+            .join("extensions")
+            .join(IMPORTER)
+            .join("importer.wasm")
+            .is_file(),
+        "payload copied into the extensions directory"
+    );
+    assert!(source.join("importer.wasm").is_file(), "source untouched");
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("overriding")),
+        "{:?}",
+        state.sidebar.extension_notice
+    );
+    // No store update is offered for the local copy.
+    assert!(state.extension_ui.update_available(IMPORTER).is_none());
+    assert!(state.extension_ui.prepare_install(IMPORTER, None).is_err());
+
+    // A folder without a manifest is refused with a notice
+    // and no confirmation.
+    let empty = dir.path().join("empty");
+    std::fs::create_dir_all(&empty).expect("empty folder");
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionLocalFolderPicked(Some(empty)),
+    );
+    assert!(state.sidebar.extension_confirm.is_none());
+    assert!(state.sidebar.extension_notice.is_some());
+}
+
+#[test]
+fn failed_store_fetch_keeps_the_cached_catalog_offline() {
+    let (mut state, _dir) = app();
+    assert!(state.extension_ui.market_entry(IMPORTER).is_some());
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionStoreCatalogsReady(vec![(
+            nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+            Err("offline".into()),
+        )]),
+    );
+    assert!(
+        state.extension_ui.market_entry(IMPORTER).is_some(),
+        "the cached catalog stays offered offline"
+    );
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("last catalog fetched")),
+        "{:?}",
+        state.sidebar.extension_notice
+    );
+
+    // A later successful fetch replaces the cache and
+    // clears the failure state.
+    let mut catalog = ext_ui::fixture_catalog();
+    catalog.fetched_at_unix = Some(now_unix());
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionStoreCatalogsReady(vec![(
+            nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+            Ok(Box::new(catalog)),
+        )]),
+    );
+    assert_eq!(
+        state.extension_ui.catalog_status,
+        ext_ui::CatalogStatus::Loaded
+    );
+}

@@ -96,6 +96,12 @@ pub struct Store {
     /// offered; already-installed extensions keep running.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Optional user-pinned Ed25519 public key (base64, 32 raw bytes) for
+    /// custom stores. When set, releases from this store must verify against
+    /// this key. Always `None` for the official store (which uses the compiled
+    /// [`OFFICIAL_SIGNING_PUBLIC_KEY`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_public_key: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -111,6 +117,7 @@ impl Store {
             url: OFFICIAL_STORE_URL.to_owned(),
             kind: StoreKind::Official,
             enabled: true,
+            pinned_public_key: None,
         }
     }
 
@@ -130,6 +137,7 @@ impl Store {
             url: normalise_url(url)?,
             kind: StoreKind::Custom,
             enabled: true,
+            pinned_public_key: None,
         };
         store.validate()?;
         Ok(store)

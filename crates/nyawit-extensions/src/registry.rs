@@ -732,6 +732,8 @@ fn stage_package(
     check_manifest_matches(expected, &manifest)?;
     check_payload_present(staging, &manifest)?;
     swap_staging_into_place(extensions_dir, &expected.id, staging)?;
+    // Cache the verified archive for offline rollback without re-downloading.
+    let _ = crate::dx::save_rollback_archive(extensions_dir, &manifest.id, &manifest.version, bytes);
     Ok(manifest)
 }
 

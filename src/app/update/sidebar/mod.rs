@@ -53,6 +53,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionRollback(_)
         | SidebarMsg::ExtensionStoreNameChanged(_)
         | SidebarMsg::ExtensionStoreUrlChanged(_)
+        | SidebarMsg::ExtensionStorePinnedKeyChanged(_)
+        | SidebarMsg::ExtensionChannelChanged(_)
+        | SidebarMsg::ExtensionSettingChanged { .. }
+        | SidebarMsg::ExtensionLocalPollTick
         | SidebarMsg::ExtensionStoreAdded
         | SidebarMsg::ExtensionStoreRemoveAsked(_)
         | SidebarMsg::ExtensionStoreToggled(_)

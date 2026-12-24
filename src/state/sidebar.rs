@@ -599,7 +599,16 @@ pub struct SidebarState {
     /// Add Store form drafts and its validation error.
     pub extension_store_name: String,
     pub extension_store_url: String,
+    pub extension_store_pinned_key: String,
     pub extension_store_error: Option<String>,
+    /// Selected release channel in Marketplace detail (`Stable` by default).
+    pub extension_channel: nyawit_extensions::ReleaseChannel,
+    /// Cached `[[settings]]` schema for installed extensions, loaded on select
+    /// so `view()` never hits the disk per frame.
+    pub extension_settings_schema:
+        std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedSetting>>,
+    /// Active dev extension folder watched for live hot-reload polling.
+    pub extension_dev_watcher: Option<(String, nyawit_extensions::DevWatcher)>,
     /// Dev/local extension folder path draft (Installed tab).
     pub extension_local_path: String,
     /// One-line result of the last Extensions action.
@@ -811,7 +820,11 @@ impl Default for SidebarState {
             extension_confirm: None,
             extension_store_name: String::new(),
             extension_store_url: String::new(),
+            extension_store_pinned_key: String::new(),
             extension_store_error: None,
+            extension_channel: nyawit_extensions::ReleaseChannel::Stable,
+            extension_settings_schema: std::collections::BTreeMap::new(),
+            extension_dev_watcher: None,
             extension_local_path: String::new(),
             extension_notice: None,
             extension_ui_panel: None,

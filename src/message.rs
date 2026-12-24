@@ -390,6 +390,18 @@ pub enum SidebarMsg {
     ExtensionStoreNameChanged(String),
     /// The Add Store form's URL field.
     ExtensionStoreUrlChanged(String),
+    /// The Add Store form's optional pinned Ed25519 public key field.
+    ExtensionStorePinnedKeyChanged(String),
+    /// Switch marketplace release channel (`Stable` / `Beta`).
+    ExtensionChannelChanged(nyawit_extensions::ReleaseChannel),
+    /// Update one extension-contributed `[[settings]]` value (persisted in `ExtUiState`).
+    ExtensionSettingChanged {
+        extension_id: String,
+        key: String,
+        value: String,
+    },
+    /// Poll a watched local dev extension folder for changes (`DevWatcher`).
+    ExtensionLocalPollTick,
     /// Add the custom store from the form.
     ExtensionStoreAdded,
     /// Ask to remove this custom store (the official store stays).

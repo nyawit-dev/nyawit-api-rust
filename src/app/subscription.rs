@@ -234,6 +234,12 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         iced::time::every(std::time::Duration::from_secs(60 * 60))
             .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionAutoUpdateTick)),
     );
+    if state.sidebar.extension_dev_watcher.is_some() {
+        all.push(
+            iced::time::every(std::time::Duration::from_secs(2))
+                .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionLocalPollTick)),
+        );
+    }
     if state.boot_loading
         || state.tabs.active_tab().is_loading
         || !state.lazy.loading_groups.is_empty()
