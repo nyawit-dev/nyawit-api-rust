@@ -35,6 +35,9 @@ pub struct CodegenDialog {
     pub title: String,
     pub source: CodegenSource,
     pub target: nyawit_formats::codegen::CodeTarget,
+    /// When set, generates via an installed `codegen` WASM extension id instead
+    /// of the built-in `target`.
+    pub extension_id: Option<String>,
     pub command: String,
 }
 
@@ -567,11 +570,12 @@ impl AppState {
     }
 
     /// All installed, enabled (respecting Safe Mode), healthy extensions that
-    /// carry the `auth` capability (either primary `kind` or `capabilities`)
-    /// and whose recorded grant covers every declared permission in their
-    /// manifest on disk. Sorted by id for deterministic signing order.
-    pub(crate) fn active_auth_extensions(
+    /// carry `capability` (primary `kind` or `capabilities`) and whose
+    /// recorded grant matches every permission in their manifest on disk.
+    /// Sorted by id for deterministic order.
+    fn active_capability_extensions(
         &self,
+        capability: nyawit_extensions::ExtensionKind,
     ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
         let dir = self.data_dir.join("extensions");
         let mut active: Vec<(String, Vec<nyawit_extensions::Permission>)> = self
@@ -588,7 +592,7 @@ impl AppState {
                     &dir.join(&record.id).join("extension.toml"),
                 )
                 .ok()?;
-                if !manifest.has_capability(nyawit_extensions::ExtensionKind::Auth) {
+                if !manifest.has_capability(capability) {
                     return None;
                 }
                 let mut declared = manifest.permissions.clone();
@@ -603,6 +607,42 @@ impl AppState {
             .collect();
         active.sort_by(|a, b| a.0.cmp(&b.0));
         active
+    }
+
+    /// All active `auth`-capable extensions.
+    pub(crate) fn active_auth_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Auth)
+    }
+
+    /// All active `dynamic-variable`-capable extensions.
+    pub(crate) fn active_dynamic_var_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::DynamicVariable)
+    }
+
+    /// All active `codegen`-capable extensions.
+    pub(crate) fn active_codegen_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Codegen)
+    }
+
+    /// Display labels (`"{name} (ext)"`) paired with extension ids for active
+    /// `codegen` extensions in the Generate Code picker.
+    pub(crate) fn active_codegen_choices(&self) -> Vec<(String, String)> {
+        self.active_codegen_extensions()
+            .into_iter()
+            .map(|(id, _)| {
+                let name = self
+                    .extension_ui
+                    .installed(&id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                (id, format!("{name} (ext)"))
+            })
+            .collect()
     }
 
     /// The folder a tab's saved request lives in, if it is saved.

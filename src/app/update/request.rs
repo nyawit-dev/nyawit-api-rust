@@ -28,6 +28,7 @@ fn generate_code(
     state: &AppState,
     source: &crate::app::CodegenSource,
     target: nyawit_formats::codegen::CodeTarget,
+    extension_id: Option<&str>,
 ) -> Result<String, String> {
     use crate::app::CodegenSource;
     let (request, collection_id) = match source {
@@ -69,7 +70,48 @@ fn generate_code(
     } else {
         state.scoped_env_for(collection_id.as_deref())
     };
-    nyawit_formats::codegen::generate_target(&request.resolve(env.as_ref()), target)
+    let resolved = request.resolve(env.as_ref());
+    if let Some(ext_id) = extension_id {
+        let dir = state.data_dir.join("extensions");
+        let active = state.active_codegen_extensions();
+        let (_, granted) = active
+            .iter()
+            .find(|(id, _)| id == ext_id)
+            .ok_or_else(|| format!("Codegen extension {ext_id} is not active or healthy."))?;
+        let ext = nyawit_extensions::load_codegen_from_dir(&dir, ext_id, granted)
+            .map_err(|e| format!("Failed to load codegen extension {ext_id}: {e}"))?;
+        let mut secret_values: Vec<String> = Vec::new();
+        if let Some(env) = &env {
+            for (name, value) in &env.variables {
+                if !value.is_empty()
+                    && (env.var_secret(name) || nyawit_core::secrets::is_credential_name(name))
+                {
+                    secret_values.push(value.clone());
+                }
+            }
+        }
+        let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
+        let req = nyawit_extensions::CodegenRequest {
+            method: resolved.method.as_str().to_owned(),
+            url: resolved.full_url(),
+            headers: resolved
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+            body: match &resolved.body {
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => Some(text.clone()),
+                nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
+                    Some(query.clone())
+                }
+                _ => None,
+            },
+        };
+        return ext
+            .generate_code(&req, &secret_refs)
+            .map_err(|e| format!("Codegen extension {ext_id} failed: {e}"));
+    }
+    nyawit_formats::codegen::generate_target(&resolved, target)
 }
 
 /// Open Bruno's Generate Code dialog for `source`, at the target last
@@ -79,12 +121,13 @@ fn open_codegen(state: &mut AppState, source: crate::app::CodegenSource, title: 
         .chrome
         .codegen_target
         .unwrap_or(nyawit_formats::codegen::CodeTarget::ShellCurl);
-    match generate_code(state, &source, target) {
+    match generate_code(state, &source, target, None) {
         Ok(command) => {
             state.codegen_dialog = Some(crate::app::CodegenDialog {
                 title,
                 source,
                 target,
+                extension_id: None,
                 command,
             });
         }
@@ -115,8 +158,12 @@ fn regenerate_codegen(state: &mut AppState) {
     let Some(dialog) = &state.codegen_dialog else {
         return;
     };
-    let (source, target) = (dialog.source.clone(), dialog.target);
-    match generate_code(state, &source, target) {
+    let (source, target, extension_id) = (
+        dialog.source.clone(),
+        dialog.target,
+        dialog.extension_id.clone(),
+    );
+    match generate_code(state, &source, target, extension_id.as_deref()) {
         Ok(command) => {
             if let Some(dialog) = &mut state.codegen_dialog {
                 dialog.command = command;
@@ -2011,10 +2058,20 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             );
         }
         RequestMsg::CodegenLanguageChanged(language) => {
-            if let Some(target) = nyawit_formats::codegen::CodeTarget::first_of(&language) {
+            if let Some((ext_id, _)) = state
+                .active_codegen_choices()
+                .into_iter()
+                .find(|(_, label)| label == &language)
+            {
+                if let Some(dialog) = &mut state.codegen_dialog {
+                    dialog.extension_id = Some(ext_id);
+                }
+                regenerate_codegen(state);
+            } else if let Some(target) = nyawit_formats::codegen::CodeTarget::first_of(&language) {
                 state.chrome.codegen_target = Some(target);
                 if let Some(dialog) = &mut state.codegen_dialog {
                     dialog.target = target;
+                    dialog.extension_id = None;
                 }
                 regenerate_codegen(state);
             }
@@ -2023,6 +2080,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             state.chrome.codegen_target = Some(target);
             if let Some(dialog) = &mut state.codegen_dialog {
                 dialog.target = target;
+                dialog.extension_id = None;
             }
             regenerate_codegen(state);
         }

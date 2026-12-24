@@ -355,6 +355,105 @@ impl LoadedAuth {
     }
 }
 
+/// Expand `{{$ext.<name>}}` and `{{$ext.<name>:arg1,arg2}}` tokens using the
+/// active `dynamic-variable` WASM extensions. Tokens that no extension resolves
+/// stay literal. Zero overhead when `active` is empty or `text` contains no
+/// `{{$ext.` prefix.
+pub(crate) fn resolve_dynamic_var_extensions(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+) -> Result<(), String> {
+    if active.is_empty() {
+        return Ok(());
+    }
+    let has_token = model.url.contains("{{$ext.")
+        || model.headers.iter().any(|h| h.value.contains("{{$ext."))
+        || model.params.iter().any(|p| p.value.contains("{{$ext."))
+        || model.body.text.contains("{{$ext.")
+        || model.body.graphql_variables.contains("{{$ext.");
+    if !has_token {
+        return Ok(());
+    }
+    let mut variables = nyawit_extensions::Variables::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if env.var_secret(name)
+                || !env.var_enabled(name)
+                || nyawit_core::secrets::is_credential_name(name)
+            {
+                variables.mark_secret(name.clone());
+            } else {
+                variables.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let loaded: Vec<(String, std::sync::Arc<nyawit_extensions::ComponentDynamicVarExtension>)> =
+        active
+            .iter()
+            .filter_map(|(id, granted)| {
+                nyawit_extensions::load_dynamic_var_from_dir(extensions_dir, id, granted)
+                    .ok()
+                    .map(|ext| (id.clone(), ext))
+            })
+            .collect();
+    if loaded.is_empty() {
+        return Ok(());
+    }
+    let expand = |input: &str| -> String {
+        if !input.contains("{{$ext.") {
+            return input.to_owned();
+        }
+        let mut out = String::with_capacity(input.len());
+        let mut rest = input;
+        while let Some(start) = rest.find("{{$ext.") {
+            out.push_str(&rest[..start]);
+            let after_prefix = &rest[start + "{{$ext.".len()..];
+            let Some(end) = after_prefix.find("}}") else {
+                out.push_str(&rest[start..]);
+                return out;
+            };
+            let expr = &after_prefix[..end];
+            let (name, args): (&str, Vec<String>) = match expr.split_once(':') {
+                Some((n, raw_args)) => (
+                    n.trim(),
+                    raw_args
+                        .split(',')
+                        .map(|a| a.trim().to_owned())
+                        .filter(|a| !a.is_empty())
+                        .collect(),
+                ),
+                None => (expr.trim(), Vec::new()),
+            };
+            let resolved = loaded
+                .iter()
+                .find_map(|(_, ext)| ext.resolve_variable(name, &args, &variables).ok());
+            match resolved {
+                Some(val) => out.push_str(&val),
+                None => {
+                    out.push_str("{{$ext.");
+                    out.push_str(expr);
+                    out.push_str("}}");
+                }
+            }
+            rest = &after_prefix[end + 2..];
+        }
+        out.push_str(rest);
+        out
+    };
+    model.url = expand(&model.url);
+    for header in &mut model.headers {
+        header.value = expand(&header.value);
+    }
+    for param in &mut model.params {
+        param.value = expand(&param.value);
+    }
+    model.body.text = expand(&model.body.text);
+    model.body.graphql_variables = expand(&model.body.graphql_variables);
+    Ok(())
+}
+
 /// Sign `model` with every active, enabled, healthy, granted `auth`-capable
 /// extension installed on disk (both `0.1.x` core-WASM and `0.2.x` Component
 /// Model via `load_versioned_auth_from_dir`). Fail-closed: if any extension
@@ -901,6 +1000,16 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // Model, honouring Safe Mode). When no installed `nyawit.example-auth`
     // record exists yet, keep the legacy embedded opt-in flow intact.
     let extensions_dir = state.data_dir.join("extensions");
+    let active_dynvars = state.active_dynamic_var_extensions();
+    if let Err(error) = resolve_dynamic_var_extensions(
+        &extensions_dir,
+        &active_dynvars,
+        &mut model,
+        scoped_env.as_ref(),
+    ) {
+        fail_before_sending(state, error);
+        return Task::none();
+    }
     let auth_record = state
         .extension_ui
         .installed(nyawit_extensions::EXAMPLE_AUTH_ID)

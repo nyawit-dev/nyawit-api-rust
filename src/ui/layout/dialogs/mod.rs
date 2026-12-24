@@ -566,25 +566,39 @@ pub(super) fn codegen_modal(state: &AppState) -> Element<'_, Message> {
     // A plain text view shapes everything it shows: a huge export gets a
     // capped preview, while Copy still takes the whole snippet.
     let head = crate::services::format::head_capped(command, crate::consts::EXPORT_PREVIEW_BYTES);
-    let languages: Vec<&'static str> = nyawit_formats::codegen::CodeTarget::languages()
+    let ext_choices = state.active_codegen_choices();
+    let mut languages: Vec<String> = nyawit_formats::codegen::CodeTarget::languages()
         .into_iter()
-        .map(|(name, _)| name)
+        .map(|(name, _)| name.to_owned())
         .collect();
-    let picker = pick_list(
-        languages,
-        Some(dialog.target.language()),
-        |language: &str| Message::Request(RequestMsg::CodegenLanguageChanged(language.to_owned())),
-    )
+    languages.extend(ext_choices.iter().map(|(_, label)| label.clone()));
+    let selected_label = dialog
+        .extension_id
+        .as_deref()
+        .and_then(|id| {
+            ext_choices
+                .iter()
+                .find(|(choice_id, _)| choice_id == id)
+                .map(|(_, label)| label.clone())
+        })
+        .unwrap_or_else(|| dialog.target.language().to_owned());
+    let picker = pick_list(languages, Some(selected_label), |language: String| {
+        Message::Request(RequestMsg::CodegenLanguageChanged(language))
+    })
     .text_size(TEXT_SM)
     .padding([5, 10])
     .style(crate::ui::styles::pick_list)
-    .width(140);
+    .width(180);
     let mut controls = row![picker].spacing(SPACE_MD).align_y(Alignment::Center);
-    // Variant pills, only where Bruno offers more than one client.
-    let variants = nyawit_formats::codegen::CodeTarget::languages()
-        .into_iter()
-        .find(|(name, _)| *name == dialog.target.language())
-        .map_or(&[][..], |(_, targets)| targets);
+    // Variant pills, only for built-in languages with more than one client.
+    let variants = if dialog.extension_id.is_some() {
+        &[][..]
+    } else {
+        nyawit_formats::codegen::CodeTarget::languages()
+            .into_iter()
+            .find(|(name, _)| *name == dialog.target.language())
+            .map_or(&[][..], |(_, targets)| targets)
+    };
     if variants.len() > 1 {
         for target in variants {
             let active = *target == dialog.target;
