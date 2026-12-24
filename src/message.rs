@@ -371,6 +371,10 @@ pub enum SidebarMsg {
     ExtensionStoreToggled(String),
     /// Dismiss the Extensions panel notice line.
     ExtensionNoticeDismissed,
+    /// Official registry catalog fetched (or failed).
+    ExtensionCatalogReady(Result<Box<nyawit_extensions::Catalog>, String>),
+    /// Default extensions auto-downloaded on fresh install.
+    ExtensionDefaultsReady(Result<Box<(nyawit_extensions::Catalog, Vec<nyawit_extensions::Manifest>)>, String>),
     /// Delete the one history entry with this id.
     HistoryEntryDeleted(String),
     /// Delete history entries older than this many days.

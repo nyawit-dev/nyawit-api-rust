@@ -1,12 +1,11 @@
-//! Extensions for Nyawit API: manifests, permissions, discovery, built-in
-//! data extensions, and the sandboxed WASM host for `auth` extensions.
+//! Extensions for Nyawit API: manifests, permissions, discovery, the registry
+//! catalog, and the sandboxed WASM host for `auth` extensions.
 //!
 //! An extension is a folder with an `extension.toml` ([`Manifest`]) declaring
 //! its id, version, target `api-version`, [`ExtensionKind`], author,
 //! license, and the
 //! [`Permission`]s it asks for. [`scan_extensions`] discovers them on disk;
-//! [`builtin_extensions`] returns the themes/icons/snippets embedded in this
-//! crate. `auth` extensions additionally ship a core-WASM guest module that
+//! defaults are downloaded from the registry repository. `auth` extensions additionally ship a core-WASM guest module that
 //! [`AuthExtension`] runs under Wasmtime with no WASI, no file or network
 //! access, a fuel budget, and exactly one host import
 //! (`env.get_variable`, non-secret variables only).
@@ -33,11 +32,7 @@ pub mod scan;
 pub mod store;
 pub mod version;
 
-pub use builtin::{
-    BuiltinExtension, EXAMPLE_AUTH_ID, builtin_extension, builtin_extensions,
-    builtin_extensions_of_kind, catalog_extension, catalog_extensions, example_auth_extension,
-    example_auth_manifest, example_auth_wasm,
-};
+pub use builtin::{EXAMPLE_AUTH_ID, example_auth_extension, example_auth_manifest, example_auth_wasm};
 pub use error::{ExtensionError, Result};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
@@ -52,8 +47,9 @@ pub use manifest::{
     valid_extension_id, valid_license,
 };
 pub use registry::{
-    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, install_default_extensions,
-    install_package_bytes,
+    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, defaults_missing, download_and_install, fetch_official_catalog,
+    install_catalog_release, install_default_extensions, install_package_bytes,
+    parse_registry_catalog,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};

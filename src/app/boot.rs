@@ -223,6 +223,7 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
         crate::app::update::git_branch_task(state),
         crate::app::update::git_default_identity_task(),
         frame_task,
+        crate::app::update::extensions_defaults_task(state),
     ])
 }
 

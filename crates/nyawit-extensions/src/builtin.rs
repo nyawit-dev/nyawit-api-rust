@@ -1,26 +1,13 @@
-//! Extensions that ship inside the application: themes, an icon pack, and a
-//! snippet pack, embedded as JSON data files in this crate (`data/`), plus
-//! the sample `auth` guest (`examples/extensions/example-auth/`).
-//!
-//! [`catalog_extensions`] is the one list the application's Extensions
-//! page renders: the data built-ins and the example auth extension, each
-//! with the manifest the standard requires. The UI keeps no second,
-//! hand-written copy of ids, names, or permissions.
-//!
-//! Built-ins go through the same manifest validation as on-disk extensions,
-//! so a malformed data file fails loudly in tests instead of at runtime in
-//! front of a user.
-
-use serde::Deserialize;
+//! The example auth guest (`examples/extensions/example-auth/`),
+//! kept as the reference WASM guest. Extension catalog data does
+//! NOT live in this crate any more: themes, icons, snippets and
+//! every other default extension are downloaded from the
+//! `nyawit-extensions` registry repository (see [`crate::registry`]).
 
 use crate::error::Result;
 use crate::host::AuthExtension;
-use crate::manifest::{ExtensionKind, Manifest};
+use crate::manifest::Manifest;
 use crate::permission::Permission;
-
-const THEMES_JSON: &str = include_str!("../data/themes.json");
-const ICONS_JSON: &str = include_str!("../data/icons.json");
-const SNIPPETS_JSON: &str = include_str!("../data/snippets.json");
 
 /// The example auth extension's id, as declared in its manifest.
 pub const EXAMPLE_AUTH_ID: &str = "nyawit.example-auth";
@@ -29,63 +16,6 @@ const EXAMPLE_AUTH_MANIFEST: &str =
     include_str!("../examples/extensions/example-auth/extension.toml");
 const EXAMPLE_AUTH_WASM: &[u8] =
     include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
-
-/// One built-in extension: its manifest plus the kind-specific payload
-/// (theme colours, icon paths, snippet bodies, …) as JSON.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BuiltinExtension {
-    /// The validated manifest, same shape as an on-disk `extension.toml`.
-    pub manifest: Manifest,
-    /// Kind-specific data, interpreted by the surface that consumes it.
-    pub payload: serde_json::Value,
-}
-
-#[derive(Deserialize)]
-struct BuiltinFile {
-    manifest: Manifest,
-    payload: serde_json::Value,
-}
-
-fn parse_builtins(json: &str, source: &str) -> Vec<BuiltinExtension> {
-    let entries: Vec<BuiltinFile> = serde_json::from_str(json)
-        .unwrap_or_else(|e| panic!("embedded {source} is invalid JSON: {e}"));
-    entries
-        .into_iter()
-        .map(|entry| {
-            entry
-                .manifest
-                .validate()
-                .unwrap_or_else(|e| panic!("embedded {source} manifest is invalid: {e}"));
-            BuiltinExtension {
-                manifest: entry.manifest,
-                payload: entry.payload,
-            }
-        })
-        .collect()
-}
-
-/// Every built-in extension: themes first, then icons, then snippets.
-pub fn builtin_extensions() -> Vec<BuiltinExtension> {
-    let mut all = parse_builtins(THEMES_JSON, "data/themes.json");
-    all.extend(parse_builtins(ICONS_JSON, "data/icons.json"));
-    all.extend(parse_builtins(SNIPPETS_JSON, "data/snippets.json"));
-    all
-}
-
-/// The built-in extensions of one kind.
-pub fn builtin_extensions_of_kind(kind: ExtensionKind) -> Vec<BuiltinExtension> {
-    builtin_extensions()
-        .into_iter()
-        .filter(|extension| extension.manifest.kind == kind)
-        .collect()
-}
-
-/// Look up one built-in extension by id.
-pub fn builtin_extension(id: &str) -> Option<BuiltinExtension> {
-    builtin_extensions()
-        .into_iter()
-        .find(|extension| extension.manifest.id == id)
-}
 
 /// The example auth extension's manifest, parsed and validated from the
 /// same `extension.toml` a third-party author would ship.
@@ -133,24 +63,3 @@ pub fn example_auth_extension(granted: &[Permission]) -> Result<std::sync::Arc<A
     Ok(extension)
 }
 
-/// Every extension the application offers out of the box: the data
-/// built-ins ([`builtin_extensions`]) followed by the example auth
-/// extension. This is the single source for the Extensions catalog UI.
-pub fn catalog_extensions() -> Vec<BuiltinExtension> {
-    let mut all = builtin_extensions();
-    all.push(BuiltinExtension {
-        manifest: example_auth_manifest(),
-        payload: serde_json::json!({
-            "sample": true,
-            "entry": "example_auth.wasm",
-        }),
-    });
-    all
-}
-
-/// Look up one catalog extension (data built-in or example auth) by id.
-pub fn catalog_extension(id: &str) -> Option<BuiltinExtension> {
-    catalog_extensions()
-        .into_iter()
-        .find(|extension| extension.manifest.id == id)
-}

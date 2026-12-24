@@ -29,6 +29,7 @@ mod workspaces;
 pub(crate) use git::branch_task as git_branch_task;
 pub(crate) use git::default_identity_task as git_default_identity_task;
 pub(in crate::app) use sidebar::ensure_editor_open;
+pub(crate) use sidebar::extensions_defaults_task;
 pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
 pub(in crate::app) use workspaces::ask_bru_migration_if_needed;

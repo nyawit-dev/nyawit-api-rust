@@ -456,7 +456,7 @@ Bagian ini mengikat dan memperbarui bagian sebelumnya bila berbeda.
 ## 10. Store, pilih versi, dan siklus hidup lengkap
 
 Bagian ini memperluas §9.3/§9.7 dan mengikat bila berbeda. Contoh
-formatnya ada di `examples/extension-store/` (katalog schema v1
+formatnya ada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`, katalog schema v1
 JSON+TOML, shard per aplikasi, standar per aplikasi, README Markdown
 dengan preview SVG, dan `validate.py`); contoh itu bukan store live —
 paket dan tanda tangannya placeholder. Aturan normatifnya di
@@ -551,7 +551,7 @@ persis.
 
 ### 10.7 Tahapan
 
-Contoh format `examples/extension-store/` mendahului implementasi.
+Katalog resmi hidup di repo `nyawit-extensions`; aplikasi mengunduhnya dan ekstensi default otomatis diunduh saat pertama kali terpasang.
 Add Store, pemilih versi, dan siklus hidup §10.3–§10.6 adalah syarat
 marketplace publik bersama §9.8, bukan tambahan belakangan. Standar
 editor/launcher di contoh masih draf dan baru mengikat sesudah

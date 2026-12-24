@@ -43,7 +43,7 @@ rquickjs = "0.15"
 # The blocking HTTP client behind `bru.sendRequest` in scripts.
 # rustls-no-provider: provider-nya aws-lc yang sama dengan reqwest/tonic,
 # dipasang eksplisit di nyawit-script; feature "rustls" menarik ring.
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "json"] }
 
 # nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.

@@ -3343,6 +3343,7 @@ name = "nyawit-extensions"
 version = "0.9.0"
 dependencies = [
  "flate2",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -6076,6 +6077,7 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "ureq-proto",

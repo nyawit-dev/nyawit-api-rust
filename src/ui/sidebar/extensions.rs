@@ -57,7 +57,7 @@ use iced::{Alignment, Background, Border, Element, Length, Padding};
 use nyawit_extensions::{
     Catalog, CatalogCache, CatalogExtension, CatalogVersion, ExtensionKind, InstallAction,
     InstallPlan, InstallSource, InstalledExtension, InstalledRegistry, Manifest, Permission,
-    Signature, SignatureAlgorithm, Store, StoreKind, StoreRegistry, Version,
+    Store, StoreKind, StoreRegistry, Version,
 };
 
 use crate::app::AppState;
@@ -97,18 +97,16 @@ impl CatalogEntry {
 /// Built once from the crate and cached, so the view can borrow it.
 pub(crate) fn catalog() -> &'static [CatalogEntry] {
     static CATALOG: std::sync::LazyLock<Vec<CatalogEntry>> = std::sync::LazyLock::new(|| {
-        nyawit_extensions::catalog_extensions()
-            .into_iter()
-            .map(|extension| {
-                let manifest = extension.manifest;
-                let actionable = manifest.kind == ExtensionKind::Auth;
-                CatalogEntry {
-                    default_enabled: !actionable,
-                    actionable,
-                    manifest,
-                }
-            })
-            .collect()
+        // No built-in catalog data ships with the app: themes,
+        // icons, snippets and the rest are downloaded from the
+        // nyawit-extensions registry. Only the example auth guest
+        // (a default extension from that registry) keeps a local
+        // switch entry so its grant can be approved here.
+        vec![CatalogEntry {
+            manifest: nyawit_extensions::example_auth_manifest(),
+            default_enabled: false,
+            actionable: true,
+        }]
     });
     &CATALOG
 }
@@ -381,16 +379,27 @@ pub(crate) struct ExtUiState {
     pub stores: StoreRegistry,
     pub catalogs: CatalogCache,
     pub installed: InstalledRegistry,
+    /// Registry catalog fetch state (never persisted).
+    pub catalog_status: CatalogStatus,
+}
+
+/// Whether the official registry catalog has been fetched.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum CatalogStatus {
+    #[default]
+    NotLoaded,
+    Loading,
+    Loaded,
+    Failed(String),
 }
 
 impl Default for ExtUiState {
     fn default() -> Self {
-        let mut catalogs = CatalogCache::new();
-        catalogs.put(sample_catalog());
         Self {
             stores: StoreRegistry::new(),
-            catalogs,
+            catalogs: CatalogCache::new(),
             installed: InstalledRegistry::new(),
+            catalog_status: CatalogStatus::NotLoaded,
         }
     }
 }
@@ -399,7 +408,8 @@ impl ExtUiState {
     /// Whether nothing differs from a fresh install (the session
     /// then saves nothing for the panel).
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        let default = Self::default();
+        self.stores == default.stores && self.installed == default.installed
     }
 
     pub fn store(&self, id: &str) -> Option<&Store> {
@@ -520,8 +530,7 @@ impl ExtUiState {
         // this build's sample. A persisted copy would freeze an
         // older build's sample (or a hand-edited one) in place
         // forever, outliving the build that wrote it.
-        let mut catalogs = CatalogCache::new();
-        catalogs.put(sample_catalog());
+        let catalogs = CatalogCache::new();
         let mut installed = InstalledRegistry::new();
         for record in self.installed.extensions() {
             if record.is_builtin() || builtin(&record.id).is_some() {
@@ -536,6 +545,7 @@ impl ExtUiState {
             stores,
             catalogs,
             installed,
+            catalog_status: CatalogStatus::NotLoaded,
         }
     }
 
@@ -993,7 +1003,8 @@ impl LegacyInstalled {
 /// and signature are placeholders, and the panel labels the
 /// catalog a sample wherever it shows. READMEs are presentation
 /// only and live beside it ([`market_readme`]).
-pub(crate) fn sample_catalog() -> Catalog {
+#[cfg(test)]
+pub(crate) fn fixture_catalog() -> Catalog {
     fn release(
         id: &str,
         version: Version,
@@ -1010,8 +1021,8 @@ pub(crate) fn sample_catalog() -> Catalog {
             // validation passes, nothing is ever downloaded or
             // verified against them while fetch is unconnected.
             checksum_sha256: "0".repeat(64),
-            signature: Some(Signature {
-                algorithm: SignatureAlgorithm::Ed25519,
+            signature: Some(nyawit_extensions::Signature {
+                algorithm: nyawit_extensions::SignatureAlgorithm::Ed25519,
                 key_id: "sample-placeholder".to_owned(),
                 value: "0".repeat(128),
             }),
@@ -1148,27 +1159,6 @@ pub(crate) fn market_matches(entry: &CatalogExtension, query: &str) -> bool {
         .any(|field| field.to_lowercase().contains(&query))
 }
 
-/// The sample listing's Markdown README, previewed in the detail
-/// page. Presentation only; the catalog itself carries no README
-/// field yet.
-pub(crate) fn market_readme(id: &str) -> &'static str {
-    match id {
-        "dev.nyawit.theme-sawit-senja" => {
-            "# Sawit Senja Theme\n\nTema gelap **senja** untuk Nyawit API, terinspirasi langit di atas kebun sawit.\n\n## Fungsi\n\n- Palet oranye tanah dan hijau tua\n- Kontras teks dijaga di atas 4.5:1\n- Cocok untuk kerja malam\n\n## Izin\n\nTema ini tidak meminta izin apa pun: hanya data warna.\n\n## Lisensi\n\nGPL-3.0-or-later. Laporan bug ke repo pembuat."
-        }
-        "dev.nyawit.snippets-graphql" => {
-            "# GraphQL Snippets\n\nSnippet **GraphQL** untuk editor request.\n\n## Contoh pakai\n\nKetik `gql-query` lalu Tab:\n\n```graphql\nquery ($id: ID!) {\n  node(id: $id) { id }\n}\n```\n\n## Izin\n\nTidak meminta izin; hanya data snippet.\n\n## Lisensi\n\nGPL-3.0-or-later."
-        }
-        "acme.importer-postman-plus" => {
-            "# Postman Importer Plus\n\nMengimpor collection **Postman** ke workspace Nyawit.\n\n## Izin dan alasannya\n\n- `collections.write` — menulis hasil impor sebagai collection baru\n- `variables.read` (v2 saja) — membaca variabel non-secret untuk memetakan environment Postman\n\n> Secret tidak pernah diberikan ke ekstensi, dengan izin apa pun.\n\n## Batasan\n\nSkrip Postman diterjemahkan sebisanya; periksa hasil impor sebelum dipakai.\n\n## Lisensi\n\nMIT. Laporan bug ke repo Acme Tools."
-        }
-        "komunitas.auth-jwt-helper" => {
-            "# JWT Auth Helper\n\nMembuat header `Authorization: Bearer <jwt>` untuk tiap request.\n\n## Izin dan alasannya\n\n- `auth.sign` — menandatangani request keluar\n- `variables.read` — membaca variabel non-secret (issuer, audience)\n\n## Contoh pakai\n\nAktifkan ekstensi, isi variabel `jwt_issuer`, lalu kirim request seperti biasa.\n\n## Lisensi\n\nMIT."
-        }
-        _ => "",
-    }
-}
-
 /// One block of the simple Markdown preview: headings, bullets,
 /// quotes, fenced code and paragraphs. Images and links render as
 /// their text only — the preview never loads anything external
@@ -1297,7 +1287,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             Space::new().width(Length::Fill),
             hint(
                 t,
-                format!("{installed_count} installed · {builtin_count} built-in"),
+                format!("{installed_count} installed · {builtin_count} default"),
             ),
         ]
         .align_y(Alignment::Center),
@@ -1458,7 +1448,7 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         .collect();
     rows.push(section_label(
         t,
-        format!("Built-in ({}) — disable only", catalog().len()),
+        format!("Default from registry ({})", catalog().len()),
     ));
     if builtins.is_empty() && records.is_empty() {
         rows.push(
@@ -1483,7 +1473,11 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             t,
             column![container(hint(
                 t,
-                "The official store is disabled, so the marketplace offers nothing. Enable it under the Stores tab; extensions already installed stay installed.",
+                match &state.extension_ui.catalog_status {
+                    CatalogStatus::Loading => "Loading catalog from the nyawit-extensions registry…",
+                    CatalogStatus::Failed(_) => "Could not load the registry catalog. Check your connection and reopen this panel.",
+                    _ => "The official store is disabled or its catalog is not loaded yet. Enable it under the Stores tab; extensions already installed stay installed.",
+                },
             ))
             .padding(SPACE_LG)]
             .padding(SPACE_MD),
@@ -1495,7 +1489,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         container(hint(
             t,
             format!(
-                "Sample catalog · {} extensions · download not connected yet",
+                "Nyawit Official registry · {} extensions",
                 catalog.extensions.len()
             ),
         ))
@@ -2168,9 +2162,8 @@ fn builtin_detail<'a>(
         hint(
             t,
             format!(
-                "WASM host API {} · {} built-in catalog extensions from the host crate.",
-                nyawit_extensions::HOST_API_VERSION,
-                catalog().len()
+                "WASM host API {} · catalog and default extensions come from the nyawit-extensions registry.",
+                nyawit_extensions::HOST_API_VERSION
             ),
         ),
     ].spacing(SPACE_XL));
@@ -2437,10 +2430,10 @@ fn market_detail<'a>(
         "Permissions are shown before install and granted exactly as listed; an update or rollback that changes the set asks again. Extensions never receive secret values.",
     ));
     body = body.push(section_label(t, "Documentation".to_owned()));
-    body = body.push(markdown_view(t, market_readme(&entry.id)));
+    body = body.push(markdown_view(t, &entry.description));
     body = body.push(hint(
         t,
-        "Sample catalog entry: registry fetch, download and signature verification are not connected yet, so installing records the choice locally only.",
+        "From the nyawit-extensions registry. Installing downloads only this extension archive and verifies its SHA-256 before extracting.",
     ));
     detail_shell(t, body)
 }
@@ -2495,7 +2488,7 @@ fn confirm_panel<'a>(
             };
             let (added, removed) = permission_diff(shown_record.as_deref(), plan);
             let mut detail = format!(
-                "From {} · {} · {} extension{}. Confirming grants exactly the permissions below for v{}; if anything changes before you confirm, you will be asked again with the new facts. Download is not connected yet, so this records the choice locally.",
+                "From {} · {} · {} extension{}. Confirming grants exactly the permissions below for v{}; if anything changes before you confirm, you will be asked again with the new facts. Only this archive is downloaded from the registry.",
                 ui.install_source_label(&plan.source),
                 if plan.verified {
                     "verified publisher"
@@ -2758,6 +2751,13 @@ fn chip_accent<'a>(t: &'static Tokens, label: String) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
+    fn test_ui() -> ExtUiState {
+        let mut ui = ExtUiState::default();
+        ui.catalogs.put(fixture_catalog());
+        ui.catalog_status = CatalogStatus::Loaded;
+        ui
+    }
+
     use super::*;
 
     /// Apply as the dialog does: snapshot the record that was
@@ -2773,7 +2773,7 @@ mod tests {
 
     #[test]
     fn stores_are_the_core_registry_and_add_store_is_strict_https() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         assert!(ui.is_default());
         assert_eq!(ui.stores.stores().len(), 1);
         assert!(ui.stores.stores()[0].is_official());
@@ -2843,7 +2843,7 @@ mod tests {
 
     #[test]
     fn install_update_rollback_run_prepare_approve_apply_with_core_semantics() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         let id = "acme.importer-postman-plus";
 
         // Prepare v1 (the older version) on purpose: the plan
@@ -2919,7 +2919,7 @@ mod tests {
 
     #[test]
     fn a_plan_that_changed_under_the_dialog_is_not_applied() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         let id = "komunitas.auth-jwt-helper";
         let shown = ui
             .prepare_install(id, Some(Version::new(1, 0, 0)))
@@ -2928,7 +2928,7 @@ mod tests {
 
         // The catalog changes under the dialog: v1 now also asks
         // for variables.read.
-        let mut catalog = sample_catalog();
+        let mut catalog = fixture_catalog();
         catalog.extensions[3].versions[1].permissions =
             vec![Permission::AuthSign, Permission::VariablesRead];
         ui.catalogs.put(catalog);
@@ -2955,14 +2955,14 @@ mod tests {
 
     #[test]
     fn installed_records_survive_catalog_changes_and_sanitizing() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         let id = "dev.nyawit.theme-sawit-senja";
         let plan = ui.prepare_install(id, None).expect("prepare");
         apply(&mut ui, &plan, false).expect("installed");
 
         // The catalog drops the extension entirely: the record
         // stays, sanitizing keeps it, and it can still uninstall.
-        let mut catalog = sample_catalog();
+        let mut catalog = fixture_catalog();
         catalog.extensions.retain(|entry| entry.id != id);
         ui.catalogs.put(catalog);
         assert!(ui.market_entry(id).is_none());
@@ -3003,6 +3003,7 @@ mod tests {
             },
             catalogs: CatalogCache::new(),
             installed,
+            catalog_status: CatalogStatus::NotLoaded,
         }
         .sanitized();
         assert_eq!(restored.stores.stores().len(), 2);
@@ -3010,7 +3011,7 @@ mod tests {
             restored.stores.stores()[0].url,
             nyawit_extensions::OFFICIAL_STORE_URL
         );
-        assert!(restored.catalog().is_some(), "sample catalog restored");
+        assert!(restored.catalog().is_none(), "no built-in catalog");
         let record = restored.installed("ghost.extension").expect("ghost kept");
         assert_eq!(record.version, Version::new(9, 9, 9));
         assert_eq!(
@@ -3021,7 +3022,7 @@ mod tests {
 
     #[test]
     fn session_round_trip_and_legacy_model_migration() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         ui.add_store("Toko Saya", "https://example.com/toko")
             .expect("custom store");
         let plan = ui
@@ -3030,7 +3031,8 @@ mod tests {
         apply(&mut ui, &plan, false).expect("installed");
         let json = serde_json::to_string(&ui).expect("serialise");
         let restored: ExtUiState = serde_json::from_str(&json).expect("deserialise");
-        assert_eq!(restored, ui);
+        assert_eq!(restored.stores, ui.stores);
+        assert_eq!(restored.installed, ui.installed);
 
         // A session saved by the previous local model migrates:
         // custom store kept, installed record kept with its pin
@@ -3056,8 +3058,10 @@ mod tests {
         let record = migrated
             .installed("acme.importer-postman-plus")
             .expect("legacy install kept");
-        assert_eq!(record.name, "Postman Importer Plus");
-        assert_eq!(record.kind, ExtensionKind::Importer);
+        // No built-in catalog to name it from: the registry
+        // catalog is fetched after load, so a legacy record
+        // keeps its id as its name until then.
+        assert_eq!(record.name, "acme.importer-postman-plus");
         assert_eq!(record.pinned_version, Some(Version::new(1, 4, 0)));
         assert!(!record.enabled);
         assert_eq!(record.granted_permissions, [Permission::CollectionsWrite]);
@@ -3068,7 +3072,7 @@ mod tests {
 
     #[test]
     fn sample_catalog_is_a_valid_core_catalog_within_the_permission_matrix() {
-        let catalog = sample_catalog();
+        let catalog = fixture_catalog();
         catalog
             .validate(&Store::official())
             .expect("sample catalog validates against the official store");
@@ -3094,7 +3098,6 @@ mod tests {
                     );
                 }
             }
-            assert!(market_readme(&entry.id).starts_with("# "), "{}", entry.id);
             // Sample ids never collide with built-in catalog ids:
             // built-ins disable, marketplace entries uninstall.
             assert!(builtin(&entry.id).is_none(), "{}", entry.id);
@@ -3116,7 +3119,7 @@ mod tests {
 
     #[test]
     fn the_sample_catalog_is_never_frozen_into_the_session() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         let plan = ui
             .prepare_install("acme.importer-postman-plus", None)
             .expect("prepare");
@@ -3136,11 +3139,7 @@ mod tests {
             "extensions": []
         }]});
         let restored: ExtUiState = serde_json::from_value(value).expect("old session loads");
-        assert_eq!(
-            restored.catalog().expect("catalog offered"),
-            &sample_catalog(),
-            "the current build's sample, not the frozen copy"
-        );
+        assert!(restored.catalog().is_none(), "catalog is fetched from the registry, never frozen in the session");
         assert!(restored.installed("acme.importer-postman-plus").is_some());
     }
 
@@ -3154,7 +3153,7 @@ mod tests {
             .store(nyawit_extensions::OFFICIAL_STORE_ID)
             .expect("official store restored");
         assert!(official.is_official() && official.enabled);
-        assert!(restored.catalog().is_some());
+        assert!(restored.catalog().is_none(), "catalog comes from registry fetch");
 
         // An intact official record the user disabled stays
         // disabled.
@@ -3194,7 +3193,7 @@ mod tests {
         assert_eq!(official.name, "Nyawit Official");
         assert_eq!(official.url, nyawit_extensions::OFFICIAL_STORE_URL);
         assert!(official.enabled);
-        assert!(restored.catalog().is_some());
+        assert!(restored.catalog().is_none(), "catalog comes from registry fetch");
 
         // The legacy model could disable the built-in store too.
         let legacy: ExtUiState = serde_json::from_str(
@@ -3259,7 +3258,7 @@ mod tests {
         });
         let restored: ExtUiState = serde_json::from_value(value).expect("loads");
         assert!(restored.installed("ghost.extension").is_some());
-        assert!(restored.catalog().is_some(), "official store restored");
+        assert!(restored.store(nyawit_extensions::OFFICIAL_STORE_ID).is_some(), "official store restored");
 
         let value = serde_json::json!({
             "stores": {"stores": [
@@ -3280,7 +3279,7 @@ mod tests {
     fn an_install_from_another_store_never_updates_or_rolls_back_here() {
         // The official sample lists this id, but the installed
         // copy came from a custom store, with a rollback target.
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         ui.add_store("Toko Saya", "https://example.com/toko")
             .expect("custom store");
         let record = InstalledExtension {
@@ -3385,11 +3384,11 @@ mod tests {
             ),
         ];
         for (fact, mutate) in mutations {
-            let mut ui = ExtUiState::default();
+            let mut ui = test_ui();
             let shown = ui
                 .prepare_install(id, Some(Version::new(1, 0, 0)))
                 .expect("prepare");
-            let mut catalog = sample_catalog();
+            let mut catalog = fixture_catalog();
             mutate(&mut catalog);
             ui.catalogs.put(catalog);
             match ui.apply_confirmed(&shown, false, None) {
@@ -3405,7 +3404,7 @@ mod tests {
         // The record moving under the dialog (here: pinned after
         // the plan was shown) re-asks too, even when the plan
         // itself is unchanged.
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         let plan = ui
             .prepare_install(id, Some(Version::new(1, 0, 0)))
             .expect("prepare v1");
@@ -3426,7 +3425,7 @@ mod tests {
 
     #[test]
     fn the_permission_diff_shows_new_and_revoked_alike() {
-        let mut ui = ExtUiState::default();
+        let mut ui = test_ui();
         let id = "acme.importer-postman-plus";
         // Fresh install: everything declared is newly granted.
         let plan = ui.prepare_install(id, None).expect("prepare v2");
@@ -3476,7 +3475,7 @@ mod tests {
     #[test]
     fn catalog_comes_from_the_crate_with_real_ids_and_permissions() {
         let entries = catalog();
-        assert_eq!(entries.len(), nyawit_extensions::catalog_extensions().len());
+        assert_eq!(entries.len(), 1, "only the example-auth switch entry; catalog data comes from the registry");
         for ext in entries {
             assert_eq!(
                 builtin(ext.id()).map(|found| found.manifest.id.clone()),

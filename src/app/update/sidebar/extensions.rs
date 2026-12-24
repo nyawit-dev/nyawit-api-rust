@@ -20,8 +20,107 @@
 //! approval or choice leaks from one extension to the next.
 
 use crate::app::AppState;
-use crate::message::SidebarMsg;
+use crate::message::{Message, SidebarMsg};
 use crate::ui::sidebar::extensions::{self as ext_ui, ApplyRefused, ExtConfirm, ExtTab};
+
+
+/// Fetch the official registry catalog if not loaded yet.
+pub(super) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
+    use crate::ui::sidebar::extensions::CatalogStatus;
+    if state.extension_ui.catalog().is_some()
+        || state.extension_ui.catalog_status == CatalogStatus::Loading
+    {
+        return iced::Task::none();
+    }
+    state.extension_ui.catalog_status = CatalogStatus::Loading;
+    iced::Task::perform(
+        async {
+            tokio::task::spawn_blocking(|| {
+                nyawit_extensions::fetch_official_catalog()
+                    .map(Box::new)
+                    .map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+        },
+        |result| Message::Sidebar(SidebarMsg::ExtensionCatalogReady(result)),
+    )
+}
+
+/// Fresh install: auto-download default extensions from the
+/// registry repository and fetch its catalog.
+pub(crate) fn defaults_task(state: &AppState) -> iced::Task<Message> {
+    let dir = state.data_dir.join("extensions");
+    if !nyawit_extensions::defaults_missing(&dir) {
+        return iced::Task::none();
+    }
+    iced::Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let manifests = nyawit_extensions::install_default_extensions(&dir)
+                    .map_err(|e| e.to_string())?;
+                let catalog = nyawit_extensions::fetch_official_catalog()
+                    .map_err(|e| e.to_string())?;
+                Ok(Box::new((catalog, manifests)))
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+        },
+        |result| Message::Sidebar(SidebarMsg::ExtensionDefaultsReady(result)),
+    )
+}
+
+fn catalog_ready(state: &mut AppState, result: Result<Box<nyawit_extensions::Catalog>, String>) {
+    use crate::ui::sidebar::extensions::CatalogStatus;
+    match result {
+        Ok(catalog) => {
+            state.extension_ui.catalogs.put(*catalog);
+            state.extension_ui.catalog_status = CatalogStatus::Loaded;
+        }
+        Err(error) => {
+            state.extension_ui.catalog_status = CatalogStatus::Failed(error.clone());
+            notice(state, format!("Could not load the extension registry catalog: {error}"));
+        }
+    }
+}
+
+fn defaults_ready(
+    state: &mut AppState,
+    result: Result<Box<(nyawit_extensions::Catalog, Vec<nyawit_extensions::Manifest>)>, String>,
+) {
+    match result {
+        Ok(boxed) => {
+            let (catalog, manifests) = *boxed;
+            for manifest in &manifests {
+                if state.extension_ui.installed(&manifest.id).is_none() {
+                    let record = nyawit_extensions::InstalledExtension {
+                        id: manifest.id.clone(),
+                        name: manifest.name.clone(),
+                        kind: manifest.kind,
+                        version: nyawit_extensions::Version::parse(&manifest.version).unwrap_or(nyawit_extensions::Version::new(0,1,0)),
+                        source: nyawit_extensions::InstallSource::Store {
+                            store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+                            store_kind: nyawit_extensions::StoreKind::Official,
+                        },
+                        enabled: true,
+                        granted_permissions: manifest.permissions.clone(),
+                        pinned_version: None,
+                        previous_version: None,
+                        checksum_sha256: None,
+                        installed_at_unix: None,
+                    };
+                    let _ = state.extension_ui.installed.register(record);
+                }
+            }
+            catalog_ready(state, Ok(Box::new(catalog)));
+            notice(state, "Default extensions downloaded from the nyawit-extensions registry.".to_owned());
+        }
+        Err(error) => notice(
+            state,
+            format!("Could not download default extensions from the registry: {error}"),
+        ),
+    }
+}
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
     // Confirmations are exclusive (see the module note): refuse
@@ -50,6 +149,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         return;
     }
     match msg {
+        SidebarMsg::ExtensionCatalogReady(result) => catalog_ready(state, result),
+        SidebarMsg::ExtensionDefaultsReady(result) => defaults_ready(state, result),
         SidebarMsg::ExtensionTabChanged(tab) => {
             state.sidebar.extension_tab = tab;
             // A confirmation belongs to the section that asked for
@@ -393,6 +494,17 @@ fn confirm(state: &mut AppState) {
                 .apply_confirmed(&plan, rollback, shown_record.as_deref())
             {
                 Ok(version) => {
+                    // Download only the chosen archive from the
+                    // registry, checksum-verified before extract.
+                    {
+                        let dir = state.data_dir.join("extensions");
+                        let (id, url, sha) = (plan.id.clone(), plan.download_url.clone(), plan.checksum_sha256.clone());
+                        std::thread::spawn(move || {
+                            if let Err(error) = nyawit_extensions::download_and_install(&dir, &id, &url, &sha) {
+                                log::warn!("extension download {id}: {error}");
+                            }
+                        });
+                    }
                     state.sidebar.extension_version_choice = None;
                     if action == nyawit_extensions::InstallAction::Install {
                         state.sidebar.extension_tab = ExtTab::Installed;
@@ -566,7 +678,9 @@ mod tests {
 
     fn app() -> (AppState, crate::test_support::TempDir) {
         let dir = crate::test_support::TempDir::new("extensions");
-        (crate::app::boot::load(dir.path().to_path_buf()), dir)
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.extension_ui.catalogs.put(ext_ui::fixture_catalog());
+        (state, dir)
     }
 
     const IMPORTER: &str = "acme.importer-postman-plus";

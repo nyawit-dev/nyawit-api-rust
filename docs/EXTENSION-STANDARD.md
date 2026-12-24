@@ -477,7 +477,7 @@ Bagian ini mengikat sejak standar v0.1 lanjutan (keputusan Tuan
 ## 21. Store, pilih versi, install, dan siklus hidup
 
 Bagian ini mengikat dan memperbarui §12/§16–§20 bila berbeda. Contoh
-format katalognya ada di `examples/extension-store/` (schema v1);
+format katalognya ada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`);
 contoh itu bukan store live dan paket/tanda tangannya placeholder.
 
 ### 21.1 Add Store

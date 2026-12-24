@@ -13,6 +13,7 @@ use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 
 pub(in crate::app) use collection_menu::refresh_collection_files;
+pub(crate) use extensions::defaults_task as extensions_defaults_task;
 pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use environments::save as save_environment;
 pub(in crate::app) use tree::finish_rename;
@@ -53,7 +54,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionStoreRemoveAsked(_)
         | SidebarMsg::ExtensionStoreToggled(_)
         | SidebarMsg::ExtensionDetailClosed
-        | SidebarMsg::ExtensionNoticeDismissed => extensions::handle(state, msg),
+        | SidebarMsg::ExtensionNoticeDismissed
+        | SidebarMsg::ExtensionCatalogReady(_)
+        | SidebarMsg::ExtensionDefaultsReady(_) => extensions::handle(state, msg),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
         SidebarMsg::HistoryPruned(days) => history::prune(state, days),
         SidebarMsg::DeleteAsked(_)
@@ -162,6 +165,7 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     }
     let refresh_git = panel == SidebarPanel::Git;
     let environments = panel == SidebarPanel::Environments;
+    let extensions_panel = panel == SidebarPanel::Extensions;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
     if environments {
@@ -171,6 +175,8 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     }
     if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
+    } else if extensions_panel {
+        extensions::fetch_catalog_task(state)
     } else {
         Task::none()
     }

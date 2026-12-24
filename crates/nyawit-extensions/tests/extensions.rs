@@ -1,4 +1,4 @@
-//! Manifest, permission, scan, built-in, and WASM-host behaviour.
+//! Manifest, permission, scan, registry, and WASM-host behaviour.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::str::FromStr;
 use nyawit_extensions::{
     AuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind, MAX_MODULE_BYTES,
     MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest, SignResponse, Variables,
-    builtin_extensions, builtin_extensions_of_kind, catalog_extensions, example_auth_extension,
+    example_auth_extension,
     example_auth_manifest, redact_sign_request, scan_extensions, scrub_secret, valid_extension_id,
     validate_sign_response,
 };
@@ -217,49 +217,6 @@ fn scan_finds_extensions_and_reports_broken_ones() {
     assert!(single.errors.is_empty());
 
     let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn builtin_extensions_cover_theme_icons_snippet() {
-    let builtins = builtin_extensions();
-    assert!(!builtins.is_empty());
-    let mut ids: Vec<&str> = builtins
-        .iter()
-        .map(|extension| extension.manifest.id.as_str())
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), builtins.len(), "builtin ids must be unique");
-
-    for kind in [
-        ExtensionKind::Theme,
-        ExtensionKind::Icons,
-        ExtensionKind::Snippets,
-    ] {
-        let of_kind = builtin_extensions_of_kind(kind);
-        assert!(!of_kind.is_empty(), "no builtin {kind:?}");
-        for extension in of_kind {
-            extension
-                .manifest
-                .validate()
-                .expect("builtin manifest valid");
-            assert!(extension.payload.is_object());
-        }
-    }
-    let theme = &builtin_extensions_of_kind(ExtensionKind::Theme)[0];
-    assert!(theme.payload["colors"]["primary"].is_string());
-    let icons = &builtin_extensions_of_kind(ExtensionKind::Icons)[0];
-    assert!(
-        icons.payload["icons"]
-            .as_array()
-            .is_some_and(|i| !i.is_empty())
-    );
-    let snippets = &builtin_extensions_of_kind(ExtensionKind::Snippets)[0];
-    assert!(
-        snippets.payload["snippets"]
-            .as_array()
-            .is_some_and(|s| !s.is_empty())
-    );
 }
 
 fn sign_request() -> SignRequest {
@@ -583,33 +540,14 @@ fn example_auth_matches_the_standard_and_the_catalog_is_one_source() {
     let license = include_str!("../examples/extensions/example-auth/LICENSE");
     assert!(license.contains("MIT License"), "{license}");
 
-    // The catalog is the data built-ins plus the example, ids unique.
-    let catalog = catalog_extensions();
-    assert_eq!(catalog.len(), builtin_extensions().len() + 1);
-    let mut ids: Vec<&str> = catalog.iter().map(|e| e.manifest.id.as_str()).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), catalog.len());
-    assert!(ids.contains(&EXAMPLE_AUTH_ID));
-    for extension in &catalog {
-        extension
-            .manifest
-            .validate()
-            .expect("catalog manifest valid");
-        assert!(!extension.manifest.author.is_empty());
-        assert!(!extension.manifest.license.is_empty());
-    }
 }
 
 #[test]
 fn only_auth_manifests_load_and_modules_are_bounded() {
     // A data-kind manifest cannot be loaded as a signing guest, grant
     // or no grant.
-    let theme = builtin_extensions_of_kind(ExtensionKind::Theme)
-        .into_iter()
-        .next()
-        .expect("a builtin theme")
-        .manifest;
+    let theme = Manifest::from_toml(&manifest_toml("").replace("kind = \"snippets\"", "kind = \"theme\""))
+        .expect("theme manifest");
     assert!(matches!(
         AuthExtension::from_manifest_and_wasm(theme, EXAMPLE_WASM, &Permission::ALL),
         Err(ExtensionError::WrongKind {
