@@ -2955,12 +2955,23 @@ fn installed_row<'a>(
         ));
     }
     if record.kind == nyawit_extensions::ExtensionKind::Theme && record.enabled && !safe_mode {
-        chips.push(pill_tinted(
-            "In Appearance".to_owned(),
-            t.surface,
-            t.text_muted,
-            Some(t.border),
-        ));
+        let is_active = crate::ui::theme::Palette::extension_theme_id().as_deref()
+            == Some(record.id.as_str());
+        if is_active {
+            chips.push(pill_tinted(
+                "Active".to_owned(),
+                t.accent_soft,
+                t.accent_text,
+                Some(t.accent_fill),
+            ));
+        } else {
+            chips.push(pill_tinted(
+                "In Appearance".to_owned(),
+                t.surface,
+                t.text_muted,
+                Some(t.border),
+            ));
+        }
     }
     if !chips.is_empty() {
         lines = lines.push(row(chips).spacing(SPACE_XS).align_y(Alignment::Center));

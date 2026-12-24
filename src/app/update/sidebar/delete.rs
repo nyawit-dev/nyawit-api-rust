@@ -238,6 +238,11 @@ fn delete_file(state: &mut AppState, id: &str) {
 }
 
 fn delete_folder(state: &mut AppState, id: &str) {
+    if let Some(collection_id) = workspace::root_collection_of(&state.groups, id)
+        && crate::app::boot::bru_file_op_blocked(state, &collection_id)
+    {
+        return;
+    }
     // Deleting a folder never opened loads its subtree first, or the
     // scoped save would leave its files behind to resurrect it.
     crate::app::lazy::ensure_subtree(state, id);
@@ -262,6 +267,9 @@ fn delete_folder(state: &mut AppState, id: &str) {
 }
 
 fn delete_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Message> {
+    if crate::app::boot::bru_file_op_blocked(state, collection_id) {
+        return Task::none();
+    }
     // Undo restores the deleted request: it must be whole, not a stub.
     crate::app::lazy::load_request(state, id);
     let Some(requests) = state.requests.get_mut(collection_id) else {
@@ -286,6 +294,16 @@ fn delete_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<M
 }
 
 fn delete_environment(state: &mut AppState, id: &str) -> Task<Message> {
+    if let Some(owner) = state.folder_environments.get(id).cloned()
+        && let Some(collection_id) = state
+            .folder_collections
+            .iter()
+            .find(|(_, root)| **root == owner)
+            .map(|(cid, _)| cid.clone())
+        && crate::app::boot::bru_file_op_blocked(state, &collection_id)
+    {
+        return Task::none();
+    }
     let Some(index) = state.environments.iter().position(|e| e.id == id) else {
         return Task::none();
     };

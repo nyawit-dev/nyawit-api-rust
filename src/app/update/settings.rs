@@ -12,6 +12,13 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::PageSelected(page) => {
             state.settings_page = Some(page);
             state.keybinding_capture = None;
+            state.chrome.open_menu = None;
+            state.sidebar.context_menu = None;
+            state.sidebar.extension_notice = None;
+            state.version_panel_open = false;
+            state.notifications_panel_open = false;
+            state.git.branch_popup_open = false;
+            state.palette_open = false;
         }
         SettingsMsg::Closed => {
             state.settings_page = None;
@@ -112,7 +119,10 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::AlwaysOpenNewTabToggled => {
             state.always_open_new_tab = !state.always_open_new_tab;
         }
-        SettingsMsg::ZoomSelected(scale) => state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM),
+        SettingsMsg::ZoomSelected(scale) => {
+            state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM);
+            state.chrome.open_menu = None;
+        }
         SettingsMsg::DefaultTimeoutChanged(v) => {
             state.default_timeout_ms = v.trim().parse().unwrap_or(0);
             state.default_timeout_text = v;

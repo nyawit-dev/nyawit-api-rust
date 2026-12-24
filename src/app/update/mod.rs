@@ -1215,4 +1215,52 @@ mod notification_tests {
         );
         assert!(state.sidebar.env_compare_picker.is_none());
     }
+
+    #[test]
+    fn settings_gear_and_escape_clear_open_popovers_and_menus() {
+        use crate::message::{MenuId, SettingsMsg, SidebarMsg};
+
+        let dir = crate::test_support::TempDir::new("gui-fixes-smoke");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+
+        // Escape / CancelRename closes dropdowns and popovers.
+        state.chrome.open_menu = Some(MenuId::Workspace);
+        state.version_panel_open = true;
+        state.notifications_panel_open = true;
+        state.git.branch_popup_open = true;
+        let _ = update(&mut state, Message::Sidebar(SidebarMsg::CancelRename));
+        assert!(state.chrome.open_menu.is_none());
+        assert!(!state.version_panel_open);
+        assert!(!state.notifications_panel_open);
+        assert!(!state.git.branch_popup_open);
+
+        // Gear Settings clears transient chrome & extension notices so Settings is visible.
+        state.chrome.open_menu = Some(MenuId::Environment);
+        state.version_panel_open = true;
+        state.notifications_panel_open = true;
+        state.palette_open = true;
+        state.sidebar.extension_notice = Some("Old notice".to_owned());
+        let _ = update(
+            &mut state,
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::General,
+            )),
+        );
+        assert!(state.settings_page.is_some());
+        assert!(state.chrome.open_menu.is_none());
+        assert!(!state.version_panel_open);
+        assert!(!state.notifications_panel_open);
+        assert!(!state.palette_open);
+        assert!(state.sidebar.extension_notice.is_none());
+
+        // Reserved Windows folder names are safely suffixed.
+        assert_eq!(
+            crate::state::sidebar::CreateCollectionDialog::derive_folder_name("CON"),
+            "CON-col"
+        );
+        assert_eq!(
+            crate::state::sidebar::CreateCollectionDialog::derive_folder_name("my api."),
+            "my api"
+        );
+    }
 }

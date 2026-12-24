@@ -171,6 +171,9 @@ pub struct AppState {
     /// `Migrating`, `Done`, `Failed`), keyed by folder path.
     pub bru_migration_states:
         std::collections::BTreeMap<PathBuf, crate::state::workspaces::BruMigrationStatus>,
+    /// True when the user explicitly opened the full `.bru` migration detail
+    /// dialog from a collection's badge or `…` menu.
+    pub bru_migration_detail_open: bool,
     /// Cancellation flag for the currently running background `.bru` migration.
     pub bru_migration_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `.bru` folders the user chose to open without migrating this
@@ -537,6 +540,7 @@ impl AppState {
             || self.tools_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
+            || self.bru_migration_detail_open
             || self.collab_dialog.is_some()
             || self.settings_page.is_some()
             || self.sidebar.create_collection.is_some()

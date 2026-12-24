@@ -653,6 +653,10 @@ pub enum WorkspaceMsg {
     /// The `.bru` migration finished (or failed); on success the
     /// opening that was waiting continues.
     BruMigrationFinished(Result<BruMigrationSummary, String>),
+    /// Open the full migration detail dialog for a specific collection id.
+    BruMigrationDetailOpened(String),
+    /// Close the migration detail dialog (background progress keeps running in status bar).
+    BruMigrationDetailClosed,
     /// Close the unsupported-extension / migration-failed banner.
     BruMigrationDialogClosed,
 }

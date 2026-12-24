@@ -152,6 +152,7 @@ fn banner_button<'a>(
 }
 
 /// Tier 1 (Workspace): shown under the title bar for workspace-level `.bru` prompts/errors.
+#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
@@ -171,6 +172,7 @@ pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
 }
 
 /// Tier 2 (Collection): shown at the top of the Collections sidebar panel.
+#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_collection_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
@@ -183,6 +185,7 @@ pub(in crate::ui::layout) fn bru_collection_banner<'a>(
 }
 
 /// Tier 3 (File / Request tab): shown above the URL bar when saving/editing a `.bru` collection.
+#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_file_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
@@ -266,7 +269,6 @@ fn tier_banner<'a>(
     }
 }
 
-#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let Some(dialog) = &state.bru_migration_dialog else {
@@ -320,9 +322,7 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
                         send(WorkspaceMsg::BruMigrationAgreed),
                     ),
                 ],
-                // Esc / scrim is cancel: the project does not open,
-                // or the save does not happen.
-                dismiss: send(WorkspaceMsg::BruMigrationRefused),
+                dismiss: send(WorkspaceMsg::BruMigrationDetailClosed),
             }
             .view(t)
         }
@@ -404,10 +404,19 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
                 title: title(t, t!("dialog.bru_progress_title").to_string()),
                 subtitle: None,
                 body: body.into(),
-                footer: vec![],
-                // No dismiss while migrating: Esc and the scrim do
-                // nothing, the migration runs to its end.
-                dismiss: Message::App(crate::message::AppMsg::Noop),
+                footer: vec![
+                    cancel(
+                        t,
+                        "Cancel migration".to_owned(),
+                        send(WorkspaceMsg::BruMigrationCancelled),
+                    ),
+                    confirm(
+                        t,
+                        "Run in background".to_owned(),
+                        send(WorkspaceMsg::BruMigrationDetailClosed),
+                    ),
+                ],
+                dismiss: send(WorkspaceMsg::BruMigrationDetailClosed),
             }
             .view(t)
         }

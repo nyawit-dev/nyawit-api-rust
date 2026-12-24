@@ -223,7 +223,8 @@ impl CreateCollectionDialog {
     /// Bruno's folder-name derivation: the name as typed, with the
     /// characters a folder name cannot hold replaced by `-`.
     pub fn derive_folder_name(name: &str) -> String {
-        name.chars()
+        let cleaned = name
+            .chars()
             .map(|c| {
                 if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
                     || c.is_control()
@@ -235,8 +236,39 @@ impl CreateCollectionDialog {
             })
             .collect::<String>()
             .trim()
-            .trim_matches('.')
-            .to_owned()
+            .trim_matches(['.', ' '])
+            .to_owned();
+        // Avoid Windows reserved device names so collection creation never fails on disk.
+        let stem = cleaned.split('.').next().unwrap_or(&cleaned).to_ascii_uppercase();
+        if matches!(
+            stem.as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        ) {
+            format!("{cleaned}-col")
+        } else {
+            cleaned
+        }
     }
 
     /// Why Create would refuse right now, in Bruno's words where it has

@@ -32,7 +32,7 @@ mod source;
 mod tools;
 mod workspaces;
 
-pub(super) use bru_migration::{bru_collection_banner, bru_file_banner, bru_workspace_banner};
+pub(super) use bru_migration::bru_migration_dialog;
 pub(super) use collab::collab_dialog;
 pub(super) use locations::{folder_dialog, save_dialog};
 pub(super) use source::refresh_dialog;

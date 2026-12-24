@@ -366,8 +366,38 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             }
             Task::none()
         }
+        WorkspaceMsg::BruMigrationDetailOpened(collection_id) => {
+            state.sidebar.context_menu = None;
+            state.chrome.open_menu = None;
+            let already_migrating = matches!(
+                &state.bru_migration_dialog,
+                Some(BruMigrationDialog::Progress { .. })
+            );
+            if !already_migrating
+                && let Some(root) = state.folder_collections.get(&collection_id).cloned()
+                && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(&root)
+            {
+                state
+                    .bru_migration_states
+                    .entry(info.root.clone())
+                    .or_insert(crate::state::workspaces::BruMigrationStatus::NotAsked);
+                state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+                    folders: vec![BruFolderSummary::of(info)],
+                    pending: BruOpenAction::SaveCollection(collection_id),
+                });
+            }
+            if state.bru_migration_dialog.is_some() {
+                state.bru_migration_detail_open = true;
+            }
+            Task::none()
+        }
+        WorkspaceMsg::BruMigrationDetailClosed => {
+            state.bru_migration_detail_open = false;
+            Task::none()
+        }
         WorkspaceMsg::BruMigrationFinished(result) => finish_bru_migration(state, result),
         WorkspaceMsg::BruMigrationDialogClosed => {
+            state.bru_migration_detail_open = false;
             close_bru_dialog(state);
             Task::none()
         }
@@ -624,6 +654,7 @@ fn open_without_migration(state: &mut AppState) -> Task<Message> {
     else {
         return Task::none();
     };
+    state.bru_migration_detail_open = false;
     for folder in &folders {
         remember_folder(&mut state.bru_without_migration, &folder.path);
         state.bru_migration_states.insert(
@@ -693,6 +724,7 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
     else {
         return Task::none();
     };
+    state.bru_migration_detail_open = false;
     let paths: Vec<std::path::PathBuf> = folders.iter().map(|f| f.path.clone()).collect();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_worker = cancel.clone();
@@ -1028,6 +1060,14 @@ fn confirm_rename(state: &mut AppState) {
     let (id, name) = (id.clone(), name.clone());
     match state.workspaces.rename(&id, &name) {
         Ok(info) => {
+            // Keep workspace.yml in sync with the renamed workspace name.
+            let dir = state.workspaces.dir_of(&info);
+            if nyawit_store::bruno_workspace::is_workspace(&dir)
+                && let Ok(mut manifest) = nyawit_store::bruno_workspace::read_manifest(&dir)
+            {
+                manifest.name.clone_from(&info.name);
+                let _ = nyawit_store::bruno_workspace::write_manifest(&dir, &manifest);
+            }
             state.workspace_dialog = None;
             state.status_message = Some(format!("Workspace renamed to '{}'.", info.name));
         }

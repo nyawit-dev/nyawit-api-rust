@@ -37,7 +37,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
         .style(move |_, status| trigger_style(t, status, open));
-    let trigger = tooltip(t, trigger, "Switch workspace", None);
+    let tip = format!("{} — {}", active.name, state.workspace_dir.display());
+    let trigger = tooltip(t, trigger, tip, None);
     let panel = open.then(|| menu(state, t));
     container(menu::popover(
         trigger,
@@ -152,8 +153,7 @@ fn workspace_row(
     active: bool,
     deletable: bool,
 ) -> Element<'static, Message> {
-    let mut content = row![
-        icons::folder_element(ICON_MD, t.on_raised.text_muted),
+    let mut name_col = column![
         text(workspace.name.clone())
             .size(TEXT_SM + 1.0)
             .font(if active {
@@ -162,8 +162,26 @@ fn workspace_row(
                 crate::ui::theme::UI_FONT
             })
             .color(t.text)
-            .width(Length::Fill)
             .wrapping(iced_core::text::Wrapping::None),
+    ]
+    .spacing(1.0)
+    .width(Length::Fill);
+    if workspace.dir.is_absolute() {
+        let folder = workspace
+            .dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| workspace.dir.display().to_string());
+        name_col = name_col.push(
+            text(folder)
+                .size(TEXT_CAPTION)
+                .color(t.on_raised.text_muted)
+                .wrapping(iced_core::text::Wrapping::None),
+        );
+    }
+    let mut content = row![
+        icons::folder_element(ICON_MD, t.on_raised.text_muted),
+        name_col,
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);

@@ -70,6 +70,7 @@ impl<'a, M> Item<'a, M> {
     }
 
     /// A status dot at the end of the row (unsaved changes).
+    #[allow(dead_code)]
     pub fn dot(mut self, color: Option<Color>) -> Self {
         self.dot = color;
         self
@@ -805,11 +806,13 @@ impl<M: Clone> overlay::Overlay<M, iced::Theme, iced::Renderer> for PanelOverlay
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
                 if !crate::ui::settings::shortcuts::capture_active()
-                    && crate::ui::settings::shortcuts::active_matches(
-                        "close_dialog",
-                        key,
-                        *modifiers,
-                    ) =>
+                    && ((matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape))
+                        && modifiers.is_empty())
+                        || crate::ui::settings::shortcuts::active_matches(
+                            "close_dialog",
+                            key,
+                            *modifiers,
+                        )) =>
             {
                 shell.publish(self.on_dismiss.clone());
                 shell.capture_event();

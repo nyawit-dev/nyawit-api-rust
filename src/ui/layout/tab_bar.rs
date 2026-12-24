@@ -20,7 +20,6 @@ use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{hairline, status_dot, tooltip};
 use crate::ui::icons;
-use crate::ui::sidebar::collections::METHOD_COLUMN;
 use crate::ui::theme::{
     CONTROL_MD, HAIRLINE, ICON_LG, ICON_MD, MONO, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_XL,
     SPACE_XS, TAB_STRIP_HEIGHT, TEXT_CAPTION, TEXT_MD, TEXT_SM, Tokens, UI_FONT_ITALIC,
@@ -392,7 +391,7 @@ fn tab_view<'a>(
     // Bruno/Postman tab context menu on right-click; the popover
     // wrapper is always in the tree so opening it never changes the
     // tab's widget shape.
-    let panel = menu_open.then(|| menu::panel(t, tab_actions(t, tab, has_closed), 260.0));
+    let panel = menu_open.then(|| menu::scrollable_panel(t, tab_actions(t, tab, has_closed), 260.0));
     menu::popover(
         mouse_area(card)
             .on_press(Message::Request(RequestMsg::SwitchTab(index)))
@@ -580,43 +579,6 @@ fn open_tabs_menu<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message
                 Message::Request(RequestMsg::NewTabOf(*kind)),
             ))
         }));
-        entries.push(Entry::Separator);
-        entries.push(Entry::Section(t!("layout.all_open_tabs").to_string()));
-        entries.extend(
-            state
-                .tabs
-                .tabs
-                .iter()
-                .enumerate()
-                .map(|(i, tab)| {
-                    let method: Element<'a, Message> = if tab.is_git_diff() {
-                        container(
-                            icons::git_branch()
-                                .size(ICON_MD)
-                                .color(t.on_raised.text_muted),
-                        )
-                        .width(*METHOD_COLUMN)
-                        .into()
-                    } else if tab.is_example() {
-                        container(icons::example().size(ICON_MD).color(t.on_raised.text_muted))
-                            .width(*METHOD_COLUMN)
-                            .into()
-                    } else {
-                        text(method_text(tab))
-                            .font(MONO)
-                            .size(TEXT_CAPTION)
-                            .color(t.on_raised.methods.for_method(method_text(tab)))
-                            .width(*METHOD_COLUMN)
-                            .into()
-                    };
-                    Item::new(tab_label(tab), Message::Request(RequestMsg::SwitchTab(i)))
-                        .lead(method)
-                        .dot(has_unsaved_changes(tab).then_some(t.on_raised.text_muted))
-                        .checked(i == state.tabs.active)
-                        .into()
-                })
-                .collect::<Vec<_>>(),
-        );
         // Postman's recently-closed list, newest first.
         if !state.tabs.closed.is_empty() {
             entries.push(Entry::Separator);
@@ -709,6 +671,7 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::sidebar::collections::METHOD_COLUMN;
 
     fn tab_with_url(url: &str) -> RequestTabState {
         let mut tab = RequestTabState::new();

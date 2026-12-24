@@ -184,7 +184,7 @@ fn body_controls<'a>(
 fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> Element<'a, Message> {
     let trigger = menu::trigger(t, text(body_type_label(tab.body_type)).size(TEXT_SM), open)
         .on_press(Message::App(AppMsg::MenuToggled(MenuId::BodyType)));
-    let panel = open.then(|| menu::panel(t, body_type_entries(tab), BODY_MENU_WIDTH));
+    let panel = open.then(|| menu::scrollable_panel(t, body_type_entries(tab), BODY_MENU_WIDTH));
     tooltip(
         t,
         menu::popover(

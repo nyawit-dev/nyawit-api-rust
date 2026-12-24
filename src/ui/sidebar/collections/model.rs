@@ -20,6 +20,8 @@ pub enum RowKind {
         /// Bruno shows a Git icon beside a collection linked to its
         /// own repository (Connect to Git / collection-level Git).
         git_connected: bool,
+        /// True when the collection folder still uses legacy `.bru` files.
+        legacy_bru: bool,
     },
     Folder {
         collection_id: String,
@@ -111,6 +113,12 @@ pub fn rows(state: &AppState) -> Vec<Row> {
                     .folder_collections
                     .get(&collection.id)
                     .is_some_and(|folder| folder.join(".git").exists() || linked.contains(folder)),
+                legacy_bru: state
+                    .folder_collections
+                    .get(&collection.id)
+                    .is_some_and(|folder| {
+                        nyawit_store::collection_folder::is_legacy_bru_folder(folder)
+                    }),
             },
         });
         if expanded {

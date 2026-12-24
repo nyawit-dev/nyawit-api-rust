@@ -436,9 +436,15 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             // Bruno — one tab gets the close prompt, several get the quit
             // prompt (Save all / Discard all), so quitting never needs
             // one close attempt per dirty tab.
-            if state.quit_confirm || state.close_confirm_tab.is_some() {
+            if state.quit_confirm {
                 return Task::none();
             }
+            if let Some(tab_id) = &state.close_confirm_tab
+                && state.tabs.tabs.iter().any(|t| &t.id == tab_id)
+            {
+                return Task::none();
+            }
+            state.close_confirm_tab = None;
             refresh_modified_flags(state);
             let dirty: Vec<String> = state
                 .tabs
@@ -502,7 +508,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 state.quit_pending = true;
                 return super::save_dialog::save_and_close(state, &tab_id);
             }
-            return Task::none();
+            // All dirty tabs are saved: finish closing the app!
+            save_before_exit(state);
+            if !cfg!(test) && nothing_left_to_write(state) {
+                std::process::exit(0);
+            }
+            return iced::window::latest().and_then(iced::window::close);
         }
         AppMsg::QuitDiscardAll => {
             state.quit_confirm = false;
@@ -524,7 +535,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if was_diff {
                 state.git_diff = None;
             }
-            return Task::none();
+            // All dirty tabs discarded: finish closing the app!
+            save_before_exit(state);
+            if !cfg!(test) && nothing_left_to_write(state) {
+                std::process::exit(0);
+            }
+            return iced::window::latest().and_then(iced::window::close);
         }
         AppMsg::QuitCancel => {
             state.quit_confirm = false;

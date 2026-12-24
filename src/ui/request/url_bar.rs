@@ -199,7 +199,7 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
         ..Padding::ZERO
     })
     .style(move |_, status| method_trigger_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, method_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
+    let panel = open.then(|| menu::scrollable_panel(t, method_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
     row![
         menu::popover(
             trigger,
@@ -376,7 +376,7 @@ fn kind_badge<'a>(
         ..Padding::ZERO
     })
     .style(move |_, status| method_trigger_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, protocol_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
+    let panel = open.then(|| menu::scrollable_panel(t, protocol_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
     row![
         menu::popover(
             trigger,

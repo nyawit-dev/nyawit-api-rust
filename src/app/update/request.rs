@@ -1111,12 +1111,14 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.method = m;
                 tab.modified = true;
             }
+            state.chrome.open_menu = None;
         }
         RequestMsg::CustomMethodOpened => {
             tab.custom_method_open = true;
             if tab.custom_method_input.is_empty() && tab.method.is_custom() {
                 tab.custom_method_input = tab.method.as_str().to_owned();
             }
+            state.chrome.open_menu = None;
         }
         RequestMsg::CustomMethodChanged(text) => {
             // Kept verbatim while typing; a valid token becomes the
@@ -1444,6 +1446,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return super::app_msg::focus_url_bar(state);
         }
         RequestMsg::ProtocolChanged(kind) => {
+            state.chrome.open_menu = None;
             if tab.ws.connected || tab.ws.connecting || tab.sse.connected || tab.sse.connecting {
                 // A live stream belongs to the old protocol; converting
                 // under it would leave the feed lying about its URL.
@@ -1500,6 +1503,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return task;
         }
         RequestMsg::SwitchTab(i) => {
+            state.chrome.open_menu = None;
             state.tabs.switch_to(i);
             return Task::none();
         }
@@ -2121,6 +2125,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return iced::clipboard::write::<Message>(cmd);
         }
         RequestMsg::BodyTypeChanged(b) => {
+            state.chrome.open_menu = None;
             if tab.body_type != b {
                 // urlencoded cannot carry files. The fields stay
                 // (switching back to form-data restores them) and the

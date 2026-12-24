@@ -474,7 +474,7 @@ fn environment_row<'a>(
     if !menu_open {
         return hover(base, actions);
     }
-    let panel = menu::panel(t, environment_menu(state, t, env), MENU_WIDTH);
+    let panel = menu::scrollable_panel(t, environment_menu(state, t, env), MENU_WIDTH);
     menu::popover(
         stack![base, actions],
         Some(panel),

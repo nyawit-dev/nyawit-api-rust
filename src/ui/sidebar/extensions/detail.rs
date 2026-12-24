@@ -787,7 +787,16 @@ fn record_detail<'a>(
         body_text(
             t,
             if record.kind == nyawit_extensions::ExtensionKind::Theme && record.enabled {
-                format!("{} · variants shown in Appearance", enabled_label(state, record))
+                let is_active = crate::ui::theme::Palette::extension_theme_id().as_deref()
+                    == Some(record.id.as_str());
+                if is_active {
+                    format!("{} · active theme", enabled_label(state, record))
+                } else {
+                    format!(
+                        "{} · available in Appearance",
+                        enabled_label(state, record)
+                    )
+                }
             } else {
                 enabled_label(state, record)
             },
@@ -1168,7 +1177,26 @@ fn market_detail<'a>(
                     ),
                     row![
                         icons::dot(dot_color),
-                        body_text(t, enabled_label(state, record)),
+                        body_text(
+                            t,
+                            if record.kind == nyawit_extensions::ExtensionKind::Theme
+                                && record.enabled
+                            {
+                                let is_active =
+                                    crate::ui::theme::Palette::extension_theme_id().as_deref()
+                                        == Some(record.id.as_str());
+                                if is_active {
+                                    format!("{} · active theme", enabled_label(state, record))
+                                } else {
+                                    format!(
+                                        "{} · available in Appearance",
+                                        enabled_label(state, record)
+                                    )
+                                }
+                            } else {
+                                enabled_label(state, record)
+                            },
+                        ),
                     ]
                     .spacing(SPACE_XS + 2.0)
                     .align_y(Alignment::Center)

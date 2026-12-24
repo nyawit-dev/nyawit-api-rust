@@ -250,20 +250,22 @@ fn chevron_gutter(row: &Row) -> f32 {
 
 /// Room kept free at the right for the row's buttons.
 fn actions_width(row: &Row) -> f32 {
-    let git = matches!(
-        row.kind,
+    let (git, bru) = match row.kind {
         RowKind::Collection {
-            git_connected: true,
+            git_connected,
+            legacy_bru,
             ..
-        }
-    );
+        } => (git_connected, legacy_bru),
+        _ => (false, false),
+    };
     let base = match row.kind {
         RowKind::Collection {
             refreshable: true, ..
         } => ACTIONS + CONTROL_SM,
         _ => ACTIONS,
     };
-    if git { base + ICON_SM + SPACE_XS } else { base }
+    let base = if git { base + ICON_SM + SPACE_XS } else { base };
+    if bru { base + 38.0 } else { base }
 }
 
 fn lead_width(row: &Row) -> f32 {
@@ -352,32 +354,71 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         _ => t.text,
     };
     let label = line.label.view(line.fitted.as_deref(), label_color, t);
-    // Bruno: a Git icon beside a collection linked to its own
-    // repository, so its Git context is visible in the tree.
-    if matches!(
-        line.row.kind,
-        RowKind::Collection {
-            git_connected: true,
-            ..
-        }
-    ) {
+    // Bruno: a Git icon and/or `.bru` migration badge directly on the
+    // collection row so the user sees legacy format status at a glance
+    // and can click to open the full migration detail dialog.
+    if let RowKind::Collection {
+        git_connected,
+        legacy_bru,
+        ..
+    } = line.row.kind
+        && (git_connected || legacy_bru)
+    {
         let label_width = line.fitted.as_deref().map_or_else(
             || line.label.width(),
             |f| Measured::new(f, TEXT_MD, Face::Medium).width(),
         );
-        return row![
-            lead,
-            container(label).width(label_width),
-            Space::new().width(SPACE_XS),
-            tooltip(
+        let mut r = row![lead, container(label).width(label_width)].align_y(Alignment::Center);
+        if legacy_bru {
+            let col_id = line.row.id.clone();
+            let badge = iced::widget::button(
+                text(".bru")
+                    .size(TEXT_CAPTION - 1.0)
+                    .font(MONO)
+                    .color(t.status.warning),
+            )
+            .padding([1.0, 5.0])
+            .style(move |_, status| {
+                let hovered = matches!(
+                    status,
+                    iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+                );
+                iced::widget::button::Style {
+                    background: Some(Background::Color(iced::Color {
+                        a: if hovered { 0.24 } else { 0.14 },
+                        ..t.status.warning
+                    })),
+                    text_color: t.status.warning,
+                    border: iced::Border {
+                        color: iced::Color {
+                            a: 0.45,
+                            ..t.status.warning
+                        },
+                        width: 1.0,
+                        radius: 999.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::Workspace(
+                crate::message::WorkspaceMsg::BruMigrationDetailOpened(col_id),
+            ));
+            r = r.push(Space::new().width(SPACE_XS)).push(tooltip(
+                t,
+                badge,
+                "Legacy .bru collection — click for migration details",
+                None,
+            ));
+        }
+        if git_connected {
+            r = r.push(Space::new().width(SPACE_XS)).push(tooltip(
                 t,
                 icons::git_branch().size(ICON_SM).color(t.text_muted),
                 "Connected to Git (this collection's own repository)",
                 None,
-            ),
-        ]
-        .align_y(Alignment::Center)
-        .into();
+            ));
+        }
+        return r.into();
     }
     row![lead, label].align_y(Alignment::Center).into()
 }

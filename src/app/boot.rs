@@ -1292,8 +1292,11 @@ pub(crate) fn bru_file_op_blocked(state: &mut AppState, collection_id: &str) -> 
         return false;
     };
     if bru_write_blocked(state, collection_id, &root) {
+        if state.bru_migration_dialog.is_some() {
+            state.bru_migration_detail_open = true;
+        }
         state.status_message = Some(
-            "This collection is still .bru; file changes wait for the migration choice".to_owned(),
+            "This collection is still .bru — open Migration… (or click its .bru badge) to migrate before changing files".to_owned(),
         );
         return true;
     }
@@ -1639,6 +1642,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         workspace_dialog: None,
         bru_migration_dialog: None,
         bru_migration_states: std::collections::BTreeMap::new(),
+        bru_migration_detail_open: false,
         bru_migration_cancel: None,
         bru_without_migration: Vec::new(),
         bru_save_declined: Vec::new(),

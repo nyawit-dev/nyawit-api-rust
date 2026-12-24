@@ -943,6 +943,11 @@ fn subtree_ids(state: &AppState, id: &str) -> Vec<String> {
 
 fn cancel_rename(state: &mut AppState) {
     state.sidebar.context_menu = None;
+    state.chrome.open_menu = None;
+    state.chrome.variable_hover = None;
+    state.git.branch_popup_open = false;
+    state.version_panel_open = false;
+    state.notifications_panel_open = false;
     if let Some(Rename { target, original }) = state.sidebar.renaming.take() {
         apply_name(state, &target, original);
     }
