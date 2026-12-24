@@ -1,8 +1,9 @@
 //! Default extensions live in the `nyawit-extensions` registry
 //! repository, not in this application repository. The application
 //! downloads the official catalog, then only the chosen `.nyawit-ext`
-//! packages, verifies SHA-256, and installs them under the user's
-//! extensions directory.
+//! packages, verifies the Ed25519 signature against the pinned
+//! official key and the SHA-256 checksum, and installs them under
+//! the user's extensions directory.
 
 use std::io::Read;
 use std::path::{Component, Path};
@@ -29,104 +30,326 @@ pub const DEFAULT_EXTENSION_IDS: [&str; 5] = [
     "nyawit.example-auth",
 ];
 
-/// Parse the registry repository catalog (`apps/nyawit-api/index.json`)
-/// into the core marketplace [`Catalog`]. This is the only catalog
-/// source: the application ships no built-in/sample catalog data.
+/// The catalog URL fetched for `store`: the official registry
+/// index for the official store; for a custom store, its URL
+/// itself when it already points at a `.json` document, otherwise
+/// `index.json` under it (the same layout as the official
+/// registry repository).
+pub fn catalog_url_for_store(store: &Store) -> String {
+    if store.is_official() {
+        return OFFICIAL_CATALOG_URL.to_owned();
+    }
+    let url = store.url.trim_end_matches('/');
+    if url.to_ascii_lowercase().ends_with(".json") {
+        url.to_owned()
+    } else {
+        format!("{url}/index.json")
+    }
+}
+
+/// Parse the official registry repository catalog
+/// (`apps/nyawit-api/index.json`) into the core marketplace
+/// [`Catalog`].
 pub fn parse_registry_catalog(bytes: &[u8]) -> Result<Catalog> {
+    parse_store_catalog(&Store::official(), bytes)
+}
+
+/// Parse a catalog fetched from `store`, in either shape a store
+/// may publish: the registry-repository shape (the official
+/// `index.json`: `publisher: {name, verified}`, per-version
+/// `download: {url, sha256, size, signature}`) or the core
+/// [`Catalog`] JSON shape (`download_url`, `checksum_sha256`).
+/// Relative download URLs resolve against the catalog URL. A
+/// custom store can never mint a verified publisher: the label
+/// is stripped unless the store is the official one, and the
+/// catalog is validated at the store's own integrity bar
+/// (official releases must be signed; custom releases need a
+/// checksum, signature validated when present).
+pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
     let root: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
-    let entries = root["extensions"]
+    let entries: Vec<serde_json::Value> = root["extensions"]
         .as_array()
+        .cloned()
         .ok_or_else(|| ExtensionError::InvalidCatalog("catalog has no extensions".into()))?;
+    let registry_shape = entries.iter().any(|entry| {
+        entry["versions"]
+            .as_array()
+            .is_some_and(|versions| versions.iter().any(|v| v["download"].is_object()))
+    });
+    if !registry_shape {
+        let mut catalog: Catalog = serde_json::from_value(root)
+            .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+        if catalog.store_id.is_empty() {
+            catalog.store_id.clone_from(&store.id);
+        }
+        for extension in &mut catalog.extensions {
+            if !store.is_official() {
+                extension.verified = false;
+            }
+            for release in &mut extension.versions {
+                release.download_url =
+                    resolve_download_url(&catalog_url_for_store(store), &release.download_url);
+            }
+        }
+        catalog.fetched_at_unix = Some(now_unix());
+        catalog.validate(store)?;
+        return Ok(catalog);
+    }
+    let base = catalog_url_for_store(store);
     let mut extensions = Vec::new();
-    for entry in entries {
+    for entry in &entries {
         let kind: ExtensionKind = serde_json::from_value(entry["kind"].clone())
             .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
-        let mut versions = Vec::new();
-        for v in entry["versions"].as_array().cloned().unwrap_or_default() {
-            let permissions: Vec<Permission> = v["permissions"]
-                .as_array()
-                .map(|ps| {
-                    ps.iter()
-                        .filter_map(|p| p.as_str().and_then(|s| s.parse().ok()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let signature = v["download"]["signature"].as_object().map(|sig| Signature {
-                algorithm: SignatureAlgorithm::Ed25519,
-                key_id: sig["key-id"].as_str().unwrap_or_default().to_owned(),
-                value: sig["value"].as_str().unwrap_or_default().to_owned(),
-            });
-            versions.push(CatalogVersion {
-                version: Version::parse(v["version"].as_str().unwrap_or_default())
-                    .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?,
-                api_version: v["api-version"].as_str().unwrap_or_default().to_owned(),
-                download_url: v["download"]["url"].as_str().unwrap_or_default().to_owned(),
-                checksum_sha256: v["download"]["sha256"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                signature,
-                size_bytes: v["download"]["size"].as_u64(),
-                permissions,
-                released_at: v["released-at"].as_str().map(str::to_owned),
-                yanked: v["yanked"].as_bool().unwrap_or(false),
-            });
-        }
+        let versions = parse_registry_versions(entry, &base)?;
         extensions.push(CatalogExtension {
             id: entry["id"].as_str().unwrap_or_default().to_owned(),
             name: entry["name"].as_str().unwrap_or_default().to_owned(),
             publisher: entry["publisher"]["name"]
                 .as_str()
+                .or_else(|| entry["publisher"].as_str())
                 .unwrap_or_default()
                 .to_owned(),
             description: entry["description"].as_str().unwrap_or_default().to_owned(),
             kind,
+            target_apps: parse_target_apps(entry)?,
             license: entry["license"].as_str().unwrap_or_default().to_owned(),
-            verified: entry["publisher"]["verified"].as_bool().unwrap_or(false),
+            verified: store.is_official()
+                && entry["publisher"]["verified"].as_bool().unwrap_or(false),
             install_count: entry["installs"].as_u64(),
             versions,
         });
     }
     let catalog = Catalog {
-        store_id: crate::store::OFFICIAL_STORE_ID.to_owned(),
-        fetched_at_unix: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .map(|d| d.as_secs()),
+        store_id: store.id.clone(),
+        fetched_at_unix: Some(now_unix()),
         extensions,
     };
-    catalog.validate(&Store::official())?;
+    catalog.validate(store)?;
     Ok(catalog)
+}
+
+/// Parse one entry's `target-apps`. Absent means the catalog
+/// does not declare targets; present-but-not-a-string-array
+/// refuses the catalog — silently reading it as "no targets"
+/// would let an extension meant for another application
+/// install here, and would change the signed payload.
+fn parse_target_apps(entry: &serde_json::Value) -> Result<Vec<String>> {
+    match entry.get("target-apps") {
+        None => Ok(Vec::new()),
+        Some(apps) => apps
+            .as_array()
+            .and_then(|apps| {
+                apps.iter()
+                    .map(|app| app.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
+            })
+            .ok_or_else(|| {
+                ExtensionError::InvalidCatalog(
+                    "catalog target-apps must be an array of strings".into(),
+                )
+            }),
+    }
+}
+
+/// Parse the `versions` array of one registry-shape catalog
+/// entry. An unknown permission spelling refuses the catalog:
+/// silently dropping it would show the user a smaller
+/// permission set than the release declares.
+fn parse_registry_versions(entry: &serde_json::Value, base: &str) -> Result<Vec<CatalogVersion>> {
+    let mut versions = Vec::new();
+    for v in entry["versions"].as_array().cloned().unwrap_or_default() {
+        // An unknown permission spelling refuses the catalog:
+        // silently dropping it would show the user a smaller
+        // permission set than the release declares. The same
+        // holds for a `permissions` that is not an array at
+        // all, and for a `yanked` that is not a boolean:
+        // reading either as empty/false would understate the
+        // consent set or resurrect a yanked release.
+        let declared = match v.get("permissions") {
+            None => Vec::new(),
+            Some(permissions) => permissions.as_array().cloned().ok_or_else(|| {
+                ExtensionError::InvalidCatalog(
+                    "catalog permissions must be an array of strings".into(),
+                )
+            })?,
+        };
+        let mut permissions: Vec<Permission> = Vec::new();
+        for permission in declared {
+            let spelling = permission.as_str().unwrap_or_default();
+            permissions.push(spelling.parse().map_err(|_| {
+                ExtensionError::InvalidCatalog(format!(
+                    "catalog declares unknown permission {spelling:?}"
+                ))
+            })?);
+        }
+        let yanked = match v.get("yanked") {
+            None => false,
+            Some(yanked) => yanked.as_bool().ok_or_else(|| {
+                ExtensionError::InvalidCatalog("catalog yanked must be a boolean".into())
+            })?,
+        };
+        let signature = v["download"]["signature"].as_object().map(|sig| Signature {
+            algorithm: SignatureAlgorithm::Ed25519,
+            key_id: sig["key-id"]
+                .as_str()
+                .or_else(|| sig["key_id"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            value: sig["value"].as_str().unwrap_or_default().to_owned(),
+        });
+        versions.push(CatalogVersion {
+            version: Version::parse(v["version"].as_str().unwrap_or_default())
+                .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?,
+            api_version: v["api-version"]
+                .as_str()
+                .or_else(|| v["api_version"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            download_url: resolve_download_url(
+                base,
+                v["download"]["url"].as_str().unwrap_or_default(),
+            ),
+            checksum_sha256: v["download"]["sha256"]
+                .as_str()
+                .or_else(|| v["download"]["checksum_sha256"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            signature,
+            size_bytes: v["download"]["size"].as_u64(),
+            permissions,
+            released_at: v["released-at"].as_str().map(str::to_owned),
+            yanked,
+        });
+    }
+    Ok(versions)
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Resolve a possibly-relative download URL against the catalog
+/// URL it was published in. Absolute URLs pass through untouched
+/// (and are validated later); `..`/`.` segments in a relative
+/// path are folded, never left to mean something else downstream.
+fn resolve_download_url(base: &str, url: &str) -> String {
+    if url.contains("://") || url.is_empty() {
+        return url.to_owned();
+    }
+    let Some((scheme, rest)) = base.split_once("://") else {
+        return url.to_owned();
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let joined = if let Some(path) = url.strip_prefix('/') {
+        format!("{scheme}://{authority}/{path}")
+    } else {
+        let base_dir = base.rsplit_once('/').map_or(base, |(dir, _)| dir);
+        format!("{base_dir}/{url}")
+    };
+    let Some((prefix, path)) = joined.split_once("://") else {
+        return joined;
+    };
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." if !segments.is_empty() => {}
+            ".." => {
+                // Never pop the authority segment.
+                if segments.len() > 1 {
+                    segments.pop();
+                }
+            }
+            other => segments.push(other),
+        }
+    }
+    format!("{prefix}://{}", segments.join("/"))
 }
 
 /// Fetch and parse the official registry catalog.
 pub fn fetch_official_catalog() -> Result<Catalog> {
-    parse_registry_catalog(&fetch(OFFICIAL_CATALOG_URL)?)
+    fetch_store_catalog(&Store::official())
 }
 
-/// Download, checksum-verify and install one catalog release.
+/// Fetch and parse one store's catalog (official or custom).
+/// The store must already be validated by the caller (the
+/// registry does that when a store is added/loaded); the URL
+/// rules are re-checked here so a hand-built store cannot point
+/// the fetch at plain HTTP or a credentialed URL.
+pub fn fetch_store_catalog(store: &Store) -> Result<Catalog> {
+    store.validate()?;
+    let url = catalog_url_for_store(store);
+    crate::store::normalise_url(&url)?;
+    parse_store_catalog(store, &fetch(&url)?)
+}
+
+/// Download, signature- and checksum-verify and install one
+/// release from the official registry catalog. The Ed25519
+/// signature is verified against the pinned official key before
+/// anything is downloaded: an unsigned release, a signature by
+/// an unknown key, or a catalog entry whose id/version/checksum/
+/// target-apps were tampered with is refused outright — the
+/// checksum alone, coming from the same catalog, proves nothing
+/// about who published the archive.
 pub fn install_catalog_release(
     extensions_dir: &Path,
     extension: &CatalogExtension,
     release: &CatalogVersion,
 ) -> Result<Manifest> {
-    install_package_bytes(
-        extensions_dir,
+    crate::store::verify_official_signature(
         &extension.id,
+        &release.version,
+        &release.checksum_sha256,
+        &extension.target_apps,
+        release.signature.as_ref(),
+    )?;
+    install_package_bytes_expected(
+        extensions_dir,
+        &ExpectedPackage {
+            id: extension.id.clone(),
+            version: Some(release.version),
+            kind: Some(extension.kind),
+            permissions: Some(release.permissions.clone()),
+        },
         &release.checksum_sha256,
         &fetch(&release.download_url)?,
     )
 }
 
-/// Download one package archive and install it verified.
+/// Download the archive an approved [`crate::InstallPlan`] names
+/// and install it verified. Official-store plans must carry a
+/// signature that verifies against the pinned official key
+/// (checked before the download starts, and the checksum then
+/// binds the downloaded bytes to the signed payload). A custom
+/// store's key is not pinned in this build, so custom plans are
+/// checksum-verified only and must stay labelled unverified —
+/// never present that as signature verification.
 pub fn download_and_install(
     extensions_dir: &Path,
-    id: &str,
-    url: &str,
-    sha256: &str,
+    plan: &crate::installed::InstallPlan,
 ) -> Result<Manifest> {
-    install_package_bytes(extensions_dir, id, sha256, &fetch(url)?)
+    if plan.source.is_official_store() {
+        crate::store::verify_official_signature(
+            &plan.id,
+            &plan.version,
+            &plan.checksum_sha256,
+            &plan.target_apps,
+            plan.signature.as_ref(),
+        )?;
+    }
+    install_package_bytes_expected(
+        extensions_dir,
+        &ExpectedPackage {
+            id: plan.id.clone(),
+            version: Some(plan.version),
+            kind: Some(plan.kind),
+            permissions: Some(plan.permissions.clone()),
+        },
+        &plan.checksum_sha256,
+        &fetch(&plan.download_url)?,
+    )
 }
 
 /// Whether any default extension is not yet installed on disk
@@ -155,11 +378,19 @@ pub fn installed_default_manifests(extensions_dir: &Path) -> Vec<Manifest> {
 
 fn fetch(url: &str) -> Result<Vec<u8>> {
     static PROVIDER: std::sync::Once = std::sync::Once::new();
+    // Every fetch — catalog or package, official or custom,
+    // however the plan/catalog was built — passes the same URL
+    // gate: HTTPS, HTTP only on localhost, no embedded
+    // credentials or fragment. An HTTPS fetch also refuses
+    // redirects down to plain HTTP, so a store or download
+    // host cannot downgrade the transport after the gate.
+    crate::store::normalise_url(url)?;
     PROVIDER.call_once(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
-    let mut builder =
-        ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30)));
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .https_only(url.starts_with("https://"));
     if let Ok(proxy) = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy"))
         && let Ok(proxy) = ureq::Proxy::new(&proxy)
     {
@@ -205,23 +436,58 @@ pub const MAX_PACKAGE_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 /// Most entries a package may contain.
 pub const MAX_PACKAGE_ENTRIES: usize = 4096;
 
+/// What a downloaded package must turn out to be. The catalog
+/// paths fill every field, so the manifest inside the archive
+/// is matched against the exact id, version, kind and
+/// permission set the user approved (or the auto-update sweep
+/// judged permission-neutral): a catalog that understates the
+/// permissions, or an archive whose manifest is another
+/// version/kind than the signed release, is refused in staging
+/// and the previous install stays. The low-level
+/// [`install_package_bytes`] knows only the id.
+struct ExpectedPackage {
+    id: String,
+    version: Option<Version>,
+    kind: Option<ExtensionKind>,
+    permissions: Option<Vec<Permission>>,
+}
+
 /// Install one verified `.nyawit-ext` (tar.gz) package into
 /// `extensions_dir/<id>/`. The WASM sandbox does not cover archive
 /// extraction (the Zed unpack case), so extraction itself rejects
 /// absolute/traversing paths, symlink/hardlink/device entries, and
 /// oversized archives/files/totals. Unpacking happens in staging;
 /// the previous install is only swapped out once the new manifest
-/// validates, and is restored if the swap fails — a failed or
-/// partial install never destroys the working copy.
+/// and payload validate, and is restored if the swap fails — a
+/// failed or partial install never destroys the working copy.
 pub fn install_package_bytes(
     extensions_dir: &Path,
     expected_id: &str,
     expected_sha256: &str,
     bytes: &[u8],
 ) -> Result<Manifest> {
+    install_package_bytes_expected(
+        extensions_dir,
+        &ExpectedPackage {
+            id: expected_id.to_owned(),
+            version: None,
+            kind: None,
+            permissions: None,
+        },
+        expected_sha256,
+        bytes,
+    )
+}
+
+fn install_package_bytes_expected(
+    extensions_dir: &Path,
+    expected: &ExpectedPackage,
+    expected_sha256: &str,
+    bytes: &[u8],
+) -> Result<Manifest> {
     install_package_bytes_limited(
         extensions_dir,
-        expected_id,
+        expected,
         expected_sha256,
         bytes,
         MAX_PACKAGE_FILE_BYTES,
@@ -231,49 +497,44 @@ pub fn install_package_bytes(
 
 fn install_package_bytes_limited(
     extensions_dir: &Path,
-    expected_id: &str,
+    expected: &ExpectedPackage,
     expected_sha256: &str,
     bytes: &[u8],
     max_file_bytes: u64,
     max_unpacked_bytes: u64,
 ) -> Result<Manifest> {
-    let result = install_package_bytes_inner(
+    install_package_bytes_inner(
         extensions_dir,
-        expected_id,
+        expected,
         expected_sha256,
         bytes,
         max_file_bytes,
         max_unpacked_bytes,
-    );
-    if result.is_err() {
-        // No partial install is left behind, whatever failed.
-        let _ = std::fs::remove_dir_all(extensions_dir.join(format!(".{expected_id}.tmp")));
-    }
-    result
+    )
 }
 
-fn install_package_bytes_inner(
-    extensions_dir: &Path,
-    expected_id: &str,
-    expected_sha256: &str,
+/// A staging folder name no other install of the same id — in
+/// this process or another window — will also pick, so two
+/// concurrent downloads of one extension cannot unpack into
+/// (or delete) each other's staging tree.
+pub(crate) fn staging_path(extensions_dir: &Path, id: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    extensions_dir.join(format!(".{id}.tmp-{}-{unique}", std::process::id()))
+}
+
+/// Unpack a verified package archive into the staging folder
+/// under the entry/file/total limits. Only plain files and
+/// directories are created: a symlink/hardlink entry must never
+/// land on disk, or a later entry could write through it
+/// outside the staging folder.
+fn unpack_package(
     bytes: &[u8],
+    staging: &Path,
     max_file_bytes: u64,
     max_unpacked_bytes: u64,
-) -> Result<Manifest> {
-    if !crate::manifest::valid_extension_id(expected_id) {
-        return Err(ExtensionError::InvalidId(expected_id.to_owned()));
-    }
-    if bytes.len() as u64 > MAX_PACKAGE_BYTES {
-        return Err(ExtensionError::InvalidCatalog(format!(
-            "package larger than {MAX_PACKAGE_BYTES} bytes"
-        )));
-    }
-    let actual = format!("{:x}", Sha256::digest(bytes));
-    crate::store::verify_checksum(expected_id, expected_sha256, &actual)?;
-    let target = extensions_dir.join(expected_id);
-    let staging = extensions_dir.join(format!(".{expected_id}.tmp"));
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+) -> Result<()> {
     let decoder = flate2::read::GzDecoder::new(bytes);
     let mut archive = tar::Archive::new(decoder);
     let entries = archive
@@ -289,7 +550,7 @@ fn install_package_bytes_inner(
             ExtensionError::InvalidCatalog(why)
         };
         if entry_count > MAX_PACKAGE_ENTRIES {
-            return Err(reject(&staging, "package has too many entries".into()));
+            return Err(reject(staging, "package has too many entries".into()));
         }
         // Only plain files and directories: a symlink/hardlink
         // entry must never be created on disk, or a later entry
@@ -300,21 +561,21 @@ fn install_package_bytes_inner(
             tar::EntryType::Regular | tar::EntryType::Directory | tar::EntryType::Continuous
         ) {
             return Err(reject(
-                &staging,
+                staging,
                 format!("unsafe package entry type {entry_type:?}"),
             ));
         }
         let declared_size = entry.header().size().unwrap_or(0);
         if declared_size > max_file_bytes {
             return Err(reject(
-                &staging,
+                staging,
                 format!("package file larger than {max_file_bytes} bytes"),
             ));
         }
         unpacked_bytes = unpacked_bytes.saturating_add(declared_size);
         if unpacked_bytes > max_unpacked_bytes {
             return Err(reject(
-                &staging,
+                staging,
                 format!("package unpacks to more than {max_unpacked_bytes} bytes"),
             ));
         }
@@ -326,7 +587,7 @@ fn install_package_bytes_inner(
             .components()
             .any(|c| !matches!(c, Component::Normal(_)))
         {
-            let _ = std::fs::remove_dir_all(&staging);
+            let _ = std::fs::remove_dir_all(staging);
             return Err(ExtensionError::InvalidCatalog(format!(
                 "unsafe package path {path:?}"
             )));
@@ -347,56 +608,255 @@ fn install_package_bytes_inner(
             .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
         if copied > max_file_bytes {
             return Err(reject(
-                &staging,
+                staging,
                 format!("package file larger than {max_file_bytes} bytes"),
             ));
         }
     }
-    let manifest_text = std::fs::read_to_string(staging.join("extension.toml")).map_err(|e| {
-        let _ = std::fs::remove_dir_all(&staging);
-        ExtensionError::InvalidCatalog(format!("extension.toml: {e}"))
-    })?;
-    let manifest = Manifest::from_toml(&manifest_text).inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&staging);
-    })?;
-    if manifest.id != expected_id {
-        let _ = std::fs::remove_dir_all(&staging);
+    Ok(())
+}
+
+fn install_package_bytes_inner(
+    extensions_dir: &Path,
+    expected: &ExpectedPackage,
+    expected_sha256: &str,
+    bytes: &[u8],
+    max_file_bytes: u64,
+    max_unpacked_bytes: u64,
+) -> Result<Manifest> {
+    if !crate::manifest::valid_extension_id(&expected.id) {
+        return Err(ExtensionError::InvalidId(expected.id.clone()));
+    }
+    if bytes.len() as u64 > MAX_PACKAGE_BYTES {
         return Err(ExtensionError::InvalidCatalog(format!(
-            "package id {:?} != catalog id {expected_id:?}",
-            manifest.id
+            "package larger than {MAX_PACKAGE_BYTES} bytes"
         )));
     }
-    // Swap with a backup: if moving the new copy in fails, the
-    // previous install goes back instead of vanishing.
-    let backup = extensions_dir.join(format!(".{expected_id}.bak"));
-    let _ = std::fs::remove_dir_all(&backup);
-    let had_target = target.exists();
+    let actual = format!("{:x}", Sha256::digest(bytes));
+    crate::store::verify_checksum(&expected.id, expected_sha256, &actual)?;
+    std::fs::create_dir_all(extensions_dir)
+        .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+    let staging = staging_path(extensions_dir, &expected.id);
+    let result = stage_package(
+        extensions_dir,
+        expected,
+        bytes,
+        &staging,
+        max_file_bytes,
+        max_unpacked_bytes,
+    );
+    if result.is_err() {
+        // No partial install is left behind, whatever failed.
+        let _ = remove_path_all(&staging);
+    }
+    result
+}
+
+fn stage_package(
+    extensions_dir: &Path,
+    expected: &ExpectedPackage,
+    bytes: &[u8],
+    staging: &Path,
+    max_file_bytes: u64,
+    max_unpacked_bytes: u64,
+) -> Result<Manifest> {
+    std::fs::create_dir_all(staging).map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+    unpack_package(bytes, staging, max_file_bytes, max_unpacked_bytes)?;
+    let manifest = Manifest::from_path(&staging.join("extension.toml"))
+        .map_err(|error| ExtensionError::InvalidCatalog(format!("extension.toml: {error}")))?;
+    check_manifest_matches(expected, &manifest)?;
+    check_payload_present(staging, &manifest)?;
+    swap_staging_into_place(extensions_dir, &expected.id, staging)?;
+    Ok(manifest)
+}
+
+/// The manifest inside the archive must be the release the
+/// catalog/plan promised: same id, and when the caller knows
+/// them, same version, kind and permission set. Anything else
+/// was never approved — in particular a catalog understating
+/// the permissions the payload actually declares.
+fn check_manifest_matches(expected: &ExpectedPackage, manifest: &Manifest) -> Result<()> {
+    let mismatch = |what: String| {
+        Err(ExtensionError::InvalidCatalog(format!(
+            "package manifest does not match the catalog release: {what}"
+        )))
+    };
+    if manifest.id != expected.id {
+        return mismatch(format!(
+            "package id {:?} != catalog id {:?}",
+            manifest.id, expected.id
+        ));
+    }
+    if let Some(version) = expected.version
+        && Version::parse(&manifest.version).ok() != Some(version)
+    {
+        return mismatch(format!(
+            "package version {} != catalog version {version}",
+            manifest.version
+        ));
+    }
+    if let Some(kind) = expected.kind
+        && manifest.kind != kind
+    {
+        return mismatch(format!(
+            "package kind {} != catalog kind {kind}",
+            manifest.kind
+        ));
+    }
+    if let Some(permissions) = &expected.permissions {
+        let mut declared = manifest.permissions.clone();
+        let mut promised = permissions.clone();
+        declared.sort();
+        promised.sort();
+        if declared != promised {
+            return mismatch(format!(
+                "package permissions {:?} != catalog permissions {:?}",
+                declared
+                    .iter()
+                    .map(|permission| permission.as_str())
+                    .collect::<Vec<_>>(),
+                promised
+                    .iter()
+                    .map(|permission| permission.as_str())
+                    .collect::<Vec<_>>()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The payload the kind is consumed through must be in the
+/// package and load, so an install (or a repair) never lands a
+/// record whose payload is already corrupt: theme/icons/
+/// snippets through their real parsers, a code kind's entry
+/// present, non-empty, and really a WASM module.
+pub(crate) fn check_payload_present(staging: &Path, manifest: &Manifest) -> Result<()> {
+    let invalid = |why: String| ExtensionError::InvalidCatalog(why);
+    let read = |file: &str| {
+        std::fs::read(staging.join(file))
+            .map_err(|error| invalid(format!("package is missing {file}: {error}")))
+    };
+    match manifest.kind {
+        ExtensionKind::Theme => {
+            crate::data::parse_theme(&read("theme.json")?)?;
+        }
+        ExtensionKind::Icons => {
+            crate::data::parse_icons(&read("icons.json")?)?;
+        }
+        ExtensionKind::Snippets => {
+            if crate::snippets::parse_snippets(&read("snippets.json")?)?.is_empty() {
+                return Err(invalid("package snippet pack is empty".into()));
+            }
+        }
+        _ => {
+            if let Some(entry) = &manifest.entry {
+                let path = staging.join(entry);
+                let bytes = std::fs::read(&path).map_err(|error| {
+                    invalid(format!("package is missing entry {entry}: {error}"))
+                })?;
+                if bytes.is_empty() {
+                    return Err(invalid(format!("package entry {entry} is empty")));
+                }
+                if entry.ends_with(".wasm") && !bytes.starts_with(b"\0asm") {
+                    return Err(invalid(format!(
+                        "package entry {entry} is not a WASM module"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Remove a file, symlink, or directory tree. A symlink is
+/// unlinked itself, never followed into its target.
+pub(crate) fn remove_path_all(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            std::fs::remove_file(path)
+        }
+        Ok(_) => std::fs::remove_dir_all(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Move a validated staging folder into `extensions_dir/<id>/`,
+/// keeping the previous install as a backup until the new copy
+/// is in place and restoring it if the move fails — a failed or
+/// partial install (package or local) never destroys the
+/// working copy it replaces.
+pub(crate) fn swap_staging_into_place(
+    extensions_dir: &Path,
+    id: &str,
+    staging: &Path,
+) -> Result<()> {
+    let target = extensions_dir.join(id);
+    // The backup name derives from this install's unique
+    // staging name, so a concurrent install of the same id
+    // cannot delete or restore over this one's backup.
+    let backup = {
+        let mut name = staging.as_os_str().to_owned();
+        name.push(".bak");
+        std::path::PathBuf::from(name)
+    };
+    let _ = remove_path_all(&backup);
+    let had_target = target.symlink_metadata().is_ok();
     if had_target {
         std::fs::rename(&target, &backup)
             .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
     }
-    match std::fs::rename(&staging, &target) {
+    match std::fs::rename(staging, &target) {
         Ok(()) => {
-            let _ = std::fs::remove_dir_all(&backup);
-            Ok(manifest)
+            let _ = remove_path_all(&backup);
+            Ok(())
         }
         Err(error) => {
             if had_target {
                 let _ = std::fs::rename(&backup, &target);
             }
-            let _ = std::fs::remove_dir_all(&staging);
+            let _ = remove_path_all(staging);
             Err(ExtensionError::InvalidCatalog(error.to_string()))
         }
     }
 }
 
-/// Download and install every default extension from the official
-/// registry catalog. Already-installed defaults are refreshed to the
-/// catalog's latest stable version.
+/// Which defaults a defaults pass would download: those with
+/// no manifest on disk, minus `excluded` (defaults the user
+/// uninstalled — their payload must not be resurrected behind
+/// the tombstone). A default already on disk is never
+/// re-downloaded by this pass: it may be a local override or a
+/// version the user pinned/rolled back to, and refreshing it
+/// to latest here would silently undo that choice.
+fn default_ids_to_install<'a>(extensions_dir: &Path, excluded: &[&str]) -> Vec<&'a str> {
+    DEFAULT_EXTENSION_IDS
+        .iter()
+        .copied()
+        .filter(|id| {
+            !excluded.contains(id) && !extensions_dir.join(id).join("extension.toml").is_file()
+        })
+        .collect()
+}
+
+/// Download and install the default extensions missing from
+/// disk, from the official registry catalog.
 pub fn install_default_extensions(extensions_dir: &Path) -> Result<Vec<Manifest>> {
+    install_missing_default_extensions(extensions_dir, &[])
+}
+
+/// Like [`install_default_extensions`], skipping `excluded`
+/// ids (defaults the user uninstalled).
+pub fn install_missing_default_extensions(
+    extensions_dir: &Path,
+    excluded: &[&str],
+) -> Result<Vec<Manifest>> {
+    let wanted = default_ids_to_install(extensions_dir, excluded);
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
     let catalog = fetch_official_catalog()?;
     let mut installed = Vec::new();
-    for id in DEFAULT_EXTENSION_IDS {
+    for id in wanted {
         let entry = catalog.require(id)?;
         let release = entry.latest_installable().ok_or_else(|| {
             ExtensionError::InvalidCatalog(format!("{id}: no installable version"))
@@ -419,14 +879,123 @@ mod tests {
     #[test]
     fn registry_catalog_parses_into_core_catalog() {
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.nyawit.theme-hutan","name":"Hutan","kind":"theme","description":"Tema.","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.1.0","released-at":"2026-12-24","yanked":false,"permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.nyawit.theme-hutan","name":"Hutan","kind":"theme","target-apps":["nyawit-api"],"description":"Tema.","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.1.0","released-at":"2026-12-24","yanked":false,"permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}]}}"#,
             "a".repeat(64),
             "b".repeat(128)
         );
         let catalog = parse_registry_catalog(json.as_bytes()).unwrap();
         assert_eq!(catalog.extensions.len(), 1);
         assert!(catalog.extensions[0].verified);
+        assert_eq!(catalog.extensions[0].target_apps, ["nyawit-api"]);
         assert_eq!(catalog.extensions[0].versions[0].checksum_sha256.len(), 64);
+    }
+
+    #[test]
+    fn official_release_with_bad_signature_is_refused_before_download() {
+        // The download URL is unreachable on purpose: a signature
+        // failure must surface as SignatureInvalid, proving the
+        // check runs before any fetch — and nothing is installed.
+        let dir = temp_ext_dir("bad-signature");
+        let extension = CatalogExtension {
+            id: "dev.nyawit.theme-hutan".to_owned(),
+            name: "Hutan".to_owned(),
+            publisher: "Nyawit Dev".to_owned(),
+            description: "Tema.".to_owned(),
+            kind: ExtensionKind::Theme,
+            target_apps: vec!["nyawit-api".to_owned()],
+            license: "GPL-3.0-or-later".to_owned(),
+            verified: true,
+            install_count: None,
+            versions: vec![],
+        };
+        let mut release = CatalogVersion {
+            version: Version::new(0, 1, 0),
+            api_version: "0.1.0".to_owned(),
+            download_url: "https://example.invalid/a.nyawit-ext".to_owned(),
+            checksum_sha256: "4e81f886a6ce57a549b7caefa84672dd38538c4da967591aacc69d391a80831f"
+                .to_owned(),
+            signature: Some(Signature {
+                algorithm: SignatureAlgorithm::Ed25519,
+                key_id: crate::store::OFFICIAL_SIGNING_KEY_ID.to_owned(),
+                value: "oVsDltlbeDKbLogcaOnRJ26RnsV7rzQ8T2+huf9v/QECUonNrGb75XxedW855Ft/NmmHLCkw3N5Rb7XqOOCbCw=="
+                    .to_owned(),
+            }),
+            size_bytes: None,
+            permissions: vec![],
+            released_at: None,
+            yanked: false,
+        };
+        // Tamper with the checksum the signature covers.
+        release.checksum_sha256 = "f".repeat(64);
+        assert!(matches!(
+            install_catalog_release(&dir, &extension, &release),
+            Err(ExtensionError::SignatureInvalid { .. })
+        ));
+        // Unsigned official release: refused the same way.
+        release.signature = None;
+        assert!(matches!(
+            install_catalog_release(&dir, &extension, &release),
+            Err(ExtensionError::SignatureInvalid { .. })
+        ));
+        assert!(!dir.join("dev.nyawit.theme-hutan").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_store_catalog_fetches_both_shapes_unverified() {
+        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        assert_eq!(
+            catalog_url_for_store(&custom),
+            "https://example.com/toko/index.json"
+        );
+        let direct = Store::custom("Langsung", "https://example.com/katalog.json").expect("custom");
+        assert_eq!(
+            catalog_url_for_store(&direct),
+            "https://example.com/katalog.json"
+        );
+        assert_eq!(
+            catalog_url_for_store(&Store::official()),
+            OFFICIAL_CATALOG_URL
+        );
+
+        // Registry shape, unsigned, claiming verified, with a
+        // relative download URL: parsed, verified stripped, URL
+        // resolved against the catalog.
+        let json = format!(
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh","verified":true}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.1.0","permissions":[],"download":{{"url":"paket/tema.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            "a".repeat(64)
+        );
+        let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("custom catalog");
+        assert_eq!(catalog.store_id, "toko-saya");
+        assert!(
+            !catalog.extensions[0].verified,
+            "a custom store cannot mint a verified publisher"
+        );
+        assert_eq!(
+            catalog.extensions[0].versions[0].download_url,
+            "https://example.com/toko/paket/tema.nyawit-ext"
+        );
+        assert!(catalog.fetched_at_unix.is_some());
+
+        // Core Catalog shape from a custom store.
+        let json = format!(
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","publisher":"Contoh","description":"Tema.","kind":"theme","license":"MIT","verified":true,"versions":[{{"version":"1.0.0","api-version":"0.1.0","download_url":"../tema.nyawit-ext","checksum_sha256":"{}","permissions":[]}}]}}]}}"#,
+            "b".repeat(64)
+        );
+        let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("core shape");
+        assert!(!catalog.extensions[0].verified);
+        assert_eq!(
+            catalog.extensions[0].versions[0].download_url,
+            "https://example.com/tema.nyawit-ext"
+        );
+
+        // An unknown permission spelling refuses the catalog
+        // instead of silently shrinking the consent set.
+        let json = format!(
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.1.0","permissions":["semua.bisa"],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            "a".repeat(64)
+        );
+        assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
     }
 
     #[test]
@@ -523,7 +1092,12 @@ mod tests {
                 tar::EntryType::Regular,
                 None,
             ),
-            ("theme.json", b"{}", tar::EntryType::Regular, None),
+            (
+                "theme.json",
+                br##"{"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##,
+                tar::EntryType::Regular,
+                None,
+            ),
         ]);
         install_package_bytes(&dir, id, &sha(&good), &good).expect("good install");
         assert!(dir.join(id).join("theme.json").is_file());
@@ -564,7 +1138,15 @@ mod tests {
             ),
             ("big.bin", &[7u8; 64], tar::EntryType::Regular, None),
         ]);
-        assert!(install_package_bytes_limited(&dir, id, &sha(&big), &big, 16, 1024).is_err());
+        let expected = ExpectedPackage {
+            id: id.to_owned(),
+            version: None,
+            kind: None,
+            permissions: None,
+        };
+        assert!(
+            install_package_bytes_limited(&dir, &expected, &sha(&big), &big, 16, 1024).is_err()
+        );
 
         // Corrupt archive and checksum mismatch: old install intact.
         assert!(install_package_bytes(&dir, id, &sha(b"junk"), b"junk").is_err());
@@ -573,7 +1155,13 @@ mod tests {
             dir.join(id).join("theme.json").is_file(),
             "old install survives"
         );
-        assert!(!dir.join(format!(".{id}.tmp")).exists(), "staging cleaned");
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .expect("extensions dir")
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "staging cleaned: {leftovers:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -606,6 +1194,124 @@ mod tests {
         }
         // A traversing id never reaches the filesystem.
         assert!(install_package_bytes(&dir, "../evil", &sha(b"x"), b"x").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn package_manifest_must_match_the_approved_release_and_carry_its_payload() {
+        let dir = temp_ext_dir("manifest-match");
+        let id = "dev.contoh.auth";
+        // The archive declares variables.read; the catalog plan
+        // the user approved declared only auth.sign. Checksum
+        // matches the archive, so only the manifest match can
+        // catch the understated consent set.
+        let greedy = package(&[
+            (
+                "extension.toml",
+                b"id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"1.0.0\"\napi-version = \"0.1.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\nentry = \"auth.wasm\"\n",
+                tar::EntryType::Regular,
+                None,
+            ),
+            ("auth.wasm", b"\0asm\x01\0\0\0", tar::EntryType::Regular, None),
+        ]);
+        let expected = ExpectedPackage {
+            id: id.to_owned(),
+            version: Some(Version::new(1, 0, 0)),
+            kind: Some(ExtensionKind::Auth),
+            permissions: Some(vec![Permission::AuthSign]),
+        };
+        assert!(
+            install_package_bytes_expected(&dir, &expected, &sha(&greedy), &greedy).is_err(),
+            "permissions the catalog understated must refuse the package"
+        );
+        assert!(!dir.join(id).exists(), "nothing installed");
+
+        // Same package, version the catalog did not promise.
+        let expected = ExpectedPackage {
+            version: Some(Version::new(2, 0, 0)),
+            permissions: Some(vec![Permission::AuthSign, Permission::VariablesRead]),
+            ..expected
+        };
+        assert!(
+            install_package_bytes_expected(&dir, &expected, &sha(&greedy), &greedy).is_err(),
+            "another version than the signed release must refuse"
+        );
+
+        // Exact match installs; a theme package without its
+        // theme.json does not (repair must not land a payload
+        // that is already corrupt).
+        let expected = ExpectedPackage {
+            version: Some(Version::new(1, 0, 0)),
+            ..expected
+        };
+        install_package_bytes_expected(&dir, &expected, &sha(&greedy), &greedy)
+            .expect("exact match installs");
+        let themeless = package(&[(
+            "extension.toml",
+            manifest_toml("dev.nyawit.theme-hutan", "0.1.0", "MIT").as_bytes(),
+            tar::EntryType::Regular,
+            None,
+        )]);
+        assert!(
+            install_package_bytes(&dir, "dev.nyawit.theme-hutan", &sha(&themeless), &themeless)
+                .is_err(),
+            "a theme without theme.json is refused in staging"
+        );
+        assert!(!dir.join("dev.nyawit.theme-hutan").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fetch_refuses_plain_http_and_credentialed_urls_before_any_network() {
+        // Both fail at the URL gate, so no network is touched.
+        assert!(fetch("http://example.com/katalog.json").is_err());
+        assert!(fetch("https://user:pass@example.com/katalog.json").is_err());
+        assert!(fetch("https://example.com/katalog.json#frag").is_err());
+    }
+
+    #[test]
+    fn registry_catalog_refuses_mistyped_yanked_target_apps_and_permissions() {
+        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let entry = |extra: &str, version_extra: &str| {
+            format!(
+                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme",{extra}"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.1.0",{version_extra}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+                "a".repeat(64)
+            )
+        };
+        // yanked as a string must not read as "not yanked".
+        let json = entry("", r#""permissions":[],"yanked":"true","#);
+        assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
+        // target-apps as a bare string must not read as
+        // "no targets declared".
+        let json = entry(r#""target-apps":"nyawit-editor","#, r#""permissions":[],"#);
+        assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
+        // permissions as a bare string must not read as empty.
+        let json = entry("", r#""permissions":"auth.sign","#);
+        assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
+        // A target app carrying the signed-payload separators
+        // is refused at validation.
+        let json = entry(
+            r#""target-apps":["nyawit-api,nyawit-editor"],"#,
+            r#""permissions":[],"#,
+        );
+        assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn defaults_pass_only_downloads_missing_and_unexcluded() {
+        let dir = temp_ext_dir("defaults-select");
+        // One default already on disk (a local override, say):
+        // the pass must not re-download over it.
+        let present = dir.join(DEFAULT_EXTENSION_IDS[0]);
+        std::fs::create_dir_all(&present).expect("present dir");
+        std::fs::write(present.join("extension.toml"), "lokal").expect("manifest");
+        let wanted = default_ids_to_install(&dir, &[DEFAULT_EXTENSION_IDS[1]]);
+        assert!(!wanted.contains(&DEFAULT_EXTENSION_IDS[0]));
+        assert!(
+            !wanted.contains(&DEFAULT_EXTENSION_IDS[1]),
+            "an uninstalled default stays uninstalled"
+        );
+        assert_eq!(wanted.len(), DEFAULT_EXTENSION_IDS.len() - 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

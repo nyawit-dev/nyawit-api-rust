@@ -2128,12 +2128,13 @@ fn extension_manage_screenshots() {
     state.boot_loading = false;
 
     // Payloads on disk, as a completed default download leaves them.
-    let registry = std::env::var_os("NYAWIT_EXT_REGISTRY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
+    let registry = std::env::var_os("NYAWIT_EXT_REGISTRY_DIR").map_or_else(
+        || {
             PathBuf::from(std::env::var("HOME").unwrap_or_default())
                 .join("workspace/nyawit-extensions/apps/nyawit-api/extensions")
-        });
+        },
+        PathBuf::from,
+    );
     let ext_dir = state.data_dir.join("extensions");
     for id in nyawit_extensions::DEFAULT_EXTENSION_IDS {
         let from = registry.join(id);
@@ -2302,4 +2303,172 @@ fn extension_manage_screenshots() {
     shoot(&mut frames, &state, "20d-test-script-snippet-insert.png");
     crate::ui::theme::Palette::clear_extension_theme();
     crate::ui::icons::clear_extension_icons();
+}
+
+/// Extensions gap screenshots for review: Installed with a corrupt
+/// payload and the dev/local install section, Marketplace, Stores
+/// (official + one custom), the corrupt detail, the repair
+/// confirmation, the dev/local install confirmation overriding a
+/// store copy, and the detail after that local install lands.
+/// `NYAWIT_EXT_SHOT_DIR=<dir> cargo test --bin nyawit
+/// extension_gap_screenshots -- --ignored --nocapture
+/// --test-threads=1`
+#[test]
+#[ignore = "screenshots: NYAWIT_EXT_SHOT_DIR=<dir> cargo test --bin nyawit extension_gap_screenshots -- --ignored --nocapture"]
+fn extension_gap_screenshots() {
+    use crate::ui::sidebar::extensions::{CatalogStatus, ExtConfirm, ExtTab};
+
+    let dir = PathBuf::from(
+        std::env::var("NYAWIT_EXT_SHOT_DIR")
+            .expect("NYAWIT_EXT_SHOT_DIR names the output directory"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    load_fonts();
+    let mut frames = Frames::new();
+    let scratch = Scratch::fresh("ext-gap-shots");
+    let mut state = super::load(scratch.path());
+    state.boot_loading = false;
+
+    let importer = "acme.importer-postman-plus";
+    state
+        .extension_ui
+        .catalogs
+        .put(crate::ui::sidebar::extensions::fixture_catalog());
+    state.extension_ui.catalog_status = CatalogStatus::Loaded;
+    let plan = state
+        .extension_ui
+        .prepare_install(importer, Some(nyawit_extensions::Version::new(1, 4, 0)))
+        .expect("prepare importer install");
+    state
+        .extension_ui
+        .apply_confirmed(&plan, false, None)
+        .expect("install importer");
+    state
+        .extension_ui
+        .add_store("Toko Komunitas", "https://example.com/toko")
+        .expect("add custom store");
+    state.extension_ui.corrupt.insert(
+        importer.to_owned(),
+        "its entry file importer.wasm is missing".to_owned(),
+    );
+
+    // A dev/local folder overriding the same id, as a developer
+    // iterating on the extension would point the panel at.
+    let source = scratch.path().join("dev-importer");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("extension.toml"),
+        format!(
+            "id = \"{importer}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"importer\"\ndescription = \"Versi dev lokal Postman Importer Plus.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\", \"variables.read\"]\nentry = \"importer.wasm\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(source.join("importer.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    state.sidebar.extension_local_path = source.display().to_string();
+
+    state.sidebar.panel = crate::message::SidebarPanel::Extensions;
+
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "{name} frame");
+        image::save_buffer(
+            dir.join(name),
+            &pixels,
+            VIS_W,
+            VIS_H,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        eprintln!("SHOT {name}");
+    };
+
+    // 1. Installed: corrupt row, update available, local section.
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.sidebar.extension_selected = None;
+    shoot(&mut frames, &state, "22a-extensions-installed.png");
+    // 2. Marketplace over the loaded catalog.
+    state.sidebar.extension_tab = ExtTab::Marketplace;
+    shoot(&mut frames, &state, "22b-extensions-marketplace.png");
+    // 3. Stores: official plus the custom store, Add Store form.
+    state.sidebar.extension_tab = ExtTab::Stores;
+    shoot(&mut frames, &state, "22c-extensions-stores.png");
+    // 4. Detail of the corrupt install: warning + repair action.
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.sidebar.extension_selected = Some(importer.to_owned());
+    shoot(&mut frames, &state, "22d-extension-detail-corrupt.png");
+    // 5. Repair confirmation for exactly the installed version.
+    let repair = state
+        .extension_ui
+        .prepare_repair(importer)
+        .expect("prepare repair");
+    state.sidebar.extension_confirm = Some(ExtConfirm::Plan {
+        plan: Box::new(repair),
+        rollback: false,
+        shown_record: state
+            .extension_ui
+            .installed(importer)
+            .cloned()
+            .map(Box::new),
+    });
+    shoot(&mut frames, &state, "22e-extension-repair-confirm.png");
+    // 6. Dev/local install confirmation overriding the store copy.
+    let manifest =
+        nyawit_extensions::inspect_local_extension(&source).expect("inspect local folder");
+    let local_plan = state
+        .extension_ui
+        .prepare_local(&manifest)
+        .expect("prepare local install");
+    state.sidebar.extension_confirm = Some(ExtConfirm::Local {
+        plan: Box::new(local_plan),
+        source_dir: source.clone(),
+        shown_record: state
+            .extension_ui
+            .installed(importer)
+            .cloned()
+            .map(Box::new),
+    });
+    shoot(
+        &mut frames,
+        &state,
+        "22f-extension-local-install-confirm.png",
+    );
+    // 7. After confirming: files copied, record is Local, the
+    // corrupt flag is gone with the replaced payload.
+    let manifest =
+        nyawit_extensions::inspect_local_extension(&source).expect("re-inspect local folder");
+    let local_plan = state
+        .extension_ui
+        .prepare_local(&manifest)
+        .expect("re-prepare local install");
+    nyawit_extensions::install_local_extension(&state.data_dir.join("extensions"), &source)
+        .expect("copy local extension");
+    state
+        .extension_ui
+        .apply_local(local_plan)
+        .expect("record local install");
+    state.extension_ui.corrupt.remove(importer);
+    state.sidebar.extension_confirm = None;
+    shoot(&mut frames, &state, "22g-extension-detail-local.png");
+    // 8. Minimum sidebar width (224): the row text, tabs and
+    // actions must stay inside the panel with nothing painting
+    // over a neighbour — the 21-series shots showed descriptions
+    // running underneath Install/Disable and the installed name
+    // squeezed out by its own status chips.
+    state.sidebar_width = crate::state::session::MIN_SIDEBAR_WIDTH;
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.sidebar.extension_selected = None;
+    shoot(
+        &mut frames,
+        &state,
+        "22h-extensions-installed-min-width.png",
+    );
+    state.sidebar.extension_tab = ExtTab::Marketplace;
+    shoot(
+        &mut frames,
+        &state,
+        "22i-extensions-marketplace-min-width.png",
+    );
+    state.sidebar.extension_tab = ExtTab::Stores;
+    shoot(&mut frames, &state, "22j-extensions-stores-min-width.png");
 }

@@ -212,11 +212,28 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Read, parse, and validate the manifest at `path`.
+    /// Read, parse, and validate the manifest at `path`. The read
+    /// is bounded: a manifest is a small declaration, and health
+    /// checks read one per installed extension, so a planted
+    /// multi-gigabyte `extension.toml` must not be loaded whole
+    /// just to be refused.
     pub fn from_path(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path).map_err(|source| ExtensionError::Io {
-            path: path.to_path_buf(),
-            source,
+        use std::io::Read as _;
+        const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(|source| ExtensionError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(ExtensionError::ManifestParse(format!(
+                "extension.toml is larger than {MAX_MANIFEST_BYTES} bytes"
+            )));
+        }
+        let text = String::from_utf8(bytes).map_err(|error| {
+            ExtensionError::ManifestParse(format!("extension.toml is not UTF-8: {error}"))
         })?;
         Self::from_toml(&text)
     }

@@ -3399,7 +3399,9 @@ dependencies = [
 name = "nyawit-extensions"
 version = "0.9.0"
 dependencies = [
+ "base64 0.23.0",
  "flate2",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

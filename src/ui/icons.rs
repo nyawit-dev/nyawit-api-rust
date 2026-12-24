@@ -50,6 +50,7 @@ pub fn clear_extension_icons() {
 }
 
 /// The active icon extension's id, when one is switched on.
+#[cfg(test)]
 pub fn extension_icons_id() -> Option<String> {
     EXTENSION_ICONS
         .read()
@@ -64,15 +65,15 @@ pub fn extension_icons_id() -> Option<String> {
 /// its glyph. Handles are cached by path, so a redraw never
 /// re-uploads the same SVG.
 pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<Element<'a, M>> {
+    static HANDLES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, iced::widget::svg::Handle>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let pack = EXTENSION_ICONS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .map(|(_, pack)| std::sync::Arc::clone(pack))?;
     let icon = pack.icon(name)?;
-    static HANDLES: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<String, iced::widget::svg::Handle>>,
-    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let key = format!("{}\n{}", pack.view_box, icon.path);
     let handle = {
         let mut handles = HANDLES

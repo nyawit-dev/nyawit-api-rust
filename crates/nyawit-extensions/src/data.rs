@@ -195,7 +195,7 @@ fn valid_view_box(view_box: &str) -> bool {
     parts.len() == 4
         && parts
             .iter()
-            .all(|part| part.parse::<f32>().is_ok_and(|n| n.is_finite()))
+            .all(|part| part.parse::<f32>().is_ok_and(f32::is_finite))
 }
 
 /// Load the theme of the extension installed at
@@ -231,8 +231,17 @@ fn load_manifest(extensions_dir: &Path, id: &str, kind: ExtensionKind) -> Result
 }
 
 fn read_payload(extensions_dir: &Path, id: &str, file: &str) -> Result<Vec<u8>> {
+    use std::io::Read as _;
     let path = extensions_dir.join(id).join(file);
-    let bytes = std::fs::read(&path)
+    // Bounded read: the size cap must bite before a planted
+    // multi-gigabyte payload is loaded whole just to be refused.
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|payload| {
+            payload
+                .take(MAX_PAYLOAD_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
         .map_err(|e| ExtensionError::InvalidCatalog(format!("{}: {e}", path.display())))?;
     if bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(invalid(&format!("{file} is too large")));

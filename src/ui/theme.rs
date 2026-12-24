@@ -924,9 +924,6 @@ impl Palette {
     /// the state's theme rather than the global one. A switched-on
     /// theme extension wins over the index, like [`Palette::tokens`].
     pub fn iced_theme_for(idx: usize) -> iced::Theme {
-        if let Some(theme) = Self::extension_theme() {
-            return theme.iced.clone();
-        }
         static ICED_THEMES: std::sync::LazyLock<Vec<iced::Theme>> =
             std::sync::LazyLock::new(|| {
                 THEMES
@@ -950,6 +947,9 @@ impl Palette {
                     })
                     .collect()
             });
+        if let Some(theme) = Self::extension_theme() {
+            return theme.iced.clone();
+        }
         ICED_THEMES[idx.min(THEMES.len() - 1)].clone()
     }
 

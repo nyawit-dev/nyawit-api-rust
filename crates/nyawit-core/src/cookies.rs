@@ -121,21 +121,7 @@ impl CookieJar {
                         .unwrap_or(value)
                         .trim_end_matches('.')
                         .to_ascii_lowercase();
-                    // A host may only set cookies for itself or a
-                    // parent — never a public suffix (`com`, `co.uk`,
-                    // any single label), and an IP host only for
-                    // itself exactly, never an IP suffix (`0.1`).
-                    let allowed = valid_domain(&domain)
-                        && !is_public_suffix(&domain)
-                        && if is_ip_host(&host) {
-                            host == domain
-                        } else {
-                            host == domain
-                                || host
-                                    .strip_suffix(&domain)
-                                    .is_some_and(|head| head.ends_with('.'))
-                        };
-                    if !allowed {
+                    if !domain_attribute_allowed(&host, &domain) {
                         return false;
                     }
                     cookie.domain = domain;
@@ -348,6 +334,22 @@ const PUBLIC_SUFFIXES: &[&str] = &[
     "firebaseapp.com",
     "web.app",
 ];
+
+/// A host may only set cookies for itself or a parent — never a
+/// public suffix (`com`, `co.uk`, any single label), and an IP
+/// host only for itself exactly, never an IP suffix (`0.1`).
+fn domain_attribute_allowed(host: &str, domain: &str) -> bool {
+    valid_domain(domain)
+        && !is_public_suffix(domain)
+        && if is_ip_host(host) {
+            host == domain
+        } else {
+            host == domain
+                || host
+                    .strip_suffix(domain)
+                    .is_some_and(|head| head.ends_with('.'))
+        }
+}
 
 fn is_public_suffix(domain: &str) -> bool {
     // `localhost` is a host, not a suffix, whatever the default rule

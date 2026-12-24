@@ -132,6 +132,36 @@ pub enum FolderDialogMsg {
     Closed,
 }
 
+/// A failed extension download/install, with the record state
+/// needed to undo the record the confirmed plan applied before
+/// the download started: `applied` is that record as applied,
+/// `previous` the snapshot from before it (`None` for a fresh
+/// install, whose record is removed again), and
+/// `previous_enabled_override` the session switch override the
+/// confirm cleared (an uninstall tombstone), restored as-is.
+#[derive(Debug, Clone)]
+pub struct ExtensionDownloadFailure {
+    /// The extension whose download/install failed.
+    pub id: String,
+    /// Display name for the panel notice.
+    pub name: String,
+    /// Why it failed, fit to show.
+    pub error: String,
+    /// The record as applied by the confirmed plan.
+    pub applied: nyawit_extensions::InstalledExtension,
+    /// The record before the plan was applied, if any.
+    pub previous: Option<Box<nyawit_extensions::InstalledExtension>>,
+    /// Session switch override from before the confirm.
+    pub previous_enabled_override: Option<bool>,
+}
+
+/// Default extensions as delivered to the panel: the registry
+/// catalog they came with (when fetched) and their manifests.
+pub type ExtensionDefaults = (
+    Option<nyawit_extensions::Catalog>,
+    Vec<nyawit_extensions::Manifest>,
+);
+
 #[derive(Debug, Clone)]
 pub enum SidebarMsg {
     PanelSelected(SidebarPanel),
@@ -369,25 +399,50 @@ pub enum SidebarMsg {
     ExtensionStoreToggled(String),
     /// Dismiss the Extensions panel notice line.
     ExtensionNoticeDismissed,
-    /// Official registry catalog fetched (or failed).
-    ExtensionCatalogReady(Result<Box<nyawit_extensions::Catalog>, String>),
+    /// Every enabled store's catalog fetched (or failed), by
+    /// store id: successes replace the persisted cache, failures
+    /// keep the cached catalog for offline browsing.
+    ExtensionStoreCatalogsReady(Vec<(String, Result<Box<nyawit_extensions::Catalog>, String>)>),
+    /// The dev/local extension folder path field (Installed tab).
+    ExtensionLocalPathChanged(String),
+    /// Open the folder picker for a dev/local extension.
+    ExtensionLocalPickAsked,
+    /// A dev/local extension folder was picked (or the picker
+    /// was cancelled): inspect it and open the permission
+    /// approval; nothing is copied until confirmed.
+    ExtensionLocalFolderPicked(Option<std::path::PathBuf>),
+    /// Install the dev/local extension from the typed folder
+    /// path; opens the same approval as the picker path.
+    ExtensionLocalInstallAsked,
     /// Default extensions ready: auto-downloaded on fresh install
     /// (with the registry catalog), or restored from disk when the
     /// packages are present but their records are missing.
-    ExtensionDefaultsReady(
-        Result<
-            Box<(
-                Option<nyawit_extensions::Catalog>,
-                Vec<nyawit_extensions::Manifest>,
-            )>,
-            String,
-        >,
-    ),
+    ExtensionDefaultsReady(Result<Box<ExtensionDefaults>, String>),
     /// One extension archive download finished: `(id, name)` on
-    /// success, the failure to show in the panel notice on error.
-    ExtensionDownloadReady(Result<(String, String), String>),
+    /// success; on failure everything needed to roll the applied
+    /// record back automatically and show why in the panel notice.
+    ExtensionDownloadReady(Result<(String, String), Box<ExtensionDownloadFailure>>),
     /// Toggle safe mode (third-party extensions off, choices kept).
     ExtensionSafeModeToggled,
+    /// Repair/reinstall this installed extension in one click:
+    /// re-download exactly its installed version from its own
+    /// store. Opens the permission approval instead when the
+    /// release now declares permissions not yet granted.
+    ExtensionRepairAsked(String),
+    /// Periodic automatic extension update check (boot + hourly
+    /// tick; the handler applies the core due-interval, pin, safe
+    /// mode and permission rules).
+    ExtensionAutoUpdateTick,
+    /// The catalog fetched for an automatic update check (or the
+    /// failure, which stays silent outside the panel: offline is
+    /// not an event).
+    ExtensionAutoUpdateCatalogReady(Result<Box<nyawit_extensions::Catalog>, String>),
+    /// A repair or automatic-update download finished and its
+    /// payload is on disk: `(id, name, verb)` where verb is the
+    /// past-tense wording ("repaired" / "updated to vX"). The
+    /// record is applied only now, after the verified download.
+    /// `Err` is `(id, failure)` to show in the panel and outside it.
+    ExtensionMaintenanceReady(Result<(String, String, String), (String, String)>),
     /// Delete the one history entry with this id.
     HistoryEntryDeleted(String),
     /// Delete history entries older than this many days.

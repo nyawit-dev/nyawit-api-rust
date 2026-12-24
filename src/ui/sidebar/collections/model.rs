@@ -84,21 +84,19 @@ pub fn rows(state: &AppState) -> Vec<Row> {
     let index = Index::new(state);
     // Collections Bruno linked to their own Git remote, by folder.
     let linked: std::collections::HashSet<std::path::PathBuf> =
-        nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir)
-            .map(|m| {
-                m.collections
-                    .into_iter()
-                    .filter(|c| c.remote.is_some())
-                    .map(|c| {
-                        if c.path.is_absolute() {
-                            c.path
-                        } else {
-                            state.workspace_dir.join(c.path)
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir).map_or_default(|m| {
+            m.collections
+                .into_iter()
+                .filter(|c| c.remote.is_some())
+                .map(|c| {
+                    if c.path.is_absolute() {
+                        c.path
+                    } else {
+                        state.workspace_dir.join(c.path)
+                    }
+                })
+                .collect()
+        });
     let mut out = Vec::new();
     for collection in &state.collections {
         let expanded = state.sidebar.expanded.contains(&collection.id);

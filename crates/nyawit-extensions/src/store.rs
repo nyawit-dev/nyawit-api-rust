@@ -8,9 +8,10 @@
 //! browsing, and hands the chosen release to
 //! [`crate::InstalledRegistry::prepare_install`]. Downloading and
 //! extracting the archive stay with the application; it must verify
-//! the archive digest with [`verify_checksum`] (and the signature with
-//! the store's key) before extracting anything, per
-//! `docs/EXTENSION-STANDARD.md` section 19.
+//! the archive digest with [`verify_checksum`] and, for the official
+//! store, the Ed25519 signature with [`verify_official_signature`]
+//! (pinned key) before extracting anything, per
+//! `docs/EXTENSION-STANDARD.md` sections 19 and 21.3.
 //!
 //! Two store kinds exist: the one **official** store
 //! ([`Store::official`], which cannot be removed or repointed, only
@@ -35,6 +36,31 @@ use crate::version::Version;
 /// The id of the official Nyawit store. Installed records remember
 /// this id as their source; it must never be reused by a custom store.
 pub const OFFICIAL_STORE_ID: &str = "nyawit-official";
+
+/// The `store-id` the official registry catalog
+/// (`nyawit-dev/nyawit-extensions`, `apps/nyawit-api/index.json`)
+/// declares for itself. Release signatures are computed over this
+/// id (see [`signed_payload`]), which is deliberately distinct
+/// from the application's internal [`OFFICIAL_STORE_ID`].
+pub const OFFICIAL_REGISTRY_STORE_ID: &str = "nyawit.official-store";
+
+/// The `key-id` of the official registry signing key, as declared
+/// in every official catalog signature. A signature naming any
+/// other key is not an official signature, whatever it verifies
+/// against.
+pub const OFFICIAL_SIGNING_KEY_ID: &str = "nyawit-dev-2026";
+
+/// The pinned official registry Ed25519 public key (raw 32 bytes;
+/// `apps/nyawit-api/signing-key.pub` in the registry repository,
+/// SPKI DER `302a300506032b6570032100` + these bytes). Pinned in
+/// the application per `docs/EXTENSION-STANDARD.md` section 21.1:
+/// the catalog can never substitute its own key. Rotating the key
+/// means shipping a new application build with the new key and
+/// [`OFFICIAL_SIGNING_KEY_ID`].
+pub const OFFICIAL_SIGNING_PUBLIC_KEY: [u8; 32] = [
+    0x5b, 0x50, 0x1c, 0x3d, 0xdf, 0x76, 0x4c, 0x5b, 0x58, 0x6e, 0x29, 0x96, 0x12, 0x88, 0x9d, 0xbe,
+    0xe4, 0xfa, 0xbd, 0x72, 0x68, 0x42, 0x3d, 0x0d, 0x42, 0xe9, 0xfa, 0x1c, 0x95, 0x01, 0xeb, 0xc2,
+];
 
 /// The official registry repository (`nyawit-dev/nyawit-extensions`,
 /// `docs/EXTENSION-STANDARD.md` section 16.3): the list and metadata
@@ -351,10 +377,10 @@ pub enum SignatureAlgorithm {
     Ed25519,
 }
 
-/// A publisher/registry signature over a release archive. This crate
-/// validates the *field* (algorithm, key id, encoding, length); the
-/// cryptographic verification itself needs the store's public key
-/// and stays with the application/registry tooling.
+/// A publisher/registry signature over a release archive. The
+/// field is validated by [`Signature::validate`]; the cryptographic
+/// check is [`verify_signature`] / [`verify_official_signature`],
+/// run at download time before anything is extracted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     /// Signing algorithm.
@@ -429,6 +455,121 @@ pub fn verify_checksum(extension_id: &str, expected: &str, actual_hex: &str) -> 
         return Err(invalid("archive checksum does not match the catalog"));
     }
     Ok(())
+}
+
+impl Signature {
+    /// The raw 64 signature bytes, decoded from the hex or base64
+    /// field. Anything else is [`ExtensionError::SignatureInvalid`]
+    /// (the error never echoes the signature itself).
+    pub fn decoded(&self, extension_id: &str) -> Result<[u8; 64]> {
+        let invalid = |reason: &str| ExtensionError::SignatureInvalid {
+            id: extension_id.to_owned(),
+            reason: reason.to_owned(),
+        };
+        self.validate(extension_id)?;
+        let bytes: Vec<u8> = if self.value.len() == 128 {
+            (0..64)
+                .map(|i| {
+                    u8::from_str_radix(&self.value[i * 2..i * 2 + 2], 16)
+                        .map_err(|_| invalid("ed25519 signature is not valid hex"))
+                })
+                .collect::<Result<Vec<u8>>>()?
+        } else {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(&self.value)
+                .map_err(|_| invalid("ed25519 signature is not valid base64"))?
+        };
+        bytes
+            .try_into()
+            .map_err(|_| invalid("ed25519 signature must be 64 bytes"))
+    }
+}
+
+/// The exact payload a release signature covers
+/// (`docs/EXTENSION-STANDARD.md` section 21.2, the catalog's
+/// `signed-payload` field): the registry store id, extension id,
+/// version, archive SHA-256 hex and target apps, joined by `|`
+/// (target apps by `,`). Binding the checksum means a valid
+/// signature plus a matching checksum proves the archive is the
+/// one the key holder published for that id and version — a
+/// catalog that swaps in another archive, version or id breaks
+/// the signature even if it also rewrites the checksum.
+pub fn signed_payload(
+    registry_store_id: &str,
+    extension_id: &str,
+    version: &Version,
+    checksum_sha256: &str,
+    target_apps: &[String],
+) -> String {
+    format!(
+        "{registry_store_id}|{extension_id}|{version}|{}|{}",
+        checksum_sha256.to_ascii_lowercase(),
+        target_apps.join(",")
+    )
+}
+
+/// Verify `signature` over `payload` against a raw 32-byte
+/// Ed25519 public key. Fail-closed: a malformed signature or a
+/// signature that does not verify is
+/// [`ExtensionError::SignatureInvalid`] and the archive must be
+/// discarded, never partially installed.
+pub fn verify_signature(
+    extension_id: &str,
+    signature: &Signature,
+    payload: &str,
+    public_key: &[u8; 32],
+) -> Result<()> {
+    let bytes = signature.decoded(extension_id)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)
+        .verify(payload.as_bytes(), &bytes)
+        .map_err(|_| ExtensionError::SignatureInvalid {
+            id: extension_id.to_owned(),
+            reason: "ed25519 signature does not verify against the pinned key".to_owned(),
+        })
+}
+
+/// Verify a release from the official registry against the pinned
+/// key ([`OFFICIAL_SIGNING_PUBLIC_KEY`]). The signature must be
+/// present and must name [`OFFICIAL_SIGNING_KEY_ID`]: an unsigned
+/// official release, or one signed by an unknown/rotated key this
+/// build does not pin, is refused rather than trusted on checksum
+/// alone (a checksum from the same catalog is no substitute).
+pub fn verify_official_signature(
+    extension_id: &str,
+    version: &Version,
+    checksum_sha256: &str,
+    target_apps: &[String],
+    signature: Option<&Signature>,
+) -> Result<()> {
+    let invalid = |reason: String| ExtensionError::SignatureInvalid {
+        id: extension_id.to_owned(),
+        reason,
+    };
+    let signature = signature.ok_or_else(|| {
+        invalid(format!(
+            "version {version} from the official store is not signed"
+        ))
+    })?;
+    if signature.key_id != OFFICIAL_SIGNING_KEY_ID {
+        return Err(invalid(format!(
+            "version {version} is signed by unknown key {:?}, not the pinned official key",
+            signature.key_id
+        )));
+    }
+    let payload = signed_payload(
+        OFFICIAL_REGISTRY_STORE_ID,
+        extension_id,
+        version,
+        checksum_sha256,
+        target_apps,
+    );
+    verify_signature(
+        extension_id,
+        signature,
+        &payload,
+        &OFFICIAL_SIGNING_PUBLIC_KEY,
+    )
 }
 
 /// One downloadable release of a catalog extension.
@@ -552,6 +693,12 @@ pub struct CatalogExtension {
     pub description: String,
     /// What sort of extension this is.
     pub kind: ExtensionKind,
+    /// Applications this extension targets (`target-apps`, e.g.
+    /// `["nyawit-api"]`). Part of the signed payload, so it is
+    /// carried verbatim from the catalog, never assumed. Empty
+    /// when the catalog does not declare it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_apps: Vec<String>,
     /// SPDX license identifier.
     pub license: String,
     /// Verified-publisher label. Only meaningful from the official
@@ -619,6 +766,26 @@ impl CatalogExtension {
                 "extension {:?} offers no versions",
                 self.id
             )));
+        }
+        // Target apps ride in the signed payload joined by `,`
+        // (see `signed_payload`): an entry carrying `,` or `|`
+        // could make two different target lists sign as the
+        // same payload, so only plain app slugs are accepted,
+        // once each.
+        for (index, app) in self.target_apps.iter().enumerate() {
+            let slug = !app.is_empty()
+                && app.len() <= 63
+                && app
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && app.bytes().next().is_some_and(|b| b != b'-')
+                && app.bytes().last().is_some_and(|b| b != b'-');
+            if !slug || self.target_apps[index + 1..].contains(app) {
+                return Err(invalid(format!(
+                    "extension {:?} declares invalid target app {app:?}",
+                    self.id
+                )));
+            }
         }
         for (index, release) in self.versions.iter().enumerate() {
             if self.versions[index + 1..]
@@ -850,6 +1017,7 @@ pub(crate) mod tests {
             publisher: "Contoh".to_owned(),
             description: "Ekstensi contoh.".to_owned(),
             kind: ExtensionKind::Auth,
+            target_apps: vec!["nyawit-api".to_owned()],
             license: "MIT".to_owned(),
             verified: true,
             install_count: Some(42),
@@ -1074,6 +1242,124 @@ pub(crate) mod tests {
         let mut no_key = good;
         no_key.key_id = "  ".to_owned();
         assert!(no_key.validate("dev.contoh.auth").is_err());
+    }
+
+    /// A real signature from the live official catalog
+    /// (`dev.nyawit.theme-hutan` 0.1.0 in `nyawit-extensions`
+    /// `apps/nyawit-api/index.json`), so the pinned key, the
+    /// key-id and the payload construction are held to the
+    /// registry as published, not to a fixture invented here.
+    fn official_signature() -> Signature {
+        Signature {
+            algorithm: SignatureAlgorithm::Ed25519,
+            key_id: OFFICIAL_SIGNING_KEY_ID.to_owned(),
+            value: "oVsDltlbeDKbLogcaOnRJ26RnsV7rzQ8T2+huf9v/QECUonNrGb75XxedW855Ft/NmmHLCkw3N5Rb7XqOOCbCw=="
+                .to_owned(),
+        }
+    }
+
+    const OFFICIAL_SHA: &str = "4e81f886a6ce57a549b7caefa84672dd38538c4da967591aacc69d391a80831f";
+
+    #[test]
+    fn official_signature_verifies_against_the_pinned_key() {
+        let apps = vec!["nyawit-api".to_owned()];
+        verify_official_signature(
+            "dev.nyawit.theme-hutan",
+            &Version::new(0, 1, 0),
+            OFFICIAL_SHA,
+            &apps,
+            Some(&official_signature()),
+        )
+        .expect("live registry signature verifies");
+        // The same signature in hex encoding verifies too.
+        let mut hex = official_signature();
+        hex.value = concat!(
+            "a15b0396d95b78329b2e881c68e9d1276e919ec57baf343c4f6fa1b9ff6ffd",
+            "01025289cdac66fbe57c5e756f39e45b7f3669872c2930dcde516fb5ea38e09b0b"
+        )
+        .to_owned();
+        verify_official_signature(
+            "dev.nyawit.theme-hutan",
+            &Version::new(0, 1, 0),
+            OFFICIAL_SHA,
+            &apps,
+            Some(&hex),
+        )
+        .expect("hex signature verifies");
+    }
+
+    #[test]
+    fn official_signature_rejects_tampering_and_unknown_keys() {
+        let apps = vec!["nyawit-api".to_owned()];
+        let version = Version::new(0, 1, 0);
+        let good = official_signature();
+        // A catalog that swaps the archive (and rewrites the
+        // checksum to match) breaks the signature.
+        let swapped_sha = "f".repeat(64);
+        for (label, id, ver, sha, target, signature) in [
+            (
+                "swapped checksum",
+                "dev.nyawit.theme-hutan",
+                version,
+                swapped_sha.as_str(),
+                apps.clone(),
+                Some(good.clone()),
+            ),
+            (
+                "other extension",
+                "dev.nyawit.theme-siang",
+                version,
+                OFFICIAL_SHA,
+                apps.clone(),
+                Some(good.clone()),
+            ),
+            (
+                "other version",
+                "dev.nyawit.theme-hutan",
+                Version::new(0, 2, 0),
+                OFFICIAL_SHA,
+                apps.clone(),
+                Some(good.clone()),
+            ),
+            (
+                "other target apps",
+                "dev.nyawit.theme-hutan",
+                version,
+                OFFICIAL_SHA,
+                vec!["nyawit-editor".to_owned()],
+                Some(good.clone()),
+            ),
+            (
+                "unsigned",
+                "dev.nyawit.theme-hutan",
+                version,
+                OFFICIAL_SHA,
+                apps.clone(),
+                None,
+            ),
+        ] {
+            assert!(
+                matches!(
+                    verify_official_signature(id, &ver, sha, &target, signature.as_ref()),
+                    Err(ExtensionError::SignatureInvalid { .. })
+                ),
+                "{label} must be rejected"
+            );
+        }
+        // A signature naming another key is refused even before
+        // the cryptographic check: only the pinned key is official.
+        let mut foreign = good;
+        foreign.key_id = "kunci-lain-2026".to_owned();
+        assert!(matches!(
+            verify_official_signature(
+                "dev.nyawit.theme-hutan",
+                &version,
+                OFFICIAL_SHA,
+                &apps,
+                Some(&foreign)
+            ),
+            Err(ExtensionError::SignatureInvalid { .. })
+        ));
     }
 
     #[test]

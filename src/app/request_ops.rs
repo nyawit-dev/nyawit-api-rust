@@ -803,7 +803,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     }
     let pac_direct = matches!(
         &pac_outcome,
-        Some(Ok(crate::services::pac::PacDecision::Direct)) | Some(Err(_))
+        Some(Ok(crate::services::pac::PacDecision::Direct) | Err(_))
     );
     let (client, pac_proxy) = match &pac_outcome {
         Some(Ok(crate::services::pac::PacDecision::Proxy { host_port })) => {
