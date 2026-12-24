@@ -462,6 +462,8 @@ pub enum SidebarMsg {
     /// tick; the handler applies the core due-interval, pin, safe
     /// mode and permission rules).
     ExtensionAutoUpdateTick,
+    /// Force-refresh every enabled store's catalog from the network.
+    ExtensionCatalogRefreshAsked,
     /// Open or refresh a declarative `ui` extension's panel (`render-view`).
     ExtensionUiOpen {
         extension_id: String,

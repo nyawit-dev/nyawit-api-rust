@@ -144,7 +144,7 @@ pub(crate) fn auto_update_task(state: &AppState) -> iced::Task<Message> {
 /// first load, a restored cache to refresh, or a retry after a
 /// failure. A catalog already fetched this session is kept
 /// (adding/enabling a store forces its own fetch instead).
-pub(super) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
+pub(crate) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
     use crate::ui::sidebar::extensions::CatalogStatus;
     // Opening the panel re-reads payload health from disk, so a
     // folder broken since boot shows its Corrupt chip and Repair
@@ -953,6 +953,15 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             state.sidebar.extension_confirm = None;
             state.sidebar.extension_notice = None;
             state.extension_ui.pending_repair = None;
+            // Switching to Marketplace or Stores must refresh a restored
+            // offline cache (especially when the app launched straight into
+            // the Extensions panel without clicking the rail icon).
+            if matches!(tab, ExtTab::Marketplace | ExtTab::Stores) {
+                return fetch_catalog_task(state);
+            }
+        }
+        SidebarMsg::ExtensionCatalogRefreshAsked => {
+            return fetch_store_catalogs_task(state);
         }
         SidebarMsg::ExtensionDetailClosed => {
             state.extension_ui.pending_repair = None;

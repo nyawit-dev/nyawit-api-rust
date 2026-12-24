@@ -1154,3 +1154,14 @@ fn workspace_ui_view_opens_renders_and_closes() {
     assert!(state.sidebar.extension_workspace_view.is_none());
     assert!(state.sidebar.extension_ui_panel.is_none());
 }
+
+#[test]
+fn opening_marketplace_tab_refreshes_cached_catalog() {
+    let (mut state, _dir) = app();
+    state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;
+    let _ = handle(&mut state, SidebarMsg::ExtensionTabChanged(ExtTab::Marketplace));
+    assert_eq!(
+        state.extension_ui.catalog_status,
+        ext_ui::CatalogStatus::Loading
+    );
+}

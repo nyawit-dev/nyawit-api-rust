@@ -237,6 +237,15 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
         // Periodic extension auto-update check (due-interval,
         // pin, safe mode and permissions honoured in the handler).
         crate::app::update::extensions_auto_update_task(state),
+        // Refresh a cached catalog right away if the session reopened
+        // straight onto the Extensions panel.
+        if state.sidebar.panel == crate::message::SidebarPanel::Extensions {
+            Task::done(Message::Sidebar(
+                crate::message::SidebarMsg::ExtensionCatalogRefreshAsked,
+            ))
+        } else {
+            Task::none()
+        },
     ])
 }
 

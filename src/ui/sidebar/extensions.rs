@@ -2177,6 +2177,33 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
     );
     let listings = state.extension_ui.market_listings();
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    let loading = state.extension_ui.catalog_status == CatalogStatus::Loading;
+    rows.push(
+        container(
+            row![
+                text(if loading {
+                    "Refreshing catalogs…"
+                } else {
+                    "Marketplace"
+                })
+                .size(TEXT_SM)
+                .color(t.text_muted),
+                Space::new().width(Length::Fill),
+                btn::button(
+                    t,
+                    if loading { "Loading…" } else { "Refresh" },
+                    btn::Variant::Ghost,
+                    btn::Size::Compact,
+                )
+                .on_press_maybe((!loading).then_some(Message::Sidebar(
+                    SidebarMsg::ExtensionCatalogRefreshAsked,
+                ))),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding([0.0, SPACE_LG])
+        .into(),
+    );
     if cached {
         rows.push(
             container(hint(
