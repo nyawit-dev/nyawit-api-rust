@@ -117,6 +117,20 @@ mod ui_bindings {
     });
 }
 
+mod protocol_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "protocol-extension",
+    });
+}
+
+mod component_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "component-extension",
+    });
+}
+
 macro_rules! impl_wit_host {
     ($mod_name:ident) => {
         impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
@@ -155,6 +169,8 @@ impl_wit_host!(importer_bindings);
 impl_wit_host!(exporter_bindings);
 impl_wit_host!(integration_bindings);
 impl_wit_host!(ui_bindings);
+impl_wit_host!(protocol_bindings);
+impl_wit_host!(component_bindings);
 
 struct ComponentHostState {
     extension_id: String,
@@ -1370,6 +1386,246 @@ fn convert_wit_tree(wit_tree: ui_bindings::nyawit::extensions::host::UiTree) -> 
             })
             .collect(),
     }
+}
+
+/// Request handed to a custom `protocol` extension.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProtocolRequest {
+    pub scheme: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: Option<String>,
+}
+
+/// A compiled WebAssembly Component Model `protocol` extension (`0.2.x`).
+pub struct ComponentProtocolExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentProtocolExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Protocol)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn send_protocol(
+        &self,
+        request: &ProtocolRequest,
+        variables: &Variables,
+        secret_values: &[&str],
+    ) -> Result<HttpResponse> {
+        let redacted = redact_sign_request(
+            &SignRequest {
+                method: request.scheme.clone(),
+                url: request.url.clone(),
+                headers: request.headers.clone(),
+                credential_names: Vec::new(),
+            },
+            secret_values,
+        );
+        let body = request.body.as_deref().map(|text| {
+            let mut out = text.to_owned();
+            for secret in secret_values {
+                out = crate::host::scrub_secret(&out, secret);
+            }
+            out
+        });
+        let state = new_host_state(
+            &self.manifest,
+            variables.clone(),
+            self.manifest.has_permission(Permission::VariablesRead),
+        );
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        protocol_bindings::ProtocolExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = protocol_bindings::ProtocolExtension::instantiate(
+            &mut store,
+            &self.component,
+            &linker,
+        )
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let wit_req = protocol_bindings::nyawit::extensions::host::ProtocolRequest {
+            scheme: redacted.method,
+            url: redacted.url,
+            headers: redacted
+                .headers
+                .into_iter()
+                .map(|(name, value)| protocol_bindings::nyawit::extensions::host::Header {
+                    name,
+                    value,
+                })
+                .collect(),
+            body,
+        };
+        let out = instance
+            .call_send_protocol(&mut store, &wit_req)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        let mut headers = BTreeMap::new();
+        for header in out.headers {
+            headers.insert(header.name, header.value);
+        }
+        Ok(HttpResponse {
+            status: out.status,
+            headers,
+            body: out.body,
+        })
+    }
+}
+
+/// A compiled WebAssembly Component Model `component` extension (`0.2.x`).
+pub struct ComponentCustomExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentCustomExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Component)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn instantiate(
+        &self,
+    ) -> Result<(Store<ComponentHostState>, component_bindings::ComponentExtension)> {
+        let state = new_host_state(&self.manifest, Variables::new(), false);
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        component_bindings::ComponentExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = component_bindings::ComponentExtension::instantiate(
+            &mut store,
+            &self.component,
+            &linker,
+        )
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        Ok((store, instance))
+    }
+
+    pub fn render_component(&self, component_id: &str, props_json: &str) -> Result<UiTree> {
+        let (mut store, instance) = self.instantiate()?;
+        let raw = instance
+            .call_render_component(&mut store, component_id, props_json)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        let tree = convert_component_tree(raw);
+        validate_ui_tree(&tree)?;
+        Ok(tree)
+    }
+
+    pub fn on_component_event(&self, event: &UiEvent) -> Result<Option<UiTree>> {
+        let (mut store, instance) = self.instantiate()?;
+        let wit_event = component_bindings::nyawit::extensions::host::UiEvent {
+            view_id: event.view_id.clone(),
+            action_id: event.action_id.clone(),
+            payload: event.payload.clone(),
+        };
+        let raw = instance
+            .call_on_component_event(&mut store, &wit_event)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        match raw {
+            Some(tree) => {
+                let converted = convert_component_tree(tree);
+                validate_ui_tree(&converted)?;
+                Ok(Some(converted))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+fn convert_component_tree(raw: component_bindings::nyawit::extensions::host::UiTree) -> UiTree {
+    use component_bindings::nyawit::extensions::host::UiDirection as WitDir;
+    UiTree {
+        root: raw.root,
+        nodes: raw
+            .nodes
+            .into_iter()
+            .map(|n| UiNode {
+                kind: n.kind,
+                text: n.text,
+                action_id: n.action_id,
+                direction: match n.direction {
+                    WitDir::Row => UiDirection::Row,
+                    WitDir::Column => UiDirection::Column,
+                },
+                children: n.children,
+            })
+            .collect(),
+    }
+}
+
+/// Load a validated `0.2.x` `protocol` component from disk.
+pub fn load_protocol_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentProtocolExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Protocol)?;
+    Ok(Arc::new(
+        ComponentProtocolExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
+}
+
+/// Load a validated `0.2.x` `component` extension from disk.
+pub fn load_component_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentCustomExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Component)?;
+    Ok(Arc::new(
+        ComponentCustomExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
 }
 
 /// Load a validated `0.2.x` `integration` component from disk.

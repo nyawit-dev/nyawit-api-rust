@@ -132,7 +132,56 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                         .cancelled
                         .then(|| "Run cancelled — showing the requests that finished.".to_owned());
                     if let Some(dialog) = &mut state.runner_dialog {
-                        dialog.finish_run(generation, run.outcomes, note);
+                        dialog.finish_run(generation, run.outcomes.clone(), note);
+                    }
+                    // Notify active `integration` extensions asynchronously
+                    // without blocking the UI thread.
+                    let integrations = state.active_integration_extensions();
+                    if !integrations.is_empty() {
+                        let total = run.outcomes.len() as u32;
+                        let skipped = run.outcomes.iter().filter(|o| o.skipped).count() as u32;
+                        let passed = run.outcomes.iter().filter(|o| o.passed).count() as u32;
+                        let failed = total.saturating_sub(passed).saturating_sub(skipped);
+                        let duration_ms: u64 =
+                            run.outcomes.iter().map(|o| o.duration_ms).sum();
+                        let collection_name = run
+                            .collection_variables
+                            .first()
+                            .and_then(|(id, _)| {
+                                state
+                                    .collections
+                                    .iter()
+                                    .find(|c| &c.id == id)
+                                    .map(|c| c.name.clone())
+                            })
+                            .unwrap_or_else(|| "Collection".to_owned());
+                        let summary = nyawit_extensions::RunSummary {
+                            collection_name,
+                            total,
+                            passed,
+                            failed,
+                            skipped,
+                            duration_ms,
+                        };
+                        let ext_dir = state.data_dir.join("extensions");
+                        return Task::perform(
+                            async move {
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    for (id, granted) in integrations {
+                                        if let Ok(ext) = nyawit_extensions::load_integration_from_dir(
+                                            &ext_dir, &id, &granted,
+                                        ) && let Err(err) = ext.on_run_finished(
+                                            &summary,
+                                            &nyawit_extensions::Variables::new(),
+                                        ) {
+                                            log::warn!("integration {id} failed: {err}");
+                                        }
+                                    }
+                                })
+                                .await;
+                            },
+                            |()| Message::App(AppMsg::Noop),
+                        );
                     }
                 }
                 Err(error) => {

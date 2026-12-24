@@ -18,9 +18,10 @@ use std::path::Path;
 
 use nyawit_extensions::{
     ApiContract, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
-    ComponentDynamicVarExtension, ComponentExporterExtension, ComponentImporterExtension,
-    ComponentIntegrationExtension, ComponentTransformExtension, ComponentUiExtension, HttpResponse,
-    Manifest, Permission, REDACTED, RunSummary, SignRequest, UiDirection, UiEvent, UiNode, UiTree,
+    ComponentCustomExtension, ComponentDynamicVarExtension, ComponentExporterExtension,
+    ComponentImporterExtension, ComponentIntegrationExtension, ComponentProtocolExtension,
+    ComponentTransformExtension, ComponentUiExtension, HttpResponse, Manifest, Permission,
+    ProtocolRequest, REDACTED, RunSummary, SignRequest, UiDirection, UiEvent, UiNode, UiTree,
     Variables, VersionedAuthExtension, is_wasm_component, validate_ui_tree,
 };
 
@@ -943,4 +944,178 @@ entry = "ui.wasm"
         }],
     };
     assert!(validate_ui_tree(&unknown).is_err());
+}
+
+fn protocol_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "proto-ok")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "send-protocol")
+            (param $s_ptr i32) (param $s_len i32)
+            (param $u_ptr i32) (param $u_len i32)
+            (param $h_ptr i32) (param $h_len i32)
+            (param $b_has i32) (param $b_ptr i32) (param $b_len i32)
+            (result i32)
+            (local $ret i32)
+            ;; result<http-response, string>:
+            ;; 0: disc, 4: status(u16), 8: headers_ptr, 12: headers_len, 16: body_ptr, 20: body_len
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store16 (i32.add (local.get $ret) (i32.const 4)) (i32.const 201))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 12)) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 16)) (i32.const 16))
+            (i32.store (i32.add (local.get $ret) (i32.const 20)) (i32.const 8))
+            (local.get $ret))
+    )"#
+}
+
+fn custom_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "badge")
+        (data (i32.const 32) "Custom!")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "render-component")
+            (param $id_ptr i32) (param $id_len i32)
+            (param $p_ptr i32) (param $p_len i32)
+            (result i32)
+            (local $node i32)
+            (local $ret i32)
+            (local.set $node (i32.const 1536))
+            (i32.store (i32.add (local.get $node) (i32.const 0)) (i32.const 16))
+            (i32.store (i32.add (local.get $node) (i32.const 4)) (i32.const 5))
+            (i32.store8 (i32.add (local.get $node) (i32.const 8)) (i32.const 1))
+            (i32.store (i32.add (local.get $node) (i32.const 12)) (i32.const 32))
+            (i32.store (i32.add (local.get $node) (i32.const 16)) (i32.const 7))
+            (i32.store8 (i32.add (local.get $node) (i32.const 20)) (i32.const 0))
+            (i32.store8 (i32.add (local.get $node) (i32.const 32)) (i32.const 0))
+            (i32.store (i32.add (local.get $node) (i32.const 36)) (i32.const 0))
+            (i32.store (i32.add (local.get $node) (i32.const 40)) (i32.const 0))
+
+            (local.set $ret (i32.const 2048))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $node))
+            (i32.store (i32.add (local.get $ret) (i32.const 12)) (i32.const 1))
+            (local.get $ret))
+
+        (func (export "on-component-event")
+            (param $v_ptr i32) (param $v_len i32)
+            (param $a_ptr i32) (param $a_len i32)
+            (param $p_has i32) (param $p_ptr i32) (param $p_len i32)
+            (result i32)
+            (local $ret i32)
+            (local.set $ret (i32.const 2560))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store8 (i32.add (local.get $ret) (i32.const 4)) (i32.const 0))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn protocol_and_component_v0_2_end_to_end() {
+    let proto_bytes = build_component_for_world(protocol_component_wat(), "protocol-extension");
+    let proto_manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.proto-mini"
+name = "Mini Protocol"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "protocol"
+description = "Minimal custom protocol component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["network"]
+entry = "proto.wasm"
+"#,
+    )
+    .expect("valid protocol manifest");
+    let proto = ComponentProtocolExtension::from_manifest_and_component(
+        proto_manifest,
+        &proto_bytes,
+        &[Permission::Network],
+    )
+    .expect("loads protocol component");
+    let resp = proto
+        .send_protocol(
+            &ProtocolRequest {
+                scheme: "custom".to_owned(),
+                url: "custom://host/item?token=secret-x".to_owned(),
+                headers: BTreeMap::new(),
+                body: None,
+            },
+            &Variables::new(),
+            &["secret-x"],
+        )
+        .expect("send_protocol succeeds");
+    assert_eq!(resp.status, 201);
+    assert_eq!(resp.body, "proto-ok");
+
+    let comp_bytes = build_component_for_world(custom_component_wat(), "component-extension");
+    let comp_manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.comp-mini"
+name = "Mini Component"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "component"
+description = "Minimal custom UI component variant."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["ui.component"]
+entry = "comp.wasm"
+"#,
+    )
+    .expect("valid component manifest");
+    let comp = ComponentCustomExtension::from_manifest_and_component(
+        comp_manifest,
+        &comp_bytes,
+        &[Permission::UiComponent],
+    )
+    .expect("loads custom component");
+    let tree = comp
+        .render_component("nyawit.badge", "{}")
+        .expect("render_component succeeds");
+    assert_eq!(tree.nodes.len(), 1);
+    assert_eq!(tree.nodes[0].kind, "badge");
+    assert_eq!(tree.nodes[0].text.as_deref(), Some("Custom!"));
+    assert!(
+        comp.on_component_event(&UiEvent {
+            view_id: "nyawit.badge".to_owned(),
+            action_id: "tap".to_owned(),
+            payload: None,
+        })
+        .expect("on_component_event succeeds")
+        .is_none()
+    );
 }

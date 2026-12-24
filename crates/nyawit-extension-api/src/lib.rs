@@ -140,6 +140,15 @@ pub struct UiEvent {
     pub payload: Option<String>,
 }
 
+/// Request handed to a custom `protocol` extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolRequest {
+    pub scheme: String,
+    pub url: String,
+    pub headers: Vec<Header>,
+    pub body: Option<String>,
+}
+
 /// Trait implemented by Nyawit API extensions. Every hook has a default
 /// implementation so an extension only overrides the capabilities it provides.
 pub trait Extension: Send + Sync {
@@ -201,6 +210,25 @@ pub trait Extension: Send + Sync {
     /// Handle a user interaction event inside a declarative UI view.
     fn on_ui_event(&self, _event: UiEvent) -> Result<Option<UiTree>, String> {
         Err("this extension does not implement on_ui_event".to_owned())
+    }
+
+    /// Execute a request over a custom protocol.
+    fn send_protocol(&self, _request: ProtocolRequest) -> Result<HttpResponse, String> {
+        Err("this extension does not implement send_protocol".to_owned())
+    }
+
+    /// Render a custom UI component variant for `component_id` and `props_json`.
+    fn render_component(
+        &self,
+        _component_id: &str,
+        _props_json: &str,
+    ) -> Result<UiTree, String> {
+        Err("this extension does not implement render_component".to_owned())
+    }
+
+    /// Handle a user interaction event inside a custom UI component variant.
+    fn on_component_event(&self, _event: UiEvent) -> Result<Option<UiTree>, String> {
+        Err("this extension does not implement on_component_event".to_owned())
     }
 }
 

@@ -62,13 +62,14 @@ pub use local::{
 };
 pub use component_host::{
     AssertionResult, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
-    ComponentDynamicVarExtension, ComponentExporterExtension, ComponentImporterExtension,
-    ComponentIntegrationExtension, ComponentTransformExtension, ComponentUiExtension, HttpResponse,
-    MAX_ASSERTIONS, MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES,
-    MAX_UI_DEPTH, MAX_UI_NODES, RunSummary, UiDirection, UiEvent, UiNode, UiTree,
-    VersionedAuthExtension, is_core_wasm_module, is_wasm_component, load_codegen_from_dir,
+    ComponentCustomExtension, ComponentDynamicVarExtension, ComponentExporterExtension,
+    ComponentImporterExtension, ComponentIntegrationExtension, ComponentProtocolExtension,
+    ComponentTransformExtension, ComponentUiExtension, HttpResponse, MAX_ASSERTIONS,
+    MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, MAX_UI_DEPTH, MAX_UI_NODES,
+    ProtocolRequest, RunSummary, UiDirection, UiEvent, UiNode, UiTree, VersionedAuthExtension,
+    is_core_wasm_module, is_wasm_component, load_codegen_from_dir, load_component_from_dir,
     load_dynamic_var_from_dir, load_exporter_from_dir, load_importer_from_dir,
-    load_integration_from_dir, load_transform_from_dir, load_ui_from_dir,
+    load_integration_from_dir, load_protocol_from_dir, load_transform_from_dir, load_ui_from_dir,
     load_versioned_auth_from_dir, validate_ui_tree,
 };
 pub use manifest::{

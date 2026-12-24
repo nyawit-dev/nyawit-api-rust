@@ -111,6 +111,14 @@ interface host {
         payload: option<string>,
     }
 
+    /// Request handed to a custom `protocol` extension.
+    record protocol-request {
+        scheme: string,
+        url: string,
+        headers: list<header>,
+        body: option<string>,
+    }
+
     /// Look up a non-secret environment variable by name.
     /// Returns `none` when missing, secret, or lacking `variables.read`.
     get-variable: func(name: string) -> option<string>;
@@ -178,4 +186,21 @@ world ui-extension {
     import host;
     export render-view: func(view-id: string) -> result<ui-tree, string>;
     export on-ui-event: func(event: ui-event) -> result<option<ui-tree>, string>;
+}
+
+/// The `protocol` world: handles a custom send protocol outside HTTP/WS/SSE/gRPC.
+world protocol-extension {
+    use host.{header, http-response, protocol-request};
+
+    import host;
+    export send-protocol: func(request: protocol-request) -> result<http-response, string>;
+}
+
+/// The `component` world: renders reusable custom UI component variants.
+world component-extension {
+    use host.{ui-event, ui-tree};
+
+    import host;
+    export render-component: func(component-id: string, props-json: string) -> result<ui-tree, string>;
+    export on-component-event: func(event: ui-event) -> result<option<ui-tree>, string>;
 }
