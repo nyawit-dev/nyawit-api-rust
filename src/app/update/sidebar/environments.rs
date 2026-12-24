@@ -64,11 +64,27 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
         }
         SidebarMsg::EnvironmentOpened(id) => open_environment(state, id),
         SidebarMsg::EnvironmentDuplicated(id) => duplicate_environment(state, &id),
+        SidebarMsg::EnvironmentComparePickerOpened(id) => {
+            state.sidebar.context_menu = None;
+            let has_other = state.environments.iter().any(|e| e.id != id);
+            if has_other && state.environments.iter().any(|e| e.id == id) {
+                state.sidebar.env_compare_picker = Some((id, String::new()));
+            }
+        }
+        SidebarMsg::EnvironmentComparePickerQueryChanged(query) => {
+            if let Some((_, current)) = &mut state.sidebar.env_compare_picker {
+                *current = query;
+            }
+        }
+        SidebarMsg::EnvironmentComparePickerClosed => {
+            state.sidebar.env_compare_picker = None;
+        }
         SidebarMsg::EnvironmentCompareOpened(id, other) => {
             if id != other
                 && state.environments.iter().any(|e| e.id == id)
                 && state.environments.iter().any(|e| e.id == other)
             {
+                state.sidebar.env_compare_picker = None;
                 open_environment(state, id);
                 state.sidebar.env_compare = Some(other);
                 state.sidebar.panel = SidebarPanel::Environments;
@@ -1211,5 +1227,47 @@ mod tests {
         unique_ids.dedup();
         assert_eq!(ids.len(), unique_ids.len(), "ids stay unique: {ids:?}");
         assert!(state.environments.iter().any(|e| e.id == second));
+    }
+
+    #[test]
+    fn compare_picker_opens_filters_and_closes_when_target_picked() {
+        let dir = crate::test_support::TempDir::new("env-compare-picker");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let first = created_id(&state);
+        send(&mut state, SidebarMsg::EnvironmentCreated);
+        let second = created_id(&state);
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentComparePickerOpened(first.clone()),
+        );
+        assert_eq!(
+            state.sidebar.env_compare_picker,
+            Some((first.clone(), String::new()))
+        );
+        assert!(state.modal_open());
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentComparePickerQueryChanged("staging".to_owned()),
+        );
+        assert_eq!(
+            state.sidebar.env_compare_picker,
+            Some((first.clone(), "staging".to_owned()))
+        );
+
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentCompareOpened(first.clone(), second.clone()),
+        );
+        assert_eq!(state.sidebar.env_compare_picker, None);
+        assert_eq!(state.sidebar.env_editing.as_deref(), Some(first.as_str()));
+        assert_eq!(state.sidebar.env_compare.as_deref(), Some(second.as_str()));
+
+        send(&mut state, SidebarMsg::EnvironmentComparePickerOpened(first));
+        assert!(state.sidebar.env_compare_picker.is_some());
+        send(&mut state, SidebarMsg::EnvironmentComparePickerClosed);
+        assert_eq!(state.sidebar.env_compare_picker, None);
     }
 }

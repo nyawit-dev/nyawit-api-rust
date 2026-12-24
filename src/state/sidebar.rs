@@ -583,6 +583,8 @@ pub struct SidebarState {
     /// area, if any. Cleared when the editor closes or the compared
     /// environment goes away.
     pub env_compare: Option<String>,
+    /// Open "Compare environment" picker dialog: `(source_env_id, query)`.
+    pub env_compare_picker: Option<(String, String)>,
     /// The History panel's search text (method, URL or status).
     pub history_query: String,
     /// The Extensions panel's search text.
@@ -688,6 +690,7 @@ impl SidebarState {
         self.env_editing = None;
         self.env_edit_rows.clear();
         self.env_compare = None;
+        self.env_compare_picker = None;
         self.coll_editing = None;
         self.coll_edit_rows.clear();
     }
@@ -823,6 +826,7 @@ impl Default for SidebarState {
             env_editing: None,
             env_edit_rows: Vec::new(),
             env_compare: None,
+            env_compare_picker: None,
             history_query: String::new(),
             extension_query: String::new(),
             extension_selected: None,

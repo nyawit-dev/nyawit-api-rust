@@ -95,9 +95,19 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::EnvironmentDeleted(_)
         | SidebarMsg::UndoDelete
         | SidebarMsg::UndoExpired(_) => return delete::handle(state, msg),
+        SidebarMsg::EnvironmentComparePickerOpened(id) => {
+            environments::handle(state, SidebarMsg::EnvironmentComparePickerOpened(id));
+            if state.sidebar.env_compare_picker.is_some() {
+                return iced::widget::operation::focus(
+                    crate::ui::sidebar::environments::COMPARE_SEARCH_ID,
+                );
+            }
+        }
         SidebarMsg::EnvironmentSelected(_)
         | SidebarMsg::EnvironmentCreated
         | SidebarMsg::EnvironmentDuplicated(_)
+        | SidebarMsg::EnvironmentComparePickerQueryChanged(_)
+        | SidebarMsg::EnvironmentComparePickerClosed
         | SidebarMsg::EnvironmentCompareOpened(..)
         | SidebarMsg::EnvironmentCompareClosed
         | SidebarMsg::EnvironmentOpened(_)

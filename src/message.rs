@@ -517,6 +517,12 @@ pub enum SidebarMsg {
     EnvironmentDeleted(String),
     /// Duplicate the environment with this id as "<name> copy".
     EnvironmentDuplicated(String),
+    /// Open the "Compare with…" picker dialog for this environment id.
+    EnvironmentComparePickerOpened(String),
+    /// Filter query typed in the "Compare with…" picker dialog.
+    EnvironmentComparePickerQueryChanged(String),
+    /// Dismiss the "Compare with…" picker dialog without comparing.
+    EnvironmentComparePickerClosed,
     /// Compare the first environment against the second in the main area.
     EnvironmentCompareOpened(String, String),
     /// Leave the comparison, back to editing.

@@ -16,7 +16,7 @@
 
 mod editor;
 
-use iced::widget::{Space, column, container, hover, row, stack, text, text_input};
+use iced::widget::{Space, button, column, container, hover, row, stack, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::i18n::t;
@@ -39,6 +39,146 @@ use crate::ui::theme::{
 /// Room kept free at the right for the row's "…" button.
 const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
 const MENU_WIDTH: f32 = 200.0;
+const COMPARE_DIALOG_WIDTH: f32 = 420.0;
+const COMPARE_LIST_MAX_HEIGHT: f32 = 340.0;
+pub(crate) const COMPARE_SEARCH_ID: &str = "env-compare-search";
+
+/// Centered picker dialog opened by "Compare with…" in an environment's
+/// row menu. Selecting an environment opens the side-by-side comparison page.
+pub fn compare_picker_dialog<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Option<Element<'a, Message>> {
+    let (source_id, query) = state.sidebar.env_compare_picker.as_ref()?;
+    let source = state.environments.iter().find(|e| &e.id == source_id)?;
+    let needle = query.trim().to_ascii_lowercase();
+    let matches: Vec<&AppEnvironment> = state
+        .environments
+        .iter()
+        .filter(|other| {
+            other.id != *source_id
+                && (needle.is_empty() || other.name.to_ascii_lowercase().contains(&needle))
+        })
+        .collect();
+    let dismiss = Message::Sidebar(SidebarMsg::EnvironmentComparePickerClosed);
+    let close = crate::ui::components::icon_button::icon_button(t, icons::close(), IconSize::Medium)
+        .on_press(dismiss.clone());
+    let header = row![
+        column![
+            text("Compare Environment")
+                .size(TEXT_LG)
+                .line_height(line(LINE_MD))
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            text(format!("Select an environment to compare with \"{}\"", source.name))
+                .size(TEXT_SM)
+                .color(t.on_raised.text_muted),
+        ]
+        .spacing(2.0)
+        .width(Length::Fill),
+        close,
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    let search = text_input("Search environments…", query)
+        .id(COMPARE_SEARCH_ID)
+        .on_input(|q| Message::Sidebar(SidebarMsg::EnvironmentComparePickerQueryChanged(q)))
+        .size(TEXT_MD)
+        .padding([SPACE_XS + 2.0, SPACE_MD])
+        .style(move |_, status| field::field(t, status));
+    let list_body: Element<'a, Message> = if matches.is_empty() {
+        container(
+            text("No matching environments")
+                .size(TEXT_SM)
+                .color(t.on_raised.text_muted),
+        )
+        .padding([SPACE_XL, SPACE_MD])
+        .center_x(Length::Fill)
+        .into()
+    } else {
+        let rows = matches.into_iter().map(|other| {
+            let mut label_row = row![
+                icons::columns().size(TEXT_MD).color(t.on_raised.text_muted),
+                text(other.name.clone()).size(TEXT_MD).color(t.text),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center);
+            if let Some(scope) = scope_label(state, other) {
+                label_row = label_row.push(badge(scope, t.on_raised.text_muted));
+            }
+            if other.is_active {
+                label_row = label_row.push(badge(
+                    t!("sidebar.environments.active").to_string(),
+                    t.accent_text,
+                ));
+            }
+            button(container(label_row).center_y(Length::Fill))
+                .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareOpened(
+                    source_id.clone(),
+                    other.id.clone(),
+                )))
+                .width(Length::Fill)
+                .height(ROW_HEIGHT + 4.0)
+                .padding([0.0, SPACE_MD])
+                .style(move |_, status| menu::item_style(t, status))
+                .into()
+        });
+        container(scroll::vertical(t, column(rows).spacing(2.0).width(Length::Fill)))
+            .max_height(COMPARE_LIST_MAX_HEIGHT)
+            .into()
+    };
+    let card = container(
+        column![
+            header,
+            search,
+            hairline(t),
+            list_body,
+            row![
+                Space::new().width(Length::Fill),
+                crate::ui::components::button::button_on(
+                    t,
+                    crate::ui::components::Surface::Raised,
+                    "Cancel",
+                    Variant::Ghost,
+                    Size::Regular,
+                )
+                .on_press(dismiss.clone()),
+            ],
+        ]
+        .spacing(SPACE_MD),
+    )
+    .width(COMPARE_DIALOG_WIDTH)
+    .padding(Padding {
+        top: SPACE_XL,
+        right: SPACE_XL,
+        bottom: SPACE_LG,
+        left: SPACE_XL,
+    })
+    .style(move |_| menu::panel_style(t));
+    Some(crate::ui::widgets::overlay::modal_layer(
+        card,
+        dismiss,
+        move |card| {
+            container(column![
+                Space::new().height(Length::FillPortion(11)),
+                row![
+                    Space::new().width(Length::Fill),
+                    card,
+                    Space::new().width(Length::Fill),
+                ],
+                Space::new().height(Length::FillPortion(17)),
+            ])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.scrim)),
+                ..Default::default()
+            })
+            .into()
+        },
+    ))
+}
 
 /// The main-area variables editor for the environment (or collection)
 /// selected in this list.
@@ -275,7 +415,7 @@ fn environment_row<'a>(
     if !menu_open {
         return hover(base, actions);
     }
-    let panel = menu::scrollable_panel(t, environment_menu(state, t, env), MENU_WIDTH);
+    let panel = menu::panel(t, environment_menu(state, t, env), MENU_WIDTH);
     menu::popover(
         stack![base, actions],
         Some(panel),
@@ -351,27 +491,16 @@ fn environment_menu(
         .icon(icons::copy())
         .into(),
     );
-    let others: Vec<&AppEnvironment> = state
-        .environments
-        .iter()
-        .filter(|other| other.id != env.id)
-        .collect();
-    if !others.is_empty() {
+    if state.environments.iter().any(|other| other.id != env.id) {
         entries.push(Entry::Separator);
-        entries.push(Entry::Section("Compare with".to_owned()));
-        for other in others {
-            entries.push(
-                Item::new(
-                    other.name.clone(),
-                    side(SidebarMsg::EnvironmentCompareOpened(
-                        env.id.clone(),
-                        other.id.clone(),
-                    )),
-                )
-                .icon(icons::columns())
-                .into(),
-            );
-        }
+        entries.push(
+            Item::new(
+                "Compare with…",
+                side(SidebarMsg::EnvironmentComparePickerOpened(env.id.clone())),
+            )
+            .icon(icons::columns())
+            .into(),
+        );
     }
     entries.push(Entry::Separator);
     entries.push(

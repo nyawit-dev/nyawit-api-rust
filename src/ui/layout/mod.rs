@@ -200,6 +200,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialog
     } else if let Some(dialog) = sidebar::git::conflict_dialog(state, t) {
         dialog
+    } else if let Some(dialog) = sidebar::environments::compare_picker_dialog(state, t) {
+        dialog
     } else if state.export_dialog_collection.is_some() {
         dialogs::export_dialog(state)
     } else if state.sidebar.import_clash.is_some() {
