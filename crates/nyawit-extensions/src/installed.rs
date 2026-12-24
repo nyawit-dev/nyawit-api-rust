@@ -878,7 +878,8 @@ impl InstalledRegistry {
         // release into an install.
         release.validate(
             &extension.id,
-            store_kind == StoreKind::Official || extension.verified,
+            (store_kind == StoreKind::Official && crate::store::REQUIRE_OFFICIAL_SIGNATURE)
+                || extension.verified,
         )?;
         // An extension that declares its target apps and does
         // not name this application is another application's
