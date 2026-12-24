@@ -341,6 +341,7 @@ fn apply_example_auth(
     extension_grants: &std::collections::BTreeMap<String, Vec<String>>,
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
+    disk_source: Option<(&std::path::Path, &str)>,
 ) -> Result<(), String> {
     use crate::ui::sidebar::extensions as ext_ui;
     if !ext_ui::example_auth_enabled(extension_enabled, extension_grants) {
@@ -353,7 +354,13 @@ fn apply_example_auth(
          permissions; nothing was sent. Approve it again in Extensions panel."
             .to_owned()
     })?;
-    let extension = nyawit_extensions::example_auth_extension(&granted).map_err(|error| {
+    let extension = match disk_source {
+        Some((extensions_dir, id)) => {
+            nyawit_extensions::load_auth_extension_from_dir(extensions_dir, id, &granted)
+        }
+        None => nyawit_extensions::example_auth_extension(&granted),
+    }
+    .map_err(|error| {
         format!("Example Auth extension failed to load ({error}); nothing was sent")
     })?;
     // Snapshot the resolved form, then drop the borrow: the merge
@@ -472,9 +479,12 @@ fn apply_example_auth(
             if variables.is_secret(name) {
                 continue;
             }
-            let tainted = secret_values
-                .iter()
-                .any(|secret| nyawit_extensions::scrub_secret(value, secret) != *value);
+            let tainted = secret_values.iter().any(|secret| {
+                !secret.is_empty()
+                    && (value.contains(secret.as_str())
+                        || ((value.contains('%') || value.contains('+'))
+                            && nyawit_extensions::scrub_secret(value, secret) != *value))
+            });
             if tainted {
                 variables.mark_secret(name.clone());
             } else {
@@ -848,23 +858,34 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     // that is about to go out (see `apply_example_auth`). Fail-closed:
     // a guest failure cancels the send instead of sending unsigned.
     // The installed record is authoritative once present, so sync
-    // the switch/grant maps from it right before signing.
+    // the switch/grant maps from it right before signing (honouring
+    // safe mode and payload health).
+    let extensions_dir = state.data_dir.join("extensions");
+    let auth_record = state
+        .extension_ui
+        .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+        .cloned();
     {
-        let record = state
-            .extension_ui
-            .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
-            .cloned();
+        let healthy = auth_record.as_ref().is_none_or(|record| {
+            nyawit_extensions::check_installed_payload(&extensions_dir, record).is_healthy()
+        });
         crate::ui::sidebar::extensions::sync_example_auth_maps(
             &mut state.extension_enabled,
             &mut state.extension_grants,
-            record.as_ref(),
+            auth_record.as_ref(),
+            state.extension_ui.installed.safe_mode(),
+            healthy,
         );
     }
+    let disk_source = auth_record
+        .as_ref()
+        .map(|record| (extensions_dir.as_path(), record.id.as_str()));
     if let Err(error) = apply_example_auth(
         &state.extension_enabled,
         &state.extension_grants,
         &mut model,
         scoped_env.as_ref(),
+        disk_source,
     ) {
         fail_before_sending(state, error);
         return Task::none();
@@ -2113,7 +2134,7 @@ mod tests {
             )]
             .into_iter()
             .collect();
-            apply_example_auth(&enabled, &grants, &mut model, Some(&scoped))
+            apply_example_auth(&enabled, &grants, &mut model, Some(&scoped), None)
                 .expect("signing succeeds");
             assert!(
                 !model
@@ -2160,7 +2181,7 @@ mod tests {
             .into_iter()
             .collect(),
         ] {
-            apply_example_auth(&enabled, &grants, &mut model, None)
+            apply_example_auth(&enabled, &grants, &mut model, None, None)
                 .expect("stale grant is off, not an error");
             assert!(
                 !model

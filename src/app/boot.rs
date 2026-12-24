@@ -168,6 +168,15 @@ fn boot_result() -> &'static std::sync::Mutex<Option<LoadedWorkspace>> {
     RESULT.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+/// Whether `--safe-mode` was passed on the command line (starts
+/// with third-party extensions suspended without erasing their
+/// saved switches).
+pub(crate) fn cli_safe_mode() -> bool {
+    static SAFE_MODE: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::args().any(|arg| arg == "--safe-mode"));
+    *SAFE_MODE
+}
+
 pub(crate) fn take_boot_result() -> Option<LoadedWorkspace> {
     boot_result().lock().expect("boot result lock").take()
 }
@@ -221,6 +230,7 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
         crate::app::update::git_branch_task(state),
         crate::app::update::git_default_identity_task(),
         frame_task,
+        crate::app::update::extensions_cleanup_task(state),
         crate::app::update::extensions_defaults_task(state),
         // Periodic extension auto-update check (due-interval,
         // pin, safe mode and permissions honoured in the handler).

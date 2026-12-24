@@ -31,6 +31,7 @@ pub(crate) use git::default_identity_task as git_default_identity_task;
 pub(crate) use sidebar::apply_data_extensions;
 pub(in crate::app) use sidebar::ensure_editor_open;
 pub(crate) use sidebar::extensions_auto_update_task;
+pub(crate) use sidebar::extensions_cleanup_task;
 pub(crate) use sidebar::extensions_defaults_task;
 pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;

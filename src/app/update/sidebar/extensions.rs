@@ -108,6 +108,24 @@ fn notify_corrupt(state: &mut AppState, newly: Vec<(String, String, String)>) {
     }
 }
 
+/// Remove orphaned staging/backup directories left behind by a
+/// crashed install, off the UI thread.
+pub(crate) fn cleanup_task(state: &AppState) -> iced::Task<Message> {
+    let dir = state.data_dir.join("extensions");
+    iced::Task::perform(
+        async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                let removed = nyawit_extensions::cleanup_orphaned_staging(&dir);
+                if removed > 0 {
+                    log::info!("cleaned up {removed} orphaned extension staging entries");
+                }
+            })
+            .await;
+        },
+        |()| Message::App(crate::message::AppMsg::Noop),
+    )
+}
+
 /// The boot-time automatic update check, when one is due. The
 /// tick handler re-checks the interval, pin, safe mode and
 /// permissions, so this only decides whether to bother.
@@ -305,7 +323,14 @@ pub(crate) fn defaults_task(state: &AppState) -> iced::Task<Message> {
     let auth_out_of_sync = auth_record.is_some_and(|record| {
         let mut overrides = state.extension_enabled.clone();
         let mut grants = state.extension_grants.clone();
-        ext_ui::sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        let healthy = nyawit_extensions::check_installed_payload(&dir, &record).is_healthy();
+        ext_ui::sync_example_auth_maps(
+            &mut overrides,
+            &mut grants,
+            Some(&record),
+            state.extension_ui.installed.safe_mode(),
+            healthy,
+        );
         overrides != state.extension_enabled || grants != state.extension_grants
     });
     if !missing_on_disk && !record_missing && !auth_out_of_sync {
@@ -407,12 +432,18 @@ fn defaults_ready(
                 if state.extension_ui.installed(&manifest.id).is_none()
                     && state.extension_enabled.get(&manifest.id) != Some(&false)
                 {
+                    let version = nyawit_extensions::Version::parse(&manifest.version)
+                        .unwrap_or(nyawit_extensions::Version::new(0, 1, 0));
+                    let checksum_sha256 = catalog
+                        .as_ref()
+                        .and_then(|cat| cat.get(&manifest.id))
+                        .and_then(|ext| ext.version(version))
+                        .map(|release| release.checksum_sha256.clone());
                     let record = nyawit_extensions::InstalledExtension {
                         id: manifest.id.clone(),
                         name: manifest.name.clone(),
                         kind: manifest.kind,
-                        version: nyawit_extensions::Version::parse(&manifest.version)
-                            .unwrap_or(nyawit_extensions::Version::new(0, 1, 0)),
+                        version,
                         source: nyawit_extensions::InstallSource::Store {
                             store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
                             store_kind: nyawit_extensions::StoreKind::Official,
@@ -421,31 +452,37 @@ fn defaults_ready(
                         granted_permissions: manifest.permissions.clone(),
                         pinned_version: None,
                         previous_version: None,
-                        checksum_sha256: None,
-                        installed_at_unix: None,
+                        checksum_sha256,
+                        installed_at_unix: catalog.as_ref().map(|_| now_unix()),
                     };
                     if state.extension_ui.installed.register(record).is_ok() {
                         registered += 1;
                     }
                 }
             }
-            // Defaults start enabled: an enabled example-auth
-            // record signs from the first send, a record the user
-            // disabled stays off (sync honours the record).
+            // Refresh payload health before syncing auth so a
+            // corrupt copy stays off. Defaults start enabled:
+            // an enabled, healthy example-auth record outside
+            // safe mode signs from the first send.
+            let newly_corrupt = refresh_health(state);
             let auth_record = state
                 .extension_ui
                 .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
                 .cloned();
+            let auth_healthy = auth_record
+                .as_ref()
+                .is_none_or(|_| !state.extension_ui.corrupt.contains_key(nyawit_extensions::EXAMPLE_AUTH_ID));
             ext_ui::sync_example_auth_maps(
                 &mut state.extension_enabled,
                 &mut state.extension_grants,
                 auth_record.as_ref(),
+                state.extension_ui.installed.safe_mode(),
+                auth_healthy,
             );
             // Defaults start enabled, theme and icons included:
             // paint Hutan and use the icon pack from the first
             // frame after they land.
             let _ = apply_data_extensions(state, None);
-            let newly_corrupt = refresh_health(state);
             notify_corrupt(state, newly_corrupt);
             if let Some(catalog) = catalog {
                 let _ = catalog_ready(state, Ok(Box::new(catalog)));
@@ -721,20 +758,17 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 .extension_ui
                 .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
                 .cloned();
-            if state.extension_ui.installed.safe_mode() {
-                state
-                    .extension_enabled
-                    .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), false);
-                state
-                    .extension_grants
-                    .remove(nyawit_extensions::EXAMPLE_AUTH_ID);
-            } else {
-                ext_ui::sync_example_auth_maps(
-                    &mut state.extension_enabled,
-                    &mut state.extension_grants,
-                    auth_record.as_ref(),
-                );
-            }
+            let auth_healthy = !state
+                .extension_ui
+                .corrupt
+                .contains_key(nyawit_extensions::EXAMPLE_AUTH_ID);
+            ext_ui::sync_example_auth_maps(
+                &mut state.extension_enabled,
+                &mut state.extension_grants,
+                auth_record.as_ref(),
+                state.extension_ui.installed.safe_mode(),
+                auth_healthy,
+            );
             let _ = apply_data_extensions(state, None);
         }
         SidebarMsg::ExtensionTabChanged(tab) => {
@@ -951,8 +985,19 @@ fn download_ready(
     }
     match result {
         Ok((id, name)) => {
-            let _ = apply_data_extensions(state, Some(&id));
             let _ = refresh_health(state);
+            if id == nyawit_extensions::EXAMPLE_AUTH_ID {
+                let record = state.extension_ui.installed(&id).cloned();
+                let healthy = !state.extension_ui.corrupt.contains_key(&id);
+                ext_ui::sync_example_auth_maps(
+                    &mut state.extension_enabled,
+                    &mut state.extension_grants,
+                    record.as_ref(),
+                    state.extension_ui.installed.safe_mode(),
+                    healthy,
+                );
+            }
+            let _ = apply_data_extensions(state, Some(&id));
             notice(state, format!("{name} downloaded, verified and enabled."));
         }
         Err(failure) => {
@@ -978,10 +1023,16 @@ fn download_ready(
                 }
                 if failure.id == nyawit_extensions::EXAMPLE_AUTH_ID {
                     let record = state.extension_ui.installed(&failure.id).cloned();
+                    let dir = state.data_dir.join("extensions");
+                    let healthy = record.as_ref().is_none_or(|record| {
+                        nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
+                    });
                     ext_ui::sync_example_auth_maps(
                         &mut state.extension_enabled,
                         &mut state.extension_grants,
                         record.as_ref(),
+                        state.extension_ui.installed.safe_mode(),
+                        healthy,
                     );
                 }
                 let _ = apply_data_extensions(state, None);
@@ -1044,10 +1095,16 @@ fn toggle_extension(state: &mut AppState, id: &str) {
             Ok(()) => {
                 if id == nyawit_extensions::EXAMPLE_AUTH_ID {
                     let record = state.extension_ui.installed(id).cloned();
+                    let dir = state.data_dir.join("extensions");
+                    let healthy = record.as_ref().is_none_or(|record| {
+                        nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
+                    });
                     ext_ui::sync_example_auth_maps(
                         &mut state.extension_enabled,
                         &mut state.extension_grants,
                         record.as_ref(),
+                        state.extension_ui.installed.safe_mode(),
+                        healthy,
                     );
                 }
                 // Theme/icon switches paint immediately. A pack
@@ -1392,16 +1449,19 @@ fn maintenance_ready(
                         .extension_ui
                         .notified_updates
                         .retain(|(notified_id, _)| notified_id != &id);
+                    let _ = refresh_health(state);
                     if id == nyawit_extensions::EXAMPLE_AUTH_ID {
                         let record = state.extension_ui.installed(&id).cloned();
+                        let healthy = !state.extension_ui.corrupt.contains_key(&id);
                         ext_ui::sync_example_auth_maps(
                             &mut state.extension_enabled,
                             &mut state.extension_grants,
                             record.as_ref(),
+                            state.extension_ui.installed.safe_mode(),
+                            healthy,
                         );
                     }
                     let _ = apply_data_extensions(state, Some(&id));
-                    let _ = refresh_health(state);
                     let text = format!("Extension {name} {verb}.");
                     notice(state, text.clone());
                     notify_outside(state, text);
@@ -1738,10 +1798,16 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                     state.extension_enabled.remove(&plan.id);
                     if plan.id == nyawit_extensions::EXAMPLE_AUTH_ID {
                         let record = state.extension_ui.installed(&plan.id).cloned();
+                        let dir = state.data_dir.join("extensions");
+                        let healthy = record.as_ref().is_none_or(|record| {
+                            nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
+                        });
                         ext_ui::sync_example_auth_maps(
                             &mut state.extension_enabled,
                             &mut state.extension_grants,
                             record.as_ref(),
+                            state.extension_ui.installed.safe_mode(),
+                            healthy,
                         );
                     }
                     // A theme/icon install paints as soon as its
@@ -2002,12 +2068,16 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             ),
                             Ok(version) => {
                                 state.extension_enabled.remove(&id);
+                                let _ = refresh_health(state);
                                 if id == nyawit_extensions::EXAMPLE_AUTH_ID {
                                     let record = state.extension_ui.installed(&id).cloned();
+                                    let healthy = !state.extension_ui.corrupt.contains_key(&id);
                                     ext_ui::sync_example_auth_maps(
                                         &mut state.extension_enabled,
                                         &mut state.extension_grants,
                                         record.as_ref(),
+                                        state.extension_ui.installed.safe_mode(),
+                                        healthy,
                                     );
                                 }
                                 let problem = matches!(
@@ -2017,7 +2087,6 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                 )
                                 .then(|| apply_data_extensions(state, Some(&id)))
                                 .flatten();
-                                let _ = refresh_health(state);
                                 state.sidebar.extension_tab = ExtTab::Installed;
                                 state.sidebar.extension_selected = Some(id.clone());
                                 match problem {
@@ -2350,6 +2419,23 @@ mod tests {
     #[test]
     fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
         let (mut state, _dir) = app();
+        // Place the real example-auth payload on disk so payload
+        // health checks pass (mirroring a downloaded default).
+        let auth_dir = state
+            .data_dir
+            .join("extensions")
+            .join(nyawit_extensions::EXAMPLE_AUTH_ID);
+        std::fs::create_dir_all(&auth_dir).expect("auth dir");
+        std::fs::write(
+            auth_dir.join("extension.toml"),
+            include_str!("../../../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"),
+        )
+        .expect("auth manifest");
+        std::fs::write(
+            auth_dir.join("example_auth.wasm"),
+            nyawit_extensions::example_auth_wasm(),
+        )
+        .expect("auth wasm");
         // Defaults land enabled with their declared grants, and
         // the example-auth signer is on from the start.
         let manifests = vec![
@@ -2402,6 +2488,52 @@ mod tests {
         let _ = handle(&mut state, SidebarMsg::ExtensionToggled(auth.into()));
         assert!(state.extension_ui.installed(auth).expect("record").enabled);
         assert!(ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+
+        // Safe mode forces example-auth off, and re-syncing does
+        // not re-enable it until safe mode exits.
+        let _ = handle(&mut state, SidebarMsg::ExtensionSafeModeToggled);
+        assert!(state.extension_ui.installed.safe_mode());
+        assert!(!ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+        let auth_record = state.extension_ui.installed(auth).cloned();
+        ext_ui::sync_example_auth_maps(
+            &mut state.extension_enabled,
+            &mut state.extension_grants,
+            auth_record.as_ref(),
+            true,
+            true,
+        );
+        assert!(!ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+        let _ = handle(&mut state, SidebarMsg::ExtensionSafeModeToggled);
+        assert!(!state.extension_ui.installed.safe_mode());
+        assert!(ext_ui::example_auth_enabled(
+            &state.extension_enabled,
+            &state.extension_grants
+        ));
+
+        // Corrupting the payload on disk forces example-auth off
+        // when toggled / re-synced.
+        std::fs::write(auth_dir.join("example_auth.wasm"), b"not wasm").expect("break wasm");
+        let _ = refresh_health(&mut state);
+        let auth_record = state.extension_ui.installed(auth).cloned();
+        let healthy = !state.extension_ui.corrupt.contains_key(auth);
+        assert!(!healthy);
+        ext_ui::sync_example_auth_maps(
+            &mut state.extension_enabled,
+            &mut state.extension_grants,
+            auth_record.as_ref(),
+            false,
+            healthy,
+        );
+        assert!(!ext_ui::example_auth_enabled(
             &state.extension_enabled,
             &state.extension_grants
         ));

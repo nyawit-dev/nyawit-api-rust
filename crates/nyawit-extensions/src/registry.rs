@@ -378,6 +378,11 @@ pub fn installed_default_manifests(extensions_dir: &Path) -> Vec<Manifest> {
 
 fn fetch(url: &str) -> Result<Vec<u8>> {
     static PROVIDER: std::sync::Once = std::sync::Once::new();
+    type AgentKey = (bool, Option<String>);
+    type AgentMap = std::collections::HashMap<AgentKey, ureq::Agent>;
+    static AGENTS: std::sync::LazyLock<std::sync::Mutex<AgentMap>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(AgentMap::new()));
+
     // Every fetch — catalog or package, official or custom,
     // however the plan/catalog was built — passes the same URL
     // gate: HTTPS, HTTP only on localhost, no embedded
@@ -388,26 +393,42 @@ fn fetch(url: &str) -> Result<Vec<u8>> {
     PROVIDER.call_once(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
-    let mut builder = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .https_only(url.starts_with("https://"));
-    if let Ok(proxy) = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy"))
-        && let Ok(proxy) = ureq::Proxy::new(&proxy)
-    {
-        builder = builder.proxy(Some(proxy));
-    }
-    let agent: ureq::Agent = builder
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::Rustls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-                    rustls::crypto::aws_lc_rs::default_provider(),
-                ))
-                .build(),
-        )
-        .build()
-        .into();
+    let https_only = url.starts_with("https://");
+    let proxy_env = std::env::var("HTTPS_PROXY")
+        .or_else(|_| std::env::var("https_proxy"))
+        .ok();
+    let key = (https_only, proxy_env.clone());
+    let agent = {
+        let mut agents = AGENTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cached) = agents.get(&key) {
+            cached.clone()
+        } else {
+            let mut builder = ureq::Agent::config_builder()
+                .timeout_global(Some(std::time::Duration::from_secs(30)))
+                .https_only(https_only);
+            if let Some(proxy_str) = proxy_env.as_deref()
+                && let Ok(proxy) = ureq::Proxy::new(proxy_str)
+            {
+                builder = builder.proxy(Some(proxy));
+            }
+            let built: ureq::Agent = builder
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .provider(ureq::tls::TlsProvider::Rustls)
+                        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+                            rustls::crypto::aws_lc_rs::default_provider(),
+                        ))
+                        .build(),
+                )
+                .build()
+                .into();
+            agents.insert(key, built.clone());
+            built
+        }
+    };
     let mut response = agent
         .get(url)
         .call()
@@ -522,6 +543,50 @@ pub(crate) fn staging_path(extensions_dir: &Path, id: &str) -> std::path::PathBu
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
     extensions_dir.join(format!(".{id}.tmp-{}-{unique}", std::process::id()))
+}
+
+/// Remove orphaned staging/backup directories (`.{id}.tmp-{pid}-{n}`
+/// and `.{id}.tmp-{pid}-{n}.bak`) left behind by a crashed install.
+/// Entries created by the current process are kept unless older than
+/// `max_age` (default 10 minutes via [`cleanup_orphaned_staging`]),
+/// and entries from other PIDs are removed once older than `max_age`
+/// so a live download in another window is never disturbed. Returns
+/// how many orphaned entries were removed.
+pub fn cleanup_orphaned_staging(extensions_dir: &Path) -> usize {
+    cleanup_orphaned_staging_older_than(extensions_dir, std::time::Duration::from_secs(600))
+}
+
+fn cleanup_orphaned_staging_older_than(
+    extensions_dir: &Path,
+    max_age: std::time::Duration,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(extensions_dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with('.') || !name_str.contains(".tmp-") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let old_enough = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= max_age);
+        if old_enough && remove_path_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Unpack a verified package archive into the staging folder
@@ -1321,5 +1386,34 @@ mod tests {
         assert!(
             install_package_bytes(&dir, "dev.nyawit.theme-hutan", &"0".repeat(64), b"x").is_err()
         );
+    }
+
+    #[test]
+    fn cleanup_orphaned_staging_removes_only_old_tmp_entries() {
+        let dir = temp_ext_dir("cleanup-orphans");
+        let healthy = dir.join("dev.nyawit.theme-hutan");
+        let orphan_dir = dir.join(".dev.nyawit.theme-hutan.tmp-999-0");
+        let orphan_bak = dir.join(".dev.nyawit.theme-hutan.tmp-999-0.bak");
+        let unrelated = dir.join(".hidden-keep");
+        std::fs::create_dir_all(&healthy).expect("healthy dir");
+        std::fs::create_dir_all(&orphan_dir).expect("orphan dir");
+        std::fs::create_dir_all(&orphan_bak).expect("orphan bak");
+        std::fs::create_dir_all(&unrelated).expect("unrelated dir");
+
+        // Fresh entries are kept when max_age > 0.
+        assert_eq!(
+            cleanup_orphaned_staging_older_than(&dir, std::time::Duration::from_secs(600)),
+            0
+        );
+        assert!(orphan_dir.exists() && orphan_bak.exists());
+
+        // With max_age == 0, only `.tmp-` staging/backup entries go.
+        assert_eq!(
+            cleanup_orphaned_staging_older_than(&dir, std::time::Duration::ZERO),
+            2
+        );
+        assert!(!orphan_dir.exists() && !orphan_bak.exists());
+        assert!(healthy.exists() && unrelated.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

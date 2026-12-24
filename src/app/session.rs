@@ -161,6 +161,23 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // but an installed record is never dropped just because the
     // current catalog no longer lists its extension or version.
     state.extension_ui = sess.extension_ui.clone().sanitized();
+    if crate::app::boot::cli_safe_mode() {
+        state.extension_ui.installed.enter_safe_mode();
+        log::info!("starting in extensions safe mode (--safe-mode)");
+    }
+    if state.extension_ui.installed.safe_mode() {
+        let auth_record = state
+            .extension_ui
+            .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+            .cloned();
+        crate::ui::sidebar::extensions::sync_example_auth_maps(
+            &mut state.extension_enabled,
+            &mut state.extension_grants,
+            auth_record.as_ref(),
+            true,
+            true,
+        );
+    }
     state.theme_idx = sess.theme_idx;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);

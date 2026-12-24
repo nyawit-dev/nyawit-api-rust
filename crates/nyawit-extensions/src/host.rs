@@ -932,3 +932,148 @@ fn host_get_variable(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> i
     }
     pack(value_ptr, value.len())
 }
+
+/// Load and compile an installed `auth` extension from
+/// `extensions_dir/<id>/`, refusing symlinks at the folder,
+/// manifest, or any component of `entry`. Compiled modules are
+/// cached by `(directory, manifest mtime, wasm mtime, granted)`
+/// so repeated sends skip Wasmtime compilation while any file
+/// update (local override, update, repair) or grant change
+/// reloads through [`AuthExtension::from_manifest_and_wasm`].
+pub fn load_auth_extension_from_dir(
+    extensions_dir: &std::path::Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<std::sync::Arc<AuthExtension>> {
+    use std::io::Read as _;
+    use std::time::SystemTime;
+
+    if !crate::manifest::valid_extension_id(id) {
+        return Err(ExtensionError::InvalidId(id.to_owned()));
+    }
+    let dir = extensions_dir.join(id);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} is a symlink"
+        )));
+    }
+    let manifest_path = dir.join("extension.toml");
+    if std::fs::symlink_metadata(&manifest_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension manifest for {id:?} is a symlink"
+        )));
+    }
+    let manifest = Manifest::from_path(&manifest_path)?;
+    if manifest.id != id {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} holds manifest id {:?}",
+            manifest.id
+        )));
+    }
+    if manifest.kind != ExtensionKind::Auth {
+        return Err(ExtensionError::WrongKind {
+            id: manifest.id,
+            kind: manifest.kind,
+        });
+    }
+    let entry = manifest
+        .entry
+        .clone()
+        .ok_or_else(|| ExtensionError::MissingEntry {
+            id: manifest.id.clone(),
+            kind: manifest.kind,
+        })?;
+    let mut walked = dir.clone();
+    for component in std::path::Path::new(&entry).components() {
+        walked.push(component);
+        if std::fs::symlink_metadata(&walked).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(ExtensionError::InvalidModule(format!(
+                "extension entry {entry:?} is reached through a symlink"
+            )));
+        }
+    }
+    let manifest_mtime = std::fs::metadata(&manifest_path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let wasm_mtime = std::fs::metadata(&walked)
+        .and_then(|meta| meta.modified())
+        .ok();
+
+    type AuthCacheKey = (
+        std::path::PathBuf,
+        Option<SystemTime>,
+        Option<SystemTime>,
+        Vec<Permission>,
+    );
+    type AuthCacheMap = BTreeMap<String, (AuthCacheKey, std::sync::Arc<AuthExtension>)>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<AuthCacheMap>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+    let key: AuthCacheKey = (dir, manifest_mtime, wasm_mtime, granted.to_vec());
+    {
+        let cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_key, ext)) = cache.get(id)
+            && *cached_key == key
+        {
+            return Ok(std::sync::Arc::clone(ext));
+        }
+    }
+
+    let mut wasm = Vec::new();
+    std::fs::File::open(&walked)
+        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .map_err(|source| ExtensionError::Io {
+            path: walked.clone(),
+            source,
+        })?;
+    let extension = std::sync::Arc::new(AuthExtension::from_manifest_and_wasm(
+        manifest, &wasm, granted,
+    )?);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.insert(id.to_owned(), (key, std::sync::Arc::clone(&extension)));
+    Ok(extension)
+}
+
+#[cfg(test)]
+mod disk_loader_tests {
+    use super::*;
+
+    #[test]
+    fn load_auth_extension_from_dir_loads_matching_guest_and_rejects_bad_id() {
+        let root = std::env::temp_dir().join(format!(
+            "nyawit-auth-disk-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let id = crate::builtin::EXAMPLE_AUTH_ID;
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("extension.toml"),
+            include_str!("../examples/extensions/example-auth/extension.toml"),
+        )
+        .expect("manifest");
+        std::fs::write(
+            dir.join("example_auth.wasm"),
+            crate::builtin::example_auth_wasm(),
+        )
+        .expect("wasm");
+
+        let granted = [Permission::AuthSign, Permission::VariablesRead];
+        let ext = load_auth_extension_from_dir(&root, id, &granted).expect("loads from disk");
+        assert_eq!(ext.manifest().id, id);
+        let cached =
+            load_auth_extension_from_dir(&root, id, &granted).expect("cache hit from disk");
+        assert!(std::sync::Arc::ptr_eq(&ext, &cached));
+
+        // Grant missing a declared permission must fail.
+        assert!(load_auth_extension_from_dir(&root, id, &[Permission::AuthSign]).is_err());
+        // Traversing id never touches disk.
+        assert!(load_auth_extension_from_dir(&root, "../evil", &granted).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

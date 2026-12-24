@@ -228,11 +228,15 @@ pub(crate) fn example_auth_enabled(
 /// enabled with exactly the declared grant signs, anything else
 /// (disabled, or a grant that no longer matches the manifest)
 /// reads off and revokes. With no record yet, the built-in
-/// opt-in flow above is left untouched.
+/// opt-in flow above is left untouched. Safe mode and corrupt
+/// payloads always force signing off and revoke the grant map
+/// without mutating the record's stored `enabled` flag.
 pub(crate) fn sync_example_auth_maps(
     overrides: &mut BTreeMap<String, bool>,
     grants: &mut BTreeMap<String, Vec<String>>,
     record: Option<&InstalledExtension>,
+    safe_mode: bool,
+    healthy: bool,
 ) {
     let Some(record) = record else {
         return;
@@ -245,7 +249,7 @@ pub(crate) fn sync_example_auth_maps(
         .map(|permission| permission.as_str().to_owned())
         .collect();
     granted.sort();
-    if record.enabled && granted == declared {
+    if !safe_mode && healthy && record.enabled && granted == declared {
         overrides.insert(id.to_owned(), true);
         grants.insert(id.to_owned(), declared);
     } else {
@@ -4676,21 +4680,29 @@ mod tests {
     fn sync_example_auth_maps_follows_the_record_fail_closed() {
         let mut overrides = BTreeMap::new();
         let mut grants = BTreeMap::new();
-        // Enabled with the declared grant: signs.
+        // Enabled with the declared grant, outside safe mode, healthy: signs.
         let record = default_record(
             nyawit_extensions::EXAMPLE_AUTH_ID,
             ExtensionKind::Auth,
             true,
         );
-        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record), false, true);
         assert!(example_auth_enabled(&overrides, &grants));
+        // Safe mode forces signing off even when the record is enabled.
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record), true, true);
+        assert!(!example_auth_enabled(&overrides, &grants));
+        assert!(grants.is_empty());
+        // Corrupt payload forces signing off even outside safe mode.
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record), false, false);
+        assert!(!example_auth_enabled(&overrides, &grants));
+        assert!(grants.is_empty());
         // Disabled: off and revoked.
         let record = default_record(
             nyawit_extensions::EXAMPLE_AUTH_ID,
             ExtensionKind::Auth,
             false,
         );
-        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record), false, true);
         assert!(!example_auth_enabled(&overrides, &grants));
         assert!(grants.is_empty());
         // Enabled under a stale grant: off, never widened.
@@ -4700,11 +4712,11 @@ mod tests {
             true,
         );
         record.granted_permissions = vec![Permission::AuthSign];
-        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record));
+        sync_example_auth_maps(&mut overrides, &mut grants, Some(&record), false, true);
         assert!(!example_auth_enabled(&overrides, &grants));
         // No record: the built-in opt-in state is untouched.
         overrides.clear();
-        sync_example_auth_maps(&mut overrides, &mut grants, None);
+        sync_example_auth_maps(&mut overrides, &mut grants, None, false, true);
         assert!(overrides.is_empty());
     }
     #[test]

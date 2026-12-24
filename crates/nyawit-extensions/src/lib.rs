@@ -48,7 +48,8 @@ pub use error::{ExtensionError, Result};
 pub use health::{ExtensionHealth, check_installed_payload};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
-    SignResponse, Variables, redact_sign_request, scrub_secret, validate_sign_response,
+    SignResponse, Variables, load_auth_extension_from_dir, redact_sign_request, scrub_secret,
+    validate_sign_response,
 };
 pub use installed::{
     AUTO_UPDATE_INTERVAL_SECS, ApprovedInstall, ApprovedLocalInstall, AutoUpdateSkip,
@@ -64,10 +65,11 @@ pub use manifest::{
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{
-    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, catalog_url_for_store, defaults_missing,
-    download_and_install, fetch_official_catalog, fetch_store_catalog, install_catalog_release,
-    install_default_extensions, install_missing_default_extensions, install_package_bytes,
-    installed_default_manifests, parse_registry_catalog, parse_store_catalog,
+    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, catalog_url_for_store, cleanup_orphaned_staging,
+    defaults_missing, download_and_install, fetch_official_catalog, fetch_store_catalog,
+    install_catalog_release, install_default_extensions, install_missing_default_extensions,
+    install_package_bytes, installed_default_manifests, parse_registry_catalog,
+    parse_store_catalog,
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
 pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};
