@@ -54,7 +54,9 @@ pub use data::{
     parse_theme,
 };
 pub use dx::{
-    CRASH_LOOP_THRESHOLD, CrashGuard, DevWatcher, build_bug_report_url, load_rollback_archive,
+    CRASH_LOOP_THRESHOLD, CrashGuard, DevWatcher, EXTENSION_FAILURE_THRESHOLD,
+    build_bug_report_url, extension_quarantine_reason, is_extension_quarantined,
+    load_rollback_archive, record_extension_failure, record_extension_success,
     save_rollback_archive,
 };
 pub use error::{ExtensionError, Result};

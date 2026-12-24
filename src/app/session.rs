@@ -165,15 +165,6 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         state.extension_ui.installed.enter_safe_mode();
         log::info!("starting in extensions safe mode (--safe-mode)");
     }
-    #[cfg(not(test))]
-    if nyawit_extensions::CrashGuard::new(&state.data_dir).begin_launch() {
-        state.extension_ui.installed.enter_safe_mode();
-        state.status_message = Some(
-            "Safe mode enabled automatically after repeated unclean starts; extensions paused."
-                .to_owned(),
-        );
-        log::warn!("crash guard triggered extensions safe mode");
-    }
     if state.extension_ui.installed.safe_mode() {
         let auth_record = state
             .extension_ui

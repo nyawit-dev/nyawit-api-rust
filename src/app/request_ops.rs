@@ -533,14 +533,30 @@ pub(crate) fn apply_transform_and_validate_response(
     }
     let mut assertions = Vec::new();
     for (id, granted) in active {
-        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted)
-            .map_err(|e| format!("Transform extension {id} failed to load: {e}"))?;
-        response = ext
-            .transform_response(&response, &variables)
-            .map_err(|e| format!("Transform extension {id} transform_response failed: {e}"))?;
-        let extra = ext
-            .validate(&response, &variables)
-            .map_err(|e| format!("Transform extension {id} validate failed: {e}"))?;
+        let ext = match nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted) {
+            Ok(ext) => ext,
+            Err(e) => {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                return Err(format!("Transform extension {id} failed to load: {e}"));
+            }
+        };
+        response = match ext.transform_response(&response, &variables) {
+            Ok(r) => r,
+            Err(e) => {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                return Err(format!(
+                    "Transform extension {id} transform_response failed: {e}"
+                ));
+            }
+        };
+        let extra = match ext.validate(&response, &variables) {
+            Ok(extra) => extra,
+            Err(e) => {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                return Err(format!("Transform extension {id} validate failed: {e}"));
+            }
+        };
+        nyawit_extensions::record_extension_success(id);
         assertions.extend(extra);
     }
     Ok((response, assertions))
@@ -583,15 +599,25 @@ pub(crate) fn apply_auth_extensions_to_request(
 ) -> Result<(), String> {
     for (id, granted) in active {
         let extension =
-            nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, granted).map_err(
-                |error| format!("Auth extension {id} failed to load ({error}); nothing was sent"),
-            )?;
-        sign_model_with_loaded_auth(
+            match nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, granted) {
+                Ok(ext) => ext,
+                Err(error) => {
+                    nyawit_extensions::record_extension_failure(id, &error.to_string());
+                    return Err(format!(
+                        "Auth extension {id} failed to load ({error}); nothing was sent"
+                    ));
+                }
+            };
+        if let Err(err) = sign_model_with_loaded_auth(
             id,
             &LoadedAuth::Disk(extension),
             model,
             scoped_env,
-        )?;
+        ) {
+            nyawit_extensions::record_extension_failure(id, &err);
+            return Err(err);
+        }
+        nyawit_extensions::record_extension_success(id);
     }
     Ok(())
 }

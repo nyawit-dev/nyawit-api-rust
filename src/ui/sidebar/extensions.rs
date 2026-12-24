@@ -1977,32 +1977,21 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         })
         .collect();
     let safe_mode = state.extension_ui.installed.safe_mode();
-    rows.push(
-        container(
-            row![
-                hint(
-                    t,
-                    if safe_mode {
-                        "Safe mode on — third-party extensions are off."
-                    } else {
-                        "Safe mode off."
-                    },
-                )
-                .width(Length::Fill),
-                btn::button(
-                    t,
-                    if safe_mode { "Turn off" } else { "Safe mode" },
-                    btn::Variant::Secondary,
-                    btn::Size::Compact,
-                )
-                .on_press(Message::Sidebar(SidebarMsg::ExtensionSafeModeToggled)),
-            ]
-            .spacing(SPACE_MD)
-            .align_y(Alignment::Center),
-        )
-        .padding([SPACE_MD, SPACE_LG])
-        .into(),
-    );
+    if safe_mode {
+        rows.push(
+            container(
+                row![
+                    hint(t, "Safe mode on — third-party extensions are off.").width(Length::Fill),
+                    btn::button(t, "Turn off", btn::Variant::Secondary, btn::Size::Compact)
+                        .on_press(Message::Sidebar(SidebarMsg::ExtensionSafeModeToggled)),
+                ]
+                .spacing(SPACE_MD)
+                .align_y(Alignment::Center),
+            )
+            .padding([SPACE_MD, SPACE_LG])
+            .into(),
+        );
+    }
     rows.push(section_label(
         t,
         format!(
@@ -2633,6 +2622,9 @@ fn installed_row<'a>(
     if state.extension_ui.corrupt_reason(&record.id).is_some() {
         chips.push(chip_accent(t, "Corrupt".to_owned()));
     }
+    if nyawit_extensions::is_extension_quarantined(&record.id) {
+        chips.push(chip_accent(t, "Paused (error)".to_owned()));
+    }
     if !chips.is_empty() {
         lines = lines.push(row(chips).spacing(SPACE_XS).align_y(Alignment::Center));
     }
@@ -2892,6 +2884,14 @@ fn push_ui_panel_and_logs<'a>(
             }
         }
         body = body.push(form);
+    }
+    if let Some(reason) = nyawit_extensions::extension_quarantine_reason(ext_id) {
+        body = body.push(hint(
+            t,
+            format!(
+                "Paused automatically after repeated runtime errors: {reason}. Other extensions keep running normally. Toggle this extension off and back on to retry."
+            ),
+        ));
     }
     let logs = nyawit_extensions::recent_extension_logs(ext_id);
     if !logs.is_empty() {

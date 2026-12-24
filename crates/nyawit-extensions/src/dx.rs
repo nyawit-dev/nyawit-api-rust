@@ -10,13 +10,71 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use crate::error::{ExtensionError, Result};
 use crate::manifest::valid_extension_id;
 
 /// Number of consecutive unclean starts before automatic Safe Mode triggers.
-pub const CRASH_LOOP_THRESHOLD: u32 = 2;
+pub const CRASH_LOOP_THRESHOLD: u32 = 3;
+
+/// Number of consecutive runtime failures before a single extension is
+/// quarantined (paused on its own without disabling other extensions).
+pub const EXTENSION_FAILURE_THRESHOLD: u32 = 3;
+
+#[derive(Debug, Default, Clone)]
+struct FailureState {
+    count: u32,
+    last_reason: String,
+    quarantined: bool,
+}
+
+static EXT_FAILURES: LazyLock<Mutex<BTreeMap<String, FailureState>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+/// Record a runtime failure for a single extension. Returns `true` when that
+/// extension crosses [`EXTENSION_FAILURE_THRESHOLD`] and becomes quarantined
+/// (other extensions remain completely unaffected).
+pub fn record_extension_failure(extension_id: &str, reason: &str) -> bool {
+    let mut map = EXT_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = map.entry(extension_id.to_owned()).or_default();
+    entry.count = entry.count.saturating_add(1);
+    entry.last_reason = reason.chars().take(256).collect();
+    if entry.count >= EXTENSION_FAILURE_THRESHOLD {
+        entry.quarantined = true;
+    }
+    entry.quarantined
+}
+
+/// Clear failure tracking and quarantine status for a single extension.
+pub fn record_extension_success(extension_id: &str) {
+    let mut map = EXT_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.remove(extension_id);
+}
+
+/// Whether `extension_id` is currently quarantined due to repeated failures.
+pub fn is_extension_quarantined(extension_id: &str) -> bool {
+    EXT_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(extension_id)
+        .is_some_and(|entry| entry.quarantined)
+}
+
+/// Last recorded failure reason for a quarantined extension.
+pub fn extension_quarantine_reason(extension_id: &str) -> Option<String> {
+    EXT_FAILURES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(extension_id)
+        .filter(|entry| entry.quarantined)
+        .map(|entry| entry.last_reason.clone())
+}
 
 /// Tracks unclean startups across launches to auto-enable Safe Mode on crash loops.
 #[derive(Debug, Clone)]
@@ -205,6 +263,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let guard = CrashGuard::new(&root);
         assert!(!guard.begin_launch());
+        assert!(!guard.begin_launch());
         assert!(guard.begin_launch());
         guard.mark_healthy();
         assert_eq!(guard.read_count(), 0);
@@ -239,5 +298,24 @@ mod tests {
         assert!(url.starts_with("https://github.com/nyawit-dev/nyawit-extensions/issues/new?"));
         assert!(url.contains("dev.dx.ext"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn per_extension_quarantine_isolates_only_the_failing_extension() {
+        let bad = "dev.iso.bad";
+        let good = "dev.iso.good";
+        record_extension_success(bad);
+        record_extension_success(good);
+
+        assert!(!record_extension_failure(bad, "trap 1"));
+        assert!(!record_extension_failure(bad, "trap 2"));
+        assert!(!is_extension_quarantined(bad));
+        assert!(record_extension_failure(bad, "trap 3"));
+        assert!(is_extension_quarantined(bad));
+        assert_eq!(extension_quarantine_reason(bad).as_deref(), Some("trap 3"));
+        assert!(!is_extension_quarantined(good));
+
+        record_extension_success(bad);
+        assert!(!is_extension_quarantined(bad));
     }
 }

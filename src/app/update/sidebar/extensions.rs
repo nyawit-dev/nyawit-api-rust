@@ -551,6 +551,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
         }
         match nyawit_extensions::load_all_themes(&dir, &id) {
             Ok(variants) => {
+                nyawit_extensions::record_extension_success(&id);
                 let multi = variants.len() > 1;
                 for (manifest, rel_path, payload) in variants {
                     let display = payload.name.clone().unwrap_or_else(|| {
@@ -568,6 +569,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
                 }
             }
             Err(error) => {
+                nyawit_extensions::record_extension_failure(&id, &error.to_string());
                 if prefer == Some(id.as_str()) {
                     problem = Some(format!("Could not apply the theme extension: {error}"));
                 }
@@ -636,6 +638,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
         }
         match nyawit_extensions::load_all_icon_packs(&dir, &id) {
             Ok(variants) => {
+                nyawit_extensions::record_extension_success(&id);
                 let multi = variants.len() > 1;
                 for (manifest, rel_path, pack) in variants {
                     let display = pack.name.clone().unwrap_or_else(|| {
@@ -653,6 +656,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
                 }
             }
             Err(error) => {
+                nyawit_extensions::record_extension_failure(&id, &error.to_string());
                 if prefer == Some(id.as_str()) {
                     problem = Some(format!("Could not apply the icon extension: {error}"));
                 }
@@ -713,6 +717,7 @@ fn active_candidates(
         .iter()
         .filter(|record| {
             state.extension_ui.installed.effective_enabled(&record.id)
+                && !nyawit_extensions::is_extension_quarantined(&record.id)
                 && (record.kind == kind
                     || nyawit_extensions::Manifest::from_path(
                         &dir.join(&record.id).join("extension.toml"),
@@ -1339,6 +1344,9 @@ fn toggle_extension(state: &mut AppState, id: &str) {
     // switch, for every kind (theme, icons, snippets, auth, …).
     if let Some(record) = state.extension_ui.installed(id).cloned() {
         let enabled = !record.enabled;
+        if enabled {
+            nyawit_extensions::record_extension_success(id);
+        }
         match state.extension_ui.set_installed_enabled(id, enabled) {
             Ok(()) => {
                 if id == nyawit_extensions::EXAMPLE_AUTH_ID {
