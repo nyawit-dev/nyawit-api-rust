@@ -232,6 +232,7 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
         crate::app::update::git_branch_task(state),
         crate::app::update::git_default_identity_task(),
         frame_task,
+        super::win32_dpi::install_task(),
         crate::app::update::extensions_cleanup_task(state),
         crate::app::update::extensions_defaults_task(state),
         // Periodic extension auto-update check (due-interval,

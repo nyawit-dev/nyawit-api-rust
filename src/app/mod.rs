@@ -23,6 +23,7 @@ mod store;
 mod subscription;
 pub(crate) mod tree;
 pub(crate) mod update;
+pub(crate) mod win32_dpi;
 
 pub(crate) use boot::data_dir;
 
@@ -311,7 +312,7 @@ pub struct AppState {
     pub sidebar_width: f32,
     /// Layout direction: false = top/bottom, true = left/right.
     pub horizontal_layout: bool,
-    /// UI zoom level (0.7 – 2.0). Applied via iced `scale_factor`.
+    /// UI zoom multiplier (0.5 – 2.0), applied on top of the monitor's native DPI by iced.
     pub ui_scale: f64,
     /// Auto-update progress for the banner + settings panel. Absent when the
     /// `self-update` feature is compiled out (package-manager builds).
