@@ -27,6 +27,13 @@ interface host {
         headers: list<header>,
     }
 
+    record codegen-request {
+        method: string,
+        url: string,
+        headers: list<header>,
+        body: option<string>,
+    }
+
     get-variable: func(name: string) -> option<string>;
     log: func(level: log-level, message: string);
 }
@@ -36,4 +43,16 @@ world extension {
 
     import host;
     export sign-request: func(request: sign-request) -> result<sign-result, string>;
+}
+
+world dynamic-variable-extension {
+    import host;
+    export resolve-variable: func(name: string, args: list<string>) -> result<string, string>;
+}
+
+world codegen-extension {
+    use host.{codegen-request, header};
+
+    import host;
+    export generate-code: func(request: codegen-request) -> result<string, string>;
 }

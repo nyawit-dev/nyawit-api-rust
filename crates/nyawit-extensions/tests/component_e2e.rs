@@ -17,18 +17,23 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use nyawit_extensions::{
-    ApiContract, ComponentAuthExtension, Manifest, Permission, REDACTED, SignRequest, Variables,
+    ApiContract, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
+    ComponentDynamicVarExtension, Manifest, Permission, REDACTED, SignRequest, Variables,
     VersionedAuthExtension, is_wasm_component,
 };
 
 fn build_component(core_wat: &str) -> Vec<u8> {
+    build_component_for_world(core_wat, "extension")
+}
+
+fn build_component_for_world(core_wat: &str, world_name: &str) -> Vec<u8> {
     let mut core_wasm = wat::parse_str(core_wat).expect("valid core WAT");
     let mut resolve = wit_parser::Resolve::default();
     let wit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/since_v0.2.0");
     let (pkg, _) = resolve.push_dir(&wit_dir).expect("parse wit/since_v0.2.0");
     let world = resolve
-        .select_world(&[pkg], Some("extension"))
-        .expect("select extension world");
+        .select_world(&[pkg], Some(world_name))
+        .expect("select world");
     wit_component::embed_component_metadata(
         &mut core_wasm,
         &resolve,
@@ -232,4 +237,195 @@ fn component_model_v0_2_end_to_end_signs_redacts_and_gates_variables() {
         .sign_request(&req, &vars, &["supersecret", "top-secret"])
         .expect("succeeds without variable permission");
     assert!(!resp_no_var.headers.contains_key("X-Comp-Key"));
+}
+
+/// Real `dynamic-variable-extension` component: reads non-secret variable
+/// `prefix`, falls back to `"dyn:"` when missing/secret/unpermitted, and
+/// appends the requested variable name.
+fn dynvar_component_wat() -> &'static str {
+    r#"(module
+        (import "nyawit:extensions/host@0.2.0" "get-variable"
+            (func $get_var (param i32 i32 i32)))
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "prefix")
+        (data (i32.const 32) "dyn:")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "resolve-variable")
+            (param $n_ptr i32) (param $n_len i32)
+            (param $a_ptr i32) (param $a_len i32)
+            (result i32)
+            (local $var_ret i32)
+            (local $has i32)
+            (local $p_ptr i32)
+            (local $p_len i32)
+            (local $out i32)
+            (local $total i32)
+            (local $ret i32)
+
+            (local.set $var_ret (i32.const 1024))
+            (call $get_var (i32.const 16) (i32.const 6) (local.get $var_ret))
+            (local.set $has (i32.load8_u (local.get $var_ret)))
+            (if (local.get $has)
+                (then
+                    (local.set $p_ptr (i32.load (i32.add (local.get $var_ret) (i32.const 4))))
+                    (local.set $p_len (i32.load (i32.add (local.get $var_ret) (i32.const 8)))))
+                (else
+                    (local.set $p_ptr (i32.const 32))
+                    (local.set $p_len (i32.const 4))))
+
+            (local.set $out (i32.const 2048))
+            (memory.copy (local.get $out) (local.get $p_ptr) (local.get $p_len))
+            (memory.copy
+                (i32.add (local.get $out) (local.get $p_len))
+                (local.get $n_ptr)
+                (local.get $n_len))
+            (local.set $total (i32.add (local.get $p_len) (local.get $n_len)))
+
+            (local.set $ret (i32.const 3072))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $out))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $total))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn dynamic_variable_component_v0_2_end_to_end() {
+    let component_bytes =
+        build_component_for_world(dynvar_component_wat(), "dynamic-variable-extension");
+    let manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.dynvar"
+name = "DynVar"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "dynamic-variable"
+description = "Dynamic variable component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["variables.read"]
+entry = "dynvar.wasm"
+"#,
+    )
+    .expect("valid dynvar manifest");
+    let ext = ComponentDynamicVarExtension::from_manifest_and_component(
+        manifest,
+        &component_bytes,
+        &[Permission::VariablesRead],
+    )
+    .expect("loads dynvar component");
+
+    let mut vars = Variables::new();
+    vars.insert("prefix", "ok:");
+    assert_eq!(
+        ext.resolve_variable("user_id", &[], &vars).expect("resolve"),
+        "ok:user_id"
+    );
+
+    // Secret variable under `prefix` falls back to default prefix.
+    let mut secret_vars = Variables::new();
+    secret_vars.mark_secret("prefix");
+    assert_eq!(
+        ext.resolve_variable("user_id", &[], &secret_vars)
+            .expect("resolve without secret"),
+        "dyn:user_id"
+    );
+}
+
+/// Real `codegen-extension` component (zero permissions): returns
+/// `"{method} {url}"` using the host-redacted request.
+fn codegen_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        (func (export "generate-code")
+            (param $m_ptr i32) (param $m_len i32)
+            (param $u_ptr i32) (param $u_len i32)
+            (param $h_ptr i32) (param $h_len i32)
+            (param $b_has i32) (param $b_ptr i32) (param $b_len i32)
+            (result i32)
+            (local $out i32)
+            (local $pos i32)
+            (local $ret i32)
+
+            (local.set $out (i32.const 2048))
+            (memory.copy (local.get $out) (local.get $m_ptr) (local.get $m_len))
+            (local.set $pos (local.get $m_len))
+            (i32.store8 (i32.add (local.get $out) (local.get $pos)) (i32.const 32))
+            (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+            (memory.copy
+                (i32.add (local.get $out) (local.get $pos))
+                (local.get $u_ptr)
+                (local.get $u_len))
+            (local.set $pos (i32.add (local.get $pos) (local.get $u_len)))
+
+            (local.set $ret (i32.const 3072))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $out))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $pos))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn codegen_component_v0_2_end_to_end_redacts_secrets() {
+    let component_bytes = build_component_for_world(codegen_component_wat(), "codegen-extension");
+    let manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.codegen-mini"
+name = "Mini Codegen"
+version = "0.2.0"
+api-version = "0.2.0"
+kind = "codegen"
+description = "Minimal codegen component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = []
+entry = "codegen.wasm"
+"#,
+    )
+    .expect("valid codegen manifest");
+    let ext = ComponentCodegenExtension::from_manifest_and_component(manifest, &component_bytes, &[])
+        .expect("loads codegen component with zero permissions");
+
+    let req = CodegenRequest {
+        method: "GET".to_owned(),
+        url: "https://api.example.com/items?api_key=real-secret".to_owned(),
+        headers: BTreeMap::from([("Authorization".to_owned(), "Bearer top-secret".to_owned())]),
+        body: Some("{\"secret\":\"real-secret\"}".to_owned()),
+    };
+    let code = ext
+        .generate_code(&req, &["real-secret", "top-secret"])
+        .expect("codegen succeeds");
+    assert!(code.starts_with("GET https://api.example.com/items?"), "{code}");
+    assert!(!code.contains("real-secret"), "{code}");
+    assert!(code.contains(REDACTED), "{code}");
 }

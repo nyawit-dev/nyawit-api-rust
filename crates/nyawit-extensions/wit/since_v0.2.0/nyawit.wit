@@ -7,6 +7,9 @@
 /// - `api-version = "0.1.x"` runs on the legacy core-WASM host (`src/host.rs`).
 /// - `api-version = "0.2.x"` runs on the Component Model host
 ///   (`src/component_host.rs`) compiled for `wasm32-wasip2`.
+///
+/// Adding separate `world`s in this package is backwards-compatible with
+/// existing `world extension` auth components.
 package nyawit:extensions@0.2.0;
 
 /// Host capabilities and shared types available to a Component Model guest.
@@ -47,6 +50,19 @@ interface host {
         headers: list<header>,
     }
 
+    /// The request handed to a `codegen` extension, already redacted by the
+    /// host before crossing the sandbox boundary.
+    record codegen-request {
+        /// HTTP method, e.g. "POST".
+        method: string,
+        /// Resolved request URL with credentials redacted.
+        url: string,
+        /// Request headers with credential values redacted.
+        headers: list<header>,
+        /// Optional request body text.
+        body: option<string>,
+    }
+
     /// Look up a non-secret environment variable by name.
     /// Returns `none` when missing, secret, or lacking `variables.read`.
     get-variable: func(name: string) -> option<string>;
@@ -55,9 +71,7 @@ interface host {
     log: func(level: log-level, message: string);
 }
 
-/// The `nyawit:extensions@0.2.0` Component Model world.
-/// Extensions targeting `0.2.x` implement this world via `nyawit-extension-api`
-/// (`wasm32-wasip2`).
+/// The `auth` Component Model world (`api-version = "0.2.x"`).
 world extension {
     use host.{header, sign-request, sign-result};
 
@@ -65,4 +79,22 @@ world extension {
 
     /// Sign one outgoing request. Execution is fuel- and memory-bounded.
     export sign-request: func(request: sign-request) -> result<sign-result, string>;
+}
+
+/// The `dynamic-variable` Component Model world (`api-version = "0.2.x"`).
+world dynamic-variable-extension {
+    import host;
+
+    /// Resolve a custom `{{name}}` dynamic variable with optional arguments.
+    export resolve-variable: func(name: string, args: list<string>) -> result<string, string>;
+}
+
+/// The `codegen` Component Model world (`api-version = "0.2.x"`).
+world codegen-extension {
+    use host.{codegen-request, header};
+
+    import host;
+
+    /// Generate a code snippet for a redacted HTTP request.
+    export generate-code: func(request: codegen-request) -> result<string, string>;
 }

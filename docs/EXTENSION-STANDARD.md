@@ -243,13 +243,13 @@ Hook yang direncanakan / aktif:
 
 | Hook | Kategori | Status Host | Kontrak |
 | --- | --- | --- | --- |
-| `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`) | `{method,url,headers}` → `{headers}` |
-| `dynamic-variable` | `dynamic-variable` | Rencana | `{name,args}` → `{value}` |
+| `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`, E2E verified) | `{method,url,headers}` → `{headers}` |
+| `dynamic-variable` | `dynamic-variable` | **Aktif di host** (`0.2.x`, E2E verified) | `{name,args}` → `{value}` |
 | `transform-request` | `transform` | Rencana | request → request |
 | `transform-response` | `transform` | Rencana | response → response |
 | `validate` | `transform` | Rencana | response → daftar hasil assertion |
 | `import` / `export` | `importer`/`exporter` | Rencana | bytes ↔ collection |
-| `generate` | `codegen` | Rencana | request → kode |
+| `generate` | `codegen` | **Aktif di host** (`0.2.x`, E2E verified) | request (redacted) → kode |
 | `on-run-finished` | `integration` | Rencana | hasil runner → — |
 | `render-panel` / `on-ui-event` | `ui` | Rencana | pohon komponen deklaratif ↔ event |
 

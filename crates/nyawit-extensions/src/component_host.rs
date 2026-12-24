@@ -34,6 +34,10 @@ use crate::permission::Permission;
 const MAX_COMPONENT_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum diagnostic log message length emitted by a guest.
 const MAX_LOG_MESSAGE_BYTES: usize = 4 * 1024;
+/// Maximum output returned by a `dynamic-variable` extension.
+pub const MAX_DYNAMIC_VAR_BYTES: usize = 16 * 1024;
+/// Maximum generated snippet returned by a `codegen` extension.
+pub const MAX_CODEGEN_BYTES: usize = 1024 * 1024;
 /// WASM component binary preamble (`\0asm` + layer/version `0d 00 01 00`).
 const COMPONENT_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x0d, 0x00, 0x01, 0x00];
 /// Core WASM module binary preamble (`\0asm` + version `01 00 00 00`).
@@ -53,6 +57,20 @@ mod bindings {
     wasmtime::component::bindgen!({
         path: "wit/since_v0.2.0",
         world: "extension",
+    });
+}
+
+mod dynvar_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "dynamic-variable-extension",
+    });
+}
+
+mod codegen_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.2.0",
+        world: "codegen-extension",
     });
 }
 
@@ -93,6 +111,279 @@ impl bindings::nyawit::extensions::host::Host for ComponentHostState {
         if self.logs.len() < 64 {
             self.logs.push((format!("{}:{label}", self.extension_id), truncated));
         }
+    }
+}
+
+impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
+    fn get_variable(&mut self, name: String) -> Option<String> {
+        if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+            return None;
+        }
+        self.variables.get_non_secret(&name).map(str::to_owned)
+    }
+
+    fn log(&mut self, level: dynvar_bindings::nyawit::extensions::host::LogLevel, message: String) {
+        use dynvar_bindings::nyawit::extensions::host::LogLevel;
+        let label = match level {
+            LogLevel::Trace => "trace",
+            LogLevel::Debug => "debug",
+            LogLevel::Info => "info",
+            LogLevel::Warn => "warn",
+            LogLevel::Error => "error",
+        };
+        if self.logs.len() < 64 {
+            let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
+            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
+        }
+    }
+}
+
+impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
+    fn get_variable(&mut self, name: String) -> Option<String> {
+        if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+            return None;
+        }
+        self.variables.get_non_secret(&name).map(str::to_owned)
+    }
+
+    fn log(&mut self, level: codegen_bindings::nyawit::extensions::host::LogLevel, message: String) {
+        use codegen_bindings::nyawit::extensions::host::LogLevel;
+        let label = match level {
+            LogLevel::Trace => "trace",
+            LogLevel::Debug => "debug",
+            LogLevel::Info => "info",
+            LogLevel::Warn => "warn",
+            LogLevel::Error => "error",
+        };
+        if self.logs.len() < 64 {
+            let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
+            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
+        }
+    }
+}
+
+/// Request handed to a `codegen` extension (redacted before entering the guest).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodegenRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: Option<String>,
+}
+
+/// A compiled WebAssembly Component Model `dynamic-variable` extension (`0.2.x`).
+pub struct ComponentDynamicVarExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentDynamicVarExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::DynamicVariable)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn resolve_variable(
+        &self,
+        name: &str,
+        args: &[String],
+        variables: &Variables,
+    ) -> Result<String> {
+        let state = new_host_state(
+            &self.manifest,
+            variables.clone(),
+            self.manifest.has_permission(Permission::VariablesRead),
+        );
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        dynvar_bindings::DynamicVariableExtension::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance =
+            dynvar_bindings::DynamicVariableExtension::instantiate(&mut store, &self.component, &linker)
+                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let value = instance
+            .call_resolve_variable(&mut store, name, args)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        if value.len() > MAX_DYNAMIC_VAR_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "dynamic variable output is {} bytes, over the {MAX_DYNAMIC_VAR_BYTES} byte limit",
+                value.len()
+            )));
+        }
+        Ok(value)
+    }
+}
+
+/// A compiled WebAssembly Component Model `codegen` extension (`0.2.x`).
+pub struct ComponentCodegenExtension {
+    engine: Engine,
+    component: Component,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl ComponentCodegenExtension {
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Codegen)?;
+        Ok(Self {
+            engine,
+            component,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn generate_code(&self, request: &CodegenRequest, secret_values: &[&str]) -> Result<String> {
+        let redacted = redact_sign_request(
+            &SignRequest {
+                method: request.method.clone(),
+                url: request.url.clone(),
+                headers: request.headers.clone(),
+                credential_names: Vec::new(),
+            },
+            secret_values,
+        );
+        let body = request.body.as_deref().map(|text| {
+            let mut out = text.to_owned();
+            for secret in secret_values {
+                out = crate::host::scrub_secret(&out, secret);
+            }
+            out
+        });
+        let state = new_host_state(&self.manifest, Variables::new(), false);
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&self.engine);
+        codegen_bindings::CodegenExtension::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance =
+            codegen_bindings::CodegenExtension::instantiate(&mut store, &self.component, &linker)
+                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let wit_req = codegen_bindings::nyawit::extensions::host::CodegenRequest {
+            method: redacted.method,
+            url: redacted.url,
+            headers: redacted
+                .headers
+                .into_iter()
+                .map(|(name, value)| codegen_bindings::nyawit::extensions::host::Header { name, value })
+                .collect(),
+            body,
+        };
+        let code = instance
+            .call_generate_code(&mut store, &wit_req)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?
+            .map_err(ExtensionError::Guest)?;
+        if code.len() > MAX_CODEGEN_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "codegen output is {} bytes, over the {MAX_CODEGEN_BYTES} byte limit",
+                code.len()
+            )));
+        }
+        Ok(code)
+    }
+}
+
+fn compile_component(
+    manifest: &Manifest,
+    wasm: &[u8],
+    granted: &[Permission],
+    required_capability: ExtensionKind,
+) -> Result<(Engine, Component)> {
+    manifest.validate()?;
+    if !manifest.has_capability(required_capability) {
+        return Err(ExtensionError::WrongKind {
+            id: manifest.id.clone(),
+            kind: manifest.kind,
+        });
+    }
+    if manifest.api_contract() != Some(ApiContract::V0_2Component) {
+        return Err(ExtensionError::UnsupportedApiVersion {
+            found: manifest.api_version.clone(),
+            supported: HOST_API_VERSION,
+        });
+    }
+    for permission in &manifest.permissions {
+        if !granted.contains(permission) {
+            return Err(ExtensionError::MissingGrant {
+                id: manifest.id.clone(),
+                permission: *permission,
+            });
+        }
+    }
+    if wasm.len() > MAX_MODULE_BYTES {
+        return Err(ExtensionError::ModuleTooLarge {
+            size: wasm.len(),
+            limit: MAX_MODULE_BYTES,
+        });
+    }
+    if !is_wasm_component(wasm) {
+        return Err(ExtensionError::InvalidModule(
+            "module is not a binary WebAssembly Component (expected \\0asm component header)"
+                .to_owned(),
+        ));
+    }
+    let mut config = Config::new();
+    config.wasm_component_model(true);
+    config.consume_fuel(true);
+    let engine = Engine::new(&config).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+    let component = Component::from_binary(&engine, wasm)
+        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+    Ok((engine, component))
+}
+
+fn new_host_state(
+    manifest: &Manifest,
+    variables: Variables,
+    variables_allowed: bool,
+) -> ComponentHostState {
+    ComponentHostState {
+        extension_id: manifest.id.clone(),
+        variables,
+        variables_allowed,
+        limits: StoreLimitsBuilder::new()
+            .memory_size(MAX_COMPONENT_MEMORY_BYTES)
+            // A Component Model binary instantiates shim/fixup core
+            // instances alongside the guest module itself.
+            .instances(8)
+            .memories(2)
+            .build(),
+        logs: Vec::new(),
     }
 }
 
@@ -399,6 +690,91 @@ pub fn load_versioned_auth_from_dir(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.insert(id.to_owned(), (key, Arc::clone(&extension)));
     Ok(extension)
+}
+
+/// Load a validated `0.2.x` `dynamic-variable` component from disk.
+pub fn load_dynamic_var_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentDynamicVarExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::DynamicVariable)?;
+    Ok(Arc::new(
+        ComponentDynamicVarExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
+}
+
+/// Load a validated `0.2.x` `codegen` component from disk.
+pub fn load_codegen_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<ComponentCodegenExtension>> {
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Codegen)?;
+    Ok(Arc::new(
+        ComponentCodegenExtension::from_manifest_and_component(manifest, &wasm, granted)?,
+    ))
+}
+
+fn read_capability_wasm(
+    extensions_dir: &Path,
+    id: &str,
+    required_capability: ExtensionKind,
+) -> Result<(Manifest, Vec<u8>)> {
+    use std::io::Read as _;
+
+    if !crate::manifest::valid_extension_id(id) {
+        return Err(ExtensionError::InvalidId(id.to_owned()));
+    }
+    let dir = extensions_dir.join(id);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} is a symlink"
+        )));
+    }
+    let manifest_path = dir.join("extension.toml");
+    if std::fs::symlink_metadata(&manifest_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension manifest for {id:?} is a symlink"
+        )));
+    }
+    let manifest = Manifest::from_path(&manifest_path)?;
+    if manifest.id != id {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} holds manifest id {:?}",
+            manifest.id
+        )));
+    }
+    if !manifest.has_capability(required_capability) {
+        return Err(ExtensionError::WrongKind {
+            id: manifest.id,
+            kind: manifest.kind,
+        });
+    }
+    let entry = manifest
+        .entry
+        .clone()
+        .ok_or_else(|| ExtensionError::MissingEntry {
+            id: manifest.id.clone(),
+            kind: manifest.kind,
+        })?;
+    let mut walked = dir;
+    for component in Path::new(&entry).components() {
+        walked.push(component);
+        if std::fs::symlink_metadata(&walked).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(ExtensionError::InvalidModule(format!(
+                "extension entry {entry:?} is reached through a symlink"
+            )));
+        }
+    }
+    let mut wasm = Vec::new();
+    std::fs::File::open(&walked)
+        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .map_err(|source| ExtensionError::Io {
+            path: walked,
+            source,
+        })?;
+    Ok((manifest, wasm))
 }
 
 #[cfg(test)]

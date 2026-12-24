@@ -72,6 +72,15 @@ pub struct SignResult {
     pub headers: Vec<Header>,
 }
 
+/// Redacted request passed to a `codegen` extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodegenRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<Header>,
+    pub body: Option<String>,
+}
+
 /// Trait implemented by Nyawit API extensions. Every hook has a default
 /// implementation so an extension only overrides the capabilities it provides.
 pub trait Extension: Send + Sync {
@@ -83,6 +92,16 @@ pub trait Extension: Send + Sync {
     /// Sign one outgoing (redacted) request.
     fn sign_request(&self, _request: SignRequest) -> Result<SignResult, String> {
         Err("this extension does not implement sign_request".to_owned())
+    }
+
+    /// Resolve a custom `{{name}}` dynamic variable with optional arguments.
+    fn resolve_variable(&self, _name: &str, _args: &[String]) -> Result<String, String> {
+        Err("this extension does not implement resolve_variable".to_owned())
+    }
+
+    /// Generate a code snippet for a redacted HTTP request.
+    fn generate_code(&self, _request: CodegenRequest) -> Result<String, String> {
+        Err("this extension does not implement generate_code".to_owned())
     }
 }
 

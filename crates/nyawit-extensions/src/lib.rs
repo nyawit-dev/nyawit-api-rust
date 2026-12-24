@@ -61,7 +61,9 @@ pub use local::{
     inspect_local_extension, install_local_extension, install_local_extension_checked,
 };
 pub use component_host::{
-    ComponentAuthExtension, VersionedAuthExtension, is_core_wasm_module, is_wasm_component,
+    CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
+    ComponentDynamicVarExtension, MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, VersionedAuthExtension,
+    is_core_wasm_module, is_wasm_component, load_codegen_from_dir, load_dynamic_var_from_dir,
     load_versioned_auth_from_dir,
 };
 pub use manifest::{
