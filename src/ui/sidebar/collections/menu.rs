@@ -445,7 +445,7 @@ fn collection_folder_row(
     active: bool,
 ) -> Element<'static, Message> {
     let mut content = row![
-        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
+        icons::folder_element(ICON_MD, t.on_raised.text_muted),
         text(folder.name.clone())
             .size(TEXT_SM + 1.0)
             .font(if active { UI_FONT_MEDIUM } else { UI_FONT })

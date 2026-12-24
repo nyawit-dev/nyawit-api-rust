@@ -1,0 +1,21 @@
+id = "dev.nyawit.hello-v02"
+name = "Hello v0.2"
+version = "0.1.0"
+api-version = "0.2.0"
+kind = "auth"
+description = "Starter example targeting the v0.2.0 Component Model SDK."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["auth.sign", "variables.read"]
+entry = "hello_v02.wasm"
+
+[[commands]]
+id = "hello-v02.status"
+title = "Show Hello v0.2 Status"
+category = "Hello"
+
+[[settings]]
+key = "header_name"
+title = "Signature Header Name"
+type = "string"
+default = "X-Hello-Signature"

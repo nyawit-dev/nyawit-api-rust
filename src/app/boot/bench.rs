@@ -2104,3 +2104,371 @@ fn tab_overflow_collapse_shots() {
     state.window_prefs.request_collapsed = false;
     shoot(&mut frames, &state, "05-dibukak-baliak.png");
 }
+
+/// Extensions manage screenshots for review: Installed (defaults
+/// enabled), one detail, Siang theme active, and the Test Script
+/// snippet insert row. Payloads are copied from the registry repo
+/// checkout (`NYAWIT_EXT_REGISTRY_DIR`, default
+/// `~/workspace/nyawit-extensions/apps/nyawit-api/extensions`).
+/// `NYAWIT_EXT_SHOT_DIR=<dir> cargo test --bin nyawit
+/// extension_manage_screenshots -- --ignored --nocapture
+/// --test-threads=1`
+#[test]
+#[ignore = "screenshots: NYAWIT_EXT_SHOT_DIR=<dir> cargo test --bin nyawit extension_manage_screenshots -- --ignored --nocapture"]
+fn extension_manage_screenshots() {
+    let dir = PathBuf::from(
+        std::env::var("NYAWIT_EXT_SHOT_DIR")
+            .expect("NYAWIT_EXT_SHOT_DIR names the output directory"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    load_fonts();
+    let mut frames = Frames::new();
+    let scratch = Scratch::fresh("ext-shots");
+    let mut state = super::load(scratch.path());
+    state.boot_loading = false;
+
+    // Payloads on disk, as a completed default download leaves them.
+    let registry = std::env::var_os("NYAWIT_EXT_REGISTRY_DIR").map_or_else(
+        || {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join("workspace/nyawit-extensions/apps/nyawit-api/extensions")
+        },
+        PathBuf::from,
+    );
+    let ext_dir = state.data_dir.join("extensions");
+    for id in nyawit_extensions::DEFAULT_EXTENSION_IDS {
+        let from = registry.join(id);
+        let to = ext_dir.join(id);
+        std::fs::create_dir_all(&to).unwrap();
+        if let Ok(entries) = std::fs::read_dir(&from) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name.to_string_lossy().ends_with(".nyawit-ext") {
+                    continue;
+                }
+                let _ = std::fs::copy(entry.path(), to.join(name));
+            }
+        }
+    }
+    // Catalog + installed records, defaults enabled (Siang off:
+    // Hutan is the one active theme until the user switches).
+    let entry = |id: &str, name: &str, kind: &str, desc: &str, perms: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"{name}","kind":"{kind}","description":"{desc}","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.1.0","released-at":"2026-12-24","yanked":false,"permissions":{perms},"download":{{"url":"https://example.com/{id}.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}"#,
+            "a".repeat(64),
+            "b".repeat(128)
+        )
+    };
+    let catalog_json = format!(
+        r#"{{"extensions":[{},{},{},{},{}]}}"#,
+        entry(
+            "dev.nyawit.theme-hutan",
+            "Hutan",
+            "theme",
+            "Tema hijau hutan bawaan Nyawit.",
+            "[]"
+        ),
+        entry(
+            "dev.nyawit.theme-siang",
+            "Siang",
+            "theme",
+            "Tema terang bawaan Nyawit.",
+            "[]"
+        ),
+        entry(
+            "dev.nyawit.icons-dasar",
+            "Ikon Dasar",
+            "icons",
+            "Paket ikon dasar bawaan Nyawit.",
+            "[]"
+        ),
+        entry(
+            "dev.nyawit.snippets-dasar",
+            "Snippet Dasar",
+            "snippets",
+            "Snippet request dan skrip bawaan Nyawit.",
+            "[]"
+        ),
+        entry(
+            "nyawit.example-auth",
+            "Example Auth",
+            "auth",
+            "Contoh ekstensi auth: menambah header X-Nyawit-Signature.",
+            r#"["auth.sign","variables.read"]"#
+        ),
+    );
+    let catalog = nyawit_extensions::parse_registry_catalog(catalog_json.as_bytes())
+        .expect("shot catalog parses");
+    for ext in &catalog.extensions {
+        let enabled = ext.id != nyawit_extensions::THEME_SIANG_ID;
+        state
+            .extension_ui
+            .installed
+            .register(nyawit_extensions::InstalledExtension {
+                id: ext.id.clone(),
+                name: ext.name.clone(),
+                kind: ext.kind,
+                version: nyawit_extensions::Version::new(0, 1, 0),
+                source: nyawit_extensions::InstallSource::Store {
+                    store_id: nyawit_extensions::OFFICIAL_STORE_ID.to_owned(),
+                    store_kind: nyawit_extensions::StoreKind::Official,
+                },
+                enabled,
+                granted_permissions: ext.versions[0].permissions.clone(),
+                pinned_version: None,
+                previous_version: None,
+                checksum_sha256: None,
+                installed_at_unix: None,
+            })
+            .expect("register default");
+    }
+    state.extension_ui.catalogs.put(catalog);
+    state.extension_ui.catalog_status = crate::ui::sidebar::extensions::CatalogStatus::Loaded;
+    if let Ok((manifest, payload)) =
+        nyawit_extensions::load_theme(&ext_dir, nyawit_extensions::THEME_HUTAN_ID)
+    {
+        crate::ui::theme::Palette::set_extension_theme(
+            nyawit_extensions::THEME_HUTAN_ID,
+            &manifest.name,
+            &payload,
+        );
+    }
+    if let Ok((_manifest, pack)) =
+        nyawit_extensions::load_icons(&ext_dir, nyawit_extensions::ICONS_DASAR_ID)
+    {
+        crate::ui::icons::set_extension_icons(nyawit_extensions::ICONS_DASAR_ID, pack);
+    }
+    state.sidebar.panel = crate::message::SidebarPanel::Extensions;
+    state.sidebar.extension_tab = crate::ui::sidebar::extensions::ExtTab::Installed;
+
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "{name} frame");
+        image::save_buffer(
+            dir.join(name),
+            &pixels,
+            VIS_W,
+            VIS_H,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        eprintln!("SHOT {name}");
+    };
+
+    // 1. Installed, defaults enabled, compact rows.
+    shoot(&mut frames, &state, "20a-extensions-installed.png");
+    // 2. Detail of the auth extension (header, action bar, permissions).
+    state.sidebar.extension_selected = Some(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned());
+    shoot(&mut frames, &state, "20b-extension-detail.png");
+    // 3. Siang switched on: it replaces Hutan as the active theme.
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::Sidebar(SidebarMsg::ExtensionToggled(
+            nyawit_extensions::THEME_SIANG_ID.to_owned(),
+        )),
+    );
+    state.sidebar.extension_selected = Some(nyawit_extensions::THEME_SIANG_ID.to_owned());
+    shoot(&mut frames, &state, "20c-extensions-siang-active.png");
+    // 4. Test Script with the snippet insert row; insert one.
+    state.sidebar.panel = crate::message::SidebarPanel::Collections;
+    state.collections.push(Collection {
+        id: "c1".into(),
+        name: "Storefront API".into(),
+        created_at: 0,
+        source: None,
+        variables: Default::default(),
+        variable_descriptions: Default::default(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
+        defaults: Default::default(),
+    });
+    let mut request = SavedRequest::new_in("c1".into(), "List users".into());
+    request.url = "https://api.example.com/users".into();
+    state.requests.insert("c1".into(), vec![request.clone()]);
+    let mut tab = crate::state::tabs::RequestTabState::from_saved(&request);
+    tab.active_request_tab = RequestTab::Scripts;
+    state.tabs.tabs = vec![tab];
+    state.tabs.active = 0;
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::Request(RequestMsg::TestScriptEdited(
+            crate::ui::widgets::nyawit_editor::Msg::Paste(
+                "test('status is 200', function () {\n  expect(res.getStatus()).to.equal(200);\n});"
+                    .to_owned(),
+            ),
+        )),
+    );
+    shoot(&mut frames, &state, "20d-test-script-snippet-insert.png");
+    crate::ui::theme::Palette::clear_extension_theme();
+    crate::ui::icons::clear_extension_icons();
+}
+
+/// Extensions gap screenshots for review: Installed with a corrupt
+/// payload and the dev/local install section, Marketplace, Stores
+/// (official + one custom), the corrupt detail, the repair
+/// confirmation, the dev/local install confirmation overriding a
+/// store copy, and the detail after that local install lands.
+/// `NYAWIT_EXT_SHOT_DIR=<dir> cargo test --bin nyawit
+/// extension_gap_screenshots -- --ignored --nocapture
+/// --test-threads=1`
+#[test]
+#[ignore = "screenshots: NYAWIT_EXT_SHOT_DIR=<dir> cargo test --bin nyawit extension_gap_screenshots -- --ignored --nocapture"]
+fn extension_gap_screenshots() {
+    use crate::ui::sidebar::extensions::{CatalogStatus, ExtConfirm, ExtTab};
+
+    let dir = PathBuf::from(
+        std::env::var("NYAWIT_EXT_SHOT_DIR")
+            .expect("NYAWIT_EXT_SHOT_DIR names the output directory"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    load_fonts();
+    let mut frames = Frames::new();
+    let scratch = Scratch::fresh("ext-gap-shots");
+    let mut state = super::load(scratch.path());
+    state.boot_loading = false;
+
+    let importer = "acme.importer-postman-plus";
+    state
+        .extension_ui
+        .catalogs
+        .put(crate::ui::sidebar::extensions::fixture_catalog());
+    state.extension_ui.catalog_status = CatalogStatus::Loaded;
+    let plan = state
+        .extension_ui
+        .prepare_install(importer, Some(nyawit_extensions::Version::new(1, 4, 0)))
+        .expect("prepare importer install");
+    state
+        .extension_ui
+        .apply_confirmed(&plan, false, None)
+        .expect("install importer");
+    state
+        .extension_ui
+        .add_store("Toko Komunitas", "https://example.com/toko")
+        .expect("add custom store");
+    state.extension_ui.corrupt.insert(
+        importer.to_owned(),
+        "its entry file importer.wasm is missing".to_owned(),
+    );
+
+    // A dev/local folder overriding the same id, as a developer
+    // iterating on the extension would point the panel at.
+    let source = scratch.path().join("dev-importer");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("extension.toml"),
+        format!(
+            "id = \"{importer}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"importer\"\ndescription = \"Versi dev lokal Postman Importer Plus.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\", \"variables.read\"]\nentry = \"importer.wasm\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(source.join("importer.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    state.sidebar.extension_local_path = source.display().to_string();
+
+    state.sidebar.panel = crate::message::SidebarPanel::Extensions;
+
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "{name} frame");
+        image::save_buffer(
+            dir.join(name),
+            &pixels,
+            VIS_W,
+            VIS_H,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        eprintln!("SHOT {name}");
+    };
+
+    // 1. Installed: corrupt row, update available, local section.
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.sidebar.extension_selected = None;
+    shoot(&mut frames, &state, "22a-extensions-installed.png");
+    // 2. Marketplace over the loaded catalog.
+    state.sidebar.extension_tab = ExtTab::Marketplace;
+    shoot(&mut frames, &state, "22b-extensions-marketplace.png");
+    // 3. Stores: official plus the custom store, Add Store form.
+    state.sidebar.extension_tab = ExtTab::Stores;
+    shoot(&mut frames, &state, "22c-extensions-stores.png");
+    // 4. Detail of the corrupt install: warning + repair action.
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.sidebar.extension_selected = Some(importer.to_owned());
+    shoot(&mut frames, &state, "22d-extension-detail-corrupt.png");
+    // 5. Repair confirmation for exactly the installed version.
+    let repair = state
+        .extension_ui
+        .prepare_repair(importer)
+        .expect("prepare repair");
+    state.sidebar.extension_confirm = Some(ExtConfirm::Plan {
+        plan: Box::new(repair),
+        rollback: false,
+        shown_record: state
+            .extension_ui
+            .installed(importer)
+            .cloned()
+            .map(Box::new),
+    });
+    shoot(&mut frames, &state, "22e-extension-repair-confirm.png");
+    // 6. Dev/local install confirmation overriding the store copy.
+    let manifest =
+        nyawit_extensions::inspect_local_extension(&source).expect("inspect local folder");
+    let local_plan = state
+        .extension_ui
+        .prepare_local(&manifest)
+        .expect("prepare local install");
+    state.sidebar.extension_confirm = Some(ExtConfirm::Local {
+        plan: Box::new(local_plan),
+        source_dir: source.clone(),
+        shown_record: state
+            .extension_ui
+            .installed(importer)
+            .cloned()
+            .map(Box::new),
+    });
+    shoot(
+        &mut frames,
+        &state,
+        "22f-extension-local-install-confirm.png",
+    );
+    // 7. After confirming: files copied, record is Local, the
+    // corrupt flag is gone with the replaced payload.
+    let manifest =
+        nyawit_extensions::inspect_local_extension(&source).expect("re-inspect local folder");
+    let local_plan = state
+        .extension_ui
+        .prepare_local(&manifest)
+        .expect("re-prepare local install");
+    nyawit_extensions::install_local_extension(&state.data_dir.join("extensions"), &source)
+        .expect("copy local extension");
+    state
+        .extension_ui
+        .apply_local(local_plan)
+        .expect("record local install");
+    state.extension_ui.corrupt.remove(importer);
+    state.sidebar.extension_confirm = None;
+    shoot(&mut frames, &state, "22g-extension-detail-local.png");
+    // 8. Minimum sidebar width (224): the row text, tabs and
+    // actions must stay inside the panel with nothing painting
+    // over a neighbour — the 21-series shots showed descriptions
+    // running underneath Install/Disable and the installed name
+    // squeezed out by its own status chips.
+    state.sidebar_width = crate::state::session::MIN_SIDEBAR_WIDTH;
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.sidebar.extension_selected = None;
+    shoot(
+        &mut frames,
+        &state,
+        "22h-extensions-installed-min-width.png",
+    );
+    state.sidebar.extension_tab = ExtTab::Marketplace;
+    shoot(
+        &mut frames,
+        &state,
+        "22i-extensions-marketplace-min-width.png",
+    );
+    state.sidebar.extension_tab = ExtTab::Stores;
+    shoot(&mut frames, &state, "22j-extensions-stores-min-width.png");
+}

@@ -200,6 +200,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialog
     } else if let Some(dialog) = sidebar::git::conflict_dialog(state, t) {
         dialog
+    } else if let Some(dialog) = sidebar::extensions::dialog(state, t) {
+        dialog
     } else if state.export_dialog_collection.is_some() {
         dialogs::export_dialog(state)
     } else if state.sidebar.import_clash.is_some() {
@@ -251,9 +253,28 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         SidebarPanel::History => sidebar::history::view(state),
         SidebarPanel::Environments => sidebar::environments::view(state),
         SidebarPanel::Git => sidebar::git::view(state),
+        SidebarPanel::Extensions => sidebar::extensions::view(state),
     };
     let content_width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
-    let panel = column![panel_content].height(Length::Fill);
+    let mut panel = column![panel_content].height(Length::Fill);
+    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("sidebar.footer") {
+        let on_action = |action_id: String| {
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
+                extension_id: ext_id.clone(),
+                view_id: "sidebar.footer".to_owned(),
+                action_id,
+            })
+        };
+        panel = panel.push(hairline(t)).push(
+            container(sidebar::ext_ui_renderer::render_component_slot(
+                t,
+                "sidebar.footer",
+                tree,
+                &on_action,
+            ))
+            .padding(crate::ui::theme::SPACE_MD),
+        );
+    }
     row![
         container(
             row![
@@ -281,7 +302,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
 type RailIcon = (SidebarPanel, fn() -> Text<'static>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
-    let top_icons: [RailIcon; 4] = [
+    let top_icons: [RailIcon; 5] = [
         (
             SidebarPanel::Collections,
             icons::collections,
@@ -301,6 +322,11 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             SidebarPanel::Git,
             icons::git_branch,
             t!("sidebar.source_control").to_string(),
+        ),
+        (
+            SidebarPanel::Extensions,
+            icons::extensions,
+            t!("sidebar.extensions").to_string(),
         ),
     ];
 
@@ -458,7 +484,20 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
     let modal_open = state.modal_open();
 
     let file_editor = state.sidebar.file_editor.is_some();
-    let content = if file_editor {
+    let extension_detail = state.sidebar.panel == SidebarPanel::Extensions
+        && state.sidebar.extension_selected.is_some();
+    let extension_workspace_view = state.sidebar.extension_workspace_view.is_some();
+    let content = if extension_detail {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            sidebar::extensions::detail_view(state, t)
+        ]
+    } else if extension_workspace_view {
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            sidebar::extensions::workspace_ui_view(state, t)
+        ]
+    } else if file_editor {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
             crate::ui::widgets::typing_scope::typing_scope(dialogs::collection::file_editor_view(
@@ -715,16 +754,37 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         let request = container(request_pane(state, t))
             .style(canvas_style)
             .clip(true);
-        let response = container(response::pane(
-            tab,
-            &state.history,
-            state.chrome.open_menu.clone(),
-            t,
-        ))
-        .style(canvas_style)
-        .clip(true)
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let response_inner: Element<Message> =
+            if let Some((ext_id, tree)) =
+                state.sidebar.extension_component_slots.get("response.header")
+            {
+                let on_action = |action_id: String| {
+                    Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
+                        extension_id: ext_id.clone(),
+                        view_id: "response.header".to_owned(),
+                        action_id,
+                    })
+                };
+                column![
+                    container(sidebar::ext_ui_renderer::render_component_slot(
+                        t,
+                        "response.header",
+                        tree,
+                        &on_action,
+                    ))
+                    .padding([crate::ui::theme::SPACE_XS, crate::ui::theme::SPACE_MD]),
+                    response::pane(tab, &state.history, state.chrome.open_menu.clone(), t),
+                ]
+                .height(Length::Fill)
+                .into()
+            } else {
+                response::pane(tab, &state.history, state.chrome.open_menu.clone(), t)
+            };
+        let response = container(response_inner)
+            .style(canvas_style)
+            .clip(true)
+            .width(Length::Fill)
+            .height(Length::Fill);
         let split: Element<Message> = if side_by_side {
             row![
                 request.width(extent - HAIRLINE).height(Length::Fill),
@@ -776,14 +836,59 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         RequestTab::Body => {
             request::body::view(tab, &settings, t, state.window_prefs.graphql_query_height)
         }
-        RequestTab::Auth => request::auth::view(tab, &settings, t),
+        RequestTab::Auth => {
+            let request_key = tab
+                .saved_as
+                .as_ref()
+                .map(|(_, req_id)| req_id.as_str())
+                .unwrap_or(&tab.id);
+            let active_auth: Vec<(String, String)> = state
+                .extension_ui
+                .installed
+                .extensions()
+                .iter()
+                .filter(|r| {
+                    r.kind == nyawit_extensions::ExtensionKind::Auth
+                        && state.extension_ui.installed.effective_enabled(&r.id)
+                })
+                .map(|r| (r.id.clone(), r.name.clone()))
+                .collect();
+            let selected = state
+                .extension_ui
+                .request_auth_override
+                .get(request_key)
+                .map(String::as_str);
+            request::auth::view(tab, &settings, request_key, &active_auth, selected, t)
+        }
         RequestTab::Assert => request::assert::view(tab, t),
-        RequestTab::Scripts => request::scripts::view(tab),
+        RequestTab::Scripts => request::scripts::view(
+            tab,
+            t,
+            &crate::ui::sidebar::extensions::enabled_script_snippets(state),
+        ),
         RequestTab::Docs => request::docs::view(tab, t),
         RequestTab::Settings => request::settings::view(tab, t),
         RequestTab::WebSocket => request::websocket::view(tab),
     };
     let mut pane = column![];
+    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("request.banner") {
+        let on_action = |action_id: String| {
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
+                extension_id: ext_id.clone(),
+                view_id: "request.banner".to_owned(),
+                action_id,
+            })
+        };
+        pane = pane.push(
+            container(sidebar::ext_ui_renderer::render_component_slot(
+                t,
+                "request.banner",
+                tree,
+                &on_action,
+            ))
+            .padding([crate::ui::theme::SPACE_XS, crate::ui::theme::SPACE_MD]),
+        );
+    }
     if state.git.changed_upstream.contains(&tab.id) {
         pane = pane.push(request::upstream::view(&tab.id, t));
     }

@@ -23,6 +23,7 @@ publish = false
 [workspace.dependencies]
 nyawit-commands = { path = "crates/nyawit-commands" }
 nyawit-core = { path = "crates/nyawit-core" }
+nyawit-extensions = { path = "crates/nyawit-extensions" }
 nyawit-formats = { path = "crates/nyawit-formats" }
 nyawit-git = { path = "crates/nyawit-git" }
 nyawit-http = { path = "crates/nyawit-http" }
@@ -42,7 +43,7 @@ rquickjs = "0.15"
 # The blocking HTTP client behind `bru.sendRequest` in scripts.
 # rustls-no-provider: provider-nya aws-lc yang sama dengan reqwest/tonic,
 # dipasang eksplisit di nyawit-script; feature "rustls" menarik ring.
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "json"] }
 
 # nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.
@@ -158,9 +159,10 @@ self-update = ["dep:nyawit-update"]
 # GUI
 # image-without-codecs, not "image": the latter enables image/default (every
 # format, avif included) while the only picture shown is the PNG logo, whose
-# decoder comes from the png-only image dependency below. No svg widget is
-# used either (icons are the lucide font), so resvg/usvg stay out.
-iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codecs"] }
+# decoder comes from the png-only image dependency below. The svg widget
+# renders icon-extension packs (SVG paths, recoloured to the theme); the
+# built-in icons stay the lucide font.
+iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codecs", "svg"] }
 iced_core = "0.14"
 # Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"
@@ -186,6 +188,7 @@ futures-util.workspace = true
 # collections, the HTTP/WebSocket transport and SQLite storage
 nyawit-commands.workspace = true
 nyawit-core.workspace = true
+nyawit-extensions.workspace = true
 nyawit-formats.workspace = true
 nyawit-git.workspace = true
 nyawit-http.workspace = true
@@ -238,6 +241,13 @@ strip = true
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target."cfg(windows)".build-dependencies]
 winresource = "0.1.31"

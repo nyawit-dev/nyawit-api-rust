@@ -33,7 +33,16 @@ pub(super) fn handle(state: &mut AppState, msg: WindowMsg) -> Task<Message> {
             let maximized = window::latest()
                 .and_then(window::is_maximized)
                 .map(|maximized| Message::Window(WindowMsg::MaximizedChanged(maximized)));
-            Task::batch([maximized, crate::ui::layout::reveal_active_tab(state)])
+            let dpi_hook = if crate::app::win32_dpi::is_installed() {
+                Task::none()
+            } else {
+                crate::app::win32_dpi::install_task()
+            };
+            Task::batch([
+                dpi_hook,
+                maximized,
+                crate::ui::layout::reveal_active_tab(state),
+            ])
         }
         WindowMsg::MaximizedChanged(maximized) => {
             state.chrome.maximized = maximized;

@@ -1,0 +1,71 @@
+/// Nyawit API extension contract, API version 0.1.0.
+///
+/// This WIT documents the contract between the host and an `auth` extension.
+/// The current host implements it over core WASM (see `src/host.rs`):
+///
+/// - `sign-request` is the guest export `sign_request(ptr, len) -> i64`,
+///   taking the request as UTF-8 JSON
+///   `{"method": "...", "url": "...", "headers": {"Name": "value"}}` and
+///   returning a packed `(ptr << 32) | len` to UTF-8 JSON
+///   `{"headers": {"Name": "value"}}`.
+/// - `get-variable` is the host import `env.get_variable(ptr, len) -> i64`,
+///   taking the variable name as UTF-8 and returning a packed pointer/length
+///   to the value in guest memory, or `0` for "no value" (missing, secret,
+///   or no `variables.read` permission).
+/// - The guest also exports `memory` and `alloc(i32) -> i32`, which the host
+///   uses to place data in guest memory.
+///
+/// A future component-model host can implement this world directly; the
+/// semantics below are the ones guests may rely on either way.
+package nyawit:extensions@0.1.0;
+
+/// The request an auth extension is asked to sign, redacted: credential
+/// header values, token-like query parameter values, any URL userinfo
+/// password, and every occurrence of a known secret value are replaced
+/// by the placeholder `{{redacted}}` before the guest sees them. The
+/// guest signs the redacted form and never receives a secret.
+record sign-request {
+    /// HTTP method, e.g. "GET".
+    method: string,
+    /// Resolved request URL with credentials redacted (see above).
+    url: string,
+    /// Headers already on the request, as (name, value) pairs, with
+    /// credential values redacted to `{{redacted}}`.
+    headers: list<tuple<string, string>>,
+}
+
+/// What an auth extension returns.
+record sign-result {
+    /// Headers to set on the outgoing request, as (name, value) pairs.
+    /// A returned header replaces an existing header of the same name.
+    /// At most 32 headers; names are RFC 9110 tokens, values carry no
+    /// CR/LF or other controls, duplicates compare case-insensitively,
+    /// and `Host`/`Content-Length`/`Transfer-Encoding`/`Connection`
+    /// are rejected. Echoing a redacted header back unchanged is
+    /// dropped by the host, so `{{redacted}}` never overwrites the
+    /// real credential.
+    headers: list<tuple<string, string>>,
+}
+
+/// Host functions available to a guest. This is the complete list: guests
+/// get no WASI, no filesystem, and no network access.
+interface host {
+    /// Look up an environment variable by name.
+    ///
+    /// Returns `none` when the variable does not exist, when it is secret
+    /// (secret variables are never exposed to extensions), or when the
+    /// extension did not declare the `variables.read` permission. The three
+    /// cases are indistinguishable so guests cannot probe which variables
+    /// exist.
+    get-variable: func(name: string) -> option<string>;
+}
+
+/// An auth extension guest.
+world auth-extension {
+    import host;
+
+    /// Sign one outgoing request. Execution is fuel-bounded; a guest that
+    /// exceeds its budget is trapped and the request proceeds unsigned (or
+    /// fails, per host policy), never hangs.
+    export sign-request: func(request: sign-request) -> sign-result;
+}

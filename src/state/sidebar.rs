@@ -7,6 +7,7 @@ use crate::domain::environment::AppEnvironment;
 use crate::domain::group::ImportedCollection;
 use crate::message::SidebarPanel;
 use crate::ui::sidebar::collections::TreeCache;
+use crate::ui::sidebar::extensions::{ExtConfirm, ExtTab};
 use crate::ui::sidebar::history::HistoryCache;
 
 /// How many history entries the History panel lists, as many as are kept.
@@ -584,6 +585,52 @@ pub struct SidebarState {
     pub env_compare: Option<String>,
     /// The History panel's search text (method, URL or status).
     pub history_query: String,
+    /// The Extensions panel's search text.
+    pub extension_query: String,
+    /// The extension whose detail fills the main area, if any.
+    pub extension_selected: Option<String>,
+    /// Which Extensions section is showing.
+    pub extension_tab: ExtTab,
+    /// Version chosen for install, as (extension id, version);
+    /// `None` means the latest.
+    pub extension_version_choice: Option<(String, nyawit_extensions::Version)>,
+    /// Install/update/uninstall/store-removal awaiting confirmation.
+    pub extension_confirm: Option<ExtConfirm>,
+    /// Add Store form drafts and its validation error.
+    pub extension_store_name: String,
+    pub extension_store_url: String,
+    pub extension_store_pinned_key: String,
+    pub extension_store_error: Option<String>,
+    /// Selected release channel in Marketplace detail (`Stable` by default).
+    pub extension_channel: nyawit_extensions::ReleaseChannel,
+    /// Cached `[[settings]]` schema for installed extensions, loaded on select
+    /// so `view()` never hits the disk per frame.
+    pub extension_settings_schema:
+        std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedSetting>>,
+    /// Cached `[[views]]` schema for installed extensions, loaded on select
+    /// so `view()` never hits the disk per frame.
+    pub extension_views_schema:
+        std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedView>>,
+    /// Cached parsed `README.md` blocks for installed extensions, loaded once
+    /// on select so `view()` never hits the disk per frame.
+    pub extension_readmes:
+        std::collections::BTreeMap<String, Vec<crate::ui::sidebar::extensions::MdBlock>>,
+    /// Active dev extension folder watched for live hot-reload polling.
+    pub extension_dev_watcher: Option<(String, nyawit_extensions::DevWatcher)>,
+    /// Dev/local extension folder path draft (Installed tab).
+    pub extension_local_path: String,
+    /// One-line result of the last Extensions action.
+    pub extension_notice: Option<String>,
+    /// Live declarative UI panel rendered by an active `ui` extension:
+    /// `(extension_id, view_id, tree)`.
+    pub extension_ui_panel: Option<(String, String, nyawit_extensions::UiTree)>,
+    /// Standalone `ui` extension view open in the main workspace area:
+    /// `(extension_id, view_id, title)`.
+    pub extension_workspace_view: Option<(String, String, String)>,
+    /// Live declarative `component` overrides keyed by approved slot name
+    /// (`sidebar.footer`, `request.banner`, `response.header`, `status.badge`).
+    pub extension_component_slots:
+        std::collections::BTreeMap<String, (String, nyawit_extensions::UiTree)>,
     /// The collection whose variables editor is open in the main area,
     /// if any, and its draft rows (mirrors the env editor above).
     pub coll_editing: Option<String>,
@@ -777,6 +824,25 @@ impl Default for SidebarState {
             env_edit_rows: Vec::new(),
             env_compare: None,
             history_query: String::new(),
+            extension_query: String::new(),
+            extension_selected: None,
+            extension_tab: ExtTab::default(),
+            extension_version_choice: None,
+            extension_confirm: None,
+            extension_store_name: String::new(),
+            extension_store_url: String::new(),
+            extension_store_pinned_key: String::new(),
+            extension_store_error: None,
+            extension_channel: nyawit_extensions::ReleaseChannel::Stable,
+            extension_settings_schema: std::collections::BTreeMap::new(),
+            extension_views_schema: std::collections::BTreeMap::new(),
+            extension_readmes: std::collections::BTreeMap::new(),
+            extension_dev_watcher: None,
+            extension_local_path: String::new(),
+            extension_notice: None,
+            extension_ui_panel: None,
+            extension_workspace_view: None,
+            extension_component_slots: std::collections::BTreeMap::new(),
             coll_editing: None,
             coll_edit_rows: Vec::new(),
             collapsed: false,

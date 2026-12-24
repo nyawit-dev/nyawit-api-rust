@@ -295,25 +295,8 @@ fn mask_secret_line(line: &str, pending_row: &mut bool) -> String {
                 .chars()
                 .next_back()
                 .is_some_and(|c| c.is_ascii_alphanumeric());
-        if at_word_start && let Some(rest) = curl_flag_value(&line[i..]) {
-            let flag_len = line.len() - i - rest.len();
-            out.push_str(&line[i..i + flag_len]);
-            let token_len = rest
-                .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
-                .unwrap_or(rest.len());
-            let token = &rest[..token_len];
-            match token.split_once(':') {
-                Some((user, pass)) if !pass.is_empty() && !pass.starts_with("{{") => {
-                    out.push_str(user);
-                    out.push(':');
-                    out.push_str(SECRET_MASK);
-                }
-                _ if token.contains('=') && !token.starts_with("{{") => {
-                    out.push_str(SECRET_MASK);
-                }
-                _ => out.push_str(token),
-            }
-            i += flag_len + token_len;
+        if at_word_start && let Some(consumed) = mask_curl_flag(&line[i..], &mut out) {
+            i += consumed;
             continue;
         }
         // `Bearer <token>` / `Basic <token>` anywhere in the line.
@@ -387,6 +370,32 @@ fn mask_secret_line(line: &str, pending_row: &mut bool) -> String {
 
 /// The value after a curl `-u`/`--user`/`-b`/`--cookie` flag at the
 /// start of `text`, when the flag stands as its own word.
+/// Mask a curl `-u user:pass` / `-b sid=…` argument at the start
+/// of `text`, appending the masked form to `out`. Returns the
+/// bytes consumed, or `None` when `text` does not start with
+/// such a flag.
+fn mask_curl_flag(text: &str, out: &mut String) -> Option<usize> {
+    let rest = curl_flag_value(text)?;
+    let flag_len = text.len() - rest.len();
+    out.push_str(&text[..flag_len]);
+    let token_len = rest
+        .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+        .unwrap_or(rest.len());
+    let token = &rest[..token_len];
+    match token.split_once(':') {
+        Some((user, pass)) if !pass.is_empty() && !pass.starts_with("{{") => {
+            out.push_str(user);
+            out.push(':');
+            out.push_str(SECRET_MASK);
+        }
+        _ if token.contains('=') && !token.starts_with("{{") => {
+            out.push_str(SECRET_MASK);
+        }
+        _ => out.push_str(token),
+    }
+    Some(flag_len + token_len)
+}
+
 fn curl_flag_value(text: &str) -> Option<&str> {
     for flag in ["-u ", "--user ", "--user=", "-b ", "--cookie ", "--cookie="] {
         if let Some(rest) = text.strip_prefix(flag) {

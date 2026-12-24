@@ -210,7 +210,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
         .iter()
         .find(|c| c.id == id)
         .map_or("", |c| c.name.as_str());
-    let body = column![
+    let mut body = column![
         option(
             t,
             icons::export(),
@@ -241,9 +241,23 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             "Nyawit API YAML",
             t!("dialog.export_nyawit_desc").to_string(),
             None,
-            Message::Import(ImportMsg::ExportCollectionNyawit(id)),
+            Message::Import(ImportMsg::ExportCollectionNyawit(id.clone())),
         ),
-        Space::new().height(SPACE_XL),
+    ];
+    for (ext_id, ext_name) in state.active_exporter_choices() {
+        body = body.push(option(
+            t,
+            icons::export(),
+            format!("{ext_name} (ext)"),
+            format!("Export via extension {ext_id}"),
+            None,
+            Message::Import(ImportMsg::ExportWithExtension {
+                collection_id: id.clone(),
+                extension_id: ext_id,
+            }),
+        ));
+    }
+    let body = body.push(Space::new().height(SPACE_XL)).push(
         crate::ui::settings::setting_row(
             t,
             t!("dialog.include_secrets").to_string(),
@@ -254,7 +268,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
                 Message::Import(ImportMsg::ExportIncludeSecretsToggled),
             ),
         ),
-    ];
+    );
     Dialog {
         width: MEDIUM,
         title: title(t, format!("Export “{name}”")),
@@ -566,25 +580,39 @@ pub(super) fn codegen_modal(state: &AppState) -> Element<'_, Message> {
     // A plain text view shapes everything it shows: a huge export gets a
     // capped preview, while Copy still takes the whole snippet.
     let head = crate::services::format::head_capped(command, crate::consts::EXPORT_PREVIEW_BYTES);
-    let languages: Vec<&'static str> = nyawit_formats::codegen::CodeTarget::languages()
+    let ext_choices = state.active_codegen_choices();
+    let mut languages: Vec<String> = nyawit_formats::codegen::CodeTarget::languages()
         .into_iter()
-        .map(|(name, _)| name)
+        .map(|(name, _)| name.to_owned())
         .collect();
-    let picker = pick_list(
-        languages,
-        Some(dialog.target.language()),
-        |language: &str| Message::Request(RequestMsg::CodegenLanguageChanged(language.to_owned())),
-    )
+    languages.extend(ext_choices.iter().map(|(_, label)| label.clone()));
+    let selected_label = dialog
+        .extension_id
+        .as_deref()
+        .and_then(|id| {
+            ext_choices
+                .iter()
+                .find(|(choice_id, _)| choice_id == id)
+                .map(|(_, label)| label.clone())
+        })
+        .unwrap_or_else(|| dialog.target.language().to_owned());
+    let picker = pick_list(languages, Some(selected_label), |language: String| {
+        Message::Request(RequestMsg::CodegenLanguageChanged(language))
+    })
     .text_size(TEXT_SM)
     .padding([5, 10])
     .style(crate::ui::styles::pick_list)
-    .width(140);
+    .width(180);
     let mut controls = row![picker].spacing(SPACE_MD).align_y(Alignment::Center);
-    // Variant pills, only where Bruno offers more than one client.
-    let variants = nyawit_formats::codegen::CodeTarget::languages()
-        .into_iter()
-        .find(|(name, _)| *name == dialog.target.language())
-        .map_or(&[][..], |(_, targets)| targets);
+    // Variant pills, only for built-in languages with more than one client.
+    let variants = if dialog.extension_id.is_some() {
+        &[][..]
+    } else {
+        nyawit_formats::codegen::CodeTarget::languages()
+            .into_iter()
+            .find(|(name, _)| *name == dialog.target.language())
+            .map_or(&[][..], |(_, targets)| targets)
+    };
     if variants.len() > 1 {
         for target in variants {
             let active = *target == dialog.target;
@@ -705,7 +733,7 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
             .then(|| Message::Import(ImportMsg::Url(UrlMsg::Submitted)));
         footer.push(confirm(t, t!("dialog.import_url").to_string(), fetch));
         let import_key = crate::ui::settings::shortcuts::active_display("import_curl");
-        column![
+        let mut col = column![
             option(
                 t,
                 icons::clipboard_paste(),
@@ -738,10 +766,20 @@ pub(super) fn import_dialog(state: &AppState) -> Element<'_, Message> {
                 None,
                 Message::Import(ImportMsg::ImportCollectionFolder),
             ),
-            Space::new().height(SPACE_XL),
-            source::url_form(state, t),
-        ]
-        .into()
+        ];
+        for (ext_id, ext_name) in state.active_importer_choices() {
+            col = col.push(option(
+                t,
+                icons::file_input(),
+                format!("{ext_name} (ext)"),
+                format!("Import via extension {ext_id}"),
+                None,
+                Message::Import(ImportMsg::ImportWithExtension(ext_id)),
+            ));
+        }
+        col.push(Space::new().height(SPACE_XL))
+            .push(source::url_form(state, t))
+            .into()
     };
     Dialog {
         width: MEDIUM,

@@ -453,6 +453,18 @@ impl CollectionDefaults {
             out.headers.retain(|o| !o.key.eq_ignore_ascii_case(&h.key));
             out.headers.push(h.clone());
         }
+        // The nearer layer decides each variable it defines, in
+        // whichever map: a plain definition here replaces an
+        // ancestor's secret one (and is no longer secret), a secret
+        // definition replaces an ancestor's plain one. Leaving both
+        // maps holding the name would let whichever map a consumer
+        // folds last win by accident, secret flag included.
+        for name in self.variables.keys() {
+            out.secret_variables.remove(name);
+        }
+        for name in self.secret_variables.keys() {
+            out.variables.remove(name);
+        }
         out.variables
             .extend(self.variables.iter().map(|(k, v)| (k.clone(), v.clone())));
         out.variable_descriptions.extend(
@@ -1096,7 +1108,7 @@ impl SavedRequest {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{Collection, is_valid_collection_id};
+    use super::{Collection, CollectionDefaults, is_valid_collection_id};
 
     #[test]
     fn variables_are_absent_from_the_file_when_empty_and_round_trip_when_set() {
@@ -1121,6 +1133,27 @@ mod tests {
         let back: Collection = serde_json::from_str(&json).unwrap();
         assert_eq!(back.variables, collection.variables);
         assert_eq!(back.id, collection.id);
+    }
+
+    #[test]
+    fn nearer_defaults_decide_plain_versus_secret() {
+        let parent = CollectionDefaults {
+            variables: BTreeMap::from([("a".into(), "plain".into())]),
+            secret_variables: BTreeMap::from([("b".into(), "secret".into())]),
+            ..Default::default()
+        };
+        // Folder makes `a` secret and `b` plain: each name ends in
+        // exactly one map, the nearer layer's.
+        let nearer = CollectionDefaults {
+            variables: BTreeMap::from([("b".into(), "now-plain".into())]),
+            secret_variables: BTreeMap::from([("a".into(), "now-secret".into())]),
+            ..Default::default()
+        };
+        let merged = nearer.merged_over(&parent);
+        assert_eq!(merged.secret_variables["a"], "now-secret");
+        assert!(!merged.variables.contains_key("a"));
+        assert_eq!(merged.variables["b"], "now-plain");
+        assert!(!merged.secret_variables.contains_key("b"));
     }
 
     #[test]

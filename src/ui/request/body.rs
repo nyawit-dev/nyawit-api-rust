@@ -33,90 +33,151 @@ pub fn view<'a>(
                 settings,
                 variables::hover_message,
             );
-            // The chip row adapts to a narrow pane (320px split):
-            // labels drop before chips clip, as Bruno's body bar
-            // wraps instead of cutting controls off.
-            let chips = iced::widget::responsive(move |size| {
-                let narrow = size.width < 560.0;
-                let mut chips = row![icons::code().size(12).color(Palette::accent())]
-                    .spacing(5)
-                    .align_y(iced::Alignment::Center);
-                if !narrow {
-                    chips = chips
-                        .push(text("raw").size(11).color(Palette::text()))
-                        .push(
-                            text(kind.content_type())
-                                .size(10)
-                                .color(Palette::text_subtle()),
-                        );
-                }
+            // Unified segmented sub-toolbar matching the Response pane's
+            // toolbar height (36 px), track styling, and bottom hairline.
+            let bar = iced::widget::responsive(move |size| {
+                let narrow = size.width < 460.0;
+                let mut segments = row![].spacing(2).align_y(iced::Alignment::Center);
                 for raw in RawBodyType::ALL {
-                    chips = chips.push(chip(
-                        match raw {
-                            RawBodyType::Json => "JSON",
-                            RawBodyType::Xml => "XML",
-                            RawBodyType::Text => "Text",
-                            RawBodyType::Html => "HTML",
-                            RawBodyType::JavaScript => {
-                                if narrow {
-                                    "JS"
+                    let active = raw == kind;
+                    let label = match raw {
+                        RawBodyType::Json => "JSON",
+                        RawBodyType::Xml => "XML",
+                        RawBodyType::Text => "Text",
+                        RawBodyType::Html => "HTML",
+                        RawBodyType::JavaScript => "JS",
+                    };
+                    segments = segments.push(
+                        button(
+                            text(label)
+                                .size(crate::ui::theme::TEXT_SM)
+                                .font(if active {
+                                    crate::ui::theme::UI_FONT_MEDIUM
                                 } else {
-                                    "JavaScript"
-                                }
+                                    crate::ui::theme::UI_FONT
+                                }),
+                        )
+                        .on_press(Message::Request(RequestMsg::BodyTypeChanged(
+                            BodyType::Raw(raw),
+                        )))
+                        .padding([2, 9])
+                        .style(move |_, status| {
+                            let hovered =
+                                matches!(status, iced::widget::button::Status::Hovered);
+                            iced::widget::button::Style {
+                                background: if active {
+                                    Some(Background::Color(t.accent_soft))
+                                } else if hovered {
+                                    Some(Background::Color(t.hover))
+                                } else {
+                                    None
+                                },
+                                text_color: if active {
+                                    t.accent_text
+                                } else if hovered {
+                                    t.text
+                                } else {
+                                    t.text_muted
+                                },
+                                border: Border {
+                                    radius: 4.0.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
                             }
+                        }),
+                    );
+                }
+                let track = container(segments)
+                    .padding(2)
+                    .style(move |_| iced::widget::container::Style {
+                        background: Some(Background::Color(t.canvas)),
+                        border: Border {
+                            color: t.border,
+                            width: crate::ui::theme::HAIRLINE,
+                            radius: crate::ui::theme::RADIUS_SM.into(),
                         },
-                        raw == kind,
-                        Message::Request(RequestMsg::BodyTypeChanged(BodyType::Raw(raw))),
-                    ));
-                }
-                chips = chips.push(Space::new().width(Length::Fill));
+                        ..Default::default()
+                    });
+                let mut bar_row = row![track]
+                    .spacing(crate::ui::theme::SPACE_MD)
+                    .align_y(iced::Alignment::Center);
+                bar_row = bar_row.push(Space::new().width(Length::Fill));
                 if kind == RawBodyType::Json {
-                    chips = chips.push(chip(
-                        "Format",
-                        false,
-                        Message::Request(RequestMsg::FormatBody),
-                    ));
+                    let format_btn = if narrow {
+                        button(
+                            icons::braces()
+                                .size(13)
+                                .color(t.text_muted),
+                        )
+                        .on_press(Message::Request(RequestMsg::FormatBody))
+                        .padding([4, 7])
+                        .style(move |_, status| {
+                            crate::ui::components::button::style(
+                                t,
+                                crate::ui::components::button::Variant::Ghost,
+                                status,
+                            )
+                        })
+                    } else {
+                        button(
+                            row![
+                                icons::braces().size(12).color(t.text_muted),
+                                text("Format")
+                                    .size(crate::ui::theme::TEXT_SM)
+                                    .color(t.text_muted),
+                            ]
+                            .spacing(5)
+                            .align_y(iced::Alignment::Center),
+                        )
+                        .on_press(Message::Request(RequestMsg::FormatBody))
+                        .padding([3, 9])
+                        .style(move |_, status| {
+                            crate::ui::components::button::style(
+                                t,
+                                crate::ui::components::button::Variant::Ghost,
+                                status,
+                            )
+                        })
+                    };
+                    bar_row = bar_row.push(format_btn);
                 }
-                chips.into()
+                container(bar_row)
+                    .height(Length::Fixed(36.0))
+                    .padding([0.0, crate::ui::theme::SPACE_LG])
+                    .width(Length::Fill)
+                    .center_y(Length::Fixed(36.0))
+                    .into()
             })
             .width(Length::Fill)
-            .height(Length::Shrink);
+            .height(Length::Fixed(36.0));
             let mut pane = column![
-                container(chips)
-                    .padding([6, 8])
+                bar,
+                crate::ui::components::hairline(t),
+                container(editor)
+                    .height(Length::Fill)
                     .width(Length::Fill)
-                    .style(|_| iced::widget::container::Style {
-                        background: Some(Background::Color(Palette::surface_high())),
-                        ..Default::default()
-                    }),
-                container(
-                    container(editor)
-                        .height(Length::Fill)
-                        .width(Length::Fill)
-                        .style(|_| iced::widget::container::Style {
-                            border: Border {
-                                color: Palette::border_subtle(),
-                                width: 1.0,
-                                radius: 8.0.into(),
-                            },
-                            ..Default::default()
-                        })
-                        .clip(true),
-                )
-                .padding([8, 8])
-                .height(Length::Fill)
-                .width(Length::Fill),
+                    .clip(true),
             ]
             .spacing(0);
             if kind == RawBodyType::Json {
-                pane = pane.push(
+                pane = pane.push(crate::ui::components::hairline(t)).push(
                     container(
-                        text("Comments (// and /* */) are removed before sending.")
-                            .size(10)
-                            .color(Palette::text_subtle()),
+                        row![
+                            icons::info().size(11).color(t.text_subtle),
+                            text("Comments (// and /* */) are stripped before sending.")
+                                .size(TEXT_CAPTION)
+                                .color(t.text_subtle),
+                        ]
+                        .spacing(5)
+                        .align_y(iced::Alignment::Center),
                     )
-                    .padding([0, 10])
-                    .width(Length::Fill),
+                    .padding([4.0, crate::ui::theme::SPACE_LG])
+                    .width(Length::Fill)
+                    .style(move |_| iced::widget::container::Style {
+                        background: Some(Background::Color(t.canvas)),
+                        ..Default::default()
+                    }),
                 );
             }
             pane.height(Length::Fill).into()

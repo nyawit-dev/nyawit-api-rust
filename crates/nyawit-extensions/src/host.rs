@@ -1,0 +1,1079 @@
+//! The sandboxed WASM host for `auth` extensions, built on Wasmtime.
+//!
+//! # Loading: manifest plus user grant, no bypass
+//!
+//! There is deliberately no way to load a bare module: the only
+//! constructor is [`AuthExtension::from_manifest_and_wasm`], which
+//! requires a validated manifest of kind `auth` declaring `auth.sign`
+//! *and* a user grant covering every permission the manifest declares.
+//! Declaring a permission is not granting it. Modules are binary WASM
+//! only (the `\0asm` magic is checked, so WAT text is rejected even
+//! though Wasmtime could parse it) and at most [`MAX_MODULE_BYTES`].
+//!
+//! # Guest contract (core WASM, no WASI)
+//!
+//! A guest module must export:
+//!
+//! - `memory` — its linear memory;
+//! - `alloc(i32) -> i32` — allocate `len` bytes, return the pointer;
+//! - `sign_request(ptr: i32, len: i32) -> i64` — read a UTF-8 JSON request
+//!   `{"method": "...", "url": "...", "headers": {"Name": "value"}}` at
+//!   `ptr..ptr+len`, return a packed `(ptr << 32) | len` pointing at a UTF-8
+//!   JSON response `{"headers": {"Name": "value"}}` with the headers to set
+//!   on the outgoing request.
+//!
+//! A guest may import exactly one host function:
+//!
+//! - `env.get_variable(ptr: i32, len: i32) -> i64` — read a variable name at
+//!   `ptr..ptr+len`, return a packed pointer/length to its value written into
+//!   guest memory (via the guest's own `alloc`), or `0` when the variable is
+//!   missing, secret, or the extension lacks the `variables.read` permission.
+//!   Secret variables are never exposed, permission or not: [`Variables`]
+//!   cannot even hold a secret value, only a secret *name*.
+//!
+//! # What the guest sees of the request: redacted
+//!
+//! The [`SignRequest`] handed to the guest is redacted first
+//! ([`redact_sign_request`]): the values of credential headers
+//! (`Authorization`, `Cookie`, any header whose name carries a
+//! credential word — `X-Custom-Api-Key`, `X-My-Token`, … — and any
+//! header the caller names in [`SignRequest::credential_names`], the
+//! custom API-key header above all), token-like query *and fragment*
+//! parameters (`token`, `access_token`, `api_key`, `secret`,
+//! `password`, a custom API-key parameter, …), the whole URL
+//! userinfo (username included: it is often an e-mail or a token),
+//! and every occurrence of a known secret value anywhere in the URL
+//! or header values — raw, percent-encoded, or form-encoded — are
+//! replaced by the placeholder [`REDACTED`] (`{{redacted}}`). The
+//! guest sees that a credential is present, never what it is, and
+//! signs the redacted form. A guest that returns a header value
+//! containing the placeholder has that header dropped by the host
+//! (and [`validate_sign_response`] rejects it outright), so the
+//! placeholder can never overwrite the real credential.
+//!
+//! # What the guest may return
+//!
+//! Returned headers are validated before the caller sees them: at most
+//! [`MAX_RESPONSE_HEADERS`], RFC 9110 token names, values without CR/LF
+//! or other controls and without the [`REDACTED`] placeholder, no
+//! case-insensitive duplicates, and no framing or hop-by-hop headers
+//! (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`). A
+//! violation fails the whole call.
+//!
+//! Anything else — WASI, files, network, other imports — does not exist in
+//! this host: a module importing it fails to load. Execution is bounded by a
+//! fuel budget ([`DEFAULT_FUEL`] unless overridden) and a memory cap, so a
+//! guest cannot hang or exhaust the application.
+//!
+//! `wit/since_v0.1.0/nyawit.wit` documents the same contract in WIT form for
+//! a future component-model host.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use wasmtime::{
+    Caller, Config, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
+    TypedFunc,
+};
+
+use crate::error::{ExtensionError, Result};
+use crate::manifest::{ExtensionKind, Manifest};
+use crate::permission::Permission;
+
+/// Fuel granted to one `sign_request` call by default. Signing is hashing
+/// plus JSON shuffling; this is generous for that and still stops a guest
+/// that loops forever in well under a second.
+pub const DEFAULT_FUEL: u64 = 10_000_000;
+
+/// Largest JSON payload (either direction) the host will move across the
+/// boundary.
+const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
+/// Guest linear-memory cap.
+const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+/// Longest variable name the guest may ask for.
+const MAX_VARIABLE_NAME_BYTES: usize = 1024;
+
+/// Largest guest module the host will load. Signing guests are small;
+/// the cap keeps a hostile or corrupt archive from making the host
+/// compile unbounded code.
+pub const MAX_MODULE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Most headers one `sign_request` call may return.
+pub const MAX_RESPONSE_HEADERS: usize = 32;
+
+/// Longest returned header name / value the host accepts.
+const MAX_HEADER_NAME_BYTES: usize = 128;
+const MAX_HEADER_VALUE_BYTES: usize = 8 * 1024;
+
+/// The placeholder a guest sees instead of a credential value, in
+/// redacted headers, token-like query/fragment parameters, URL
+/// userinfo, and anywhere a known secret value occurred. It is not a
+/// variable reference and is never resolved; a returned header whose
+/// value contains it anywhere is dropped by the host and rejected by
+/// [`validate_sign_response`].
+pub const REDACTED: &str = "{{redacted}}";
+
+/// The request handed to a signing guest.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignRequest {
+    /// HTTP method, e.g. `GET`.
+    pub method: String,
+    /// Request URL. Callers pass the resolved URL; the host redacts
+    /// credentials and known secret values out of it (see
+    /// [`redact_sign_request`]) before the guest sees it.
+    pub url: String,
+    /// Headers already on the request, by name. Credential headers are
+    /// redacted to [`REDACTED`] before the guest sees them.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Header/query/fragment parameter names the caller knows carry a
+    /// credential under a custom name no heuristic can guess (the
+    /// configured API-key header or query parameter, above all).
+    /// Their values are redacted whatever they are called. Host-only:
+    /// never serialised to the guest.
+    #[serde(skip)]
+    pub credential_names: Vec<String>,
+}
+
+/// What a signing guest returns: headers to set on the outgoing request.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignResponse {
+    /// Headers to set (replacing same-named existing headers).
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+}
+
+/// The variables a guest may look up through `env.get_variable`.
+///
+/// This type structurally cannot hold a secret value: non-secret
+/// variables carry their value, secret variables are recorded by name
+/// only ([`Variables::mark_secret`]). Cloning a `Variables` into the
+/// guest's host state therefore never clones a secret anywhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Variables {
+    values: BTreeMap<String, String>,
+    secret_names: std::collections::BTreeSet<String>,
+}
+
+impl Variables {
+    /// An empty variable set.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add (or replace) a non-secret variable. A name previously marked
+    /// secret becomes readable again: the caller is stating it is not
+    /// secret after all.
+    pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) -> &mut Self {
+        let name = name.into();
+        self.secret_names.remove(&name);
+        self.values.insert(name, value.into());
+        self
+    }
+
+    /// Mark `name` secret. Only the name is kept — the value is never
+    /// accepted here, so it cannot leak through this type — and any
+    /// value previously inserted under the name is dropped.
+    pub fn mark_secret(&mut self, name: impl Into<String>) -> &mut Self {
+        let name = name.into();
+        self.values.remove(&name);
+        self.secret_names.insert(name);
+        self
+    }
+
+    /// Whether `name` is marked secret.
+    pub fn is_secret(&self, name: &str) -> bool {
+        self.secret_names.contains(name)
+    }
+
+    /// The value a guest is allowed to see for `name`: `Some` only for
+    /// existing non-secret variables.
+    pub fn get_non_secret(&self, name: &str) -> Option<&str> {
+        if self.secret_names.contains(name) {
+            return None;
+        }
+        self.values.get(name).map(String::as_str)
+    }
+}
+
+struct HostState {
+    variables: Variables,
+    variables_allowed: bool,
+    limits: StoreLimits,
+}
+
+/// A loaded `auth` extension guest, ready to sign requests.
+///
+/// Loading compiles the module once; each [`AuthExtension::sign_request`]
+/// call runs in a fresh store/instance, so no guest state leaks between
+/// requests.
+pub struct AuthExtension {
+    engine: Engine,
+    module: Module,
+    manifest: Manifest,
+    fuel: u64,
+}
+
+impl AuthExtension {
+    /// Load a guest module for the extension described by `manifest`,
+    /// under the permissions the user granted it (`granted`).
+    ///
+    /// All of these must hold, or loading fails:
+    ///
+    /// - the manifest validates (see [`Manifest::validate`]);
+    /// - its kind is `auth` and it declares `auth.sign` (the matrix
+    ///   already forces the declaration for the kind);
+    /// - `granted` covers *every* permission the manifest declares —
+    ///   the user approved exactly what was declared, no more is used;
+    /// - `wasm` is a binary module (WAT text is rejected) of at most
+    ///   [`MAX_MODULE_BYTES`], importing nothing but `env.get_variable`.
+    ///
+    /// There is no manifest-free or grant-free constructor: a module
+    /// that nobody declared and nobody approved does not run.
+    pub fn from_manifest_and_wasm(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        manifest.validate()?;
+        if manifest.kind != ExtensionKind::Auth {
+            return Err(ExtensionError::WrongKind {
+                id: manifest.id.clone(),
+                kind: manifest.kind,
+            });
+        }
+        manifest.require_permission(Permission::AuthSign)?;
+        for permission in &manifest.permissions {
+            if !granted.contains(permission) {
+                return Err(ExtensionError::MissingGrant {
+                    id: manifest.id.clone(),
+                    permission: *permission,
+                });
+            }
+        }
+        if wasm.len() > MAX_MODULE_BYTES {
+            return Err(ExtensionError::ModuleTooLarge {
+                size: wasm.len(),
+                limit: MAX_MODULE_BYTES,
+            });
+        }
+        if !wasm.starts_with(b"\0asm") {
+            return Err(ExtensionError::InvalidModule(
+                "module is not binary WASM (WAT text is not accepted)".to_owned(),
+            ));
+        }
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        let engine =
+            Engine::new(&config).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let module =
+            Module::new(&engine, wasm).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        for import in module.imports() {
+            if import.module() != "env" || import.name() != "get_variable" {
+                return Err(ExtensionError::InvalidModule(format!(
+                    "unsupported import {}.{}: guests may only import env.get_variable",
+                    import.module(),
+                    import.name()
+                )));
+            }
+        }
+        Ok(Self {
+            engine,
+            module,
+            manifest,
+            fuel: DEFAULT_FUEL,
+        })
+    }
+
+    /// Override the per-call fuel budget.
+    pub fn with_fuel(mut self, fuel: u64) -> Self {
+        self.fuel = fuel;
+        self
+    }
+
+    /// The manifest this guest was loaded with.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// Run the guest's `sign_request` export over `request`, letting it
+    /// read non-secret values from `variables` (subject to permission).
+    ///
+    /// `secret_values` are the resolved secret values that may occur in
+    /// `request` (from `{{secret}}` substitution); they are used only
+    /// to scrub the request before the guest sees it (see
+    /// [`redact_sign_request`]) and are never stored in the guest's
+    /// host state. Pass every secret value that resolution may have
+    /// placed in the URL or headers.
+    pub fn sign_request(
+        &self,
+        request: &SignRequest,
+        variables: &Variables,
+        secret_values: &[&str],
+    ) -> Result<SignResponse> {
+        let redacted = redact_sign_request(request, secret_values);
+        let variables_allowed = self.manifest.has_permission(Permission::VariablesRead);
+        let state = HostState {
+            variables: variables.clone(),
+            variables_allowed,
+            limits: StoreLimitsBuilder::new()
+                .memory_size(MAX_MEMORY_BYTES)
+                .instances(1)
+                .memories(1)
+                .build(),
+        };
+        let mut store = Store::new(&self.engine, state);
+        store.limiter(|state| &mut state.limits);
+        store
+            .set_fuel(self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+
+        let mut linker = Linker::new(&self.engine);
+        linker
+            .func_wrap("env", "get_variable", host_get_variable)
+            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let instance = linker
+            .instantiate(&mut store, &self.module)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+
+        let memory = instance
+            .get_memory(&mut store, "memory")
+            .ok_or_else(|| missing_export("memory"))?;
+        let alloc: TypedFunc<i32, i32> = instance
+            .get_typed_func(&mut store, "alloc")
+            .map_err(|_| missing_export("alloc(i32) -> i32"))?;
+        let sign_request: TypedFunc<(i32, i32), i64> = instance
+            .get_typed_func(&mut store, "sign_request")
+            .map_err(|_| missing_export("sign_request(i32, i32) -> i64"))?;
+
+        let input =
+            serde_json::to_vec(&redacted).map_err(|e| ExtensionError::Json(e.to_string()))?;
+        if input.len() > MAX_PAYLOAD_BYTES {
+            return Err(ExtensionError::Json(format!(
+                "sign request JSON is {} bytes, over the {MAX_PAYLOAD_BYTES} byte limit",
+                input.len()
+            )));
+        }
+        let input_len = i32::try_from(input.len()).expect("payload cap fits i32");
+        let input_ptr = alloc
+            .call(&mut store, input_len)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        write_guest(&memory, &mut store, input_ptr, &input)?;
+
+        let packed = sign_request
+            .call(&mut store, (input_ptr, input_len))
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let (output_ptr, output_len) = unpack(packed);
+        if output_len > MAX_PAYLOAD_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "guest returned {output_len} bytes, over the {MAX_PAYLOAD_BYTES} byte limit"
+            )));
+        }
+        let output = read_guest(&memory, &store, output_ptr, output_len)?;
+        let mut response: SignResponse =
+            serde_json::from_slice(&output).map_err(|e| ExtensionError::Json(e.to_string()))?;
+        // A guest returning the placeholder — echoed back, embedded
+        // in a larger value (`Bearer {{redacted}}`), or under a new
+        // name — must not overwrite a real credential with it, nor
+        // send it on the wire. Such headers are dropped here;
+        // `validate_sign_response` rejects them for direct callers.
+        response
+            .headers
+            .retain(|_name, value| !value.contains(REDACTED));
+        validate_sign_response(&response)?;
+        Ok(response)
+    }
+}
+
+/// Name segments (split on non-alphanumerics, lowercased) that mark a
+/// header or parameter as carrying a credential, whatever custom
+/// prefix or suffix surrounds them: `X-Custom-Api-Key`, `X-My-Token`,
+/// `X-Session-Id` and friends are credentials by name.
+const CREDENTIAL_SEGMENTS: [&str; 20] = [
+    "authorization",
+    "authentication",
+    "auth",
+    "cookie",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "credential",
+    "credentials",
+    "session",
+    "signature",
+    "sig",
+    "key",
+    "apikey",
+    "private",
+    "bearer",
+    "jwt",
+    "otp",
+];
+
+/// Concatenated spellings with no separator to split on.
+const CREDENTIAL_JOINED: [&str; 10] = [
+    "apikey",
+    "accesstoken",
+    "refreshtoken",
+    "idtoken",
+    "clientsecret",
+    "privatekey",
+    "secretkey",
+    "sessionid",
+    "authkey",
+    "xapikey",
+];
+
+/// Whether `name` (a header or query/fragment parameter name) marks
+/// its value as a credential. The name is percent-decoded first, so
+/// `api%5Fkey` cannot slip past, and compared segment by segment so
+/// `monkey` and `author` do not match while `x-custom-api-key` does.
+fn is_credential_name(name: &str) -> bool {
+    let decoded = percent_decode_lossy(name).to_ascii_lowercase();
+    let joined: String = decoded
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    if CREDENTIAL_JOINED.iter().any(|word| joined.contains(word)) {
+        return true;
+    }
+    decoded
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|segment| CREDENTIAL_SEGMENTS.contains(&segment))
+}
+
+/// Parameter names that are credentials only as parameters (an OAuth
+/// authorization `code` in a query or fragment), on top of
+/// [`is_credential_name`].
+fn is_credential_param(name: &str) -> bool {
+    is_credential_name(name)
+        || percent_decode_lossy(name).eq_ignore_ascii_case("code")
+        || percent_decode_lossy(name).eq_ignore_ascii_case("assertion")
+}
+
+/// Percent-decode for *comparison* purposes; malformed escapes and
+/// non-UTF-8 bytes stay literal-ish (lossy), which only ever makes a
+/// name less likely to match, never a value more visible.
+fn percent_decode_lossy(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Replace every occurrence of `secret` in `text` with [`REDACTED`],
+/// however it was encoded on the way in: raw, percent-encoded (any
+/// mix of encoded and literal bytes, either hex case), form-encoded
+/// (`+` for a space), or encoded more than once. Matching runs over
+/// a decoded view of the text with each decoded byte mapped back to
+/// the span it came from, so the replacement lands on the original
+/// bytes. Over-redaction is possible (a literal `a+b` where the
+/// secret is `a b`); under-redaction is the failure this avoids.
+pub fn scrub_secret(text: &str, secret: &str) -> String {
+    if secret.is_empty() || text.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = text.to_owned();
+    // One pass per encoding layer, plus the raw form; a handful of
+    // passes bounds double/triple encoding without looping forever
+    // on a secret that contains its own encoding.
+    for _ in 0..4 {
+        let before = out.clone();
+        out = out.replace(secret, REDACTED);
+        out = scrub_decoded(&out, secret.as_bytes(), false);
+        out = scrub_decoded(&out, secret.as_bytes(), true);
+        if out == before {
+            break;
+        }
+    }
+    out
+}
+
+/// One decode-aware pass of [`scrub_secret`]: `plus_as_space` picks
+/// the form-encoding reading of `+`; the other pass keeps it literal
+/// so a secret containing `+` still matches its percent-encoded
+/// form. The decoded view is decoded again layer by layer (spans
+/// composed back to the original text), so a double-encoded secret
+/// matches at the layer where it becomes readable.
+fn scrub_decoded(text: &str, secret: &[u8], plus_as_space: bool) -> String {
+    if secret.is_empty() {
+        return text.to_owned();
+    }
+    // The current view: decoded bytes plus, per byte, the span of
+    // the original text it came from.
+    let mut view: Vec<u8> = text.bytes().collect();
+    let mut spans: Vec<(usize, usize)> = (0..text.len()).map(|i| (i, i + 1)).collect();
+    for _layer in 0..4 {
+        if let Some(replaced) = replace_in_view(text, &view, &spans, secret) {
+            return replaced;
+        }
+        let (decoded, decoded_spans) = decode_view(&view, &spans, plus_as_space);
+        if decoded == view {
+            break;
+        }
+        view = decoded;
+        spans = decoded_spans;
+    }
+    text.to_owned()
+}
+
+/// `text` with every occurrence of `secret` in the decoded `view`
+/// replaced at its original span, or `None` when the view does not
+/// contain the secret.
+fn replace_in_view(
+    text: &str,
+    view: &[u8],
+    spans: &[(usize, usize)],
+    secret: &[u8],
+) -> Option<String> {
+    if view.len() < secret.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut at = 0;
+    let mut found = false;
+    while at + secret.len() <= view.len() {
+        if &view[at..at + secret.len()] == secret {
+            let start = spans[at].0;
+            let end = spans[at + secret.len() - 1].1;
+            out.push_str(&text[copied..start]);
+            out.push_str(REDACTED);
+            copied = end;
+            at += secret.len();
+            found = true;
+        } else {
+            at += 1;
+        }
+    }
+    if !found {
+        return None;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
+}
+
+/// One percent-decoding layer over `view`, composing each decoded
+/// byte's span back to the original text.
+fn decode_view(
+    view: &[u8],
+    spans: &[(usize, usize)],
+    plus_as_space: bool,
+) -> (Vec<u8>, Vec<(usize, usize)>) {
+    let mut decoded: Vec<u8> = Vec::with_capacity(view.len());
+    let mut decoded_spans: Vec<(usize, usize)> = Vec::with_capacity(view.len());
+    let mut i = 0;
+    while i < view.len() {
+        if view[i] == b'%'
+            && i + 2 < view.len()
+            && let (Some(hi), Some(lo)) = (hex_value(view[i + 1]), hex_value(view[i + 2]))
+        {
+            decoded.push((hi << 4) | lo);
+            decoded_spans.push((spans[i].0, spans[i + 2].1));
+            i += 3;
+        } else if view[i] == b'+' && plus_as_space {
+            decoded.push(b' ');
+            decoded_spans.push(spans[i]);
+            i += 1;
+        } else {
+            decoded.push(view[i]);
+            decoded_spans.push(spans[i]);
+            i += 1;
+        }
+    }
+    (decoded, decoded_spans)
+}
+
+/// The request as a guest is allowed to see it: credential header
+/// values (by name heuristic or [`SignRequest::credential_names`]),
+/// token-like query and fragment parameter values, the whole URL
+/// userinfo, and every occurrence of a value in `secret_values`
+/// (anywhere in the method, URL, header names or values, in any
+/// encoding) replaced by [`REDACTED`]. Header and parameter *names*
+/// survive, so the guest knows a credential is present and signs
+/// the redacted form.
+pub fn redact_sign_request(request: &SignRequest, secret_values: &[&str]) -> SignRequest {
+    let scrub = |text: &str| -> String {
+        let mut out = text.to_owned();
+        for secret in secret_values {
+            out = scrub_secret(&out, secret);
+        }
+        out
+    };
+    let named_credential = |name: &str| {
+        request
+            .credential_names
+            .iter()
+            .any(|credential| credential.eq_ignore_ascii_case(name))
+    };
+    let headers = request
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            let value = if is_credential_name(name) || named_credential(name) {
+                REDACTED.to_owned()
+            } else {
+                scrub(value)
+            };
+            (scrub(name), value)
+        })
+        .collect();
+    SignRequest {
+        method: scrub(&request.method),
+        url: redact_url(&scrub(&request.url), &request.credential_names),
+        headers,
+        credential_names: Vec::new(),
+    }
+}
+
+/// Redact the userinfo and token-like query/fragment values of
+/// `url`. Everything else — scheme, host, path, other parameters —
+/// is preserved byte for byte.
+fn redact_url(url: &str, credential_names: &[String]) -> String {
+    let mut out = redact_userinfo(url);
+    // Split off the fragment first: it carries OAuth implicit-flow
+    // tokens (`#access_token=…`) and SPA callback parameters
+    // (`#/callback?access_token=…`), neither of which may reach a
+    // guest just because it sits after the `#`.
+    let (before_fragment, fragment) = match out.find('#') {
+        Some(hash) => {
+            let fragment = out[hash..].to_owned();
+            out.truncate(hash);
+            (out, fragment)
+        }
+        None => (out, String::new()),
+    };
+    let mut out = match before_fragment.find('?') {
+        Some(query_start) => {
+            let (head, query) = before_fragment.split_at(query_start + 1);
+            format!("{head}{}", redact_params(query, credential_names))
+        }
+        None => before_fragment,
+    };
+    if !fragment.is_empty() {
+        out.push('#');
+        out.push_str(&redact_fragment(&fragment[1..], credential_names));
+    }
+    out
+}
+
+/// `scheme://user:password@host` and `scheme://user@host` both
+/// become `scheme://{{redacted}}@host`: the username is redacted
+/// with the password, because it is routinely an e-mail address or
+/// itself a token.
+fn redact_userinfo(url: &str) -> String {
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_owned();
+    };
+    let authority_start = scheme_end + 3;
+    let authority_end = url[authority_start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |offset| authority_start + offset);
+    let Some(at) = url[authority_start..authority_end].rfind('@') else {
+        return url.to_owned();
+    };
+    if at == 0 {
+        return url.to_owned();
+    }
+    format!(
+        "{}{REDACTED}{}",
+        &url[..authority_start],
+        &url[authority_start + at..]
+    )
+}
+
+/// A fragment with its credential parameters redacted, whether it
+/// is a bare parameter list (`access_token=…&state=…`) or a route
+/// carrying one (`/callback?access_token=…`).
+fn redact_fragment(fragment: &str, credential_names: &[String]) -> String {
+    if let Some(query_start) = fragment.find('?') {
+        let (head, query) = fragment.split_at(query_start + 1);
+        return format!("{head}{}", redact_params(query, credential_names));
+    }
+    if fragment.contains('=') {
+        return redact_params(fragment, credential_names);
+    }
+    fragment.to_owned()
+}
+
+/// `a=1&token=…;b=2` with credential values replaced, separators
+/// and non-credential pairs preserved byte for byte.
+fn redact_params(params: &str, credential_names: &[String]) -> String {
+    let mut out = String::with_capacity(params.len());
+    let mut rest = params;
+    loop {
+        let (pair, separator, tail) = match rest.find(['&', ';']) {
+            Some(at) => (&rest[..at], &rest[at..at + 1], &rest[at + 1..]),
+            None => (rest, "", ""),
+        };
+        match pair.split_once('=') {
+            Some((name, _))
+                if is_credential_param(name)
+                    || credential_names
+                        .iter()
+                        .any(|credential| credential.eq_ignore_ascii_case(name)) =>
+            {
+                out.push_str(name);
+                out.push('=');
+                out.push_str(REDACTED);
+            }
+            _ => out.push_str(pair),
+        }
+        out.push_str(separator);
+        if separator.is_empty() {
+            break;
+        }
+        rest = tail;
+    }
+    out
+}
+
+/// Headers a guest may never set: framing and hop-by-hop headers belong
+/// to the transport, and letting a guest set them would let it smuggle
+/// a second request or corrupt the one being signed.
+const FORBIDDEN_RESPONSE_HEADERS: [&str; 4] =
+    ["host", "content-length", "transfer-encoding", "connection"];
+
+/// Check a guest's returned headers before the caller applies them:
+/// count cap, RFC 9110 token names, values free of CR/LF and other
+/// controls (tab aside) and of the [`REDACTED`] placeholder anywhere
+/// in the value, no case-insensitive duplicates, and no
+/// [`FORBIDDEN_RESPONSE_HEADERS`]. Any violation rejects the whole
+/// response; nothing is applied partially.
+pub fn validate_sign_response(response: &SignResponse) -> Result<()> {
+    if response.headers.len() > MAX_RESPONSE_HEADERS {
+        return Err(ExtensionError::InvalidHeader(format!(
+            "{} headers, over the {MAX_RESPONSE_HEADERS} header limit",
+            response.headers.len()
+        )));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for (name, value) in &response.headers {
+        if name.is_empty()
+            || name.len() > MAX_HEADER_NAME_BYTES
+            || !name.bytes().all(is_header_name_byte)
+        {
+            return Err(ExtensionError::InvalidHeader(format!(
+                "bad header name {name:?}"
+            )));
+        }
+        if FORBIDDEN_RESPONSE_HEADERS
+            .iter()
+            .any(|forbidden| name.eq_ignore_ascii_case(forbidden))
+        {
+            return Err(ExtensionError::InvalidHeader(format!(
+                "guests may not set the {name} header"
+            )));
+        }
+        let lowered = name.to_ascii_lowercase();
+        if seen.contains(&lowered) {
+            return Err(ExtensionError::InvalidHeader(format!(
+                "duplicate header {name:?} (header names compare case-insensitively)"
+            )));
+        }
+        seen.push(lowered);
+        if value.contains(REDACTED) {
+            return Err(ExtensionError::InvalidHeader(format!(
+                "value for header {name:?} contains the {REDACTED} placeholder"
+            )));
+        }
+        if value.len() > MAX_HEADER_VALUE_BYTES
+            || value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            return Err(ExtensionError::InvalidHeader(format!(
+                "bad value for header {name:?}: control characters (including CR/LF)                  and values over {MAX_HEADER_VALUE_BYTES} bytes are rejected"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// RFC 9110 `token` characters, the legal header-name alphabet.
+fn is_header_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+fn missing_export(name: &str) -> ExtensionError {
+    ExtensionError::InvalidModule(format!("guest does not export {name}"))
+}
+
+fn pack(ptr: i32, len: usize) -> i64 {
+    let len = u32::try_from(len).unwrap_or(u32::MAX);
+    i64::from_ne_bytes((u64::from(ptr.cast_unsigned()) << 32 | u64::from(len)).to_ne_bytes())
+}
+
+fn unpack(packed: i64) -> (i32, usize) {
+    let bits = u64::from_ne_bytes(packed.to_ne_bytes());
+    let ptr = u32::try_from(bits >> 32).unwrap_or(u32::MAX).cast_signed();
+    let len = usize::try_from(bits & 0xffff_ffff).unwrap_or(usize::MAX);
+    (ptr, len)
+}
+
+fn read_guest(memory: &Memory, store: &Store<HostState>, ptr: i32, len: usize) -> Result<Vec<u8>> {
+    let start = usize::try_from(ptr)
+        .map_err(|_| ExtensionError::Guest(format!("guest returned negative pointer {ptr}")))?;
+    let mut buffer = vec![0u8; len];
+    memory
+        .read(store, start, &mut buffer)
+        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+    Ok(buffer)
+}
+
+fn write_guest(
+    memory: &Memory,
+    store: &mut Store<HostState>,
+    ptr: i32,
+    bytes: &[u8],
+) -> Result<()> {
+    let start = usize::try_from(ptr).map_err(|_| {
+        ExtensionError::Guest(format!("guest alloc returned negative pointer {ptr}"))
+    })?;
+    memory
+        .write(store, start, bytes)
+        .map_err(|e| ExtensionError::Guest(e.to_string()))
+}
+
+/// The one host import. Every failure mode (missing, secret, no permission,
+/// malformed name) is the same empty answer, so a guest cannot probe which
+/// variables exist.
+fn host_get_variable(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> i64 {
+    let Ok(name_len) = usize::try_from(len) else {
+        return 0;
+    };
+    if name_len == 0 || name_len > MAX_VARIABLE_NAME_BYTES || !caller.data().variables_allowed {
+        return 0;
+    }
+    let Some(memory) = caller
+        .get_export("memory")
+        .and_then(wasmtime::Extern::into_memory)
+    else {
+        return 0;
+    };
+    let Ok(name_start) = usize::try_from(ptr) else {
+        return 0;
+    };
+    let mut name_bytes = vec![0u8; name_len];
+    if memory.read(&caller, name_start, &mut name_bytes).is_err() {
+        return 0;
+    }
+    let Ok(name) = std::str::from_utf8(&name_bytes) else {
+        return 0;
+    };
+    let Some(value) = caller
+        .data()
+        .variables
+        .get_non_secret(name)
+        .map(str::to_owned)
+    else {
+        return 0;
+    };
+    let Ok(alloc) = caller
+        .get_export("alloc")
+        .and_then(wasmtime::Extern::into_func)
+        .ok_or(())
+        .and_then(|func| func.typed::<i32, i32>(&caller).map_err(|_| ()))
+    else {
+        return 0;
+    };
+    let Ok(value_len) = i32::try_from(value.len()) else {
+        return 0;
+    };
+    let Ok(value_ptr) = alloc.call(&mut caller, value_len) else {
+        return 0;
+    };
+    let Ok(value_start) = usize::try_from(value_ptr) else {
+        return 0;
+    };
+    if memory
+        .write(&mut caller, value_start, value.as_bytes())
+        .is_err()
+    {
+        return 0;
+    }
+    pack(value_ptr, value.len())
+}
+
+/// Load and compile an installed `auth` extension from
+/// `extensions_dir/<id>/`, refusing symlinks at the folder,
+/// manifest, or any component of `entry`. Compiled modules are
+/// cached by `(directory, manifest mtime, wasm mtime, granted)`
+/// so repeated sends skip Wasmtime compilation while any file
+/// update (local override, update, repair) or grant change
+/// reloads through [`AuthExtension::from_manifest_and_wasm`].
+pub fn load_auth_extension_from_dir(
+    extensions_dir: &std::path::Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<std::sync::Arc<AuthExtension>> {
+    use std::io::Read as _;
+    use std::time::SystemTime;
+
+    if !crate::manifest::valid_extension_id(id) {
+        return Err(ExtensionError::InvalidId(id.to_owned()));
+    }
+    let dir = extensions_dir.join(id);
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} is a symlink"
+        )));
+    }
+    let manifest_path = dir.join("extension.toml");
+    if std::fs::symlink_metadata(&manifest_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension manifest for {id:?} is a symlink"
+        )));
+    }
+    let manifest = Manifest::from_path(&manifest_path)?;
+    if manifest.id != id {
+        return Err(ExtensionError::InvalidModule(format!(
+            "extension folder {id:?} holds manifest id {:?}",
+            manifest.id
+        )));
+    }
+    if manifest.kind != ExtensionKind::Auth {
+        return Err(ExtensionError::WrongKind {
+            id: manifest.id,
+            kind: manifest.kind,
+        });
+    }
+    let entry = manifest
+        .entry
+        .clone()
+        .ok_or_else(|| ExtensionError::MissingEntry {
+            id: manifest.id.clone(),
+            kind: manifest.kind,
+        })?;
+    let mut walked = dir.clone();
+    for component in std::path::Path::new(&entry).components() {
+        walked.push(component);
+        if std::fs::symlink_metadata(&walked).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(ExtensionError::InvalidModule(format!(
+                "extension entry {entry:?} is reached through a symlink"
+            )));
+        }
+    }
+    let manifest_mtime = std::fs::metadata(&manifest_path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let wasm_mtime = std::fs::metadata(&walked)
+        .and_then(|meta| meta.modified())
+        .ok();
+
+    type AuthCacheKey = (
+        std::path::PathBuf,
+        Option<SystemTime>,
+        Option<SystemTime>,
+        Vec<Permission>,
+    );
+    type AuthCacheMap = BTreeMap<String, (AuthCacheKey, std::sync::Arc<AuthExtension>)>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<AuthCacheMap>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+    let key: AuthCacheKey = (dir, manifest_mtime, wasm_mtime, granted.to_vec());
+    {
+        let cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_key, ext)) = cache.get(id)
+            && *cached_key == key
+        {
+            return Ok(std::sync::Arc::clone(ext));
+        }
+    }
+
+    let mut wasm = Vec::new();
+    std::fs::File::open(&walked)
+        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .map_err(|source| ExtensionError::Io {
+            path: walked.clone(),
+            source,
+        })?;
+    let extension = std::sync::Arc::new(AuthExtension::from_manifest_and_wasm(
+        manifest, &wasm, granted,
+    )?);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.insert(id.to_owned(), (key, std::sync::Arc::clone(&extension)));
+    Ok(extension)
+}
+
+#[cfg(test)]
+mod disk_loader_tests {
+    use super::*;
+
+    #[test]
+    fn load_auth_extension_from_dir_loads_matching_guest_and_rejects_bad_id() {
+        let root = std::env::temp_dir().join(format!(
+            "nyawit-auth-disk-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let id = crate::builtin::EXAMPLE_AUTH_ID;
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("extension.toml"),
+            include_str!("../examples/extensions/example-auth/extension.toml"),
+        )
+        .expect("manifest");
+        std::fs::write(
+            dir.join("example_auth.wasm"),
+            crate::builtin::example_auth_wasm(),
+        )
+        .expect("wasm");
+
+        let granted = [Permission::AuthSign, Permission::VariablesRead];
+        let ext = load_auth_extension_from_dir(&root, id, &granted).expect("loads from disk");
+        assert_eq!(ext.manifest().id, id);
+        let cached =
+            load_auth_extension_from_dir(&root, id, &granted).expect("cache hit from disk");
+        assert!(std::sync::Arc::ptr_eq(&ext, &cached));
+
+        // Grant missing a declared permission must fail.
+        assert!(load_auth_extension_from_dir(&root, id, &[Permission::AuthSign]).is_err());
+        // Traversing id never touches disk.
+        assert!(load_auth_extension_from_dir(&root, "../evil", &granted).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

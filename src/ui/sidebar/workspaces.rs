@@ -22,7 +22,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let open = state.chrome.open_menu == Some(MenuId::Workspace);
     let active = state.workspaces.active();
     let label = row![
-        icons::folder().size(ICON_MD).color(t.accent_text),
+        icons::folder_element(ICON_MD, t.accent_text),
         text(active.name.clone())
             .size(TEXT_MD)
             .font(UI_FONT_MEDIUM)
@@ -153,7 +153,7 @@ fn workspace_row(
     deletable: bool,
 ) -> Element<'static, Message> {
     let mut content = row![
-        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
+        icons::folder_element(ICON_MD, t.on_raised.text_muted),
         text(workspace.name.clone())
             .size(TEXT_SM + 1.0)
             .font(if active {
@@ -253,7 +253,7 @@ fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
 
 fn git_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'static, Message> {
     let content = row![
-        icons::folder().size(ICON_MD).color(t.on_raised.text_muted),
+        icons::folder_element(ICON_MD, t.on_raised.text_muted),
         text(label.to_owned()).size(TEXT_SM + 1.0).color(t.text),
     ]
     .spacing(SPACE_MD)

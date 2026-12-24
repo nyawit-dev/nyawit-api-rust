@@ -314,6 +314,586 @@ fn apply_oauth_refresh(
     Ok(())
 }
 
+/// Sign `model` with the example auth extension when the user switched
+/// it on in Extensions panel. This is the one surface the guest
+/// signs: requests sent from a request tab. The runner, CLI, MCP and
+/// the other protocols never pass through here.
+///
+/// The switch is the grant of the permission set recorded when it
+/// was switched on — if the manifest's set has changed since, the
+/// extension reads off (see `ui::sidebar::extensions`) and this is
+/// a no-op. The guest is the cached compiled module, running in the
+/// `nyawit-extensions` sandbox over the *redacted* resolved request:
+/// credential headers (a custom API-key header included, by name),
+/// token-like query/fragment parameters, URL userinfo, and every
+/// secret value of every layer (environment, collection/folder and
+/// `process.env.*` secrets arrive already marked in `scoped_env`;
+/// the resolved auth credentials are scrubbed by value too) reach
+/// it only as `{{redacted}}`, in any encoding. The headers it
+/// returns are merged into the model that is about to be sent, so
+/// the signature really goes out on the wire.
+///
+/// Fail-closed: a guest that fails to load or sign returns `Err`
+/// and the caller cancels the send. A request the user asked to
+/// have signed never goes out unsigned because signing broke.
+enum LoadedAuth {
+    Disk(std::sync::Arc<nyawit_extensions::VersionedAuthExtension>),
+    Embedded(std::sync::Arc<nyawit_extensions::AuthExtension>),
+}
+
+impl LoadedAuth {
+    fn sign_request(
+        &self,
+        request: &nyawit_extensions::SignRequest,
+        variables: &nyawit_extensions::Variables,
+        secret_values: &[&str],
+    ) -> nyawit_extensions::Result<nyawit_extensions::SignResponse> {
+        match self {
+            LoadedAuth::Disk(ext) => ext.sign_request(request, variables, secret_values),
+            LoadedAuth::Embedded(ext) => ext.sign_request(request, variables, secret_values),
+        }
+    }
+}
+
+/// Expand `{{$ext.<name>}}` and `{{$ext.<name>:arg1,arg2}}` tokens using the
+/// active `dynamic-variable` WASM extensions. Tokens that no extension resolves
+/// stay literal. Zero overhead when `active` is empty or `text` contains no
+/// `{{$ext.` prefix.
+pub(crate) fn resolve_dynamic_var_extensions(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+) -> Result<(), String> {
+    if active.is_empty() {
+        return Ok(());
+    }
+    let has_token = model.url.contains("{{$ext.")
+        || model.headers.iter().any(|h| h.value.contains("{{$ext."))
+        || model.params.iter().any(|p| p.value.contains("{{$ext."))
+        || model.body.text.contains("{{$ext.")
+        || model.body.graphql_variables.contains("{{$ext.");
+    if !has_token {
+        return Ok(());
+    }
+    let mut variables = nyawit_extensions::Variables::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if env.var_secret(name)
+                || !env.var_enabled(name)
+                || nyawit_core::secrets::is_credential_name(name)
+            {
+                variables.mark_secret(name.clone());
+            } else {
+                variables.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let loaded: Vec<(String, std::sync::Arc<nyawit_extensions::ComponentDynamicVarExtension>)> =
+        active
+            .iter()
+            .filter_map(|(id, granted)| {
+                nyawit_extensions::load_dynamic_var_from_dir(extensions_dir, id, granted)
+                    .ok()
+                    .map(|ext| (id.clone(), ext))
+            })
+            .collect();
+    if loaded.is_empty() {
+        return Ok(());
+    }
+    let expand = |input: &str| -> String {
+        if !input.contains("{{$ext.") {
+            return input.to_owned();
+        }
+        let mut out = String::with_capacity(input.len());
+        let mut rest = input;
+        while let Some(start) = rest.find("{{$ext.") {
+            out.push_str(&rest[..start]);
+            let after_prefix = &rest[start + "{{$ext.".len()..];
+            let Some(end) = after_prefix.find("}}") else {
+                out.push_str(&rest[start..]);
+                return out;
+            };
+            let expr = &after_prefix[..end];
+            let (name, args): (&str, Vec<String>) = match expr.split_once(':') {
+                Some((n, raw_args)) => (
+                    n.trim(),
+                    raw_args
+                        .split(',')
+                        .map(|a| a.trim().to_owned())
+                        .filter(|a| !a.is_empty())
+                        .collect(),
+                ),
+                None => (expr.trim(), Vec::new()),
+            };
+            let resolved = loaded.iter().find_map(|(id, ext)| {
+                let mut vars = variables.clone();
+                inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
+                ext.resolve_variable(name, &args, &vars).ok()
+            });
+            match resolved {
+                Some(val) => out.push_str(&val),
+                None => {
+                    out.push_str("{{$ext.");
+                    out.push_str(expr);
+                    out.push_str("}}");
+                }
+            }
+            rest = &after_prefix[end + 2..];
+        }
+        out.push_str(rest);
+        out
+    };
+    model.url = expand(&model.url);
+    for header in &mut model.headers {
+        header.value = expand(&header.value);
+    }
+    for param in &mut model.params {
+        param.value = expand(&param.value);
+    }
+    model.body.text = expand(&model.body.text);
+    model.body.graphql_variables = expand(&model.body.graphql_variables);
+    Ok(())
+}
+
+/// Apply every active `transform` extension's `transform_request` hook to
+/// `model` before `auth` signing (fail-closed, redacted input, validated output
+/// headers). Zero overhead when `active` is empty.
+pub(crate) fn apply_transform_request_extensions(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+) -> Result<(), String> {
+    if active.is_empty() {
+        return Ok(());
+    }
+    let mut secret_values: Vec<String> = Vec::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if !value.is_empty()
+                && (env.var_secret(name) || nyawit_core::secrets::is_credential_name(name))
+            {
+                secret_values.push(value.clone());
+            }
+        }
+    }
+    let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
+    for (id, granted) in active {
+        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted)
+            .map_err(|e| format!("Transform extension {id} failed to load ({e}); nothing was sent"))?;
+        let resolved = model.resolve(scoped_env);
+        let headers: std::collections::BTreeMap<String, String> = resolved
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let req = nyawit_extensions::CodegenRequest {
+            method: resolved.method.as_str().to_owned(),
+            url: resolved.full_url(),
+            headers: headers.clone(),
+            body: match &resolved.body {
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => Some(text.clone()),
+                nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
+                    Some(query.clone())
+                }
+                _ => None,
+            },
+        };
+        let mut vars = nyawit_extensions::Variables::new();
+        inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
+        let out = ext
+            .transform_request(&req, &vars, &secret_refs)
+            .map_err(|e| format!("Transform extension {id} failed ({e}); nothing was sent"))?;
+        merge_guest_headers(model, &headers, out.headers)?;
+    }
+    Ok(())
+}
+
+/// Inject non-secret extension `[[settings]]` values as `setting.<key>`
+/// entries into the guest `Variables` map.
+pub(crate) fn inject_extension_settings(
+    variables: &mut nyawit_extensions::Variables,
+    settings: Option<&std::collections::BTreeMap<String, String>>,
+) {
+    let Some(settings) = settings else {
+        return;
+    };
+    for (key, value) in settings {
+        if nyawit_core::secrets::is_credential_name(key) {
+            continue;
+        }
+        variables.insert(format!("setting.{key}"), value.clone());
+    }
+}
+
+/// Apply every active `transform` extension's `transform_response` and
+/// `validate` hooks to a received HTTP response, returning the transformed
+/// response paired with custom assertion results.
+pub(crate) fn apply_transform_and_validate_response_with_settings(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    mut response: nyawit_extensions::HttpResponse,
+    scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+) -> Result<(nyawit_extensions::HttpResponse, Vec<nyawit_extensions::AssertionResult>), String> {
+    if active.is_empty() {
+        return Ok((response, Vec::new()));
+    }
+    let mut base_variables = nyawit_extensions::Variables::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if env.var_secret(name)
+                || !env.var_enabled(name)
+                || nyawit_core::secrets::is_credential_name(name)
+            {
+                base_variables.mark_secret(name.clone());
+            } else {
+                base_variables.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let mut assertions = Vec::new();
+    for (id, granted) in active {
+        let mut variables = base_variables.clone();
+        inject_extension_settings(&mut variables, ext_settings.and_then(|m| m.get(id)));
+        let ext = match nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted) {
+            Ok(ext) => ext,
+            Err(e) => {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                return Err(format!("Transform extension {id} failed to load: {e}"));
+            }
+        };
+        response = match ext.transform_response(&response, &variables) {
+            Ok(r) => r,
+            Err(e) => {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                return Err(format!(
+                    "Transform extension {id} transform_response failed: {e}"
+                ));
+            }
+        };
+        let extra = match ext.validate(&response, &variables) {
+            Ok(extra) => extra,
+            Err(e) => {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                return Err(format!("Transform extension {id} validate failed: {e}"));
+            }
+        };
+        nyawit_extensions::record_extension_success(id);
+        assertions.extend(extra);
+    }
+    Ok((response, assertions))
+}
+
+/// Dispatch a request with a non-HTTP scheme through active `protocol`
+/// extensions. Returns `None` for standard schemes (`http`, `https`, `ws`,
+/// `wss`, `grpc`, `grpcs`) or when no active extension handles the scheme.
+pub(crate) fn try_send_custom_protocol(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    request: &nyawit_extensions::ProtocolRequest,
+    secret_values: &[&str],
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+) -> Option<Result<nyawit_extensions::HttpResponse, String>> {
+    if matches!(
+        request.scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "ws" | "wss" | "grpc" | "grpcs"
+    ) || active.is_empty()
+    {
+        return None;
+    }
+    let (id, granted) = active.first()?;
+    let mut vars = nyawit_extensions::Variables::new();
+    inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
+    let result = nyawit_extensions::load_protocol_from_dir(extensions_dir, id, granted)
+        .and_then(|ext| ext.send_protocol(request, &vars, secret_values))
+        .map_err(|e| format!("Protocol extension {id} failed: {e}"));
+    Some(result)
+}
+
+/// Sign `model` with every active, enabled, healthy, granted `auth`-capable
+/// extension installed on disk (both `0.1.x` core-WASM and `0.2.x` Component
+/// Model via `load_versioned_auth_from_dir`). Fail-closed: if any extension
+/// fails to load or sign, returns `Err` so the caller cancels the send.
+pub(crate) fn apply_auth_extensions_to_request(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+) -> Result<(), String> {
+    apply_auth_extensions_with_settings(extensions_dir, active, model, scoped_env, None)
+}
+
+pub(crate) fn apply_auth_extensions_with_settings(
+    extensions_dir: &std::path::Path,
+    active: &[(String, Vec<nyawit_extensions::Permission>)],
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+) -> Result<(), String> {
+    for (id, granted) in active {
+        let extension =
+            match nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, granted) {
+                Ok(ext) => ext,
+                Err(error) => {
+                    nyawit_extensions::record_extension_failure(id, &error.to_string());
+                    return Err(format!(
+                        "Auth extension {id} failed to load ({error}); nothing was sent"
+                    ));
+                }
+            };
+        let mut merged_env = scoped_env.cloned().unwrap_or_else(|| AppEnvironment {
+            id: String::new(),
+            name: String::new(),
+            variables: std::collections::HashMap::new(),
+            is_active: false,
+            var_meta: std::collections::BTreeMap::new(),
+            extends: None,
+        });
+        if let Some(settings) = ext_settings.and_then(|m| m.get(id)) {
+            for (k, v) in settings {
+                if !nyawit_core::secrets::is_credential_name(k) {
+                    merged_env.variables.insert(format!("setting.{k}"), v.clone());
+                }
+            }
+        }
+        let env_ref = if scoped_env.is_some() || ext_settings.is_some_and(|m| m.contains_key(id)) {
+            Some(&merged_env)
+        } else {
+            None
+        };
+        if let Err(err) = sign_model_with_loaded_auth(
+            id,
+            &LoadedAuth::Disk(extension),
+            model,
+            env_ref,
+        ) {
+            nyawit_extensions::record_extension_failure(id, &err);
+            return Err(err);
+        }
+        nyawit_extensions::record_extension_success(id);
+    }
+    Ok(())
+}
+
+fn sign_model_with_loaded_auth(
+    label: &str,
+    extension: &LoadedAuth,
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+) -> Result<(), String> {
+    let (sign_request, resolved_headers, mut secret_values) = {
+        let resolved = model.resolve(scoped_env);
+        let headers: std::collections::BTreeMap<String, String> = resolved
+            .headers
+            .iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        let mut credential_names = Vec::new();
+        let mut secret_values: Vec<String> = Vec::new();
+        let mut scrub_value = |value: &str| {
+            if !value.is_empty() {
+                secret_values.push(value.to_owned());
+            }
+        };
+        match &resolved.auth {
+            Auth::None => {}
+            Auth::Basic { user, pass } => {
+                scrub_value(user);
+                scrub_value(pass);
+            }
+            Auth::Bearer { token } => scrub_value(token),
+            Auth::ApiKey { name, value, .. } => {
+                if !name.is_empty() {
+                    credential_names.push(name.clone());
+                }
+                scrub_value(value);
+            }
+            Auth::Cookie { cookies } => scrub_value(cookies),
+            Auth::Jwt { secret, .. } => scrub_value(secret),
+            Auth::OAuth2 {
+                access_token,
+                client_secret,
+                username,
+                password,
+                ..
+            } => {
+                scrub_value(access_token);
+                scrub_value(client_secret);
+                scrub_value(username);
+                scrub_value(password);
+            }
+            Auth::Digest { user, pass } => {
+                scrub_value(user);
+                scrub_value(pass);
+            }
+            Auth::Ntlm { user, pass, .. } => {
+                scrub_value(user);
+                scrub_value(pass);
+            }
+            Auth::AwsV4 {
+                access_key_id,
+                secret_access_key,
+                session_token,
+                ..
+            } => {
+                scrub_value(access_key_id);
+                scrub_value(secret_access_key);
+                scrub_value(session_token);
+            }
+            Auth::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                access_token,
+                access_token_secret,
+                verifier,
+                private_key,
+                ..
+            } => {
+                scrub_value(consumer_key);
+                scrub_value(consumer_secret);
+                scrub_value(access_token);
+                scrub_value(access_token_secret);
+                scrub_value(verifier);
+                scrub_value(private_key);
+            }
+        }
+        let sign_request = nyawit_extensions::SignRequest {
+            method: resolved.method.as_str().to_owned(),
+            url: resolved.full_url(),
+            headers: headers.clone(),
+            credential_names,
+        };
+        (sign_request, headers, secret_values)
+    };
+    let mut variables = nyawit_extensions::Variables::new();
+    if let Some(env) = scoped_env {
+        for (name, value) in &env.variables {
+            if env.var_secret(name)
+                || !env.var_enabled(name)
+                || nyawit_core::secrets::is_credential_name(name)
+            {
+                variables.mark_secret(name.clone());
+                if !value.is_empty() {
+                    secret_values.push(value.clone());
+                }
+            }
+        }
+        for (name, value) in &env.variables {
+            if variables.is_secret(name) {
+                continue;
+            }
+            let tainted = secret_values.iter().any(|secret| {
+                !secret.is_empty()
+                    && (value.contains(secret.as_str())
+                        || ((value.contains('%') || value.contains('+'))
+                            && nyawit_extensions::scrub_secret(value, secret) != *value))
+            });
+            if tainted {
+                variables.mark_secret(name.clone());
+            } else {
+                variables.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
+    let response = extension
+        .sign_request(&sign_request, &variables, &secret_refs)
+        .map_err(|error| format!("Auth extension {label} failed ({error}); nothing was sent"))?;
+    merge_guest_headers(model, &resolved_headers, response.headers)
+}
+
+fn apply_example_auth(
+    extension_enabled: &std::collections::BTreeMap<String, bool>,
+    extension_grants: &std::collections::BTreeMap<String, Vec<String>>,
+    model: &mut Request,
+    scoped_env: Option<&AppEnvironment>,
+    disk_source: Option<(&std::path::Path, &str)>,
+) -> Result<(), String> {
+    use crate::ui::sidebar::extensions as ext_ui;
+    if !ext_ui::example_auth_enabled(extension_enabled, extension_grants) {
+        return Ok(());
+    }
+    let entry =
+        ext_ui::builtin(nyawit_extensions::EXAMPLE_AUTH_ID).expect("enabled implies listed");
+    let granted = ext_ui::granted_permissions(extension_grants, entry).ok_or_else(|| {
+        "Example Auth extension: the recorded grant no longer matches its \
+         permissions; nothing was sent. Approve it again in Extensions panel."
+            .to_owned()
+    })?;
+    let extension = match disk_source {
+        Some((extensions_dir, id)) => {
+            nyawit_extensions::load_versioned_auth_from_dir(extensions_dir, id, &granted)
+                .map(LoadedAuth::Disk)
+        }
+        None => nyawit_extensions::example_auth_extension(&granted).map(LoadedAuth::Embedded),
+    }
+    .map_err(|error| {
+        format!("Example Auth extension failed to load ({error}); nothing was sent")
+    })?;
+    sign_model_with_loaded_auth(nyawit_extensions::EXAMPLE_AUTH_ID, &extension, model, scoped_env)
+}
+
+/// Merge what the guest set into the model. Echoes of headers that
+/// were already there (the sample guest preserves them) and any
+/// value containing the `{{redacted}}` placeholder are skipped, so
+/// an existing credential is never overwritten by its own
+/// redaction and the placeholder never goes on the wire. (The
+/// host already drops placeholder values; this is the second lock.)
+///
+/// Any other value holding a `{{variable}}` placeholder is
+/// rejected outright, fail-closed: the model is resolved again on
+/// the way out, so a guest returning `X-Leak: {{token}}` would
+/// have the secret substituted into a header of its choosing —
+/// a value it was never allowed to read, sent wherever it names.
+/// An exact echo is exempt: that placeholder was already in the
+/// user's own header before the guest ran.
+fn merge_guest_headers(
+    model: &mut Request,
+    resolved_headers: &std::collections::BTreeMap<String, String>,
+    headers: std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (name, value) in headers {
+        if value.contains(nyawit_extensions::REDACTED)
+            || resolved_headers.iter().any(|(existing_name, existing)| {
+                existing_name.eq_ignore_ascii_case(&name) && existing == &value
+            })
+        {
+            continue;
+        }
+        if nyawit_core::template::has_placeholder(&value) {
+            return Err(format!(
+                "Example Auth extension returned a {{{{variable}}}} placeholder in header \
+                 {name:?}; nothing was sent"
+            ));
+        }
+        let mut placed = false;
+        model.headers.retain_mut(|row| {
+            if row.key.eq_ignore_ascii_case(&name) {
+                if placed {
+                    return false;
+                }
+                placed = true;
+                row.value.clone_from(&value);
+                row.enabled = true;
+            }
+            true
+        });
+        if !placed {
+            model.headers.push(nyawit_core::domain::request::KeyValue {
+                id: format!("extension-{name}"),
+                key: name,
+                value,
+                enabled: true,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Sends the active tab the way [`Runner::run`] does, split where the app
 /// has to touch its state: the pre-request scripts run here, the send runs
 /// as a task, and the test scripts run when its result arrives.
@@ -612,6 +1192,93 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         _ => (client, None),
     };
 
+    // The example auth extension, when switched on, signs the model
+    // that is about to go out (see `apply_example_auth`). Fail-closed:
+    // a guest failure cancels the send instead of sending unsigned.
+    // Sign the outgoing request with every active, healthy, granted
+    // `auth`-capable extension (both 0.1.x core-WASM and 0.2.x Component
+    // Model, honouring Safe Mode). When no installed `nyawit.example-auth`
+    // record exists yet, keep the legacy embedded opt-in flow intact.
+    let extensions_dir = state.data_dir.join("extensions");
+    let active_dynvars = state.active_dynamic_var_extensions();
+    if let Err(error) = resolve_dynamic_var_extensions(
+        &extensions_dir,
+        &active_dynvars,
+        &mut model,
+        scoped_env.as_ref(),
+        Some(&state.extension_ui.settings_values),
+    ) {
+        fail_before_sending(state, error);
+        return Task::none();
+    }
+    let active_transforms = state.active_transform_extensions();
+    if let Err(error) = apply_transform_request_extensions(
+        &extensions_dir,
+        &active_transforms,
+        &mut model,
+        scoped_env.as_ref(),
+        Some(&state.extension_ui.settings_values),
+    ) {
+        fail_before_sending(state, error);
+        return Task::none();
+    }
+    let auth_record = state
+        .extension_ui
+        .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+        .cloned();
+    {
+        let healthy = auth_record.as_ref().is_none_or(|record| {
+            nyawit_extensions::check_installed_payload(&extensions_dir, record).is_healthy()
+        });
+        crate::ui::sidebar::extensions::sync_example_auth_maps(
+            &mut state.extension_enabled,
+            &mut state.extension_grants,
+            auth_record.as_ref(),
+            state.extension_ui.installed.safe_mode(),
+            healthy,
+        );
+    }
+    let request_key = state
+        .tabs
+        .active_tab()
+        .saved_as
+        .as_ref()
+        .map(|(_, req_id)| req_id.clone())
+        .unwrap_or_else(|| state.tabs.active_tab().id.clone());
+    let auth_override = state.extension_ui.request_auth_override.get(&request_key);
+    let active_auth: Vec<_> = match auth_override.map(String::as_str) {
+        Some("none") => Vec::new(),
+        Some(only_id) => state
+            .active_auth_extensions()
+            .into_iter()
+            .filter(|(id, _)| id == only_id)
+            .collect(),
+        None => state.active_auth_extensions(),
+    };
+    let sign_result = if !active_auth.is_empty() {
+        apply_auth_extensions_with_settings(
+            &extensions_dir,
+            &active_auth,
+            &mut model,
+            scoped_env.as_ref(),
+            Some(&state.extension_ui.settings_values),
+        )
+    } else if auth_override.is_none() && auth_record.is_none() {
+        apply_example_auth(
+            &state.extension_enabled,
+            &state.extension_grants,
+            &mut model,
+            scoped_env.as_ref(),
+            None,
+        )
+    } else {
+        Ok(())
+    };
+    if let Err(error) = sign_result {
+        fail_before_sending(state, error);
+        return Task::none();
+    }
+
     let tab = state.tabs.active_tab_mut();
     tab.is_loading = true;
     tab.response = None;
@@ -619,8 +1286,107 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
     let transfer_cancel = nyawit_core::run::TransferCancel::default();
     tab.transfer_cancel = Some(transfer_cancel.clone());
     let (generation, cancel) = tab.jobs.start(JobKind::Request);
-
     let tab_id = tab.id.clone();
+
+    // Custom protocol extension dispatch (for non-HTTP/WS/gRPC schemes).
+    let active_protocols = state.active_protocol_extensions();
+    if !active_protocols.is_empty()
+        && let Some((scheme, _)) = model.url.trim().split_once("://")
+        && !matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "ws" | "wss" | "grpc" | "grpcs"
+        )
+    {
+        let resolved = model.resolve(scoped_env.as_ref());
+        let proto_req = nyawit_extensions::ProtocolRequest {
+            scheme: scheme.to_owned(),
+            url: resolved.full_url(),
+            headers: resolved
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+            body: match &resolved.body {
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => {
+                    Some(text.clone())
+                }
+                nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
+                    Some(query.clone())
+                }
+                _ => None,
+            },
+        };
+        let secrets: Vec<String> = scoped_env
+            .as_ref()
+            .map(|env| {
+                env.variables
+                    .iter()
+                    .filter(|(k, v)| {
+                        !v.is_empty()
+                            && (env.var_secret(k)
+                                || nyawit_core::secrets::is_credential_name(k))
+                    })
+                    .map(|(_, v)| v.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ext_dir = extensions_dir.clone();
+        let proto_settings = state.extension_ui.settings_values.clone();
+        return Task::perform(
+            async move {
+                let start = std::time::Instant::now();
+                let outcome = tokio::task::spawn_blocking(move || {
+                    let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+                    try_send_custom_protocol(
+                        &ext_dir,
+                        &active_protocols,
+                        &proto_req,
+                        &secret_refs,
+                        Some(&proto_settings),
+                    )
+                })
+                .await
+                .unwrap_or_else(|e| Some(Err(format!("protocol task failed: {e}"))));
+                let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let response = match outcome {
+                    Some(Ok(resp)) => {
+                        let size = resp.body.len();
+                        crate::domain::response::HttpResponse {
+                            status: resp.status,
+                            status_text: "OK".to_owned(),
+                            headers: resp.headers.into_iter().collect(),
+                            body: resp.body,
+                            body_size: size,
+                            duration_ms: elapsed,
+                            ..Default::default()
+                        }
+                    }
+                    Some(Err(err)) => crate::domain::response::HttpResponse {
+                        duration_ms: elapsed,
+                        error: Some(err),
+                        ..Default::default()
+                    },
+                    None => crate::domain::response::HttpResponse {
+                        duration_ms: elapsed,
+                        error: Some("No active protocol extension handled this scheme".to_owned()),
+                        ..Default::default()
+                    },
+                };
+                HttpResult {
+                    tab_id,
+                    env_id,
+                    request: model,
+                    response,
+                }
+            },
+            move |result| {
+                Message::App(AppMsg::HttpResponse {
+                    generation,
+                    result: Box::new(result),
+                })
+            },
+        );
+    }
     // A per-request timeout the user typed wins over the app-wide default;
     // zero never reaches here (the field treats it as unset).
     let timeout = model
@@ -1719,5 +2485,236 @@ mod tests {
             Some(("col".to_owned(), "req".to_owned())),
             "the tab keeps its link"
         );
+    }
+
+    #[test]
+    fn example_auth_switch_signs_the_request_that_is_sent() {
+        // One send with the switch on, one with it off (the default):
+        // the signature and key-id headers are on the wire only when
+        // the user switched the extension on, and the real credential
+        // header is never replaced by its redaction.
+        for enabled in [true, false] {
+            let dir = TempDir::new(if enabled {
+                "ext-auth-on"
+            } else {
+                "ext-auth-off"
+            });
+            let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+            let mut env = AppEnvironment {
+                id: "env".into(),
+                name: "env".into(),
+                variables: [
+                    ("token".to_owned(), "token-rahasia-123".to_owned()),
+                    ("key_id".to_owned(), "kunci-123".to_owned()),
+                ]
+                .into(),
+                is_active: true,
+                var_meta: Default::default(),
+                extends: None,
+            };
+            env.var_meta.insert(
+                "token".to_owned(),
+                nyawit_core::domain::environment::EnvVarMeta {
+                    enabled: true,
+                    secret: true,
+                    var_type: None,
+                    description: None,
+                },
+            );
+            state.environments = vec![env];
+            if enabled {
+                state
+                    .extension_enabled
+                    .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true);
+                state.extension_grants.insert(
+                    nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
+                    vec!["auth.sign".into(), "variables.read".into()],
+                );
+            }
+            let (url, server) = serve_once(
+                &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"[..],
+            );
+            let tab = state.tabs.active_tab_mut();
+            tab.url = url;
+            tab.headers = vec![KeyValue {
+                id: "h".into(),
+                key: "Authorization".into(),
+                value: "Bearer {{token}}".into(),
+                enabled: true,
+            }];
+
+            let task = send_request(&mut state);
+            crate::app::settle(&mut state, task);
+
+            let tab = state.tabs.active_tab();
+            assert_eq!(tab.response.as_ref().and_then(|r| r.error.clone()), None);
+            let wire = server.join().unwrap().to_ascii_lowercase();
+            assert!(
+                wire.contains("authorization: bearer token-rahasia-123"),
+                "the real credential goes out, never the placeholder: {wire}"
+            );
+            assert!(!wire.contains("{{redacted}}"), "{wire}");
+            assert_eq!(
+                wire.contains("x-nyawit-signature:"),
+                enabled,
+                "signature header present iff switched on: {wire}"
+            );
+            assert_eq!(
+                wire.contains("x-nyawit-key-id: kunci-123"),
+                enabled,
+                "non-secret variable read iff switched on: {wire}"
+            );
+        }
+    }
+    #[test]
+    fn example_auth_guest_sees_only_the_redacted_form_of_every_secret_layer() {
+        // The signature is a hash of the URL the guest saw. Two runs
+        // whose secrets differ everywhere — a collection/folder
+        // secret, a process.env secret, a custom-named API key in
+        // the query (percent-encoded on the wire), URL userinfo, a
+        // fragment token — must sign identically, or some secret
+        // reached the guest. A plain variable copying the folder
+        // secret must not be readable either.
+        let sign = |folder_secret: &str, process_secret: &str, api_key: &str| {
+            let dir = TempDir::new("ext-auth-redacted");
+            let state = crate::app::scratch_state(dir.path().to_path_buf());
+            let mut model = state.tabs.active_tab().to_request();
+            model.url = "https://{{folder_secret}}:sandi@contoh.id/api\
+                         ?x={{folder_secret}}#access_token={{process.env.API_KEY}}"
+                .to_owned();
+            model.auth.active = nyawit_core::domain::model::AuthKind::ApiKey;
+            model.auth.api_key = nyawit_core::domain::model::ApiKeyAuth {
+                name: "tanda".to_owned(),
+                value: api_key.to_owned(),
+                location: nyawit_core::domain::request::ApiKeyLocation::Query,
+            };
+            let collection_vars: std::collections::BTreeMap<String, String> = [
+                ("folder_secret".to_owned(), folder_secret.to_owned()),
+                ("key_id".to_owned(), folder_secret.to_owned()),
+            ]
+            .into_iter()
+            .collect();
+            let secret_names: std::collections::BTreeSet<String> =
+                ["folder_secret".to_owned()].into_iter().collect();
+            let merged = nyawit_core::domain::environment::merged_variables_with_secrets(
+                &collection_vars,
+                &secret_names,
+                None,
+                None,
+            )
+            .expect("collection layer applies");
+            let process: std::collections::HashMap<String, String> =
+                [("API_KEY".to_owned(), process_secret.to_owned())]
+                    .into_iter()
+                    .collect();
+            let scoped = nyawit_core::domain::environment::with_process_env(&merged, &process);
+            assert!(scoped.var_secret("folder_secret"));
+            assert!(scoped.var_secret("process.env.API_KEY"));
+
+            let enabled: std::collections::BTreeMap<String, bool> =
+                [(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true)]
+                    .into_iter()
+                    .collect();
+            let grants: std::collections::BTreeMap<String, Vec<String>> = [(
+                nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
+                vec!["auth.sign".into(), "variables.read".into()],
+            )]
+            .into_iter()
+            .collect();
+            apply_example_auth(&enabled, &grants, &mut model, Some(&scoped), None)
+                .expect("signing succeeds");
+            assert!(
+                !model
+                    .headers
+                    .iter()
+                    .any(|row| row.key.eq_ignore_ascii_case("x-nyawit-key-id")),
+                "a plain variable copying a secret is not readable: {:?}",
+                model.headers
+            );
+            model
+                .headers
+                .iter()
+                .find(|row| row.key.eq_ignore_ascii_case("x-nyawit-signature"))
+                .map(|row| row.value.clone())
+                .expect("signature header merged")
+        };
+        let first = sign("folder secret&1", "proses-1", "kunci api&1");
+        let second = sign("lain sama sekali&2", "proses-2", "kunci api&2");
+        assert_eq!(
+            first, second,
+            "the guest signed the redacted form, not any secret"
+        );
+    }
+
+    #[test]
+    fn example_auth_with_a_stale_grant_does_not_sign() {
+        // Switched on under a permission set the manifest no longer
+        // declares: the switch reads off, so nothing signs (and the
+        // send is the user's unsigned request, not a failure).
+        let dir = TempDir::new("ext-auth-stale-grant");
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut model = state.tabs.active_tab().to_request();
+        model.url = "https://contoh.id/api".to_owned();
+        let enabled: std::collections::BTreeMap<String, bool> =
+            [(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true)]
+                .into_iter()
+                .collect();
+        for grants in [
+            std::collections::BTreeMap::new(),
+            [(
+                nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
+                vec!["auth.sign".into()],
+            )]
+            .into_iter()
+            .collect(),
+        ] {
+            apply_example_auth(&enabled, &grants, &mut model, None, None)
+                .expect("stale grant is off, not an error");
+            assert!(
+                !model
+                    .headers
+                    .iter()
+                    .any(|row| row.key.eq_ignore_ascii_case("x-nyawit-signature")),
+                "no signature under a stale grant"
+            );
+        }
+    }
+
+    #[test]
+    fn guest_headers_cannot_smuggle_a_variable_placeholder() {
+        // The model is resolved again on the way out: a guest value
+        // holding `{{token}}` would have the secret substituted into
+        // a header of the guest's choosing. Rejected, fail-closed.
+        // An exact echo of the user's own unresolved header is not
+        // the guest's doing and still merges (as a no-op skip).
+        let dir = TempDir::new("ext-auth-placeholder");
+        let state = crate::app::scratch_state(dir.path().to_path_buf());
+        let mut model = state.tabs.active_tab().to_request();
+        let resolved: std::collections::BTreeMap<String, String> =
+            [("X-Own".to_owned(), "{{belum-ada}}".to_owned())]
+                .into_iter()
+                .collect();
+        let echo: std::collections::BTreeMap<String, String> =
+            [("x-own".to_owned(), "{{belum-ada}}".to_owned())]
+                .into_iter()
+                .collect();
+        merge_guest_headers(&mut model, &resolved, echo).expect("echo is exempt");
+        for value in ["{{token}}", "Bearer {{ token }}", "x{{$guid}}y"] {
+            let headers: std::collections::BTreeMap<String, String> =
+                [("X-Leak".to_owned(), value.to_owned())]
+                    .into_iter()
+                    .collect();
+            assert!(
+                merge_guest_headers(&mut model, &resolved, headers).is_err(),
+                "{value:?} must be rejected"
+            );
+            assert!(
+                !model
+                    .headers
+                    .iter()
+                    .any(|row| row.key.eq_ignore_ascii_case("x-leak")),
+                "nothing of {value:?} merged"
+            );
+        }
     }
 }

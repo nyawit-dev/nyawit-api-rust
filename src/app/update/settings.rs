@@ -20,11 +20,14 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::ThemeChanged(idx) => {
             state.theme_idx = idx;
             crate::ui::theme::Palette::set_theme_idx(idx);
+            // Picking a built-in theme only clears the active theme variant;
+            // theme extension packages stay enabled so all of their variants
+            // remain selectable right here in Settings -> Appearance.
+            state.extension_ui.active_theme = None;
+            crate::ui::theme::Palette::clear_extension_theme();
             for tab in &mut state.tabs.tabs {
                 tab.sync_editor_themes();
             }
-            // The Git diff editors live outside the tabs; they follow
-            // the theme too (Docs is inside sync_editor_themes).
             if let Some(diff) = &mut state.git_diff {
                 if let Some(editor) = &mut diff.before {
                     editor.sync_theme();
@@ -34,6 +37,69 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 }
             }
         }
+        SettingsMsg::ExtensionThemeSelected { extension_id, path } => {
+            if let Some((_, _, name, payload)) = state
+                .extension_ui
+                .available_themes
+                .iter()
+                .find(|(id, p, _, _)| id == &extension_id && p == &path)
+                .cloned()
+            {
+                state.extension_ui.active_theme = Some((extension_id.clone(), path));
+                crate::ui::theme::Palette::set_extension_theme(&extension_id, &name, &payload);
+                for tab in &mut state.tabs.tabs {
+                    tab.sync_editor_themes();
+                }
+                if let Some(diff) = &mut state.git_diff {
+                    if let Some(editor) = &mut diff.before {
+                        editor.sync_theme();
+                    }
+                    if let Some(editor) = &mut diff.after {
+                        editor.sync_theme();
+                    }
+                }
+            }
+        }
+        SettingsMsg::ExtensionIconsSelected(selection) => match selection {
+            Some((extension_id, path)) => {
+                if let Some((_, _, _, pack)) = state
+                    .extension_ui
+                    .available_icons
+                    .iter()
+                    .find(|(id, p, _, _)| id == &extension_id && p == &path)
+                    .cloned()
+                {
+                    state.extension_ui.active_icons = Some((extension_id.clone(), path));
+                    crate::ui::icons::set_extension_icons(&extension_id, pack);
+                }
+            }
+            None => {
+                state.extension_ui.active_icons = None;
+                crate::ui::icons::clear_extension_icons();
+            }
+        },
+        SettingsMsg::ExtensionComponentStyleSelected(selection) => match selection {
+            Some((extension_id, path)) => {
+                if let Some((_, _, _, payload)) = state
+                    .extension_ui
+                    .available_component_styles
+                    .iter()
+                    .find(|(id, p, _, _)| id == &extension_id && p == &path)
+                    .cloned()
+                {
+                    state.extension_ui.active_component_style =
+                        Some((extension_id.clone(), path));
+                    crate::ui::components::style_override::set_component_style(
+                        &extension_id,
+                        &payload,
+                    );
+                }
+            }
+            None => {
+                state.extension_ui.active_component_style = None;
+                crate::ui::components::style_override::clear_component_style();
+            }
+        },
         SettingsMsg::LayoutDirectionToggled => {
             state.horizontal_layout = !state.horizontal_layout;
             // Switching orientation only re-arranges the panes
@@ -683,6 +749,139 @@ mod tests {
 
         let _ = send(&mut state, SettingsMsg::LocaleChanged("en".into()));
         assert_eq!(crate::i18n::locale(), "en", "left as the tests found it");
+    }
+
+    #[test]
+    fn extension_switches_record_only_a_choice_that_differs_from_the_default() {
+        let (mut state, _dir) = app();
+        assert!(state.extension_enabled.is_empty());
+
+        // The sample is off by default; switching it on first
+        // asks — the click alone records no choice and no grant —
+        // and confirming the approval is the choice.
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
+        );
+        assert!(state.extension_enabled.is_empty());
+        assert!(state.extension_grants.is_empty());
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionConfirmConfirmed),
+        );
+        assert_eq!(
+            state
+                .extension_enabled
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&true)
+        );
+        assert_eq!(
+            crate::app::session::session_from_state(&state)
+                .extension_enabled
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&true),
+            "and it is what the session saves"
+        );
+        // Switching on also records the grant, bound to the exact
+        // permission set approved, and the session saves that too.
+        let approved = vec!["auth.sign".to_owned(), "variables.read".to_owned()];
+        assert_eq!(
+            state
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&approved)
+        );
+        assert_eq!(
+            crate::app::session::session_from_state(&state)
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&approved)
+        );
+
+        // Back to the default drops the override and revokes the grant.
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
+        );
+        assert!(state.extension_enabled.is_empty());
+        assert!(state.extension_grants.is_empty());
+
+        // A grant recorded for a different permission set reads off;
+        // toggling asks and confirming is the re-approval,
+        // recording today's set.
+        state
+            .extension_enabled
+            .insert(nyawit_extensions::EXAMPLE_AUTH_ID.into(), true);
+        state.extension_grants.insert(
+            nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            vec!["auth.sign".into()],
+        );
+        let sample = crate::ui::sidebar::extensions::builtin(nyawit_extensions::EXAMPLE_AUTH_ID)
+            .expect("sample in catalog");
+        assert!(!crate::ui::sidebar::extensions::is_enabled(
+            &state.extension_enabled,
+            &state.extension_grants,
+            sample
+        ));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
+        );
+        assert_ne!(
+            state
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&approved),
+            "the click alone does not re-grant"
+        );
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionConfirmConfirmed),
+        );
+        assert_eq!(
+            state
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&approved),
+            "re-approval binds the grant to the current set"
+        );
+        assert!(crate::ui::sidebar::extensions::is_enabled(
+            &state.extension_enabled,
+            &state.extension_grants,
+            sample
+        ));
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                nyawit_extensions::EXAMPLE_AUTH_ID.into(),
+            )),
+        );
+        assert!(state.extension_enabled.is_empty());
+        assert!(state.extension_grants.is_empty());
+
+        // An id the catalog does not list switches nothing.
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled("nope".into())),
+        );
+        assert!(state.extension_enabled.is_empty());
+        assert!(state.extension_grants.is_empty());
+
+        // A listed but not-yet-connected data pack switches nothing
+        // either: its switch is disabled, not decorative.
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
+                "dev.nyawit.theme-hutan".into(),
+            )),
+        );
+        assert!(state.extension_enabled.is_empty());
     }
 
     #[test]

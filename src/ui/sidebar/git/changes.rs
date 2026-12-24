@@ -16,10 +16,7 @@ use crate::ui::theme::{
     TEXT_LG, TEXT_MD, TEXT_SM, Tokens,
 };
 use crate::ui::tree_label::{Face, Measured};
-use nyawit_components::git_graph::{
-    GitGraphCommit, GitGraphRow, GitLogGraph, git_elbow_in_points, git_elbow_out_points,
-    git_lane_color,
-};
+use nyawit_components::git_graph::{GitGraphCommit, GitGraphRow, GitLogGraph, git_lane_color};
 
 use super::section;
 
@@ -1126,13 +1123,7 @@ fn commit_row<'a>(
     .style(iced::widget::button::text)
     .on_press(Message::Git(GitMsg::ToggleCommitFiles(commit.id.clone())));
     let strip: Element<'a, Message> = match graph {
-        Some(row) => Element::new(GraphWidget {
-            row: row.clone(),
-            tokens: t,
-            is_head: commit.is_head,
-            width: graph_width,
-            selected: expanded,
-        }),
+        Some(row) => graph_svg(t, row, commit.is_head, graph_width, expanded),
         None => Space::new().width(graph_width).into(),
     };
     let mut line = row![strip].align_y(Alignment::Center);
@@ -1251,186 +1242,165 @@ fn commit_row<'a>(
     hover(base, actions)
 }
 
-/// The Log graph of one commit row, drawn from the shared
-/// `GitLogGraph` model as Zed draws its git graph: every branch a
-/// vivid lane of its own, continuous vertical lines, branch and
-/// merge elbows bending in rounded quarter-circles into the commit
-/// dot, the dot a ring in the branch colour. Adjacent rows share
-/// the same lane centres, so lines meet at the row boundary without
-/// a gap.
+/// Format an iced `Color` as `#rrggbb`.
+fn hex_rgb(c: Color) -> String {
+    let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", ch(c.r), ch(c.g), ch(c.b))
+}
+
+/// True opaque blend of `overlay` over `base` so selected rows
+/// (`accent_soft` is translucent) never let lane lines show through
+/// the hollow center of a commit ring.
+fn opaque_blend(base: Color, overlay: Color) -> Color {
+    let a = overlay.a.clamp(0.0, 1.0);
+    Color::from_rgb(
+        base.r * (1.0 - a) + overlay.r * a,
+        base.g * (1.0 - a) + overlay.g * a,
+        base.b * (1.0 - a) + overlay.b * a,
+    )
+}
+
+/// Render one commit row's branch graph as a true vector SVG.
 ///
-/// Drawn with the renderer's own quads rather than canvas geometry,
-/// which the software renderer fallback silently drops.
-struct GraphWidget {
-    row: GitGraphRow,
-    tokens: &'static Tokens,
+/// Using SVG (rather than stamped quads) gives mathematically
+/// concentric circles, seamless 2 px vertical lines meeting the dot
+/// edge with zero gap, and exact quarter-circle arc elbows on both
+/// `wgpu` and `tiny-skia`. Handles are cached by geometry and colours
+/// so redraws never re-parse SVG.
+fn graph_svg<'a>(
+    t: &'static Tokens,
+    row: &GitGraphRow,
     is_head: bool,
     width: f32,
     selected: bool,
-}
+) -> Element<'a, Message> {
+    use std::fmt::Write as _;
+    static HANDLES: std::sync::LazyLock<
+        std::sync::Mutex<HashMap<String, iced::widget::svg::Handle>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
-impl<Theme, Renderer> iced::advanced::widget::Widget<Message, Theme, Renderer> for GraphWidget
-where
-    Renderer: iced::advanced::renderer::Renderer,
-{
-    fn size(&self) -> iced::Size<Length> {
-        iced::Size::new(Length::Fixed(self.width), Length::Fixed(ROW_HEIGHT))
+    let style = nyawit_components::git_graph::GitGraphStyle::default();
+    let h = ROW_HEIGHT;
+    let cy = h / 2.0;
+    let line_w = 2.0_f32;
+    let x = |lane: usize| style.lane_x(lane);
+    let color_hex = |color: usize| hex_rgb(lane_color(t, color));
+    let backdrop = hex_rgb(if selected {
+        opaque_blend(t.canvas, t.accent_soft)
+    } else {
+        t.canvas
+    });
+    let dot_x = x(row.lane);
+    let dot_color = color_hex(row.color);
+    let is_merge = row.incoming.len() > 1 || row.outgoing.len() > 1;
+
+    let mut svg = String::with_capacity(512);
+    let _ = write!(
+        svg,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{h}\" viewBox=\"0 0 {width} {h}\">"
+    );
+    // Passing lanes: continuous straight vertical lines across the row.
+    for seg in &row.passing {
+        let lx = x(seg.lane);
+        let _ = write!(
+            svg,
+            "<line x1=\"{lx}\" y1=\"-0.5\" x2=\"{lx}\" y2=\"{}\" stroke=\"{}\" stroke-width=\"{line_w}\"/>",
+            h + 0.5,
+            color_hex(seg.color)
+        );
     }
-
-    fn layout(
-        &mut self,
-        _tree: &mut iced::advanced::widget::Tree,
-        _renderer: &Renderer,
-        limits: &iced::advanced::layout::Limits,
-    ) -> iced::advanced::layout::Node {
-        iced::advanced::layout::atomic(limits, Length::Fixed(self.width), Length::Fixed(ROW_HEIGHT))
-    }
-
-    fn draw(
-        &self,
-        _tree: &iced::advanced::widget::Tree,
-        renderer: &mut Renderer,
-        _theme: &Theme,
-        _style: &iced::advanced::renderer::Style,
-        layout: iced::advanced::Layout<'_>,
-        _cursor: iced::advanced::mouse::Cursor,
-        _viewport: &iced::Rectangle,
-    ) {
-        use iced::{Point, Rectangle};
-
-        let style = nyawit_components::git_graph::GitGraphStyle::default();
-        let area = layout.bounds();
-        let centre = area.y + area.height / 2.0;
-        let x = |lane: usize| area.x + style.lane_x(lane);
-        let dot = Point::new(x(self.row.lane), centre);
-        let quad = |renderer: &mut Renderer, bounds: Rectangle, color: Color, radius: f32| {
-            renderer.fill_quad(
-                iced::advanced::renderer::Quad {
-                    bounds,
-                    border: Border {
-                        radius: radius.into(),
-                        ..Border::default()
-                    },
-                    ..Default::default()
-                },
-                Background::Color(color),
+    // Incoming lanes: straight down to the dot centre, or a true
+    // quarter-circle arc elbow from a folding branch's lane.
+    for seg in &row.incoming {
+        let stroke = color_hex(seg.color);
+        if seg.lane == row.lane {
+            let lx = x(seg.lane);
+            let _ = write!(
+                svg,
+                "<line x1=\"{lx}\" y1=\"-0.5\" x2=\"{lx}\" y2=\"{cy}\" stroke=\"{stroke}\" stroke-width=\"{line_w}\"/>"
             );
-        };
-        let vertical = |renderer: &mut Renderer, lane: usize, color: usize, from: f32, to: f32| {
-            quad(
-                renderer,
-                Rectangle {
-                    x: x(lane) - style.line_width / 2.0,
-                    y: from,
-                    width: style.line_width,
-                    height: to - from,
-                },
-                lane_color(self.tokens, color),
-                0.0,
-            );
-        };
-        // A rounded elbow from the shared model, stamped densely
-        // along its points so it reads as one smooth line, never
-        // dashed.
-        let elbow = |renderer: &mut Renderer, points: &[(f32, f32)], color: usize| {
-            let fill = lane_color(self.tokens, color);
-            for pair in points.windows(2) {
-                let (x1, y1) = pair[0];
-                let (x2, y2) = pair[1];
-                let steps = ((x2 - x1).abs().max((y2 - y1).abs()) as usize).max(1);
-                for step in 0..=steps {
-                    let t = step as f32 / steps as f32;
-                    quad(
-                        renderer,
-                        Rectangle {
-                            x: x1 + (x2 - x1) * t - style.line_width / 2.0,
-                            y: y1 + (y2 - y1) * t - style.line_width / 2.0,
-                            width: style.line_width,
-                            height: style.line_width,
-                        },
-                        fill,
-                        style.line_width / 2.0,
-                    );
-                }
-            }
-        };
-        // Passing lanes first, straight through the whole row.
-        for seg in &self.row.passing {
-            vertical(renderer, seg.lane, seg.color, area.y, area.y + area.height);
-        }
-        // Lanes arriving at the dot: straight down its own lane, a
-        // rounded elbow in from a folding branch's lane.
-        for seg in &self.row.incoming {
-            if seg.lane == self.row.lane {
-                vertical(renderer, seg.lane, seg.color, area.y, centre);
-            } else {
-                elbow(
-                    renderer,
-                    &git_elbow_in_points(
-                        (x(seg.lane), area.y),
-                        (dot.x, dot.y),
-                        style.corner_radius,
-                    ),
-                    seg.color,
-                );
-            }
-        }
-        // Lanes leaving the dot toward the parents: straight down its
-        // own lane, a rounded elbow out to a merge's second parent.
-        for seg in &self.row.outgoing {
-            if seg.lane == self.row.lane {
-                vertical(renderer, seg.lane, seg.color, centre, area.y + area.height);
-            } else {
-                elbow(
-                    renderer,
-                    &git_elbow_out_points(
-                        (dot.x, dot.y),
-                        (x(seg.lane), area.y + area.height),
-                        style.corner_radius,
-                    ),
-                    seg.color,
-                );
-            }
-        }
-        // The dot on top of the lines: a ring in the branch colour
-        // with the row's background inside, as Zed draws it; the
-        // checked-out commit is filled, ringed in the background so
-        // an elbow arriving level does not bleed into it.
-        let backdrop = if self.selected {
-            self.tokens.accent_soft
         } else {
-            self.tokens.canvas
-        };
-        let color = lane_color(self.tokens, self.row.color);
-        let ring = style.dot_radius;
-        for (radius, fill) in [(ring + 1.0, backdrop), (ring, color)] {
-            quad(
-                renderer,
-                Rectangle {
-                    x: dot.x - radius,
-                    y: dot.y - radius,
-                    width: radius * 2.0,
-                    height: radius * 2.0,
-                },
-                fill,
-                radius,
-            );
-        }
-        if !self.is_head {
-            let radius = ring - 1.8;
-            quad(
-                renderer,
-                Rectangle {
-                    x: dot.x - radius,
-                    y: dot.y - radius,
-                    width: radius * 2.0,
-                    height: radius * 2.0,
-                },
-                backdrop,
-                radius,
+            let x1 = x(seg.lane);
+            let dir = if dot_x >= x1 { 1.0_f32 } else { -1.0_f32 };
+            let r = style.corner_radius.min((dot_x - x1).abs()).min(cy);
+            let sweep = if dot_x >= x1 { 0 } else { 1 };
+            let _ = write!(
+                svg,
+                "<path d=\"M {x1} -0.5 L {x1} {} A {r} {r} 0 0 {sweep} {} {cy} L {dot_x} {cy}\" \
+                 fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{line_w}\" stroke-linejoin=\"round\"/>",
+                cy - r,
+                x1 + dir * r
             );
         }
     }
+    // Outgoing lanes: straight down from the dot centre, or a true
+    // quarter-circle arc elbow out to a merge's second parent.
+    for seg in &row.outgoing {
+        let stroke = color_hex(seg.color);
+        if seg.lane == row.lane {
+            let lx = x(seg.lane);
+            let _ = write!(
+                svg,
+                "<line x1=\"{lx}\" y1=\"{cy}\" x2=\"{lx}\" y2=\"{}\" stroke=\"{stroke}\" stroke-width=\"{line_w}\"/>",
+                h + 0.5
+            );
+        } else {
+            let x2 = x(seg.lane);
+            let dir = if x2 >= dot_x { 1.0_f32 } else { -1.0_f32 };
+            let r = style.corner_radius.min((x2 - dot_x).abs()).min(h - cy);
+            let sweep = if x2 >= dot_x { 1 } else { 0 };
+            let _ = write!(
+                svg,
+                "<path d=\"M {dot_x} {cy} L {} {cy} A {r} {r} 0 0 {sweep} {x2} {} L {x2} {}\" \
+                 fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{line_w}\" stroke-linejoin=\"round\"/>",
+                x2 - dir * r,
+                cy + r,
+                h + 0.5
+            );
+        }
+    }
+    // Commit node drawn directly on top of the lines (no cutout gap
+    // breaking the connector!):
+    // - HEAD: translucent soft halo + crisp solid disc touching lines.
+    // - Merge: crisp ring with opaque row backdrop + centred inner dot.
+    // - Regular: crisp concentric ring with opaque row backdrop.
+    if is_head {
+        let _ = write!(
+            svg,
+            "<circle cx=\"{dot_x}\" cy=\"{cy}\" r=\"7.5\" fill=\"{dot_color}\" fill-opacity=\"0.22\"/>\
+             <circle cx=\"{dot_x}\" cy=\"{cy}\" r=\"4.5\" fill=\"{dot_color}\"/>"
+        );
+    } else if is_merge {
+        let _ = write!(
+            svg,
+            "<circle cx=\"{dot_x}\" cy=\"{cy}\" r=\"6.8\" fill=\"{dot_color}\" fill-opacity=\"0.16\"/>\
+             <circle cx=\"{dot_x}\" cy=\"{cy}\" r=\"4.5\" fill=\"{backdrop}\" stroke=\"{dot_color}\" stroke-width=\"2\"/>\
+             <circle cx=\"{dot_x}\" cy=\"{cy}\" r=\"1.75\" fill=\"{dot_color}\"/>"
+        );
+    } else {
+        let _ = write!(
+            svg,
+            "<circle cx=\"{dot_x}\" cy=\"{cy}\" r=\"4\" fill=\"{backdrop}\" stroke=\"{dot_color}\" stroke-width=\"2\"/>"
+        );
+    }
+    svg.push_str("</svg>");
+
+    let handle = {
+        let mut cache = HANDLES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.len() > 512 {
+            cache.clear();
+        }
+        cache
+            .entry(svg.clone())
+            .or_insert_with(|| iced::widget::svg::Handle::from_memory(svg.into_bytes()))
+            .clone()
+    };
+    iced::widget::svg(handle)
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(h))
+        .into()
 }
 
 /// An author name short enough for the history row.

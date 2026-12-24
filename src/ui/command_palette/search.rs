@@ -51,6 +51,11 @@ pub enum Target {
     Request(String),
     History(String),
     Command(usize),
+    ExtensionCommand {
+        extension_id: String,
+        command_id: String,
+        title: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +110,16 @@ pub struct OwnedCorpus {
     pub open: HashSet<String>,
     pub requests: Vec<OwnedRequest>,
     pub history: Vec<HistorySummary>,
+    pub ext_commands: Vec<OwnedExtCommand>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OwnedExtCommand {
+    pub extension_id: String,
+    pub extension_name: String,
+    pub command_id: String,
+    pub title: String,
+    pub category: Option<String>,
 }
 
 #[derive(Debug)]
@@ -156,6 +171,7 @@ impl OwnedCorpus {
                 })
                 .collect(),
             history: &self.history,
+            ext_commands: &self.ext_commands,
             now_ms,
         }
     }
@@ -169,6 +185,7 @@ pub struct Corpus<'a> {
     pub open: HashSet<&'a str>,
     pub requests: Vec<RequestItem<'a>>,
     pub history: &'a [HistorySummary],
+    pub ext_commands: &'a [OwnedExtCommand],
     pub now_ms: i64,
 }
 
@@ -176,14 +193,14 @@ pub struct Corpus<'a> {
 pub fn search(corpus: &Corpus<'_>, query: &str) -> Vec<Hit> {
     let raw = query.trim_start();
     if let Some(rest) = raw.strip_prefix(COMMAND_PREFIX) {
-        return commands(&rest.trim().to_lowercase(), false);
+        return commands(corpus, &rest.trim().to_lowercase(), false);
     }
     let query = raw.trim().to_lowercase();
     let browsing = query.is_empty();
     let mut hits = tabs(corpus, &query);
     hits.extend(requests(corpus, &query, browsing));
     hits.extend(history(corpus, &query, browsing));
-    hits.extend(commands(&query, browsing));
+    hits.extend(commands(corpus, &query, browsing));
     hits
 }
 
@@ -294,7 +311,7 @@ fn history(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
         .collect()
 }
 
-fn commands(query: &str, browsing: bool) -> Vec<Hit> {
+fn commands(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
     let hit = |index: usize| {
         let command = &COMMANDS[index];
         Hit {
@@ -318,7 +335,29 @@ fn commands(query: &str, browsing: bool) -> Vec<Hit> {
         .enumerate()
         .filter_map(|(i, c)| Some((rank(c.label_text(), &[], query)?, i)))
         .collect();
-    best(ranked, Group::Commands.cap(false)).map(hit).collect()
+    let mut out: Vec<Hit> = best(ranked, Group::Commands.cap(false)).map(hit).collect();
+    for cmd in corpus.ext_commands {
+        let label = cmd.category.as_deref().map_or_else(
+            || cmd.title.clone(),
+            |cat| format!("{cat}: {}", cmd.title),
+        );
+        if rank(&label, &[&cmd.extension_name, &cmd.command_id], query).is_some() {
+            out.push(Hit {
+                group: Group::Commands,
+                target: Target::ExtensionCommand {
+                    extension_id: cmd.extension_id.clone(),
+                    command_id: cmd.command_id.clone(),
+                    title: cmd.title.clone(),
+                },
+                method: None,
+                label,
+                sub: format!("{} (ext)", cmd.extension_name),
+                host: None,
+                end: End::None,
+            });
+        }
+    }
+    out
 }
 
 /// "just now", "50 min ago", "3 h ago", "2 d ago".
@@ -386,6 +425,7 @@ mod tests {
                 request("2", "User settings", "/settings"),
             ],
             history: &history,
+            ext_commands: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "user");
@@ -419,6 +459,7 @@ mod tests {
                 request("2", "Login", "/auth/login"),
             ],
             history: &history,
+            ext_commands: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "auth");
@@ -448,6 +489,7 @@ mod tests {
             open: HashSet::new(),
             requests: Vec::new(),
             history: &history,
+            ext_commands: &[],
             now_ms: 0,
         };
         let hit = search(&corpus, "auth")
@@ -472,12 +514,36 @@ mod tests {
             open: HashSet::new(),
             requests: vec![request("1", "New thing", "/new")],
             history: &[],
+            ext_commands: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "> new");
         assert!(!hits.is_empty());
         assert!(hits.iter().all(|h| h.group == Group::Commands));
         assert_eq!(hits[0].label, "New Tab");
+    }
+
+    #[test]
+    fn extension_contributed_commands_appear_in_palette() {
+        let ext_commands = [OwnedExtCommand {
+            extension_id: "dev.demo.ext".to_owned(),
+            extension_name: "Demo Ext".to_owned(),
+            command_id: "demo.sync".to_owned(),
+            title: "Sync Schemas".to_owned(),
+            category: Some("Demo".to_owned()),
+        }];
+        let corpus = Corpus {
+            tabs: Vec::new(),
+            open: HashSet::new(),
+            requests: Vec::new(),
+            history: &[],
+            ext_commands: &ext_commands,
+            now_ms: 0,
+        };
+        let hits = search(&corpus, "> sync schemas");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].label, "Demo: Sync Schemas");
+        assert_eq!(hits[0].sub, "Demo Ext (ext)");
     }
 
     #[test]

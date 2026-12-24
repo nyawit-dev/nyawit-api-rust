@@ -3,21 +3,19 @@
 
 use std::sync::OnceLock;
 
-use iced::widget::{row, text};
-use iced::{Alignment, Element};
+use iced::Element;
+use iced::widget::text;
 
 use crate::i18n::t;
 
-use crate::domain::request::{BodyType, RawBodyType};
+use crate::domain::request::BodyType;
 use crate::message::{AppMsg, MenuId, Message, RequestMsg, RequestTab};
 use crate::state::tabs::RequestTabState;
 use crate::ui::components::button::{Size, Variant, button};
-use crate::ui::components::icon_button::IconSize;
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::tab_bar::{Tab, TabBar};
-use crate::ui::components::{icon_button, tooltip};
-use crate::ui::icons;
-use crate::ui::theme::{SPACE_XS, TEXT_SM, Tokens};
+use crate::ui::components::tooltip;
+use crate::ui::theme::{TEXT_SM, Tokens};
 
 const TABS: [RequestTab; 8] = [
     RequestTab::Params,
@@ -178,17 +176,9 @@ fn body_controls<'a>(
     t: &'a Tokens,
     menu_open: bool,
 ) -> Element<'a, Message> {
-    let mut controls = row![].spacing(SPACE_XS).align_y(Alignment::Center);
-    if tab.body_type == BodyType::Raw(RawBodyType::Json) {
-        controls = controls.push(tooltip(
-            t,
-            icon_button(t, icons::braces(), IconSize::Small)
-                .on_press(Message::Request(RequestMsg::FormatBody)),
-            "Format JSON",
-            None,
-        ));
-    }
-    controls.push(body_type_menu(tab, t, menu_open)).into()
+    // Format JSON now lives solely in the raw JSON sub-toolbar below,
+    // avoiding a duplicate `{}` button right above it.
+    body_type_menu(tab, t, menu_open)
 }
 
 fn body_type_menu<'a>(tab: &'a RequestTabState, t: &'a Tokens, open: bool) -> Element<'a, Message> {
@@ -251,6 +241,7 @@ pub fn body_type_label(kind: BodyType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::request::RawBodyType;
 
     #[test]
     fn counts_only_rows_that_will_be_sent() {

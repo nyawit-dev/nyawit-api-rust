@@ -1,0 +1,23 @@
+[package]
+name = "nyawit-ext-cli"
+description = "Developer CLI for scaffolding, validating, packaging, and inspecting Nyawit API extensions"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "nyawit-ext-cli"
+path = "src/main.rs"
+
+[dependencies]
+nyawit-extensions.workspace = true
+base64.workspace = true
+flate2.workspace = true
+ring = "0.17"
+sha2.workspace = true
+tar.workspace = true
+
+[lints]
+workspace = true

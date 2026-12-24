@@ -77,6 +77,50 @@ fn view_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a
 }
 
 fn text_body<'a>(tab: &'a RequestTabState, resp: &'a HttpResponse) -> Element<'a, Message> {
+    if !tab.viewer_processing && !tab.viewer_search.open && resp.body.trim().is_empty() {
+        let status_label = format!(
+            "{} {} · {}",
+            resp.status,
+            resp.status_text,
+            human_bytes(resp.body_size)
+        );
+        return container(
+            column![
+                container(icons::info().size(18).color(Palette::text_subtle()))
+                    .width(38)
+                    .height(38)
+                    .center_x(38)
+                    .center_y(38)
+                    .style(|_| iced::widget::container::Style {
+                        background: Some(Background::Color(Palette::surface_high())),
+                        border: Border {
+                            color: Palette::border_subtle(),
+                            width: 1.0,
+                            radius: 8.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+                text("No response body")
+                    .size(TEXT_LG)
+                    .font(crate::ui::theme::UI_FONT_MEDIUM)
+                    .color(Palette::text()),
+                text(status_label)
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(Palette::text_muted()),
+                text("This response returned no payload. Check Headers or Cookies for details.")
+                    .size(TEXT_SM)
+                    .color(Palette::text_subtle()),
+            ]
+            .spacing(6)
+            .align_x(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into();
+    }
     let body: Element<Message> = if tab.viewer_processing {
         container(
             text(t!("response.body.parsing").to_string())

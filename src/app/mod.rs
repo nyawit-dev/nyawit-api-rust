@@ -16,13 +16,14 @@ use crate::{
 
 mod boot;
 pub(crate) mod lazy;
-mod request_ops;
+pub(crate) mod request_ops;
 mod scripting;
 mod session;
 mod store;
 mod subscription;
 pub(crate) mod tree;
 pub(crate) mod update;
+pub(crate) mod win32_dpi;
 
 pub(crate) use boot::data_dir;
 
@@ -35,6 +36,9 @@ pub struct CodegenDialog {
     pub title: String,
     pub source: CodegenSource,
     pub target: nyawit_formats::codegen::CodeTarget,
+    /// When set, generates via an installed `codegen` WASM extension id instead
+    /// of the built-in `target`.
+    pub extension_id: Option<String>,
     pub command: String,
 }
 
@@ -240,6 +244,20 @@ pub struct AppState {
     pub mcp_server_url: Option<String>,
     /// Last agent seen through the MCP server (name, last tool).
     pub mcp_agent: Option<(String, String)>,
+    /// Extensions panel: the user's on/off choice per built-in
+    /// extension id. Only overrides of the catalog defaults are kept
+    /// (see `ui::sidebar::extensions`), and they persist in the
+    /// session like the other settings.
+    pub extension_enabled: std::collections::BTreeMap<String, bool>,
+    /// Extensions panel: the permission spellings approved for
+    /// each switched-on extension, bound to the manifest set at
+    /// approval time (see `ui::sidebar::extensions::grant_matches`).
+    pub extension_grants: std::collections::BTreeMap<String, Vec<String>>,
+    /// Extensions panel state: the `nyawit-extensions` core
+    /// registries — stores, catalog cache and installed records
+    /// (see `ui::sidebar::extensions`; registry fetch is not
+    /// connected yet, so this persists in the session).
+    pub extension_ui: crate::ui::sidebar::extensions::ExtUiState,
     pub export_dialog_collection: Option<String>,
     /// The open runner dialog (collection or flow run), if any. Its
     /// rendering rides `export_dialog_collection`'s modal slot, but the
@@ -294,7 +312,7 @@ pub struct AppState {
     pub sidebar_width: f32,
     /// Layout direction: false = top/bottom, true = left/right.
     pub horizontal_layout: bool,
-    /// UI zoom level (0.7 – 2.0). Applied via iced `scale_factor`.
+    /// UI zoom multiplier (0.5 – 2.0), applied on top of the monitor's native DPI by iced.
     pub ui_scale: f64,
     /// Auto-update progress for the banner + settings panel. Absent when the
     /// `self-update` feature is compiled out (package-manager builds).
@@ -414,9 +432,15 @@ pub(crate) fn scratch_state(data_dir: PathBuf) -> AppState {
 }
 
 impl AppState {
-    /// Design tokens of the selected theme.
+    /// Design tokens of the selected theme. A switched-on theme
+    /// extension wins over the built-in index (see
+    /// `Palette::set_extension_theme`).
     pub(crate) fn tokens(&self) -> &'static crate::ui::theme::Tokens {
-        crate::ui::theme::Tokens::for_theme(self.theme_idx)
+        if crate::ui::theme::Palette::extension_theme_id().is_some() {
+            crate::ui::theme::Palette::tokens()
+        } else {
+            crate::ui::theme::Tokens::for_theme(self.theme_idx)
+        }
     }
 
     /// A dialog, the palette or Settings covers the window and owns the
@@ -546,6 +570,161 @@ impl AppState {
         out
     }
 
+    /// All installed, enabled (respecting Safe Mode), healthy extensions that
+    /// carry `capability` (primary `kind` or `capabilities`) and whose
+    /// recorded grant matches every permission in their manifest on disk.
+    /// Sorted by id for deterministic order.
+    fn active_capability_extensions(
+        &self,
+        capability: nyawit_extensions::ExtensionKind,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        let dir = self.data_dir.join("extensions");
+        let mut active: Vec<(String, Vec<nyawit_extensions::Permission>)> = self
+            .extension_ui
+            .installed
+            .extensions()
+            .iter()
+            .filter(|record| self.extension_ui.installed.effective_enabled(&record.id))
+            .filter_map(|record| {
+                if !nyawit_extensions::check_installed_payload(&dir, record).is_healthy() {
+                    return None;
+                }
+                let manifest = nyawit_extensions::Manifest::from_path(
+                    &dir.join(&record.id).join("extension.toml"),
+                )
+                .ok()?;
+                if !manifest.has_capability(capability) {
+                    return None;
+                }
+                let mut declared = manifest.permissions.clone();
+                let mut granted = record.granted_permissions.clone();
+                declared.sort();
+                granted.sort();
+                if granted != declared {
+                    return None;
+                }
+                Some((record.id.clone(), granted))
+            })
+            .collect();
+        active.sort_by(|a, b| a.0.cmp(&b.0));
+        active
+    }
+
+    /// All active `auth`-capable extensions.
+    pub(crate) fn active_auth_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Auth)
+    }
+
+    /// All active `dynamic-variable`-capable extensions.
+    pub(crate) fn active_dynamic_var_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::DynamicVariable)
+    }
+
+    /// All active `codegen`-capable extensions.
+    pub(crate) fn active_codegen_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Codegen)
+    }
+
+    /// All active `transform`-capable extensions.
+    pub(crate) fn active_transform_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Transform)
+    }
+
+    /// All active `importer`-capable extensions.
+    pub(crate) fn active_importer_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Importer)
+    }
+
+    /// All active `exporter`-capable extensions.
+    pub(crate) fn active_exporter_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Exporter)
+    }
+
+    /// All active `integration`-capable extensions.
+    pub(crate) fn active_integration_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Integration)
+    }
+
+    /// All active `ui`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_ui_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Ui)
+    }
+
+    /// All active `protocol`-capable extensions.
+    pub(crate) fn active_protocol_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Protocol)
+    }
+
+    /// All active `component`-capable extensions.
+    #[allow(dead_code)]
+    pub(crate) fn active_component_extensions(
+        &self,
+    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+        self.active_capability_extensions(nyawit_extensions::ExtensionKind::Component)
+    }
+
+    /// Display pairs `(id, name)` for active `importer` extensions in the Import dialog.
+    pub(crate) fn active_importer_choices(&self) -> Vec<(String, String)> {
+        self.active_importer_extensions()
+            .into_iter()
+            .map(|(id, _)| {
+                let name = self
+                    .extension_ui
+                    .installed(&id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                (id, name)
+            })
+            .collect()
+    }
+
+    /// Display pairs `(id, name)` for active `exporter` extensions in the Export dialog.
+    pub(crate) fn active_exporter_choices(&self) -> Vec<(String, String)> {
+        self.active_exporter_extensions()
+            .into_iter()
+            .map(|(id, _)| {
+                let name = self
+                    .extension_ui
+                    .installed(&id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                (id, name)
+            })
+            .collect()
+    }
+
+    /// Display labels (`"{name} (ext)"`) paired with extension ids for active
+    /// `codegen` extensions in the Generate Code picker.
+    pub(crate) fn active_codegen_choices(&self) -> Vec<(String, String)> {
+        self.active_codegen_extensions()
+            .into_iter()
+            .map(|(id, _)| {
+                let name = self
+                    .extension_ui
+                    .installed(&id)
+                    .map_or_else(|| id.clone(), |r| r.name.clone());
+                (id, format!("{name} (ext)"))
+            })
+            .collect()
+    }
+
     /// The folder a tab's saved request lives in, if it is saved.
     pub(crate) fn tab_group_id(&self, tab: &crate::state::tabs::RequestTabState) -> Option<String> {
         let (collection_id, request_id) = tab.saved_as.as_ref()?;
@@ -562,13 +741,28 @@ impl AppState {
         collection_id: Option<&str>,
         group_id: Option<&str>,
     ) -> Option<crate::domain::environment::AppEnvironment> {
-        use crate::domain::environment::{global_environment, merged_variables_scoped};
+        use crate::domain::environment::{
+            global_environment, merged_variables_scoped_with_secrets,
+        };
         let global = global_environment(&self.environments).cloned();
         let mut variables = collection_id
             .and_then(|id| self.collections.iter().find(|c| c.id == id))
             .map_or_else(Default::default, |c| c.variables.clone());
         let defaults = self.defaults_for(collection_id, group_id);
         variables.extend(defaults.variables);
+        // Collection/folder secrets fold into the same layer, but
+        // their names go to the merge too, so the merged view marks
+        // them secret at the source (see
+        // `merged_variables_scoped_with_secrets`) instead of
+        // presenting them as ordinary variables.
+        let secret_names: std::collections::BTreeSet<String> = defaults
+            .secret_variables
+            .iter()
+            .filter(|(name, value)| {
+                !value.is_empty() && !defaults.disabled_variables.contains(*name)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
         variables.extend(
             defaults
                 .secret_variables
@@ -579,8 +773,30 @@ impl AppState {
             variables.remove(name);
         }
         let scoped = self.collection_folder_envs(collection_id);
-        merged_variables_scoped(&variables, global.as_ref(), &scoped, self.active_env())
-            .map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
+        let merged = merged_variables_scoped_with_secrets(
+            &variables,
+            &secret_names,
+            global.as_ref(),
+            &scoped,
+            self.active_env(),
+        );
+        // `process.env.*` resolves (and is marked secret) even when
+        // no other layer defines anything.
+        let merged = match merged {
+            Some(env) => Some(env),
+            None if !self.process_env.is_empty() => {
+                Some(crate::domain::environment::AppEnvironment {
+                    id: String::new(),
+                    name: "Merged".to_owned(),
+                    variables: Default::default(),
+                    is_active: false,
+                    var_meta: Default::default(),
+                    extends: None,
+                })
+            }
+            None => None,
+        };
+        merged.map(|env| crate::domain::environment::with_process_env(&env, &self.process_env))
     }
 
     /// Resolution view for a request of `collection_id`: workspace
@@ -618,12 +834,20 @@ impl AppState {
                 let defaults = self.defaults_for(collection_id, group_id.as_deref());
                 merged_collection = collection.clone();
                 merged_collection.variables.extend(defaults.variables);
-                merged_collection.variables.extend(
-                    defaults
-                        .secret_variables
-                        .into_iter()
-                        .filter(|(_, v)| !v.is_empty()),
-                );
+                // Keep the secret names beside the folded values so
+                // `settings_from_layers` marks them secret, exactly
+                // as the send merge does.
+                merged_collection.defaults.secret_variables = defaults
+                    .secret_variables
+                    .iter()
+                    .filter(|(name, value)| {
+                        !value.is_empty() && !defaults.disabled_variables.contains(*name)
+                    })
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect();
+                merged_collection
+                    .variables
+                    .extend(merged_collection.defaults.secret_variables.clone());
                 for name in &defaults.disabled_variables {
                     merged_collection.variables.remove(name);
                 }

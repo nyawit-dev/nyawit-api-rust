@@ -8,6 +8,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod args;
+mod extensions;
 mod git;
 mod mcp;
 mod report;
@@ -308,6 +309,16 @@ fn run(options: &RunOptions) -> Result<usize, String> {
         engine: Engine::new(),
     };
     let mut env = loaded_env;
+    let data_dir = options.data_dir.clone().unwrap_or_else(|| {
+        dirs::data_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("nyawit")
+    });
+    let cli_exts = extensions::CliExtensions::load(
+        &data_dir,
+        options.extensions_dir.as_deref(),
+        options.safe_mode,
+    );
     let mut out = io::stdout().lock();
     let mut outcomes = Vec::with_capacity(requests.len() * rows.len());
     let mut collection_vars_by_id: std::collections::HashMap<String, Vec<(String, String)>> =
@@ -367,7 +378,34 @@ fn run(options: &RunOptions) -> Result<usize, String> {
                 .get(&saved.collection_id)
                 .cloned()
                 .unwrap_or_else(|| initial_vars.clone());
-            let request = Request::from((*saved).clone());
+            let mut request = Request::from((*saved).clone());
+            if let Err(error) = cli_exts.prepare_request(&mut request, &env) {
+                let outcome = Outcome {
+                    iteration,
+                    name: saved.name.clone(),
+                    method: request.method.as_str().to_owned(),
+                    url: request.url.clone(),
+                    status: 0,
+                    duration_ms: 0,
+                    attempts: 0,
+                    size: 0,
+                    tests: Vec::new(),
+                    assertions: Vec::new(),
+                    skipped: false,
+                    passed: false,
+                    error: Some(error),
+                    contract_violations: Vec::new(),
+                };
+                if !options.json {
+                    report::line(&mut out, &outcome).map_err(output_error)?;
+                }
+                outcomes.push(outcome);
+                if options.bail {
+                    break 'iterations;
+                }
+                at = cursor.advance(index, &Default::default()).unwrap_or(None);
+                continue;
+            }
             let scopes = VarScopes {
                 collection: collection_vars.clone(),
                 ..VarScopes::default()

@@ -168,6 +168,15 @@ fn boot_result() -> &'static std::sync::Mutex<Option<LoadedWorkspace>> {
     RESULT.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+/// Whether `--safe-mode` was passed on the command line (starts
+/// with third-party extensions suspended without erasing their
+/// saved switches).
+pub(crate) fn cli_safe_mode() -> bool {
+    static SAFE_MODE: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::args().any(|arg| arg == "--safe-mode"));
+    *SAFE_MODE
+}
+
 pub(crate) fn take_boot_result() -> Option<LoadedWorkspace> {
     boot_result().lock().expect("boot result lock").take()
 }
@@ -212,6 +221,8 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
     } else {
         Task::none()
     };
+    #[cfg(not(test))]
+    nyawit_extensions::CrashGuard::new(&state.data_dir).mark_healthy();
     Task::batch([
         git_refresh,
         update_check,
@@ -221,6 +232,21 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
         crate::app::update::git_branch_task(state),
         crate::app::update::git_default_identity_task(),
         frame_task,
+        super::win32_dpi::install_task(),
+        crate::app::update::extensions_cleanup_task(state),
+        crate::app::update::extensions_defaults_task(state),
+        // Periodic extension auto-update check (due-interval,
+        // pin, safe mode and permissions honoured in the handler).
+        crate::app::update::extensions_auto_update_task(state),
+        // Refresh a cached catalog right away if the session reopened
+        // straight onto the Extensions panel.
+        if state.sidebar.panel == crate::message::SidebarPanel::Extensions {
+            Task::done(Message::Sidebar(
+                crate::message::SidebarMsg::ExtensionCatalogRefreshAsked,
+            ))
+        } else {
+            Task::none()
+        },
     ])
 }
 
@@ -1638,6 +1664,9 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         mcp_hosts_drafts: std::collections::HashMap::new(),
         mcp_server_url: None,
         mcp_agent: None,
+        extension_enabled: std::collections::BTreeMap::new(),
+        extension_grants: std::collections::BTreeMap::new(),
+        extension_ui: Default::default(),
         export_dialog_collection: None,
         runner_dialog: None,
         save_dialog: None,

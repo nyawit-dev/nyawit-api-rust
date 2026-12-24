@@ -152,11 +152,32 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         .iter()
         .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.clone()))
         .collect();
+    let ext_dir = state.data_dir.join("extensions");
+    let mut ext_commands = Vec::new();
+    for record in state.extension_ui.installed.extensions() {
+        if !state.extension_ui.installed.effective_enabled(&record.id) {
+            continue;
+        }
+        if let Ok(manifest) =
+            nyawit_extensions::Manifest::from_path(&ext_dir.join(&record.id).join("extension.toml"))
+        {
+            for cmd in manifest.commands {
+                ext_commands.push(search::OwnedExtCommand {
+                    extension_id: record.id.clone(),
+                    extension_name: record.name.clone(),
+                    command_id: cmd.id,
+                    title: cmd.title,
+                    category: cmd.category,
+                });
+            }
+        }
+    }
     OwnedCorpus {
         tabs,
         open,
         requests,
         history: state.history.clone(),
+        ext_commands,
     }
 }
 
@@ -210,6 +231,15 @@ fn message_for(state: &AppState, target: Target) -> Option<Message> {
         Target::Request(id) => Message::Sidebar(SidebarMsg::RequestOpened(id)),
         Target::History(id) => Message::Sidebar(SidebarMsg::HistoryEntryOpened(id)),
         Target::Command(index) => (COMMANDS[index].action)(),
+        Target::ExtensionCommand {
+            extension_id,
+            command_id,
+            title,
+        } => Message::Sidebar(SidebarMsg::ExtensionCommandTriggered {
+            extension_id,
+            command_id,
+            title,
+        }),
     })
 }
 

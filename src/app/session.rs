@@ -103,6 +103,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         favorite_requests: sorted_keys(&state.productivity.favorites),
         pinned_requests: sorted_keys(&state.productivity.pinned),
         request_chain: state.productivity.chain.clone(),
+        extension_enabled: state.extension_enabled.clone(),
+        extension_grants: state.extension_grants.clone(),
+        extension_ui: state.extension_ui.clone(),
     }
 }
 
@@ -120,6 +123,64 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.productivity.favorites = sess.favorite_requests.iter().cloned().collect();
     state.productivity.pinned = sess.pinned_requests.iter().cloned().collect();
     state.productivity.chain.clone_from(&sess.request_chain);
+    // Only ids the catalog knows, under their current manifest ids: a
+    // hand-edited session (or one from a build with other built-ins)
+    // must not resurrect switches for extensions this build does not
+    // list, and a legacy pre-catalog id keeps the user's choice under
+    // its manifest id. A `false` override for a default extension is
+    // also kept: it is the tombstone of a default the user
+    // uninstalled, so restoring from disk never resurrects it.
+    state.extension_enabled = sess
+        .extension_enabled
+        .iter()
+        .filter_map(|(id, on)| {
+            let current = crate::ui::sidebar::extensions::canonical_id(id)?;
+            let actionable =
+                crate::ui::sidebar::extensions::builtin(&current).is_some_and(|ext| ext.actionable);
+            let tombstone =
+                !*on && nyawit_extensions::DEFAULT_EXTENSION_IDS.contains(&current.as_str());
+            (actionable || tombstone).then_some((current, *on))
+        })
+        .collect();
+    // Grants restore under the same rules. A grant whose set no
+    // longer matches the manifest is kept as recorded — `is_enabled`
+    // reads the switch off and the card asks for re-approval —
+    // rather than silently rewritten to today's set.
+    state.extension_grants = sess
+        .extension_grants
+        .iter()
+        .filter_map(|(id, granted)| {
+            let current = crate::ui::sidebar::extensions::canonical_id(id)?;
+            let ext = crate::ui::sidebar::extensions::builtin(&current)?;
+            ext.actionable.then_some((current, granted.clone()))
+        })
+        .collect();
+    // Stores and marketplace installs, repaired the same way the
+    // switches above are: the official store always exists
+    // unmodified and a custom store cannot forge being official,
+    // but an installed record is never dropped just because the
+    // current catalog no longer lists its extension or version.
+    state.extension_ui = sess.extension_ui.clone().sanitized();
+    // Safe mode is CLI-only (`--safe-mode`) — never sticky across normal launches.
+    if crate::app::boot::cli_safe_mode() {
+        state.extension_ui.installed.enter_safe_mode();
+        log::info!("starting in extensions safe mode (--safe-mode)");
+    } else {
+        state.extension_ui.installed.exit_safe_mode();
+    }
+    if state.extension_ui.installed.safe_mode() {
+        let auth_record = state
+            .extension_ui
+            .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+            .cloned();
+        crate::ui::sidebar::extensions::sync_example_auth_maps(
+            &mut state.extension_enabled,
+            &mut state.extension_grants,
+            auth_record.as_ref(),
+            true,
+            true,
+        );
+    }
     state.theme_idx = sess.theme_idx;
     crate::ui::theme::Palette::set_theme_idx(sess.theme_idx);
     state.sidebar.panel = parse_sidebar_panel(&sess.sidebar_panel);
@@ -189,6 +250,10 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // in the saved language; sessions from before the locale normalize
     // to English, as they were shown.
     crate::i18n::set_locale(&crate::state::session::normalize_locale(&sess.locale));
+    // Enabled theme/icon extensions paint from the first frame,
+    // like the built-in theme index above; with none enabled
+    // this also clears any override a previous workspace left.
+    let _ = crate::app::update::apply_data_extensions(state, None);
 }
 
 fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
@@ -197,6 +262,7 @@ fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {
         "History" => SidebarPanel::History,
         "Environments" => SidebarPanel::Environments,
         "Git" => SidebarPanel::Git,
+        "Extensions" => SidebarPanel::Extensions,
         _ => SidebarPanel::Collections,
     }
 }
@@ -312,6 +378,19 @@ mod round_trip_tests {
             &mut state,
             Message::Settings(SettingsMsg::LocaleChanged("id".into())),
         );
+        // As a session saved by the pre-catalog build left them: the
+        // sample on (with its approved permission set) and a theme
+        // off, under the legacy ids. Restore must carry the sample's
+        // choice and grant to its manifest id and drop the
+        // not-yet-connected theme's.
+        state.extension_enabled.insert("example-auth".into(), true);
+        state.extension_grants.insert(
+            "example-auth".into(),
+            vec!["auth.sign".into(), "variables.read".into()],
+        );
+        state
+            .extension_enabled
+            .insert("hutan-malam-theme".into(), false);
         state.global_pre_request_editor =
             iced::widget::text_editor::Content::with_text("set(\"a\", 1)");
         state.global_test_editor = iced::widget::text_editor::Content::with_text("assert(true)");
@@ -334,7 +413,23 @@ mod round_trip_tests {
 
         // What a manual save / window close does.
         persist_session(&mut state);
-        let expected = session_from_state(&state);
+        let mut expected = session_from_state(&state);
+        // Restore canonicalises the legacy extension ids (asserted
+        // below), so the saved-again settings carry the manifest
+        // id and no data-pack choice — that, not the legacy
+        // spelling, is what must not drift.
+        expected.extension_enabled.clear();
+        expected
+            .extension_enabled
+            .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true);
+        expected
+            .extension_enabled
+            .insert("dev.nyawit.theme-hutan".to_owned(), false);
+        expected.extension_grants.clear();
+        expected.extension_grants.insert(
+            nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
+            vec!["auth.sign".to_owned(), "variables.read".to_owned()],
+        );
         drop(state);
 
         let restored = crate::app::boot::load(dir.path().to_path_buf());
@@ -416,6 +511,26 @@ mod round_trip_tests {
             "the saved locale is live again after the restart (restore_settings)"
         );
         assert_eq!(session_from_state(&restored).locale, "id");
+        assert_eq!(
+            restored
+                .extension_enabled
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&true),
+            "the sample auth extension, switched on under its legacy id, \
+             survives a restart under its manifest id"
+        );
+        assert_eq!(
+            restored
+                .extension_grants
+                .get(nyawit_extensions::EXAMPLE_AUTH_ID),
+            Some(&vec!["auth.sign".to_owned(), "variables.read".to_owned()]),
+            "and its approved permission set survives with it"
+        );
+        assert_eq!(
+            restored.extension_enabled.get("dev.nyawit.theme-hutan"),
+            Some(&false),
+            "a default's off choice survives as its uninstall tombstone"
+        );
 
         // And nothing else drifts: a restored state saves the same settings.
         let again = session_from_state(&restored);

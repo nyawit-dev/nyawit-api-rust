@@ -1,6 +1,7 @@
 mod collection_menu;
 mod delete;
 mod environments;
+mod extensions;
 mod folder_dialog;
 mod history;
 mod tree;
@@ -14,6 +15,10 @@ use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 pub(in crate::app) use collection_menu::refresh_collection_files;
 pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use environments::save as save_environment;
+pub(crate) use extensions::apply_data_extensions;
+pub(crate) use extensions::auto_update_task as extensions_auto_update_task;
+pub(crate) use extensions::cleanup_task as extensions_cleanup_task;
+pub(crate) use extensions::defaults_task as extensions_defaults_task;
 pub(in crate::app) use tree::finish_rename;
 pub(super) use tree::{NEW_COLLECTION, new_collection};
 
@@ -34,6 +39,53 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             }
         }
         SidebarMsg::HistoryQueryChanged(query) => state.sidebar.history_query = query,
+        SidebarMsg::ExtensionQueryChanged(query) => state.sidebar.extension_query = query,
+        SidebarMsg::ExtensionSelected(_)
+        | SidebarMsg::ExtensionToggled(_)
+        | SidebarMsg::ExtensionTabChanged(_)
+        | SidebarMsg::ExtensionVersionChosen(..)
+        | SidebarMsg::ExtensionInstallAsked(_)
+        | SidebarMsg::ExtensionUpdateAsked(_)
+        | SidebarMsg::ExtensionUninstallAsked(_)
+        | SidebarMsg::ExtensionConfirmConfirmed
+        | SidebarMsg::ExtensionConfirmCancelled
+        | SidebarMsg::ExtensionPinToggled(_)
+        | SidebarMsg::ExtensionRollback(_)
+        | SidebarMsg::ExtensionStoreNameChanged(_)
+        | SidebarMsg::ExtensionStoreUrlChanged(_)
+        | SidebarMsg::ExtensionStorePinnedKeyChanged(_)
+        | SidebarMsg::ExtensionChannelChanged(_)
+        | SidebarMsg::ExtensionSettingChanged { .. }
+        | SidebarMsg::ExtensionRequestAuthChanged { .. }
+        | SidebarMsg::ExtensionAllowlistChanged { .. }
+        | SidebarMsg::ExtensionAllowedCollectionsChanged { .. }
+        | SidebarMsg::ExtensionLocalPollTick
+        | SidebarMsg::ExtensionStoreAdded
+        | SidebarMsg::ExtensionStoreRemoveAsked(_)
+        | SidebarMsg::ExtensionStoreToggled(_)
+        | SidebarMsg::ExtensionDetailClosed
+        | SidebarMsg::ExtensionNoticeDismissed
+        | SidebarMsg::ExtensionStoreCatalogsReady(_)
+        | SidebarMsg::ExtensionLocalPathChanged(_)
+        | SidebarMsg::ExtensionLocalPickAsked
+        | SidebarMsg::ExtensionLocalFolderPicked(_)
+        | SidebarMsg::ExtensionLocalInstallAsked
+        | SidebarMsg::ExtensionDefaultsReady(_)
+        | SidebarMsg::ExtensionDownloadReady(_)
+        | SidebarMsg::ExtensionSafeModeToggled
+        | SidebarMsg::ExtensionRepairAsked(_)
+        | SidebarMsg::ExtensionAutoUpdateTick
+        | SidebarMsg::ExtensionCatalogRefreshAsked
+        | SidebarMsg::ExtensionUiOpen { .. }
+        | SidebarMsg::ExtensionWorkspaceViewOpen { .. }
+        | SidebarMsg::ExtensionWorkspaceViewClosed
+        | SidebarMsg::ExtensionUiEvent { .. }
+        | SidebarMsg::ExtensionUiLoaded(_)
+        | SidebarMsg::ExtensionReportBug(_)
+        | SidebarMsg::ExtensionCommandTriggered { .. }
+        | SidebarMsg::ExtensionNoticeSet(_)
+        | SidebarMsg::ExtensionAutoUpdateCatalogReady(_)
+        | SidebarMsg::ExtensionMaintenanceReady(_) => return extensions::handle(state, msg),
         SidebarMsg::HistoryEntryDeleted(id) => history::delete(state, &id),
         SidebarMsg::HistoryPruned(days) => history::prune(state, days),
         SidebarMsg::DeleteAsked(_)
@@ -142,6 +194,7 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     }
     let refresh_git = panel == SidebarPanel::Git;
     let environments = panel == SidebarPanel::Environments;
+    let extensions_panel = panel == SidebarPanel::Extensions;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
     if environments {
@@ -151,6 +204,8 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     }
     if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
+    } else if extensions_panel {
+        extensions::fetch_catalog_task(state)
     } else {
         Task::none()
     }

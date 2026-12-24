@@ -132,6 +132,36 @@ pub enum FolderDialogMsg {
     Closed,
 }
 
+/// A failed extension download/install, with the record state
+/// needed to undo the record the confirmed plan applied before
+/// the download started: `applied` is that record as applied,
+/// `previous` the snapshot from before it (`None` for a fresh
+/// install, whose record is removed again), and
+/// `previous_enabled_override` the session switch override the
+/// confirm cleared (an uninstall tombstone), restored as-is.
+#[derive(Debug, Clone)]
+pub struct ExtensionDownloadFailure {
+    /// The extension whose download/install failed.
+    pub id: String,
+    /// Display name for the panel notice.
+    pub name: String,
+    /// Why it failed, fit to show.
+    pub error: String,
+    /// The record as applied by the confirmed plan.
+    pub applied: nyawit_extensions::InstalledExtension,
+    /// The record before the plan was applied, if any.
+    pub previous: Option<Box<nyawit_extensions::InstalledExtension>>,
+    /// Session switch override from before the confirm.
+    pub previous_enabled_override: Option<bool>,
+}
+
+/// Default extensions as delivered to the panel: the registry
+/// catalog they came with (when fetched) and their manifests.
+pub type ExtensionDefaults = (
+    Option<nyawit_extensions::Catalog>,
+    Vec<nyawit_extensions::Manifest>,
+);
+
 #[derive(Debug, Clone)]
 pub enum SidebarMsg {
     PanelSelected(SidebarPanel),
@@ -322,6 +352,160 @@ pub enum SidebarMsg {
     ClearHistory,
     /// The History panel's search text.
     HistoryQueryChanged(String),
+    /// The Extensions panel's search text.
+    ExtensionQueryChanged(String),
+    /// Open this extension's detail in the main area (VS Code style).
+    ExtensionSelected(String),
+    /// Switch an extension (installed record, or the built-in
+    /// example-auth entry before it is installed) on or off;
+    /// recorded in the session.
+    ExtensionToggled(String),
+    /// Show this Extensions panel section (Installed/Marketplace/Stores).
+    ExtensionTabChanged(crate::ui::sidebar::extensions::ExtTab),
+    /// Choose which version of a marketplace extension to install
+    /// (extension id, version), before installing.
+    ExtensionVersionChosen(String, nyawit_extensions::Version),
+    /// Close the extension detail in the main area.
+    ExtensionDetailClosed,
+    /// Ask to install this marketplace extension at the chosen
+    /// version; opens the permission approval in its detail.
+    ExtensionInstallAsked(String),
+    /// Ask to update this installed extension; opens the approval
+    /// for the new version's permission set.
+    ExtensionUpdateAsked(String),
+    /// Ask to uninstall this marketplace extension (built-ins can
+    /// only be disabled, never uninstalled).
+    ExtensionUninstallAsked(String),
+    /// Confirm the pending install/update/uninstall/store removal.
+    ExtensionConfirmConfirmed,
+    /// Cancel the pending confirmation; nothing changes.
+    ExtensionConfirmCancelled,
+    /// Pin/unpin an installed extension to its current version.
+    ExtensionPinToggled(String),
+    /// Ask to roll an installed extension back to its kept
+    /// previous version; opens the same permission approval as
+    /// install/update for the version landed on.
+    ExtensionRollback(String),
+    /// The Add Store form's name field.
+    ExtensionStoreNameChanged(String),
+    /// The Add Store form's URL field.
+    ExtensionStoreUrlChanged(String),
+    /// The Add Store form's optional pinned Ed25519 public key field.
+    ExtensionStorePinnedKeyChanged(String),
+    /// Switch marketplace release channel (`Stable` / `Beta`).
+    ExtensionChannelChanged(nyawit_extensions::ReleaseChannel),
+    /// Update one extension-contributed `[[settings]]` value (persisted in `ExtUiState`).
+    ExtensionSettingChanged {
+        extension_id: String,
+        key: String,
+        value: String,
+    },
+    /// Choose which active `auth` extension signs a request (`None` = all active,
+    /// `Some("none")` = skip extension signing, `Some(ext_id)` = only that one).
+    ExtensionRequestAuthChanged {
+        request_key: String,
+        selection: Option<String>,
+    },
+    /// Update comma-separated domain allowlist for a v0.3 `network` extension.
+    ExtensionAllowlistChanged {
+        extension_id: String,
+        raw_hosts: String,
+    },
+    /// Update comma-separated scoped collection ids for a v0.3 extension.
+    ExtensionAllowedCollectionsChanged {
+        extension_id: String,
+        raw_collections: String,
+    },
+    /// Poll a watched local dev extension folder for changes (`DevWatcher`).
+    ExtensionLocalPollTick,
+    /// Add the custom store from the form.
+    ExtensionStoreAdded,
+    /// Ask to remove this custom store (the official store stays).
+    ExtensionStoreRemoveAsked(String),
+    /// Enable/disable a store (the official store included; a
+    /// disabled store offers nothing in the marketplace).
+    ExtensionStoreToggled(String),
+    /// Dismiss the Extensions panel notice line.
+    ExtensionNoticeDismissed,
+    /// Every enabled store's catalog fetched (or failed), by
+    /// store id: successes replace the persisted cache, failures
+    /// keep the cached catalog for offline browsing.
+    ExtensionStoreCatalogsReady(Vec<(String, Result<Box<nyawit_extensions::Catalog>, String>)>),
+    /// The dev/local extension folder path field (Installed tab).
+    ExtensionLocalPathChanged(String),
+    /// Open the folder picker for a dev/local extension.
+    ExtensionLocalPickAsked,
+    /// A dev/local extension folder was picked (or the picker
+    /// was cancelled): inspect it and open the permission
+    /// approval; nothing is copied until confirmed.
+    ExtensionLocalFolderPicked(Option<std::path::PathBuf>),
+    /// Install the dev/local extension from the typed folder
+    /// path; opens the same approval as the picker path.
+    ExtensionLocalInstallAsked,
+    /// Default extensions ready: auto-downloaded on fresh install
+    /// (with the registry catalog), or restored from disk when the
+    /// packages are present but their records are missing.
+    ExtensionDefaultsReady(Result<Box<ExtensionDefaults>, String>),
+    /// One extension archive download finished: `(id, name)` on
+    /// success; on failure everything needed to roll the applied
+    /// record back automatically and show why in the panel notice.
+    ExtensionDownloadReady(Result<(String, String), Box<ExtensionDownloadFailure>>),
+    /// Toggle safe mode (CLI `--safe-mode` / test helper; never sticky in GUI).
+    #[allow(dead_code)]
+    ExtensionSafeModeToggled,
+    /// Repair/reinstall this installed extension in one click:
+    /// re-download exactly its installed version from its own
+    /// store. Opens the permission approval instead when the
+    /// release now declares permissions not yet granted.
+    ExtensionRepairAsked(String),
+    /// Periodic automatic extension update check (boot + hourly
+    /// tick; the handler applies the core due-interval, pin, safe
+    /// mode and permission rules).
+    ExtensionAutoUpdateTick,
+    /// Force-refresh every enabled store's catalog from the network.
+    ExtensionCatalogRefreshAsked,
+    /// Open or refresh a declarative `ui` extension's panel (`render-view`).
+    ExtensionUiOpen {
+        extension_id: String,
+        view_id: String,
+    },
+    /// Open a declarative `ui` extension view as a standalone panel in the
+    /// main workspace area.
+    ExtensionWorkspaceViewOpen {
+        extension_id: String,
+        view_id: String,
+        title: String,
+    },
+    /// Close the standalone workspace UI extension panel.
+    ExtensionWorkspaceViewClosed,
+    /// Button action emitted by a rendered declarative `UiTree` (`on-ui-event`).
+    ExtensionUiEvent {
+        extension_id: String,
+        view_id: String,
+        action_id: String,
+    },
+    /// Result of `render-view` or `on-ui-event` from a background WASM call.
+    ExtensionUiLoaded(Result<(String, String, nyawit_extensions::UiTree), String>),
+    /// Open a pre-filled bug report issue URL for an extension (id, version, logs).
+    ExtensionReportBug(String),
+    /// Run a static command contributed by an extension via `[[commands]]`.
+    ExtensionCommandTriggered {
+        extension_id: String,
+        command_id: String,
+        title: String,
+    },
+    /// Set a one-line notice in the Extensions panel (e.g. from async v0.3 actions).
+    ExtensionNoticeSet(String),
+    /// The catalog fetched for an automatic update check (or the
+    /// failure, which stays silent outside the panel: offline is
+    /// not an event).
+    ExtensionAutoUpdateCatalogReady(Result<Box<nyawit_extensions::Catalog>, String>),
+    /// A repair or automatic-update download finished and its
+    /// payload is on disk: `(id, name, verb)` where verb is the
+    /// past-tense wording ("repaired" / "updated to vX"). The
+    /// record is applied only now, after the verified download.
+    /// `Err` is `(id, failure)` to show in the panel and outside it.
+    ExtensionMaintenanceReady(Result<(String, String, String), (String, String)>),
     /// Delete the one history entry with this id.
     HistoryEntryDeleted(String),
     /// Delete history entries older than this many days.
@@ -496,6 +680,7 @@ pub enum SidebarPanel {
     History,
     Environments,
     Git,
+    Extensions,
 }
 
 // ── Request ───────────────────────────────────────────────────────────────────
@@ -1606,6 +1791,13 @@ pub enum ImportMsg {
     ProjectFolderPicked(Option<std::path::PathBuf>),
     /// Export dialog: the collection as a Nyawit project folder.
     ExportCollectionProject(String),
+    /// Import dialog: import a collection file through an active `importer` extension.
+    ImportWithExtension(String),
+    /// Export dialog: export a collection through an active `exporter` extension.
+    ExportWithExtension {
+        collection_id: String,
+        extension_id: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1841,6 +2033,16 @@ pub enum SettingsMsg {
     PageSelected(crate::ui::settings::Page),
     Closed,
     ThemeChanged(usize),
+    /// Select a specific theme variant contributed by an enabled `theme` extension.
+    ExtensionThemeSelected {
+        extension_id: String,
+        path: String,
+    },
+    /// Select an icon theme variant contributed by an enabled `icons` extension (`None` = built-in).
+    ExtensionIconsSelected(Option<(String, String)>),
+    /// Select a component style token pack (`components.json`) contributed by an
+    /// enabled `component` extension (`None` = built-in metrics).
+    ExtensionComponentStyleSelected(Option<(String, String)>),
     LayoutDirectionToggled,
     /// Postman's "always open request in new tab": a sidebar click
     /// opens a second tab instead of focusing the open one.

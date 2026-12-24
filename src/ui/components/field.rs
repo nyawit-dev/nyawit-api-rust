@@ -15,16 +15,21 @@ pub fn field(t: &Tokens, status: Status) -> Style {
 
 /// A standalone field on `surface` (dialog inputs sit on raised).
 pub fn field_on(t: &Tokens, status: Status, surface: Surface) -> Style {
+    let overrides = crate::ui::components::style_override::active();
+    let engaged = !matches!(status, Status::Active | Status::Disabled);
+    let border_color = if engaged {
+        field_border(t, surface, true)
+    } else {
+        overrides
+            .border_color
+            .unwrap_or_else(|| field_border(t, surface, false))
+    };
     Style {
-        background: Background::Color(t.surface),
+        background: Background::Color(overrides.input_bg.unwrap_or(t.surface)),
         border: Border {
-            color: field_border(
-                t,
-                surface,
-                !matches!(status, Status::Active | Status::Disabled),
-            ),
-            width: 1.0,
-            radius: RADIUS_SM.into(),
+            color: border_color,
+            width: overrides.border_width.unwrap_or(1.0),
+            radius: overrides.input_radius.unwrap_or(RADIUS_SM).into(),
         },
         icon: t.text_muted,
         placeholder: t.text_subtle,

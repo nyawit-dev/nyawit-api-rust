@@ -118,6 +118,7 @@ pub const MOD_KEY: &str = if cfg!(target_os = "macos") {
 
 static THEME_IDX: AtomicUsize = AtomicUsize::new(0);
 
+#[derive(Clone, Copy)]
 pub struct ThemeSpec {
     pub name: &'static str,
     pub dark: bool,
@@ -751,9 +752,141 @@ fn readable(fg: Color, bg: Color, min: f32) -> Color {
     c
 }
 
+/// A theme extension's payload resolved into this module's own
+/// shapes, leaked once per distinct payload (see
+/// [`Palette::set_extension_theme`]) so every surface that holds
+/// `&'static Tokens` keeps working unchanged.
+struct ExtensionTheme {
+    id: String,
+    spec: ThemeSpec,
+    tokens: Tokens,
+    iced: iced::Theme,
+}
+
+/// The active theme extension, when one is switched on. It wins
+/// over `THEME_IDX` everywhere [`Palette`] is read; the built-in
+/// index stays recorded underneath, so switching the extension
+/// off returns to exactly the theme the user had picked.
+static EXTENSION_THEME: std::sync::RwLock<Option<&'static ExtensionTheme>> =
+    std::sync::RwLock::new(None);
+
+/// Build a [`ThemeSpec`] from a theme extension's payload: the
+/// payload's roles override the built-in dark/light base, and the
+/// roles a pack does not carry (borders, hover, chrome, method
+/// colours) are derived from the ones it does.
+fn spec_from_payload(name: &'static str, payload: &nyawit_extensions::ThemePayload) -> ThemeSpec {
+    let base = THEMES
+        .iter()
+        .find(|spec| spec.name == if payload.dark { "Hutan Malam" } else { "Light" })
+        .copied()
+        .unwrap_or(THEMES[0]);
+    let color = |role: &str, fallback: Color| {
+        payload
+            .color(role)
+            .map_or(fallback, |(r, g, b)| Color::from_rgb8(r, g, b))
+    };
+    let background = color("background", base.background);
+    let surface = color("surface", base.surface);
+    let variant = color("surface_variant", base.surface_high);
+    let text = color("text", base.text);
+    let text_muted = color("text_muted", base.text_muted);
+    let mut status = base.status;
+    status.success = color("success", status.success);
+    status.warning = color("warning", status.warning);
+    status.error = color("error", status.error);
+    ThemeSpec {
+        name,
+        dark: payload.dark,
+        background,
+        surface,
+        surface_high: variant,
+        surface_raised: mix(variant, text, 0.10),
+        row_odd: mix(background, surface, 0.5),
+        border: mix(variant, text, 0.28),
+        border_subtle: mix(variant, text, 0.14),
+        text,
+        text_muted,
+        text_subtle: mix(text_muted, background, 0.35),
+        accent: color("primary", base.accent),
+        hover: mix(surface, text, 0.06),
+        chrome: if payload.dark {
+            mix(background, Color::BLACK, 0.35)
+        } else {
+            mix(background, text, 0.06)
+        },
+        methods: base.methods,
+        status,
+        accent_text: None,
+    }
+}
+
 pub struct Palette;
 
 impl Palette {
+    /// Switch a theme extension on: its payload becomes the
+    /// active theme on every surface (state tokens, the global
+    /// palette, the iced theme, editor sync). Distinct payloads
+    /// are cached leaked — a theme pack is a few hundred bytes
+    /// and toggling must not leak per click.
+    pub fn set_extension_theme(id: &str, name: &str, payload: &nyawit_extensions::ThemePayload) {
+        static CACHE: std::sync::LazyLock<
+            std::sync::Mutex<std::collections::HashMap<String, &'static ExtensionTheme>>,
+        > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let key = format!("{id}\n{name}\n{}\n{:?}", payload.dark, payload.colors);
+        let theme = {
+            let mut cache = CACHE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(theme) = cache.get(&key) {
+                *theme
+            } else {
+                let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+                let spec = spec_from_payload(name, payload);
+                let tokens = Tokens::from_spec(&spec);
+                let theme: &'static ExtensionTheme = Box::leak(Box::new(ExtensionTheme {
+                    id: id.to_owned(),
+                    spec,
+                    tokens,
+                    iced: iced::Theme::custom(
+                        name,
+                        iced::theme::Palette {
+                            background: tokens.canvas,
+                            text: tokens.text,
+                            primary: tokens.accent,
+                            success: tokens.status.success,
+                            warning: tokens.status.warning,
+                            danger: tokens.status.error,
+                        },
+                    ),
+                }));
+                cache.insert(key, theme);
+                theme
+            }
+        };
+        *EXTENSION_THEME
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(theme);
+    }
+
+    /// Switch the theme extension off, returning to the built-in
+    /// theme at `THEME_IDX`.
+    pub fn clear_extension_theme() {
+        *EXTENSION_THEME
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// The active theme extension's id, when one is switched on.
+    pub fn extension_theme_id() -> Option<String> {
+        Self::extension_theme().map(|theme| theme.id.clone())
+    }
+
+    fn extension_theme() -> Option<&'static ExtensionTheme> {
+        *EXTENSION_THEME
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn set_theme_idx(idx: usize) {
         THEME_IDX.store(idx.min(THEMES.len() - 1), Ordering::Relaxed);
     }
@@ -761,13 +894,20 @@ impl Palette {
         THEME_IDX.load(Ordering::Relaxed)
     }
     fn current() -> &'static ThemeSpec {
-        &THEMES[Self::theme_idx()]
+        match Self::extension_theme() {
+            Some(theme) => &theme.spec,
+            None => &THEMES[Self::theme_idx()],
+        }
     }
 
     /// Tokens of the active theme, for style functions that are not handed
     /// any state. Views that have `AppState` should use `AppState::tokens`.
+    /// A switched-on theme extension wins over the built-in index.
     pub fn tokens() -> &'static Tokens {
-        Tokens::for_theme(Self::theme_idx())
+        match Self::extension_theme() {
+            Some(theme) => &theme.tokens,
+            None => Tokens::for_theme(Self::theme_idx()),
+        }
     }
 
     /// The active theme as an iced theme, for everything drawn with iced's
@@ -781,7 +921,8 @@ impl Palette {
     }
 
     /// The iced theme for a specific theme index, for callers that hold
-    /// the state's theme rather than the global one.
+    /// the state's theme rather than the global one. A switched-on
+    /// theme extension wins over the index, like [`Palette::tokens`].
     pub fn iced_theme_for(idx: usize) -> iced::Theme {
         static ICED_THEMES: std::sync::LazyLock<Vec<iced::Theme>> =
             std::sync::LazyLock::new(|| {
@@ -806,6 +947,9 @@ impl Palette {
                     })
                     .collect()
             });
+        if let Some(theme) = Self::extension_theme() {
+            return theme.iced.clone();
+        }
         ICED_THEMES[idx.min(THEMES.len() - 1)].clone()
     }
 
@@ -900,7 +1044,7 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 }
 
 #[cfg(test)]
-mod contrast_tests {
+pub(crate) mod contrast_tests {
     use super::*;
 
     /// A white label on a danger button, at rest and hovered over the
@@ -1124,6 +1268,46 @@ mod contrast_tests {
                 assert_eq!(t.accent_fill, spec.accent, "{}", spec.name);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) static EXTENSION_THEME_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A theme extension's payload paints every Palette surface
+    /// while it is on, and clearing it returns to the built-in
+    /// index underneath.
+    #[test]
+    fn extension_theme_payload_paints_and_clears() {
+        let _guard = EXTENSION_THEME_TEST_MUTEX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let hutan = nyawit_extensions::parse_theme(
+            br##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
+        )
+        .expect("hutan payload");
+        Palette::set_theme_idx(0);
+        Palette::set_extension_theme(nyawit_extensions::THEME_HUTAN_ID, "Hutan", &hutan);
+        assert_eq!(
+            Palette::extension_theme_id().as_deref(),
+            Some(nyawit_extensions::THEME_HUTAN_ID)
+        );
+        assert!(Palette::is_dark());
+        assert_eq!(Palette::tokens().canvas, Color::from_rgb8(0x18, 0x24, 0x1a));
+        assert_eq!(Palette::accent(), Color::from_rgb8(0x7f, 0xb0, 0x69));
+        assert_eq!(Palette::text(), Color::from_rgb8(0xe6, 0xf0, 0xe4));
+
+        let siang = nyawit_extensions::parse_theme(
+            br##"{"dark":false,"colors":{"background":"#f6f8f3","surface":"#ffffff","surface_variant":"#e7eee1","primary":"#3d7a34","text":"#1b261a","text_muted":"#5c6e5a"}}"##,
+        )
+        .expect("siang payload");
+        Palette::set_extension_theme(nyawit_extensions::THEME_SIANG_ID, "Siang", &siang);
+        assert!(!Palette::is_dark());
+        assert_eq!(Palette::tokens().canvas, Color::WHITE);
+        assert!(contrast(Palette::text(), Palette::tokens().canvas) >= 4.5);
+
+        Palette::clear_extension_theme();
+        assert_eq!(Palette::extension_theme_id(), None);
+        assert_eq!(Palette::tokens().canvas, Tokens::for_theme(0).canvas);
     }
 
     /// Row tints on raised are mixed from raised itself, so text on a
