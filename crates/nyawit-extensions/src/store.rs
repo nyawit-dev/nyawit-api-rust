@@ -50,6 +50,13 @@ pub const OFFICIAL_REGISTRY_STORE_ID: &str = "nyawit.official-store";
 /// against.
 pub const OFFICIAL_SIGNING_KEY_ID: &str = "nyawit-dev-2026";
 
+/// TEMPORARY DEV FLAG: when `false`, unsigned entries in the official
+/// catalog are still accepted (with `verified = false` and SHA-256 checksum
+/// checks intact) while new packages await official Ed25519 signing.
+/// Any entry that *does* carry a signature is still verified strictly.
+/// Flip back to `true` before cutting a public release.
+pub const REQUIRE_OFFICIAL_SIGNATURE: bool = false;
+
 /// The pinned official registry Ed25519 public key (raw 32 bytes;
 /// `apps/nyawit-api/signing-key.pub` in the registry repository,
 /// SPKI DER `302a300506032b6570032100` + these bytes). Pinned in
@@ -891,7 +898,7 @@ impl Catalog {
                     extension.id
                 )));
             }
-            extension.validate(store.is_official())?;
+            extension.validate(store.is_official() && REQUIRE_OFFICIAL_SIGNATURE)?;
         }
         Ok(())
     }
@@ -1190,10 +1197,16 @@ pub(crate) mod tests {
         let mut unsigned = catalog(&official);
         unsigned.extensions[0].verified = false;
         unsigned.extensions[0].versions[0].signature = None;
-        assert!(matches!(
-            unsigned.validate(&official),
-            Err(ExtensionError::SignatureInvalid { .. })
-        ));
+        if REQUIRE_OFFICIAL_SIGNATURE {
+            assert!(matches!(
+                unsigned.validate(&official),
+                Err(ExtensionError::SignatureInvalid { .. })
+            ));
+        } else {
+            unsigned
+                .validate(&official)
+                .expect("unsigned official entry allowed while REQUIRE_OFFICIAL_SIGNATURE is false");
+        }
 
         let custom = Store::custom("Toko Saya", "https://example.com").expect("custom");
         let mut custom_catalog = catalog(&custom);

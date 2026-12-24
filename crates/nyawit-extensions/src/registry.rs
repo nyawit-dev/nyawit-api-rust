@@ -115,7 +115,8 @@ pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
             target_apps: parse_target_apps(entry)?,
             license: entry["license"].as_str().unwrap_or_default().to_owned(),
             verified: store.is_official()
-                && entry["publisher"]["verified"].as_bool().unwrap_or(false),
+                && entry["publisher"]["verified"].as_bool().unwrap_or(false)
+                && versions.iter().all(|v| v.signature.is_some()),
             install_count: entry["installs"].as_u64(),
             versions,
         });
@@ -324,13 +325,15 @@ pub fn install_catalog_release(
     extension: &CatalogExtension,
     release: &CatalogVersion,
 ) -> Result<Manifest> {
-    crate::store::verify_official_signature(
-        &extension.id,
-        &release.version,
-        &release.checksum_sha256,
-        &extension.target_apps,
-        release.signature.as_ref(),
-    )?;
+    if crate::store::REQUIRE_OFFICIAL_SIGNATURE || release.signature.is_some() {
+        crate::store::verify_official_signature(
+            &extension.id,
+            &release.version,
+            &release.checksum_sha256,
+            &extension.target_apps,
+            release.signature.as_ref(),
+        )?;
+    }
     install_package_bytes_expected(
         extensions_dir,
         &ExpectedPackage {
@@ -379,13 +382,15 @@ pub fn download_and_install_with_trust(
         });
     }
     if plan.source.is_official_store() {
-        crate::store::verify_official_signature(
-            &plan.id,
-            &plan.version,
-            &plan.checksum_sha256,
-            &plan.target_apps,
-            plan.signature.as_ref(),
-        )?;
+        if crate::store::REQUIRE_OFFICIAL_SIGNATURE || plan.signature.is_some() {
+            crate::store::verify_official_signature(
+                &plan.id,
+                &plan.version,
+                &plan.checksum_sha256,
+                &plan.target_apps,
+                plan.signature.as_ref(),
+            )?;
+        }
     } else if let Some(pinned_key) = pinned_custom_key
         .map(str::trim)
         .filter(|k| !k.is_empty())
@@ -1084,12 +1089,15 @@ mod tests {
             install_catalog_release(&dir, &extension, &release),
             Err(ExtensionError::SignatureInvalid { .. })
         ));
-        // Unsigned official release: refused the same way.
+        // Unsigned official release: refused when strict signing is enabled,
+        // allowed (still checksum-checked) while temporarily disabled.
         release.signature = None;
-        assert!(matches!(
-            install_catalog_release(&dir, &extension, &release),
-            Err(ExtensionError::SignatureInvalid { .. })
-        ));
+        if crate::store::REQUIRE_OFFICIAL_SIGNATURE {
+            assert!(matches!(
+                install_catalog_release(&dir, &extension, &release),
+                Err(ExtensionError::SignatureInvalid { .. })
+            ));
+        }
         assert!(!dir.join("dev.nyawit.theme-hutan").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
