@@ -9,11 +9,7 @@ use super::*;
 
 /// Apply as the dialog does: snapshot the record that was
 /// shown alongside the plan, then confirm.
-fn apply(
-    ui: &mut ExtUiState,
-    plan: &InstallPlan,
-    rollback: bool,
-) -> Result<Version, ApplyRefused> {
+fn apply(ui: &mut ExtUiState, plan: &InstallPlan, rollback: bool) -> Result<Version, ApplyRefused> {
     let shown_record = ui.installed(&plan.id).cloned();
     ui.apply_confirmed(plan, rollback, shown_record.as_ref())
 }
@@ -283,9 +279,8 @@ fn installed_records_survive_catalog_changes_and_sanitizing() {
     let restored = ExtUiState {
         stores: {
             let mut stores = StoreRegistry::new();
-            let _ = stores.add_custom(
-                Store::custom("Mine", "https://example.com").expect("custom store"),
-            );
+            let _ = stores
+                .add_custom(Store::custom("Mine", "https://example.com").expect("custom store"));
             stores
         },
         catalogs: CatalogCache::new(),

@@ -120,7 +120,10 @@ mod tests {
             "eu.hooks.test"
         );
         assert!(list.validate_url("http://api.example.com/v1").is_err());
-        assert!(list.validate_url("https://user:pass@api.example.com/").is_err());
+        assert!(
+            list.validate_url("https://user:pass@api.example.com/")
+                .is_err()
+        );
         assert!(list.validate_url("https://evil.example.com/").is_err());
         assert!(list.validate_url("https://127.0.0.1/").is_err());
         assert!(list.validate_url("https://10.0.0.1/").is_err());

@@ -38,9 +38,7 @@ struct ExtUiEnvelope {
 
 impl CliExtensions {
     pub(crate) fn load(data_dir: &Path, extensions_dir: Option<&Path>, safe_mode: bool) -> Self {
-        let dir = extensions_dir
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| data_dir.join("extensions"));
+        let dir = extensions_dir.map_or_else(|| data_dir.join("extensions"), Path::to_path_buf);
         let Some(registry) = load_registry(data_dir) else {
             return Self {
                 extensions_dir: dir,
@@ -152,8 +150,8 @@ impl CliExtensions {
                         .headers
                         .retain(|h| !h.key.eq_ignore_ascii_case(&name));
                     let mut kv = KeyValue::new_empty();
-                    kv.key = name.clone();
-                    kv.value = value.clone();
+                    kv.key.clone_from(&name);
+                    kv.value.clone_from(&value);
                     request.headers.push(kv);
                     headers.push((name, value));
                 }
@@ -162,7 +160,11 @@ impl CliExtensions {
         Ok(())
     }
 
-    fn apply_dynamic_vars(&self, request: &mut Request, variables: &Variables) -> Result<(), String> {
+    fn apply_dynamic_vars(
+        &self,
+        request: &mut Request,
+        variables: &Variables,
+    ) -> Result<(), String> {
         let mut cache: std::collections::BTreeMap<String, String> =
             std::collections::BTreeMap::new();
         let mut expand = |text: &str| -> Result<String, String> {

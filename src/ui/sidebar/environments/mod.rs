@@ -61,8 +61,9 @@ pub fn compare_picker_dialog<'a>(
         })
         .collect();
     let dismiss = Message::Sidebar(SidebarMsg::EnvironmentComparePickerClosed);
-    let close = crate::ui::components::icon_button::icon_button(t, icons::close(), IconSize::Medium)
-        .on_press(dismiss.clone());
+    let close =
+        crate::ui::components::icon_button::icon_button(t, icons::close(), IconSize::Medium)
+            .on_press(dismiss.clone());
     let header = row![
         column![
             text("Compare Environment")
@@ -70,9 +71,12 @@ pub fn compare_picker_dialog<'a>(
                 .line_height(line(LINE_MD))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
-            text(format!("Select an environment to compare with \"{}\"", source.name))
-                .size(TEXT_SM)
-                .color(t.on_raised.text_muted),
+            text(format!(
+                "Select an environment to compare with \"{}\"",
+                source.name
+            ))
+            .size(TEXT_SM)
+            .color(t.on_raised.text_muted),
         ]
         .spacing(2.0)
         .width(Length::Fill),
@@ -124,9 +128,12 @@ pub fn compare_picker_dialog<'a>(
                 .style(move |_, status| menu::item_style(t, status))
                 .into()
         });
-        container(scroll::vertical(t, column(rows).spacing(2.0).width(Length::Fill)))
-            .max_height(COMPARE_LIST_MAX_HEIGHT)
-            .into()
+        container(scroll::vertical(
+            t,
+            column(rows).spacing(2.0).width(Length::Fill),
+        ))
+        .max_height(COMPARE_LIST_MAX_HEIGHT)
+        .into()
     };
     let card = container(
         column![

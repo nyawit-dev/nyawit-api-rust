@@ -469,9 +469,12 @@ fn defaults_ready(
                 .extension_ui
                 .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
                 .cloned();
-            let auth_healthy = auth_record
-                .as_ref()
-                .is_none_or(|_| !state.extension_ui.corrupt.contains_key(nyawit_extensions::EXAMPLE_AUTH_ID));
+            let auth_healthy = auth_record.as_ref().is_none_or(|_| {
+                !state
+                    .extension_ui
+                    .corrupt
+                    .contains_key(nyawit_extensions::EXAMPLE_AUTH_ID)
+            });
             ext_ui::sync_example_auth_maps(
                 &mut state.extension_enabled,
                 &mut state.extension_grants,
@@ -730,16 +733,17 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             }
         }
     }
-    let chosen_style = state
-        .extension_ui
-        .active_component_style
-        .as_ref()
-        .and_then(|(eid, epath)| {
-            available_component_styles
-                .iter()
-                .find(|(id, p, _, _)| id == eid && p == epath)
-                .cloned()
-        });
+    let chosen_style =
+        state
+            .extension_ui
+            .active_component_style
+            .as_ref()
+            .and_then(|(eid, epath)| {
+                available_component_styles
+                    .iter()
+                    .find(|(id, p, _, _)| id == eid && p == epath)
+                    .cloned()
+            });
     state.extension_ui.available_component_styles = available_component_styles;
     if let Some((id, path, _name, payload)) = chosen_style {
         state.extension_ui.active_component_style = Some((id.clone(), path));
@@ -760,7 +764,8 @@ pub(crate) fn refresh_component_slots(state: &mut AppState) {
     state.sidebar.extension_component_slots.clear();
     let active = state.active_component_extensions();
     for (id, granted) in active {
-        let Ok(manifest) = nyawit_extensions::Manifest::from_path(&dir.join(&id).join("extension.toml"))
+        let Ok(manifest) =
+            nyawit_extensions::Manifest::from_path(&dir.join(&id).join("extension.toml"))
         else {
             continue;
         };
@@ -1112,9 +1117,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             // the command through `V03Extension::run_action` with the user's
             // persisted allowlist, scoped collections, isolated storage, and
             // `[[settings]]`.
-            if let Some(task) =
-                try_run_v03_command(state, &extension_id, &command_id, &title)
-            {
+            if let Some(task) = try_run_v03_command(state, &extension_id, &command_id, &title) {
                 return task;
             }
             state.status_message = Some(format!("Extension command: {title} ({command_id})"));
@@ -1246,7 +1249,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             let url = state.sidebar.extension_store_url.clone();
             let pinned = state.sidebar.extension_store_pinned_key.clone();
             let pinned_opt = (!pinned.trim().is_empty()).then_some(pinned.as_str());
-            match state.extension_ui.add_store_with_key(&name, &url, pinned_opt) {
+            match state
+                .extension_ui
+                .add_store_with_key(&name, &url, pinned_opt)
+            {
                 Ok(_) => {
                     state.sidebar.extension_store_name.clear();
                     state.sidebar.extension_store_url.clear();
@@ -1301,7 +1307,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     .insert(request_key, value);
             }
             None => {
-                state.extension_ui.request_auth_override.remove(&request_key);
+                state
+                    .extension_ui
+                    .request_auth_override
+                    .remove(&request_key);
             }
         },
         SidebarMsg::ExtensionAllowlistChanged {
@@ -1552,7 +1561,10 @@ fn cache_extension_metadata(state: &mut AppState, id: &str) {
         if blocks.is_empty() {
             state.sidebar.extension_readmes.remove(id);
         } else {
-            state.sidebar.extension_readmes.insert(id.to_owned(), blocks);
+            state
+                .sidebar
+                .extension_readmes
+                .insert(id.to_owned(), blocks);
         }
     } else {
         state.sidebar.extension_readmes.remove(id);
@@ -2008,8 +2020,7 @@ fn start_maintenance(
         .source
         .store_id()
         .and_then(|sid| state.extension_ui.catalogs.get(sid))
-        .map(|c| c.revoked_keys().to_vec())
-        .unwrap_or_default();
+        .map_or_default(|c| c.revoked_keys().to_vec());
     iced::Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -2427,8 +2438,7 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             .source
                             .store_id()
                             .and_then(|sid| state.extension_ui.catalogs.get(sid))
-                            .map(|c| c.revoked_keys().to_vec())
-                            .unwrap_or_default();
+                            .map_or_default(|c| c.revoked_keys().to_vec());
                         let prefer_offline = rollback;
                         let name = name.clone();
                         let failure = ExtensionDownloadFailure {
@@ -2450,8 +2460,8 @@ fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                         &revoked_keys,
                                         prefer_offline,
                                     )
-                                        .map(|_manifest| (plan.id.clone(), name.clone()))
-                                        .map_err(|error| error.to_string())
+                                    .map(|_manifest| (plan.id.clone(), name.clone()))
+                                    .map_err(|error| error.to_string())
                                 })
                                 .await
                                 .unwrap_or_else(|error| {

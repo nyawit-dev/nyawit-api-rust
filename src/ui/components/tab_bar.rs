@@ -174,8 +174,10 @@ impl<'a, M: Clone + 'a> TabBar<'a, M> {
                         _ if open => Some(Background::Color(t.hover)),
                         _ => None,
                     },
-                    text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed)
-                        || open
+                    text_color: if matches!(
+                        status,
+                        button::Status::Hovered | button::Status::Pressed
+                    ) || open
                     {
                         t.text
                     } else {

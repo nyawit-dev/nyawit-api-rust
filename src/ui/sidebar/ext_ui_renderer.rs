@@ -334,7 +334,9 @@ fn render_node<'a, M: Clone + 'a>(
                         btn::Size::Compact,
                     );
                     match &node.action_id {
-                        Some(action_id) => b.on_press(on_action(format!("{action_id}:{opt}"))).into(),
+                        Some(action_id) => {
+                            b.on_press(on_action(format!("{action_id}:{opt}"))).into()
+                        }
                         None => b.into(),
                     }
                 })
@@ -374,7 +376,10 @@ fn render_node<'a, M: Clone + 'a>(
             Err(error) => error_card(t, format!("Invalid canvas spec: {error}")),
         },
         "divider" => hairline(t),
-        "spacer" => Space::new().width(Length::Fill).height(Length::Shrink).into(),
+        "spacer" => Space::new()
+            .width(Length::Fill)
+            .height(Length::Shrink)
+            .into(),
         _ => Space::new().into(),
     }
 }
@@ -678,6 +683,7 @@ struct DeclarativeCanvas {
     tokens: &'static Tokens,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_segment<Renderer: renderer::Renderer>(
     renderer: &mut Renderer,
     origin: Point,

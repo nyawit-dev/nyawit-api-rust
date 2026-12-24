@@ -67,7 +67,9 @@ impl ComponentStyleSnapshot {
 
 /// Apply a validated `components.json` payload as the active style override.
 pub fn set_component_style(id: &str, payload: &ComponentStylePayload) {
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(ActiveComponentStyle {
+    *ACTIVE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ActiveComponentStyle {
         id: id.to_owned(),
         snapshot: ComponentStyleSnapshot::from_payload(payload),
     });
@@ -75,7 +77,9 @@ pub fn set_component_style(id: &str, payload: &ComponentStylePayload) {
 
 /// Clear any active component style override, restoring built-in defaults.
 pub fn clear_component_style() {
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = None;
+    *ACTIVE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// Return the active component style extension id, if any.
@@ -83,7 +87,7 @@ pub fn clear_component_style() {
 pub fn active_component_style_id() -> Option<String> {
     ACTIVE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .map(|entry| entry.id.clone())
 }
@@ -92,7 +96,7 @@ pub fn active_component_style_id() -> Option<String> {
 pub fn active() -> ComponentStyleSnapshot {
     ACTIVE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .map_or_else(ComponentStyleSnapshot::default, |entry| entry.snapshot)
 }
@@ -103,7 +107,9 @@ mod tests {
 
     #[test]
     fn set_and_clear_component_style_updates_snapshot() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = TEST_MUTEX
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         clear_component_style();
         assert_eq!(active(), ComponentStyleSnapshot::default());
 

@@ -218,11 +218,7 @@ pub trait Extension: Send + Sync {
     }
 
     /// Render a custom UI component variant for `component_id` and `props_json`.
-    fn render_component(
-        &self,
-        _component_id: &str,
-        _props_json: &str,
-    ) -> Result<UiTree, String> {
+    fn render_component(&self, _component_id: &str, _props_json: &str) -> Result<UiTree, String> {
         Err("this extension does not implement render_component".to_owned())
     }
 

@@ -63,6 +63,7 @@ fn corrupt(reason: String) -> ExtensionHealth {
 /// Check the payload of `record` under `extensions_dir/<id>/`.
 /// Built-ins ship with the application and have no payload folder
 /// to corrupt, so they always read healthy.
+#[allow(clippy::too_many_lines)]
 pub fn check_installed_payload(
     extensions_dir: &Path,
     record: &InstalledExtension,

@@ -142,8 +142,7 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                         let skipped = run.outcomes.iter().filter(|o| o.skipped).count() as u32;
                         let passed = run.outcomes.iter().filter(|o| o.passed).count() as u32;
                         let failed = total.saturating_sub(passed).saturating_sub(skipped);
-                        let duration_ms: u64 =
-                            run.outcomes.iter().map(|o| o.duration_ms).sum();
+                        let duration_ms: u64 = run.outcomes.iter().map(|o| o.duration_ms).sum();
                         let collection_name = run
                             .collection_variables
                             .first()
@@ -168,12 +167,15 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
                             async move {
                                 let _ = tokio::task::spawn_blocking(move || {
                                     for (id, granted) in integrations {
-                                        if let Ok(ext) = nyawit_extensions::load_integration_from_dir(
-                                            &ext_dir, &id, &granted,
-                                        ) && let Err(err) = ext.on_run_finished(
-                                            &summary,
-                                            &nyawit_extensions::Variables::new(),
-                                        ) {
+                                        if let Ok(ext) =
+                                            nyawit_extensions::load_integration_from_dir(
+                                                &ext_dir, &id, &granted,
+                                            )
+                                            && let Err(err) = ext.on_run_finished(
+                                                &summary,
+                                                &nyawit_extensions::Variables::new(),
+                                            )
+                                        {
                                             log::warn!("integration {id} failed: {err}");
                                         }
                                     }

@@ -1203,9 +1203,9 @@ pub(crate) mod tests {
                 Err(ExtensionError::SignatureInvalid { .. })
             ));
         } else {
-            unsigned
-                .validate(&official)
-                .expect("unsigned official entry allowed while REQUIRE_OFFICIAL_SIGNATURE is false");
+            unsigned.validate(&official).expect(
+                "unsigned official entry allowed while REQUIRE_OFFICIAL_SIGNATURE is false",
+            );
         }
 
         let custom = Store::custom("Toko Saya", "https://example.com").expect("custom");

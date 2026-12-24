@@ -664,9 +664,7 @@ impl AppState {
 
     /// All active `ui`-capable extensions.
     #[allow(dead_code)]
-    pub(crate) fn active_ui_extensions(
-        &self,
-    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+    pub(crate) fn active_ui_extensions(&self) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
         self.active_capability_extensions(nyawit_extensions::ExtensionKind::Ui)
     }
 

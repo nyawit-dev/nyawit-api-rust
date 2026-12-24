@@ -574,8 +574,12 @@ pub(crate) struct ExtUiState {
     /// All component style variants contributed by enabled, healthy `component`
     /// extensions (populated by `apply_data_extensions`, never persisted):
     /// `(extension_id, rel_path, display_name, payload)`.
-    pub available_component_styles:
-        Vec<(String, String, String, nyawit_extensions::ComponentStylePayload)>,
+    pub available_component_styles: Vec<(
+        String,
+        String,
+        String,
+        nyawit_extensions::ComponentStylePayload,
+    )>,
 }
 
 /// Whether store catalogs have been fetched this session.
@@ -2257,9 +2261,12 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
             container(
                 row![
                     icons::shield_alert().size(13.0).color(t.status.warning),
-                    hint(t, "Safe mode (--safe-mode) — extensions paused for this launch.")
-                        .color(t.text)
-                        .width(Length::Fill),
+                    hint(
+                        t,
+                        "Safe mode (--safe-mode) — extensions paused for this launch."
+                    )
+                    .color(t.text)
+                    .width(Length::Fill),
                 ]
                 .spacing(SPACE_MD - 2.0)
                 .align_y(Alignment::Center),
@@ -2288,10 +2295,13 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         row![
             section_label(t, "INSTALLED".to_owned()),
             Space::new().width(Length::Fill),
-            text(format!("{}", state.extension_ui.installed.extensions().len()))
-                .size(11.0)
-                .font(UI_FONT_MEDIUM)
-                .color(t.text_subtle),
+            text(format!(
+                "{}",
+                state.extension_ui.installed.extensions().len()
+            ))
+            .size(11.0)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text_subtle),
         ]
         .align_y(Alignment::Center)
         .into(),
@@ -2423,10 +2433,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 container(
                     column![
                         icons::store_element(24.0, t.text_subtle),
-                        text(title)
-                            .size(TEXT_MD)
-                            .font(UI_FONT_MEDIUM)
-                            .color(t.text),
+                        text(title).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
                         hint(t, body),
                         btn::button_with_icon(
                             t,
@@ -2435,9 +2442,11 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                             btn::Variant::Secondary,
                             btn::Size::Compact,
                         )
-                        .on_press_maybe((!loading).then_some(Message::Sidebar(
-                            SidebarMsg::ExtensionCatalogRefreshAsked,
-                        ))),
+                        .on_press_maybe(
+                            (!loading).then_some(Message::Sidebar(
+                                SidebarMsg::ExtensionCatalogRefreshAsked,
+                            ))
+                        ),
                     ]
                     .spacing(SPACE_MD)
                     .align_x(Alignment::Center),
@@ -2483,9 +2492,9 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 btn::Variant::Ghost,
                 btn::Size::Compact,
             )
-            .on_press_maybe((!loading).then_some(Message::Sidebar(
-                SidebarMsg::ExtensionCatalogRefreshAsked,
-            ))),
+            .on_press_maybe(
+                (!loading).then_some(Message::Sidebar(SidebarMsg::ExtensionCatalogRefreshAsked,))
+            ),
         ]
         .align_y(Alignment::Center)
         .into(),
@@ -2787,14 +2796,12 @@ fn store_row<'a>(
         ));
     }
     if confirming {
-        lines = lines.push(
-            pill_tinted(
-                "Confirming removal…".to_owned(),
-                t.error_soft,
-                t.error_fill,
-                None,
-            ),
-        );
+        lines = lines.push(pill_tinted(
+            "Confirming removal…".to_owned(),
+            t.error_soft,
+            t.error_fill,
+            None,
+        ));
     }
     let mut actions: Vec<Element<'a, Message>> = vec![Space::new().width(Length::Fill).into()];
     actions.push(
@@ -2821,7 +2828,9 @@ fn store_row<'a>(
     container(
         column![
             lines,
-            row(actions).spacing(SPACE_XS + 2.0).align_y(Alignment::Center),
+            row(actions)
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center),
         ]
         .spacing(SPACE_MD),
     )
@@ -3000,12 +3009,7 @@ fn short_source(source: &InstallSource) -> &'static str {
 
 /// Icon-only pin mark for a pinned row (crisp SVG; the word is the tooltip).
 fn pin_mark<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    tooltip(
-        t,
-        icons::pin_element(12.0, t.accent_text),
-        "Pinned",
-        None,
-    )
+    tooltip(t, icons::pin_element(12.0, t.accent_text), "Pinned", None)
 }
 
 fn marketplace_row<'a>(
@@ -3021,9 +3025,10 @@ fn marketplace_row<'a>(
         .as_ref()
         .is_some_and(|c| c.extension_id() == Some(entry.id.as_str()));
     let selected = state.sidebar.extension_selected.as_deref() == Some(entry.id.as_str());
-    let latest = nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
-        .or_else(|| entry.latest_installable())
-        .or_else(|| entry.latest());
+    let latest =
+        nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
+            .or_else(|| entry.latest_installable())
+            .or_else(|| entry.latest());
     let lines = column![
         row![
             kind_avatar(t, entry.kind, 30.0, 15.0, 6.0),
@@ -3038,7 +3043,8 @@ fn marketplace_row<'a>(
                     t,
                     format!(
                         "{}{}",
-                        latest.map_or_else(String::new, |release| format!("v{} · ", release.version)),
+                        latest
+                            .map_or_else(String::new, |release| format!("v{} · ", release.version)),
                         entry.publisher,
                     ),
                 ),
@@ -3057,12 +3063,7 @@ fn marketplace_row<'a>(
     .spacing(SPACE_XS + 2.0)
     .width(Length::Fill);
     let action: Element<'a, Message> = if busy {
-        pill_tinted(
-            "Installing…".to_owned(),
-            t.accent_soft,
-            t.accent_text,
-            None,
-        )
+        pill_tinted("Installing…".to_owned(), t.accent_soft, t.accent_text, None)
     } else if confirming_this {
         pill_tinted(
             "Confirm →".to_owned(),
@@ -3115,11 +3116,8 @@ fn marketplace_row<'a>(
         bottom: SPACE_MD - 1.0,
         left: SPACE_MD,
     });
-    let card_inner = column![
-        select_area(t, selected, &entry.id, lines.into()),
-        footer,
-    ]
-    .spacing(0.0);
+    let card_inner =
+        column![select_area(t, selected, &entry.id, lines.into()), footer,].spacing(0.0);
     list_card(t, selected, card_inner.into())
 }
 
@@ -3440,9 +3438,7 @@ pub(crate) fn workspace_ui_view<'a>(
     .align_y(Alignment::Center);
 
     let content: Element<'a, Message> = match &state.sidebar.extension_ui_panel {
-        Some((panel_ext, panel_view, tree))
-            if panel_ext == ext_id && panel_view == view_id =>
-        {
+        Some((panel_ext, panel_view, tree)) if panel_ext == ext_id && panel_view == view_id => {
             let on_action = move |action_id: String| {
                 Message::Sidebar(SidebarMsg::ExtensionUiEvent {
                     extension_id: panel_ext.clone(),
@@ -3606,6 +3602,7 @@ fn notice_visuals(
 /// hairline, structured body, hairline, and a subtly tinted footer band
 /// with right-aligned actions. Bottom corners match the shell radius so
 /// the footer never bleeds past the rounded border.
+#[allow(clippy::too_many_arguments)]
 fn modal_shell<'a>(
     t: &'static Tokens,
     icon_tile: Element<'a, Message>,
@@ -3633,11 +3630,7 @@ fn modal_shell<'a>(
     ]
     .spacing(2.0);
     if let Some(sub) = subtitle {
-        heading_col = heading_col.push(
-            text(sub)
-                .size(TEXT_SM)
-                .color(t.text_muted),
-        );
+        heading_col = heading_col.push(text(sub).size(TEXT_SM).color(t.text_muted));
     }
     let header = container(
         row![
@@ -3658,14 +3651,12 @@ fn modal_shell<'a>(
         bottom: SPACE_LG,
         left: SPACE_2XL,
     });
-    let body_wrap = container(body)
-        .width(Length::Fill)
-        .padding(Padding {
-            top: SPACE_LG,
-            right: SPACE_2XL,
-            bottom: SPACE_XL,
-            left: SPACE_2XL,
-        });
+    let body_wrap = container(body).width(Length::Fill).padding(Padding {
+        top: SPACE_LG,
+        right: SPACE_2XL,
+        bottom: SPACE_XL,
+        left: SPACE_2XL,
+    });
     let footer = container(
         row![
             text(crate::i18n::tr(footer_note))
@@ -3763,15 +3754,9 @@ fn notice_dialog<'a>(t: &'static Tokens, notice: &str) -> Element<'a, Message> {
             icons::alert_triangle().size(19.0).color(fg).into(),
         )
     } else if fg == t.status.warning {
-        (
-            "ATTENTION",
-            icons::alert().size(19.0).color(fg).into(),
-        )
+        ("ATTENTION", icons::alert().size(19.0).color(fg).into())
     } else {
-        (
-            "DONE",
-            icons::check().size(19.0).color(fg).into(),
-        )
+        ("DONE", icons::check().size(19.0).color(fg).into())
     };
     let card = container(modal_shell(
         t,
@@ -3810,7 +3795,10 @@ fn remove_store_modal_card<'a>(
     installed_from: usize,
 ) -> Element<'a, Message> {
     let summary = if installed_from == 0 {
-        format!("Remove store \"{}\"? You can add it again later.", store.name)
+        format!(
+            "Remove store \"{}\"? You can add it again later.",
+            store.name
+        )
     } else {
         format!(
             "{installed_from} installed extension(s) will remain installed, and their source will read \"Removed store\"."
@@ -3949,9 +3937,12 @@ fn detail_shell<'a>(
         })
         .width(Length::Fill)
         .max_width(960.0);
-    scroll::visible(t, container(inner).width(Length::Fill).center_x(Length::Fill))
-        .height(Length::Fill)
-        .into()
+    scroll::visible(
+        t,
+        container(inner).width(Length::Fill).center_x(Length::Fill),
+    )
+    .height(Length::Fill)
+    .into()
 }
 
 fn push_ui_panel_and_logs<'a>(
@@ -4078,20 +4069,17 @@ fn push_ui_panel_and_logs<'a>(
                         text(format!("{} ({})", setting.title, setting.key))
                             .size(TEXT_SM)
                             .color(t.text_muted),
-                        text_input(
-                            setting.default.as_deref().unwrap_or(""),
-                            &current,
-                        )
-                        .on_input(move |value| {
-                            Message::Sidebar(SidebarMsg::ExtensionSettingChanged {
-                                extension_id: ext_owned.clone(),
-                                key: key_owned.clone(),
-                                value,
+                        text_input(setting.default.as_deref().unwrap_or(""), &current,)
+                            .on_input(move |value| {
+                                Message::Sidebar(SidebarMsg::ExtensionSettingChanged {
+                                    extension_id: ext_owned.clone(),
+                                    key: key_owned.clone(),
+                                    value,
+                                })
                             })
-                        })
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS + 2.0, SPACE_MD])
-                        .style(move |_, status| field::field(t, status)),
+                            .size(TEXT_SM)
+                            .padding([SPACE_XS + 2.0, SPACE_MD])
+                            .style(move |_, status| field::field(t, status)),
                     ]
                     .spacing(2.0),
                 );
@@ -4136,13 +4124,13 @@ fn push_ui_panel_and_logs<'a>(
         );
     }
     if let Some(record) = state.extension_ui.installed(ext_id) {
-        let needs_net = record
-            .granted_permissions
-            .contains(&Permission::Network);
-        let needs_col = record
-            .granted_permissions
-            .iter()
-            .any(|p| matches!(p, Permission::CollectionsRead | Permission::CollectionsWrite));
+        let needs_net = record.granted_permissions.contains(&Permission::Network);
+        let needs_col = record.granted_permissions.iter().any(|p| {
+            matches!(
+                p,
+                Permission::CollectionsRead | Permission::CollectionsWrite
+            )
+        });
         if needs_net || needs_col {
             let mut policies = column![].spacing(SPACE_MD);
             if needs_net {
@@ -4150,8 +4138,7 @@ fn push_ui_panel_and_logs<'a>(
                     .extension_ui
                     .http_allowlist
                     .get(ext_id)
-                    .map(|v| v.join(", "))
-                    .unwrap_or_default();
+                    .map_or_default(|v| v.join(", "));
                 let id_owned = ext_id.to_owned();
                 policies = policies.push(
                     column![
@@ -4178,8 +4165,7 @@ fn push_ui_panel_and_logs<'a>(
                     .extension_ui
                     .allowed_collections
                     .get(ext_id)
-                    .map(|v| v.join(", "))
-                    .unwrap_or_default();
+                    .map_or_default(|v| v.join(", "));
                 let id_owned = ext_id.to_owned();
                 policies = policies.push(
                     column![
@@ -4283,22 +4269,25 @@ fn push_ui_panel_and_logs<'a>(
                 MdBlock::Paragraph(s) => body_text(t, s.clone()).color(t.text_muted).into(),
                 MdBlock::Bullet(s) => row![
                     text("•").size(TEXT_MD).color(t.accent_text),
-                    body_text(t, s.clone()).color(t.text_muted).width(Length::Fill),
+                    body_text(t, s.clone())
+                        .color(t.text_muted)
+                        .width(Length::Fill),
                 ]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Start)
                 .into(),
                 MdBlock::Quote(s) => container(
                     row![
-                        container(Space::new().width(3.0).height(Length::Fill))
-                            .style(move |_| container::Style {
+                        container(Space::new().width(3.0).height(Length::Fill)).style(move |_| {
+                            container::Style {
                                 background: Some(Background::Color(t.accent)),
                                 border: Border {
                                     radius: 2.0.into(),
                                     ..Default::default()
                                 },
                                 ..Default::default()
-                            }),
+                            }
+                        }),
                         text(s.clone())
                             .size(TEXT_SM)
                             .line_height(line(LINE_SM))
@@ -4612,9 +4601,10 @@ fn market_detail<'a>(
 ) -> Element<'a, Message> {
     let installed = state.extension_ui.installed(&entry.id);
     let busy = state.extension_ui.extension_busy(&entry.id);
-    let latest = nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
-        .or_else(|| entry.latest_installable())
-        .or_else(|| entry.latest());
+    let latest =
+        nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
+            .or_else(|| entry.latest_installable())
+            .or_else(|| entry.latest());
     let chosen_version = state
         .sidebar
         .extension_version_choice
@@ -4827,9 +4817,11 @@ fn market_detail<'a>(
                                         },
                                         btn::Size::Compact,
                                     )
-                                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
-                                        nyawit_extensions::ReleaseChannel::Stable,
-                                    ))),
+                                    .on_press(
+                                        Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
+                                            nyawit_extensions::ReleaseChannel::Stable,
+                                        ))
+                                    ),
                                     btn::button(
                                         t,
                                         "Beta",
@@ -4840,9 +4832,11 @@ fn market_detail<'a>(
                                         },
                                         btn::Size::Compact,
                                     )
-                                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
-                                        nyawit_extensions::ReleaseChannel::Beta,
-                                    ))),
+                                    .on_press(
+                                        Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
+                                            nyawit_extensions::ReleaseChannel::Beta,
+                                        ))
+                                    ),
                                 ]
                                 .spacing(2.0),
                             ),
@@ -4905,12 +4899,13 @@ fn market_detail<'a>(
                         .into(),
                     );
                 }
-                let same_store = state
-                    .extension_ui
-                    .market_listing(&entry.id)
-                    .is_some_and(|(store, _, _)| {
-                        record.source.store_id() == Some(store.id.as_str())
-                    });
+                let same_store =
+                    state
+                        .extension_ui
+                        .market_listing(&entry.id)
+                        .is_some_and(|(store, _, _)| {
+                            record.source.store_id() == Some(store.id.as_str())
+                        });
                 if let Some(previous) = record.previous_version.filter(|_| same_store) {
                     actions.push(
                         btn::button(
@@ -5025,45 +5020,55 @@ fn confirm_panel<'a>(
             .collect()
     };
     let mut fact_rows: Vec<(&'static str, Element<'a, Message>)> = Vec::new();
-    let (eyebrow, title, subtitle, ext_kind, summary, permissions, added, removed, confirm_label, danger) =
-        match confirm {
-            ExtConfirm::Plan {
-                plan,
-                rollback,
-                shown_record,
-            } => {
-                let (eyebrow, title, confirm_label) = if *rollback {
-                    (
-                        "CONFIRM ROLLBACK",
-                        format!("Roll back {} to v{}?", plan.name, plan.version),
-                        format!("Roll back to v{}", plan.version),
-                    )
-                } else {
-                    match plan.action {
-                        InstallAction::Install => (
-                            "INSTALL EXTENSION",
-                            format!("Install {}?", plan.name),
-                            format!("Confirm & Install v{}", plan.version),
-                        ),
-                        InstallAction::Update => (
-                            "UPDATE EXTENSION",
-                            format!("Update {}?", plan.name),
-                            format!("Confirm & Update v{}", plan.version),
-                        ),
-                        InstallAction::ChangeVersion => (
-                            "CHANGE VERSION",
-                            format!("Switch {} version?", plan.name),
-                            format!("Confirm & Switch v{}", plan.version),
-                        ),
-                        InstallAction::Repair => (
-                            "REPAIR EXTENSION",
-                            format!("Repair {}?", plan.name),
-                            format!("Confirm & Repair v{}", plan.version),
-                        ),
-                    }
-                };
-                let (added, removed) = permission_diff(shown_record.as_deref(), plan);
-                let mut summary = match plan.action {
+    let (
+        eyebrow,
+        title,
+        subtitle,
+        ext_kind,
+        summary,
+        permissions,
+        added,
+        removed,
+        confirm_label,
+        danger,
+    ) = match confirm {
+        ExtConfirm::Plan {
+            plan,
+            rollback,
+            shown_record,
+        } => {
+            let (eyebrow, title, confirm_label) = if *rollback {
+                (
+                    "CONFIRM ROLLBACK",
+                    format!("Roll back {} to v{}?", plan.name, plan.version),
+                    format!("Roll back to v{}", plan.version),
+                )
+            } else {
+                match plan.action {
+                    InstallAction::Install => (
+                        "INSTALL EXTENSION",
+                        format!("Install {}?", plan.name),
+                        format!("Confirm & Install v{}", plan.version),
+                    ),
+                    InstallAction::Update => (
+                        "UPDATE EXTENSION",
+                        format!("Update {}?", plan.name),
+                        format!("Confirm & Update v{}", plan.version),
+                    ),
+                    InstallAction::ChangeVersion => (
+                        "CHANGE VERSION",
+                        format!("Switch {} version?", plan.name),
+                        format!("Confirm & Switch v{}", plan.version),
+                    ),
+                    InstallAction::Repair => (
+                        "REPAIR EXTENSION",
+                        format!("Repair {}?", plan.name),
+                        format!("Confirm & Repair v{}", plan.version),
+                    ),
+                }
+            };
+            let (added, removed) = permission_diff(shown_record.as_deref(), plan);
+            let mut summary = match plan.action {
                     InstallAction::Repair => {
                         "Re-downloads this exact version to replace corrupt files. Your switch, pin, and rollback target stay unchanged."
                             .to_owned()
@@ -5077,110 +5082,110 @@ fn confirm_panel<'a>(
                             .to_owned()
                     }
                 };
-                if plan.action != InstallAction::Repair
-                    && let Some(record) = shown_record.as_deref()
-                    && record.pinned_version.is_some()
-                {
-                    summary.push_str(" Confirming moves your pin to the new version.");
-                }
-                fact_rows.push((
-                    "Source",
-                    text(ui.install_source_label(&plan.source))
-                        .size(TEXT_SM)
-                        .color(t.text)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Publisher",
-                    if plan.verified {
-                        row![
-                            verified_chip(t, true),
-                            text("Verified publisher")
-                                .size(TEXT_SM)
-                                .color(t.accent_text),
-                        ]
-                        .spacing(SPACE_XS + 2.0)
-                        .align_y(Alignment::Center)
-                        .into()
-                    } else {
-                        row![
-                            verified_chip(t, false),
-                            text("Unverified publisher")
-                                .size(TEXT_SM)
-                                .color(t.status.warning),
-                        ]
-                        .spacing(SPACE_XS + 2.0)
-                        .align_y(Alignment::Center)
-                        .into()
-                    },
-                ));
-                fact_rows.push((
-                    "Security",
-                    text(match &plan.signature {
-                        Some(sig) => format!("Signed · {}", sig.key_id),
-                        None => "Unsigned package".to_owned(),
-                    })
-                    .size(TEXT_SM)
-                    .color(if plan.signature.is_some() {
-                        t.text
-                    } else {
-                        t.status.warning
-                    })
-                    .into(),
-                ));
-                let ver_text = match plan.current_version {
-                    Some(current) if current != plan.version => {
-                        format!("v{current}  →  v{}", plan.version)
-                    }
-                    _ => format!("v{}", plan.version),
-                };
-                fact_rows.push((
-                    "Version",
-                    text(ver_text)
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text)
-                        .into(),
-                ));
-                if let Some(size) = plan.size_bytes {
-                    fact_rows.push((
-                        "Size",
-                        text(format_bytes(size))
-                            .size(TEXT_SM)
-                            .color(t.text_muted)
-                            .into(),
-                    ));
-                }
-                (
-                    eyebrow,
-                    title,
-                    Some(format!("{} · {}", plan.kind.as_str(), plan.id)),
-                    plan.kind,
-                    summary,
-                    spellings(&plan.permissions),
-                    spellings(&added),
-                    spellings(&removed),
-                    confirm_label,
-                    false,
-                )
+            if plan.action != InstallAction::Repair
+                && let Some(record) = shown_record.as_deref()
+                && record.pinned_version.is_some()
+            {
+                summary.push_str(" Confirming moves your pin to the new version.");
             }
-            ExtConfirm::Uninstall { record: shown } => {
+            fact_rows.push((
+                "Source",
+                text(ui.install_source_label(&plan.source))
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Publisher",
+                if plan.verified {
+                    row![
+                        verified_chip(t, true),
+                        text("Verified publisher")
+                            .size(TEXT_SM)
+                            .color(t.accent_text),
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center)
+                    .into()
+                } else {
+                    row![
+                        verified_chip(t, false),
+                        text("Unverified publisher")
+                            .size(TEXT_SM)
+                            .color(t.status.warning),
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center)
+                    .into()
+                },
+            ));
+            fact_rows.push((
+                "Security",
+                text(match &plan.signature {
+                    Some(sig) => format!("Signed · {}", sig.key_id),
+                    None => "Unsigned package".to_owned(),
+                })
+                .size(TEXT_SM)
+                .color(if plan.signature.is_some() {
+                    t.text
+                } else {
+                    t.status.warning
+                })
+                .into(),
+            ));
+            let ver_text = match plan.current_version {
+                Some(current) if current != plan.version => {
+                    format!("v{current}  →  v{}", plan.version)
+                }
+                _ => format!("v{}", plan.version),
+            };
+            fact_rows.push((
+                "Version",
+                text(ver_text)
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text)
+                    .into(),
+            ));
+            if let Some(size) = plan.size_bytes {
                 fact_rows.push((
-                    "Source",
-                    text(ui.record_source_label(shown))
+                    "Size",
+                    text(format_bytes(size))
                         .size(TEXT_SM)
-                        .color(t.text)
+                        .color(t.text_muted)
                         .into(),
                 ));
-                fact_rows.push((
-                    "Version",
-                    text(format!("v{}", shown.version))
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text)
-                        .into(),
-                ));
-                (
+            }
+            (
+                eyebrow,
+                title,
+                Some(format!("{} · {}", plan.kind.as_str(), plan.id)),
+                plan.kind,
+                summary,
+                spellings(&plan.permissions),
+                spellings(&added),
+                spellings(&removed),
+                confirm_label,
+                false,
+            )
+        }
+        ExtConfirm::Uninstall { record: shown } => {
+            fact_rows.push((
+                "Source",
+                text(ui.record_source_label(shown))
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Version",
+                text(format!("v{}", shown.version))
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text)
+                    .into(),
+            ));
+            (
                     "CONFIRM REMOVAL",
                     format!("Uninstall {}?", shown.name),
                     Some(format!("{} · {}", shown.kind.as_str(), shown.id)),
@@ -5193,123 +5198,123 @@ fn confirm_panel<'a>(
                     "Confirm & Uninstall".to_owned(),
                     true,
                 )
+        }
+        ExtConfirm::Local {
+            plan,
+            source_dir,
+            shown_record,
+        } => {
+            let manifest = &plan.manifest;
+            let title = match plan.action {
+                InstallAction::Install => format!("Install {}?", manifest.name),
+                InstallAction::Update => format!("Update {}?", manifest.name),
+                _ => format!("Replace {}?", manifest.name),
+            };
+            let added: Vec<String> = spellings(&plan.added_permissions);
+            let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
+                record
+                    .granted_permissions
+                    .iter()
+                    .filter(|permission| !plan.permissions.contains(permission))
+                    .map(|permission| permission.as_str().to_owned())
+                    .collect()
+            });
+            let mut summary = "Copies the folder into your extensions directory without modifying the original files.".to_owned();
+            if let (Some(current), Some(source)) =
+                (plan.current_version, plan.current_source.as_ref())
+            {
+                summary.push_str(&format!(
+                    " Overrides v{current} from {} and labels it Local.",
+                    ui.install_source_label(source)
+                ));
             }
-            ExtConfirm::Local {
-                plan,
-                source_dir,
-                shown_record,
-            } => {
-                let manifest = &plan.manifest;
-                let title = match plan.action {
-                    InstallAction::Install => format!("Install {}?", manifest.name),
-                    InstallAction::Update => format!("Update {}?", manifest.name),
-                    _ => format!("Replace {}?", manifest.name),
-                };
-                let added: Vec<String> = spellings(&plan.added_permissions);
-                let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
-                    record
-                        .granted_permissions
-                        .iter()
-                        .filter(|permission| !plan.permissions.contains(permission))
-                        .map(|permission| permission.as_str().to_owned())
-                        .collect()
-                });
-                let mut summary = "Copies the folder into your extensions directory without modifying the original files.".to_owned();
-                if let (Some(current), Some(source)) =
-                    (plan.current_version, plan.current_source.as_ref())
-                {
-                    summary.push_str(&format!(
-                        " Overrides v{current} from {} and labels it Local.",
-                        ui.install_source_label(source)
-                    ));
-                }
-                fact_rows.push((
-                    "Folder",
-                    text(ellipsis(&source_dir.display().to_string(), 44))
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text_muted)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Publisher",
-                    row![
-                        verified_chip(t, false),
-                        text(format!("{} (Local · unverified)", manifest.author))
-                            .size(TEXT_SM)
-                            .color(t.status.warning),
-                    ]
-                    .spacing(SPACE_XS + 2.0)
-                    .align_y(Alignment::Center)
+            fact_rows.push((
+                "Folder",
+                text(ellipsis(&source_dir.display().to_string(), 44))
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text_muted)
                     .into(),
-                ));
-                fact_rows.push((
-                    "Version",
-                    text(match plan.current_version {
-                        Some(current) if current.to_string() != manifest.version => {
-                            format!("v{current}  →  v{}", manifest.version)
-                        }
-                        _ => format!("v{}", manifest.version),
-                    })
+            ));
+            fact_rows.push((
+                "Publisher",
+                row![
+                    verified_chip(t, false),
+                    text(format!("{} (Local · unverified)", manifest.author))
+                        .size(TEXT_SM)
+                        .color(t.status.warning),
+                ]
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center)
+                .into(),
+            ));
+            fact_rows.push((
+                "Version",
+                text(match plan.current_version {
+                    Some(current) if current.to_string() != manifest.version => {
+                        format!("v{current}  →  v{}", manifest.version)
+                    }
+                    _ => format!("v{}", manifest.version),
+                })
+                .size(TEXT_SM)
+                .font(crate::ui::theme::MONO)
+                .color(t.text)
+                .into(),
+            ));
+            fact_rows.push((
+                "License",
+                text(manifest.license.clone())
+                    .size(TEXT_SM)
+                    .color(t.text_muted)
+                    .into(),
+            ));
+            (
+                "LOCAL EXTENSION",
+                title,
+                Some(format!("{} · {}", manifest.kind.as_str(), manifest.id)),
+                manifest.kind,
+                summary,
+                spellings(&plan.permissions),
+                added,
+                removed,
+                "Confirm & Install".to_owned(),
+                false,
+            )
+        }
+        ExtConfirm::BuiltinGrant {
+            id,
+            name: grant_name,
+            version,
+            permissions,
+            shown_grant,
+        } => {
+            let already: Vec<String> = shown_grant.clone();
+            let removed: Vec<String> = already
+                .iter()
+                .filter(|permission| !permissions.contains(permission))
+                .cloned()
+                .collect();
+            let added: Vec<String> = permissions
+                .iter()
+                .filter(|permission| !already.contains(permission))
+                .cloned()
+                .collect();
+            fact_rows.push((
+                "Source",
+                text("Built-in · Official")
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Version",
+                text(format!("v{version}"))
                     .size(TEXT_SM)
                     .font(crate::ui::theme::MONO)
                     .color(t.text)
                     .into(),
-                ));
-                fact_rows.push((
-                    "License",
-                    text(manifest.license.clone())
-                        .size(TEXT_SM)
-                        .color(t.text_muted)
-                        .into(),
-                ));
-                (
-                    "LOCAL EXTENSION",
-                    title,
-                    Some(format!("{} · {}", manifest.kind.as_str(), manifest.id)),
-                    manifest.kind,
-                    summary,
-                    spellings(&plan.permissions),
-                    added,
-                    removed,
-                    "Confirm & Install".to_owned(),
-                    false,
-                )
-            }
-            ExtConfirm::BuiltinGrant {
-                id,
-                name: grant_name,
-                version,
-                permissions,
-                shown_grant,
-            } => {
-                let already: Vec<String> = shown_grant.clone();
-                let removed: Vec<String> = already
-                    .iter()
-                    .filter(|permission| !permissions.contains(permission))
-                    .cloned()
-                    .collect();
-                let added: Vec<String> = permissions
-                    .iter()
-                    .filter(|permission| !already.contains(permission))
-                    .cloned()
-                    .collect();
-                fact_rows.push((
-                    "Source",
-                    text("Built-in · Official")
-                        .size(TEXT_SM)
-                        .color(t.text)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Version",
-                    text(format!("v{version}"))
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text)
-                        .into(),
-                ));
-                (
+            ));
+            (
                     "PERMISSION APPROVAL",
                     format!("Enable {grant_name}?"),
                     Some(id.clone()),
@@ -5322,9 +5327,9 @@ fn confirm_panel<'a>(
                     "Confirm & Enable".to_owned(),
                     false,
                 )
-            }
-            ExtConfirm::RemoveStore { .. } => return Space::new().into(),
-        };
+        }
+        ExtConfirm::RemoveStore { .. } => return Space::new().into(),
+    };
     let _ = name;
     let _ = record;
 
@@ -5389,12 +5394,7 @@ fn confirm_panel<'a>(
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
-            pill_tinted(
-                perm_count_label,
-                t.hover,
-                t.text_muted,
-                None,
-            ),
+            pill_tinted(perm_count_label, t.hover, t.text_muted, None,),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
@@ -5407,7 +5407,9 @@ fn confirm_panel<'a>(
                     .size(11.5)
                     .color(t.text_subtle)
                     .width(Length::Fixed(92.0)),
-                row(chips(&permissions, true, false)).spacing(SPACE_XS).wrap(),
+                row(chips(&permissions, true, false))
+                    .spacing(SPACE_XS)
+                    .wrap(),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
@@ -5419,7 +5421,9 @@ fn confirm_panel<'a>(
                     .size(11.5)
                     .color(t.text_subtle)
                     .width(Length::Fixed(92.0)),
-                row(chips(&permissions, false, false)).spacing(SPACE_XS).wrap(),
+                row(chips(&permissions, false, false))
+                    .spacing(SPACE_XS)
+                    .wrap(),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
@@ -5553,7 +5557,9 @@ fn detail_header<'a>(
     row![
         kind_avatar(t, kind, 48.0, 22.0, crate::ui::theme::RADIUS_LG),
         column![
-            row(title).spacing(SPACE_MD - 2.0).align_y(Alignment::Center),
+            row(title)
+                .spacing(SPACE_MD - 2.0)
+                .align_y(Alignment::Center),
             hint(t, meta).color(t.text_muted),
         ]
         .spacing(SPACE_XS)

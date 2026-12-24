@@ -257,8 +257,9 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
             }),
         ));
     }
-    let body = body.push(Space::new().height(SPACE_XL)).push(
-        crate::ui::settings::setting_row(
+    let body = body
+        .push(Space::new().height(SPACE_XL))
+        .push(crate::ui::settings::setting_row(
             t,
             t!("dialog.include_secrets").to_string(),
             t!("dialog.include_secrets_desc").to_string(),
@@ -267,8 +268,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
                 state.sidebar.export_include_secrets,
                 Message::Import(ImportMsg::ExportIncludeSecretsToggled),
             ),
-        ),
-    );
+        ));
     Dialog {
         width: MEDIUM,
         title: title(t, format!("Export “{name}”")),

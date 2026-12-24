@@ -259,7 +259,11 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     };
     let content_width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
     let mut panel = column![panel_content].height(Length::Fill);
-    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("sidebar.footer") {
+    if let Some((ext_id, tree)) = state
+        .sidebar
+        .extension_component_slots
+        .get("sidebar.footer")
+    {
         let on_action = |action_id: String| {
             Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
                 extension_id: ext_id.clone(),
@@ -756,32 +760,33 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         let request = container(request_pane(state, t))
             .style(canvas_style)
             .clip(true);
-        let response_inner: Element<Message> =
-            if let Some((ext_id, tree)) =
-                state.sidebar.extension_component_slots.get("response.header")
-            {
-                let on_action = |action_id: String| {
-                    Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
-                        extension_id: ext_id.clone(),
-                        view_id: "response.header".to_owned(),
-                        action_id,
-                    })
-                };
-                column![
-                    container(sidebar::ext_ui_renderer::render_component_slot(
-                        t,
-                        "response.header",
-                        tree,
-                        &on_action,
-                    ))
-                    .padding([crate::ui::theme::SPACE_XS, crate::ui::theme::SPACE_MD]),
-                    response::pane(tab, &state.history, state.chrome.open_menu.clone(), t),
-                ]
-                .height(Length::Fill)
-                .into()
-            } else {
-                response::pane(tab, &state.history, state.chrome.open_menu.clone(), t)
+        let response_inner: Element<Message> = if let Some((ext_id, tree)) = state
+            .sidebar
+            .extension_component_slots
+            .get("response.header")
+        {
+            let on_action = |action_id: String| {
+                Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
+                    extension_id: ext_id.clone(),
+                    view_id: "response.header".to_owned(),
+                    action_id,
+                })
             };
+            column![
+                container(sidebar::ext_ui_renderer::render_component_slot(
+                    t,
+                    "response.header",
+                    tree,
+                    &on_action,
+                ))
+                .padding([crate::ui::theme::SPACE_XS, crate::ui::theme::SPACE_MD]),
+                response::pane(tab, &state.history, state.chrome.open_menu.clone(), t),
+            ]
+            .height(Length::Fill)
+            .into()
+        } else {
+            response::pane(tab, &state.history, state.chrome.open_menu.clone(), t)
+        };
         let response = container(response_inner)
             .style(canvas_style)
             .clip(true)
@@ -842,8 +847,7 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
             let request_key = tab
                 .saved_as
                 .as_ref()
-                .map(|(_, req_id)| req_id.as_str())
-                .unwrap_or(&tab.id);
+                .map_or(tab.id.as_str(), |(_, req_id)| req_id.as_str());
             let active_auth: Vec<(String, String)> = state
                 .extension_ui
                 .installed
@@ -873,7 +877,11 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         RequestTab::WebSocket => request::websocket::view(tab),
     };
     let mut pane = column![];
-    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("request.banner") {
+    if let Some((ext_id, tree)) = state
+        .sidebar
+        .extension_component_slots
+        .get("request.banner")
+    {
         let on_action = |action_id: String| {
             Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
                 extension_id: ext_id.clone(),

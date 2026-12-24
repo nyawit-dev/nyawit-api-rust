@@ -364,7 +364,9 @@ pub(crate) fn resolve_dynamic_var_extensions(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Result<(), String> {
     if active.is_empty() {
         return Ok(());
@@ -390,15 +392,17 @@ pub(crate) fn resolve_dynamic_var_extensions(
             }
         }
     }
-    let loaded: Vec<(String, std::sync::Arc<nyawit_extensions::ComponentDynamicVarExtension>)> =
-        active
-            .iter()
-            .filter_map(|(id, granted)| {
-                nyawit_extensions::load_dynamic_var_from_dir(extensions_dir, id, granted)
-                    .ok()
-                    .map(|ext| (id.clone(), ext))
-            })
-            .collect();
+    let loaded: Vec<(
+        String,
+        std::sync::Arc<nyawit_extensions::ComponentDynamicVarExtension>,
+    )> = active
+        .iter()
+        .filter_map(|(id, granted)| {
+            nyawit_extensions::load_dynamic_var_from_dir(extensions_dir, id, granted)
+                .ok()
+                .map(|ext| (id.clone(), ext))
+        })
+        .collect();
     if loaded.is_empty() {
         return Ok(());
     }
@@ -465,7 +469,9 @@ pub(crate) fn apply_transform_request_extensions(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Result<(), String> {
     if active.is_empty() {
         return Ok(());
@@ -482,8 +488,9 @@ pub(crate) fn apply_transform_request_extensions(
     }
     let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
     for (id, granted) in active {
-        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted)
-            .map_err(|e| format!("Transform extension {id} failed to load ({e}); nothing was sent"))?;
+        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted).map_err(
+            |e| format!("Transform extension {id} failed to load ({e}); nothing was sent"),
+        )?;
         let resolved = model.resolve(scoped_env);
         let headers: std::collections::BTreeMap<String, String> = resolved
             .headers
@@ -537,8 +544,16 @@ pub(crate) fn apply_transform_and_validate_response_with_settings(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     mut response: nyawit_extensions::HttpResponse,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
-) -> Result<(nyawit_extensions::HttpResponse, Vec<nyawit_extensions::AssertionResult>), String> {
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
+) -> Result<
+    (
+        nyawit_extensions::HttpResponse,
+        Vec<nyawit_extensions::AssertionResult>,
+    ),
+    String,
+> {
     if active.is_empty() {
         return Ok((response, Vec::new()));
     }
@@ -596,7 +611,9 @@ pub(crate) fn try_send_custom_protocol(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     request: &nyawit_extensions::ProtocolRequest,
     secret_values: &[&str],
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Option<Result<nyawit_extensions::HttpResponse, String>> {
     if matches!(
         request.scheme.to_ascii_lowercase().as_str(),
@@ -632,7 +649,9 @@ pub(crate) fn apply_auth_extensions_with_settings(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Result<(), String> {
     for (id, granted) in active {
         let extension =
@@ -656,7 +675,9 @@ pub(crate) fn apply_auth_extensions_with_settings(
         if let Some(settings) = ext_settings.and_then(|m| m.get(id)) {
             for (k, v) in settings {
                 if !nyawit_core::secrets::is_credential_name(k) {
-                    merged_env.variables.insert(format!("setting.{k}"), v.clone());
+                    merged_env
+                        .variables
+                        .insert(format!("setting.{k}"), v.clone());
                 }
             }
         }
@@ -665,12 +686,9 @@ pub(crate) fn apply_auth_extensions_with_settings(
         } else {
             None
         };
-        if let Err(err) = sign_model_with_loaded_auth(
-            id,
-            &LoadedAuth::Disk(extension),
-            model,
-            env_ref,
-        ) {
+        if let Err(err) =
+            sign_model_with_loaded_auth(id, &LoadedAuth::Disk(extension), model, env_ref)
+        {
             nyawit_extensions::record_extension_failure(id, &err);
             return Err(err);
         }
@@ -834,7 +852,12 @@ fn apply_example_auth(
     .map_err(|error| {
         format!("Example Auth extension failed to load ({error}); nothing was sent")
     })?;
-    sign_model_with_loaded_auth(nyawit_extensions::EXAMPLE_AUTH_ID, &extension, model, scoped_env)
+    sign_model_with_loaded_auth(
+        nyawit_extensions::EXAMPLE_AUTH_ID,
+        &extension,
+        model,
+        scoped_env,
+    )
 }
 
 /// Merge what the guest set into the model. Echoes of headers that
@@ -1238,13 +1261,10 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             healthy,
         );
     }
-    let request_key = state
-        .tabs
-        .active_tab()
-        .saved_as
-        .as_ref()
-        .map(|(_, req_id)| req_id.clone())
-        .unwrap_or_else(|| state.tabs.active_tab().id.clone());
+    let request_key = state.tabs.active_tab().saved_as.as_ref().map_or_else(
+        || state.tabs.active_tab().id.clone(),
+        |(_, req_id)| req_id.clone(),
+    );
     let auth_override = state.extension_ui.request_auth_override.get(&request_key);
     let active_auth: Vec<_> = match auth_override.map(String::as_str) {
         Some("none") => Vec::new(),
@@ -1307,29 +1327,23 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
             body: match &resolved.body {
-                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => {
-                    Some(text.clone())
-                }
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => Some(text.clone()),
                 nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
                     Some(query.clone())
                 }
                 _ => None,
             },
         };
-        let secrets: Vec<String> = scoped_env
-            .as_ref()
-            .map(|env| {
-                env.variables
-                    .iter()
-                    .filter(|(k, v)| {
-                        !v.is_empty()
-                            && (env.var_secret(k)
-                                || nyawit_core::secrets::is_credential_name(k))
-                    })
-                    .map(|(_, v)| v.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let secrets: Vec<String> = scoped_env.as_ref().map_or_default(|env| {
+            env.variables
+                .iter()
+                .filter(|(k, v)| {
+                    !v.is_empty()
+                        && (env.var_secret(k) || nyawit_core::secrets::is_credential_name(k))
+                })
+                .map(|(_, v)| v.clone())
+                .collect()
+        });
         let ext_dir = extensions_dir.clone();
         let proto_settings = state.extension_ui.settings_values.clone();
         return Task::perform(

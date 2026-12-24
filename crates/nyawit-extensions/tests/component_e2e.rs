@@ -335,7 +335,8 @@ entry = "dynvar.wasm"
     let mut vars = Variables::new();
     vars.insert("prefix", "ok:");
     assert_eq!(
-        ext.resolve_variable("user_id", &[], &vars).expect("resolve"),
+        ext.resolve_variable("user_id", &[], &vars)
+            .expect("resolve"),
         "ok:user_id"
     );
 
@@ -416,8 +417,9 @@ entry = "codegen.wasm"
 "#,
     )
     .expect("valid codegen manifest");
-    let ext = ComponentCodegenExtension::from_manifest_and_component(manifest, &component_bytes, &[])
-        .expect("loads codegen component with zero permissions");
+    let ext =
+        ComponentCodegenExtension::from_manifest_and_component(manifest, &component_bytes, &[])
+            .expect("loads codegen component with zero permissions");
 
     let req = CodegenRequest {
         method: "GET".to_owned(),
@@ -428,7 +430,10 @@ entry = "codegen.wasm"
     let code = ext
         .generate_code(&req, &["real-secret", "top-secret"])
         .expect("codegen succeeds");
-    assert!(code.starts_with("GET https://api.example.com/items?"), "{code}");
+    assert!(
+        code.starts_with("GET https://api.example.com/items?"),
+        "{code}"
+    );
     assert!(!code.contains("real-secret"), "{code}");
     assert!(code.contains(REDACTED), "{code}");
 }
@@ -561,7 +566,12 @@ entry = "transform.wasm"
         .expect("transform_request succeeds");
     assert_eq!(transformed.method, "POST");
     assert!(!transformed.url.contains("secret-1"));
-    assert!(transformed.body.as_deref().is_some_and(|b| !b.contains("secret-1")));
+    assert!(
+        transformed
+            .body
+            .as_deref()
+            .is_some_and(|b| !b.contains("secret-1"))
+    );
 
     let res = HttpResponse {
         status: 200,
@@ -581,10 +591,7 @@ entry = "transform.wasm"
     assert_eq!(assertions[0].name, "status_200");
     assert!(assertions[0].passed);
 
-    let bad = HttpResponse {
-        status: 500,
-        ..res
-    };
+    let bad = HttpResponse { status: 500, ..res };
     let bad_assertions = ext
         .validate(&bad, &Variables::new())
         .expect("validate 500 succeeds");
@@ -841,8 +848,7 @@ fn ui_component_wat() -> &'static str {
 
 #[test]
 fn integration_and_ui_component_v0_2_end_to_end() {
-    let int_bytes =
-        build_component_for_world(integration_component_wat(), "integration-extension");
+    let int_bytes = build_component_for_world(integration_component_wat(), "integration-extension");
     let int_manifest = Manifest::from_toml(
         r#"
 id = "dev.nyawit.integration-mini"

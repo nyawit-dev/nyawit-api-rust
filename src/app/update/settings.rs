@@ -87,8 +87,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                     .find(|(id, p, _, _)| id == &extension_id && p == &path)
                     .cloned()
                 {
-                    state.extension_ui.active_component_style =
-                        Some((extension_id.clone(), path));
+                    state.extension_ui.active_component_style = Some((extension_id.clone(), path));
                     crate::ui::components::style_override::set_component_style(
                         &extension_id,
                         &payload,

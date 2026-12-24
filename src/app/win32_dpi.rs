@@ -24,7 +24,12 @@
 /// rect tuple `(left, top, right, bottom)`. Returns `None` for empty/inverted
 /// rects so `SetWindowPos` never receives invalid dimensions.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) fn suggested_bounds(left: i32, top: i32, right: i32, bottom: i32) -> Option<(i32, i32, i32, i32)> {
+pub(crate) fn suggested_bounds(
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) -> Option<(i32, i32, i32, i32)> {
     let width = right.checked_sub(left)?;
     let height = bottom.checked_sub(top)?;
     if width <= 0 || height <= 0 {
@@ -157,9 +162,7 @@ mod imp {
                 let _guard = DpiGuard::enter(bounds);
                 if let Some((x, y, w, h)) = bounds {
                     let dpi = (wparam as u32) & 0xFFFF;
-                    log::debug!(
-                        "win32_dpi: WM_DPICHANGED dpi={dpi} suggested=({x}, {y}, {w}x{h})"
-                    );
+                    log::debug!("win32_dpi: WM_DPICHANGED dpi={dpi} suggested=({x}, {y}, {w}x{h})");
                 }
                 // Let winit update its internal scale factor and queue
                 // `ScaleFactorChanged`; its synchronous `SetWindowPos` triggers
@@ -221,8 +224,14 @@ mod tests {
 
     #[test]
     fn valid_rect_converts_to_origin_and_size() {
-        assert_eq!(suggested_bounds(-1280, 40, 0, 840), Some((-1280, 40, 1280, 800)));
-        assert_eq!(suggested_bounds(100, 50, 1700, 1050), Some((100, 50, 1600, 1000)));
+        assert_eq!(
+            suggested_bounds(-1280, 40, 0, 840),
+            Some((-1280, 40, 1280, 800))
+        );
+        assert_eq!(
+            suggested_bounds(100, 50, 1700, 1050),
+            Some((100, 50, 1600, 1000))
+        );
     }
 
     #[test]

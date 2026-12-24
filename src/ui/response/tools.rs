@@ -35,15 +35,11 @@ pub fn toolbar<'a>(
     for mode in BodyViewMode::ALL {
         let active = tools.mode == mode;
         segments = segments.push(
-            button(
-                text(mode.label())
-                    .size(TEXT_SM)
-                    .font(if active {
-                        crate::ui::theme::UI_FONT_MEDIUM
-                    } else {
-                        crate::ui::theme::UI_FONT
-                    }),
-            )
+            button(text(mode.label()).size(TEXT_SM).font(if active {
+                crate::ui::theme::UI_FONT_MEDIUM
+            } else {
+                crate::ui::theme::UI_FONT
+            }))
             .on_press(Message::Response(ResponseMsg::BodyViewModeChanged(mode)))
             .padding([2, 9])
             .style(move |_, status| {

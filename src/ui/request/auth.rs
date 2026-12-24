@@ -833,17 +833,17 @@ pub fn view<'a>(
                     },
                     btn::Size::Compact,
                 )
-                .on_press(Message::Sidebar(SidebarMsg::ExtensionRequestAuthChanged {
-                    request_key: req_key.clone(),
-                    selection: Some(ext_id.clone()),
-                })),
+                .on_press(Message::Sidebar(
+                    SidebarMsg::ExtensionRequestAuthChanged {
+                        request_key: req_key.clone(),
+                        selection: Some(ext_id.clone()),
+                    },
+                )),
             );
         }
         col = col.push(
             column![
-                text("Signing Extensions")
-                    .size(TEXT_SM)
-                    .color(t.text_muted),
+                text("Signing Extensions").size(TEXT_SM).color(t.text_muted),
                 choices,
             ]
             .spacing(4),

@@ -284,26 +284,30 @@ pub fn style_on(
     let overrides = crate::ui::components::style_override::active();
     let radius = overrides.button_radius.unwrap_or(RADIUS_SM);
     let background = match (variant, status) {
-        (Variant::Primary | Variant::Secondary, Status::Active) => {
-            overrides.button_bg.map(Background::Color).or_else(|| background.map(|c| Background::Color(fade(c))))
-        }
+        (Variant::Primary | Variant::Secondary, Status::Active) => overrides
+            .button_bg
+            .map(Background::Color)
+            .or_else(|| background.map(|c| Background::Color(fade(c)))),
         _ => background.map(|c| Background::Color(fade(c))),
     };
-    let text_color = if disabled
-        && !matches!(variant, Variant::Primary | Variant::Danger | Variant::Bruno)
-    {
-        t.text_subtle
-    } else if matches!(variant, Variant::Primary | Variant::Secondary) {
-        fade(overrides.button_text.unwrap_or(text_color))
-    } else {
-        fade(text_color)
-    };
+    let text_color =
+        if disabled && !matches!(variant, Variant::Primary | Variant::Danger | Variant::Bruno) {
+            t.text_subtle
+        } else if matches!(variant, Variant::Primary | Variant::Secondary) {
+            fade(overrides.button_text.unwrap_or(text_color))
+        } else {
+            fade(text_color)
+        };
     let width = if variant == Variant::Secondary || overrides.border_color.is_some() {
-        overrides.border_width.unwrap_or_else(|| border_width(variant))
+        overrides
+            .border_width
+            .unwrap_or_else(|| border_width(variant))
     } else {
         border_width(variant)
     };
-    let border_color = if matches!(variant, Variant::Secondary) || (width > 0.0 && !matches!(variant, Variant::Ghost)) {
+    let border_color = if matches!(variant, Variant::Secondary)
+        || (width > 0.0 && !matches!(variant, Variant::Ghost))
+    {
         overrides.border_color.unwrap_or(border_color)
     } else {
         border_color

@@ -331,8 +331,7 @@ fn package_dir(dir: &Path, out_path: &Path) -> Result<(String, usize), String> {
     let archive = encoder.finish().map_err(|e| format!("gzip finish: {e}"))?;
     let sha = format!("{:x}", Sha256::digest(&archive));
     let size = archive.len();
-    std::fs::write(out_path, &archive)
-        .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+    std::fs::write(out_path, &archive).map_err(|e| format!("write {}: {e}", out_path.display()))?;
     Ok((sha, size))
 }
 
@@ -346,7 +345,7 @@ fn append_dir_recursive(
         .map_err(|e| format!("read {}: {e}", current.display()))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("read entry: {e}"))?;
-    entries.sort_by_key(|e| e.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name();
         if rel.as_os_str().is_empty() && name == ".git" {
@@ -378,8 +377,8 @@ fn append_dir_recursive(
 }
 
 fn inspect_archive(archive_path: &Path) -> Result<(Manifest, String, usize), String> {
-    let bytes = std::fs::read(archive_path)
-        .map_err(|e| format!("read {}: {e}", archive_path.display()))?;
+    let bytes =
+        std::fs::read(archive_path).map_err(|e| format!("read {}: {e}", archive_path.display()))?;
     let sha = format!("{:x}", Sha256::digest(&bytes));
     let manifest_bytes = {
         let decoder = flate2::read::GzDecoder::new(bytes.as_slice());
@@ -428,8 +427,8 @@ fn build_extension(dir: &Path) -> Result<PathBuf, String> {
     if expected.is_file() {
         return Ok(expected);
     }
-    let entries = std::fs::read_dir(&out_dir)
-        .map_err(|e| format!("read {}: {e}", out_dir.display()))?;
+    let entries =
+        std::fs::read_dir(&out_dir).map_err(|e| format!("read {}: {e}", out_dir.display()))?;
     for item in entries.flatten() {
         let p = item.path();
         if p.extension().and_then(|s| s.to_str()) == Some("wasm") {
@@ -469,8 +468,8 @@ fn sign_file(file_path: &Path, key_path: &Path) -> Result<String, String> {
         .map_err(|e| format!("decode key base64: {e}"))?;
     let pair = Ed25519KeyPair::from_pkcs8(&pkcs8)
         .map_err(|e| format!("invalid Ed25519 PKCS#8 key: {e}"))?;
-    let payload = std::fs::read(file_path)
-        .map_err(|e| format!("read {}: {e}", file_path.display()))?;
+    let payload =
+        std::fs::read(file_path).map_err(|e| format!("read {}: {e}", file_path.display()))?;
     let sig = pair.sign(&payload);
     Ok(b64.encode(sig.as_ref()))
 }

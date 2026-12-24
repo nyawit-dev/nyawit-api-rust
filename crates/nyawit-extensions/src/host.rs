@@ -940,6 +940,7 @@ fn host_get_variable(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> i
 /// so repeated sends skip Wasmtime compilation while any file
 /// update (local override, update, repair) or grant change
 /// reloads through [`AuthExtension::from_manifest_and_wasm`].
+#[allow(clippy::items_after_statements)]
 pub fn load_auth_extension_from_dir(
     extensions_dir: &std::path::Path,
     id: &str,
@@ -1023,7 +1024,10 @@ pub fn load_auth_extension_from_dir(
 
     let mut wasm = Vec::new();
     std::fs::File::open(&walked)
-        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .and_then(|file| {
+            file.take((MAX_MODULE_BYTES as u64) + 1)
+                .read_to_end(&mut wasm)
+        })
         .map_err(|source| ExtensionError::Io {
             path: walked.clone(),
             source,
@@ -1044,10 +1048,7 @@ mod disk_loader_tests {
 
     #[test]
     fn load_auth_extension_from_dir_loads_matching_guest_and_rejects_bad_id() {
-        let root = std::env::temp_dir().join(format!(
-            "nyawit-auth-disk-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("nyawit-auth-disk-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let id = crate::builtin::EXAMPLE_AUTH_ID;
         let dir = root.join(id);

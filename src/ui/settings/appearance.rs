@@ -30,6 +30,7 @@ const SMALL_RADIUS: f32 = 3.0;
 pub const ZOOM_LEVELS: [f64; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const ZOOM_MENU_WIDTH: f32 = 120.0;
 
+#[allow(clippy::type_complexity)]
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     // A switched-on theme extension paints over the built-in
     // index: no built-in card reads selected while it is active,
@@ -195,14 +196,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             !state.horizontal_layout,
         ),
     ]);
-    let mut page = column![
-        section(
-            t,
-            t!("settings.appearance.theme").to_string(),
-            theme_desc,
-            themes
-        ),
-    ];
+    let mut page = column![section(
+        t,
+        t!("settings.appearance.theme").to_string(),
+        theme_desc,
+        themes
+    ),];
     if safe_mode {
         page = page.push(Space::new().height(SPACE_MD)).push(
             text("Started with --safe-mode — extension themes and icon packs are paused for this launch.")
@@ -246,7 +245,12 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         .spacing(SPACE_MD);
         let mut styles_by_ext: std::collections::BTreeMap<
             (String, String),
-            Vec<&(String, String, String, nyawit_extensions::ComponentStylePayload)>,
+            Vec<&(
+                String,
+                String,
+                String,
+                nyawit_extensions::ComponentStylePayload,
+            )>,
         > = std::collections::BTreeMap::new();
         for entry in &state.extension_ui.available_component_styles {
             let ext_name = state
@@ -262,8 +266,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             let buttons: Vec<Element<'a, Message>> = variants
                 .into_iter()
                 .map(|(ext_id, rel_path, name, _payload)| {
-                    let selected = active_style
-                        .is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+                    let selected =
+                        active_style.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
                     crate::ui::components::button::button(
                         t,
                         name.clone(),
@@ -303,7 +307,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             t,
             t!("settings.appearance.layout").to_string(),
             t!("settings.appearance.layout_desc").to_string(),
-            layouts
+            layouts,
         ))
         .push(Space::new().height(SPACE_2XL))
         .push(rule(t))

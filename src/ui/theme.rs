@@ -1280,7 +1280,7 @@ pub(crate) mod contrast_tests {
     fn extension_theme_payload_paints_and_clears() {
         let _guard = EXTENSION_THEME_TEST_MUTEX
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let hutan = nyawit_extensions::parse_theme(
             br##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
         )

@@ -208,7 +208,11 @@ pub fn load_all_component_styles(
             continue;
         }
         let bytes = read_payload(extensions_dir, id, file)?;
-        out.push((manifest.clone(), file.to_owned(), parse_component_style(&bytes)?));
+        out.push((
+            manifest.clone(),
+            file.to_owned(),
+            parse_component_style(&bytes)?,
+        ));
     }
     Ok(out)
 }

@@ -279,7 +279,12 @@ pub struct Manifest {
     pub themes: Vec<String>,
     /// Optional relative paths to icon pack JSON files (defaults to
     /// `["icons.json"]` when empty and the manifest has the `icons` capability).
-    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "icon-themes", alias = "icon_themes")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "icon-themes",
+        alias = "icon_themes"
+    )]
     pub icon_themes: Vec<String>,
     /// Optional relative path to a snippets JSON file (defaults to
     /// `"snippets.json"` when omitted and the manifest has the `snippets`
@@ -340,6 +345,7 @@ impl Manifest {
     /// Check every field against the manifest rules. Called by the parsers;
     /// public so programmatically built manifests (built-ins) go through the
     /// same gate.
+    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<()> {
         if !valid_extension_id(&self.id) {
             return Err(ExtensionError::InvalidId(self.id.clone()));

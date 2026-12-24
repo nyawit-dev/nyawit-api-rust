@@ -66,8 +66,7 @@ impl CatalogTrustMetadata {
 
     /// True when the catalog's expiry timestamp has passed.
     pub fn is_stale(&self, now_unix: u64) -> bool {
-        self.expires_at_unix
-            .is_some_and(|exp| now_unix >= exp)
+        self.expires_at_unix.is_some_and(|exp| now_unix >= exp)
     }
 
     /// True when `key_id` appears in the catalog's key revocation list.
@@ -78,10 +77,10 @@ impl CatalogTrustMetadata {
 
 /// Choose the highest installable release for `channel` (never returns yanked
 /// releases; `Stable` skips pre-releases containing `-beta`/`-alpha`/`-rc`).
-pub fn select_latest_for_channel<'a>(
-    extension: &'a CatalogExtension,
+pub fn select_latest_for_channel(
+    extension: &CatalogExtension,
     channel: ReleaseChannel,
-) -> Option<&'a CatalogVersion> {
+) -> Option<&CatalogVersion> {
     extension.versions_desc().into_iter().find(|release| {
         if !release.installable() {
             return false;
@@ -118,12 +117,12 @@ pub fn verify_pinned_custom_store_signature(
         });
     }
     let b64 = base64::engine::general_purpose::STANDARD;
-    let pub_bytes = b64
-        .decode(pinned_public_key_b64.trim())
-        .map_err(|e| ExtensionError::SignatureInvalid {
-            id: extension_id.to_owned(),
-            reason: format!("invalid pinned public key base64: {e}"),
-        })?;
+    let pub_bytes =
+        b64.decode(pinned_public_key_b64.trim())
+            .map_err(|e| ExtensionError::SignatureInvalid {
+                id: extension_id.to_owned(),
+                reason: format!("invalid pinned public key base64: {e}"),
+            })?;
     if pub_bytes.len() != 32 {
         return Err(ExtensionError::SignatureInvalid {
             id: extension_id.to_owned(),

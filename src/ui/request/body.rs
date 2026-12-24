@@ -48,22 +48,17 @@ pub fn view<'a>(
                         RawBodyType::JavaScript => "JS",
                     };
                     segments = segments.push(
-                        button(
-                            text(label)
-                                .size(crate::ui::theme::TEXT_SM)
-                                .font(if active {
-                                    crate::ui::theme::UI_FONT_MEDIUM
-                                } else {
-                                    crate::ui::theme::UI_FONT
-                                }),
-                        )
+                        button(text(label).size(crate::ui::theme::TEXT_SM).font(if active {
+                            crate::ui::theme::UI_FONT_MEDIUM
+                        } else {
+                            crate::ui::theme::UI_FONT
+                        }))
                         .on_press(Message::Request(RequestMsg::BodyTypeChanged(
                             BodyType::Raw(raw),
                         )))
                         .padding([2, 9])
                         .style(move |_, status| {
-                            let hovered =
-                                matches!(status, iced::widget::button::Status::Hovered);
+                            let hovered = matches!(status, iced::widget::button::Status::Hovered);
                             iced::widget::button::Style {
                                 background: if active {
                                     Some(Background::Color(t.accent_soft))
@@ -88,37 +83,34 @@ pub fn view<'a>(
                         }),
                     );
                 }
-                let track = container(segments)
-                    .padding(2)
-                    .style(move |_| iced::widget::container::Style {
-                        background: Some(Background::Color(t.canvas)),
-                        border: Border {
-                            color: t.border,
-                            width: crate::ui::theme::HAIRLINE,
-                            radius: crate::ui::theme::RADIUS_SM.into(),
-                        },
-                        ..Default::default()
-                    });
+                let track =
+                    container(segments)
+                        .padding(2)
+                        .style(move |_| iced::widget::container::Style {
+                            background: Some(Background::Color(t.canvas)),
+                            border: Border {
+                                color: t.border,
+                                width: crate::ui::theme::HAIRLINE,
+                                radius: crate::ui::theme::RADIUS_SM.into(),
+                            },
+                            ..Default::default()
+                        });
                 let mut bar_row = row![track]
                     .spacing(crate::ui::theme::SPACE_MD)
                     .align_y(iced::Alignment::Center);
                 bar_row = bar_row.push(Space::new().width(Length::Fill));
                 if kind == RawBodyType::Json {
                     let format_btn = if narrow {
-                        button(
-                            icons::braces()
-                                .size(13)
-                                .color(t.text_muted),
-                        )
-                        .on_press(Message::Request(RequestMsg::FormatBody))
-                        .padding([4, 7])
-                        .style(move |_, status| {
-                            crate::ui::components::button::style(
-                                t,
-                                crate::ui::components::button::Variant::Ghost,
-                                status,
-                            )
-                        })
+                        button(icons::braces().size(13).color(t.text_muted))
+                            .on_press(Message::Request(RequestMsg::FormatBody))
+                            .padding([4, 7])
+                            .style(move |_, status| {
+                                crate::ui::components::button::style(
+                                    t,
+                                    crate::ui::components::button::Variant::Ghost,
+                                    status,
+                                )
+                            })
                     } else {
                         button(
                             row![

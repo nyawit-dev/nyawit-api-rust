@@ -137,13 +137,12 @@ pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
             .get("revoked-keys")
             .or_else(|| root.get("revoked_keys"))
             .and_then(serde_json::Value::as_array)
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(serde_json::Value::as_str)
                     .map(str::to_owned)
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
     };
     trust.validate_schema()?;
     let catalog = Catalog {
@@ -391,17 +390,14 @@ pub fn download_and_install_with_trust(
                 plan.signature.as_ref(),
             )?;
         }
-    } else if let Some(pinned_key) = pinned_custom_key
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-    {
-        let sig = plan.signature.as_ref().ok_or_else(|| {
-            ExtensionError::SignatureInvalid {
+    } else if let Some(pinned_key) = pinned_custom_key.map(str::trim).filter(|k| !k.is_empty()) {
+        let sig = plan
+            .signature
+            .as_ref()
+            .ok_or_else(|| ExtensionError::SignatureInvalid {
                 id: plan.id.clone(),
-                reason: "custom store has a pinned Ed25519 key, but release is unsigned"
-                    .to_owned(),
-            }
-        })?;
+                reason: "custom store has a pinned Ed25519 key, but release is unsigned".to_owned(),
+            })?;
         let store_id = plan.source.store_id().unwrap_or_default();
         let payload = crate::store::signed_payload(
             store_id,
@@ -829,7 +825,8 @@ fn stage_package(
     check_payload_present(staging, &manifest)?;
     swap_staging_into_place(extensions_dir, &expected.id, staging)?;
     // Cache the verified archive for offline rollback without re-downloading.
-    let _ = crate::dx::save_rollback_archive(extensions_dir, &manifest.id, &manifest.version, bytes);
+    let _ =
+        crate::dx::save_rollback_archive(extensions_dir, &manifest.id, &manifest.version, bytes);
     Ok(manifest)
 }
 
@@ -1176,7 +1173,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         let catalog = fetch_official_catalog().expect("fetch official catalog");
-        println!("Fetched {} extensions from official catalog", catalog.extensions.len());
+        println!(
+            "Fetched {} extensions from official catalog",
+            catalog.extensions.len()
+        );
         let mut installed = crate::installed::InstalledRegistry::new();
         for ext in &catalog.extensions {
             println!("--- Testing {} ({}) ---", ext.id, ext.kind);
@@ -1187,14 +1187,11 @@ mod tests {
                 .clone()
                 .approve(&plan.added_permissions)
                 .unwrap_or_else(|e| panic!("approve {} failed: {e}", ext.id));
-            let manifest = download_and_install_with_trust(
-                &dir,
-                &plan,
-                None,
-                catalog.revoked_keys(),
-                false,
-            )
-            .unwrap_or_else(|e| panic!("download_and_install_with_trust {} failed: {e}", ext.id));
+            let manifest =
+                download_and_install_with_trust(&dir, &plan, None, catalog.revoked_keys(), false)
+                    .unwrap_or_else(|e| {
+                        panic!("download_and_install_with_trust {} failed: {e}", ext.id)
+                    });
             let record = installed
                 .apply_install(approved, Some(now_unix()))
                 .unwrap_or_else(|e| panic!("apply_install {} failed: {e}", ext.id))

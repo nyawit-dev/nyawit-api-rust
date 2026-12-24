@@ -450,7 +450,6 @@ pub async fn run_collection(
                         .collect(),
                     ..Default::default()
                 };
-                let mut request = request;
                 if let Some(auth) = &auth_extensions
                     && let Err(error) = crate::app::request_ops::apply_auth_extensions_to_request(
                         &auth.extensions_dir,
@@ -474,9 +473,7 @@ pub async fn run_collection(
                         skipped: false,
                         contract_violations: Vec::new(),
                     });
-                    at = cursor
-                        .advance(index, &Default::default())
-                        .unwrap_or(None);
+                    at = cursor.advance(index, &Default::default()).unwrap_or(None);
                     continue;
                 }
                 let run = tokio::select! {
@@ -1604,7 +1601,9 @@ mod tests {
         std::fs::create_dir_all(&ext_dir).expect("ext dir");
         std::fs::write(
             ext_dir.join("extension.toml"),
-            include_str!("../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"),
+            include_str!(
+                "../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"
+            ),
         )
         .expect("manifest");
         std::fs::write(
@@ -1620,7 +1619,8 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
-                tx.send(String::from_utf8_lossy(&buf[..n]).into_owned()).ok();
+                tx.send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                    .ok();
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
             }
         });
@@ -1663,7 +1663,10 @@ mod tests {
         server.join().expect("server thread");
         assert!(run.outcomes[0].passed, "{:?}", run.outcomes);
         let raw = rx.recv().expect("received request").to_ascii_lowercase();
-        assert!(raw.contains("x-nyawit-signature:"), "unsigned request: {raw}");
+        assert!(
+            raw.contains("x-nyawit-signature:"),
+            "unsigned request: {raw}"
+        );
 
         // Corrupting the WASM file must fail closed (no unsigned send).
         std::fs::write(ext_dir.join("example_auth.wasm"), b"broken").expect("corrupt wasm");

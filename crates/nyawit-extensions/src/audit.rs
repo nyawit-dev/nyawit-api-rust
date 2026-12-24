@@ -72,7 +72,10 @@ mod tests {
         record_audit("dev.audit.one", "collections.write", "col-1");
         record_audit("dev.audit.two", "storage.set", "key-a");
         let one = recent_audit_entries(Some("dev.audit.one"));
-        assert!(one.iter().any(|e| e.action == "collections.write" && e.target == "col-1"));
+        assert!(
+            one.iter()
+                .any(|e| e.action == "collections.write" && e.target == "col-1")
+        );
         assert!(!one.iter().any(|e| e.extension_id == "dev.audit.two"));
     }
 }

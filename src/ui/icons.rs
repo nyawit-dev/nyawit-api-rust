@@ -114,7 +114,12 @@ pub fn folder_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
 /// Render a crisp inline SVG icon (Lucide 24×24 stroke style), cached by key.
 /// Used for icons whose codepoint is missing from the subsetted `lucide.ttf`
 /// (such as `pin`) or for bespoke vector marks that must never render as tofu.
-pub fn svg_icon<'a, M: 'a>(key: &'static str, body: &'static str, size: f32, color: Color) -> Element<'a, M> {
+pub fn svg_icon<'a, M: 'a>(
+    key: &'static str,
+    body: &'static str,
+    size: f32,
+    color: Color,
+) -> Element<'a, M> {
     static HANDLES: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<&'static str, iced::widget::svg::Handle>>,
     > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));

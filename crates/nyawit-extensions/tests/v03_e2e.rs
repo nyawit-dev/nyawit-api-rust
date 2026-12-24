@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use nyawit_extensions::{
-    ExtensionStorage, HttpAllowlist, Permission, V03Extension, V03HostContext,
-    is_wasm_component, recent_audit_entries,
+    ExtensionStorage, HttpAllowlist, Permission, V03Extension, V03HostContext, is_wasm_component,
+    recent_audit_entries,
 };
 
 fn build_v03_component(core_wat: &str) -> Vec<u8> {
@@ -35,6 +35,7 @@ fn build_v03_component(core_wat: &str) -> Vec<u8> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn v03_component_uses_isolated_storage_allowlisted_http_and_audited_collections() {
     let wat = r#"(module
         (import "nyawit:extensions/host@0.3.0" "storage-set"
@@ -111,10 +112,7 @@ fn v03_component_uses_isolated_storage_allowlisted_http_and_audited_collections(
     // 1. Approved host + permissions succeed and record audit + isolated storage.
     let mut ctx = V03HostContext::new(
         "dev.v03.test",
-        vec![
-            Permission::Network,
-            Permission::CollectionsWrite,
-        ],
+        vec![Permission::Network, Permission::CollectionsWrite],
     );
     ctx.storage_root = Some(root.clone());
     ctx.http_allowlist = HttpAllowlist::new(["api.example.com".to_owned()]);

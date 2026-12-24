@@ -1265,7 +1265,10 @@ mod tests {
         assert_eq!(state.sidebar.env_editing.as_deref(), Some(first.as_str()));
         assert_eq!(state.sidebar.env_compare.as_deref(), Some(second.as_str()));
 
-        send(&mut state, SidebarMsg::EnvironmentComparePickerOpened(first));
+        send(
+            &mut state,
+            SidebarMsg::EnvironmentComparePickerOpened(first),
+        );
         assert!(state.sidebar.env_compare_picker.is_some());
         send(&mut state, SidebarMsg::EnvironmentComparePickerClosed);
         assert_eq!(state.sidebar.env_compare_picker, None);

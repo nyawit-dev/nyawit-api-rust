@@ -337,10 +337,10 @@ fn commands(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
         .collect();
     let mut out: Vec<Hit> = best(ranked, Group::Commands.cap(false)).map(hit).collect();
     for cmd in corpus.ext_commands {
-        let label = cmd.category.as_deref().map_or_else(
-            || cmd.title.clone(),
-            |cat| format!("{cat}: {}", cmd.title),
-        );
+        let label = cmd
+            .category
+            .as_deref()
+            .map_or_else(|| cmd.title.clone(), |cat| format!("{cat}: {}", cmd.title));
         if rank(&label, &[&cmd.extension_name, &cmd.command_id], query).is_some() {
             out.push(Hit {
                 group: Group::Commands,

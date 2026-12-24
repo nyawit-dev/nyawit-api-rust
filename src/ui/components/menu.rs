@@ -168,10 +168,10 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for PinnedFooter<'_, M> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let max = limits.max();
-        let footer_node = self
-            .footer
-            .as_widget_mut()
-            .layout(&mut tree.children[1], renderer, limits);
+        let footer_node =
+            self.footer
+                .as_widget_mut()
+                .layout(&mut tree.children[1], renderer, limits);
         let footer_size = footer_node.size();
         let body_max_h = (max.height - footer_size.height).max(0.0);
         let body_limits = layout::Limits::new(Size::ZERO, Size::new(max.width, body_max_h));
@@ -200,9 +200,12 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for PinnedFooter<'_, M> {
     ) {
         let mut children = layout.children();
         if let Some(body_layout) = children.next() {
-            self.body
-                .as_widget_mut()
-                .operate(&mut tree.children[0], body_layout, renderer, operation);
+            self.body.as_widget_mut().operate(
+                &mut tree.children[0],
+                body_layout,
+                renderer,
+                operation,
+            );
         }
         if let Some(footer_layout) = children.next() {
             self.footer.as_widget_mut().operate(

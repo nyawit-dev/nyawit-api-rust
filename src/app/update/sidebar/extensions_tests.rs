@@ -33,10 +33,7 @@ fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
     // Every other mutation is refused while it is open: the
     // confirmation is neither replaced nor undermined.
     for msg in [
-        SidebarMsg::ExtensionVersionChosen(
-            JWT.into(),
-            nyawit_extensions::Version::new(1, 0, 0),
-        ),
+        SidebarMsg::ExtensionVersionChosen(JWT.into(), nyawit_extensions::Version::new(1, 0, 0)),
         SidebarMsg::ExtensionInstallAsked(JWT.into()),
         SidebarMsg::ExtensionUninstallAsked(IMPORTER.into()),
         SidebarMsg::ExtensionPinToggled(IMPORTER.into()),
@@ -257,7 +254,9 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
     std::fs::create_dir_all(&auth_dir).expect("auth dir");
     std::fs::write(
         auth_dir.join("extension.toml"),
-        include_str!("../../../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"),
+        include_str!(
+            "../../../../crates/nyawit-extensions/examples/extensions/example-auth/extension.toml"
+        ),
     )
     .expect("auth manifest");
     std::fs::write(
@@ -432,7 +431,7 @@ fn install_data_pack(
 fn theme_and_icon_defaults_apply_and_toggle() {
     let _guard = crate::ui::theme::contrast_tests::EXTENSION_THEME_TEST_MUTEX
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut state, _dir) = app();
     install_data_pack(
         &mut state,
@@ -1159,7 +1158,10 @@ fn workspace_ui_view_opens_renders_and_closes() {
 fn opening_marketplace_tab_refreshes_cached_catalog() {
     let (mut state, _dir) = app();
     state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;
-    let _ = handle(&mut state, SidebarMsg::ExtensionTabChanged(ExtTab::Marketplace));
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionTabChanged(ExtTab::Marketplace),
+    );
     assert_eq!(
         state.extension_ui.catalog_status,
         ext_ui::CatalogStatus::Loading
