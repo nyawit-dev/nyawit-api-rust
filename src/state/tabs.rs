@@ -442,12 +442,13 @@ pub struct RequestTabState {
     /// version, and there's no read-only mode, so only non-edit actions are
     /// performed on it.
     pub console_editor: text_editor::Content,
+    /// WebSocket state; see [`WsState`] for the persisted half.
     pub ws: WsState,
-    /// Runtime-only SSE stream state; see [`SseState`].
+    /// SSE stream state; see [`SseState`] for the persisted half.
     pub sse: SseState,
     /// Runtime-only GraphQL subscription state; see [`GqlSubState`].
     pub gql_sub: GqlSubState,
-    /// Runtime-only gRPC panel state; see [`GrpcState`].
+    /// gRPC panel state; see [`GrpcState`] for the persisted half.
     pub grpc: GrpcState,
     pub saved_as: Option<(String, String)>,
     pub jobs: JobManager,
@@ -2072,6 +2073,13 @@ impl RequestTabState {
             example,
             git_diff_path,
             pinned,
+            ws_draft,
+            ws_active_tab,
+            sse_active_tab,
+            grpc_request_json,
+            grpc_schema_path,
+            grpc_selected_service,
+            grpc_selected_method,
         } = snap;
         let body_syntax = body_syntax_for(body_type, &body);
         let (url, params) = crate::domain::request::reconcile_url_params(&url, &params);
@@ -2204,6 +2212,19 @@ impl RequestTabState {
         if let Some(docs) = deferred_docs {
             tab.docs = docs;
         }
+        // The protocol configuration the snapshot kept; the runtime
+        // halves (feeds, connection state, discovered services) start
+        // fresh in `from_parts`, and an empty `grpc_request_json` is
+        // the default `"{}"` editor it already built.
+        tab.ws.draft = ws_draft;
+        tab.ws.active_tab = ws_active_tab;
+        tab.sse.active_tab = sse_active_tab;
+        if !grpc_request_json.is_empty() {
+            tab.grpc.request_editor = NyawitEditor::new(&grpc_request_json, "json", false);
+        }
+        tab.grpc.schema_path = grpc_schema_path;
+        tab.grpc.selected_service = grpc_selected_service;
+        tab.grpc.selected_method = grpc_selected_method;
         tab.with_example_snapshot(example)
     }
 
@@ -3197,6 +3218,41 @@ pub struct TabSnapshot {
     pub git_diff_path: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    // Protocol configuration the user typed or picked (WS/SSE/gRPC),
+    // absent at its default so plain HTTP tabs and pre-field sessions
+    // serialize exactly as before. Feeds, responses and the resolved
+    // handshake headers a connect captured are never persisted: they
+    // can carry Auth secrets and are stale after a restart anyway.
+    /// The unsent WebSocket message draft.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ws_draft: String,
+    /// The WebSocket config sub-tab left open.
+    #[serde(default, skip_serializing_if = "ws_tab_is_default")]
+    pub ws_active_tab: WsConfigTab,
+    /// The SSE config sub-tab left open.
+    #[serde(default, skip_serializing_if = "sse_tab_is_default")]
+    pub sse_active_tab: SseConfigTab,
+    /// The gRPC request JSON being edited; empty is the default
+    /// `"{}"` editor content, which is not stored.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub grpc_request_json: String,
+    /// The gRPC local schema path; empty means server reflection.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub grpc_schema_path: String,
+    /// The gRPC service picked, kept for the next Discover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_selected_service: Option<String>,
+    /// The gRPC method picked, kept for the next Discover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_selected_method: Option<String>,
+}
+
+fn ws_tab_is_default(tab: &WsConfigTab) -> bool {
+    *tab == WsConfigTab::default()
+}
+
+fn sse_tab_is_default(tab: &SseConfigTab) -> bool {
+    *tab == SseConfigTab::default()
 }
 
 /// The persisted half of an [`ExampleTab`]; its editors rebuild on open.
@@ -3355,10 +3411,10 @@ impl From<&RequestTabState> for TabSnapshot {
             script_error: _,
             script_logs: _,
             console_editor: _,
-            ws: _,
-            sse: _,
+            ws,
+            sse,
             gql_sub: _,
-            grpc: _,
+            grpc,
             saved_as,
             jobs: _,
             undo: _,
@@ -3474,6 +3530,25 @@ impl From<&RequestTabState> for TabSnapshot {
             }),
             git_diff_path: git_diff_path.clone(),
             pinned: *pinned,
+            // Only the typed/picked protocol configuration (see the
+            // field docs): never the feeds, the last gRPC response,
+            // or the resolved handshake headers.
+            ws_draft: ws.draft.clone(),
+            ws_active_tab: ws.active_tab,
+            sse_active_tab: sse.active_tab,
+            grpc_request_json: {
+                let json = grpc.request_editor.content();
+                // The default editor content (and an emptied one,
+                // which sends as `{}` too) stores as absent.
+                if json.is_empty() || json == "{}" {
+                    String::new()
+                } else {
+                    json
+                }
+            },
+            grpc_schema_path: grpc.schema_path.clone(),
+            grpc_selected_service: grpc.selected_service.clone(),
+            grpc_selected_method: grpc.selected_method.clone(),
         }
     }
 }

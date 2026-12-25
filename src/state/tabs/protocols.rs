@@ -1,7 +1,9 @@
 use super::*;
 
-/// Sub-tab shown inside a WebSocket request view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Sub-tab shown inside a WebSocket request view. Serialized into the
+/// session snapshot (like `RequestTab`), so a restored tab reopens on
+/// the sub-tab it was left on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WsConfigTab {
     #[default]
     Messages,
@@ -10,6 +12,11 @@ pub enum WsConfigTab {
     Auth,
 }
 
+/// Runtime state of a tab's WebSocket. Only the configuration the user
+/// typed — the unsent `draft` and the active config sub-tab — is
+/// persisted with the session snapshot; the feed and the resolved
+/// handshake `headers` (which can carry Auth secrets) never are, and a
+/// restored tab starts disconnected with an empty feed.
 #[derive(Debug, Default)]
 pub struct WsState {
     pub url: String,
@@ -238,7 +245,7 @@ impl GqlSubState {
 }
 
 /// Config/feed tab strip of an SSE tab (matching `WsConfigTab`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SseConfigTab {
     #[default]
     Events,
@@ -248,7 +255,9 @@ pub enum SseConfigTab {
 }
 
 /// Runtime state of a tab's Server-Sent Events stream. Like [`WsState`]
-/// this is never persisted: events live only as long as the tab does, and a
+/// only the active config sub-tab is persisted with the session
+/// snapshot: events and the resolved handshake headers (which can
+/// carry Auth secrets) live only as long as the tab does, and a
 /// restored tab starts disconnected with an empty feed.
 #[derive(Debug, Default)]
 pub struct SseState {
@@ -475,11 +484,13 @@ mod graphql_overlay_tests {
     }
 }
 
-/// Runtime state of a tab's gRPC panel. Like [`WsState`]/[`SseState`] this
-/// is never persisted: discovered services and the last response live only
-/// as long as the tab does, and a restored tab starts undiscovered. Only
-/// the tab URL (`grpc://`/`grpcs://`) is saved — Discover re-fetches the
-/// schema from the server.
+/// Runtime state of a tab's gRPC panel. Like [`WsState`]/[`SseState`]
+/// only the configuration the user typed or picked — the request JSON,
+/// the local `schema_path` and the selected service/method names — is
+/// persisted with the session snapshot; discovered services, the last
+/// response and its metadata (which can carry secrets) live only as
+/// long as the tab does, and a restored tab starts undiscovered with
+/// its selection kept for the next Discover to re-validate.
 pub struct GrpcState {
     /// The endpoint snapshot (host[:port] part, scheme stripped) and TLS
     /// flag captured at Discover/Call, so later URL edits cannot retarget
@@ -503,8 +514,8 @@ pub struct GrpcState {
     /// (or a cancel) superseded it.
     pub generation: u64,
     /// Local schema path (`.proto` files separated by `;`, or one
-    /// descriptor set); empty means server reflection. Runtime only,
-    /// like the rest of this state.
+    /// descriptor set); empty means server reflection. Persisted with
+    /// the session snapshot, like the request JSON.
     pub schema_path: String,
     /// The live streaming call's handle, while one runs: Send feeds it
     /// more request messages, Half-close ends the request side, and

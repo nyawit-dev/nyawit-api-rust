@@ -366,10 +366,17 @@ pub struct AppState {
     /// Settings → Shortcuts, if any. Not persisted.
     pub keybinding_capture: Option<String>,
 
-    /// The session has changes not yet handed to the store. Saves are
-    /// manual (Ctrl+Shift+S / palette); this flag says a manual save —
-    /// or the exit flush — still owes a write.
+    /// The session has changes a manual save (Ctrl+Shift+S / palette)
+    /// — or the exit flush — still owes a write for, workspace and
+    /// request files included. The periodic session autosave does not
+    /// clear it: it writes the snapshot alone, never those files.
     pub session_dirty: bool,
+    /// Edits are waiting for the periodic session-snapshot autosave
+    /// (`AppMsg::SessionAutosaveTick`). Set together with
+    /// `session_dirty`, cleared by the autosave (or a manual save), so
+    /// the tick serializes the tabs once per batch of edits instead of
+    /// every interval for as long as a manual save stays owed.
+    pub session_autosave_pending: bool,
     /// The workspace is still loading in the background (boot shows the
     /// window first); input is held and a loading indicator shows until
     /// `BootLoaded` replaces this placeholder state.

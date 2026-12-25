@@ -622,6 +622,86 @@ mod session_round_trip_tests {
     }
 
     #[test]
+    fn protocol_configuration_survives_the_session_round_trip() {
+        // The typed/picked WS/SSE/gRPC configuration used to be missing
+        // from `TabSnapshot`, so an unsaved protocol tab came back
+        // blank after a restart. Feeds, responses and the resolved
+        // handshake headers must still never be persisted.
+        let mut tab = RequestTabState::new();
+        tab.set_url("grpc://localhost:50051".into());
+        tab.ws.draft = "{\"ping\":true}".into();
+        tab.ws.active_tab = WsConfigTab::Headers;
+        tab.ws.headers = vec![("Authorization".into(), "Bearer ws-secret".into())];
+        tab.ws
+            .messages
+            .push(WsMessage::text("ws-feed-secret", WsFrame::Received));
+        tab.sse.active_tab = SseConfigTab::Auth;
+        tab.sse.headers = vec![("Authorization".into(), "Bearer sse-secret".into())];
+        tab.grpc.request_editor = NyawitEditor::new("{\"name\":\"Ada\"}", "json", false);
+        tab.grpc.schema_path = "protos/greet.proto".into();
+        tab.grpc.selected_service = Some("greet.v1.Greeter".into());
+        tab.grpc.selected_method = Some("SayHello".into());
+        tab.grpc.response_json = "{\"message\":\"grpc-response-secret\"}".into();
+        tab.grpc.last_metadata = vec![("authorization".into(), "grpc-secret".into())];
+
+        let snap: TabSnapshot = (&tab).into();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        for secret in [
+            "ws-secret",
+            "ws-feed-secret",
+            "sse-secret",
+            "grpc-response-secret",
+            "grpc-secret",
+        ] {
+            assert!(!encoded.contains(secret), "{secret} leaked into {encoded}");
+        }
+
+        let decoded: TabSnapshot = serde_json::from_str(&encoded).unwrap();
+        // Deferred restore, as boot does it: protocol config is not
+        // behind the lazy editors.
+        let restored = RequestTabState::from_snapshot_deferred(decoded);
+        assert_eq!(restored.ws.draft, "{\"ping\":true}");
+        assert_eq!(restored.ws.active_tab, WsConfigTab::Headers);
+        assert!(restored.ws.messages.is_empty(), "the feed starts empty");
+        assert!(restored.ws.headers.is_empty());
+        assert!(!restored.ws.connected && !restored.ws.connecting);
+        assert_eq!(restored.sse.active_tab, SseConfigTab::Auth);
+        assert!(restored.sse.headers.is_empty());
+        assert!(restored.sse.events.is_empty());
+        assert_eq!(restored.grpc.request_editor.content(), "{\"name\":\"Ada\"}");
+        assert_eq!(restored.grpc.schema_path, "protos/greet.proto");
+        assert_eq!(
+            restored.grpc.selected_service.as_deref(),
+            Some("greet.v1.Greeter")
+        );
+        assert_eq!(restored.grpc.selected_method.as_deref(), Some("SayHello"));
+        assert!(restored.grpc.services.is_empty(), "starts undiscovered");
+        assert_eq!(restored.grpc.response_json, "");
+        assert!(restored.grpc.last_metadata.is_empty());
+
+        // Defaults add nothing: a plain tab (gRPC editor at its "{}"
+        // default) serializes without any protocol field, and a
+        // pre-field snapshot reads back at the defaults.
+        let plain: TabSnapshot = (&RequestTabState::new()).into();
+        let value = serde_json::to_value(&plain).unwrap();
+        for key in [
+            "ws_draft",
+            "ws_active_tab",
+            "sse_active_tab",
+            "grpc_request_json",
+            "grpc_schema_path",
+            "grpc_selected_service",
+            "grpc_selected_method",
+        ] {
+            assert!(value.get(key).is_none(), "{key} must be skipped: {value}");
+        }
+        let restored = RequestTabState::from_snapshot(plain);
+        assert_eq!(restored.grpc.request_editor.content(), "{}");
+        assert_eq!(restored.ws.active_tab, WsConfigTab::Messages);
+        assert_eq!(restored.sse.active_tab, SseConfigTab::Events);
+    }
+
+    #[test]
     fn a_deferred_tab_keeps_its_texts_until_materialized() {
         let mut tab = RequestTabState::new();
         tab.body_editor = make_nyawit_editor("{\"a\":1}", "json");

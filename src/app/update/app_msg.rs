@@ -577,11 +577,14 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             state.status_message = Some(error);
         }
         AppMsg::SaveSession => {
-            // The manual save (Ctrl+Shift+S / palette). No debounce and no
-            // timer: an explicit press writes now, and only when edits are
-            // actually pending — pressing it on a clean session is a no-op
-            // apart from saying so. A failed write re-dirties via
-            // `StoreFailed`, so the next press (or the exit flush) retries.
+            // The manual save (Ctrl+Shift+S / palette): an explicit press
+            // writes now — session snapshot and workspace files — and
+            // only when edits are actually pending; pressing it on a
+            // clean session is a no-op apart from saying so. The
+            // autosave tick never clears the dirty flag, so this press
+            // still writes the workspace files it owes. A failed write
+            // re-dirties via `StoreFailed`, so the next press (or the
+            // exit flush) retries.
             if state.session_dirty {
                 persist_session(state);
                 state.status_message = Some(crate::i18n::tr("Session saved").to_owned());
@@ -589,10 +592,17 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 state.status_message = Some(crate::i18n::tr("Nothing to save").to_owned());
             }
         }
+        AppMsg::SessionAutosaveTick => {
+            // Snapshot only; `session_dirty` stays set (see
+            // `session::autosave_session`).
+            crate::app::session::autosave_session(state);
+        }
         AppMsg::StoreFailed(error) => {
             state.storage_error = Some(format!("Couldn't save: {error}"));
-            // The failed write may have been the session's.
+            // The failed write may have been the session's: owe both
+            // the manual save and an autosave retry.
             state.session_dirty = true;
+            state.session_autosave_pending = true;
         }
         AppMsg::RequestSaveFailed { tab_id, error } => {
             state.save_failed_tabs.insert(tab_id.clone());

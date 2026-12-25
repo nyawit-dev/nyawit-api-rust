@@ -304,7 +304,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::LocaleChanged(locale) => {
             // The live locale is `crate::i18n`'s global one (see the `locale`
-            // field on `AppSession`); the next manual save persists it.
+            // field on `AppSession`); the next save/autosave persists it.
             crate::i18n::set_locale(&crate::state::session::normalize_locale(&locale));
         }
     }
@@ -393,6 +393,7 @@ fn apply_binding_change(
             }
             state.keybinding_error = None;
             state.session_dirty = true;
+            state.session_autosave_pending = true;
             true
         }
         Err(error) => {

@@ -119,6 +119,7 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 
     if dirty {
         state.session_dirty = true;
+        state.session_autosave_pending = true;
     }
     task
 }
@@ -139,6 +140,7 @@ fn affects_tree(message: &Message) -> bool {
             | Message::Layout(_)
             | Message::App(
                 crate::message::AppMsg::SpinnerTick
+                    | crate::message::AppMsg::SessionAutosaveTick
                     | crate::message::AppMsg::MenuToggled(_)
                     | crate::message::AppMsg::MenuDismissed
                     | crate::message::AppMsg::TabStripScrolled { .. }
@@ -198,19 +200,40 @@ fn affects_tree(message: &Message) -> bool {
 }
 
 /// Whether `message` changes persisted session state, i.e. whether a
-/// manual save (or the exit flush) would write anything new. Transient UI
-/// (manual-save ticks, spinner frames, read-only viewer navigation) must
-/// not mark dirty: saving serializes every tab, so marking a selection
-/// scroll dirty would leave a phantom "unsaved" state — and historically
-/// fed a 250 ms autosave tick that rewrote the whole session for no reason.
-/// Expanded editors DO dirty on content edits (their write-back mutates the
-/// snapshot); navigation/selection/search inside them does not.
+/// manual save (or the exit flush, or the session autosave) would write
+/// anything new. Transient UI (autosave ticks, spinner frames, read-only
+/// viewer navigation, protocol feed traffic) must not mark dirty: saving
+/// serializes every tab, so marking a selection scroll dirty would leave
+/// a phantom "unsaved" state and feed the autosave a rewrite for no
+/// reason. Expanded editors DO dirty on content edits (their write-back
+/// mutates the snapshot); navigation/selection/search inside them does
+/// not. The protocol configuration the snapshot keeps (the SSE config
+/// sub-tab, the gRPC request JSON / schema path / picked service and
+/// method) dirties like any other tab field; the WS draft and config
+/// sub-tab already do, as `RequestMsg`s.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     if let Message::Variable(variable) = message {
         return matches!(variable, crate::message::VariableMsg::Save);
     }
     if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
         return editor_msg.edits_content();
+    }
+    // Protocol messages are feed traffic and connection state, which
+    // the snapshot never keeps — except the configuration picks below,
+    // which it does. `Discovered` can move the picked service/method
+    // (auto-select, or clear them on failure), so it counts too.
+    if let Message::Sse(sse) = message {
+        return matches!(sse, crate::message::SseMsg::TabSelected(_));
+    }
+    if let Message::Grpc(grpc) = message {
+        return match grpc {
+            crate::message::GrpcMsg::ServiceSelected(_)
+            | crate::message::GrpcMsg::MethodSelected(_)
+            | crate::message::GrpcMsg::SchemaPathChanged(_)
+            | crate::message::GrpcMsg::Discovered { .. } => true,
+            crate::message::GrpcMsg::RequestEdited(editor_msg) => editor_msg.edits_content(),
+            _ => false,
+        };
     }
     // The code editors publish a message for every pointer move over them
     // (hover tracking) and for scrolls and focus changes. None of those
@@ -230,6 +253,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         message,
         Message::App(
             crate::message::AppMsg::SaveSession
+                | crate::message::AppMsg::SessionAutosaveTick
                 | crate::message::AppMsg::WindowCloseRequested(_)
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick
@@ -691,6 +715,49 @@ mod dirty_tests {
             VariableMsg::DraftChanged("x".to_owned())
         )));
         assert!(marks_session_dirty(&Message::Variable(VariableMsg::Save)));
+    }
+
+    #[test]
+    fn the_autosave_tick_never_dirties_but_protocol_configuration_does() {
+        use crate::message::{GrpcMsg, SseMsg};
+        use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
+
+        assert!(!marks_session_dirty(&Message::App(
+            crate::message::AppMsg::SessionAutosaveTick
+        )));
+        assert!(!affects_tree(&Message::App(
+            crate::message::AppMsg::SessionAutosaveTick
+        )));
+
+        // The configuration the snapshot keeps dirties, so the autosave
+        // (and a manual save) actually writes it.
+        assert!(marks_session_dirty(&Message::Sse(SseMsg::TabSelected(
+            crate::state::tabs::SseConfigTab::Headers
+        ))));
+        assert!(marks_session_dirty(&Message::Grpc(
+            GrpcMsg::ServiceSelected("greet.v1.Greeter".into())
+        )));
+        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::MethodSelected(
+            "SayHello".into()
+        ))));
+        assert!(marks_session_dirty(&Message::Grpc(
+            GrpcMsg::SchemaPathChanged("greet.proto".into())
+        )));
+        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::RequestEdited(
+            EditorMessage::Action(nyawit_editor::Action::InsertChar('x')),
+        ))));
+        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::Discovered {
+            tab_id: "t".into(),
+            generation: 1,
+            result: Err("nope".into()),
+        })));
+
+        // Feed traffic and connection state still never dirty.
+        assert!(!marks_session_dirty(&Message::Sse(SseMsg::Connect)));
+        assert!(!marks_session_dirty(&Message::Grpc(GrpcMsg::Call)));
+        assert!(!marks_session_dirty(&Message::Grpc(GrpcMsg::RequestEdited(
+            EditorMessage::Release,
+        ))));
     }
 
     #[test]

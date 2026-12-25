@@ -1044,6 +1044,7 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
                 }
                 if activated {
                     state.session_dirty = true;
+                    state.session_autosave_pending = true;
                 }
             }
             task
@@ -1273,10 +1274,12 @@ pub(super) fn apply(
         Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
     state.storage_error = None;
     state.session_dirty = false;
+    state.session_autosave_pending = false;
     state.workspace_not_opened = false;
 
     let sidebar = &mut state.sidebar;
     sidebar.expanded.clear();
+    sidebar.expanded_examples.clear();
     sidebar.renaming = None;
     sidebar.drag = None;
     sidebar.context_menu = None;
@@ -1391,8 +1394,8 @@ pub(super) fn apply_reload(
 /// status line.
 pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
     // Land queued writes first. Nothing is persisted on the reload's
-    // behalf: there is no autosave — the session on disk is whatever
-    // the last manual save (Ctrl+Shift+S) wrote.
+    // behalf: the session on disk is whatever the last manual save
+    // (Ctrl+Shift+S) or session autosave tick wrote.
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {

@@ -1972,10 +1972,17 @@ pub enum AppMsg {
     QuitDiscardAll,
     /// The quit prompt's Cancel: stay in the window.
     QuitCancel,
-    /// Manually save the session (Ctrl+Shift+S / palette). There is no
-    /// autosave timer: edits only mark the session dirty until this runs
-    /// (or the exit flush in `save_before_exit`).
+    /// Manually save the session (Ctrl+Shift+S / palette): the session
+    /// snapshot plus the workspace/request files. Edits mark the
+    /// session dirty until this runs (or the exit flush in
+    /// `save_before_exit`); the autosave tick below never writes the
+    /// workspace files, so it never clears that debt.
     SaveSession,
+    /// Periodic autosave of the session snapshot alone (open tabs and
+    /// settings, never workspace/request files), subscribed only while
+    /// edits are waiting for it, so unsaved tabs survive the process
+    /// being killed instead of only a clean close.
+    SessionAutosaveTick,
     SpinnerTick,
     /// The background boot load finished; the loaded state waits in
     /// `boot::take_boot_result` (it is neither `Clone` nor `Debug`, so it

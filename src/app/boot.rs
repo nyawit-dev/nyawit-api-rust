@@ -1781,6 +1781,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         keybinding_error: None,
         keybinding_capture: None,
         session_dirty: false,
+        session_autosave_pending: false,
         boot_loading: !full,
         watch_generation: std::cell::Cell::new(0),
         watcher_silent_until: None,

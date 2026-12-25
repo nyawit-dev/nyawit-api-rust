@@ -207,6 +207,13 @@ pub fn full_tab() -> TabSnapshot {
         body_file_tus: Default::default(),
         network: Default::default(),
         pinned: Default::default(),
+        ws_draft: Default::default(),
+        ws_active_tab: Default::default(),
+        sse_active_tab: Default::default(),
+        grpc_request_json: Default::default(),
+        grpc_schema_path: Default::default(),
+        grpc_selected_service: Default::default(),
+        grpc_selected_method: Default::default(),
     }
 }
 
@@ -297,6 +304,13 @@ pub fn scratch_tab() -> TabSnapshot {
         body_file_tus: Default::default(),
         network: Default::default(),
         pinned: Default::default(),
+        ws_draft: Default::default(),
+        ws_active_tab: Default::default(),
+        sse_active_tab: Default::default(),
+        grpc_request_json: Default::default(),
+        grpc_schema_path: Default::default(),
+        grpc_selected_service: Default::default(),
+        grpc_selected_method: Default::default(),
     }
 }
 

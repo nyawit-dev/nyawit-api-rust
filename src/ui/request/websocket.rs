@@ -229,9 +229,16 @@ fn messages_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
         feed = feed.push(
             container(
                 text(if ws.connected {
-                    "Connected — send a message to start the feed"
+                    "Connected — send a message to start the feed".to_owned()
+                } else if ws.connecting && ws.reconnect_count > 0 {
+                    format!(
+                        "Reconnecting (#{}) — messages will appear here once the socket is back",
+                        ws.reconnect_count
+                    )
+                } else if ws.connecting {
+                    "Connecting — send a message once the socket is open".to_owned()
                 } else {
-                    "Not connected. Hit Connect to open the socket."
+                    "Not connected. Hit Connect to open the socket.".to_owned()
                 })
                 .size(TEXT_SM)
                 .color(Palette::text_subtle()),

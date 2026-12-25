@@ -201,14 +201,25 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // `update::shift_click_extends_selection`.
     let mut all = vec![kbd, event::listen_with(modifier_changes)];
 
-    // No autosave timer: the session is saved manually (Ctrl+Shift+S /
-    // palette, see `global_keys`) or flushed on exit. A periodic tick used
-    // to re-serialise every tab — including a full `content()` copy of all
-    // four code editors per tab — plus a SQLite write, whenever the dirty
-    // flag was set, and the deny-list dirty marking set that flag for all
-    // kinds of non-edits (opening Settings, a response landing, a cursor
-    // move). `state.session_dirty` now only records that a manual save
-    // (or the exit flush) is owed.
+    // Session autosave: while edits wait for it, a slow tick writes the
+    // session snapshot alone (tabs + settings, never workspace/request
+    // files — those still save manually, Ctrl+Shift+S / palette, see
+    // `global_keys`), so unsaved tabs survive the process being killed
+    // and not just the exit flush. The old autosave tick ran every
+    // 250 ms and re-serialised every tab — a full `content()` copy of
+    // all four code editors per tab — plus a SQLite write, for as long
+    // as the dirty flag stood, and deny-list dirty marking set that
+    // flag for all kinds of non-edits. This one is subscribed only
+    // while `session_autosave_pending` holds (set with the dirty flag,
+    // cleared by the tick's write), so it serializes once per batch of
+    // edits, at most every few seconds, and costs nothing while idle
+    // or while only a manual save is owed.
+    if state.session_autosave_pending {
+        all.push(
+            iced::time::every(std::time::Duration::from_secs(5))
+                .map(|_| Message::App(AppMsg::SessionAutosaveTick)),
+        );
+    }
     if let Some(store) = &state.store {
         all.push(store.failures());
     }
@@ -1044,6 +1055,19 @@ mod tests {
             "a background tab's request redraws nothing"
         );
         state.tabs.active_tab_mut().is_loading = true;
+        assert_eq!(subscription(&state).units(), idle + 1);
+    }
+
+    #[test]
+    fn the_autosave_tick_subscribes_only_while_edits_wait_for_it() {
+        let dir = crate::test_support::TempDir::new("autosave-tick");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let idle = subscription(&state).units();
+        // A manual save owed alone does not subscribe the tick: the
+        // snapshot was already autosaved for those edits.
+        state.session_dirty = true;
+        assert_eq!(subscription(&state).units(), idle);
+        state.session_autosave_pending = true;
         assert_eq!(subscription(&state).units(), idle + 1);
     }
 

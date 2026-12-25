@@ -236,6 +236,14 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
                 .is_some_and(grpc_service::is_streaming);
             tab.grpc.validation_error =
                 grpc_service::validate_request_json(&tab.grpc.request_editor.content(), streaming);
+            if tab.grpc.validation_error.is_some() {
+                // An invalid request has no result: the previous call's
+                // response must not read as this request's outcome.
+                tab.grpc.response_json.clear();
+                tab.grpc.last_status = None;
+                tab.grpc.last_duration_ms = None;
+                tab.grpc.last_metadata.clear();
+            }
             task.map(|m| Message::Grpc(GrpcMsg::RequestEdited(m)))
         }
         GrpcMsg::Discovered {
@@ -255,7 +263,15 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
                         tab.grpc.services = services;
                         tab.grpc.selected_service =
                             keep.or_else(|| tab.grpc.services.first().map(|s| s.name.clone()));
-                        tab.grpc.selected_method = default_method(tab);
+                        // A method picked before (restored from the
+                        // session, or chosen before a re-Discover) stays
+                        // picked while the service still offers it.
+                        let keep_method = tab.grpc.selected_method.clone().filter(|name| {
+                            tab.grpc
+                                .selected_service_info()
+                                .is_some_and(|s| s.methods.iter().any(|m| &m.name == name))
+                        });
+                        tab.grpc.selected_method = keep_method.or_else(|| default_method(tab));
                     }
                     Err(error) => {
                         tab.grpc.services.clear();
@@ -661,6 +677,27 @@ mod tests {
         assert_eq!(grpc.selected_service.as_deref(), Some("greet.v1.Greeter"));
         // The first method opens selected.
         assert_eq!(grpc.selected_method.as_deref(), Some("SayHello"));
+
+        // A method picked before the Discover (restored from the
+        // session) stays picked while the service still offers it.
+        {
+            let tab = state.tabs.active_tab_mut();
+            tab.grpc.selected_method = Some("Chat".into());
+            tab.grpc.discovering = true;
+            tab.grpc.generation = 8;
+        }
+        send(
+            &mut state,
+            GrpcMsg::Discovered {
+                tab_id,
+                generation: 8,
+                result: Ok(vec![greeter()]),
+            },
+        );
+        assert_eq!(
+            state.tabs.active_tab().grpc.selected_method.as_deref(),
+            Some("Chat")
+        );
     }
 
     #[test]
@@ -865,5 +902,64 @@ mod tests {
         assert!(grpc.tls);
         assert!(grpc.discovering);
         assert_eq!(grpc.generation, 1);
+    }
+
+    /// A tab whose last call left a full result on show.
+    fn state_with_grpc_result() -> (TempDir, AppState) {
+        let (dir, mut state) = state_with_tab("grpc://localhost:50051");
+        let tab = state.tabs.active_tab_mut();
+        tab.grpc.response_json = "{\"message\":\"hi\"}".into();
+        tab.grpc.last_status = Some("0 OK".into());
+        tab.grpc.last_duration_ms = Some(42);
+        tab.grpc.last_metadata = vec![("x-trace".into(), "abc".into())];
+        (dir, state)
+    }
+
+    /// Replaces the whole request JSON the way the editor reports it:
+    /// select all, then paste the new text over the selection.
+    fn replace_request_json(state: &mut AppState, json: &str) {
+        send(
+            state,
+            GrpcMsg::RequestEdited(crate::ui::widgets::nyawit_editor::Msg::Action(
+                nyawit_editor::Action::SelectAll,
+            )),
+        );
+        send(
+            state,
+            GrpcMsg::RequestEdited(crate::ui::widgets::nyawit_editor::Msg::Paste(
+                json.to_owned(),
+            )),
+        );
+    }
+
+    #[test]
+    fn editing_the_request_into_invalid_json_clears_the_previous_result() {
+        let (_dir, mut state) = state_with_grpc_result();
+        replace_request_json(&mut state, "{not json");
+        let grpc = &state.tabs.active_tab().grpc;
+        assert!(grpc.validation_error.is_some(), "the edit is invalid");
+        assert!(
+            grpc.response_json.is_empty(),
+            "the old response must not read as this request's result"
+        );
+        assert!(grpc.last_status.is_none());
+        assert!(grpc.last_duration_ms.is_none());
+        assert!(grpc.last_metadata.is_empty());
+    }
+
+    #[test]
+    fn editing_the_request_into_valid_json_keeps_the_previous_result() {
+        let (_dir, mut state) = state_with_grpc_result();
+        replace_request_json(&mut state, "{\"name\":\"x\"}");
+        let grpc = &state.tabs.active_tab().grpc;
+        assert!(
+            grpc.validation_error.is_none(),
+            "{:?}",
+            grpc.validation_error
+        );
+        assert_eq!(grpc.response_json, "{\"message\":\"hi\"}");
+        assert_eq!(grpc.last_status.as_deref(), Some("0 OK"));
+        assert_eq!(grpc.last_duration_ms, Some(42));
+        assert_eq!(grpc.last_metadata.len(), 1);
     }
 }

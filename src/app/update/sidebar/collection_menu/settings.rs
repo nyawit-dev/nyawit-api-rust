@@ -488,6 +488,7 @@ pub(super) fn settings_saved(state: &mut AppState) -> Task<Message> {
             Some(crate::i18n::translate("collection.settings.saved").to_string());
     }
     state.session_dirty = true;
+    state.session_autosave_pending = true;
     Task::none()
 }
 

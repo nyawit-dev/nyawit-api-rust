@@ -247,10 +247,18 @@ fn events_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
     } else {
         feed = feed.push(
             container(
-                text(if sse.connected || sse.connecting {
-                    "Connected — events sent by the server will appear here"
+                text(if sse.connected {
+                    "Connected — events sent by the server will appear here".to_owned()
+                } else if sse.connecting && sse.reconnect_count > 0 {
+                    format!(
+                        "Reconnecting (#{}) — events will appear here once the stream is back",
+                        sse.reconnect_count
+                    )
+                } else if sse.connecting {
+                    "Connecting — events sent by the server will appear here once connected"
+                        .to_owned()
                 } else {
-                    "Not connected. Hit Connect to open the stream."
+                    "Not connected. Hit Connect to open the stream.".to_owned()
                 })
                 .size(TEXT_SM)
                 .color(Palette::text_subtle()),
