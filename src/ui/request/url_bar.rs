@@ -549,17 +549,22 @@ fn env_menu<'a>(
             MENU_WIDTH,
         )
     });
-    tooltip(
-        t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
-        t!("request.env.label").to_string(),
-        None,
-    )
+    let popover = menu::popover(
+        trigger,
+        panel,
+        Align::End,
+        Message::App(AppMsg::MenuDismissed),
+    );
+    if open {
+        // No trigger tooltip while the menu is open: the bubble
+        // floats exactly where the panel opens, so it painted a
+        // dark strip over the panel's top rows (the "dropdown
+        // partly black after scrolling" report — the bubble stayed
+        // while its text was covered by the panel).
+        popover
+    } else {
+        tooltip(t, popover, t!("request.env.label").to_string(), None)
+    }
 }
 
 fn env_chip_style(

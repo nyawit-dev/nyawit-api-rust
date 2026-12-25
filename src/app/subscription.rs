@@ -852,6 +852,13 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
     if bound("close_dialog") {
         return Some(Message::Sidebar(crate::message::SidebarMsg::CancelRename));
     }
+    // The command palette chord is global, as in VS Code: a focused
+    // field or code editor capturing Ctrl+K must not leave the
+    // palette dead (the key guard and typing scopes already let it
+    // through; editors outside them capture every key they see).
+    if bound("command_palette") {
+        return Some(Message::Palette(PaletteMsg::Open));
+    }
     // A widget took the key: a field being typed in, or the key guard.
     if status == event::Status::Captured {
         return None;
@@ -1101,6 +1108,15 @@ mod tests {
                 Some(Message::Palette(PaletteMsg::Open))
             ));
         }
+    }
+
+    #[test]
+    fn ctrl_k_opens_the_palette_even_when_a_field_captured_it() {
+        let id = window::Id::unique();
+        assert!(matches!(
+            global_keys(press("k", Modifiers::COMMAND), event::Status::Captured, id),
+            Some(Message::Palette(PaletteMsg::Open))
+        ));
     }
 
     #[test]

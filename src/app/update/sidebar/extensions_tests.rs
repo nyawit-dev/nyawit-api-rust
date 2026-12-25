@@ -1212,3 +1212,21 @@ fn opening_marketplace_tab_refreshes_cached_catalog() {
         ext_ui::CatalogStatus::Loading
     );
 }
+
+#[test]
+fn opening_the_extensions_panel_refreshes_the_catalog_on_any_tab() {
+    let (mut state, _dir) = app();
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::Sidebar(SidebarMsg::PanelSelected(
+            crate::message::SidebarPanel::Extensions,
+        )),
+    );
+    assert_eq!(
+        state.extension_ui.catalog_status,
+        ext_ui::CatalogStatus::Loading,
+        "opening the panel refreshes instead of showing the cache as current"
+    );
+}

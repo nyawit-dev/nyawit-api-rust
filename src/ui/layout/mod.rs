@@ -1487,6 +1487,53 @@ mod popup_dismiss_tests {
         );
     }
 
+    /// The same chrome clicks with many-data state (40 collections,
+    /// 145 environments): the gear and the command search must still
+    /// publish, so a dead click there is not the tree's size.
+    #[test]
+    fn chrome_clicks_publish_with_many_collections_and_environments() {
+        let (_dir, mut state) = app("chrome-clicks-many");
+        for c in 0..40 {
+            state.collections.push(crate::domain::collection::Collection {
+                id: format!("c{c}"),
+                name: format!("Collection {c} API"),
+                created_at: 0,
+                source: None,
+                variables: Default::default(),
+                variable_descriptions: Default::default(),
+                docs: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
+                defaults: Default::default(),
+            });
+        }
+        for e in 0..145 {
+            state
+                .environments
+                .push(crate::domain::environment::AppEnvironment {
+                    id: format!("env{e}"),
+                    name: format!("Global Env {e}"),
+                    variables: Default::default(),
+                    is_active: e == 0,
+                    var_meta: Default::default(),
+                    extends: None,
+                });
+        }
+        let gear = press(&state, Point::new(24.0, 745.0));
+        assert!(
+            gear.iter()
+                .any(|m| matches!(m, Message::Settings(SettingsMsg::PageSelected(_)))),
+            "gear with many data: {gear:?}"
+        );
+        let search = press(&state, Point::new(640.0, 18.0));
+        assert!(
+            search
+                .iter()
+                .any(|m| matches!(m, Message::Palette(PaletteMsg::Open))),
+            "search with many data: {search:?}"
+        );
+    }
+
     /// Menu items publish theirs too: New > Create Collection and the
     /// collection row menu's Run, through the popover overlay.
     #[test]

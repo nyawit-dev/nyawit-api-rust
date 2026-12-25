@@ -124,7 +124,9 @@ pub fn scrollable_panel<'a, M: Clone + 'a>(
     width: f32,
 ) -> Element<'a, M> {
     let (content, items, labels, checked) = entry_column(t, entries, 0);
-    let content = container(content).style(move |_| raised_bg(t));
+    let content = container(content)
+        .width(Length::Fill)
+        .style(move |_| raised_bg(t));
     keyboard_menu(
         t,
         panel_frame(
@@ -147,7 +149,13 @@ pub fn scrollable_panel_with_footer<'a, M: Clone + 'a>(
     width: f32,
 ) -> Element<'a, M> {
     let (body_content, mut items, mut labels, checked) = entry_column(t, entries, 0);
-    let body_content = container(body_content).style(move |_| raised_bg(t));
+    // Fill the panel width explicitly: a shrink-wrapped scrolled
+    // body left the strip beside it (under the floating scroller)
+    // unpainted, which showed as a black band once the list was
+    // scrolled far enough that the frame behind it was clipped.
+    let body_content = container(body_content)
+        .width(Length::Fill)
+        .style(move |_| raised_bg(t));
     let body: Element<'a, M> = crate::ui::components::scroll::vertical(t, body_content).into();
     let (footer, footer_items, footer_labels, footer_checked) =
         entry_column(t, footer, items.len());

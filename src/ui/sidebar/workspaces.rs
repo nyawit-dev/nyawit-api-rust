@@ -37,16 +37,25 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
         .style(move |_, status| trigger_style(t, status, open));
-    let tip = format!("{} — {}", active.name, state.workspace_dir.display());
-    let trigger = tooltip(t, trigger, tip, None);
+    // Name and path on separate lines: one long line ran the bubble
+    // to its width cap and, anchored at the window's left edge,
+    // read as overflowing off-screen.
+    let tip = format!("{}\n{}", active.name, state.workspace_dir.display());
     let panel = open.then(|| menu(state, t));
-    container(menu::popover(
+    let popover = menu::popover(
         trigger,
         panel,
         Align::Start,
         Message::App(AppMsg::MenuDismissed),
-    ))
-    .into()
+    );
+    // No trigger tooltip while the menu is open, for the same
+    // reason as the environment dropdown: the bubble floats where
+    // the panel opens and paints over its top rows.
+    if open {
+        container(popover).into()
+    } else {
+        container(tooltip(t, popover, tip, None)).into()
+    }
 }
 
 fn trigger_style(

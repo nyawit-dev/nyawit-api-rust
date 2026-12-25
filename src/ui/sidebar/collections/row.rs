@@ -436,9 +436,12 @@ fn examples_chevron(
     } else {
         icons::chevron_right()
     };
-    // Full-size glyph in the text color on a faint chip, so the
+    // Full-size glyph in the text color on a bordered chip, so the
     // examples disclosure reads at a glance instead of vanishing
     // into the row; the box (and so the method column) is unchanged.
+    // A plain `hover` fill was not enough: on a selected row
+    // (`accent_soft`) and on the canvas alike it sat within a shade
+    // of the row behind it, so the chevron still read as absent.
     let chip = iced::widget::button(
         container(chevron.size(ICON_LG).color(t.text))
             .center_x(DISCLOSURE)
@@ -448,13 +451,7 @@ fn examples_chevron(
     .padding(0)
     .width(DISCLOSURE)
     .height(DISCLOSURE)
-    .style(move |_, status| {
-        let mut style = button::style(t, button::Variant::Ghost, status);
-        if style.background.is_none() {
-            style.background = Some(Background::Color(t.hover));
-        }
-        style
-    });
+    .style(move |_, status| examples_chevron_style(t, status));
     tooltip(
         t,
         chip,
@@ -465,6 +462,31 @@ fn examples_chevron(
         },
         None,
     )
+}
+
+/// The examples chevron's chip: a `surface` fill with a
+/// `border_strong` outline at rest, so it separates from both the
+/// canvas and a selected row's `accent_soft`; hover deepens it.
+fn examples_chevron_style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
+    use iced::widget::button::Status;
+    let hovered = matches!(status, Status::Hovered | Status::Pressed);
+    iced::widget::button::Style {
+        background: Some(Background::Color(if hovered {
+            t.surface_hover
+        } else {
+            t.surface
+        })),
+        text_color: t.text,
+        border: iced::Border {
+            color: t.border_strong,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    }
 }
 
 /// The "…" menu button, after a Refresh button on collections imported
@@ -571,5 +593,28 @@ mod tests {
             );
         }
         assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::examples_chevron_style;
+    use crate::ui::theme::Tokens;
+    use iced::Background;
+
+    #[test]
+    fn the_examples_chevron_chip_separates_from_the_row_at_rest() {
+        for idx in 0..8 {
+            let t = Tokens::for_theme(idx);
+            let style = examples_chevron_style(t, iced::widget::button::Status::Active);
+            assert_eq!(
+                style.background,
+                Some(Background::Color(t.surface)),
+                "theme {idx}: chip fill is the surface color, not a faint hover tint"
+            );
+            assert_eq!(style.border.width, 1.0, "theme {idx}: chip is outlined");
+            assert_eq!(style.border.color, t.border_strong, "theme {idx}");
+            assert_eq!(style.text_color, t.text, "theme {idx}");
+        }
     }
 }

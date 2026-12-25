@@ -219,13 +219,14 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     }
     if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
-    } else if extensions_panel
-        && matches!(
-            state.sidebar.extension_tab,
-            crate::ui::sidebar::extensions::ExtTab::Marketplace
-                | crate::ui::sidebar::extensions::ExtTab::Stores
-        )
-    {
+    } else if extensions_panel {
+        // Opening the Extensions panel refreshes the store catalogs
+        // whatever tab it lands on: gating this on the Marketplace /
+        // Stores tab meant opening on Installed and only later
+        // looking at the Marketplace could still show the restored
+        // offline cache as if it were current, and update badges on
+        // Installed were computed from that same stale cache. The
+        // cached entries stay on screen while it reloads.
         extensions::fetch_catalog_task(state)
     } else {
         Task::none()

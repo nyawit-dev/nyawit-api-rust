@@ -14,6 +14,21 @@ pub(super) fn handle(state: &mut AppState, msg: PaletteMsg) -> Task<Message> {
         PaletteMsg::Open => {
             state.palette_open = true;
             state.palette_query.clear();
+            // The palette is the topmost surface the user just asked
+            // for: a menu, context menu, status panel or extension
+            // notice left open underneath it kept its overlay (and
+            // its Escape/click capture) alive over the palette, so
+            // the palette looked dead or never appeared at all.
+            // A pending extension *confirmation* is not touched:
+            // that is a decision waiting, not a notice.
+            state.chrome.open_menu = None;
+            state.chrome.variable_hover = None;
+            state.sidebar.context_menu = None;
+            state.sidebar.extension_notice = None;
+            state.version_panel_open = false;
+            state.notifications_panel_open = false;
+            state.git.branch_popup_open = false;
+            state.global_search = None;
             // Build the corpus once, here: per keystroke it is only
             // searched. The palette is modal while open, so nothing it
             // snapshots can change under it.
@@ -326,6 +341,21 @@ mod tests {
             message_for(&state, hit.target).is_none(),
             "a closed tab switches nowhere"
         );
+    }
+
+    #[test]
+    fn opening_the_palette_clears_transient_overlays_under_it() {
+        let (mut state, _dir) = state_with_requests(0);
+        state.chrome.open_menu = Some(crate::message::MenuId::Environment);
+        state.sidebar.context_menu = Some("c0".into());
+        state.sidebar.extension_notice = Some("done".into());
+        state.notifications_panel_open = true;
+        send(&mut state, PaletteMsg::Open);
+        assert!(state.palette_open);
+        assert!(state.chrome.open_menu.is_none());
+        assert!(state.sidebar.context_menu.is_none());
+        assert!(state.sidebar.extension_notice.is_none());
+        assert!(!state.notifications_panel_open);
     }
 
     #[test]

@@ -42,7 +42,8 @@ pub fn tooltip_at<'a, M: 'a>(
         content,
         container(body)
             .padding([0.0, SPACE_XS / 2.0])
-            .max_width(420.0),
+            .max_width(360.0)
+            .clip(true),
         position,
     )
     .gap(SPACE_MD - 2.0)

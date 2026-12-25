@@ -19,6 +19,12 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.notifications_panel_open = false;
             state.git.branch_popup_open = false;
             state.palette_open = false;
+            // Same reasoning as the palette: a variable hover card or
+            // a global search left open sits in the modal chain above
+            // Settings, so the gear looked dead while Settings was in
+            // fact open underneath it.
+            state.chrome.variable_hover = None;
+            state.global_search = None;
         }
         SettingsMsg::Closed => {
             state.settings_page = None;

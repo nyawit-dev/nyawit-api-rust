@@ -981,6 +981,12 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             state.sidebar.extension_confirm = None;
             state.sidebar.extension_version_choice = None;
             state.sidebar.extension_ui_panel = None;
+            // Returning to the Marketplace list is opening it again:
+            // refresh instead of presenting the cache from whenever
+            // the detail was opened.
+            if state.sidebar.extension_tab == ExtTab::Marketplace {
+                return fetch_catalog_task(state);
+            }
         }
         SidebarMsg::ExtensionWorkspaceViewOpen {
             extension_id,

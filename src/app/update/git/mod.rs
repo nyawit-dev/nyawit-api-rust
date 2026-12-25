@@ -1290,11 +1290,18 @@ fn ask_connect_collection_git(state: &mut AppState, collection_id: String) -> Ta
             Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
         return Task::none();
     }
-    if !state.folder_collections.contains_key(&collection_id) {
+    let Some(root) = state.folder_collections.get(&collection_id).cloned() else {
         state.status_message =
             Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
         return Task::none();
-    }
+    };
+    // Name the exact `.git` path in the status line too: the
+    // confirm card lives in a scrolling pane and can sit below the
+    // fold, and the user must see what will be created either way.
+    state.status_message = Some(crate::i18n::tr_format(
+        "Connect to Git will create {git_dir} — confirm in the Git panel.",
+        &[("git_dir", root.join(".git").display().to_string())],
+    ));
     state.git.connect_confirm = Some(collection_id);
     Task::none()
 }

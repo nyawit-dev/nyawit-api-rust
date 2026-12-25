@@ -402,38 +402,17 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
             .on_press_maybe(idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(
                 collection_id.clone(),
             ))));
-        bottom = bottom.push(
-            row![remote, connect]
-                .spacing(SPACE_XS)
-                .align_y(Alignment::Center),
-        );
         // Nothing is created until this is confirmed: connecting
         // makes the collection folder its own git repository, and
-        // the user sees the exact `.git` path first.
+        // the user sees the exact `.git` path first. The confirm
+        // card goes *above* the remote row it answers: appended
+        // below it, it landed under the fold of the scrolling pane
+        // and the click looked like it had done nothing (or, worse,
+        // like it had already created the repository unseen).
         if state.git.connect_confirm.as_deref() == Some(collection_id.as_str())
             && let Some(root) = state.folder_collections.get(&collection_id)
         {
-            let git_dir = root.join(".git");
-            let already = git_dir.exists();
-            let explain = if already {
-                format!(
-                    "This records the remote in workspace.yml and points {} at it. \
-                     The repository at {} already exists; nothing new is created. \
-                     The collection folder is excluded from the workspace's Git \
-                     via .gitignore.",
-                    root.display(),
-                    git_dir.display()
-                )
-            } else {
-                format!(
-                    "This creates a git repository for this collection at {} \
-                     (a new .git folder inside {}), records the remote in \
-                     workspace.yml, and excludes the collection folder from \
-                     the workspace's Git via .gitignore.",
-                    git_dir.display(),
-                    root.display()
-                )
-            };
+            let explain = connect_confirm_text(root);
             bottom = bottom.push(
                 container(
                     column![
@@ -473,6 +452,11 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 }),
             );
         }
+        bottom = bottom.push(
+            row![remote, connect]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+        );
     }
     let left = container(scroll::vertical(t, list).height(Length::Fill))
         .width(REPOSITORIES_PANE)
@@ -577,4 +561,49 @@ fn selectable_row<'a>(
             }
         })
         .into()
+}
+
+/// What confirming "Connect to Git" will do, naming the exact
+/// `.git` path before anything is created.
+fn connect_confirm_text(root: &std::path::Path) -> String {
+    let git_dir = root.join(".git");
+    if git_dir.exists() {
+        crate::i18n::tr_format(
+            "This records the remote in workspace.yml and points {root} at it. \
+             The repository at {git_dir} already exists; nothing new is created. \
+             The collection folder is excluded from the workspace's Git \
+             via .gitignore.",
+            &[
+                ("root", root.display().to_string()),
+                ("git_dir", git_dir.display().to_string()),
+            ],
+        )
+    } else {
+        crate::i18n::tr_format(
+            "This creates a git repository for this collection at {git_dir} \
+             (a new .git folder inside {root}), records the remote in \
+             workspace.yml, and excludes the collection folder from \
+             the workspace's Git via .gitignore.",
+            &[
+                ("root", root.display().to_string()),
+                ("git_dir", git_dir.display().to_string()),
+            ],
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_confirm_text;
+
+    #[test]
+    fn the_connect_confirmation_names_the_exact_git_path() {
+        let root = std::path::Path::new("/tmp/ws/collections/api");
+        let text = connect_confirm_text(root);
+        assert!(
+            text.contains("/tmp/ws/collections/api/.git"),
+            "the .git path is spelled out before creation: {text}"
+        );
+        assert!(text.contains("workspace.yml"), "{text}");
+    }
 }
