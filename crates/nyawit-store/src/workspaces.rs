@@ -334,14 +334,16 @@ impl WorkspaceRegistry {
         if name.is_empty() {
             return false;
         }
-        let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) else {
+        let Some(current) = self.workspaces.iter().find(|w| w.id == id) else {
             return false;
         };
-        if workspace.name == name {
+        if current.name == name {
             return false;
         }
         let before = self.workspaces.clone();
-        workspace.name = name.to_owned();
+        if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) {
+            workspace.name = name.to_owned();
+        }
         if self.save().is_err() {
             self.workspaces = before;
             return false;
