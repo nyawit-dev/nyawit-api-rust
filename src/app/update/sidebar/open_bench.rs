@@ -96,8 +96,10 @@ impl Frames {
             text_color: state.tokens().text,
         };
         let start = Instant::now();
+        let view = crate::ui::layout::view(state);
+        let viewed = start.elapsed();
         let mut ui = UserInterface::build(
-            crate::ui::layout::view(state),
+            view,
             VIEWPORT,
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
@@ -121,7 +123,8 @@ impl Frames {
             image::save_buffer(path, &pixels, 1280, 800, image::ColorType::Rgba8).unwrap();
         }
         eprintln!(
-            "BENCH {label}: view+layout {built:?}, draw {:?}, raster {:?}, total {total:?}",
+            "BENCH {label}: view {viewed:?}, layout {:?}, draw {:?}, raster {:?}, total {total:?}",
+            built.saturating_sub(viewed),
             drawn.saturating_sub(built),
             total.saturating_sub(drawn)
         );
@@ -241,4 +244,96 @@ fn bench_history_open() {
             crate::app::session::persist_session(&mut state);
         });
     }
+}
+
+/// First-open cost of the heavy surfaces, on a copy of a real profile:
+/// `NYAWIT_BENCH_DATA=<dir> cargo test bench_panel_first_open -- --ignored --nocapture`
+#[test]
+#[ignore = "bench: panel first open on a copy of NYAWIT_BENCH_DATA"]
+fn bench_panel_first_open() {
+    let Some(data) = crate::test_support::bench_data() else {
+        return;
+    };
+    let dir = crate::test_support::TempDir::new("bench-panels");
+    copy_dir(&data, dir.path());
+    load_fonts();
+    let mut state = time("boot::load", || {
+        crate::app::boot::load(dir.path().to_path_buf())
+    });
+    let mut frames = Frames::new();
+    frames.frame("boot frame 1 (cold)", &state);
+    frames.frame("boot frame 2", &state);
+
+    let open = |state: &mut AppState, frames: &mut Frames, label: &str, message: Message| {
+        time(&format!("{label}: update"), || {
+            let _ = crate::app::update::update(state, message);
+        });
+        frames.frame(&format!("{label}: first frame"), state);
+        frames.frame(&format!("{label}: second frame"), state);
+    };
+
+    open(
+        &mut state,
+        &mut frames,
+        "settings",
+        Message::Settings(crate::message::SettingsMsg::PageSelected(
+            crate::ui::settings::Page::General,
+        )),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "settings close",
+        Message::Settings(crate::message::SettingsMsg::Closed),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "extensions",
+        Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Extensions)),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "git",
+        Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Git)),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "collections",
+        Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Collections)),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "palette",
+        Message::Palette(crate::message::PaletteMsg::Open),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "palette close",
+        Message::Palette(crate::message::PaletteMsg::Close),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "extensions reopen",
+        Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Extensions)),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "settings reopen",
+        Message::Settings(crate::message::SettingsMsg::PageSelected(
+            crate::ui::settings::Page::General,
+        )),
+    );
+    open(
+        &mut state,
+        &mut frames,
+        "palette reopen",
+        Message::Palette(crate::message::PaletteMsg::Open),
+    );
 }
