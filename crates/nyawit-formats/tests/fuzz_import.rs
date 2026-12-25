@@ -980,6 +980,7 @@ fn random_collection(rng: &mut Rng) -> ImportedCollection {
             parent_id: "col".into(),
             parent_is_collection: true,
             name: plain(rng),
+            display_name: String::new(),
             sort_order: 0,
             docs: String::new(),
             description: String::new(),

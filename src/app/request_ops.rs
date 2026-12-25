@@ -2554,6 +2554,7 @@ mod tests {
             parent_id: parent.into(),
             parent_is_collection: false,
             name: id.into(),
+            display_name: String::new(),
             sort_order: 0,
             docs: String::new(),
             description: String::new(),

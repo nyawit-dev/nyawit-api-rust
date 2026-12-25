@@ -32,7 +32,7 @@ use nyawit_script::Engine;
 
 use nyawit_core::data_file::{self, DataKind, DataRow};
 
-use crate::args::{Command, DocsOptions, ReportFormat, RunOptions, USAGE};
+use crate::args::{Command, DocsOptions, ReportFormat, RunOptions, USAGE, help_for};
 use crate::report::Outcome;
 
 fn main() -> ExitCode {
@@ -91,8 +91,8 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Ok(Command::Help) => {
-            println!("{USAGE}");
+        Ok(Command::Help(topic)) => {
+            println!("{}", help_for(topic));
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {

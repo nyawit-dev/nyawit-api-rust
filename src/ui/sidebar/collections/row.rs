@@ -436,8 +436,11 @@ fn examples_chevron(
     } else {
         icons::chevron_right()
     };
-    iced::widget::button(
-        container(chevron.size(ICON_SM).color(t.text_muted))
+    // Full-size glyph in the text color on a faint chip, so the
+    // examples disclosure reads at a glance instead of vanishing
+    // into the row; the box (and so the method column) is unchanged.
+    let chip = iced::widget::button(
+        container(chevron.size(ICON_LG).color(t.text))
             .center_x(DISCLOSURE)
             .center_y(DISCLOSURE),
     )
@@ -445,8 +448,23 @@ fn examples_chevron(
     .padding(0)
     .width(DISCLOSURE)
     .height(DISCLOSURE)
-    .style(move |_, status| button::style(t, button::Variant::Ghost, status))
-    .into()
+    .style(move |_, status| {
+        let mut style = button::style(t, button::Variant::Ghost, status);
+        if style.background.is_none() {
+            style.background = Some(Background::Color(t.hover));
+        }
+        style
+    });
+    tooltip(
+        t,
+        chip,
+        if expanded {
+            "Hide examples"
+        } else {
+            "Show examples"
+        },
+        None,
+    )
 }
 
 /// The "…" menu button, after a Refresh button on collections imported

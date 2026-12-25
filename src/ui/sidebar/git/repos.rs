@@ -399,14 +399,80 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         .padding([SPACE_XS, SPACE_MD])
         .style(move |_, s| field::field(t, s));
         let connect = button(t, "Connect to Git", Variant::Secondary, Size::Compact)
-            .on_press_maybe(
-                idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(collection_id))),
-            );
+            .on_press_maybe(idle.then_some(Message::Git(GitMsg::ConnectCollectionGit(
+                collection_id.clone(),
+            ))));
         bottom = bottom.push(
             row![remote, connect]
                 .spacing(SPACE_XS)
                 .align_y(Alignment::Center),
         );
+        // Nothing is created until this is confirmed: connecting
+        // makes the collection folder its own git repository, and
+        // the user sees the exact `.git` path first.
+        if state.git.connect_confirm.as_deref() == Some(collection_id.as_str())
+            && let Some(root) = state.folder_collections.get(&collection_id)
+        {
+            let git_dir = root.join(".git");
+            let already = git_dir.exists();
+            let explain = if already {
+                format!(
+                    "This records the remote in workspace.yml and points {} at it. \
+                     The repository at {} already exists; nothing new is created. \
+                     The collection folder is excluded from the workspace's Git \
+                     via .gitignore.",
+                    root.display(),
+                    git_dir.display()
+                )
+            } else {
+                format!(
+                    "This creates a git repository for this collection at {} \
+                     (a new .git folder inside {}), records the remote in \
+                     workspace.yml, and excludes the collection folder from \
+                     the workspace's Git via .gitignore.",
+                    git_dir.display(),
+                    root.display()
+                )
+            };
+            bottom = bottom.push(
+                container(
+                    column![
+                        text(explain)
+                            .size(TEXT_SM)
+                            .color(t.text)
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                        row![
+                            button(
+                                t,
+                                "Create repository and connect",
+                                Variant::Primary,
+                                Size::Compact
+                            )
+                            .on_press_maybe(idle.then_some(
+                                Message::Git(GitMsg::ConfirmConnectCollectionGit(
+                                    collection_id.clone()
+                                ),)
+                            )),
+                            button(t, "Cancel", Variant::Ghost, Size::Compact)
+                                .on_press(Message::Git(GitMsg::CancelConnectCollectionGit),),
+                        ]
+                        .spacing(SPACE_XS)
+                        .align_y(Alignment::Center),
+                    ]
+                    .spacing(SPACE_XS),
+                )
+                .padding(SPACE_MD)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    border: Border {
+                        color: t.border,
+                        width: 1.0,
+                        radius: crate::ui::theme::RADIUS_SM.into(),
+                    },
+                    ..Default::default()
+                }),
+            );
+        }
     }
     let left = container(scroll::vertical(t, list).height(Length::Fill))
         .width(REPOSITORIES_PANE)

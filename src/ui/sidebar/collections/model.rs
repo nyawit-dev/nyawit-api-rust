@@ -210,7 +210,7 @@ impl<'a> Index<'a> {
             let expanded = state.sidebar.expanded.contains(&folder.id);
             out.push(Row {
                 id: folder.id.clone(),
-                name: folder.name.clone(),
+                name: folder.label().to_owned(),
                 depth,
                 kind: RowKind::Folder {
                     collection_id: collection_id.to_owned(),

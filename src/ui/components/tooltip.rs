@@ -24,9 +24,14 @@ pub fn tooltip_at<'a, M: 'a>(
     position: Position,
 ) -> Element<'a, M> {
     let mut body = row![
+        // Capped and wrapped, so a long label (a workspace name and
+        // its folder path) stays inside the window instead of
+        // running off its edge; snap_within_viewport only shifts a
+        // bubble that fits.
         text(crate::i18n::tr_owned(&label.into()))
             .size(TEXT_SM)
             .color(t.text)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
@@ -35,7 +40,9 @@ pub fn tooltip_at<'a, M: 'a>(
     }
     iced::widget::tooltip(
         content,
-        container(body).padding([0.0, SPACE_XS / 2.0]),
+        container(body)
+            .padding([0.0, SPACE_XS / 2.0])
+            .max_width(420.0),
         position,
     )
     .gap(SPACE_MD - 2.0)

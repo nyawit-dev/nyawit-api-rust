@@ -642,7 +642,7 @@ fn start_rename(state: &mut AppState, target: RenameTarget) -> Task<Message> {
             .groups
             .iter()
             .find(|g| &g.id == id)
-            .map(|g| g.name.clone()),
+            .map(|g| g.label().to_owned()),
         RenameTarget::Request { id, .. } => {
             find_request(&state.requests, id).map(|r| r.name.clone())
         }
@@ -719,7 +719,8 @@ fn invalid_rename_reason(state: &AppState, target: &RenameTarget, name: &str) ->
                     &g.id != id
                         && g.parent_id == group.parent_id
                         && g.parent_is_collection == group.parent_is_collection
-                        && g.name.trim().eq_ignore_ascii_case(trimmed)
+                        && (g.name.trim().eq_ignore_ascii_case(trimmed)
+                            || g.label().trim().eq_ignore_ascii_case(trimmed))
                 })
                 .then(|| duplicate("folder"))
                 .flatten()
@@ -977,11 +978,7 @@ fn current_name<'a>(state: &'a AppState, target: &RenameTarget) -> Option<&'a st
             .iter()
             .find(|c| &c.id == id)
             .map(|c| c.name.as_str()),
-        RenameTarget::Group { id } => state
-            .groups
-            .iter()
-            .find(|g| &g.id == id)
-            .map(|g| g.name.as_str()),
+        RenameTarget::Group { id } => state.groups.iter().find(|g| &g.id == id).map(|g| g.label()),
         RenameTarget::Request { id, .. } => {
             find_request(&state.requests, id).map(|r| r.name.as_str())
         }
@@ -1100,7 +1097,19 @@ fn apply_name(state: &mut AppState, target: &RenameTarget, name: String) {
         }
         RenameTarget::Group { id } => {
             if let Some(group) = state.groups.iter_mut().find(|g| &g.id == id) {
-                group.name = name;
+                // A folder whose shown name is its directory name
+                // renames the directory, as before. A folder with
+                // its own `folder.yml` name edits that name only;
+                // the directory — its path identity — stays.
+                if group.display_name.is_empty() {
+                    group.name = name;
+                } else {
+                    group.display_name = if name == group.name {
+                        String::new()
+                    } else {
+                        name
+                    };
+                }
             }
         }
         RenameTarget::Environment { id } => {

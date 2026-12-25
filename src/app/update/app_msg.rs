@@ -811,6 +811,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if (dir != state.workspace_dir && !is_folder) || changed == 0 {
                 return Task::none();
             }
+            let silent = state
+                .watcher_silent_until
+                .is_some_and(|until| std::time::Instant::now() < until);
             let dirty = state.tabs.tabs.iter().any(|t| t.modified);
             let writable = state
                 .store
@@ -837,7 +840,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             ) {
                 WatcherDecision::Defer => {}
                 WatcherDecision::NotifyDirtyTabs => {
-                    if state.status_message.as_deref() != Some(FILES_CHANGED_ON_DISK_NOTICE) {
+                    if !silent
+                        && state.status_message.as_deref() != Some(FILES_CHANGED_ON_DISK_NOTICE)
+                    {
                         state.status_message = Some(FILES_CHANGED_ON_DISK_NOTICE.to_owned());
                     }
                 }
@@ -855,9 +860,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         } else {
                             format!("{changed} files")
                         };
-                        state.status_message = Some(format!(
-                            "Workspace files changed on disk ({files}) — reloaded."
-                        ));
+                        if !silent {
+                            state.status_message = Some(format!(
+                                "Workspace files changed on disk ({files}) — reloaded."
+                            ));
+                        }
                         return super::git_branch_task(state);
                     }
                     let failed = "Workspace files changed on disk, but they couldn't be reloaded; \

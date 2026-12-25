@@ -1311,6 +1311,7 @@ struct ScannedRequest {
 struct ScannedGroup {
     id: String,
     name: String,
+    display_name: String,
     sort_order: i64,
     docs: String,
     description: String,
@@ -1426,6 +1427,7 @@ fn folder_meta(
 ) -> (
     String,
     String,
+    String,
     Vec<String>,
     nyawit_core::domain::collection::CollectionDefaults,
 ) {
@@ -1437,6 +1439,7 @@ fn folder_meta(
         let defaults = bru::defaults_of(&text, "", &mut warnings);
         let converted = bru_defaults(&defaults);
         return (
+            bru::meta_of(&text).0,
             defaults.docs,
             defaults.description,
             defaults.tags,
@@ -1477,7 +1480,13 @@ fn folder_meta(
                     _ => String::new(),
                 });
             let defaults = bruno::defaults_of(&doc, &mut Vec::new());
-            return (docs, description, tags, defaults);
+            let display_name = info
+                .and_then(|info| info.get("name"))
+                .and_then(|name| name.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            return (display_name, docs, description, tags, defaults);
         }
     }
     Default::default()
@@ -1555,12 +1564,21 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         .map(|(index, (_, name))| {
             let mut group_chain = chain.to_vec();
             group_chain.push(name.clone());
-            let (docs, description, tags, defaults) = folder_meta(&dir.join(&name), legacy_bru);
+            let (display_name, docs, description, tags, defaults) =
+                folder_meta(&dir.join(&name), legacy_bru);
+            // `folder.yml`'s name is what Bruno shows; the directory
+            // name stays the path identity.
+            let display_name = if display_name == name {
+                String::new()
+            } else {
+                display_name
+            };
             ScannedGroup {
                 // Directory names are unique among siblings, so the
                 // same-named occurrence the full read counts is 0.
                 id: group_id(root, &group_chain, 0),
                 name,
+                display_name,
                 sort_order: i64::try_from(index).unwrap_or(i64::MAX),
                 docs,
                 description,
@@ -1779,6 +1797,7 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
             parent_id: collection_id.clone(),
             parent_is_collection: true,
             name: group.name,
+            display_name: group.display_name,
             sort_order: group.sort_order,
             docs: group.docs,
             description: group.description,
@@ -1840,6 +1859,7 @@ pub fn read_level(
             parent_id: parent_group_id.unwrap_or(collection_id).to_owned(),
             parent_is_collection: parent_group_id.is_none(),
             name: group.name,
+            display_name: group.display_name,
             sort_order: group.sort_order,
             docs: group.docs,
             description: group.description,
@@ -3275,6 +3295,7 @@ mod tests {
                 parent_id: g.parent_id.clone(),
                 parent_is_collection: g.parent_is_collection,
                 name: g.name.clone(),
+                display_name: String::new(),
                 sort_order: g.sort_order,
                 docs: String::new(),
                 description: String::new(),
@@ -3482,6 +3503,34 @@ mod tests {
             "info:\n  name: In Alpha\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/in-alpha\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_folder_shows_its_folder_yml_name_not_its_directory() {
+        let dir = TempDir::new("collection-folder-display-name");
+        let root = dir.path().join("demo");
+        fs::create_dir_all(root.join("04-auth")).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Demo\nbundled: false\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("04-auth/folder.yml"),
+            "info:\n  name: Auth\n  type: folder\n  seq: 1\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("04-auth/login.yml"),
+            "info:\n  name: Login\n  type: http\n  seq: 1\n\nhttp:\n  method: GET\n  url: https://x.io/login\n",
+        )
+        .unwrap();
+        let outcome = read(&root).unwrap();
+        let group = &outcome.collections[0].groups[0];
+        assert_eq!(group.name, "04-auth", "the directory is the identity");
+        assert_eq!(group.label(), "Auth", "folder.yml names it for the UI");
+        let shallow = read_shallow(&root).unwrap();
+        assert_eq!(shallow.outcome.collections[0].groups[0].label(), "Auth");
     }
 
     #[test]

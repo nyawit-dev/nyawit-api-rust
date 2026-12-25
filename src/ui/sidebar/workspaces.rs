@@ -103,36 +103,14 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     rows = rows
         .push(container(separator()).padding([SPACE_XS, 0.0]))
         .push(new_workspace_row(t))
-        .push(git_row(
+        .push(action_row(
             t,
             "Open workspace…",
             WorkspaceMsg::OpenFolderRequested,
-        ))
-        .push(container(separator()).padding([SPACE_XS, 0.0]))
-        .push(git_row(
-            t,
-            "Git: init collection repo",
-            WorkspaceMsg::GitInit,
-        ))
-        .push(git_row(
-            t,
-            "Git: init workspace repo",
-            WorkspaceMsg::GitInitWorkspace,
-        ))
-        .push(git_row(
-            t,
-            "Git: commit collection",
-            WorkspaceMsg::GitCommit,
-        ))
-        .push(git_row(t, "Git: pull collection", WorkspaceMsg::GitPull))
-        .push(git_row(t, "Git: push collection", WorkspaceMsg::GitPush))
-        .push(git_row(
-            t,
-            "Git: resolve merge conflicts…",
-            WorkspaceMsg::ConflictsOpened,
         ));
-    // The rows can outgrow a short window (many workspaces, folders and
-    // the git actions below them): scroll inside the popover's height
+    // The switcher is workspace business only; Git actions live in
+    // the Git panel. The rows can outgrow a short window (many
+    // workspaces): scroll inside the popover's height
     // cap instead of spilling past the window's bottom edge.
     container(crate::ui::components::scroll::vertical(
         t,
@@ -269,7 +247,7 @@ fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
         .into()
 }
 
-fn git_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'static, Message> {
+fn action_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'static, Message> {
     let content = row![
         icons::folder_element(ICON_MD, t.on_raised.text_muted),
         text(label.to_owned()).size(TEXT_SM + 1.0).color(t.text),

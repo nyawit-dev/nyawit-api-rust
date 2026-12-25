@@ -135,10 +135,11 @@ pub(crate) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
     // folder broken since boot shows its Corrupt chip and Repair
     // button without a restart.
     let _ = refresh_health(state);
-    if matches!(
-        state.extension_ui.catalog_status,
-        CatalogStatus::Loading | CatalogStatus::Loaded
-    ) {
+    // A loaded catalog is refreshed on every open too: the cached
+    // entries stay on screen while it reloads (the Marketplace shows
+    // its "Refreshing catalogs…" state), instead of a stale session
+    // cache being presented as current.
+    if matches!(state.extension_ui.catalog_status, CatalogStatus::Loading) {
         return iced::Task::none();
     }
     fetch_store_catalogs_task(state)
@@ -482,9 +483,12 @@ fn defaults_ready(
                 .extension_ui
                 .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
                 .cloned();
-            let auth_healthy = auth_record
-                .as_ref()
-                .is_none_or(|_| !state.extension_ui.corrupt.contains_key(nyawit_extensions::EXAMPLE_AUTH_ID));
+            let auth_healthy = auth_record.as_ref().is_none_or(|_| {
+                !state
+                    .extension_ui
+                    .corrupt
+                    .contains_key(nyawit_extensions::EXAMPLE_AUTH_ID)
+            });
             ext_ui::sync_example_auth_maps(
                 &mut state.extension_enabled,
                 &mut state.extension_grants,
@@ -743,16 +747,17 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             }
         }
     }
-    let chosen_style = state
-        .extension_ui
-        .active_component_style
-        .as_ref()
-        .and_then(|(eid, epath)| {
-            available_component_styles
-                .iter()
-                .find(|(id, p, _, _)| id == eid && p == epath)
-                .cloned()
-        });
+    let chosen_style =
+        state
+            .extension_ui
+            .active_component_style
+            .as_ref()
+            .and_then(|(eid, epath)| {
+                available_component_styles
+                    .iter()
+                    .find(|(id, p, _, _)| id == eid && p == epath)
+                    .cloned()
+            });
     state.extension_ui.available_component_styles = available_component_styles;
     if let Some((id, path, _name, payload)) = chosen_style {
         state.extension_ui.active_component_style = Some((id.clone(), path));
@@ -773,7 +778,8 @@ pub(crate) fn refresh_component_slots(state: &mut AppState) {
     state.sidebar.extension_component_slots.clear();
     let active = state.active_component_extensions();
     for (id, granted) in active {
-        let Ok(manifest) = nyawit_extensions::Manifest::from_path(&dir.join(&id).join("extension.toml"))
+        let Ok(manifest) =
+            nyawit_extensions::Manifest::from_path(&dir.join(&id).join("extension.toml"))
         else {
             continue;
         };
@@ -1125,9 +1131,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             // the command through `V03Extension::run_action` with the user's
             // persisted allowlist, scoped collections, isolated storage, and
             // `[[settings]]`.
-            if let Some(task) =
-                try_run_v03_command(state, &extension_id, &command_id, &title)
-            {
+            if let Some(task) = try_run_v03_command(state, &extension_id, &command_id, &title) {
                 return task;
             }
             state.status_message = Some(format!("Extension command: {title} ({command_id})"));
@@ -1259,7 +1263,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             let url = state.sidebar.extension_store_url.clone();
             let pinned = state.sidebar.extension_store_pinned_key.clone();
             let pinned_opt = (!pinned.trim().is_empty()).then_some(pinned.as_str());
-            match state.extension_ui.add_store_with_key(&name, &url, pinned_opt) {
+            match state
+                .extension_ui
+                .add_store_with_key(&name, &url, pinned_opt)
+            {
                 Ok(_) => {
                     state.sidebar.extension_store_name.clear();
                     state.sidebar.extension_store_url.clear();
@@ -1314,7 +1321,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     .insert(request_key, value);
             }
             None => {
-                state.extension_ui.request_auth_override.remove(&request_key);
+                state
+                    .extension_ui
+                    .request_auth_override
+                    .remove(&request_key);
             }
         },
         SidebarMsg::ExtensionAllowlistChanged {
@@ -1565,7 +1575,10 @@ fn cache_extension_metadata(state: &mut AppState, id: &str) {
         if blocks.is_empty() {
             state.sidebar.extension_readmes.remove(id);
         } else {
-            state.sidebar.extension_readmes.insert(id.to_owned(), blocks);
+            state
+                .sidebar
+                .extension_readmes
+                .insert(id.to_owned(), blocks);
         }
     } else {
         state.sidebar.extension_readmes.remove(id);
@@ -1715,7 +1728,15 @@ fn toggle_extension(state: &mut AppState, id: &str) {
     // Installed record first: its persisted `enabled` flag is the
     // switch, for every kind (theme, icons, snippets, auth, …).
     if let Some(record) = state.extension_ui.installed(id).cloned() {
-        let enabled = !record.enabled;
+        // A theme pack's switch is a radio for the active theme:
+        // flipping an inactive pack makes it the theme (it stays
+        // enabled for Appearance either way); flipping the active
+        // pack disables it and the next enabled pack takes over.
+        let enabled = if record.kind == nyawit_extensions::ExtensionKind::Theme {
+            crate::ui::theme::Palette::extension_theme_id().as_deref() != Some(id)
+        } else {
+            !record.enabled
+        };
         if enabled {
             nyawit_extensions::record_extension_success(id);
         }
@@ -1779,11 +1800,15 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                                 record.name
                             )
                         } else {
-                            format!(
-                                "{} {}.",
-                                record.name,
-                                if enabled { "enabled" } else { "disabled" }
-                            )
+                            if record.kind == nyawit_extensions::ExtensionKind::Theme && enabled {
+                                format!("{} is now the active theme.", record.name)
+                            } else {
+                                format!(
+                                    "{} {}.",
+                                    record.name,
+                                    if enabled { "enabled" } else { "disabled" }
+                                )
+                            }
                         };
                         toast(state, text);
                     }
@@ -1920,7 +1945,9 @@ fn toast(state: &mut AppState, text: String) {
 }
 
 mod maintenance;
-use maintenance::{auto_update_catalog_ready, auto_update_tick, maintenance_ready, repair_asked, start_maintenance};
+use maintenance::{
+    auto_update_catalog_ready, auto_update_tick, maintenance_ready, repair_asked, start_maintenance,
+};
 mod confirm;
 use confirm::{ask_local_install, confirm, pick_local_folder};
 #[cfg(test)]

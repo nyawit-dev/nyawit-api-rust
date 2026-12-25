@@ -1783,6 +1783,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         session_dirty: false,
         boot_loading: !full,
         watch_generation: std::cell::Cell::new(0),
+        watcher_silent_until: None,
         tree_generation: std::cell::Cell::new(0),
         persisted_collections: std::collections::HashMap::new(),
         persisted_global_envs: None,

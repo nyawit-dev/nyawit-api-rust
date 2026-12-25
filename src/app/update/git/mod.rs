@@ -70,7 +70,15 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         }
         GitMsg::CloneRepo => clone(state),
         GitMsg::ConnectCollectionGit(collection_id) => {
+            ask_connect_collection_git(state, collection_id)
+        }
+        GitMsg::ConfirmConnectCollectionGit(collection_id) => {
+            state.git.connect_confirm = None;
             connect_collection_git(state, &collection_id)
+        }
+        GitMsg::CancelConnectCollectionGit => {
+            state.git.connect_confirm = None;
+            Task::none()
         }
         GitMsg::OpenFolder => pick_folder(),
         GitMsg::FolderPicked(picked) => picked.map_or_else(Task::none, probe),
@@ -1273,6 +1281,24 @@ fn clone(state: &mut AppState) -> Task<Message> {
 /// own repository with that origin, and exclude it from the workspace's
 /// Git (the `.gitignore` line Bruno's separate-repo collections carry).
 /// All local operations, so they run inline like the other file writes.
+/// First click of "Connect to Git": validate, then wait for the
+/// user to confirm the `.git` folder it will create (the panel
+/// spells the path out). Nothing is written here.
+fn ask_connect_collection_git(state: &mut AppState, collection_id: String) -> Task<Message> {
+    if state.git_remote_input.trim().is_empty() {
+        state.status_message =
+            Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
+        return Task::none();
+    }
+    if !state.folder_collections.contains_key(&collection_id) {
+        state.status_message =
+            Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
+        return Task::none();
+    }
+    state.git.connect_confirm = Some(collection_id);
+    Task::none()
+}
+
 fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Message> {
     let url = state.git_remote_input.trim().to_owned();
     if url.is_empty() {

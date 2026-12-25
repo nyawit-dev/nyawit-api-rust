@@ -11,7 +11,13 @@ pub struct Group {
     /// Which kind of id `parent_id` is: both are UUIDs, so it can't be told
     /// from the id alone.
     pub parent_is_collection: bool,
+    /// The folder's directory name: its path identity. What the UI
+    /// shows is [`Self::label`].
     pub name: String,
+    /// `folder.yml`'s `info.name` when it differs from the directory
+    /// name (Bruno shows that); empty means "same as `name`".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
     /// Manual order among siblings; lower sorts first.
     pub sort_order: i64,
     /// Markdown documentation (Bruno's folder Docs), absent when empty.
@@ -29,6 +35,15 @@ pub struct Group {
 }
 
 impl Group {
+    /// What the UI shows: `folder.yml`'s name, else the directory's.
+    pub fn label(&self) -> &str {
+        if self.display_name.is_empty() {
+            &self.name
+        } else {
+            &self.display_name
+        }
+    }
+
     /// A new group under `parent_id` with a fresh id.
     pub fn new(
         parent_id: String,
@@ -41,6 +56,7 @@ impl Group {
             parent_id,
             parent_is_collection,
             name,
+            display_name: String::new(),
             sort_order,
             docs: String::new(),
             description: String::new(),
@@ -57,6 +73,8 @@ pub struct ImportedGroup {
     pub parent_id: String,
     pub parent_is_collection: bool,
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
     pub sort_order: i64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub docs: String,
@@ -78,11 +96,23 @@ impl From<&ImportedGroup> for Group {
             parent_id: g.parent_id.clone(),
             parent_is_collection: g.parent_is_collection,
             name: g.name.clone(),
+            display_name: g.display_name.clone(),
             sort_order: g.sort_order,
             docs: g.docs.clone(),
             description: g.description.clone(),
             tags: g.tags.clone(),
             defaults: g.defaults.clone(),
+        }
+    }
+}
+
+impl ImportedGroup {
+    /// What the UI shows: `folder.yml`'s name, else the directory's.
+    pub fn label(&self) -> &str {
+        if self.display_name.is_empty() {
+            &self.name
+        } else {
+            &self.display_name
         }
     }
 }
@@ -323,6 +353,7 @@ fn subtree(
             parent_id: g.parent_id.clone(),
             parent_is_collection: g.parent_is_collection,
             name: g.name.clone(),
+            display_name: g.display_name.clone(),
             sort_order: g.sort_order,
             docs: g.docs.clone(),
             description: g.description.clone(),
@@ -360,6 +391,7 @@ mod tests {
             parent_id: parent.into(),
             parent_is_collection,
             name: id.into(),
+            display_name: String::new(),
             sort_order: order,
             docs: String::new(),
             description: String::new(),

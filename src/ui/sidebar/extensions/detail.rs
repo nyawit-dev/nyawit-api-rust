@@ -174,9 +174,7 @@ pub(crate) fn workspace_ui_view<'a>(
     .align_y(Alignment::Center);
 
     let content: Element<'a, Message> = match &state.sidebar.extension_ui_panel {
-        Some((panel_ext, panel_view, tree))
-            if panel_ext == ext_id && panel_view == view_id =>
-        {
+        Some((panel_ext, panel_view, tree)) if panel_ext == ext_id && panel_view == view_id => {
             let on_action = move |action_id: String| {
                 Message::Sidebar(SidebarMsg::ExtensionUiEvent {
                     extension_id: panel_ext.clone(),
@@ -233,9 +231,12 @@ fn detail_shell<'a>(
         })
         .width(Length::Fill)
         .max_width(960.0);
-    scroll::visible(t, container(inner).width(Length::Fill).center_x(Length::Fill))
-        .height(Length::Fill)
-        .into()
+    scroll::visible(
+        t,
+        container(inner).width(Length::Fill).center_x(Length::Fill),
+    )
+    .height(Length::Fill)
+    .into()
 }
 
 fn push_ui_panel_and_logs<'a>(
@@ -362,20 +363,17 @@ fn push_ui_panel_and_logs<'a>(
                         text(format!("{} ({})", setting.title, setting.key))
                             .size(TEXT_SM)
                             .color(t.text_muted),
-                        text_input(
-                            setting.default.as_deref().unwrap_or(""),
-                            &current,
-                        )
-                        .on_input(move |value| {
-                            Message::Sidebar(SidebarMsg::ExtensionSettingChanged {
-                                extension_id: ext_owned.clone(),
-                                key: key_owned.clone(),
-                                value,
+                        text_input(setting.default.as_deref().unwrap_or(""), &current,)
+                            .on_input(move |value| {
+                                Message::Sidebar(SidebarMsg::ExtensionSettingChanged {
+                                    extension_id: ext_owned.clone(),
+                                    key: key_owned.clone(),
+                                    value,
+                                })
                             })
-                        })
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS + 2.0, SPACE_MD])
-                        .style(move |_, status| field::field(t, status)),
+                            .size(TEXT_SM)
+                            .padding([SPACE_XS + 2.0, SPACE_MD])
+                            .style(move |_, status| field::field(t, status)),
                     ]
                     .spacing(2.0),
                 );
@@ -420,13 +418,13 @@ fn push_ui_panel_and_logs<'a>(
         );
     }
     if let Some(record) = state.extension_ui.installed(ext_id) {
-        let needs_net = record
-            .granted_permissions
-            .contains(&Permission::Network);
-        let needs_col = record
-            .granted_permissions
-            .iter()
-            .any(|p| matches!(p, Permission::CollectionsRead | Permission::CollectionsWrite));
+        let needs_net = record.granted_permissions.contains(&Permission::Network);
+        let needs_col = record.granted_permissions.iter().any(|p| {
+            matches!(
+                p,
+                Permission::CollectionsRead | Permission::CollectionsWrite
+            )
+        });
         if needs_net || needs_col {
             let mut policies = column![].spacing(SPACE_MD);
             if needs_net {
@@ -567,22 +565,25 @@ fn push_ui_panel_and_logs<'a>(
                 MdBlock::Paragraph(s) => body_text(t, s.clone()).color(t.text_muted).into(),
                 MdBlock::Bullet(s) => row![
                     text("•").size(TEXT_MD).color(t.accent_text),
-                    body_text(t, s.clone()).color(t.text_muted).width(Length::Fill),
+                    body_text(t, s.clone())
+                        .color(t.text_muted)
+                        .width(Length::Fill),
                 ]
                 .spacing(SPACE_MD)
                 .align_y(Alignment::Start)
                 .into(),
                 MdBlock::Quote(s) => container(
                     row![
-                        container(Space::new().width(3.0).height(Length::Fill))
-                            .style(move |_| container::Style {
+                        container(Space::new().width(3.0).height(Length::Fill)).style(move |_| {
+                            container::Style {
                                 background: Some(Background::Color(t.accent)),
                                 border: Border {
                                     radius: 2.0.into(),
                                     ..Default::default()
                                 },
                                 ..Default::default()
-                            }),
+                            }
+                        }),
                         text(s.clone())
                             .size(TEXT_SM)
                             .line_height(line(LINE_SM))
@@ -780,7 +781,7 @@ fn record_detail<'a>(
     let mut actions: Vec<Element<'a, Message>> = vec![
         crate::ui::settings::switch_maybe(
             t,
-            record.enabled,
+            super::switch_on(record),
             Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
                 record.id.clone(),
             ))),
@@ -793,10 +794,7 @@ fn record_detail<'a>(
                 if is_active {
                     format!("{} · active theme", enabled_label(state, record))
                 } else {
-                    format!(
-                        "{} · available in Appearance",
-                        enabled_label(state, record)
-                    )
+                    format!("{} · available in Appearance", enabled_label(state, record))
                 }
             } else {
                 enabled_label(state, record)
@@ -915,9 +913,10 @@ fn market_detail<'a>(
 ) -> Element<'a, Message> {
     let installed = state.extension_ui.installed(&entry.id);
     let busy = state.extension_ui.extension_busy(&entry.id);
-    let latest = nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
-        .or_else(|| entry.latest_installable())
-        .or_else(|| entry.latest());
+    let latest =
+        nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
+            .or_else(|| entry.latest_installable())
+            .or_else(|| entry.latest());
     let chosen_version = state
         .sidebar
         .extension_version_choice
@@ -1130,9 +1129,11 @@ fn market_detail<'a>(
                                         },
                                         btn::Size::Compact,
                                     )
-                                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
-                                        nyawit_extensions::ReleaseChannel::Stable,
-                                    ))),
+                                    .on_press(
+                                        Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
+                                            nyawit_extensions::ReleaseChannel::Stable,
+                                        ))
+                                    ),
                                     btn::button(
                                         t,
                                         "Beta",
@@ -1143,9 +1144,11 @@ fn market_detail<'a>(
                                         },
                                         btn::Size::Compact,
                                     )
-                                    .on_press(Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
-                                        nyawit_extensions::ReleaseChannel::Beta,
-                                    ))),
+                                    .on_press(
+                                        Message::Sidebar(SidebarMsg::ExtensionChannelChanged(
+                                            nyawit_extensions::ReleaseChannel::Beta,
+                                        ))
+                                    ),
                                 ]
                                 .spacing(2.0),
                             ),
@@ -1172,7 +1175,7 @@ fn market_detail<'a>(
                 let mut actions: Vec<Element<'a, Message>> = vec![
                     crate::ui::settings::switch_maybe(
                         t,
-                        record.enabled,
+                        super::switch_on(record),
                         Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
                             record.id.clone(),
                         ))),
@@ -1184,9 +1187,9 @@ fn market_detail<'a>(
                             if record.kind == nyawit_extensions::ExtensionKind::Theme
                                 && record.enabled
                             {
-                                let is_active =
-                                    crate::ui::theme::Palette::extension_theme_id().as_deref()
-                                        == Some(record.id.as_str());
+                                let is_active = crate::ui::theme::Palette::extension_theme_id()
+                                    .as_deref()
+                                    == Some(record.id.as_str());
                                 if is_active {
                                     format!("{} · active theme", enabled_label(state, record))
                                 } else {
@@ -1227,12 +1230,13 @@ fn market_detail<'a>(
                         .into(),
                     );
                 }
-                let same_store = state
-                    .extension_ui
-                    .market_listing(&entry.id)
-                    .is_some_and(|(store, _, _)| {
-                        record.source.store_id() == Some(store.id.as_str())
-                    });
+                let same_store =
+                    state
+                        .extension_ui
+                        .market_listing(&entry.id)
+                        .is_some_and(|(store, _, _)| {
+                            record.source.store_id() == Some(store.id.as_str())
+                        });
                 if let Some(previous) = record.previous_version.filter(|_| same_store) {
                     actions.push(
                         btn::button(
@@ -1348,7 +1352,9 @@ fn detail_header<'a>(
     row![
         kind_avatar(t, kind, 48.0, 22.0, crate::ui::theme::RADIUS_LG),
         column![
-            row(title).spacing(SPACE_MD - 2.0).align_y(Alignment::Center),
+            row(title)
+                .spacing(SPACE_MD - 2.0)
+                .align_y(Alignment::Center),
             hint(t, meta).color(t.text_muted),
         ]
         .spacing(SPACE_XS)
@@ -1529,4 +1535,3 @@ pub(super) fn chip<'a>(t: &'static Tokens, label: String) -> Element<'a, Message
     })
     .into()
 }
-

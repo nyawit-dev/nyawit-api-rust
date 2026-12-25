@@ -323,6 +323,32 @@ impl WorkspaceRegistry {
         Ok(renamed)
     }
 
+    /// Adopts `name` from the workspace's own `workspace.yml`: the
+    /// file is the truth, so a manifest renamed outside the app (or
+    /// a registry still saying `Default`) shows its real name.
+    /// Unlike [`Self::rename`] a duplicate is allowed — two folders
+    /// may honestly carry the same name, and hiding one would lie.
+    /// Returns whether the registry changed.
+    pub fn sync_name(&mut self, id: &str, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) else {
+            return false;
+        };
+        if workspace.name == name {
+            return false;
+        }
+        let before = self.workspaces.clone();
+        workspace.name = name.to_owned();
+        if self.save().is_err() {
+            self.workspaces = before;
+            return false;
+        }
+        true
+    }
+
     /// Deletes a workspace and its folder. The active and the last
     /// workspace are refused, as is one another window holds open. Deleting
     /// the default workspace removes only its local state files from the base
@@ -519,6 +545,23 @@ mod tests {
         let data = open_app_data(&registry.active_dir()).unwrap();
         let session: Option<String> = load_session(&data.store).unwrap();
         assert_eq!(session.as_deref(), Some("kept"), "nothing moved or lost");
+    }
+
+    #[test]
+    fn the_manifest_name_replaces_the_registry_name() {
+        let dir = TempDir::new("workspaces-sync-name");
+        let mut registry = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
+        assert_eq!(registry.active().name, DEFAULT_WORKSPACE_NAME);
+        let id = registry.active_id().to_owned();
+        assert!(registry.sync_name(&id, "Batamfast APIs"));
+        assert_eq!(registry.active().name, "Batamfast APIs");
+        assert!(
+            !registry.sync_name(&id, "Batamfast APIs"),
+            "no change, no save"
+        );
+        assert!(!registry.sync_name(&id, "  "), "empty never wins");
+        let reloaded = WorkspaceRegistry::load_or_create(dir.path()).unwrap();
+        assert_eq!(reloaded.active().name, "Batamfast APIs");
     }
 
     #[test]

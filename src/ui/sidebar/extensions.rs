@@ -47,8 +47,8 @@
 //! live and persisted in its record.
 
 mod dialogs;
-pub use dialogs::dialog;
 use dialogs::awaiting_confirm_bar;
+pub use dialogs::dialog;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -578,8 +578,12 @@ pub(crate) struct ExtUiState {
     /// All component style variants contributed by enabled, healthy `component`
     /// extensions (populated by `apply_data_extensions`, never persisted):
     /// `(extension_id, rel_path, display_name, payload)`.
-    pub available_component_styles:
-        Vec<(String, String, String, nyawit_extensions::ComponentStylePayload)>,
+    pub available_component_styles: Vec<(
+        String,
+        String,
+        String,
+        nyawit_extensions::ComponentStylePayload,
+    )>,
 }
 
 /// Whether store catalogs have been fetched this session.
@@ -1880,6 +1884,19 @@ fn inline(text: &str) -> String {
     out.trim().to_owned()
 }
 
+/// Whether a record's switch reads ON. A theme pack's switch is a
+/// radio for the one theme that paints: only the active pack reads
+/// ON, however many packs stay enabled for Appearance.
+pub(crate) fn switch_on(record: &InstalledExtension) -> bool {
+    if record.kind == nyawit_extensions::ExtensionKind::Theme {
+        record.enabled
+            && crate::ui::theme::Palette::extension_theme_id().as_deref()
+                == Some(record.id.as_str())
+    } else {
+        record.enabled
+    }
+}
+
 fn switch_for<'a>(
     state: &AppState,
     t: &'static Tokens,
@@ -2263,9 +2280,12 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
             container(
                 row![
                     icons::shield_alert().size(13.0).color(t.status.warning),
-                    hint(t, "Safe mode (--safe-mode) — extensions paused for this launch.")
-                        .color(t.text)
-                        .width(Length::Fill),
+                    hint(
+                        t,
+                        "Safe mode (--safe-mode) — extensions paused for this launch."
+                    )
+                    .color(t.text)
+                    .width(Length::Fill),
                 ]
                 .spacing(SPACE_MD - 2.0)
                 .align_y(Alignment::Center),
@@ -2294,10 +2314,13 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         row![
             section_label(t, "INSTALLED".to_owned()),
             Space::new().width(Length::Fill),
-            text(format!("{}", state.extension_ui.installed.extensions().len()))
-                .size(11.0)
-                .font(UI_FONT_MEDIUM)
-                .color(t.text_subtle),
+            text(format!(
+                "{}",
+                state.extension_ui.installed.extensions().len()
+            ))
+            .size(11.0)
+            .font(UI_FONT_MEDIUM)
+            .color(t.text_subtle),
         ]
         .align_y(Alignment::Center)
         .into(),
@@ -2429,10 +2452,7 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 container(
                     column![
                         icons::store_element(24.0, t.text_subtle),
-                        text(title)
-                            .size(TEXT_MD)
-                            .font(UI_FONT_MEDIUM)
-                            .color(t.text),
+                        text(title).size(TEXT_MD).font(UI_FONT_MEDIUM).color(t.text),
                         hint(t, body),
                         btn::button_with_icon(
                             t,
@@ -2441,9 +2461,11 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                             btn::Variant::Secondary,
                             btn::Size::Compact,
                         )
-                        .on_press_maybe((!loading).then_some(Message::Sidebar(
-                            SidebarMsg::ExtensionCatalogRefreshAsked,
-                        ))),
+                        .on_press_maybe(
+                            (!loading).then_some(Message::Sidebar(
+                                SidebarMsg::ExtensionCatalogRefreshAsked,
+                            ))
+                        ),
                     ]
                     .spacing(SPACE_MD)
                     .align_x(Alignment::Center),
@@ -2489,9 +2511,9 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                 btn::Variant::Ghost,
                 btn::Size::Compact,
             )
-            .on_press_maybe((!loading).then_some(Message::Sidebar(
-                SidebarMsg::ExtensionCatalogRefreshAsked,
-            ))),
+            .on_press_maybe(
+                (!loading).then_some(Message::Sidebar(SidebarMsg::ExtensionCatalogRefreshAsked,))
+            ),
         ]
         .align_y(Alignment::Center)
         .into(),
@@ -2760,12 +2782,7 @@ fn short_source(source: &InstallSource) -> &'static str {
 
 /// Icon-only pin mark for a pinned row (crisp SVG; the word is the tooltip).
 fn pin_mark<'a>(t: &'static Tokens) -> Element<'a, Message> {
-    tooltip(
-        t,
-        icons::pin_element(12.0, t.accent_text),
-        "Pinned",
-        None,
-    )
+    tooltip(t, icons::pin_element(12.0, t.accent_text), "Pinned", None)
 }
 
 fn marketplace_row<'a>(
@@ -2781,9 +2798,10 @@ fn marketplace_row<'a>(
         .as_ref()
         .is_some_and(|c| c.extension_id() == Some(entry.id.as_str()));
     let selected = state.sidebar.extension_selected.as_deref() == Some(entry.id.as_str());
-    let latest = nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
-        .or_else(|| entry.latest_installable())
-        .or_else(|| entry.latest());
+    let latest =
+        nyawit_extensions::select_latest_for_channel(entry, state.sidebar.extension_channel)
+            .or_else(|| entry.latest_installable())
+            .or_else(|| entry.latest());
     let lines = column![
         row![
             kind_avatar(t, entry.kind, 30.0, 15.0, 6.0),
@@ -2798,7 +2816,8 @@ fn marketplace_row<'a>(
                     t,
                     format!(
                         "{}{}",
-                        latest.map_or_else(String::new, |release| format!("v{} · ", release.version)),
+                        latest
+                            .map_or_else(String::new, |release| format!("v{} · ", release.version)),
                         entry.publisher,
                     ),
                 ),
@@ -2817,12 +2836,7 @@ fn marketplace_row<'a>(
     .spacing(SPACE_XS + 2.0)
     .width(Length::Fill);
     let action: Element<'a, Message> = if busy {
-        pill_tinted(
-            "Installing…".to_owned(),
-            t.accent_soft,
-            t.accent_text,
-            None,
-        )
+        pill_tinted("Installing…".to_owned(), t.accent_soft, t.accent_text, None)
     } else if confirming_this {
         pill_tinted(
             "Confirm →".to_owned(),
@@ -2875,11 +2889,8 @@ fn marketplace_row<'a>(
         bottom: SPACE_MD - 1.0,
         left: SPACE_MD,
     });
-    let card_inner = column![
-        select_area(t, selected, &entry.id, lines.into()),
-        footer,
-    ]
-    .spacing(0.0);
+    let card_inner =
+        column![select_area(t, selected, &entry.id, lines.into()), footer,].spacing(0.0);
     list_card(t, selected, card_inner.into())
 }
 
@@ -2957,8 +2968,8 @@ fn installed_row<'a>(
         ));
     }
     if record.kind == nyawit_extensions::ExtensionKind::Theme && record.enabled && !safe_mode {
-        let is_active = crate::ui::theme::Palette::extension_theme_id().as_deref()
-            == Some(record.id.as_str());
+        let is_active =
+            crate::ui::theme::Palette::extension_theme_id().as_deref() == Some(record.id.as_str());
         if is_active {
             chips.push(pill_tinted(
                 "Active".to_owned(),
@@ -2980,7 +2991,7 @@ fn installed_row<'a>(
     }
     let switch = crate::ui::settings::switch_maybe(
         t,
-        record.enabled,
+        switch_on(record),
         Some(Message::Sidebar(SidebarMsg::ExtensionToggled(
             record.id.clone(),
         ))),

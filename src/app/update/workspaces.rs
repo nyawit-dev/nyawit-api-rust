@@ -621,12 +621,10 @@ fn ask_bru_migration(
         return false;
     }
     for folder in &folders {
-        state
-            .bru_migration_states
-            .insert(
-                folder.path.clone(),
-                crate::state::workspaces::BruMigrationStatus::NotAsked,
-            );
+        state.bru_migration_states.insert(
+            folder.path.clone(),
+            crate::state::workspaces::BruMigrationStatus::NotAsked,
+        );
     }
     state.chrome.open_menu = None;
     state.bru_migration_dialog = Some(BruMigrationDialog::Ask { folders, pending });
@@ -782,21 +780,20 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
                 let mut result = Ok(());
                 for (folder_index, path) in paths.iter().enumerate() {
                     let progress_sender = work_sender.clone();
-                    let migrated =
-                        nyawit_store::collection_folder::migrate_legacy_bru_cancellable(
-                            path,
-                            &cancel_worker,
-                            &mut |progress| {
-                                if let Ok(mut sender) = progress_sender.lock() {
-                                    let _ = sender.try_send(Message::Workspace(
-                                        WorkspaceMsg::BruMigrationProgress {
-                                            folder_index,
-                                            progress,
-                                        },
-                                    ));
-                                }
-                            },
-                        );
+                    let migrated = nyawit_store::collection_folder::migrate_legacy_bru_cancellable(
+                        path,
+                        &cancel_worker,
+                        &mut |progress| {
+                            if let Ok(mut sender) = progress_sender.lock() {
+                                let _ = sender.try_send(Message::Workspace(
+                                    WorkspaceMsg::BruMigrationProgress {
+                                        folder_index,
+                                        progress,
+                                    },
+                                ));
+                            }
+                        },
+                    );
                     match migrated {
                         Ok(report) => {
                             summary.requests += report.requests;
@@ -1259,6 +1256,21 @@ pub(super) fn apply(
     state.store = loaded.store;
     state._data_lock = loaded.data_lock;
     state.workspace_dir = dir;
+    // The workspace's own `workspace.yml` names it: adopt that name
+    // over whatever the registry still holds ("Default", or a name
+    // edited outside the app).
+    if let Ok(manifest) = nyawit_store::bruno_workspace::read_manifest(&state.workspace_dir) {
+        let active = state.workspaces.active_id().to_owned();
+        state.workspaces.sync_name(&active, &manifest.name);
+    }
+    // Re-baseline the watcher on the just-loaded workspace and stay
+    // silent about its first reports: boot/switch writes are ours,
+    // not an external edit to announce.
+    state
+        .watch_generation
+        .set(state.watch_generation.get().wrapping_add(1));
+    state.watcher_silent_until =
+        Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
     state.storage_error = None;
     state.session_dirty = false;
     state.workspace_not_opened = false;
@@ -3114,7 +3126,10 @@ mod tests {
             WorkspaceMsg::CollectionFolderOpen(legacy.clone()),
         );
         // Banner does NOT count as a blocking modal.
-        assert!(!state.modal_open(), ".bru prompt must be non-blocking banner");
+        assert!(
+            !state.modal_open(),
+            ".bru prompt must be non-blocking banner"
+        );
         assert_eq!(
             state.bru_migration_states.get(&legacy),
             Some(&crate::state::workspaces::BruMigrationStatus::NotAsked)

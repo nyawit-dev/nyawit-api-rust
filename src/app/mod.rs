@@ -382,6 +382,10 @@ pub struct AppState {
     /// reporting the app's own writes as external edits. A `Cell` so the
     /// write paths (`&AppState`) can bump it too.
     pub watch_generation: std::cell::Cell<u64>,
+    /// Until this instant, watcher reloads stay silent: the writes
+    /// boot (and a workspace switch) make itself must not be
+    /// announced as "files changed on disk" every start.
+    pub watcher_silent_until: Option<std::time::Instant>,
     /// Bumped by `update` for every message that can change the
     /// collections tree; the tree cache keys on it instead of hashing
     /// every collection/group/request on every view build.
@@ -786,9 +790,7 @@ impl AppState {
 
     /// All active `ui`-capable extensions.
     #[allow(dead_code)]
-    pub(crate) fn active_ui_extensions(
-        &self,
-    ) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
+    pub(crate) fn active_ui_extensions(&self) -> Vec<(String, Vec<nyawit_extensions::Permission>)> {
         self.active_capability_extensions(nyawit_extensions::ExtensionKind::Ui)
     }
 

@@ -1494,7 +1494,11 @@ pub enum GitMsg {
     /// Bruno's "Connect to Git" for a collection folder in a Bruno
     /// workspace: record its remote in `workspace.yml`, init its own
     /// repository and exclude it from the workspace's Git.
+    /// Ask first: show what connecting will create, write nothing yet.
     ConnectCollectionGit(String),
+    /// The user confirmed; create the repository and record the remote.
+    ConfirmConnectCollectionGit(String),
+    CancelConnectCollectionGit,
     /// Bruno: "Connect to Git" from the collection's own menu —
     /// select that collection's repository and open the Git
     /// window's Repositories tab on its remote field.

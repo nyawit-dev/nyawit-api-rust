@@ -219,7 +219,13 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     }
     if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
-    } else if extensions_panel {
+    } else if extensions_panel
+        && matches!(
+            state.sidebar.extension_tab,
+            crate::ui::sidebar::extensions::ExtTab::Marketplace
+                | crate::ui::sidebar::extensions::ExtTab::Stores
+        )
+    {
         extensions::fetch_catalog_task(state)
     } else {
         Task::none()
